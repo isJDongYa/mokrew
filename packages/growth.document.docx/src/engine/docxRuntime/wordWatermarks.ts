@@ -1,8 +1,6 @@
-import { OOXML_NAMESPACE, getOoxmlAttribute, ooxmlName } from '@mokrew/document/opc/ooxml/index';
+import { OOXML_NAMESPACE, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 
-type Name = ReturnType<typeof ooxmlName>;
-export type WordWatermarkXmlElement = { kind: 'element'; name: Name; attributes: { name: Name; value: string }[]; children: Markup[] };
-type Markup = WordWatermarkXmlElement | { kind: 'text' | 'comment' | 'cdata'; value: string } | { kind: 'doctype' | 'processing-instruction'; value?: string };
+export type WordWatermarkXmlElement = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 export type WordWatermarkNode = { host: WordWatermarkXmlElement; owner: WordWatermarkXmlElement; model: WordWatermarkXmlElement;
   variant: 'drawing' | 'vml'; relationshipId?: string };
 type Axis = { relative: string; align?: string; offset?: number };

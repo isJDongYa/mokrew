@@ -1,7 +1,7 @@
 import type { WordMailMergeSource, MergeMappings, HeaderProblem } from './ast/mailMerge.js';
 export type { WordMailMergeSource } from './ast/mailMerge.js';
 import { posix } from 'node:path';
-import { firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import { type OoxmlXmlElement, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { parseWordRecipientRules, readWordMergeRelationship, wordMergeReferenceId, wordMergeRelationshipRole, wordExcludedRecipients, type WordMergePartReader, type WordRecipientProblem } from './wordRecipientRules.js';
 
 export const maxWordMailMergeSourceBytes = 4 * 1024 * 1024;
@@ -37,7 +37,8 @@ predefinedRole.set('courtesytitle', 'Title');
 
 export function defaultWordMergeMappings(columns: string[]): MergeMappings {
   const candidates = new Map(columns.map(column => [matchingRoleKey(column), column]));
-  const mappings: MergeMappings = Object.create(null);
+  const mappings: MergeMappings = {};
+  Reflect.setPrototypeOf(mappings, null);
   for (const role of wordRecipientRoles) {
     const value = [matchingRoleKey(role), ...(roleAliases[role] ?? [])].map(alias => candidates.get(alias)).find(Boolean);
     if (value) mappings[role] = value;
@@ -49,7 +50,8 @@ export function wordMailMergeMappings(input: unknown, columns: string[], referen
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('Invalid DOCX mail merge mappings');
   const allowed = new Set(columns);
   const aliases = new Set(referenced);
-  const mappings: MergeMappings = Object.create(null);
+  const mappings: MergeMappings = {};
+  Reflect.setPrototypeOf(mappings, null);
   for (const [role, value] of Object.entries(input)) {
     if ((!knownRoles.has(role) && !aliases.has(role)) || typeof value !== 'string' || (value && !allowed.has(value))) throw new TypeError('Invalid DOCX mail merge field mapping');
     if (value) mappings[role] = value;
@@ -120,7 +122,7 @@ export function parseWordMergeTable(bytes: Uint8Array, sourceName: string, colum
   return { columns, records: rows.map(row => columns.map((_, index) => (row[index] ?? '').replace(/\r\n?/gu, '\n'))) };
 }
 
-export function parseWordMailMergeSource(pkg: WordPackage, settingsRoot: any, settingsPart: string | undefined, merger: NativeMergeSettings | undefined): WordMailMergeSource | undefined {
+export function parseWordMailMergeSource(pkg: WordPackage, settingsRoot: OoxmlXmlElement | undefined, settingsPart: string | undefined, merger: NativeMergeSettings | undefined): WordMailMergeSource | undefined {
   if (!merger || !settingsRoot || !settingsPart) return undefined;
   const namespace = settingsRoot.name.namespaceUri;
   const merge = firstOoxmlElement(settingsRoot, namespace, 'mailMerge');
@@ -130,7 +132,7 @@ export function parseWordMailMergeSource(pkg: WordPackage, settingsRoot: any, se
   const id = sources.map(wordMergeReferenceId).find(Boolean);
   const relation = id && readWordMergeRelationship(pkg, settingsPart, id);
   if (!relation || wordMergeRelationshipRole(relation.type, namespace) !== 'data') return undefined;
-  const partPath = relation.target as string;
+  const partPath = relation.target;
   const sourceName = partPath.split(/[\\/]/u).at(-1)?.split(/[?#]/u, 1)[0] || 'Data source';
   if (relation.targetMode === 'External') return { kind: 'external', sourceName };
   if (!/\.(csv|tsv)$/iu.test(sourceName)) return { kind: 'unsupported', sourceName };

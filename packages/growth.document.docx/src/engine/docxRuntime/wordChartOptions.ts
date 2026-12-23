@@ -233,8 +233,10 @@ export function setWordChartOptions(root:Element,options:unknown) {
   const scoped=new Map<string,Binding|undefined>();
   for(const item of bindings(root)) scoped.set(item.key,scoped.has(item.key)?undefined:item);
   const used=new Set<string>();
-  const updates=options.map(change=>{
-    const match=scoped.get(change?.key);
+  const updates=options.map((change:unknown)=>{
+    if (!change || typeof change!=='object' || !('key' in change) || typeof change.key!=='string' ||
+        !('value' in change) || !('expected' in change)) throw new TypeError('Invalid DOCX chart option');
+    const match=scoped.get(change.key);
     if (!match || used.has(match.key)) throw new TypeError('Missing, ambiguous or repeated DOCX chart option');
     used.add(match.key);
     const initial=projection(match,root.name.namespaceUri===ns.strictChart);

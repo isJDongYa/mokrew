@@ -1,3 +1,4 @@
+import type { MergeMappings } from '../../ast/mailMerge.js';
 import type { WordAstContext, WordCommand, WordSettingsPart } from '../../wordTypes.js';
 import type { OoxmlDraftEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { posix } from 'node:path';
@@ -139,7 +140,7 @@ function writeWordRecipientPart(settings: WordSettingsPart, context: WordAstCont
     const hashes = unique === undefined ? records.map(wordMergeRowHash) : [];
     const counts = new Map<number,number>();
     for (const hash of hashes) counts.set(hash, (counts.get(hash) ?? 0) + 1);
-    const stored = command.excluded.map((index: number) => {
+    const stored = command.excluded.map(index => {
         if (unique !== undefined) {
             const value = records[index]?.[unique];
             if (!value) throw new Error('Missing DOCX merge recipient');
@@ -152,12 +153,12 @@ function writeWordRecipientPart(settings: WordSettingsPart, context: WordAstCont
     // Every generated rule has the same Word markup, with ASCII column and tag values.
     const ruleMarkup = '<w:recipientData><w:active w:val="0"/><w:column w:val=""/><w:uniqueTag w:val=""/></w:recipientData>';
     const rootMarkup = `<w:recipients xmlns:w="${context.wordNamespace}"></w:recipients>`;
-    if (stored.reduce((length: number, rule: Record<string, any>) => length + ruleMarkup.length + String(rule.column).length + rule.tag.length,
+    if (stored.reduce((length, rule) => length + ruleMarkup.length + String(rule.column).length + rule.tag.length,
         rootMarkup.length) > maxWordRecipientRuleCharacters) {
         throw new RangeError('The DOCX recipient rules exceed 5 MiB');
     }
     const recipientContext = { ...context, wordPrefix: 'w' };
-    const root = wordElement(recipientContext, 'recipients', [], stored.map(({ column, tag }: Record<string, any>) =>
+    const root = wordElement(recipientContext, 'recipients', [], stored.map(({ column, tag }) =>
         wordElement(recipientContext, 'recipientData', [], [wordValElement(recipientContext, 'active', '0'),
             wordValElement(recipientContext, 'column', String(column)), wordValElement(recipientContext, 'uniqueTag', tag)])));
     ensureNamespace(root, 'w', context.wordNamespace);
@@ -171,15 +172,16 @@ function writeWordRecipientPart(settings: WordSettingsPart, context: WordAstCont
     ensureContentTypeOverride(parts, '/' + partPath, 'application/vnd.openxmlformats-officedocument.wordprocessingml.mailMergeRecipientData+xml');
 }
 
-function mappingElements(context: WordAstContext, mappings: Record<string, any>, columns: string[]) {
+function mappingElements(context: WordAstContext, mappings: MergeMappings, columns: string[]) {
     // Standard role positions stay fixed. Name-only bindings follow them.
-    const aliases = Object.keys(mappings).filter(name => name !== 'Courtesy Title' && !(wordRecipientRoles as readonly string[]).includes(name));
+    const roles = new Set<string>(wordRecipientRoles);
+    const aliases = Object.keys(mappings).filter(name => name !== 'Courtesy Title' && !roles.has(name));
     return [...wordRecipientRoles, ...aliases].map(role => {
         const name = role === 'Title' ? mappings.Title || mappings['Courtesy Title'] : mappings[role];
-        const index = columns.indexOf(name);
+        const index = name === undefined ? -1 : columns.indexOf(name);
         return wordElement(context, 'fieldMapData', [], [
             wordValElement(context, 'type', index < 0 ? 'null' : 'dbColumn'),
-            ...(index < 0 ? [] : [wordValElement(context, 'name', name)]),
+            ...(index < 0 || name === undefined ? [] : [wordValElement(context, 'name', name)]),
             wordValElement(context, 'mappedName', role),
             ...(index < 0 ? [] : [wordValElement(context, 'column', String(index))]),
         ]);

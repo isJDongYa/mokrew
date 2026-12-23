@@ -29,7 +29,7 @@ export function convertWordNote(documentPart: string, context: WordAstContext, n
     rename(moved, to);
     setOoxmlAttribute(moved, ooxmlName(old.name.prefix, 'id', old.name.namespaceUri), endnoteId);
     preservePartContext(footnotes.root, moved);
-    const copied = new Map();
+    const copied = new Map<string,string>();
     const convertAttributes = (node: OoxmlXmlElement) => {
         for (const attribute of node.attributes) {
             const { namespaceUri, localName } = attribute.name;
@@ -43,9 +43,9 @@ export function convertWordNote(documentPart: string, context: WordAstContext, n
                     const address = external || relationship.target.startsWith('/') ? relationship.target
                         : posix.join('/', posix.dirname(footnotes.partPath), relationship.target);
                     copied.set(previous, ensurePartRelationship(context.partChanges, endnotes.partPath, relationship.type, address,
-                        (external ? 'External' : 'Internal') as Parameters<typeof ensurePartRelationship>[4]));
+                        external ? 'External' : 'Internal'));
                 }
-                attribute.value = copied.get(previous);
+                attribute.value = copied.get(previous) ?? previous;
             }
         }
     };

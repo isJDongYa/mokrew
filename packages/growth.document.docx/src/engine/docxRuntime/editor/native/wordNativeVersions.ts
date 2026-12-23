@@ -86,8 +86,14 @@ function stamped(node:Node, visit:(key:string,item:Node)=>void) {
 
 // Text inside a nested story has its own editing history. Updating that
 // story alone leaves the drawing's edit stamp intact.
-const shape=(item:Node)=>JSON.stringify(item,(_key,value)=>
-  value?.name?.localName==='txbxContent'&&word.has(value.name.namespaceUri)?'txbxContent':value);
+const shape=(item:Node)=>JSON.stringify(item,(_key,value:unknown)=>{
+  if (value && typeof value==='object' && 'name' in value) {
+    const name=value.name;
+    if (name && typeof name==='object' && 'localName' in name && name.localName==='txbxContent'
+        && 'namespaceUri' in name && typeof name.namespaceUri==='string' && word.has(name.namespaceUri)) return 'txbxContent';
+  }
+  return value;
+});
 const originalStamps=new WeakMap<Node,Map<string,Node>>();
 export function reconcileWordNativeVersions(source:Node,draft:Node) {
   let originals=originalStamps.get(source);

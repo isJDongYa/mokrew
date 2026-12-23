@@ -42,7 +42,7 @@ function replacePageDrawing(existing: OoxmlXmlElement, old: OoxmlXmlElement) {
     return ids[0];
 }
 
-export function patchWordPageBackground(context: WordAstContext, color: string|null, options: Record<string, any>={}, entries: OoxmlDraftEntries, partPath: string) {
+export function patchWordPageBackground(context: WordAstContext, color: string|null, options: Partial<WordCommand<'word.setPageBackground'>>={}, entries: OoxmlDraftEntries, partPath: string) {
     const existing = directWordChild(context.root, 'background');
     const old = existing && childOoxmlElements(existing).find(n => n.name.namespaceUri === OOXML_NAMESPACE.vml && n.name.localName === 'background');
     const picture = options.image;
@@ -102,7 +102,7 @@ export function patchWordPageBackground(context: WordAstContext, color: string|n
             attr('type','gradient'),attr('color2','#'+end),attr('angle',String(angle)),attr('focus','0%'),
         ])]));
     }
-    for (const key of colors.slice(1)){
+    for (const key of ['themeColor','themeTint','themeShade'] as const){
         const value=options[key]??undefined;
         if(value!==undefined && (typeof value!=='string'||(key==='themeColor'
             ? !/^(?:dark[12]|light[12]|accent[1-6]|hyperlink|followedHyperlink)$/u.test(value)
@@ -203,7 +203,7 @@ export function patchWordSectionPageBorders(context: WordAstContext, command: Wo
                 && child.name.namespaceUri === context.wordNamespace && sides.findIndex(edge=>edge===child.name.localName) > sides.indexOf(side));
             borders.children.splice(following < 0 ? borders.children.length : following, 0, node);
         }
-        for (const key of colors.slice(1)) updateAttribute(context, node, key, undefined);
+        for (const key of ['themeColor','themeTint','themeShade'] as const) updateAttribute(context, node, key, undefined);
         updateAttribute(context, node, 'val', value.style);
         updateAttribute(context, node, 'sz', width);
         updateAttribute(context, node, 'space', gap);

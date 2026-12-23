@@ -1,5 +1,5 @@
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
-import type { OoxmlDraftEntries, OoxmlQualifiedName, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { OfficePackage, OoxmlDraftEntries, OoxmlQualifiedName, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import {coverDesigns} from '@mokrew/docx-shared/cover-pages';
 import {buildCover} from './wordCoverDesign.js';
 import { posix } from 'node:path';
@@ -24,7 +24,7 @@ const prefixNamespace = (root: OoxmlXmlElement, name: OoxmlQualifiedName) => {
   if (name?.prefix && name.prefix !== 'xml' && name.prefix !== 'xmlns' && name.namespaceUri) ensureNamespace(root, name.prefix, name.namespaceUri);
 };
 
-export function writeWordCoverPage(entries: OoxmlDraftEntries, pkg: Record<string, any>, context: WordAstContext, command: WordCommand<'word.insertCoverPage'>) {
+export function writeWordCoverPage(entries: OoxmlDraftEntries, pkg: OfficePackage, context: WordAstContext, command: WordCommand<'word.insertCoverPage'>) {
   const main = context.partPath;
   const old = children(context.body)[0];
   const oldProperties = old && isWord(old, 'sdt') ? wordChild(old,'sdtPr') : undefined;
@@ -32,7 +32,7 @@ export function writeWordCoverPage(entries: OoxmlDraftEntries, pkg: Record<strin
   if (existingCover && ['sdtLocked','contentLocked','sdtContentLocked'].includes(val(oldProperties!,'lock')!))
     throw new Error('请先解除封面内容控件的锁定。');
   const namespace = wordRelationshipNamespace(context);
-  const oldImageIDs = new Set();
+  const oldImageIDs = new Set<string>();
   if (existingCover) visitOoxmlElements({children:[existingCover]},node=>{
     if (wrapNames.has(node.name.localName)) throw new Error('封面含分节、批注或修订，无法无损移除。');
     const id = getOoxmlAttribute(node,namespace,'embed');
@@ -54,7 +54,7 @@ export function writeWordCoverPage(entries: OoxmlDraftEntries, pkg: Record<strin
   if (design && !command.area) throw new Error('Missing DOCX cover area');
   const {cover,entryCategory}=design && command.area ?
     {cover:buildCover(context,design,command.area,occupiedDrawingIDs),entryCategory:design.category} :
-    importCover(entries,pkg,context,command,sdtIDs as Set<string>,occupiedDrawingIDs);
+    importCover(entries,pkg,context,command,sdtIDs,occupiedDrawingIDs);
   const last = cover.at(-1);
   const hasBreak = findOoxmlElements(last!, context.wordNamespace, 'br').some(node => getOoxmlAttribute(node, context.wordNamespace, 'type') === 'page');
   if (!hasBreak) cover.push(createPageBreak(context));
@@ -72,9 +72,9 @@ export function writeWordCoverPage(entries: OoxmlDraftEntries, pkg: Record<strin
   pruneCoverImages(main,context,namespace,oldImageIDs);
 }
 
-function importCover(entries: OoxmlDraftEntries,pkg: Record<string, any>,context: WordAstContext,command: WordCommand<'word.insertCoverPage'>,sdtIDs: Set<string>,occupiedDrawingIDs: Set<unknown>) {
+function importCover(entries: OoxmlDraftEntries,pkg: OfficePackage,context: WordAstContext,command: WordCommand<'word.insertCoverPage'>,sdtIDs: Set<string | undefined>,occupiedDrawingIDs: Set<string>) {
   const main=context.partPath,namespace=wordRelationshipNamespace(context);
-  const glossaryRel = [...parseRelationships(pkg as Parameters<typeof parseRelationships>[0], main).values()].find(item => item.type.endsWith('/glossaryDocument') && item.targetMode !== 'External');
+  const glossaryRel = [...parseRelationships(pkg, main).values()].find(item => item.type.endsWith('/glossaryDocument') && item.targetMode !== 'External');
   if (!glossaryRel) throw new Error('This DOCX has no native cover page gallery');
   const location = glossaryRel.target;
   const glossary = context.partChanges.inspect(location);
@@ -91,8 +91,8 @@ function importCover(entries: OoxmlDraftEntries,pkg: Record<string, any>,context
     throw new Error('The selected DOCX cover needs native paragraphs or tables');
   }
 
-  const sourceRelations = parseRelationships(pkg as Parameters<typeof parseRelationships>[0], location);
-  const translated = new Map();
+  const sourceRelations = parseRelationships(pkg, location);
+  const translated = new Map<string,string>();
   let drawings = 0;
   const cover = blocks.map(item => {
     const copy = cloneOoxmlNode(item);
@@ -110,7 +110,7 @@ function importCover(entries: OoxmlDraftEntries,pkg: Record<string, any>,context
           const target = posix.relative(posix.dirname(main), relation.target);
           translated.set(attr.value, ensurePartRelationship(context.partChanges, main, relation.type, target, 'Internal'));
         }
-        attr.value = translated.get(attr.value);
+        attr.value = translated.get(attr.value) ?? attr.value;
       }
       if (isWord(node, 'p') || isWord(node, 'tr')) {
         for (const name of ['paraId','textId']) setOoxmlAttribute(node, ooxmlName('w14', name, OOXML_NAMESPACE.word2010), undefined);
@@ -118,7 +118,7 @@ function importCover(entries: OoxmlDraftEntries,pkg: Record<string, any>,context
       setOoxmlAttribute(node, ooxmlName('mkid', 'id', OOXML_NAMESPACE.mokrewWordIdentifiers), undefined);
       if (node.name.localName === 'docPr') {
         if (++drawings > 25) throw new Error('The DOCX cover contains too many drawings');
-        const id = nextNumericId(occupiedDrawingIDs as ReadonlySet<string | undefined>, 1);
+        const id = nextNumericId(occupiedDrawingIDs, 1);
         occupiedDrawingIDs.add(id);
         setOoxmlAttribute(node, unqualifiedAttribute('id', id).name, id);
       }
@@ -135,14 +135,14 @@ function importCover(entries: OoxmlDraftEntries,pkg: Record<string, any>,context
   return {cover,entryCategory:val(category!,'name')};
 }
 
-function pruneCoverImages(main: string,context: WordAstContext,namespace: string,oldImageIDs: Set<unknown>) {
+function pruneCoverImages(main: string,context: WordAstContext,namespace: string,oldImageIDs: Set<string>) {
   if (oldImageIDs.size) {
     visitOoxmlElements(context.root, node => {
       for (const attr of node.attributes) if (attr.name.namespaceUri === namespace) oldImageIDs.delete(attr.value);
     });
     for (const id of oldImageIDs) {
-      const relation = partRelationshipById(context.partChanges, main, id as string, true);
-      if (relation?.type.endsWith('/image')) removeRelationshipAndUnusedPart(context.partChanges, main, id as string);
+      const relation = partRelationshipById(context.partChanges, main, id, true);
+      if (relation?.type.endsWith('/image')) removeRelationshipAndUnusedPart(context.partChanges, main, id);
     }
   }
 }

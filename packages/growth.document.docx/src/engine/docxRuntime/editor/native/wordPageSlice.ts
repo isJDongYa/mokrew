@@ -2,22 +2,22 @@ import { cloneOoxmlNode, findOoxmlElements, getOoxmlAttribute } from '@mokrew/do
 import { findRelatedWordPart } from './wordDocumentEditor.part03.js';
 import { splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
 import { wordVisibleTextLength } from './wordDocumentEditor.part03.js';
-import { paragraphId, wordParagraphs, type parseWordAst } from './wordDocumentEditor.part04.js';
+import { paragraphId, wordParagraphs } from './wordDocumentEditor.part04.js';
 import { directWordChild, isWord, wordElement } from './wordDocumentEditor.part09.js';
 import type { NativeElement as Element } from '../../ast/wordNodes.js';
 
 type Boundary = { id:string; offset?:number };
 export type WordPageSlice = { first?:Boundary; stopBefore?:Boundary };
-type Context = ReturnType<typeof parseWordAst>;
+
 const elements = (node:Element):Element[] => node.children.filter((item):item is Element=>item.kind==='element');
 const within = (node:Element,kind:string):Element[] => findOoxmlElements(node,node.name.namespaceUri,kind);
 const is = (node:Element['children'][number],kind:string) => node.kind==='element' && isWord(node,kind);
-const child = (node:Element,kind:string):Element|undefined => directWordChild(node,kind) as Element;
+const child = (node:Element,kind:string):Element|undefined => directWordChild(node,kind);
 const attr = (node:Element,key:string):string|undefined => getOoxmlAttribute(node,node.name.namespaceUri,key);
 
 // Operate on the private document draft. The two boundaries point into the
 // unmodified source story, including paragraphs nested in table cells.
-type DraftContext = Context & { partChanges: import('../../wordTypes.js').WordPartChanges };
+type DraftContext = import('../../wordTypes.js').WordAstContext;
 export function sliceWordPages(context:DraftContext, range:WordPageSlice) {
   const body:Element=context.body;
   const blocks=elements(body).filter(node=>!isWord(node,'sectPr'));

@@ -187,7 +187,7 @@ function createRun(context: WordAstContext, edit: WordTextRunEdit): OoxmlXmlElem
             wordAttribute(context, 'hAnsi', font),
             wordAttribute(context, 'eastAsia', font),
             ...(symbol ? [wordAttribute(context,'cs',font)] : []),
-            ...(symbol!?.codePoint! > 0xffff ? [wordAttribute(context,'hint','default')] : []),
+            ...(symbol && symbol.codePoint > 0xffff ? [wordAttribute(context,'hint','default')] : []),
         ]));
     }
     if (edit.fontSize !== undefined) {
@@ -330,19 +330,23 @@ function createRun(context: WordAstContext, edit: WordTextRunEdit): OoxmlXmlElem
         }
     }
     else {
-        for (const segment of edit.text.split(/([\t\n\u00ad\u2011])/u)) {
-            if (segment === '\t')
-                run.children.push(wordElement(context, 'tab'));
-            else if (segment === '\n')
-                run.children.push(wordElement(context, 'br'));
-            else if (segment === '\u00ad' || segment === '\u2011')
-                run.children.push(wordElement(context, segment === '\u00ad' ? 'softHyphen' : 'noBreakHyphen'));
-            else if (segment) {
-                run.children.push(wordElement(context, 't', [attribute(ooxmlName('xml', 'space', OOXML_NAMESPACE.xml), 'preserve')], [{ kind: 'text', value: segment }]));
-            }
-        }
+        appendPlainRunText(context, run, edit.text);
     }
     return run;
+}
+
+export function appendPlainRunText(context: Pick<WordAstContext, 'wordNamespace' | 'wordPrefix'>, run: OoxmlXmlElement, text: string) {
+    for (const segment of text.split(/([\t\n\u00ad\u2011])/u)) {
+        if (segment === '\t')
+            run.children.push(wordElement(context, 'tab'));
+        else if (segment === '\n')
+            run.children.push(wordElement(context, 'br'));
+        else if (segment === '\u00ad' || segment === '\u2011')
+            run.children.push(wordElement(context, segment === '\u00ad' ? 'softHyphen' : 'noBreakHyphen'));
+        else if (segment) {
+            run.children.push(wordElement(context, 't', [attribute(ooxmlName('xml', 'space', OOXML_NAMESPACE.xml), 'preserve')], [{ kind: 'text', value: segment }]));
+        }
+    }
 }
 
 function validateWordLastRenderedPageBreakEdit(edit: WordTextRunEdit): void {

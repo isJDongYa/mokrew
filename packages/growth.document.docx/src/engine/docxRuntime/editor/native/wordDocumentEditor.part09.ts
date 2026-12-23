@@ -72,7 +72,7 @@ function patchChartSeriesName(series: OoxmlXmlElement, name: string, prefix: str
     setElementText(value, name);
 }
 
-function patchChartSeriesValues(series: OoxmlXmlElement, localName: 'bubbleSize' | 'cat' | 'val' | 'xVal' | 'yVal', values: readonly number[] | readonly string[], numeric: boolean, prefix: string, namespaceUri: string, preserveGaps = false): void {
+function patchChartSeriesValues(series: OoxmlXmlElement, localName: 'bubbleSize' | 'cat' | 'val' | 'xVal' | 'yVal', values: readonly (number|null)[] | readonly string[], numeric: boolean, prefix: string, namespaceUri: string, preserveGaps = false): void {
     if (values.length < 1 || values.length > 1_000_000) {
         throw new TypeError(`DOCX chart ${localName} must contain between 1 and 1,000,000 values`);
     }
@@ -101,10 +101,10 @@ function patchChartSeriesValues(series: OoxmlXmlElement, localName: 'bubbleSize'
     replaceChartCachePoints(cache ?? reference, values, numeric, prefix, namespaceUri);
 }
 
-function replaceChartCachePoints(cache: OoxmlXmlElement, values: readonly number[] | readonly string[], numeric: boolean, prefix: string, namespaceUri: string): void {
+function replaceChartCachePoints(cache: OoxmlXmlElement, values: readonly (number|null)[] | readonly string[], numeric: boolean, prefix: string, namespaceUri: string): void {
     // Per-point number formats belong to the original idx. Cache order is
     // not reliable when the workbook is sparse or the producer sorted points.
-    const points = new Map();
+    const points = new Map<number,OoxmlXmlElement>();
     cache.children = cache.children.filter(node => {
         if (node.kind !== 'element' || node.name.namespaceUri !== namespaceUri) return true;
         if (node.name.localName === 'ptCount') return false;
@@ -461,8 +461,11 @@ function removeContentTypeOverride(partChanges: WordPartChanges, partName: strin
 
 // Drawing identities, names and geometry belong to the individual instance.
 // Only share an OPC part when its bytes and effective declared media type match.
-export function reusableWordPicture(entries: OoxmlEntrySource, directory: string, mimeType: string, bytes: Uint8Array, partChanges: WordPartChanges) {
-    const matches = (entries as typeof entries & { matchResource: (...args: any[]) => any }).matchResource(bytes);
+export function reusableWordPicture(entries: OoxmlEntrySource & {matchResource?(bytes:Uint8Array):(path:string)=>boolean}, directory: string, mimeType: string, bytes: Uint8Array, partChanges: WordPartChanges) {
+    const matches = entries.matchResource?.(bytes) ?? ((file: string) => {
+        const content = entries.get(file);
+        return content?.byteLength === bytes.byteLength && Buffer.compare(content,bytes) === 0;
+    });
     let types;
     for (const file of entries.keys()) {
         if (path.posix.dirname(file) !== directory || !/^[a-z0-9_][a-z0-9_.-]*[.](png|gif|jpe?g|svg)$/iu.test(path.posix.basename(file))) continue;
@@ -737,7 +740,7 @@ function randomWordId(): string {
     return nextDocumentIdentifierBytes(4).toString('hex').toUpperCase();
 }
 
-function deterministicWordIdentifier(partPath: string, kind: 'paragraph' | StableStructureKind, index: number, length: 8 | 32, attempt: number): string {
+function deterministicWordIdentifier(partPath: string, kind: 'paragraph' | StableStructureKind | `merge-${string}-${number}`, index: number, length: 8 | 32, attempt: number): string {
     return sha256Hex([
         wordIdentityDomain,
         partPath,

@@ -1,6 +1,6 @@
 import type { WordFieldCache } from '../../wordCommandInputs.js';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
-import type { OoxmlDraftEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlDraftEntries, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { cacheNamespace } from '../../fieldCache.js';
 import { OOXML_NAMESPACE, ooxmlName, cloneOoxmlNode, getOoxmlAttribute, setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/index';
 import { scanWordParagraphFields, wordFieldText, wordFieldValue } from '../../wordFieldNodes.js';
@@ -79,9 +79,9 @@ export function writeWordLinkedFieldCache(entries: OoxmlDraftEntries, path: stri
   pruneOldPictureCaches(path, context, removed);
 }
 
-function pruneOldPictureCaches(path: string, context: WordAstContext, removed: any) {
+function pruneOldPictureCaches(path: string, context: WordAstContext, removed: OoxmlXmlNode[]) {
   const ns = wordRelationshipNamespace(context);
-  const ids = new Set();
+  const ids = new Set<string>();
   visitOoxmlElements({ children: removed }, node => {
     const id = getOoxmlAttribute(node, ns, 'embed');
     if (id) ids.add(id);
@@ -91,7 +91,7 @@ function pruneOldPictureCaches(path: string, context: WordAstContext, removed: a
     for (const attr of node.attributes) if (attr.name.namespaceUri === ns) ids.delete(attr.value);
   });
   for (const id of ids) {
-    const rel = partRelationshipById(context.partChanges, path, id as string, true);
-    if (rel?.type.endsWith('/image')) removeRelationshipAndUnusedPart(context.partChanges, path, id as string);
+    const rel = partRelationshipById(context.partChanges, path, id, true);
+    if (rel?.type.endsWith('/image')) removeRelationshipAndUnusedPart(context.partChanges, path, id);
   }
 }

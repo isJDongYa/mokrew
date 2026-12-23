@@ -34,7 +34,7 @@ type MeasuredRows={rowId:string;height:number}[];
 type PositionTable={x:number;y:number;horizontal:string;vertical:string;left:number;top:number;bottom:number;right:number};
 type StoryTarget={canvasId?:string;storyId?:string;partPath?:string};
 type PictureTarget=StoryTarget & {drawingId:string};
-type ImageData={mimeType:'image/png'|'image/jpeg'|'image/gif';base64:string;fileName?:string;alt?:string;width?:number;height?:number;svgBase64?:string};
+export type ImageData={mimeType:'image/png'|'image/jpeg'|'image/gif';base64:string;fileName?:string;alt?:string;width?:number;height?:number;svgBase64?:string;vectorTheme?:{name:string;color:string}};
 export type PictureWrap={wrapSide?:string;wrapPolygon?:{x:number;y:number}[]|null;
   wrapDistances?:Partial<Record<'left'|'top'|'bottom'|'right',number>>;effectExtent?:Partial<Record<'left'|'top'|'bottom'|'right',number>>};
 type Box=Insertion & {canvasId?:string;width?:number;height?:number;name?:string;text?:string;geometry?:string;
@@ -49,8 +49,8 @@ export type WordFieldCache={paragraphId:string;ordinal:number;instruction:string
 export type WordPageSlice={first?:{id:string;offset?:number};stopBefore?:{id:string;offset?:number}};
 export type WordPictureStyle={
   camera?:{preset:string;latitude:number;longitude:number;revolution:number}|null;
-  borderWidth?:number;borderColor?:string;effect?:string;grayscale?:boolean;threshold?:number;
-  brightness?:number;contrast?:number;transparency?:number;reflection?:boolean;softEdge?:number;
+  borderWidth?:number;borderColor?:string;effect?:string;grayscale?:boolean;threshold?:number|null;
+  brightness?:number;contrast?:number;transparency?:number;reflection?:number|null;softEdge?:number;
   preserveGlow?:boolean;glowRadius?:number;glowColor?:string;preserveShadow?:boolean;
   shadowBlur?:number;shadowDistance?:number;shadowAngle?:number;rotateShadow?:boolean;
   reflectionOpacity?:number;reflectionLength?:number;
@@ -63,7 +63,7 @@ export type PictureAppearance=PictureGeometry & PictureWrap & {
   allowOverlap?:boolean;layoutInCell?:boolean;behindText?:boolean;hidden?:boolean;
   removeDrawingExtension?:import('./ast/drawingExtensions.js').Extension;
   layerTarget?:string;layerPosition?:'above'|'below';
-  pictureLink?:{href:string|null;tip?:string;history?:boolean};
+  pictureLink?:{href:string|null;tip?:string;history?:boolean;expectedHref?:string};
   shapeAdjustment?:{handle:number;values:Record<string,number>};
   shapePathPoint?:{path:number;step:number;point:number;x?:number;y?:number;
     connection?:{end:'start'|'end'} & ({targetId:string;index:number}|{targetId:null;index?:never})};
@@ -130,12 +130,18 @@ export type WordAdditionalInputs = {
   'word.editPageStory': PageStory;
   'word.setSectionLineNumbers': SectionTarget & {numbering:{start:number;countBy:number;distance?:number|null;restart:string}|null};
   'word.setSectionPageBorders': SectionTarget & {borders:{edges:Partial<Record<'top'|'left'|'bottom'|'right',Required<WordTableBorderEdit>|null>>;display:string;offsetFrom:string;zOrder:string}|null};
-  'word.setSectionWatermark': {sectionId?:string;type:string;text?:string};
-  'word.setPageBackground': {color:string|null;themeColor?:string;gradient?:{angle:number;endColor:string};image?:ImageData & {tile:boolean}|null};
+  'word.setSectionWatermark': {sectionId?:string} & (
+    | {watermark:'remove'}
+    | {watermark:'text';text:string;color:string;rotation:number;opacity:number}
+    | ImageData & {watermark:'picture';fileName:string;width:number;height:number;opacity:number;washout?:boolean}
+  );
+  'word.setPageBackground': {color:string|null;themeColor?:string;themeTint?:string;themeShade?:string;gradient?:{angle:number;endColor:string};image?:ImageData & {tile:boolean}|null};
   'word.deleteSection': SectionTarget;
   'word.insertCoverPage': {remove?:boolean;template?:string;area?:{width:number;height:number;left:number;top:number};entryName?:string;entryId?:string;ordinal?:number};
   'word.setDocumentProtection': {protection:Required<Pick<NonNullable<OfficeWordDocumentSettings['documentProtection']>, 'edit'|'enforcement'|'formatting'>>|null;password?:string};
-  'word.setDocumentTheme': {drawingOptions?:ChartOption[];removeObsoleteId?:boolean;colorName?:string;fontName?:string};
+  'word.setDocumentTheme': {drawingOptions?:ChartOption[];removeObsoleteId?:string;colorName?:string;fontName?:string;
+    colors?:Record<string,string>;fonts?:Partial<Record<'major'|'minor',Partial<Record<'latin'|'ea'|'cs',string>>>>;
+    effects?:'minimal'|'soft'|'raised'};
   'word.setCoreProperty': {name?:string;remove?:boolean;value?:string};
   'word.setCustomProperty': {name:string;remove?:boolean;value?:string|number|boolean|null;valueType?:string};
   'word.insertDocumentContent': WordSource & Insertion & {destination?:string};
@@ -172,7 +178,7 @@ export type WordAdditionalInputs = {
   'word.ungroupShapes': PictureTarget;
   'word.transformGroupMembers': PictureTarget & {parentIds?:string[];deltaX:number;deltaY:number};
   'word.shiftImageLayer': PictureTarget & {direction:string;peerIds?:string[]};
-  'word.replaceImage': PictureTarget & ImageData & {preservePhotoSource?:boolean;crop?:Record<string,number>};
+  'word.replaceImage': PictureTarget & ImageData & {preservePhotoSource?:boolean;crop?:PictureCrop};
   'word.moveImageAnchor': PictureTarget & Point;
   'word.insertDiagram': DiagramEdit;
   'word.editLocalDiagram': DiagramEdit & PictureTarget;

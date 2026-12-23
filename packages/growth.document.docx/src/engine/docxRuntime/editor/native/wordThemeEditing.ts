@@ -1,10 +1,9 @@
-import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
+import type { WordCommand, WordPartChanges } from '../../wordTypes.js';
 import { editThemeDrawingOptions } from '../../wordDrawingOptions.js';
 import { wordNodes } from '../../ast/wordNodes.js';
 import { posix } from 'node:path';
 import { OOXML_NAMESPACE, childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName,
   setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
-import type { OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
 import { findRelatedWordPart } from './wordDocumentEditor.part03.js';
 import { ensureContentTypeOverride, ensurePartRelationship } from './wordDocumentEditor.part09.js';
 import { removeObsoleteThemeId, wordDefaultPalette, wordThemeFontRoles, wordThemeRoot, wordThemeSlots } from '../../parser/wordTheme.js';
@@ -13,9 +12,9 @@ import type { WordThemeElement } from '../../parser/wordTheme.js';
 const themeMime = 'application/vnd.openxmlformats-officedocument.theme+xml';
 const elements = 'themeElements';
 const raw = (name: string) => ooxmlName('', name, '');
-type ThemePartChanges = OoxmlPartDrafts & { inspect: OoxmlPartDrafts['read'] };
+type ThemePartChanges = WordPartChanges;
 
-function defaults(namespace: string) {
+function defaults(namespace: string): ReturnType<ThemePartChanges['read']> {
   const { node, declarations } = wordNodes({ a:namespace });
   const colors = wordThemeSlots.map(slot => node('a:' + slot,{},[node('a:srgbClr',{val:wordDefaultPalette[slot]})]));
   const fonts = ['major','minor'].map((group,index) => node('a:' + group + 'Font',{},[
@@ -32,7 +31,7 @@ function defaults(namespace: string) {
   const root = node('a:theme',{...declarations,...scheme},[node('a:themeElements',{},[
     node('a:clrScheme',scheme,colors), node('a:fontScheme',scheme,fonts), formatting,
   ])]);
-  return { kind:'document', children:[root] } as ReturnType<ThemePartChanges['read']>;
+  return { kind:'document', children:[root] };
 }
 
 const effectStyles = {
@@ -44,7 +43,7 @@ type EffectStyle = keyof typeof effectStyles;
 
 function replaceEffects(elements:WordThemeElement, key:EffectStyle) {
   const ns=elements.name.namespaceUri;
-  const matrix=firstOoxmlElement(elements,ns,'fmtScheme') as WordThemeElement|undefined;
+  const matrix=firstOoxmlElement(elements,ns,'fmtScheme');
   const lns=matrix&&firstOoxmlElement(matrix,ns,'lnStyleLst');
   const styles=matrix&&firstOoxmlElement(matrix,ns,'effectStyleLst');
   const lines=lns?childOoxmlElements(lns,ns,'ln'):[];
@@ -53,7 +52,7 @@ function replaceEffects(elements:WordThemeElement, key:EffectStyle) {
     throw new Error('文档主题未定义完整的轮廓与效果样式');
   const preset=effectStyles[key];
   function create(host:WordThemeElement, local:string, attrs:Record<string,string|number>={}){
-    const node=ooxmlElement(ooxmlName(host.name.prefix,local,ns)) as unknown as WordThemeElement;
+    const node=ooxmlElement(ooxmlName(host.name.prefix,local,ns));
     for(const [name,value] of Object.entries(attrs))setOoxmlAttribute(node,raw(name),String(value));
     return node;
   }
@@ -62,7 +61,7 @@ function replaceEffects(elements:WordThemeElement, key:EffectStyle) {
     if(firstOoxmlElement(style,ns,'effectDag'))
       throw new Error('主题含有效果图，无法安全替换阴影。请单独修改配色或字体。');
     setOoxmlAttribute(lines[i]!,raw('w'),String(width));
-    let list=firstOoxmlElement(style,ns,'effectLst') as WordThemeElement|undefined;
+    let list=firstOoxmlElement(style,ns,'effectLst');
     if(!list&&preset.depth){
       list=create(style,'effectLst');
       style.children.unshift(list);
@@ -91,7 +90,7 @@ function replaceEffects(elements:WordThemeElement, key:EffectStyle) {
 
 const keys = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value) : [];
 const fontFace = (value: unknown) => typeof value === 'string' && value.length <= 64 && !/[\u0000-\u001f\u007f]/u.test(value);
-export function wordThemeRequest(command: Record<string,unknown>) {
+export function wordThemeRequest(command: WordCommand<'word.setDocumentTheme'>) {
   if (command.removeObsoleteId !== undefined && (typeof command.removeObsoleteId !== 'string' ||
       Object.keys(command).some(key => !['kind','removeObsoleteId'].includes(key)))) {
     throw new TypeError('Remove the original theme identifier separately');
@@ -120,14 +119,14 @@ export function wordThemeRequest(command: Record<string,unknown>) {
   }
   if (command.effects!==undefined && (typeof command.effects!=='string'||!Object.hasOwn(effectStyles,command.effects)))
     throw new TypeError('Invalid DOCX theme effects');
-  return { colors, fonts, effects:command.effects as EffectStyle|undefined, colorName: typeof command.colorName === 'string' ? command.colorName.trim() : undefined,
+  return { colors, fonts, effects:command.effects, colorName: typeof command.colorName === 'string' ? command.colorName.trim() : undefined,
     fontName: typeof command.fontName === 'string' ? command.fontName.trim() : undefined };
 }
 
 export function writeWordTheme(changes: ThemePartChanges,
-  main: string, strict: boolean, command: Record<string,unknown>): void {
+  main: string, strict: boolean, command: WordCommand<'word.setDocumentTheme'>): void {
   const update = wordThemeRequest(command);
-  let path = findRelatedWordPart(changes as Parameters<typeof findRelatedWordPart>[0], main, /\/theme$/u);
+  let path = findRelatedWordPart(changes, main, /\/theme$/u);
   const namespace = strict ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
   if (command.drawingOptions !== undefined || command.removeObsoleteId !== undefined) {
     if (!path || !changes.has(path)) throw new Error('The DOCX theme no longer exists');
@@ -163,10 +162,10 @@ export function writeWordTheme(changes: ThemePartChanges,
     const existing = childOoxmlElements(child,ns,undefined)[0];
     if (existing?.name.localName === 'srgbClr') setOoxmlAttribute(existing,raw('val'),value);
     else {
-      const replacement = ooxmlElement(drawing('srgbClr')) as unknown as WordThemeElement;
+      const replacement = ooxmlElement(drawing('srgbClr'));
       setOoxmlAttribute(replacement,raw('val'),value);
-      if (existing) child.children.splice(child.children.indexOf(existing),1,replacement as OoxmlXmlNode);
-      else child.children.unshift(replacement as OoxmlXmlNode);
+      if (existing) child.children.splice(child.children.indexOf(existing),1,replacement);
+      else child.children.unshift(replacement);
     }
   }
   for (const [name,roles] of Object.entries(update.fonts)) {

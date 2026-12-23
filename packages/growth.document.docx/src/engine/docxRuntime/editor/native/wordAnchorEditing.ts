@@ -94,13 +94,14 @@ export function patchWordAnchorOptions(anchor: OoxmlXmlElement, command: Omit<Wo
     const value = command[key];
     if (value === undefined) continue;
     if (typeof value !== 'boolean') throw new TypeError('Invalid DOCX anchor option ' + key);
-    if ((readWordDrawingAnchor(anchor)! as Record<string, any>)[key] !== value) setOoxmlAttribute(anchor, ooxmlName('', key, ''), value ? '1' : '0');
+    if (readWordDrawingAnchor(anchor)?.[key] !== value) setOoxmlAttribute(anchor, ooxmlName('', key, ''), value ? '1' : '0');
   }
   if (command.wrap !== undefined) {
     if (!wrapTypes.has(command.wrap)) throw new TypeError('Invalid DOCX drawing wrap type');
-    const previous = childOoxmlElements(anchor, wp).find(node => wordAnchorWraps.has(node.name.localName)) as (OoxmlXmlElement & { formerOutline?: OoxmlXmlElement; formerWrapSide?: string }) | undefined;
+    type WrapElement = OoxmlXmlElement & { formerOutline?: OoxmlXmlElement; formerWrapSide?: string };
+    const previous: WrapElement | undefined = childOoxmlElements(anchor, wp).find(node => wordAnchorWraps.has(node.name.localName));
     if (wordAnchorWraps.get(previous?.name.localName!) !== command.wrap) {
-      const wrap: Record<string, any> = drawingWrapElement(command.wrap, prefix, wp);
+      const wrap: WrapElement = drawingWrapElement(command.wrap, prefix, wp);
       if (previous) {
         // Modes such as top-and-bottom cannot serialize a polygon or a text side.
         // Keep them on this AST node only until the user switches back, so another
@@ -242,7 +243,7 @@ export function shiftWordPictureLayer(context: WordAstContext, command: WordComm
   const position = peers.findIndex(item => item.node === target);
   const adjacent = peers[position + (command.direction === 'forward' ? 1 : -1)];
   if (!adjacent) return;
-  const setLayer = (item: Record<string, any>, value: number|string) => setOoxmlAttribute(item.node, ooxmlName('', 'relativeHeight', ''), String(value));
+  const setLayer = (item: { node: OoxmlXmlElement }, value: number|string) => setOoxmlAttribute(item.node, ooxmlName('', 'relativeHeight', ''), String(value));
   const selected = peers[position]!;
   if (adjacent.anchor!.relativeHeight !== selected.anchor!.relativeHeight) {
     setLayer(adjacent, selected.anchor!.relativeHeight);
@@ -255,9 +256,9 @@ export function shiftWordPictureLayer(context: WordAstContext, command: WordComm
   for (const [index, item] of candidates.entries()) setLayer(item, index);
 }
 
-export function reorderWordDrawingLayer(context: WordAstContext, anchor: OoxmlXmlElement, command: Record<string, any>) {
+export function reorderWordDrawingLayer(context: WordAstContext, anchor: OoxmlXmlElement, command: Omit<WordCommand<'word.setImageProperties'>,'kind'>) {
   if (typeof command.layerTarget !== 'string' || command.layerTarget === command.drawingId
-    || !['above', 'below'].includes(command.layerPosition)) throw new TypeError('Invalid DOCX drawing layer drop');
+    || !command.layerPosition || !['above', 'below'].includes(command.layerPosition)) throw new TypeError('Invalid DOCX drawing layer drop');
   if (!isWordDrawingAnchor(anchor)) throw new Error('Only floating DOCX drawings have a stacking order');
   const origin = readWordDrawingAnchor(anchor)!;
   if (origin.locked) throw new Error('DOCX drawing anchor is locked');

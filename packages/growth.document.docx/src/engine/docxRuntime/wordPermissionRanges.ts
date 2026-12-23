@@ -52,7 +52,8 @@ export function assertWordReadOnlyRangeEdit(word: Word, command: Command): void 
   }
   if (command.kind === 'word.replaceFoundRanges') {
     if (!Array.isArray(command.ranges) || !command.ranges.length || command.ranges.length>20000 ||
-      !command.ranges.every(r=>r && permissions.allows(r.paragraphId,r.startOffset,r.endOffset)))
+      !command.ranges.every((r:unknown)=>r && typeof r==='object' && 'paragraphId' in r && 'startOffset' in r && 'endOffset' in r
+        && permissions.allows(r.paragraphId,r.startOffset,r.endOffset)))
       throw new Error('替换结果超出了允许编辑的区间');
     return;
   }

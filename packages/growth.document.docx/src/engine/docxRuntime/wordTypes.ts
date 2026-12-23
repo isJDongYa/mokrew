@@ -1,6 +1,6 @@
 import type { RunProperties } from './ast/wordFormatting.js';
 import type {
-  OfficeAltChunkSourceElement, OoxmlDraftEntries, OoxmlPackageModel, OoxmlXmlAttribute,
+  OfficeAltChunkSourceElement, OoxmlDraftEntries, OoxmlXmlAttribute,
   OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlParent,
 } from '@mokrew/document/opc/ooxml/index';
 import type { OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -315,7 +315,7 @@ type WordCoreCommand =
     }>
   | Readonly<PictureGeometry & {
       readonly kind: 'word.insertImage';
-      paragraphId?:string;offset?:number;svgBase64?:string;
+      paragraphId?:string;offset?:number;svgBase64?:string;vectorTheme?:{name:string;color:string};
       readonly afterParagraphId?: string;
       readonly base64: string;
       readonly mimeType: 'image/png' | 'image/jpeg' | 'image/gif';
@@ -362,7 +362,10 @@ type WordCoreCommand =
       removeExtension?:{key:string;signature:string};
       restoreFilter?:{kind:'point';key:string;signature:string}|{plotIndex:number;index:number;kind:'series'|'categories'|'title'};
       plotSpacing?:{plotIndex:number;gapWidth?:number;gapDepth?:number;overlap?:number};axisLabelOffset?:{axisId:string;percent:number};
-      embeddedSeries?:WordChartSeriesEdit & {valueFormula?:string};
+      embeddedSeries?:Omit<WordChartSeriesEdit,'values'> & {
+        values?: readonly (number|null)[]; valueFormula?:string;
+        categoryLevel?:{levelIndex:number; pointIndex:number; expected:string; value:string};
+      };
       readonly drawingId: string;
       readonly title?: string;
       readonly legend?: Readonly<{
@@ -992,7 +995,7 @@ export interface WordPartChanges extends OoxmlPartDrafts {
   readonly documentPart: string;
   readonly numberingPart?: string;
   readonly stylePart?: string;
-  readonly sourcePackage: OoxmlPackageModel;
+  readonly sourcePackage: WordSessionSnapshot['container'];
   readonly importCache: Map<string, WordDonor>;
   inspect(path: string): OoxmlXmlDocument;
   peek(path: string): OoxmlXmlDocument | undefined;

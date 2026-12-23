@@ -1,3 +1,5 @@
+import type { OoxmlDraftEntries } from '@mokrew/document/opc/ooxml/index';
+import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import { OOXML_NAMESPACE, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import type { OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
 import { addWordImage, patchWordImageProperties } from './wordDocumentEditor.part07.js';
@@ -6,17 +8,17 @@ import { removeRelationshipAndUnusedPart } from './wordDocumentEditor.part08.js'
 import { removeWordWatermarkNodes, wordWatermarkNodes } from '../../wordWatermarks.js';
 import type { WordWatermarkXmlElement } from '../../wordWatermarks.js';
 
-type Commands = Record<string,unknown>;
+type Commands = WordCommand<'word.setSectionWatermark'>;
 type Options = { type: 'remove' } | { type: 'text'; text: string; color: string; rotation: number; opacity: number }
-  | { type: 'picture'; fileName: string; base64: string; mimeType: string; width: number; height: number; opacity: number; washout:boolean };
-type StoryContext = { root: WordWatermarkXmlElement; wordNamespace: string; wordPrefix: string };
+  | { type: 'picture'; fileName: string; base64: string; mimeType: import('../../wordCommandInputs.js').ImageData['mimeType']; width: number; height: number; opacity: number; washout:boolean };
+type StoryContext = WordAstContext;
 const raw = (name: string) => ooxmlName('',name,'');
 const childElements = (node: WordWatermarkXmlElement): WordWatermarkXmlElement[] =>
   node.children.filter((child): child is WordWatermarkXmlElement => child.kind === 'element');
 const within = (node: WordWatermarkXmlElement,name: string): WordWatermarkXmlElement[] =>
   childElements(node).flatMap(child=>child.name.localName===name ? [child] : within(child,name));
 const make = (kind: ReturnType<typeof ooxmlName>): WordWatermarkXmlElement =>
-  ooxmlElement(kind) as unknown as WordWatermarkXmlElement;
+  ooxmlElement(kind);
 
 export function wordWatermarkRequest(command: Commands): Options {
   if (command.watermark === 'remove') return {type:'remove'};
@@ -94,15 +96,15 @@ function textShape(context: StoryContext, option: Extract<Options,{type:'text'}>
   return node('w:p',{...declarations,'mc:Ignorable':'wsh w14'},[node('w:r',{},[node('w:drawing',{},[anchor])])]);
 }
 
-function pictureShape(entries: Map<string,Uint8Array>,path: string,context: StoryContext,
+function pictureShape(entries: OoxmlDraftEntries,path: string,context: StoryContext,
   option: Extract<Options,{type:'picture'}>): void {
-  const paragraph = addWordImage(entries,path,context as Parameters<typeof addWordImage>[2],{...option,alt:'Picture watermark'} as Parameters<typeof addWordImage>[3]) as WordWatermarkXmlElement;
+  const paragraph = addWordImage(entries,path,context,{...option,alt:'Picture watermark'});
   context.root.children.push(paragraph);
   const info=within(paragraph,'docPr')[0]!;
   setOoxmlAttribute(info,raw('name'),'MokrewWatermarkPicture');
-  patchWordImageProperties(entries,path,context as Parameters<typeof patchWordImageProperties>[2],{
+  patchWordImageProperties(entries,path,context,{
     drawingId:getOoxmlAttribute(info,'','id')!, placement:'floating',wrap:'none',behindText:true,
-  } as Parameters<typeof patchWordImageProperties>[3]);
+  });
   const anchor=within(paragraph,'anchor')[0]!;
   for (const name of ['positionH','positionV']) {
     const position=within(anchor,name)[0]!;
@@ -123,7 +125,7 @@ function pictureShape(entries: Map<string,Uint8Array>,path: string,context: Stor
   }
 }
 
-export function updateWordHeaderWatermark(entries: Map<string,Uint8Array>,path: string,context: StoryContext, option: Options): string[] {
+export function updateWordHeaderWatermark(entries: OoxmlDraftEntries,path: string,context: StoryContext, option: Options): string[] {
   const marks=wordWatermarkNodes(context.root);
   removeWordWatermarkNodes(context.root,marks);
   if (option.type==='text') context.root.children.push(textShape(context,option));

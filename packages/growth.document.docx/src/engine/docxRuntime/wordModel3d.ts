@@ -87,10 +87,13 @@ function modelClips(bytes:Uint8Array) {
     }
     i+=8+length;
   }
-  let model:unknown;
-  try {model=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(20,20+size)))}
-  catch {return}
-  if(!record(model)||!record(model.asset)||model.asset.version!=='2.0' || model.animations!==undefined && !Array.isArray(model.animations))return;
+  let model;
+  try {
+    const decoded:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(20,20+size)));
+    if (!record(decoded)) return;
+    model=decoded;
+  } catch {return}
+  if(!record(model.asset)||model.asset.version!=='2.0' || model.animations!==undefined && !Array.isArray(model.animations))return;
   const buffer=at(array(model.buffers),0);
   const local=buffer && buffer.uri===undefined && typeof buffer.byteLength==='number' && Number.isSafeInteger(buffer.byteLength)
     && buffer.byteLength>0 && bin>=buffer.byteLength && bin-buffer.byteLength<4 ? buffer.byteLength:0;

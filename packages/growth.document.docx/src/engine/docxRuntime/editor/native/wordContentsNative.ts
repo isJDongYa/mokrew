@@ -1,5 +1,5 @@
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
-import type { OoxmlQualifiedName, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlQualifiedName, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE, findOoxmlElements, getOoxmlAttribute, ooxmlName } from '@mokrew/document/opc/ooxml/index';
 import { markLinkedFieldRefresh } from './wordLinkedFieldNative.js';
 import { collectWordContentsGroups, contentsOwners, contentsTag } from '../../wordContentsGroups.js';
@@ -147,23 +147,23 @@ export function writeWordHeadingContents(context: WordAstContext, command: WordC
     }
 }
 
-function hasReplaceableContentsBoundary(group: Record<string, any>) {
+function hasReplaceableContentsBoundary(group: ReturnType<typeof collectWordContentsGroups>[number]) {
     // A field delimiter may share the same run with ordinary text. Inspect
     // siblings at every depth, including the run itself, before replacing it.
-    const cleanEdge = (node: OoxmlXmlElement, delimiter: OoxmlXmlElement, reverse: boolean) => {
+    const cleanEdge = (node: OoxmlXmlNode, delimiter: OoxmlXmlElement, reverse: boolean) => {
         if (node === delimiter) return true;
         if (node.kind !== 'element') return false;
         for (const child of reverse ? [...node.children].reverse() : node.children) {
             if (child.kind === 'element' && (isWord(child, 'pPr') || isWord(child, 'rPr'))) continue;
             if (child.kind === 'text' && !child.value.trim()) continue;
-            return cleanEdge(child as OoxmlXmlElement, delimiter, reverse);
+            return cleanEdge(child, delimiter, reverse);
         }
         return false;
     };
     if (!cleanEdge(group.start, group.begin, false) || !cleanEdge(group.end, group.close, true)) return false;
     const protectedNames = new Set(['bookmarkStart', 'bookmarkEnd', 'commentRangeStart', 'commentRangeEnd', 'ins', 'del', 'moveFrom', 'moveTo',
         'sdt', 'drawing', 'pict', 'object', 'sectPr', 'rPrChange', 'pPrChange', 'footnoteReference', 'endnoteReference', 'commentReference']);
-    return group.paragraphs.every((paragraph: Record<string, any>) => [...protectedNames].every(name =>
+    return group.paragraphs.every(paragraph => [...protectedNames].every(name =>
         !findOoxmlElements(paragraph, paragraph.name.namespaceUri, name).length));
 }
 

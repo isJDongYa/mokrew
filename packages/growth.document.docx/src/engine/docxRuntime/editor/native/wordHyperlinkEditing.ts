@@ -19,8 +19,8 @@ export function writeWordHyperlink(context: WordAstContext, paragraph: OoxmlXmlE
   const relationship = wordRelationshipNamespace(context);
   const existingId = getOoxmlAttribute(hyperlink, relationship, 'id');
   const anchor = getOoxmlAttribute(hyperlink, context.wordNamespace, 'anchor');
-  const existing = existingId && partRelationshipById(context.partChanges, context.partPath, existingId, true);
-  const current = (existing as Exclude<typeof existing, "" | false | 0>)?.targetMode === 'External' ? (existing as Exclude<typeof existing, "" | false | 0>)!.target : anchor && '#' + anchor;
+  const existing = existingId ? partRelationshipById(context.partChanges, context.partPath, existingId, true) : undefined;
+  const current = existing?.targetMode === 'External' ? existing.target : anchor && '#' + anchor;
   if (!hyperlink || current !== command.expectedHref) throw new Error('The Word hyperlink changed. Select it again.');
   if (command.href === null) {
     paragraph.children.splice(paragraph.children.indexOf(hyperlink), 1, ...hyperlink.children);
@@ -32,25 +32,25 @@ export function writeWordHyperlink(context: WordAstContext, paragraph: OoxmlXmlE
     setOoxmlAttribute(hyperlink, wordName(context, 'anchor'), getOoxmlAttribute(target, context.wordNamespace, 'anchor'));
     setOoxmlAttribute(hyperlink, wordName(context, 'docLocation'), undefined);
   }
-  releaseLink(context,relationship,existingId,existing as Parameters<typeof releaseLink>[3]);
+  releaseLink(context,relationship,existingId,existing);
 }
 
-function releaseLink(context: WordAstContext,relationship: string,existingId: string | undefined,existing: Record<string, any> | undefined) {
+function releaseLink(context: WordAstContext,relationship: string,existingId: string | undefined,existing: ReturnType<typeof partRelationshipById>) {
   if (!existingId || !existing?.type.endsWith('/hyperlink')) return;
   let referenced = false;
   visit(context.root, node => { if (getOoxmlAttribute(node, relationship, 'id') === existingId) referenced = true });
   if (!referenced) removePartRelationship(context.partChanges, context.partPath, existingId);
 }
 
-export function writePictureLink(context: WordAstContext,properties: OoxmlXmlElement,ns: string,change: Record<string, any>){
+export function writePictureLink(context: WordAstContext,properties: OoxmlXmlElement,ns: string,change: NonNullable<WordCommand<'word.setImageProperties'>['pictureLink']>){
   const rel=wordRelationshipNamespace(context);
   const links=childOoxmlElements(properties,ns,'hlinkClick');
   if(links.length>1)throw new Error('The picture has multiple link targets');
   let node=links[0];
   const oldId=node&&getOoxmlAttribute(node,rel,'id');
-  const old=oldId&&partRelationshipById(context.partChanges,context.partPath,oldId,true);
-  if(node&&(!(old as Exclude<typeof old, "" | false | 0>)?.type.endsWith('/hyperlink')||(old as Exclude<typeof old, "" | false | 0>)!.targetMode!=='External'))throw new Error('This picture action is not an editable link');
-  if(change?.expectedHref!==(old as Exclude<typeof old, "" | false | 0>)?.target)throw new Error('The picture link changed. Select the picture again.');
+  const old=oldId ? partRelationshipById(context.partChanges,context.partPath,oldId,true) : undefined;
+  if(node&&(!old?.type.endsWith('/hyperlink')||old.targetMode!=='External'))throw new Error('This picture action is not an editable link');
+  if(change?.expectedHref!==old?.target)throw new Error('The picture link changed. Select the picture again.');
   if(change.href===null){
     if(node)properties.children.splice(properties.children.indexOf(node),1);
   }else{
@@ -69,5 +69,5 @@ export function writePictureLink(context: WordAstContext,properties: OoxmlXmlEle
     if(change.tip!==undefined)setOoxmlAttribute(node,ooxmlName('','tooltip',''),change.tip||undefined);
     if(change.history!==undefined)setOoxmlAttribute(node,ooxmlName('','history',''),change.history?'1':'0');
   }
-  releaseLink(context,rel,oldId,old as Parameters<typeof releaseLink>[3]);
+  releaseLink(context,rel,oldId,old);
 }

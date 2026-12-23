@@ -35,8 +35,8 @@ import { saveTimeProperty } from './opc/coreProperties.js';
 import { readDocxXmlPart } from './parser/xmlPart.js';
 import { createDocxXmlPartDraft } from './ast/xmlPart.js';
 import { bindDerivedPlan } from './editor/derivedPlan.js';
-import { exportWordMailMerge } from './wordMailMergeOutput.js';
-import { projectWordMailMergeRecord } from './wordMailMergeRuntime.js';
+import { type WordMailMergeExportRequest, exportWordMailMerge } from './wordMailMergeOutput.js';
+import { type WordMailMergeOptions, projectWordMailMergeRecord } from './wordMailMergeRuntime.js';
 import { readWordFontPart } from './parser/wordFontPart.js';
 import { readWordPackage } from './parser/wordPackage.js';
 import { inspectWordSourceAttributes, wordSourceParts } from './wordSourceAttributes.js';
@@ -864,14 +864,14 @@ function sessionFromAst(filePath: string, documentAst: WordSessionSnapshot, sour
       signal?.throwIfAborted();
       publish(compileDocxArchive(ast as Parameters<typeof compileDocxArchive>[0],entries));
     },
-    exportMailMerge(request: Record<string, any>, resourceUrlBuilder: (...args: any[]) => string, signal: AbortSignal) {
+    exportMailMerge(request: WordMailMergeExportRequest, resourceUrlBuilder: Parameters<typeof projectDocxDocumentAst>[2], signal: AbortSignal) {
       requireOpen();
       if (encryptedSource) throw new Error('Export from an explicitly decrypted DOCX copy before merging recipients');
-      return exportWordMailMerge(documentAst as WordSessionSnapshot, sourceEntries, filePath, request, options.clock, activeSignal(signal), resourceUrlBuilder);
+      return exportWordMailMerge(documentAst, sourceEntries, filePath, request, options.clock, activeSignal(signal), resourceUrlBuilder);
     },
-    previewMailMerge(request: Record<string, any> = {}, resourceUrlBuilder: (...args: any[]) => string) {
+    previewMailMerge(request: WordMailMergeOptions = {}, resourceUrlBuilder: Parameters<typeof projectDocxDocumentAst>[2]) {
       requireOpen();
-      return projectWordMailMergeRecord(documentAst as WordSessionSnapshot, sourceEntries, filePath, request, options.clock, resourceUrlBuilder);
+      return projectWordMailMergeRecord(documentAst, sourceEntries, filePath, request, options.clock, resourceUrlBuilder);
     },
     layoutStatus() {
       return {...layoutCounts,pending:layoutRequests.size};

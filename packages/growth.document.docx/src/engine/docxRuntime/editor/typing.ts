@@ -3,7 +3,7 @@ function singleGrapheme(text: string) {
   return keyboard.segment(text).containing(0)?.segment === text;
 }
 
-type Fields = Record<string, unknown>;
+type Fields = {kind?:string;startOffset?:number;endOffset?:number;paragraphId?:string;beforeInlinePictureId?:string;expectedLength?:number; text?:string; runs?:readonly import('../wordTypes.js').WordTextRunEdit[]};
 
 export type TypingRun = {
   id:string; key:string; end:number; revision:number; output:number; count:number;
@@ -18,7 +18,8 @@ export function typingRun(command:Fields, id:unknown, revision:number, output:nu
   const {startOffset,endOffset,text,runs,...details}=command;
   if (typeof startOffset!=='number' || endOffset!==startOffset || !Number.isSafeInteger(startOffset)
     || !command.paragraphId || command.beforeInlinePictureId || command.expectedLength !== undefined) return;
-  const run = Array.isArray(runs) && runs.length===1 ? runs[0] : undefined;
+  const run = runs?.length===1 ? runs[0] : undefined;
+  if (runs !== undefined && !Array.isArray(runs)) return;
   const value=run?.text ?? text;
   const burst=typingCount && typingCount > 1 && typeof value === 'string' && value.length === typingCount
     && /^[\p{L}\p{N}]{2,64}$/u.test(value) && command.kind === 'word.editTextSelection' && !run;

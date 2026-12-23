@@ -118,8 +118,7 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
         editWordBibliographyStyle(partChanges, command.stores, command.style);
         if (!command.edits.length) return;
     }
-    const context = parseWordAst(mainPartDraft, partPath, entries) as WordAstContext;
-    context.partChanges = partChanges;
+    const context: WordAstContext = { ...parseWordAst(mainPartDraft, partPath, entries), partChanges };
     if (command.kind === 'word.setMailMergeSource' || command.kind === 'word.setMailMergeMappings' || command.kind === 'word.writeMailMergeRecipientRules') {
         return writeWordMailMergeSettings(entries, partPath, context, command);
     }

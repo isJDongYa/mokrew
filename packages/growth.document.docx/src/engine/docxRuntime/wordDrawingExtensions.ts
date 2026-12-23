@@ -207,9 +207,10 @@ export function drawingExtensions(placement:Element|undefined,validPart:(id:stri
 }
 
 export function removeDrawingExtension(placement:Element,request:Extension,validPart:(id:string)=>boolean) {
+  const supplied=new Map(Object.entries(request ?? {}));
   const target=targets(placement,validPart).find(({extension})=>request && typeof request==='object' &&
-    Object.keys(request).length===Object.keys(extension).length &&
-    Object.entries(extension).every(([key,expected])=>Object.hasOwn(request,key)&&Reflect.get(request,key)===expected));
+    supplied.size===Object.keys(extension).length &&
+    Object.entries(extension).every(([key,expected])=>supplied.has(key)&&supplied.get(key)===expected));
   if(!target)throw new Error('图形扩展已更改，或不属于所选对象');
   // Keep the relationship and payload. They may be owned by another shape.
   target.parent.children.splice(target.parent.children.indexOf(target.node),1);

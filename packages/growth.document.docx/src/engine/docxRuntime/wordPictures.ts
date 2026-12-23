@@ -1,38 +1,39 @@
+import type { PictureCrop, PictureGeometry, WordPictureStyle } from './wordCommandInputs.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-core';
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 
-const sides = { left: 'l', top: 't', right: 'r', bottom: 'b' };
+type PictureTarget = NonNullable<ReturnType<typeof wordPicturePart>>;
 const drawingNamespaces = new Set<string>([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml]);
 const pictureNamespaces = new Set<string>([OOXML_NAMESPACE.picture, OOXML_NAMESPACE.strictPicture]);
-const directChild = (parent: OoxmlXmlElement, name: string, namespaces: Set<string>) => parent && childOoxmlElements(parent)
+const directChild = (parent: OoxmlXmlElement | undefined, name: string, namespaces: Set<string>) => parent && childOoxmlElements(parent)
   .find(node => node.name.localName === name && namespaces.has(node.name.namespaceUri));
 
 export function wordPicturePart(placement: OoxmlXmlElement | undefined) {
-  const graphic = directChild(placement!, 'graphic', drawingNamespaces);
-  const data = directChild(graphic!, 'graphicData', drawingNamespaces);
-  const picture = directChild(data!, 'pic', pictureNamespaces);
-  const fill = directChild(picture!, 'blipFill', pictureNamespaces);
-  const blip = directChild(fill!, 'blip', drawingNamespaces);
-  if (picture && fill && blip) return { picture, fill, blip, placement };
+  const graphic = directChild(placement, 'graphic', drawingNamespaces);
+  const data = directChild(graphic, 'graphicData', drawingNamespaces);
+  const picture = directChild(data, 'pic', pictureNamespaces);
+  const fill = directChild(picture, 'blipFill', pictureNamespaces);
+  const blip = directChild(fill, 'blip', drawingNamespaces);
+  if (placement && picture && fill && blip) return { picture, fill, blip, placement };
 }
 
-const drawingChild = (parent: OoxmlXmlElement, name: string) => directChild(parent,name,drawingNamespaces);
-const shape = (target: Record<string, any>) => directChild(target.picture,'spPr',pictureNamespaces);
+const drawingChild = (parent: OoxmlXmlElement | undefined, name: string) => directChild(parent,name,drawingNamespaces);
+const shape = (target: PictureTarget) => directChild(target.picture,'spPr',pictureNamespaces);
 const frameNamespaces = new Set<string>([OOXML_NAMESPACE.wordprocessingDrawing,OOXML_NAMESPACE.strictWordprocessingDrawing]);
-function pictureLocks(target: Record<string, any>) {
+function pictureLocks(target: PictureTarget) {
   const frame=directChild(target.placement,'cNvGraphicFramePr',frameNamespaces);
   const nonvisual=directChild(target.picture,'nvPicPr',pictureNamespaces);
-  const picture=directChild(nonvisual!,'cNvPicPr',pictureNamespaces);
-  return {frame,picture,locks:[drawingChild(frame!,'graphicFrameLocks'),drawingChild(picture!,'picLocks')].filter(Boolean)};
+  const picture=directChild(nonvisual,'cNvPicPr',pictureNamespaces);
+  return {frame,picture,locks:[drawingChild(frame,'graphicFrameLocks'),drawingChild(picture,'picLocks')].filter(node=>node!==undefined)};
 }
-export function readWordAspectLock(target: Record<string, unknown>) {
+export function readWordAspectLock(target: PictureTarget) {
   return pictureLocks(target).locks.some(lock=>['1','true','on'].includes(getOoxmlAttribute(lock,'','noChangeAspect')!));
 }
 
 // Both frame locks and picture locks are authored by desktop editors. Avoid a
 // second, conflicting value on unlock and preserve all unrelated lock flags.
-function writeAspectLock(target: Record<string, any>,locked: boolean) {
+function writeAspectLock(target: PictureTarget,locked: boolean) {
   if(typeof locked!=='boolean')throw new TypeError('The picture aspect lock must be a boolean');
   const {locks,frame,picture}=pictureLocks(target);
   if(locked&&!locks.length){
@@ -43,12 +44,12 @@ function writeAspectLock(target: Record<string, any>,locked: boolean) {
     parent.children.unshift(lock);
     locks.push(lock);
   }
-  for(const lock of locks)setOoxmlAttribute(lock!,ooxmlName('','noChangeAspect',''),locked?'1':undefined);
+  for(const lock of locks)setOoxmlAttribute(lock,ooxmlName('','noChangeAspect',''),locked?'1':undefined);
 }
 
 // Read only the direct picture shape. A grouped picture or an extension can
 // contain unrelated nested transforms and geometries.
-export function wordPictureMask(target: Record<string, unknown>) {
+export function wordPictureMask(target: PictureTarget) {
   const preset=drawingChild(shape(target)!,'prstGeom');
   const name=preset && getOoxmlAttribute(preset,'','prst');
   if (!name || name==='rect' || !hasDrawingShapePreset(name)) return;
@@ -59,12 +60,12 @@ export function wordPictureMask(target: Record<string, unknown>) {
   return {cropShape:name,...(adjustments.length?{cropAdjustments:adjustments}:{})};
 }
 
-export function writeWordPictureGeometry(target: Record<string, any>,command: Record<string, any>) {
+export function writeWordPictureGeometry(target: PictureTarget,command: PictureGeometry) {
   if(command.lockAspect!==undefined)writeAspectLock(target,command.lockAspect);
   if(command.cropShape===undefined && command.flipH===undefined && command.flipV===undefined)return;
   const props=shape(target);
   if(!props)throw new Error('Select a DrawingML picture with shape properties');
-  for (const key of ['flipH','flipV']) if(command[key]!==undefined){
+  for (const key of ['flipH','flipV'] as const) if(command[key]!==undefined){
     const transform=drawingChild(props,'xfrm');
     if(typeof command[key]!=='boolean'||!transform)throw new Error('A picture transform and a boolean flip flag are required');
     setOoxmlAttribute(transform,ooxmlName('',key,''),command[key]?'1':undefined);
@@ -85,14 +86,14 @@ function percentage(node: OoxmlXmlElement,key: string) {
   const raw=node && getOoxmlAttribute(node,'',key);
   return !raw ? 0 : raw.endsWith('%') ? Number(raw.slice(0,-1)) : Number(raw)/1000;
 }
-export function readWordPictureStyle(target: Record<string, any>) {
+export function readWordPictureStyle(target: PictureTarget) {
   const properties=shape(target);
-  const line=drawingChild(properties!,'ln');
-  const color=drawingChild(drawingChild(line!,'solidFill')!,'srgbClr');
-  const effects=drawingChild(properties!,'effectLst');
+  const line=drawingChild(properties,'ln');
+  const color=drawingChild(drawingChild(line,'solidFill')!,'srgbClr');
+  const effects=drawingChild(properties,'effectLst');
   const light=drawingChild(target.blip,'lum');
   const alpha=drawingChild(target.blip,'alphaModFix');
-  const result: Record<string, any>={};
+  const result: WordPictureStyle={};
   // DrawingML stores the remaining opacity. An absent amount defaults to 100%.
   if (alpha && getOoxmlAttribute(alpha,'','amt') !== undefined) {
     const amount=percentage(alpha,'amt');
@@ -103,7 +104,7 @@ export function readWordPictureStyle(target: Record<string, any>) {
     result.borderColor=getOoxmlAttribute(color,'','val');
     result.borderWidth=Number(getOoxmlAttribute(line,'','w')??12700)/12700;
   }
-  const shadow=drawingChild(effects!,'outerShdw'),glow=drawingChild(effects!,'glow');
+  const shadow=drawingChild(effects,'outerShdw'),glow=drawingChild(effects,'glow');
   if (shadow) {
     result.effect='shadow';
     result.shadowAngle=Number(getOoxmlAttribute(shadow,'','dir')??0)/60000;
@@ -117,17 +118,17 @@ export function readWordPictureStyle(target: Record<string, any>) {
     const source=drawingChild(glow,'srgbClr');
     if (source) result.glowColor=getOoxmlAttribute(source,'','val');
   }
-  const soft=drawingChild(effects!,'softEdge'),reflection=drawingChild(effects!,'reflection');
+  const soft=drawingChild(effects,'softEdge'),reflection=drawingChild(effects,'reflection');
   if (soft) result.softEdge=Number(getOoxmlAttribute(soft,'','rad'))/12700;
   if (reflection) {
     result.reflection=Number(getOoxmlAttribute(reflection,'','dist')??0)/12700;
     result.reflectionOpacity=getOoxmlAttribute(reflection,'','stA')===undefined?100:percentage(reflection,'stA');
     result.reflectionLength=getOoxmlAttribute(reflection,'','endPos')===undefined?100:percentage(reflection,'endPos');
   }
-  const camera=drawingChild(drawingChild(properties!,'scene3d')!,'camera');
+  const camera=drawingChild(drawingChild(properties,'scene3d')!,'camera');
   if (camera) {
     const preset=getOoxmlAttribute(camera,'','prst');
-    if (['orthographicFront','perspectiveFront'].includes(preset!)) {
+    if (preset==='orthographicFront' || preset==='perspectiveFront') {
       const rotation=drawingChild(camera,'rot');
       const turn=(key: string)=>{
         const angle=rotation?Number(getOoxmlAttribute(rotation,'',key))/60000:0;
@@ -147,11 +148,11 @@ export function readWordPictureStyle(target: Record<string, any>) {
 }
 
 // Only touch the selected DrawingML properties. Keep embedded media, relationships and unrelated effects.
-export function writeWordPictureStyle(target: Record<string, any>,changes: Record<string, any>) {
+export function writeWordPictureStyle(target: PictureTarget,changes: WordPictureStyle) {
   const props=shape(target);
   if (!props || !changes || typeof changes!=='object') throw new Error('Cannot style this picture');
   const {blip}=target;
-  const draw=(name: string,attrs: Record<string, any>={},children: OoxmlXmlElement[]=[])=>{
+  const draw=(name: string,attrs: Record<string, string|number>={},children: OoxmlXmlElement[]=[])=>{
     const node=ooxmlElement(ooxmlName(blip.name.prefix,name,blip.name.namespaceUri));
     for (const [attr,value] of Object.entries(attrs)) setOoxmlAttribute(node,ooxmlName('',attr,''),String(value));
     node.children.push(...children);
@@ -171,7 +172,7 @@ export function writeWordPictureStyle(target: Record<string, any>,changes: Recor
     if (!Number.isFinite(n)||n<0||n>max) throw new RangeError('Invalid drawing effect value');
     return n;
   };
-  const points=(n: any)=>Math.round(range(n,96)*12700);
+  const points=(n: number)=>Math.round(range(n,96)*12700);
   if (transparency!==undefined) {
     if (!Number.isFinite(transparency)||transparency<0||transparency>100) throw new RangeError('Invalid picture transparency');
     const remaining=100_000-Math.round(transparency*1000);
@@ -179,9 +180,9 @@ export function writeWordPictureStyle(target: Record<string, any>,changes: Recor
     replace(blip,'alphaModFix',remaining===100_000?undefined:draw('alphaModFix',{amt}),['extLst']);
   }
   if (borderWidth!==undefined) {
-    if (!Number.isFinite(borderWidth)||borderWidth<0||borderWidth>96||borderWidth && !/^[a-f0-9]{6}$/iu.test(borderColor))
+    if (!Number.isFinite(borderWidth)||borderWidth<0||borderWidth>96||borderWidth && (!borderColor || !/^[a-f0-9]{6}$/iu.test(borderColor)))
       throw new Error('Invalid DOCX picture border');
-    const line=borderWidth?draw('ln',{w:Math.round(borderWidth*12700)},[draw('solidFill',{},[draw('srgbClr',{val:borderColor})])]):undefined;
+    const line=borderWidth && borderColor?draw('ln',{w:Math.round(borderWidth*12700)},[draw('solidFill',{},[draw('srgbClr',{val:borderColor})])]):undefined;
     replace(props,'ln',line,['effectLst','effectDag','scene3d','sp3d','extLst']);
   }
   if (changes.camera!==undefined) {
@@ -234,30 +235,31 @@ export function writeWordPictureStyle(target: Record<string, any>,changes: Recor
     replace(blip,'biLevel',threshold==null?undefined:draw('biLevel',{thresh:value(range(threshold,100))}),['lum','extLst']);
   }
   if (brightness!==undefined||contrast!==undefined) {
-    if (![brightness,contrast].every(n=>Number.isFinite(n)&&Math.abs(n)<=100)) throw new Error('Invalid picture adjustments');
+    if (brightness===undefined || contrast===undefined || ![brightness,contrast].every(n=>Number.isFinite(n)&&Math.abs(n)<=100)) throw new Error('Invalid picture adjustments');
     replace(blip,'lum',brightness||contrast?draw('lum',{bright:value(brightness),contrast:value(contrast)}):undefined,['extLst']);
   }
 }
 
-export function readWordPictureCrop(fill: any) {
+export function readWordPictureCrop(fill: OoxmlXmlElement|undefined): PictureCrop|undefined {
   const source = directChild(fill, 'srcRect', drawingNamespaces);
   if (!source) return undefined;
-  return Object.fromEntries(Object.entries(sides).map(([side, localName]) => {
+  function offset(localName: string) {
     const token = getOoxmlAttribute(source, '', localName)?.trim() ?? '';
     const value = /^-?[0-9]+$/u.test(token) ? Number(token) / 1000
       : /^-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)%$/u.test(token) ? Number(token.slice(0, -1)) : 0;
-    return [side, Number.isFinite(value) ? value : 0];
-  }));
+    return Number.isFinite(value) ? value : 0;
+  }
+  return {left: offset('l'), top: offset('t'), right: offset('r'), bottom: offset('b')};
 }
 
-export function writeWordPictureCrop({ fill, blip }: Record<string, any>, crop: Record<string, any>) {
+export function writeWordPictureCrop({ fill, blip }: PictureTarget, crop: PictureCrop) {
   if (!crop || typeof crop !== 'object' || Array.isArray(crop)) throw new TypeError('Invalid DOCX picture crop');
-  const entries = Object.entries(sides).map(([side, localName]) => {
+  function offset(side: keyof PictureCrop) {
     const value = crop[side];
     if (!Number.isFinite(value) || value < -100 || value > 100) throw new TypeError(`Invalid DOCX picture crop ${side}`);
-    return [localName, Math.round(value * 1000)];
-  });
-  const offsets = Object.fromEntries(entries);
+    return Math.round(value * 1000);
+  }
+  const offsets = {l:offset('left'), t:offset('top'), r:offset('right'), b:offset('bottom')};
   if (offsets.l + offsets.r >= 100_000 || offsets.t + offsets.b >= 100_000) {
     throw new RangeError('The DOCX picture crop must leave a visible area');
   }
@@ -266,8 +268,8 @@ export function writeWordPictureCrop({ fill, blip }: Record<string, any>, crop: 
     source = ooxmlElement(ooxmlName(blip.name.prefix, 'srcRect', blip.name.namespaceUri));
     fill.children.splice(fill.children.indexOf(blip) + 1, 0, source);
   }
-  for (const [localName, value] of entries) {
-    setOoxmlAttribute(source, ooxmlName('', localName as string, ''), source.name.namespaceUri === OOXML_NAMESPACE.strictDrawingml
-      ? String((value! as number) / 1000) + '%' : String(value));
+  for (const [localName, value] of Object.entries(offsets)) {
+    setOoxmlAttribute(source, ooxmlName('', localName, ''), source.name.namespaceUri === OOXML_NAMESPACE.strictDrawingml
+      ? String(value / 1000) + '%' : String(value));
   }
 }

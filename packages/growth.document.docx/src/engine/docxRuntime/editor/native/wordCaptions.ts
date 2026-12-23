@@ -32,12 +32,12 @@ export function writeWordCaption(context: WordAstContext, command: WordCommand<'
 
 export function writeWordCaptionReference(context: WordAstContext, command: WordCommand<'word.writeCaptionReference'>) {
     const caption = requireParagraph(context, command.sourceParagraphId);
-    let bounds;
+    let bounds: CaptionBounds | undefined;
     if (command.sequenceOrdinal !== undefined) {
-        const sequence = fieldTargets(caption, activeWordElements(context))[command.sequenceOrdinal]!;
+        const sequence = fieldTargets(caption, activeWordElements(context))[command.sequenceOrdinal];
         const simple = sequence?.kind === 'simple';
-        const instruction = simple ? wordFieldValue(sequence.field, 'instr') : sequence?.instructionTexts!.map(wordFieldText).join('');
-        if (!sequence || sequence.preserveReason || (sequence as Record<string, any>).hiddenByParent || instruction?.trim() !== command.sequenceInstruction)
+        const instruction = simple ? wordFieldValue(sequence.field, 'instr') : sequence?.instructionTexts.map(wordFieldText).join('');
+        if (!sequence || sequence.preserveReason || sequence.kind==='complex' && sequence.hiddenByParent || instruction?.trim() !== command.sequenceInstruction)
             throw new Error('The referenced caption sequence changed');
         // Wrap the actual SEQ, including both controls in a complex field. A mark
         // inside the cached result would disappear on the next field refresh.
@@ -53,11 +53,12 @@ export function writeWordCaptionReference(context: WordAstContext, command: Word
         bounds = { start:command.includeLabel ? undefined : start, end };
     }
     if (command.descriptionStart !== undefined) bounds = { from:command.descriptionStart, to:command.descriptionStart+command.result.length };
-    const name = command.bookmark ?? bookmarkCaption(context, caption, bounds as Parameters<typeof bookmarkCaption>[2]);
+    const name = command.bookmark ?? bookmarkCaption(context, caption, bounds);
     insertWordField(context, { ...command, kind:'word.insertField', representation: 'simple', instruction: 'REF ' + name + (command.hyperlink ? ' \\h' : ''), result: command.result });
 }
 
-function bookmarkCaption(context: WordAstContext, paragraph: OoxmlXmlElement, bounds?: {from: number; to: number; start?: number; end?: number}) {
+type CaptionBounds = {from:number; to:number} | {start?:number; end:number};
+function bookmarkCaption(context: WordAstContext, paragraph: OoxmlXmlElement, bounds?: CaptionBounds) {
     const existing = findOoxmlElements(context.root, context.wordNamespace, 'bookmarkStart');
     const allNames = new Set(existing.map(node => getOoxmlAttribute(node, context.wordNamespace, 'name')?.toLowerCase()));
     const ids = new Set([...existing, ...findOoxmlElements(context.root, context.wordNamespace, 'bookmarkEnd')]
@@ -65,14 +66,14 @@ function bookmarkCaption(context: WordAstContext, paragraph: OoxmlXmlElement, bo
     let name;
     do { name = '_RefCaption' + randomWordId(); } while (allNames.has(name.toLowerCase()));
     const id = nextNumericId(ids, 0);
-    if ((bounds as Record<string, any>)?.from !== undefined) {
-        insertWordBookmark(context, {name,bookmarkId:id,startOffset:(bounds! as Record<string, any>).from,endOffset:(bounds! as Record<string, any>).to},paragraph);
+    if (bounds && 'from' in bounds) {
+        insertWordBookmark(context, {name,bookmarkId:id,startOffset:bounds.from,endOffset:bounds.to},paragraph);
         return name;
     }
     const start = wordElement(context, 'bookmarkStart', [wordAttribute(context, 'id', id), wordAttribute(context, 'name', name)]);
     const end = wordElement(context, 'bookmarkEnd', [wordAttribute(context, 'id', id)]);
     const properties = directWordChild(paragraph, 'pPr');
-    paragraph.children.splice(bounds ? bounds.end! + 1 : paragraph.children.length, 0, end);
+    paragraph.children.splice(bounds ? bounds.end + 1 : paragraph.children.length, 0, end);
     paragraph.children.splice(bounds?.start ?? (properties ? paragraph.children.indexOf(properties) + 1 : 0), 0, start);
     return name;
 }

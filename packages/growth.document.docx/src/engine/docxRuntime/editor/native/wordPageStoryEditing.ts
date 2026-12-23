@@ -201,10 +201,10 @@ export function writeWordPageStory(entries: OoxmlDraftEntries, documentPartPath:
         root.children[marker]=image;
       } else root.children.splice(marker+1,0,image);
     }
-    const unused = command.action === 'watermark' && command.options ? updateWordHeaderWatermark(entries as Map<string, Uint8Array<ArrayBufferLike>>, target!, storyContext, command.options) : [];
+    const unused = command.action === 'watermark' && command.options ? updateWordHeaderWatermark(entries, target!, storyContext, command.options) : [];
     if (!childOoxmlElements(root).length) root.children.push(wordElement(storyContext, 'p'));
     parts.write(target!, doc);
-    if (unused.length) cleanUnusedWatermarkParts(parts, target!, root as Parameters<typeof cleanUnusedWatermarkParts>[2], unused);
+    if (unused.length) cleanUnusedWatermarkParts(parts, target!, root, unused);
   }
   return target;
 }
@@ -252,7 +252,7 @@ function retireStoryImages(parts: WordPartChanges, path: string, root: OoxmlXmlE
   const targets = new Set(owner.relationships.filter((rel) => rel.targetMode === 'Internal'
     && rel.type === namespace + '/image' && ids.has(rel.id)).map((rel) => rel.resolvedTarget));
   if (!targets.size) return;
-  for (const part of (model as typeof model & {parts: {path: string; contentType: string}[]}).parts) {
+  for (const part of model.parts) {
     if (targets.has(part.path) && part.contentType?.startsWith('image/')
         && !model.relationshipSets.some((set) => set.sourcePart === part.path))
       removePartIfUnreferenced(parts, part.path);
@@ -279,7 +279,7 @@ export function writeWordSectionWatermarks(entries: OoxmlDraftEntries, documentP
   const settings = openWordSettingsPart(documentPartPath, context);
   const on = (property: OoxmlXmlElement | undefined) => property && !['0','false','off'].includes(getOoxmlAttribute(property, context.wordNamespace, 'val') || '');
   const even = on(settings && directWordChild(settings.root, 'evenAndOddHeaders'));
-  const getReference = (section: Record<string, any>, type: string) => storyReference(section, context, 'header', type);
+  const getReference = (section: OoxmlXmlElement, type: string) => storyReference(section, context, 'header', type);
   const resolve = (index: number, type: string) => {
     const reference = sections.slice(0,index+1).reverse().map(section => getReference(section,type)).find(Boolean);
     const id = reference && relationshipId(reference,context);
@@ -310,7 +310,7 @@ export function writeWordSectionWatermarks(entries: OoxmlDraftEntries, documentP
   }
 }
 
-function storyReference(section: Record<string, any>, context: WordAstContext, story: string, type: string) {
+function storyReference(section: OoxmlXmlElement, context: WordAstContext, story: string, type: string) {
   return childOoxmlElements(section).find(node => isWord(node, story + 'Reference')
     && (getOoxmlAttribute(node, context.wordNamespace, 'type') ?? 'default') === type);
 }
@@ -467,12 +467,13 @@ function removePageNumbers(root: OoxmlXmlElement, context: WordAstContext, inspe
 function decorateStory(root: OoxmlXmlElement,context: WordAstContext,command: StoryEdit) {
   const {paragraph}=getStoryParagraph(root,context,command.paragraph);
   if (command.pageText !== undefined) {
-    const templates = {
+    const templates: Record<string,string[]> = {
       dash: ['－ ', 'PAGE', ' －'], current: ['第 ', 'PAGE', ' 页'],
       total: ['共 ', 'NUMPAGES', ' 页'], both: ['第 ', 'PAGE', ' 页 共 ', 'NUMPAGES', ' 页'],
     };
-    if (!Object.hasOwn(templates,command.pageText)) throw new Error('Invalid DOCX page text template');
-    for (const value of (templates as Record<string, any>)[command.pageText]) {
+    const tokens=templates[command.pageText];
+    if (!tokens || !Object.hasOwn(templates,command.pageText)) throw new Error('Invalid DOCX page text template');
+    for (const value of tokens) {
       if (value==='PAGE' || value==='NUMPAGES') {
         paragraph.children.push(wordElement(context,'fldSimple',[wordAttribute(context,'instr',' '+value+' ')],
           [createRun(context,{text:'1'})]));

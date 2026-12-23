@@ -2,7 +2,7 @@ import type {
   WordAstContext, WordAstView, WordDocumentEditCommand, WordMoveRange, WordPartChanges, WordSettingsPart,
   WordTextRunEdit,
 } from '../../wordTypes.js';
-import type { OoxmlDraftEntries, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlEntrySource, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
 import { setNativeParagraphId } from './wordAttributeNames.js';
 import { modelNamespaces } from '../../ast/wordMarkup.js';
 import { newWordPart } from '../../ast/wordNodes.js';
@@ -499,7 +499,7 @@ function restoreRejectedDeletionText(context: WordAstView, node: OoxmlXmlNode, r
     };
 }
 
-function parseWordAst(document: OoxmlXmlDocument, partPath: string, entries: OoxmlDraftEntries): Omit<WordAstContext, "partChanges"> {
+function parseWordAst<Entries extends OoxmlEntrySource>(document: OoxmlXmlDocument, partPath: string, entries: Entries) {
     const root = document.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'document');
     if (!root)
         throw new Error(`DOCX document root is missing: ${partPath}`);

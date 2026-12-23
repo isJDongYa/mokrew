@@ -19,10 +19,8 @@ const mappingKeys: Record<string, string> = {
 };
 const hex = (value: unknown) => typeof value === 'string' && /^[0-9a-f]{6}$/iu.test(value) ? value.toUpperCase() : undefined;
 
-type XmlName = ReturnType<typeof ooxmlName>;
-export type WordThemeElement = { kind: 'element'; name: XmlName; attributes: {name: XmlName; value: string}[];
-  children: (WordThemeElement | {kind: string; value?: string})[] };
-type WordThemeDocument = { children?: { kind: string; name?: XmlName }[] };
+export type WordThemeElement = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
+type WordThemeDocument = import('@mokrew/document/opc/ooxml/index').OoxmlXmlDocument;
 type WordThemePalette = {
   palette: Record<WordThemeSlot,string>;
   authored: boolean;
@@ -35,10 +33,10 @@ type WordThemePalette = {
   drawingOptions?: ReturnType<typeof themeDrawingOptions>;
 };
 
-export function wordThemeRoot(document: unknown): WordThemeElement | undefined {
-  const root = (document as WordThemeDocument | undefined)?.children?.find(node => node.kind === 'element' && node.name?.localName === 'theme'
+export function wordThemeRoot(document: WordThemeDocument|undefined): WordThemeElement | undefined {
+  const root = document?.children.find((node):node is WordThemeElement => node.kind === 'element' && node.name?.localName === 'theme'
     && ([OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(node.name.namespaceUri));
-  return root as WordThemeElement | undefined;
+  return root;
 }
 
 export const themeNamespace = 'http://schemas.microsoft.com/office/thememl/2012/main';
@@ -96,7 +94,7 @@ function drawingColors(palette:WordThemePalette['palette'], mappings:WordThemePa
   return effective;
 }
 
-export function parseWordThemePalette(document: unknown, mapping: WordThemeElement | undefined) {
+export function parseWordThemePalette(document: WordThemeDocument|undefined, mapping: WordThemeElement | undefined) {
   const palette = { ...wordDefaultPalette };
   const root = wordThemeRoot(document);
   const ns = root?.name.namespaceUri;
