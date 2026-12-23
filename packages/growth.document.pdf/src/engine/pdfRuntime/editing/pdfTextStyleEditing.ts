@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import { privateValue, legacyPdfKey } from '../privateEntries.js';
 import { pdfShapeMap } from '../content/pdfShapedSpan.js';
 import { decodePdfTextString, encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
@@ -122,7 +123,7 @@ function checkInlineClearance(run:NativeRun,others:NativeRun[],before:number,aft
     '，需要 '+Number(edge.toFixed(2))+' 个文字单位。请减小字号或字距。'),{code:'PDF_TEXT_COLLISION'});
 }
 
-export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBonds: unknown, inspect?:'layout'|'style'|'replacement') {
+export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBonds: PdfEnvironment | undefined, inspect?:'layout'|'style'|'replacement') {
   validatePdfReplaceTextCommand({...command,text:''});
   const replacing=command.kind==='pdf.replaceTextWithFont';
   const reflowing=command.kind==='pdf.reflowTextBlock';
@@ -177,7 +178,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
   let hasTextClip=false;
   let measuredAdvance=0;
   let appearance:{color:number[];opacity:number}|undefined;
-  interpretPdfPage('text-style.pdf',document,page,undefined,environmentBonds as Record<string, unknown>,undefined,undefined,{
+  interpretPdfPage('text-style.pdf',document,page,undefined,environmentBonds,undefined,undefined,{
     operator(_value:unknown,ref:Ref|undefined,index:number,_resources:unknown,graphics:{fillColor:number[];fillAlpha:number},path: {pathOpen:boolean}) {
       if (ref && objectKey(ref.objectNumber,ref.generationNumber)===key && index===operation) {
         pathOpen=path.pathOpen;
@@ -261,7 +262,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
     const fonts=pdfDictFromValue(model.resolve(page.resources.entries.Font));
     const dictionary=pdfDictFromValue(model.resolve(fonts?.entries[(originalFont! as { value?: string }).value!]));
     if (!dictionary) throw new Error('找不到文字块应用直接式样前的字体。');
-    const font=createPdfFontDefinition(model.objects,(originalFont! as { value?: string }).value!,dictionary,null,environmentBonds as Record<string, unknown>);
+    const font=createPdfFontDefinition(model.objects,(originalFont! as { value?: string }).value!,dictionary,null,environmentBonds);
     const originalText=encodePdfTextForFont(decoded.text.slice(command.start,command.end),font);
     const restored=[node('BT'),node('Tf',[originalFont,size]),node('Tc',[charSpacing]),node('Tw',[wordSpacing]),
       node('Tz',[horizontalScale]),node('Ts',[rise]),node('Tr',[0]),node('TL',[leading]),

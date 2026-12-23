@@ -1,7 +1,7 @@
 type Location={components?:number;operator:string;operatorIndex:number;nodeId?:string;stream?:number[];intent:string};
 type Fallback={reason:string;alternate?:string;intent?:string;rejectedAlternate?:string;ref?:{objectNumber:number;generationNumber:number}};
-type Event={alternate?:string;derivedFromOperands?:boolean;message?:string;colorOperators:Location[];affected:Location[];truncated?:boolean};
-type State={strokeColorIssue?:Event;fillColorIssue?:Event};
+export type ColorFallbackEvent={alternate?:string;derivedFromOperands?:boolean;message?:string;colorOperators:Location[];affected:Location[];truncated?:boolean};
+type State={strokeColorIssue?:ColorFallbackEvent;fillColorIssue?:ColorFallbackEvent};
 const stroke=new Set(['S','s','B','b','B*','b*']);
 const fill=new Set(['f','f*','F','B','b','B*','b*']);
 const glyph=new Set(['Tj','TJ',"'",'"']);
@@ -9,8 +9,8 @@ const glyph=new Set(['Tj','TJ',"'",'"']);
 // Diagnostics live for one page interpretation only. The immutable ICC bytes
 // and cached transform never retain a document, graphics state or location.
 export function pdfColorFallbacks(diagnostics:unknown[],pageNumber:number,state:State,location:()=>Location) {
-  const issues=new Map<string,Event>();
-  function append(event:Event|undefined,field:'affected'|'colorOperators',at:Location) {
+  const issues=new Map<string,ColorFallbackEvent>();
+  function append(event:ColorFallbackEvent|undefined,field:'affected'|'colorOperators',at:Location) {
     if(!event)return;
     const lines=event[field],last=lines.at(-1);
     if(last && last.operatorIndex===at.operatorIndex && String(last.stream)===String(at.stream))return;

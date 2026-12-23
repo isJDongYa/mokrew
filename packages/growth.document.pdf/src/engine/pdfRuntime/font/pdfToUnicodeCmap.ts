@@ -1,33 +1,34 @@
-import type { PdfIndirectObject, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfToUnicodeMap } from '../pdfTypes.js';
+import type { PdfIndirectObject, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 // PDF ToUnicode maps character bytes independently from the CID used for painting.
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfName, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfUnicodeFromUtf16BeHex } from './pdfUnicodeHex.js';
 import { pdfCmapCodeSpaces, pdfCmapSourceHex } from './pdfCidCmap.js';
-export function parsePdfToUnicodeCMap(stream: PdfStreamValue | null, objects?: ReadonlyMap<string, unknown>, resolveNamed: ((name: string) => unknown) | undefined = undefined) {
-    return parseToUnicode(stream!,objects,resolveNamed!,new Set());
+export function parsePdfToUnicodeCMap(stream: PdfStreamValue | null, objects?: ReadonlyMap<string, PdfIndirectObject>, resolveNamed: ((name: string) => PdfToUnicodeMap | null | undefined) | undefined = undefined) {
+    return parseToUnicode(stream,objects,resolveNamed,new Set());
 }
-function parseToUnicode(stream: PdfStreamValue | undefined,objects: ReadonlyMap<string, unknown> | undefined,resolveNamed: (...args: any[]) => any,active: Set<unknown>): any {
+function parseToUnicode(stream: PdfValue | undefined,objects: ReadonlyMap<string, PdfIndirectObject> | undefined,resolveNamed: Parameters<typeof parsePdfToUnicodeCMap>[2],active: Set<PdfStreamValue>): PdfToUnicodeMap | null {
     if (!isPdfStream(stream) || active.has(stream) || active.size>=12) return null;
     active.add(stream);
     try {
-        const text=decodePdfEmbeddedStreamData(objects as ReadonlyMap<string, PdfIndirectObject> | undefined,stream).toString('latin1').replace(/%[^\r\n]*/gu,'');
+        const text=decodePdfEmbeddedStreamData(objects,stream).toString('latin1').replace(/%[^\r\n]*/gu,'');
         const useCMap=stream.dict.entries.UseCMap;
-        const parent=useCMap===undefined ? undefined : resolvePdfValue((objects ?? new Map()) as ReadonlyMap<string, PdfIndirectObject>,useCMap);
-        const base=isPdfName(parent) ? resolveNamed?.(parent.value) : parseToUnicode(parent as PdfStreamValue | undefined,objects,resolveNamed,active);
+        const parent=useCMap===undefined ? undefined : resolvePdfValue(objects ?? new Map<string, PdfIndirectObject>(),useCMap);
+        const base=isPdfName(parent) ? resolveNamed?.(parent.value) : parseToUnicode(parent,objects,resolveNamed,active);
         return parseMapping(text,base);
     } finally {
         active.delete(stream);
     }
 }
-function parseMapping(text: string,base: Record<string, any>) {
-    const entries=new Map();
-    const conflicting=new Set();
-    const spans: any[]=[];
+function parseMapping(text: string,base: PdfToUnicodeMap | null | undefined): PdfToUnicodeMap | null {
+    const entries=new Map<string,string>();
+    const conflicting=new Set<string>();
+    const spans: {low:number; high:number; length:number; value:bigint; targetLength:number}[]=[];
     const localSpaces=pdfCmapCodeSpaces(text);
     const spaces=localSpaces.length ? localSpaces : base?.spaces ?? [];
-    let maxCodeBytes=Math.max(1,base?.maxCodeBytes ?? 1,...spaces.map((space: Record<string, any>)=>space.bytes));
+    let maxCodeBytes=Math.max(1,base?.maxCodeBytes ?? 1,...spaces.map(space=>space.bytes));
     const add=(source: string,target: string)=>{
         const hex=pdfCmapSourceHex(source);
         if(!hex) return;
@@ -79,7 +80,7 @@ function parseMapping(text: string,base: Record<string, any>) {
     // Reverse only the requested value. A single bfrange can describe billions
     // of codes, and a child CMap may shadow individual parent mappings.
     const lengths=new Set([...(base?.rangeLengths ?? []),...spans.map(span=>span.targetLength/4)]);
-    function rangeSources(value: any) {
+    function rangeSources(value: string) {
         if (!value || !lengths.has(value.length)) return [];
         const target=BigInt('0x'+Buffer.from(value,'utf16le').swap16().toString('hex'));
         const candidates=[];
@@ -95,11 +96,12 @@ function parseMapping(text: string,base: Record<string, any>) {
     }
     // Distinguish conflicting local definitions from a legitimate /UseCMap
     // override. Check only queried codes, never expand a variable-width range.
-    const cached=new Map();
+    const cached=new Map<string,boolean>();
     const conflict=(source: string)=>{
         if (conflicting.has(source)) return true;
         if (!spans.length && (!base || entries.has(source))) return false;
-        if (cached.has(source)) return cached.get(source);
+        const known = cached.get(source);
+        if (known !== undefined) return known;
         const code=Number.parseInt(source,16);
         let assigned=entries.get(source);
         let result=false;

@@ -105,7 +105,7 @@ function structureFile(document: PdfDocumentModel, value: PdfValue | undefined) 
     const ref = refSnapshot(value as PdfRefValue);
     return filename || ref ? { ...(filename ? { filename } : {}), ...(ref ? { ref } : {}) } : undefined;
 }
-function extractNamespaceDefinitions(document: PdfDocumentModel, root: PdfDictValue) {
+export function extractNamespaceDefinitions(document: PdfDocumentModel, root: PdfDictValue) {
     return pdfStructureResolvedArray(document, root.entries.Namespaces).flatMap(value => {
         const namespace = structureNamespace(document, value);
         if (!namespace) return [];

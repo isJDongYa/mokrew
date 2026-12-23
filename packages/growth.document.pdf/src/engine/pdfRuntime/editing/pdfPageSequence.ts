@@ -183,7 +183,7 @@ export function pdfSiblingPageOrder(model: PdfDocumentModel,tree: Record<string,
 // Page ordinals are only presentation. Match the generation-qualified reference.
 export function describePageReferences(model: PdfDocumentModel, page: PdfPageModel, incoming: any[]=[]) {
     const target=page.pageRef!.objectNumber+':'+page.pageRef!.generationNumber;
-    const matches=(item: Record<string, any>)=>item?.pageRef===target || item?.structureDestination?.pageRef===target;
+    const matches=(item?: { pageRef?: string; structureDestination?: { pageRef?: string } })=>item?.pageRef===target || item?.structureDestination?.pageRef===target;
     const references=[];
     const named=extractPdfNamedDestinations(model);
     for (const entry of named) if(matches(entry))

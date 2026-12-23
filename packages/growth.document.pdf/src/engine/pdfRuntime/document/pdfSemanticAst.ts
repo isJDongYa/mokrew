@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import { unlabelledOutlines } from './pdfTextSource.js';
 import {bindPdfAttachment,bindPdfFileAnnotation,type AttachmentBinding} from './pdfAttachmentResources.js';
 import { inspectPdfClipImpact } from '../editing/pdfPageVectorEditing.js';
@@ -15,7 +16,7 @@ import type { createPdfDocumentAst } from './pdfDocumentAst.js';
 
 type Ast = ReturnType<typeof createPdfDocumentAst>;
 type Request = Record<string,unknown>;
-type Options = {exportText?:'plain'|'structured';tableExport?:boolean;filePath?:string; environmentBonds?:unknown; signal?:Pick<AbortSignal,'throwIfAborted'>; readOnly?:boolean;bindAttachment?:AttachmentBinding; hitContext?:PdfObjectHitContext};
+type Options = {exportText?:'plain'|'structured';tableExport?:boolean;filePath?:string; environmentBonds?:PdfEnvironment; signal?:Pick<AbortSignal,'throwIfAborted'>; readOnly?:boolean;bindAttachment?:AttachmentBinding; hitContext?:PdfObjectHitContext};
 type Run = {
   text:string; x:number; y:number; width:number; height:number; readingLine?:number;
   glyphs?:{start:number;end:number}[];
@@ -629,7 +630,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
       try {
         const geometry=sources||scope==='objects'||scope==='selection' ? 'hit':'layout';
         if(layers) {
-          const baseline=interpretPdfPage(options.filePath ?? '',doc,selected,undefined,options.environmentBonds as Record<string, unknown>,undefined,geometry,undefined);
+          const baseline=interpretPdfPage(options.filePath ?? '',doc,selected,undefined,options.environmentBonds,undefined,geometry,undefined);
           if (!('textItems' in baseline) || baseline.unreadableContent) throw new Error('无法确定默认图层可见性');
           for (const [kind,entries] of [['text',baseline.textItems],['image',baseline.images],['path',baseline.pathHits],['form',baseline.formHits]] as const)
             for (const item of entries??[]) visible.add(layerIdentity(kind,item));
@@ -638,7 +639,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
         // Printed content owns the grid. A field value or comment appearance
         // can coincide with a cell but must never become a second paper label.
         const projection=scope==='tables'||options.exportText?{...layers,forms:false,comments:false}:layers;
-        const interpreted=interpretPdfPage(options.filePath ?? '',doc,selected,undefined,options.environmentBonds as Record<string, unknown>,projection,geometry,undefined);
+        const interpreted=interpretPdfPage(options.filePath ?? '',doc,selected,undefined,options.environmentBonds,projection,geometry,undefined);
         if (!('textItems' in interpreted)) throw new Error('PDF 页面内容无法完整读取');
         if (interpreted.unreadableContent) throw new Error('PDF 页面内容无法完整读取 · '+interpreted.unreadableContent);
         for(const issue of interpreted.diagnostics??[]) if(contentDiagnostics.length<100) contentDiagnostics.push(issue);

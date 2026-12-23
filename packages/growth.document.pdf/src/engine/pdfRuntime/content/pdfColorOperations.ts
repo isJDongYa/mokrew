@@ -1,4 +1,4 @@
-import type { PdfColorContext, PdfColorOperatorContext, PdfPaintingColorSpace } from '../pdfTypes.js';
+import type { PdfColorContext, PdfColorOperatorContext, PdfPaintingColorSpace, PdfManagedColor, PdfEnvironment } from '../pdfTypes.js';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfShadingPattern } from '../graphics/pdfShadings.js';
 import { colorFromOperandsForColorSpace, colorFromPdfPaintingSpace, pdfSpaceUsesProfile, resolvePdfPaintingColorSpace } from '../color/pdfColorspaces.js';
@@ -11,7 +11,7 @@ const deviceColorOperators = {
     RG: 'DeviceRGB', rg: 'DeviceRGB',
     K: 'DeviceCMYK', k: 'DeviceCMYK',
 };
-function setPdfColor(context: PdfColorOperatorContext, isStroke: boolean, color: any, managedColor?: any, ink?: any) {
+function setPdfColor(context: PdfColorOperatorContext, isStroke: boolean, color: [number, number, number], managedColor?: PdfManagedColor, ink?: ReturnType<NonNullable<PdfEnvironment['pdfInkProof']>>) {
     context.state[isStroke ? 'strokeColor' : 'fillColor'] = color;
     context.state[isStroke ? 'strokeManagedColor' : 'fillManagedColor'] = managedColor;
     context.renderOps.push({ type: isStroke ? 'setStrokeColor' : 'setFillColor', color, ...(ink?{ink}:{}) });
@@ -19,15 +19,16 @@ function setPdfColor(context: PdfColorOperatorContext, isStroke: boolean, color:
 function colorContextOf(context: PdfColorOperatorContext) {
     return createPdfColorContext(context.objects, context.environmentBonds, context.state.renderingIntent);
 }
-function applyResolvedColor(context: PdfColorOperatorContext, colorContext: PdfColorContext, isStroke: boolean, space: Record<string, any>, components: PdfValue[]) {
-    const color = colorFromPdfPaintingSpace(colorContext, space, components as number[]);
+function applyResolvedColor(context: PdfColorOperatorContext, colorContext: PdfColorContext, isStroke: boolean, space: PdfPaintingColorSpace, components: PdfValue[]) {
+    if (!components.every((value): value is number => typeof value === 'number')) throw new TypeError('Invalid PDF color components');
+    const color = colorFromPdfPaintingSpace(colorContext, space, components);
     const managed = pdfSpaceUsesProfile(space) ? { space, components } : undefined;
     const ink=context.environmentBonds?.pdfInkProof?.(space,components,colorContext);
     setPdfColor(context, isStroke, color, managed, ink);
 }
 export function refreshPdfManagedColors(context: PdfColorOperatorContext) {
     const colorContext=colorContextOf(context);
-    for (const [isStroke, managed] of [[true,context.state.strokeManagedColor],[false,context.state.fillManagedColor]]) {
+    for (const [isStroke, managed] of [[true,context.state.strokeManagedColor],[false,context.state.fillManagedColor]] as const) {
         if (managed) applyResolvedColor(context,colorContext,isStroke,managed.space,managed.components);
     }
 }

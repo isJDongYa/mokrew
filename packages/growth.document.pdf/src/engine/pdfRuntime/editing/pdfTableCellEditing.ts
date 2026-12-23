@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import {isDeepStrictEqual} from 'node:util';
 import {readPdfSemanticAst} from '../document/pdfSemanticAst.js';
 import {approvedPdfTableBounds,pdfTableBoundaryReview} from '../document/pdfTableBoundaryReview.js';
@@ -30,7 +31,7 @@ function overlaps(a:Box,b:Box) {
 
 // Inferred cells are read-only projections. Resolve the cell again on the live AST,
 // then stage one native operation. Geometry checks happen before publication.
-export function planPdfTableEdit(base:Ast,request:Request,environmentBonds:unknown) {
+export function planPdfTableEdit(base:Ast,request:Request,environmentBonds: PdfEnvironment | undefined) {
   const {pageNumber:page,documentId,revision,tableId,tableRow,tableColumn,text,confirmInferred}=request;
   if (documentId!==base.documentId || revision!==base.revision || !Number.isSafeInteger(page) ||
       typeof tableId!=='string' || !Number.isSafeInteger(tableRow) || !Number.isSafeInteger(tableColumn)) {

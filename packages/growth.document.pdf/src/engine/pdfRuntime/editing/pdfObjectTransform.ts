@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import { readPdfSemanticAst } from '../document/pdfSemanticAst.js';
 import { readPdfAstOperation } from '../document/pdfDocumentAst.js';
 import { decomposePdfImagePlacement } from '../content/pdfImagePlacement.js';
@@ -26,7 +27,7 @@ function userBounds(box:number[],matrix:number[]) {
 
 // Resolve every member in the same immutable revision. In particular the
 // caller cannot replace the geometry of a selection with cached screen bounds.
-function selection(ast:Ast,{members,pageNumber}:Request,environmentBonds:unknown) {
+function selection(ast:Ast,{members,pageNumber}:Request,environmentBonds: PdfEnvironment | undefined) {
     const page=ast.pages[pageNumber-1];
     if(!Number.isSafeInteger(pageNumber)||!page||!Array.isArray(members)||!members.length||members.length>256)
         throw new Error('请在同一页选取 1 至 256 个对象。');
@@ -82,7 +83,7 @@ function arrange(picks:Pick[],mode:string) {
     });
 }
 
-export function planPdfObjectTransforms(ast:Ast,request:Request,environmentBonds:unknown) {
+export function planPdfObjectTransforms(ast:Ast,request:Request,environmentBonds: PdfEnvironment | undefined) {
     const {pageNumber,arrangement,pageTransform}=request;
     if ((arrangement===undefined)===(pageTransform===undefined))
         throw new Error('每次请选择一个矩阵变换或排列操作。');

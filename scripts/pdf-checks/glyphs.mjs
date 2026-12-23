@@ -9,8 +9,22 @@ const {readPdfAstOperation}=await engine('document/pdfDocumentAst');
 const text=ast=>read(ast,{scope:'text',page:1,glyphDetails:true}).items;
 const codes=item=>item.sourceCodes.map(s=>s.hex).join('');
 function verifyRun(ast,item) {
-  const {nodeId,textOperandIndex}=item.editTarget;
+  const {formText}=item.editTarget;
+  if(formText) {
+    // Form text has a page invocation and a separate text-showing operator.
+    assert.equal(formText.calls[0].nodeId,item.editTarget.nodeId);
+    for(const [i,call] of formText.calls.entries()){
+      const invocation=readPdfAstOperation(ast,call.nodeId).operation;
+      assert.equal(invocation.operator,'Do');
+      assert.equal(invocation.operands.at(-1).value,call.formName);
+      const next=formText.calls[i+1]??formText.leaf;
+      assert.equal(next.streamObjectNumber,call.formObjectNumber);
+      assert.equal(next.streamGenerationNumber,call.formGenerationNumber);
+    }
+  }
+  const {nodeId,textOperandIndex}=formText?.leaf??item.editTarget;
   const {operation}=readPdfAstOperation(ast,nodeId);
+  assert.ok(['Tj','TJ',"'",'"'].includes(operation.operator),nodeId);
   const data=operation.operands.at(-1);
   const operand=operation.operator==='TJ'?data.filter(v=>typeof v==='string')[textOperandIndex]:data;
   const raw=Buffer.from(operand,'latin1');

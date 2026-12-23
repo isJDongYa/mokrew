@@ -1,3 +1,5 @@
+import type { PdfValue, PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
@@ -15,14 +17,15 @@ const ranges=[[65,90],[97,122],[0xc0,0x24f],[0x1e00,0x1eff],[0x2c60,0x2c7f],
 
 // Use the actual font program and the PDF mapping. A declared font name,
 // a script hint or a fallback font is not evidence of a Latin glyph.
-function latinGlyph(model:PdfDocumentModel,font:any,role:string):Repertoire|undefined {
-    const resolve=(v:any)=>model.resolve(v);
+function latinGlyph(model:PdfDocumentModel,font:PdfDictValue,role:string):Repertoire|undefined {
+    const resolve=(v:PdfValue | undefined)=>model.resolve(v);
     if (role==='Type3') {
-        const names=resolve((resolve(font.entries.Encoding) as { entries: Record<string, any> })?.entries?.Differences);
+        const encoding=resolve(font.entries.Encoding);
+        const names=isPdfDict(encoding) ? resolve(encoding.entries.Differences) : undefined;
         const procs=resolve(font.entries.CharProcs);
         if (!Array.isArray(names) || !isPdfDict(procs)) return;
         for (const value of names) {
-            const glyph=(resolve(value) as { value: any })?.value;
+            const glyph=pdfNameValue(resolve(value));
             if (typeof glyph!=='string') continue;
             const character=glyphNameToUnicode(glyph);
             if (character && latin(character) && isPdfStream(resolve(procs.entries[glyph])))
@@ -36,15 +39,15 @@ function latinGlyph(model:PdfDocumentModel,font:any,role:string):Repertoire|unde
             if (glyph!>0 && latin(String.fromCodePoint(point))) return {character:String.fromCodePoint(point),glyph:glyph!,source:'sfnt'};
         }
     } else if (role==='CIDFontType0') {
-        if (!['Identity-H','Identity-V'].includes((resolve(font.entries.Encoding) as { value: any })?.value)) return;
+        if (!['Identity-H','Identity-V'].includes(pdfNameValue(resolve(font.entries.Encoding)) ?? '')) return;
         const cff=cffFontForDefinition(model.objects,font);
         const cmap=parsePdfToUnicodeCMap(resolve(font.entries.ToUnicode) as Parameters<typeof parsePdfToUnicodeCMap>[0],model.objects);
         if (!cff || !cmap) return;
         for (let cid=0;cid<=0xffff;cid++) {
             const character=cmap.get(cid.toString(16).padStart(4,'0').toUpperCase());
-            if (!latin(character)) continue;
+            if (!character || !latin(character)) continue;
             const glyph=cff.lookupCollectionCid!(cid);
-            if (glyph>0 && cff.glyphPath(glyph)?.length) return {character,glyph,source:'cid-cmap'};
+            if (glyph !== null && glyph>0 && cff.glyphPath(glyph)?.length) return {character,glyph,source:'cid-cmap'};
         }
     }
 }
@@ -52,9 +55,9 @@ function latinGlyph(model:PdfDocumentModel,font:any,role:string):Repertoire|unde
 export function inspectPdfFontFields(model:PdfDocumentModel,fontRef:unknown) {
     const read=(v:unknown)=>model.resolve(v);
     const font=read(fontRef);
-    if (!isPdfDict(font) || (read(font.entries.Type) as { value: any })?.value!=='Font') throw new TypeError('Expected a PDF font');
+    if (!isPdfDict(font) || pdfNameValue(read(font.entries.Type))!=='Font') throw new TypeError('Expected a PDF font');
     const owner=descendantFontForFont(model.objects,font)??font;
-    const role=(read(owner.entries.Subtype) as { value: any })?.value;
+    const role=pdfNameValue(read(owner.entries.Subtype)) ?? '';
     const descriptor=pdfFontDescriptorForFont(model.objects,font);
     const fields=descriptor?.entries??{};
     const version=Number(effectivePdfVersion(model));
@@ -71,7 +74,7 @@ export function inspectPdfFontFields(model:PdfDocumentModel,fontRef:unknown) {
             if (!isPdfRef(raw)) fail('CIDToGIDMap','indirect');
             const binary=decodePdfEmbeddedStreamData(model.objects,map);
             if (!binary.length || binary.length%2 || binary.length>131072) fail('CIDToGIDMap','word-count');
-        } else if ((map as { kind: string }).kind!=='name' || (map as { value: any }).value!=='Identity') fail('CIDToGIDMap','identity');
+        } else if (pdfNameValue(map)!=='Identity') fail('CIDToGIDMap','identity');
     }
     if (fields.FontFile2!=null) {
         const file=read(fields.FontFile2);

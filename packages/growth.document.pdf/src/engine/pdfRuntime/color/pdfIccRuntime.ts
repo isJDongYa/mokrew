@@ -1,8 +1,6 @@
 import { fileURLToPath } from 'node:url';
 // The pinned pdfjs-dist distribution supplies Mozilla's QCMS color transform.
-interface IccEnvironment {
-    requireById(id: string): { readFileSync?: (path: string) => Uint8Array } | undefined;
-}
+type IccEnvironment = Pick<import('../pdfTypes.js').PdfEnvironment, 'requireById'>;
 interface QcmsExports extends WebAssembly.Exports {
     memory: WebAssembly.Memory;
     __wbindgen_externrefs: WebAssembly.Table;
@@ -50,7 +48,7 @@ function selectIntentTable(profile: Profile, index: number): Profile {
 }
 function loadQcms(environment: IccEnvironment) {
     const filesystem = environment.requireById('mokrew.trait.environment.filesystem');
-    if (!filesystem?.readFileSync) return null;
+    if (!filesystem || !('readFileSync' in filesystem)) return null;
     try {
         const path = fileURLToPath(import.meta.resolve('pdfjs-dist/wasm/qcms_bg.wasm'));
         const wrapper = new WebAssembly.Module(Uint8Array.from(filesystem.readFileSync(path)));

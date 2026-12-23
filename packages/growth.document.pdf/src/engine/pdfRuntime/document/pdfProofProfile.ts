@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfOutputIntentSnapshot } from '../pdfTypes.js';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { extractPdfOutputIntents } from './pdfOutputIntentStructure.js';
@@ -7,10 +8,10 @@ import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js
 import { pdfCmykLabTable } from '../color/pdfCmykClut.js';
 import { transformPdfIccColor } from '../color/pdfIccRuntime.js';
 
-const deviceSpaces = { GRAY:'DeviceGray', RGB:'DeviceRGB', CMYK:'DeviceCMYK' };
+const deviceSpaces: Record<string, import('../pdfTypes.js').PdfDeviceColorSpaceName> = { GRAY:'DeviceGray', RGB:'DeviceRGB', CMYK:'DeviceCMYK' };
 const deviceChannels = { GRAY:1, RGB:3, CMYK:4 };
 
-export function selectPdfProofProfile(document: PdfDocumentModel, pageNumber: number, id: string, environmentBonds: Record<string, any>) {
+export function selectPdfProofProfile(document: PdfDocumentModel, pageNumber: number, id: string, environmentBonds: PdfEnvironment) {
   const profile = extractPdfOutputIntents(document).find(item=>item.id===id && (!(item as PdfOutputIntentSnapshot & { pageNumber?: number }).pageNumber || (item as PdfOutputIntentSnapshot & { pageNumber?: number }).pageNumber===pageNumber));
   const destination = profile?.destinationOutputProfile;
   const color = destination?.colorSpace?.trim();
@@ -30,10 +31,10 @@ export function selectPdfProofProfile(document: PdfDocumentModel, pageNumber: nu
   const bytes=decodePdfEmbeddedStreamData(document.objects,stream);
   const table=components===4 && pdfCmykLabTable(bytes);
   const convert=(values: number[],intentName: string) => table && intentName==='RelativeColorimetric' ? table(values)
-    : transformPdfIccColor(environmentBonds as Parameters<typeof transformPdfIccColor>[0],bytes,components,values,intentName) ?? (table ? table(values) : null);
+    : transformPdfIccColor(environmentBonds,bytes,components,values,intentName) ?? (table ? table(values) : null);
   if (!convert(new Array(components).fill(0),'RelativeColorimetric')) {
     throw new Error('The selected ICC profile cannot be used for this color simulation.');
   }
-  return { profile, bytes, proofSpace:{ kind:'ICCBased', components, range:Array.from({length:components},()=>[0,1]).flat(),
+  return { profile, bytes, proofSpace:{ kind:'ICCBased' as const, components, range:Array.from({length:components},()=>[0,1]).flat(),
     alternate:{kind}, transform:convert } };
 }

@@ -114,7 +114,7 @@ export function resolvePdfCieImageColorSpace(context: PdfColorContext, resolved:
     if(reason)warn(reason,alternate);
     let rejected=false;
     const transform = reason ? undefined : (values: number[],intent: string)=>{
-        const color=transformPdfIccColor(host,profileData,parsedComponents!,values,intent);
+        const color=transformPdfIccColor(host ?? undefined,profileData,parsedComponents!,values,intent);
         if (!color && !rejected) { rejected=true;warn('transform-rejected',alternate); }
         return color;
     };

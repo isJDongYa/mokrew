@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { createPdfImageEncodingContext } from '../content/pdfStreamContexts.js';
 import { encodePdfImageStreamAsPng } from '../image/pdfImageEncoding.js';
@@ -17,7 +18,7 @@ export function pdfThumbnailSource(document: PdfDocumentModel, value: unknown, e
   return { thumbnail, width, height };
 }
 
-export function readPdfThumbnail(document: PdfDocumentModel, value: unknown, environmentBonds: unknown,
+export function readPdfThumbnail(document: PdfDocumentModel, value: unknown, environmentBonds: PdfEnvironment | undefined,
   resources?: unknown, embeddedOnly = false) {
   const source = pdfThumbnailSource(document, value, embeddedOnly);
   if (!source) return undefined;
@@ -26,6 +27,6 @@ export function readPdfThumbnail(document: PdfDocumentModel, value: unknown, env
   const entries = Object.fromEntries(keys.filter(key => Object.hasOwn(thumbnail.dict.entries,key))
     .map(key => [key,thumbnail.dict.entries[key]]));
   const image = {...thumbnail,dict:{kind:'dict',entries}};
-  const context = createPdfImageEncodingContext(document.objects,environmentBonds as Record<string, unknown>,resources as Parameters<typeof createPdfImageEncodingContext>[2]);
+  const context = createPdfImageEncodingContext(document.objects,environmentBonds,resources as Parameters<typeof createPdfImageEncodingContext>[2]);
   return {width,height,bytes:encodePdfImageStreamAsPng(context,image as Parameters<typeof encodePdfImageStreamAsPng>[1])};
 }

@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import type { ParsedPdfPage, PdfEditParameters, PdfFontDefinition, PdfPageModel, PdfTextState } from '../pdfTypes.js';
 import type { PdfIndirectObject, PdfRefValue, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -40,7 +41,7 @@ export function validatePdfReplaceTextCommand(command: PdfEditParameters) {
         throw new RangeError('PDF text replacement stream object number must be positive');
 }
 
-function measurableSources(model: PdfDocumentModel, page: ParsedPdfPage, environmentBonds: Record<string, any> | undefined) {
+function measurableSources(model: PdfDocumentModel, page: ParsedPdfPage, environmentBonds: PdfEnvironment | undefined) {
     const runs = new Map();
     const columns = new Map();
     const key = (object: Record<string, any>,generation: any,operator: string,operand: any)=>[object,generation,operator,operand].join('/');
@@ -111,7 +112,7 @@ function fixedPositionParts(encoded: string, run: Record<string, any>, command: 
     return parts;
 }
 
-export function createPdfPageTextStreamEdits(model: PdfDocumentModel, page: ParsedPdfPage, commands: any[], environmentBonds: Record<string, any> | undefined) {
+export function createPdfPageTextStreamEdits(model: PdfDocumentModel, page: ParsedPdfPage, commands: any[], environmentBonds: PdfEnvironment | undefined) {
     if (!page || page.blank)
         throw new Error('PDF existing text cannot be edited on a newly inserted blank page');
     const sources = pageContentSources(model, page);
@@ -171,7 +172,7 @@ export function pdfLocalFormTextProgram(objects: Map<string, PdfIndirectObject>,
 // Measure and encode using the same text interpreter as page edits. This
 // private view supplies the Form's resources and never writes its source ref.
 // The caller installs the resulting program only on a newly allocated Form.
-export function isolatedFormTextNodes(model: PdfDocumentModel,page: PdfPageModel,ref: PdfRefValue,ast: Record<string, any>,command: PdfEditParameters,environmentBonds: unknown) {
+export function isolatedFormTextNodes(model: PdfDocumentModel,page: PdfPageModel,ref: PdfRefValue,ast: Record<string, any>,command: PdfEditParameters,environmentBonds: PdfEnvironment | undefined) {
     const form=model.resolve(ref);
     const {leaf}=command.target.formText;
     validatePdfReplaceTextCommand({...command,target:leaf});
@@ -186,7 +187,7 @@ export function isolatedFormTextNodes(model: PdfDocumentModel,page: PdfPageModel
     return changes[0]?.ast.nodes;
 }
 
-function textProgramChanges(model: PdfDocumentModel,page: ParsedPdfPage,commands: any[],environmentBonds: Record<string, any> | undefined,sources: any[]) {
+function textProgramChanges(model: PdfDocumentModel,page: ParsedPdfPage,commands: any[],environmentBonds: PdfEnvironment | undefined,sources: any[]) {
     const drafts = new Map();
     let lookup;
     const stateFor = (source: Record<string, any>) => {
@@ -341,7 +342,7 @@ function encodeTokens(text: string,font: PdfFontDefinition,reverse: Map<string, 
             for(const glyph of decoded.glyphs) {
                 const end=start+glyph.text.length;
                 const gid=font.trueTypeFont ? glyph.glyphIndex : glyph.cffGlyphIndex;
-                if (glyph.text.trim() && (!(gid!>0) || (font.trueTypeFont && font.trueTypeFont.advanceWidth!(gid)==null))) {
+                if (glyph.text.trim() && (gid == null || gid<=0 || (font.trueTypeFont && font.trueTypeFont.advanceWidth!(gid)==null))) {
                     missing.push({start,end,unicode:'U+'+glyph.text.codePointAt(0)!.toString(16).toUpperCase().padStart(4,'0')});
                 }
                 start=end;

@@ -15,7 +15,7 @@ import { canonicalPdfStreamFilterName } from '../filters/pdfFilters.js';
 import { resolvePdfImageMask, } from '../image/pdfImages.js';
 import { pdfStencilSoftMask } from '../image/pdfImageAlpha.js';
 import { pdfNameValue as nameValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue as streamFromValue, resolvePdfValue as resolveValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { isPdfRef, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
+import { isPdfDict, isPdfRef, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decomposePdfImagePlacement, pdfImageOpacityResource } from './pdfImagePlacement.js';
 export function createPdfImageMaskCommand(stream: PdfStreamValue,fillColor: [number, number, number],context: PdfImageEncodingContext,{external=false}={}): PdfRenderOpSnapshot | null {
     const mask = resolvePdfImageMask(context, stream);
@@ -109,7 +109,7 @@ export function createPdfImageResourceSnapshot({ filePath, pageNumber, name, str
     const stored = pdfStreamStorageDictionary(stream.dict).entries;
     const filterParams = resolve!(stored.DecodeParms ?? stored.DP);
     const jbigParams = jbigIndex < 0 ? undefined : Array.isArray(filterParams) ? resolve!(filterParams[jbigIndex]) : filterParams;
-    const globalsRef = jbigParams?.entries?.JBIG2Globals;
+    const globalsRef = isPdfDict(jbigParams) ? jbigParams.entries.JBIG2Globals : undefined;
     const globals = streamFromValue(resolve!(globalsRef));
     const jbig2Globals = globals ? { ...(isPdfRef(globalsRef) ? { ref:refSnapshot(globalsRef) } : {}), byteLength:globals.data.length } : undefined;
     const mask = imageMaskSnapshot(objects, stream.dict.entries.Mask);

@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import type { ParsedPdfDocument } from '../pdfTypes.js';
 import type { ParsedPdfPage, PdfDictValue, PdfPageModel, PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -230,7 +231,7 @@ function scrubStructureAliases(value: PdfValue, aliases: Set<unknown>): any {
     return changed ? pdfDict(entries) : value;
 }
 
-function analyzePage(model: PdfDocumentModel, document: ParsedPdfDocument, page: PdfPageModel | undefined, marks: any[], environmentBonds: Record<string, any>, canvas: any, imagePlan: Record<string, any>, labelWriter: any) {
+function analyzePage(model: PdfDocumentModel, document: ParsedPdfDocument, page: PdfPageModel | undefined, marks: any[], environmentBonds: PdfEnvironment, canvas: any, imagePlan: Record<string, any>, labelWriter: any) {
     const pageMatrix = pdfPageUserSpaceTransform(page!);
     const layers = createPdfOptionalContentVisibilityContext(document,{usage:'View'});
     const groups = marks.flatMap(mark => {
@@ -421,11 +422,11 @@ function analyzePage(model: PdfDocumentModel, document: ParsedPdfDocument, page:
     return { groups, targetStreams, removedOcr, changedMcids, glyphs, paths };
 }
 
-export function createPdfTextRedactedCopy(model: PdfDocumentModel, request: Record<string, unknown>, environmentBonds: Record<string, unknown>) {
+export function createPdfTextRedactedCopy(model: PdfDocumentModel, request: Record<string, unknown>, environmentBonds: PdfEnvironment) {
     return createPdfContentRedactedCopy(model,request,environmentBonds);
 }
 
-export function planPdfContentRedaction(source: PdfDocumentModel | ReturnType<typeof createPdfDocumentAst>, request: Record<string, any>, environmentBonds: Record<string, any>, canvas: any, labelWriter?: (...args: any[]) => any) {
+export function planPdfContentRedaction(source: PdfDocumentModel | ReturnType<typeof createPdfDocumentAst>, request: Record<string, any>, environmentBonds: PdfEnvironment, canvas: any, labelWriter?: (...args: any[]) => any) {
     const ast = (source as {kind?: string}).kind === PDF_DOCUMENT_AST_KIND ? source as ReturnType<typeof createPdfDocumentAst> : createPdfDocumentAst(source as PdfDocumentModel, { repairPageTree: false });
     const { model } = ast as Record<string, any>;
     assertWritable(model);
@@ -579,7 +580,7 @@ export function inspectRedactedImageStreams(model: PdfDocumentModel,signal: Abor
     return images.sort();
 }
 
-export function verifyRedactedPage(model: PdfDocumentModel,pageNumber: number,ranges: any[],environmentBonds: Record<string, any>) {
+export function verifyRedactedPage(model: PdfDocumentModel,pageNumber: number,ranges: any[],environmentBonds: PdfEnvironment) {
     const document=createParsedPdfDocumentFromModel(model);
     const page=document.pages[pageNumber-1];
     if (!page || !ranges.length) throw new Error('无法定位脱敏核验范围。');
@@ -605,7 +606,7 @@ export function verifyRedactedPage(model: PdfDocumentModel,pageNumber: number,ra
     return {remaining:groups.filter(group=>group.hits>0).length,glyphs};
 }
 
-export function createPdfContentRedactedCopy(source: PdfDocumentModel, request: Record<string, unknown>, environmentBonds: Record<string, unknown>, canvas?: unknown) {
+export function createPdfContentRedactedCopy(source: PdfDocumentModel, request: Record<string, unknown>, environmentBonds: PdfEnvironment, canvas?: unknown) {
     const { ast, filter, report } = planPdfContentRedaction(source, request, environmentBonds, canvas);
     return compilePdfFullCopy(ast, () => ({filter, report}));
 }

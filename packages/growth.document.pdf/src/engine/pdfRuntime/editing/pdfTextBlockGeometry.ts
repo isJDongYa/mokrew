@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import { privateValue } from '../privateEntries.js';
 import { objectMatrix } from '../geometry/pdfObjectMatrix.js';
 import { interpretPdfPage } from '../content/pdfPageInterpreter.js';
@@ -474,14 +475,14 @@ function reflowMixedText(block: Block, command: PdfTextBlockGeometryCommand, wid
     return body;
 }
 
-export function editableTextBlocks(model:Model,page:Page,revision:Revision,environmentBonds?:unknown) {
+export function editableTextBlocks(model:Model,page:Page,revision:Revision,environmentBonds?:PdfEnvironment) {
     const observed:ObservedRun[]=[];
-    interpretPdfPage('text-block.pdf',createParsedPdfDocumentFromModel(model),page,undefined,environmentBonds as Record<string, unknown>,
+    interpretPdfPage('text-block.pdf',createParsedPdfDocumentFromModel(model),page,undefined,environmentBonds,
         undefined,undefined,undefined,(run:ObservedRun)=>observed.push(run));
     return projectPdfTextBlocks(model,page,observed,revision);
 }
 
-export function planPdfTextBlockGeometry(model: Model, command: PdfTextBlockGeometryCommand, environmentBonds?: unknown) {
+export function planPdfTextBlockGeometry(model: Model, command: PdfTextBlockGeometryCommand, environmentBonds?: PdfEnvironment) {
     validatePdfTextBlockGeometry(command);
     const page = model.getPages()[command.pageNumber - 1];
     if (!page) throw new RangeError('请选择现有 PDF 页面。');
@@ -490,7 +491,7 @@ export function planPdfTextBlockGeometry(model: Model, command: PdfTextBlockGeom
     const sources = ownedSources(model, page).filter(source => source.key === key);
     if (!sources.length) throw new Error('此原生文字流无法安全调整。');
     const observed: ObservedRun[] = [];
-    interpretPdfPage('text-block.pdf', createParsedPdfDocumentFromModel(model), page, undefined, environmentBonds as Record<string, unknown>,
+    interpretPdfPage('text-block.pdf', createParsedPdfDocumentFromModel(model), page, undefined, environmentBonds,
         undefined, undefined, undefined, (run: ObservedRun) => {
             if (objectKey(run.stream.objectNumber, run.stream.generationNumber) === key) observed.push(run);
         });

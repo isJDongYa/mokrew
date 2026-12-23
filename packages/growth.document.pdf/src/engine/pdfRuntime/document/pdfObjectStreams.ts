@@ -1,3 +1,4 @@
+import type { PdfParseBudget } from '@mokrew/document/pdf/document/pdfParseBudget';
 import type {
   PdfCompressedXrefEntry, PdfCrossReference, PdfInUseObjectSource, PdfIndirectObjectSource,
   PdfObjectStreamHeaderEntry,
@@ -85,7 +86,7 @@ function validateCompressedXrefEntries(objectStreamNumber: number, headerEntries
     }
     return entriesByIndex;
 }
-function expandObjectStream(objects: Map<string, PdfIndirectObject>, objectSources: Map<string, PdfIndirectObjectSource>, objectStreamNumber: number, compressedEntries: PdfCompressedXrefEntry[], budget: Record<string, any> | undefined): void {
+function expandObjectStream(objects: Map<string, PdfIndirectObject>, objectSources: Map<string, PdfIndirectObjectSource>, objectStreamNumber: number, compressedEntries: PdfCompressedXrefEntry[], budget: PdfParseBudget | undefined): void {
     const stream = objectStreamValue(objects, objectStreamNumber);
     const count = pdfIntegerValue(resolvePdfValue(objects,stream.dict.entries.N));
     const first = pdfIntegerValue(resolvePdfValue(objects,stream.dict.entries.First));
@@ -152,7 +153,7 @@ function expandObjectStream(objects: Map<string, PdfIndirectObject>, objectSourc
         });
     }
 }
-export function expandPdfObjectStreams(objects: Map<string, PdfIndirectObject>, xref: PdfCrossReference, objectSources: Map<string, PdfIndirectObjectSource>, budget = undefined): void {
+export function expandPdfObjectStreams(objects: Map<string, PdfIndirectObject>, xref: PdfCrossReference, objectSources: Map<string, PdfIndirectObjectSource>, budget?: PdfParseBudget): void {
     const entriesByStream = groupCompressedEntriesByStream(xref);
     for (const [objectStreamNumber, compressedEntries] of entriesByStream) {
         try {

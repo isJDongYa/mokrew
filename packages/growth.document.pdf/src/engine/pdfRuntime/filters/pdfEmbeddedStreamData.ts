@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import { isPdfDict, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { decodePdfStreamData } from './pdfFilters.js';
@@ -5,7 +6,7 @@ import { decodePdfStreamData } from './pdfFilters.js';
 type ObjectTable = Parameters<typeof resolvePdfValue>[0];
 type Stream = Extract<Parameters<typeof resolvePdfValue>[1], {kind:'stream'}>;
 type DecodeOptions = {
-    environmentBonds?: unknown;
+    environmentBonds?: PdfEnvironment;
     limits?: {
         maxDecodedBytes?: number;
         maxFilterCount?: number;

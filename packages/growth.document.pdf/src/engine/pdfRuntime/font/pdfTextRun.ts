@@ -64,7 +64,8 @@ function cffGlyphIndexForText(font: PdfFontDefinition, glyphName: string, decode
                 const glyphIndex = font.cffFont.lookupCollectionCid!(code);
                 if (glyphIndex !== null) return glyphIndex;
             }
-            return decoded ? font.cffFont.glyphIndexForCodePoint?.(decoded.codePointAt(0)) ?? null : null;
+            const point=decoded?.codePointAt(0);
+            return point === undefined ? null : font.cffFont.glyphIndexForCodePoint?.(point) ?? null;
         }
         return font.cffFont.glyphIndexForCid(code);
     }
@@ -181,7 +182,7 @@ export function decodeAndMeasurePdfText(value: string, font: PdfFontDefinition, 
     }
     return { text, advance, glyphs, vertical };
 }
-export function isPdfLigature(glyph: Record<string, any>) {
+export function isPdfLigature(glyph: {text: string}) {
     return Array.from(glyph.text).length > 1 || /[\uFB00-\uFB06]/u.test(glyph.text);
 }
 export function pdfNativeTextEditRestriction(font: PdfFontDefinition, decoded: PdfDecodedTextRun, mode: number) {

@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfEditParameters, PdfOperation } from '../pdfTypes.js';
 import type { PdfPageModel, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -231,7 +232,7 @@ function editorReplayInput(edit: Record<string, any>, nested = false): any {
     return { ...scope, kind: 'document.batch', commands: edits.map(item => editorReplayInput(item, true)) };
 }
 
-export function editPdfDocumentAst(before: Record<string, any>, edit: PdfEditParameters, { clock, replay = false, environmentBonds, validateCommand, buildMutation, preflight, validateResult }: {clock?: unknown; replay?: boolean; environmentBonds?: unknown; validateCommand: Function; buildMutation: Function; preflight?: Function; validateResult?: Function}) {
+export function editPdfDocumentAst(before: Record<string, any>, edit: PdfEditParameters, { clock, replay = false, environmentBonds, validateCommand, buildMutation, preflight, validateResult }: {clock?: unknown; replay?: boolean; environmentBonds?: PdfEnvironment; validateCommand: Function; buildMutation: Function; preflight?: Function; validateResult?: Function}) {
     if (before.source.ending?.incompleteAt!==undefined) throw new Error('未完成的 PDF 修订只允许读取。');
     const command = edit && Object.hasOwn(edit, 'operation') ? editorReplayInput(edit) : edit;
     if (!command || typeof command.kind !== 'string') throw new TypeError('PDF edit command requires a kind');

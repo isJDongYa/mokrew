@@ -49,7 +49,7 @@ function selection(raw:unknown,allowed:{id:string;selectable:boolean}[]){
 
 // Unselected fields and annotations remain interactive. Signature widgets are
 // never painted over or deleted. Signed files may only be copied byte-for-byte.
-export function preparePdfFinalization(ast:Ast,plan:Plan,environment:unknown,signal?:AbortSignal){
+export function preparePdfFinalization(ast:Ast,plan:Plan,environment:import('../pdfTypes.js').PdfEnvironment | undefined,signal?:AbortSignal){
   const before=pdfFinalizationInventory(ast,signal);
   if(plan.documentId!==before.documentId||plan.revision!==before.revision||plan.digest!==before.digest)
     throw new Error('定稿来源已变更，请重新预检。');

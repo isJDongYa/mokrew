@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from './pdfTypes.js';
 import type {
   ParsedPdfDocument, ParsedPdfPage, PdfDocumentSnapshot, PdfFontResourceBuffer,
   PdfGlyphResourceRegistry, PdfImageResourceBuffer, PdfPageModel, PdfPreviewDocumentSource,
@@ -394,7 +395,7 @@ class ParsedPdfPreviewDocumentSource {
         const { data } = resolvePdfStreamStorage(objects,stream);
         const context = createPdfImageEncodingContext(objects,this.options.environmentBonds);
         const filter = context.imageFilters!(stream.dict);
-        const finalFilter = (Array.isArray(filter) ? filter.at(-1) : filter)?.value;
+        const finalFilter = nameValue(Array.isArray(filter) ? filter.at(-1) : filter) ?? '';
         const encoding = canonicalPdfStreamFilterName(finalFilter);
         const storedBytes = data.byteLength;
         // JPEG alone cannot carry a separate PDF mask. Reconstruct the
@@ -492,7 +493,7 @@ function resolvePdfImageStream(document: ParsedPdfDocument, resourceId: string) 
     }
     return { parsedResource, stream };
 }
-function readPdfImageResourceFromDocument(filePath: string, document: ParsedPdfDocument, resourceId: string, environmentBonds: Record<string, any> | undefined, sharedImages: WeakMap<object, any>): PdfImageResourceBuffer {
+function readPdfImageResourceFromDocument(filePath: string, document: ParsedPdfDocument, resourceId: string, environmentBonds: PdfEnvironment | undefined, sharedImages: WeakMap<object, any>): PdfImageResourceBuffer {
     const { parsedResource, stream, inline } = resolvePdfImageStream(document, resourceId);
     const resources = document.pages[parsedResource.pageNumber - 1]?.resources;
     const imageEncodingContext = createPdfImageEncodingContext(document.objects, environmentBonds, resources);

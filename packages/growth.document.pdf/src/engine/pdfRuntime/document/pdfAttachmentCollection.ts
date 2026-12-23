@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { pdfStructureResolvedDict, pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
@@ -110,7 +111,7 @@ export function describePdfCollectionFolders(document: PdfDocumentModel) {
   });
 }
 
-export function readPdfCollectionFolderThumbnail(document: PdfDocumentModel,resourceId: string,environmentBonds: unknown) {
+export function readPdfCollectionFolderThumbnail(document: PdfDocumentModel,resourceId: string,environmentBonds: PdfEnvironment | undefined) {
   if (!supportsPdfCollectionFolderPresentation(document)) return undefined;
   const folder=collectPdfCollectionFolders(document).find(folder=>folderResource(folder.id)===resourceId);
   const thumb=folder?.dictionary.entries.Thumb;

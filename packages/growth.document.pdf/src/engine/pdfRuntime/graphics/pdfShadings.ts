@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfShadingSnapshot } from '../pdfTypes.js';
 import type { PdfDictValue, PdfIndirectObject, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumberArray, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -13,7 +14,7 @@ function pdfBooleanPair(value: unknown): [boolean, boolean] {
         typeof values[1] === 'boolean' ? values[1] : false,
     ];
 }
-function functionShading(objects: Map<string, PdfIndirectObject>, dict: PdfDictValue, functionValue: any, resources: PdfDictValue | null, metadata: Record<string, any>, environmentBonds: Record<string, any> | undefined, renderingIntent: string | undefined) {
+function functionShading(objects: Map<string, PdfIndirectObject>, dict: PdfDictValue, functionValue: any, resources: PdfDictValue | null, metadata: Record<string, any>, environmentBonds: PdfEnvironment | undefined, renderingIntent: string | undefined) {
     const space = resolvePdfShadingColorSpace(objects, pdfDictValue(objects, dict, 'ColorSpace'), resources!, environmentBonds, renderingIntent);
     const domain = pdfNumberArray(pdfDictValue(objects, dict, 'Domain')) ?? [0, 1, 0, 1];
     const matrix = pdfNumberArray(pdfDictValue(objects, dict, 'Matrix')) ?? [1, 0, 0, 1, 0, 0];
@@ -36,7 +37,7 @@ function functionShading(objects: Map<string, PdfIndirectObject>, dict: PdfDictV
     }
     return { kind: 'function' as const, matrix:matrix as [number,number,number,number,number,number], domain:domain as [number,number,number,number], width: side, height: side, rgba: rgba.toString('base64'), interpolate: true, ...metadata };
 }
-export function resolvePdfShading(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined, resources: PdfDictValue | null, environmentBonds?: Record<string, any> | undefined, renderingIntent?: string): PdfShadingSnapshot | null {
+export function resolvePdfShading(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined, resources: PdfDictValue | null, environmentBonds?: PdfEnvironment | undefined, renderingIntent?: string): PdfShadingSnapshot | null {
     const resolved = resolvePdfValue(objects, value);
     const dict = pdfStreamFromValue(resolved)?.dict ?? pdfDictFromValue(resolved);
     if (!dict) {
@@ -84,7 +85,7 @@ export function resolvePdfShading(objects: Map<string, PdfIndirectObject>, value
     }
     return null;
 }
-export function resolvePdfShadingPattern(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined, resources: PdfDictValue | null, environmentBonds?: Record<string, any> | undefined, renderingIntent?: string, baseCtm = IDENTITY_PDF_MATRIX): PdfShadingSnapshot | null {
+export function resolvePdfShadingPattern(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined, resources: PdfDictValue | null, environmentBonds?: PdfEnvironment | undefined, renderingIntent?: string, baseCtm = IDENTITY_PDF_MATRIX): PdfShadingSnapshot | null {
     const dict = pdfDictFromValue(resolvePdfValue(objects, value));
     if (!dict || pdfNumericValue(pdfDictValue(objects, dict, 'PatternType')) !== 2) {
         return null;

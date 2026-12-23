@@ -16,7 +16,7 @@ function describeFont(font: PdfFontDefinition,decoded: PdfDecodedTextRun,state: 
         const gid=font.type1Font ? glyph.type1Index : glyph.glyphIndex ?? glyph.cffGlyphIndex;
         const coverage=font.type1Font ? (glyph.missingGlyph ? 'missing' : 'mapped')
             : gid!>0 ? 'mapped' : gid===0 ? 'missing' : 'unknown';
-        const advance=gid!>0 && font.trueTypeFont ? font.trueTypeFont.advanceWidth!(gid) : null;
+        const advance=gid != null && gid>0 && font.trueTypeFont ? font.trueTypeFont.advanceWidth!(gid) : null;
         const intrinsic=advance==null ? undefined : advance*state.fontSize*state.horizontalScale/(font.trueTypeFont!.unitsPerEm*100);
         return {code:glyph.sourceHex,gid,coverage,
             documentWidth:glyph.width,...(intrinsic!==undefined?{intrinsic,delta:intrinsic-glyph.width!}:{})};
@@ -157,7 +157,7 @@ function appendPdfTextItem(context: PdfTextShowingContext, rawText: string, text
                 if(!Number.isFinite(x) || !Number.isFinite(y))continue;
                 left=Math.min(left,x);right=Math.max(right,x);bottom=Math.min(bottom,y);top=Math.max(top,y);
             }
-            if(left<right && bottom<top)glyph.ink={matrix:m,box:[left,bottom,right,top]};
+            if(glyph && left<right && bottom<top)glyph.ink={matrix:m,box:[left,bottom,right,top]};
         }
         if (context.traceText) outlines[index] = { path, transform, sourceKey };
         if (paintMode>=4 && path.length)contributesToClip=true;
@@ -166,7 +166,8 @@ function appendPdfTextItem(context: PdfTextShowingContext, rawText: string, text
             const paths=outlinePdfGlyphHit(path,multiplyMatrix(context.graphicsState.ctm,transform));
             if (context.inspectGlyphs) {
                 const bounds=pdfGlyphBounds(paths);
-                if (bounds) context.textItems[itemIndex]!.glyphPositions![index].outlineBounds=bounds;
+                const position=context.textItems[itemIndex]?.glyphPositions?.[index];
+                if (bounds && position) position.outlineBounds=bounds;
             }
             if (glyphHits && fillOutline)glyphHits[index]=paths;
         }
@@ -198,7 +199,8 @@ function appendPdfTextItem(context: PdfTextShowingContext, rawText: string, text
     if (context.inspectGlyphs && font.subtype==='Type3') {
         glyphHits?.forEach((paths,index)=>{
             const bounds=pdfGlyphBounds(paths);
-            if (bounds)context.textItems[itemIndex]!.glyphPositions![index].outlineBounds=bounds;
+            const position=context.textItems[itemIndex]?.glyphPositions?.[index];
+            if (bounds && position) position.outlineBounds=bounds;
         });
     }
     context.textItems[itemIndex] = {
@@ -218,14 +220,14 @@ function verticalGlyphSelection([a,b,c,d,x,y]: [number, number, number, number, 
     let offset = 0;
     const bounds = [];
     for (const glyph of glyphs) {
-        const [left,origin] = glyph.origin;
+        const [left,origin] = glyph.origin ?? [0,0];
         const high = position + origin + Math.max(0,ascent)*Math.abs(size)/1000;
         const low = position + origin + Math.min(0,descent)*Math.abs(size)/1000;
         const end = offset + glyph.text.length;
         if (end>offset && high>low && glyph.width) {
             const right=left+glyph.width;
-            const points=[[left,high],[right,high],[right,low],[left,low]]
-                .flatMap(([u,v])=>[a*u+c*v+x,b*u+d*v+y]);
+            const corners: [number, number][]=[[left,high],[right,high],[right,low],[left,low]];
+            const points=corners.flatMap(([u,v])=>[a*u+c*v+x,b*u+d*v+y]);
             bounds.push({start:offset,end,points});
         }
         position+=glyph.advance;
@@ -293,7 +295,7 @@ function pdfGlyphPositions([a,b,c,d,x,y]: [number, number, number, number, numbe
         cursor+=glyph.advance;
         const end=decoded.vertical?point(0,cursor):point(cursor,0);
         return {origin:point(u+dx,v+dy),baseline:point(u,v),endPoint:end,
-            widthEnd:point(u+dx+glyph.width,v+dy),emTop:point(u+dx,v+dy+size),
+            widthEnd:point(u+dx+(glyph.width ?? glyph.advance),v+dy),emTop:point(u+dx,v+dy+size),
             nativeAdvance:glyph.advance};
     });
 }

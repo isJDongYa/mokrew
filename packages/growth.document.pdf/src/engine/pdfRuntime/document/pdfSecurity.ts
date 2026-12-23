@@ -131,7 +131,8 @@ export function createPdfSecurityContext(objects: Map<string, PdfIndirectObject>
         && (!(integrity || recipientMacRequired) || recipientHasVerifiableMac)
         && recipient?.method === recipientMethod && recipient.fileKey?.length === recipientKeyLength
         && (legacyRecipient || supportedCryptFilter)) {
-        const cryptography = options.environmentBonds?.requireById('mokrew.trait.environment.cryptography');
+        const provider = options.environmentBonds?.requireById('mokrew.trait.environment.cryptography');
+        const cryptography = provider && 'createHash' in provider ? provider : undefined;
         if (!cryptography?.createDecipheriv || !cryptography?.createHash) throw new TypeError('Certificate-encrypted PDF parsing requires Cryptography');
         if (recipientHasVerifiableMac) {
             verifyPdfStandaloneMac(options.originalBytes as Buffer<ArrayBufferLike> | undefined,encryptDict,trailer,recipient.fileKey,cryptography);
@@ -161,7 +162,8 @@ export function createPdfSecurityContext(objects: Map<string, PdfIndirectObject>
         return { snapshot, encryptObjectKey: pdfSecurityEncryptObjectKey(encryptValue) };
     }
     const revision = pdfSecurityNumberOrUndefined(encryptDict.entries.R) ?? 0;
-    const cryptography = options.environmentBonds?.requireById('mokrew.trait.environment.cryptography');
+    const provider = options.environmentBonds?.requireById('mokrew.trait.environment.cryptography');
+    const cryptography = provider && 'createHash' in provider ? provider : undefined;
     if (!cryptography?.createHash || !cryptography?.createDecipheriv ||
         !cryptography?.createCipheriv) {
         throw new TypeError('Encrypted PDF parsing requires a Cryptography Environment Bond endpoint');

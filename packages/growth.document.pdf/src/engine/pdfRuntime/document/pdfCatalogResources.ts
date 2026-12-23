@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import {pdfWrapperFiles} from './pdfFileRelationships.js';
@@ -226,7 +227,7 @@ function rasterPageStrips(document: PdfDocumentModel, pages: any[]) {
     });
 }
 
-export function readPdfAuthoredThumbnail(document: PdfDocumentModel, pageNumber: number, environmentBonds: Record<string, unknown>) {
+export function readPdfAuthoredThumbnail(document: PdfDocumentModel, pageNumber: number, environmentBonds: PdfEnvironment) {
     const page = document.getPages()[pageNumber-1];
     return readPdfThumbnail(document, page?.dict.entries.Thumb, environmentBonds, page?.resources);
 }

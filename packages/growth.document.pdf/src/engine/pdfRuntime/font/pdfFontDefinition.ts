@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfFontDefinition } from '../pdfTypes.js';
 import type { PdfDictValue, PdfIndirectObject, PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createHash } from 'node:crypto';
@@ -15,7 +16,7 @@ import { pdfAdobeCidUnicode, pdfPredefinedToUnicode } from './pdfAdobeCidUnicode
 import { type3CharProcsForDefinition, type3FontMatrixForDefinition, } from './pdfType3Font.js';
 export { descendantFontForFont, pdfFontDescriptorForFont, pdfFontFileStreamForDescriptor, } from './pdfFontDescriptors.js';
 export { parsePdfCidWidthArray, pdfGlyphWidth } from './pdfFontMetrics.js';
-export function createPdfFontDefinition(objects: Map<string, PdfIndirectObject>, resourceName: string, fontDict: PdfDictValue | null, fontRef: PdfRefValue | null = null, environmentBonds?: Record<string, any> | undefined): PdfFontDefinition {
+export function createPdfFontDefinition(objects: Map<string, PdfIndirectObject>, resourceName: string, fontDict: PdfDictValue | null, fontRef: PdfRefValue | null = null, environmentBonds?: PdfEnvironment | undefined): PdfFontDefinition {
     const descendant = descendantFontForFont(objects, fontDict);
     const metricsDict = descendant ?? fontDict;
     const firstChar = numericValue(metricsDict?.entries.FirstChar) ?? 0;
@@ -29,7 +30,7 @@ export function createPdfFontDefinition(objects: Map<string, PdfIndirectObject>,
     const baseFont = nameValue(dictValue(objects, fontDict, 'BaseFont')) ?? resourceName;
     const encodingValue=dictValue(objects,fontDict,'Encoding');
     const predefinedCMap=nameValue(encodingValue);
-    const cidCmap=parsePdfCidCmap(objects,encodingValue as Parameters<typeof parsePdfCidCmap>[1]);
+    const cidCmap=parsePdfCidCmap(objects,encodingValue);
     const writingMode=cidCmap?.writingMode ?? (predefinedCMap?.endsWith('-V') ? 1 : 0);
     const cidVerticalMetrics=parsePdfCidVerticalMetrics(dictValue(objects,metricsDict,'W2'));
     const verticalDefault=parsePdfCidDefaultVerticalMetrics(dictValue(objects,metricsDict,'DW2'));
@@ -48,10 +49,13 @@ export function createPdfFontDefinition(objects: Map<string, PdfIndirectObject>,
     const raw=descriptor?.entries[slot!];
     const sourceRef=(raw as { kind?: string })?.kind==='ref' ? [(raw as { objectNumber: number }).objectNumber,(raw as { generationNumber: number }).generationNumber] : undefined;
     let unreadable=false;
-    const program=(load: (...args: any[]) => any | null)=>{
+    const program=<T>(load: () => T | null)=>{
         try { return load(); }
         catch(error) {
-            if((error as { name: string })?.name==='AbortError' || (error as { code: string })?.code?.startsWith?.('PDF_PARSE_') || (error as { metric: any })?.metric)throw error;
+            if (error && typeof error==='object' &&
+                ('name' in error && error.name==='AbortError' ||
+                 'code' in error && typeof error.code==='string' && error.code.startsWith('PDF_PARSE_') ||
+                 'metric' in error && error.metric)) throw error;
             unreadable=true;
             return null;
         }
@@ -72,7 +76,7 @@ export function createPdfFontDefinition(objects: Map<string, PdfIndirectObject>,
     const systemFont = subtype !== 'Type3'
         ? resolvePdfSystemFont(baseFont, environmentBonds, undefined, substitute as Exclude<typeof substitute, false>)
         : null;
-    let programDigest: any;
+    let programDigest: string | undefined;
     const fingerprint = () => {
         if (!hasEmbeddedOutlineFont) return systemFont?.sha256;
         if (programDigest !== undefined) return programDigest;

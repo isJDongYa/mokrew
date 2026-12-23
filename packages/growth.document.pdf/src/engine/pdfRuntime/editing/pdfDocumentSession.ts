@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { Pdf2DocumentEditCommand, PdfDocumentMutation, PdfEditParameters, PdfPageModel } from '../pdfTypes.js';
 import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -130,9 +131,9 @@ export function previewPdfDocumentCommand(model: PdfDocumentModel, command: PdfE
     return previewPdfDocumentAstCommand(ast, command).model;
 }
 
-export function previewPdfDocumentAstCommand(ast: Record<string, any>, command: PdfEditParameters, environmentBonds?: unknown) {
+export function previewPdfDocumentAstCommand(ast: Record<string, any>, command: PdfEditParameters, environmentBonds?: PdfEnvironment) {
     return editPdfDocumentAst(ast, command, { environmentBonds, validateCommand: validatePdfCommand,
-        buildMutation:(model: PdfDocumentModel,commands: any[])=>buildPdfMutation(model,commands,environmentBonds as Record<string, unknown>) } as Parameters<typeof editPdfDocumentAst>[2]).ast;
+        buildMutation:(model: PdfDocumentModel,commands: any[])=>buildPdfMutation(model,commands,environmentBonds) } as Parameters<typeof editPdfDocumentAst>[2]).ast;
 }
 
 // A replacement suggestion has two real annotations. Only bind the precise
@@ -732,11 +733,11 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
     }
     throw new TypeError(`Unsupported PDF edit command: ${command.kind}`);
 }
-function buildPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2DocumentEditCommand[], environmentBonds: Record<string, any> | undefined): PdfDocumentMutation {
+function buildPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2DocumentEditCommand[], environmentBonds: PdfEnvironment | undefined): PdfDocumentMutation {
     return stagePdfAuthoredContentDrafts(model, planPdfMutation(model, commands, environmentBonds));
 }
 
-function planPdfMutation(model: PdfDocumentModel, commands: readonly any[], environmentBonds: Record<string, any> | undefined) {
+function planPdfMutation(model: PdfDocumentModel, commands: readonly any[], environmentBonds: PdfEnvironment | undefined) {
     const separately = { 'pdf.transformPageContent': planPdfContentTransform, 'pdf.importAnnotations': buildPdfAnnotationImport, 'pdf.importPages': planPdfPageImport,
         'pdf.setRequirementPenalty': planPdfRequirementPenalty,
         'pdf.setAttachmentCollectionValues': planPdfAttachmentCollectionValues,

@@ -24,7 +24,7 @@ function appendQuartzShadow(context: PdfExtGStateContext,graphics: PdfDictValue)
     const radius=numericValue(dictValue(objects,style,'Radius'));
     const components=numberArray(dictValue(objects,style,'Color'));
     if (offset?.length!==2 || radius===null || radius<0 || !components) return;
-    const colorContext=createPdfColorContext(objects,environmentBonds as Record<string, unknown>,state.renderingIntent);
+    const colorContext=createPdfColorContext(objects,environmentBonds,state.renderingIntent);
     const space=resolvePdfImageColorSpace(colorContext,dictValue(objects,style,'ColorSpace'));
     if (!space || components.length!==pdfColorComponentCount(space)+1) return;
     const color=colorFromPdfPaintingSpace(colorContext,space,components.slice(0,-1));

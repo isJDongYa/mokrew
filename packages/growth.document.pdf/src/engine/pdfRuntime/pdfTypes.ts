@@ -11,6 +11,26 @@ export type {
   PdfXrefSectionSource,
 } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDictValue, PdfIndirectObject, PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+export interface PdfFileSystem {
+  existsSync(path: string): boolean;
+  readFileSync(path: string): Buffer;
+}
+
+interface PdfProcess {
+  environment(names: string[]): { ECHO_PDF_SYSTEM_FONT_PATHS?: string };
+}
+
+export interface PdfManagedColor { space: PdfPaintingColorSpace; components: number[] }
+export interface PdfEnvironment {
+  requireById(id: string): PdfFileSystem | PdfProcess | typeof import('node:crypto') | undefined;
+  pdfColorHost?: PdfEnvironment | null;
+  pdfColorFallback?: ReturnType<typeof import('./content/pdfColorFallbacks.js').pdfColorFallbacks>['note'];
+  pdfInkProof?: ReturnType<typeof import('../../overprint-proof.js').pdfOverprintProof>['brush'];
+  pdfProofSpace?: ReturnType<typeof import('./document/pdfProofProfile.js').selectPdfProofProfile>['proofSpace'];
+}
+
+export type PdfAstSelection = { continued?: boolean; nodeId: string; documentId?: string; revision?: number };
+
 export interface PdfOperation {
   readonly operation?: string;
   readonly pageNumber?: number;
@@ -49,7 +69,7 @@ export interface PdfJbig2DecodeOptions {
   width: number;
   height: number;
   globals?: Buffer;
-  environmentBonds?: Record<string, any>;
+  environmentBonds?: PdfEnvironment;
 }
 
 export interface JpxTile {
@@ -66,7 +86,7 @@ export interface PdfJpxImageData {
   components: number;
   bitsPerComponent: 8;
   data: Buffer;
-  channelDefinition?: Record<string, any>;
+  channelDefinition?: { alpha: number; colors: number[] };
   componentDepths?: number[];
 }
 
@@ -74,7 +94,7 @@ export interface PdfColorContext extends PdfFunctionContext {
   resolveValue(value: unknown): unknown;
   decodeStream(stream: PdfColorStream): Buffer;
   evaluateFunction(value: unknown, inputs: number[]): number[] | null;
-  environmentBonds?: Record<string, any>;
+  environmentBonds?: PdfEnvironment;
   renderingIntent?: string;
   proofSpace?: PdfImageColorSpace;
 }
@@ -164,9 +184,9 @@ export interface PdfAnnotationAppearanceCommandContext {
   comments?: boolean;
   forms?: boolean;
   usage?: string;
-  optionalContent?: Record<string, any>;
+  optionalContent?: PdfOptionalContentVisibilityContext;
   annotationAppearance?: Record<string, any>;
-  environmentBonds?: Record<string, any>;
+  environmentBonds?: PdfEnvironment;
 }
 
 export interface ParsedPdfDocument {
@@ -183,17 +203,17 @@ export interface ParsedPdfDocument {
   inspectLayerGeometry?: boolean;
   inspectObjectPaths?: boolean;
   canonicalEditTargets?: boolean;
-  querySignal?: Record<string, any>;
+  querySignal?: Pick<AbortSignal, 'throwIfAborted'>;
   readContentStreamAst?: (...args: any[]) => any;
   astRevision?: {readonly documentId: string; readonly revision: number};
-  environmentBonds?: Record<string, any>;
+  environmentBonds?: PdfEnvironment;
   fontDiagnostics?: boolean;
   glyphDetails?: boolean;
   inspectGlyphs?: boolean;
   slideObjects?: boolean;
   measureInk?: boolean;
   astPages?: Record<string, any>;
-  model?: Record<string, any>;
+  model?: import('./document/pdfDocumentModel.js').PdfDocumentModel;
 }
 
 export interface PdfCapabilityReport {
@@ -247,7 +267,7 @@ export interface PdfDocumentStructureSnapshot {
   optionalContent?: PdfOptionalContentSnapshot;
   logicalStructure?: PdfLogicalStructureSnapshot;
   syntax?: Record<string, any>;
-  profileDeclarations?: any[];
+  profileDeclarations?: { family: string; label?: string; source: string }[];
   pageLabels?: any[];
   documentLanguage?: string;
   namedDestinations?: ReturnType<typeof import('./document/pdfDestinationStructure.js').extractPdfNamedDestinations>;
@@ -268,7 +288,7 @@ export interface PdfDocumentObjectIndexSnapshot {
   sources: PdfObjectSourceSnapshot[];
   references: PdfObjectReferenceSnapshot[];
   unresolvedReferences: PdfObjectReferenceSnapshot[];
-  referenceCycles?: Record<string, any>;
+  referenceCycles?: ReturnType<typeof import('@mokrew/document/pdf/document/pdfObjectGraph').inspectPdfReferenceCycles>;
 }
 
 export interface PdfObjectSourceSnapshot {
@@ -316,6 +336,8 @@ export interface PdfStreamFilterStepSnapshot {
 }
 
 export interface PdfOutlineItemSnapshot {
+  pageRef?: string;
+  structureDestination?: {pageRef?: string};
   title: string;
   items: PdfOutlineItemSnapshot[];
   url?: string;
@@ -371,37 +393,37 @@ export interface PdfAnnotationSnapshot {
   dictionaryKeys?: string[];
   invalidVertices?: boolean;
   invalidState?: boolean;
-  popupPresentation?: Record<string, any>;
-  specialized?: Record<string, any>;
+  popupPresentation?: { contents?: string; title?: string; color: number[] | null; modifiedAt?: string; language?: string };
+  specialized?: ReturnType<typeof import('./document/pdfSpecialAnnotationStructure.js').snapshotPdfSpecialAnnotation>;
   priorAction?: { type: string; [key: string]: unknown };
-  externalData?: Record<string, any>;
+  externalData?: ReturnType<typeof import('./document/pdfAnnotationSemantics.js').pdfMarkupData>;
   modelMarkup?: Record<string, unknown>;
-  reviewDate?: Record<string, any>;
+  reviewDate?: ReturnType<typeof import('./syntax/pdfDate.js').describePdfDate>;
   createdAt?: string;
   screenVisible?: boolean;
-  measurementScale?: Record<string, any>;
-  borderDash?: any[];
+  measurementScale?: ReturnType<typeof import('./document/pdfAnnotationMeasurement.js').readPdfMeasurementDefinition>;
+  borderDash?: number[];
   fillOpacity?: number;
   caretSymbol?: string;
   overlayText?: string;
   repeatOverlayText?: boolean;
   defaultAppearance?: string;
   defaultStyle?: string;
-  callout?: any[];
+  callout?: number[];
   calloutEnding?: string;
-  calloutBox?: any[];
-  padding?: any[];
+  calloutBox?: number[];
+  padding?: number[];
   intent?: string;
   richText?: string;
   justification?: number;
-  inkList?: any[];
+  inkList?: (number[] | null)[];
   path?: number[][];
-  linePoints?: any[];
-  caption?: Record<string, any>;
-  vertices?: any[];
+  linePoints?: number[];
+  caption?: {position: string; offset: number[]};
+  vertices?: number[];
   lineEndings?: (string)[];
   measurement?: Record<string, any>;
-  interiorColor?: any[];
+  interiorColor?: number[];
   state?: string;
   stateModel?: string;
   fileAttachment?: Record<string, any>;
@@ -431,10 +453,10 @@ export interface PdfActionSnapshot {
   uri?: string;
   script?: string;
   fieldsSpecified?: boolean;
-  fieldNames?: any[];
-  fieldRefs?: any[];
+  fieldNames?: string[];
+  fieldRefs?: string[];
   exclude?: boolean;
-  destination?: any;
+  destination?: PdfDestinationSnapshot;
 }
 
 export interface PdfAdditionalActionSnapshot {
@@ -452,7 +474,7 @@ export interface PdfAnnotationAppearanceCharacteristicsSnapshot {
   normalIconRef?: string;
   rolloverIconRef?: string;
   alternateIconRef?: string;
-  iconFit?: Record<string, any>;
+  iconFit?: ReturnType<typeof import('./document/pdfAnnotationAppearanceDetails.js').extractPdfAnnotationIconFit>;
 }
 
 export interface PdfAnnotationAppearanceSnapshot {
@@ -496,12 +518,12 @@ export interface PdfFormFieldSnapshot {
   terminal?: boolean;
   inheritedValue?: string | number | boolean;
   appearanceFont?: string;
-  dateFormat?: any;
-  numberRule?: any;
+  dateFormat?: import('./document/pdfStandardFormRules.js').PdfDateFormat;
+  numberRule?: ReturnType<typeof import('./document/pdfStandardFormRules.js').pdfStandardNumberRule>;
   signatureRef?: string;
   defaultSignatureRef?: string;
   signatureStatus?: string;
-  signatureLock?: Record<string, any>;
+  signatureLock?: { signed: boolean; permissions?: number; action: string | null; fieldNames: string[] };
   calculation?: Record<string, any>;
 }
 
@@ -520,7 +542,7 @@ export interface PdfAcroFormSnapshot {
   fieldRefs: string[];
   calculationOrder: string[];
   fieldCount: number;
-  xfa?: any;
+  xfa?: ReturnType<typeof import('./document/pdfLegacyXfa.js').snapshotPdfLegacyXfa>;
 }
 
 export interface PdfAcroFormDefaultResourcesSnapshot {
@@ -552,7 +574,7 @@ export interface PdfFontStructureSnapshot {
   cidSet?: PdfCidSetSnapshot;
   toUnicode?: PdfCMapSnapshot;
   embeddedFont?: PdfEmbeddedFontSnapshot;
-  subset?: Record<string, any>;
+  subset?: {prefix?: string; baseName?: string};
   encodingCMap?: PdfCMapSnapshot;
   simpleEncoding?: { base?: string; differences?: { code: number; glyph: string }[] };
   descriptorMetrics?: Record<string, any>;
@@ -736,10 +758,10 @@ export interface PdfLogicalStructureSnapshot {
   parentTree?: PdfParentTreeSnapshot;
   idTree?: PdfStructureIdTreeSnapshot;
   topLevelKids?: PdfStructureKidSnapshot[];
-  namespaces?: any[];
+  namespaces?: ReturnType<typeof import('./document/pdfLogicalStructure.js').extractNamespaceDefinitions>;
   suspects?: boolean;
-  pronunciationLexicons?: any[];
-  unlinkedElements?: Record<string, any>;
+  pronunciationLexicons?: ({ref?: string; filename?: string} | undefined)[];
+  unlinkedElements?: {orphanedRefs: (string | undefined)[]; unlinkedRefs: (string | undefined)[]};
 }
 
 export interface PdfStructureClassMapEntrySnapshot {
@@ -1017,10 +1039,10 @@ export interface PdfGraphicsState extends PdfAdvancedGraphicsState {
   alphaSource: boolean;
   textKnockout: boolean;
   softMask: PdfSoftMaskSnapshot | null;
-  strokeColorIssue?: any;
-  fillColorIssue?: any;
-  strokeManagedColor?: any;
-  fillManagedColor?: any;
+  strokeColorIssue?: import('./content/pdfColorFallbacks.js').ColorFallbackEvent;
+  fillColorIssue?: import('./content/pdfColorFallbacks.js').ColorFallbackEvent;
+  strokeManagedColor?: PdfManagedColor;
+  fillManagedColor?: PdfManagedColor;
 }
 
 export type PdfMatrix = [number, number, number, number, number, number];
@@ -1035,7 +1057,7 @@ export interface PdfColorOperatorContext {
     isStroke: boolean;
     operands: PdfValue[];
   }) => boolean;
-  environmentBonds?: Record<string, any>;
+  environmentBonds?: PdfEnvironment;
   patternBaseCtm?: PdfMatrix;
 }
 
@@ -1077,7 +1099,7 @@ export interface PdfContentStreamAst {
   diagnostics?: PdfContentStreamDiagnostic[];
   trailingOperandCount: number;
   trailingSpan?: PdfContentSourceSpan;
-  trailingOperands?: any[];
+  trailingOperands?: PdfValue[];
   compatibilityDepth: number;
 }
 
@@ -1165,7 +1187,7 @@ export interface PdfTextState {
   horizontalScale: number;
   textRise: number;
   renderingMode: number;
-  fontReference?: any;
+  fontReference?: PdfRefValue;
 }
 
 export interface PdfExtGStateContext {
@@ -1175,7 +1197,7 @@ export interface PdfExtGStateContext {
   objects: Map<string, PdfIndirectObject>;
   resources: PdfDictValue;
   resolveSoftMaskGroupCommands(stream: PdfStreamValue): PdfRenderOpSnapshot[];
-  environmentBonds?: unknown;
+  environmentBonds?: PdfEnvironment;
 }
 
 export interface PdfOutlineGlyphPaintingParams extends PdfGlyphPaintingParams {
@@ -1225,42 +1247,42 @@ export interface PdfFontDefinition {
   fontSubstitution: { requestedName: string; substituteName: string } | null;
   cidToGid: Map<number, number> | 'identity' | null;
   embeddedFont: PdfEmbeddedFontResource | null;
-  standardOutline?: any;
-  type1Font?: Record<string, any> | null;
+  standardOutline?: boolean;
+  type1Font?: ReturnType<typeof import('./font/pdfEmbeddedFonts.js').type1FontForDefinition>;
   matchedFamily?: string;
-  fingerprint?: () => string;
-  program?: Record<string, any>;
+  fingerprint?: () => string | undefined;
+  program?: {issue?: string; slot: string; sourceRef?: number[]; format?: string};
   ascent?: number;
   descent?: number;
-  markupBounds?: any;
+  markupBounds?: number[];
   writingMode?: number;
   verticalCodes?: Map<string, string>;
-  shaped?: any;
-  verticalDefault?: any;
-  cidVerticalMetrics?: Map<string, any>;
+  shaped?: boolean;
+  verticalDefault: [number,number];
+  cidVerticalMetrics: Map<number, [number, number, number]>;
   symbolic?: boolean;
   hasEncoding?: boolean;
-  cidCollection?: any;
-  cidCmap?: any;
-  cidUnicode?: (...args: any[]) => any;
+  cidCollection?: {registry: PdfValue | undefined; ordering: PdfValue | undefined};
+  cidCmap?: import('./font/pdfCidCmap.js').CidCmap | null;
+  cidUnicode?: (cid: number) => string | undefined;
 }
 
 export interface PdfToUnicodeMap {
   entries: Map<string, string>;
   maxCodeBytes: number;
-  spaces?: any;
-  get?: (...args: any[]) => any;
-  conflict?: (...args: any[]) => any;
-  rangeLengths?: any;
-  rangeSources?: (...args: any[]) => any;
+  spaces: {bytes:number; min:number; max:number}[];
+  get(source: string): string | undefined;
+  conflict(source: string): boolean;
+  rangeLengths: number[];
+  rangeSources(value: string): string[];
 }
 
 export interface PdfTrueTypeFont {
   unitsPerEm: number;
   glyphIndexForCodePoint(codePoint: number): number | null;
   glyphPath(glyphIndex: number): PdfTrueTypePathCommand[] | null;
-  advanceWidth?: (...args: any[]) => any;
-  glyphIndexForEncodedCode?: (...args: any[]) => any;
+  advanceWidth?: (glyphIndex: number) => number | null;
+  glyphIndexForEncodedCode?: (code: number) => number | null;
 }
 
 export type PdfTrueTypePathCommand =
@@ -1275,10 +1297,10 @@ export interface PdfCffFont {
   glyphIndexForCid(cid: number): number | null;
   glyphPath(glyphIndex: number): PdfCffPathCommand[] | null;
   postScriptName?: string;
-  glyphIndexForCodePoint?: (...args: any[]) => any;
-  advanceWidth?: (...args: any[]) => any;
-  lookupCollectionCid?: (...args: any[]) => any;
-  collection?: any;
+  glyphIndexForCodePoint?: (code: number) => number | null;
+  advanceWidth?: (glyphIndex: number) => number | null;
+  lookupCollectionCid?: (cid: number) => number | null;
+  collection?: {registry?: string; ordering?: string; supplement?: number} | null;
 }
 
 export type PdfCffPathCommand =
@@ -1312,8 +1334,8 @@ export interface PdfDecodedGlyph {
   glyphIndex: number | null;
   cffGlyphIndex: number | null;
   advance: number;
-  origin?: any;
-  type1Index?: number;
+  origin?: [number,number];
+  type1Index?: number | null;
   missingGlyph?: boolean;
   sourceHex?: string;
   width?: number;
@@ -1381,10 +1403,10 @@ export interface PdfGraphicsStateSnapshot extends PdfAdvancedGraphicsStateSnapsh
   alphaSource: boolean;
   textKnockout: boolean;
   softMask: PdfSoftMaskSnapshot | null;
-  strokeColorIssue?: any;
-  fillColorIssue?: any;
-  strokeManagedColor?: any;
-  fillManagedColor?: any;
+  strokeColorIssue?: import('./content/pdfColorFallbacks.js').ColorFallbackEvent;
+  fillColorIssue?: import('./content/pdfColorFallbacks.js').ColorFallbackEvent;
+  strokeManagedColor?: PdfManagedColor;
+  fillManagedColor?: PdfManagedColor;
 }
 
 export type PdfImageMaskResourceSnapshot =
@@ -1419,8 +1441,8 @@ export interface PdfImageResourceSnapshotInput {
   resources?: PdfDictValue;
   edit?: any;
   opacity?: number;
-  occurrenceId?: any;
-  environmentBonds?: Record<string, any>;
+  occurrenceId?: string;
+  environmentBonds?: PdfEnvironment;
 }
 
 export interface PdfImageResourceSnapshot {
@@ -1443,17 +1465,17 @@ export interface PdfImageResourceSnapshot {
     pdfFilePath: string;
     resourceId: string;
   };
-  definition?: Record<string, any>;
+  definition?: Pick<PdfRefValue, 'objectNumber' | 'generationNumber'>;
   instanceKey?: string;
   inPageResources?: boolean;
-  astSelection?: any;
+  astSelection?: PdfAstSelection;
   paintOrder?: number;
   hitClips?: any;
   occurrenceId?: string;
   layerSources?: any;
   editablePlacement?: Record<string, any>;
   renderingIntent?: string;
-  jbig2Globals?: any;
+  jbig2Globals?: {byteLength: number; ref?: string};
   formPath?: string;
   replacementTarget?: any;
   editTarget?: any;
@@ -1540,9 +1562,10 @@ export interface PdfTextItemSnapshot {
   contentSource?: Record<string, any>;
   source?: string;
   layerSources?: any[];
-  paintsVisibleInk?: any;
+  paintsVisibleInk?: boolean;
   sourceCodes?: { hex?: string; unicode?: string; mapping?: string; conflict?: boolean; glyphName?: string; outlineSource?: string; gid?: number }[];
-  glyphPositions?: any[];
+  glyphPositions?: {origin: number[]; baseline: number[]; endPoint: number[]; widthEnd: number[]; emTop: number[]; nativeAdvance: number;
+    ink?: {matrix: PdfMatrix; box: number[]}; outlineBounds?: ReturnType<typeof import('./geometry/pdfGlyphBounds.js').pdfGlyphBounds>}[];
   editTarget?: any;
 }
 
@@ -1560,9 +1583,9 @@ export interface PdfImageEncodingContext {
   objects: Map<string, PdfIndirectObject>;
   colorContext: PdfColorContext;
   decodeStream(stream: PdfStreamValue, options?: { withoutLastFilter?: boolean }): Buffer;
-  imageFilters?: (...args: any[]) => any;
-  resolve?: (...args: any[]) => any;
-  resolveValues?: (...args: any[]) => any;
+  imageFilters?: (dict: PdfDictValue) => PdfValue | undefined;
+  resolve?: (value: PdfValue | undefined) => PdfValue | undefined;
+  resolveValues?: (value: PdfValue | undefined) => PdfValue | undefined;
   resources?: PdfDictValue;
 }
 
@@ -1602,12 +1625,12 @@ export interface PdfTilingPatternCommandContext {
   renderOps: PdfRenderOpSnapshot[];
   images: Map<string, PdfImageResourceSnapshot>;
   optionalContent: PdfOptionalContentVisibilityContext;
-  environmentBonds?: Record<string, any>;
+  environmentBonds?: PdfEnvironment;
   renderingIntent?: string;
   readContentAst?: (...args: any[]) => any;
-  observeContent?: (...args: any[]) => any;
+  observeContent?: (contentAst: PdfContentStreamAst) => void;
   observeOperation?: (...args: any[]) => any;
-  currentCtm?: any;
+  currentCtm?: PdfMatrix;
   patternBaseCtm?: PdfMatrix;
 }
 
@@ -1635,12 +1658,12 @@ export interface PdfXObjectContext {
   optionalContent: PdfOptionalContentVisibilityContext;
   currentResources(): PdfDictValue;
   processContent(content: PdfStreamValue, source?: PdfRefValue, ...options: any[]): void;
-  environmentBonds?: Record<string, any>;
+  environmentBonds?: PdfEnvironment;
   currentImageEditContext?: (...args: any[]) => any;
   nestedImage?: (...args: any[]) => any;
-  astSelection?: Record<string, any>;
+  astSelection?: PdfAstSelection;
   streamIndex?: number;
-  currentPaintOrder?: (...args: any[]) => any;
+  currentPaintOrder?: () => number;
   currentImageClips?: (...args: any[]) => any;
   formPaint?: (...args: any[]) => any;
   formInvocation?: (...args: any[]) => any;
@@ -1727,14 +1750,14 @@ export interface PdfDocumentSnapshot {
   astRevision?: {readonly documentId: string; readonly revision: number};
   pageLabels?: any;
   pageLabelRanges?: ReturnType<typeof import('./document/pdfPageLabelStructure.js').extractPdfPageLabels>['pageLabelRanges'];
-  layerVisibility?: any;
+  layerVisibility?: Record<string, boolean>;
   namedDestinations?: ReturnType<typeof import('./document/pdfDestinationStructure.js').extractPdfNamedDestinations>;
-  pageLinks?: any;
-  annotationIndex?: any;
+  pageLinks?: {from?: number; to: number}[];
+  annotationIndex?: PdfAnnotationSnapshot[];
   annotationTabOrders?: ReturnType<typeof import('./document/pdfAnnotationTabOrder.js').extractPdfAnnotationTabOrders>;
   documentInfo?: ReturnType<typeof import('./document/pdfDocumentInfoStructure.js').extractPdfDocumentInfo>;
   documentLanguage?: string;
-  profileDeclarations?: any;
+  profileDeclarations?: { family: string; label?: string; source: string }[];
   profileChecks?: ReturnType<typeof import('./document/pdfProfileChecks.js').pdfDeclaredProfileChecks>;
   objectMetadata?: ReturnType<typeof import('./document/pdfMetadataStructure.js').extractPdfObjectMetadata>;
   documentParts?: NonNullable<ReturnType<typeof import('./document/pdfDocumentPartStructure.js').pdfDocumentPartIndex>>['snapshot'];
@@ -1777,11 +1800,11 @@ export interface PdfPageSnapshot {
   operations: PdfPageOperationSnapshot[];
   mediaBox?: number[];
   cropBox?: number[];
-  bleedBox?: any;
-  trimBox?: any;
-  artBox?: any;
-  userUnit?: any;
-  astSelection?: any;
+  bleedBox?: number[];
+  trimBox?: number[];
+  artBox?: number[];
+  userUnit?: number;
+  astSelection?: PdfAstSelection;
   measurements?: any;
   textBlocks?: any;
   readingOrder?: any;
@@ -1818,10 +1841,10 @@ export interface PdfPreviewPageSnapshot {
 
 export interface PdfPreviewTextItemSnapshot extends PdfTextItemSnapshot {
   actualText?: string;
-  compoundGlyphRanges?: any;
+  compoundGlyphRanges?: number[][];
   sourceCodes?: PdfTextItemSnapshot['sourceCodes'];
   editTarget?: any;
-  astSelection?: any;
+  astSelection?: PdfAstSelection;
   source?: string;}
 
 export interface PdfPreviewImageSnapshot {
@@ -1889,21 +1912,21 @@ export interface PdfAnnotationSnapshotContext {
   fallbackIdIndex: number;
   pageNumber?: number;
   pageRef?: PdfRefValue | null;
-  page?: any;
+  page?: ParsedPdfPage;
 }
 
 export interface PdfDocumentParseOptions extends PdfSecurityOptions {
-  parseBudget?: any;
+  parseBudget?: import('@mokrew/document/pdf/document/pdfParseBudget').PdfParseBudget;
   strictSyntax?: boolean;
-  externalXrefFiles?: any;
+  externalXrefFiles?: ReadonlyMap<string, Uint8Array>;
   parseLimits?: Record<string, number>;
 }
 
 export interface PdfSecurityOptions {
   password?: string;
-  recipient?: any;
+  recipient?: import('./document/pdfPublicKeyProtection.js').PdfRecipientKey;
   originalBytes?: Uint8Array;
-  environmentBonds?: Record<string, any>;
+  environmentBonds?: PdfEnvironment;
   attachedMacCoverage?: (...args: any[]) => any;
 }
 
@@ -1911,7 +1934,7 @@ export interface PdfNameTreeTraversal {
   rootRef?: string;
   nodes: PdfNameTreeNodeSnapshot[];
   entries: PdfNameTreeTraversalEntry[];
-  diagnostics?: any[];
+  diagnostics?: {code:string; ref?:string; depth:number}[];
 }
 
 export interface PdfNameTreeTraversalEntry {
@@ -1939,8 +1962,8 @@ export interface PdfPageTextItemLike {
   y: number;
   height: number;
   layoutBreak?: any;
-  readingLine?: any;
-  spaceBefore?: any;
+  readingLine?: number;
+  spaceBefore?: boolean;
 }
 
 export interface ParsedPdfFontResourceId {
@@ -1962,7 +1985,7 @@ export interface PdfStandardDecryptor {
   streamMethod: PdfStandardCryptMethod;
   embeddedFileMethod: PdfStandardCryptMethod;
   resolve?: (...args: any[]) => any;
-  methodForFilter?: (...args: any[]) => any;
+  methodForFilter?: (name: string) => PdfStandardCryptMethod;
   cryptography?: typeof import('node:crypto');
 }
 
@@ -2090,7 +2113,7 @@ export interface ParsedPdfCffFont {
   fdLocalSubrs: Buffer[][];
   fdSelect: number[];
   postScriptName?: string;
-  collection?: any;
+  collection?: {registry?: string; ordering?: string; supplement?: number} | null;
 }
 
 export interface PdfCffPrivateData {
@@ -2234,7 +2257,7 @@ export interface PdfResolvedImagePixels extends PdfImagePixelInfo {
   jpx?: Record<string, any>;
   alphaChannel?: any;
   components?: number;
-  channelDefinition?: Record<string, any>;
+  channelDefinition?: { alpha: number; colors: number[] };
   maskMode?: any;
   componentDepths?: number[];
 }
@@ -2260,8 +2283,8 @@ export interface PdfImageDimensions {
 
 export interface PdfImageContext {
   decodeStream(stream: PdfImageStream): Buffer;
-  resolve?: (...args: any[]) => any;
-  resolveValues?: (...args: any[]) => any;
+  resolve?: (value: PdfValue | undefined) => PdfValue | undefined;
+  resolveValues?: (value: PdfValue | undefined) => PdfValue | undefined;
 }
 
 export type PdfImageStream = PdfStreamValue;
@@ -2271,7 +2294,7 @@ export interface PdfImageMaskSnapshot {
   height: number;
   opaqueBit: 0 | 1;
   data: Buffer;
-  softMask?: any;
+  softMask?: {width: number; height: number; interpolate: boolean; alpha: string};
 }
 
 export interface ReadPdfOptions {
@@ -2283,7 +2306,7 @@ export interface ReadPdfOptions {
   textHitGeometry?: boolean;
   textGeometry?: string | boolean;
   slideObjects?: boolean;
-  environmentBonds?: Record<string, any>;
+  environmentBonds?: PdfEnvironment;
 }
 
 export interface PdfPreviewDocumentSource {
@@ -2295,7 +2318,7 @@ export interface PdfPreviewDocumentSource {
   ): Promise<PdfPreviewSnapshot>;
   readFontResourceBuffer(resourceId: string): Promise<PdfFontResourceBuffer>;
   readImageResourceBuffer(resourceId: string): Promise<PdfImageResourceBuffer>;
-  document?: Record<string, any>;
+  document?: ParsedPdfDocument;
 }
 
 export interface PdfFontResourceBuffer {

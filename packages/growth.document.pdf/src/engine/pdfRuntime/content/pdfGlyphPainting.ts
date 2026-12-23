@@ -128,7 +128,7 @@ export function appendPdfFontGlyphs(params: PdfGlyphPaintingParams): boolean {
         outline: (glyph) => firstPathBackedOutline([
             { source: params.font.trueTypeFont, sourceKey: substituted ? 'fallback-truetype' : 'embedded-truetype', glyphIndex: glyph.glyphIndex },
             { source: params.font.cffFont, sourceKey: substituted ? 'fallback-cff' : 'embedded-cff', glyphIndex: glyph.cffGlyphIndex },
-            { source: params.font.type1Font as PdfOutlineGlyphSource, sourceKey: 'embedded-type1', glyphIndex: params.font.type1Font?.glyphIndexForGlyphName(glyph.glyphName) },
+            { source: params.font.type1Font as PdfOutlineGlyphSource, sourceKey: 'embedded-type1', glyphIndex: params.font.type1Font?.glyphIndexForGlyphName(glyph.glyphName) ?? null },
             { source: params.font.fallbackTrueTypeFont, sourceKey: 'fallback-truetype', glyphIndex: fallbackTrueTypeGlyphIndex(params.font, glyph) },
             { source: params.font.fallbackCffFont, sourceKey: 'fallback-cff', glyphIndex: fallbackCffGlyphIndex(params.font, glyph) },
         ]),

@@ -1,7 +1,7 @@
 import {processColorants} from './engine/pdfRuntime/graphics/pdfProcessScreenProof.js';
 
-type Space={kind:string;colorantName?:string;colorantNames?:string[];alternate?:Space;tintTransform?:unknown};
-type ColorContext={evaluateFunction(fn:unknown,inputs:number[]):number[]|undefined};
+type Space={kind:string;colorantName?:string;colorantNames?:string[];alternate?:Space | null;tintTransform?:unknown};
+type ColorContext={evaluateFunction(fn:unknown,inputs:number[]):number[]|null|undefined};
 type Brush={kind:string;names:string[];tints:number[]};
 type Command={type:string;ink?:Brush;[key:string]:unknown};
 type Alternate={names:string[];convert:(values:number[])=>number[];fn:unknown};

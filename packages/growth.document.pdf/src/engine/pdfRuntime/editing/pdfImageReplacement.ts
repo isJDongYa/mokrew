@@ -203,7 +203,7 @@ function retainedMask(source: PdfStreamValue,model: PdfDocumentModel | undefined
         const mask=context.resolveValues!(e.Mask),dimensions=pdfImageDimensions(context,source);
         const space=resolvePdfImageColorSpace(context.colorContext,e.ColorSpace);
         const n=space && pdfColorComponentCount(space);
-        if(!dimensions || !n || mask.length!==2*n || !mask.every(Number.isSafeInteger))
+        if(!dimensions || !n || !Array.isArray(mask) || mask.length!==2*n || !mask.every((v): v is number => typeof v==='number' && Number.isSafeInteger(v)))
             throw new Error('颜色键蒙版与原图采样不一致。');
         const {width,height,bitsPerComponent}=dimensions;
         const size=Math.ceil(width*bitsPerComponent*n/8)*height;

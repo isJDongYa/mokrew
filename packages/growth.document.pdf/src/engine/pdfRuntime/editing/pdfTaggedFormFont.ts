@@ -9,7 +9,7 @@ import {buildPdfEncodingMaps} from '../font/pdfEncodingMaps.js';
 import { pdfDict as dict, pdfName as name, pdfRef, pdfStream as stream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type Ref=ReturnType<typeof pdfRef>;
-type Bonds={requireById(id:string):{readFileSync(path:string):Buffer}|undefined};
+type Bonds=import('../pdfTypes.js').PdfEnvironment;
 type Plan={text:string;fontResource:unknown;multiline:boolean;advances:number[];quadding:number};
 const packagedHeros='6ae1a09d5a940367b7aaaa91ee8bd8a2c333bfe193e7096e23f931357d62081f';
 
@@ -17,7 +17,7 @@ const packagedHeros='6ae1a09d5a940367b7aaaa91ee8bd8a2c333bfe193e7096e23f931357d6
 // mapping (even with the same PostScript name) is not an embedding source.
 function packagedFace(bonds:Bonds|undefined) {
   const material=bonds?.requireById('mokrew.trait.environment.filesystem');
-  if (material) {
+  if (material && 'readFileSync' in material) {
     const face=packagedPdfStandardFace('Helvetica',material);
     if (face && face.sha256===packagedHeros && face.cffFont?.postScriptName==='TeXGyreHeros-Regular') {
       const bytes=material.readFileSync(face.path);
@@ -46,10 +46,11 @@ function writeFace(model:PdfDocumentModel,bonds:Bonds|undefined,next:()=>Ref,add
   const codes:string[]=[],widths:number[]=[];
   for (let c=32;c<=255;c++) {
     const char=unicode.get(c);
-    const gid=char && face.glyphIndexForCodePoint!(char.codePointAt(0));
+    const point=char?.codePointAt(0);
+    const gid=point === undefined ? undefined : face.glyphIndexForCodePoint?.(point);
     const advance=gid && face.advanceWidth!(gid);
     widths.push(advance || 0);
-    if (advance) codes.push('<'+c.toString(16)+'> <'+Buffer.from(char,'utf16le').swap16().toString('hex')+'>');
+    if (advance && char) codes.push('<'+c.toString(16)+'> <'+Buffer.from(char,'utf16le').swap16().toString('hex')+'>');
   }
   const packed=deflateSync(bytes);
   const program=stream(packed,{Filter:name('FlateDecode'),Subtype:name('OpenType')});

@@ -1,3 +1,4 @@
+import type { PdfEnvironment, PdfFileSystem as FontFileSystem } from '../pdfTypes.js';
 import type { PdfCffFont, PdfSystemFontCandidate, PdfSystemFontMatch, PdfSystemFontSource, PdfTrueTypeFont } from '../pdfTypes.js';
 import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
@@ -6,14 +7,14 @@ import { parsePdfTrueTypeFont, } from './pdfTruetype.js';
 import { parsePdfCffFont, } from './pdfCff.js';
 import { parsePdfTrueTypeCmap } from './pdfTruetypeCmap.js';
 import { pdfSfntTableSlice, readPdfSfntTables } from './pdfTruetypeReader.js';
-const SYSTEM_FONT_CACHES = new WeakMap();
+const SYSTEM_FONT_CACHES = new WeakMap<FontFileSystem, Map<string, ReturnType<typeof loadSystemOutlineFont>>>();
 function normalizeFontName(value: string | null | undefined): string {
     return (value ?? '')
         .replace(/^[A-Z]{6}\+/, '')
         .replace(/[^A-Za-z0-9]+/g, '')
         .toLowerCase();
 }
-function parseEnvFontMappings(environment: Record<string, any> = {}): Map<string, { path: string; source: PdfSystemFontSource }> {
+function parseEnvFontMappings(environment: { ECHO_PDF_SYSTEM_FONT_PATHS?: string } = {}): Map<string, { path: string; source: PdfSystemFontSource }> {
     const mappings = new Map<string, { path: string; source: PdfSystemFontSource }>();
     const raw = environment.ECHO_PDF_SYSTEM_FONT_PATHS;
     if (!raw) {
@@ -188,7 +189,7 @@ const PLATFORM_FONT_CANDIDATES: Record<string, Array<{ name: string; source: Pdf
             paths: CJK_SERIF_PATHS,
         }],
 };
-export function listPdfSystemFontCandidates(fontName: string, environment: Record<string, any> = {}, base14 = false): PdfSystemFontCandidate[] {
+export function listPdfSystemFontCandidates(fontName: string, environment: { ECHO_PDF_SYSTEM_FONT_PATHS?: string } = {}, base14 = false): PdfSystemFontCandidate[] {
     const normalized = normalizeFontName(fontName);
     const entries: PdfSystemFontCandidate[] = [];
     const envMappings = parseEnvFontMappings(environment);
@@ -255,7 +256,7 @@ function cffFontFromOpenType(data: Buffer, preferred: string) {
     }
     return fallback ?? null;
 }
-function loadSystemOutlineFont(fontPath: string, filesystem: Record<string, any>, fontName: string): { trueTypeFont: PdfTrueTypeFont | null; cffFont: PdfCffFont | null; sha256: string } | null {
+function loadSystemOutlineFont(fontPath: string, filesystem: FontFileSystem | undefined, fontName: string): { trueTypeFont: PdfTrueTypeFont | null; cffFont: PdfCffFont | null; sha256: string } | null {
     if (!filesystem || (typeof filesystem !== 'object' && typeof filesystem !== 'function')) {
         return null;
     }
@@ -275,8 +276,9 @@ function loadSystemOutlineFont(fontPath: string, filesystem: Record<string, any>
             const data = filesystem.readFileSync(fontPath);
             const trueTypeFont = parsePdfTrueTypeFont(data);
             // Explicit local mappings may point to stand-alone CFF1 programs, without a surrounding sfnt.
-            const standalone = data.length>=4 && data[0]===1 && data[1]===0 && data[2]>=4 && data[2]<data.length
-                && data[3]>=1 && data[3]<=4;
+            const [major,minor,headerSize,offsetSize] = data;
+            const standalone = major===1 && minor===0 && headerSize!==undefined && headerSize>=4 && headerSize<data.length
+                && offsetSize!==undefined && offsetSize>=1 && offsetSize<=4;
             const cffFont = trueTypeFont ? null : standalone ? parsePdfCffFont(data) : cffFontFromOpenType(data,preferred);
             if (trueTypeFont || cffFont) {
                 font = { trueTypeFont, cffFont, sha256:createHash('sha256').update(data).digest('hex') };
@@ -290,26 +292,26 @@ function loadSystemOutlineFont(fontPath: string, filesystem: Record<string, any>
     return font;
 }
 /** Only bundled programs can serve as a fallback in authored field appearances. */
-export function packagedPdfStandardFace(fontName:string, filesystem:unknown) {
+export function packagedPdfStandardFace(fontName:string, filesystem:FontFileSystem | undefined) {
     const candidate=listPdfSystemFontCandidates(fontName,{},true).find(item=>item.packaged);
     if (!candidate) return null;
-    const face=loadSystemOutlineFont(candidate.path,filesystem as Record<string, unknown>,fontName);
-    return face?.cffFont ? {path:candidate.path,sha256:(face as typeof face & { sha256: any }).sha256,cffFont:face.cffFont} : null;
+    const face=loadSystemOutlineFont(candidate.path,filesystem,fontName);
+    return face?.cffFont ? {path:candidate.path,sha256:face.sha256,cffFont:face.cffFont} : null;
 }
 
-export function resolvePdfSystemFont(fontName: string, environmentBonds: Record<string, any> | undefined, accepts = (_font: NonNullable<ReturnType<typeof loadSystemOutlineFont>>) => true, substitute: Record<string, any> | undefined = undefined): PdfSystemFontMatch | null {
-    const environment = environmentBonds?.requireById('mokrew.trait.environment.process')?.environment([
-        'ECHO_PDF_SYSTEM_FONT_PATHS',
-    ]) ?? {};
+export function resolvePdfSystemFont(fontName: string, environmentBonds: PdfEnvironment | undefined, accepts = (_font: NonNullable<ReturnType<typeof loadSystemOutlineFont>>) => true, substitute: {ordering?: string; descriptorFlags?: number; base14?: boolean} | undefined = undefined): PdfSystemFontMatch | null {
+    const process = environmentBonds?.requireById('mokrew.trait.environment.process');
+    const environment = process && 'environment' in process ? process.environment(['ECHO_PDF_SYSTEM_FONT_PATHS']) : {};
     const candidates = listPdfSystemFontCandidates(fontName, environment, substitute?.base14);
     if (substitute?.ordering==='Japan1') {
         candidates.push(...JAPAN_SERIF_PATHS.map(path=>({name:'Japanese serif',path,source:'system-substitute' as const})));
     }
-    if (substitute && !(substitute.descriptorFlags & 4)) {
-        candidates.push(...genericPdfSystemFontCandidates(fontName,substitute.descriptorFlags));
+    if (substitute && !((substitute.descriptorFlags ?? 0) & 4)) {
+        candidates.push(...genericPdfSystemFontCandidates(fontName,substitute.descriptorFlags ?? 0));
     }
     for (const candidate of candidates) {
-        const font = loadSystemOutlineFont(candidate.path, environmentBonds?.requireById('mokrew.trait.environment.filesystem'),candidate.name);
+        const files=environmentBonds?.requireById('mokrew.trait.environment.filesystem');
+        const font = loadSystemOutlineFont(candidate.path, files && 'readFileSync' in files ? files : undefined,candidate.name);
         if (font && (!candidate.packaged || font.cffFont?.postScriptName) && accepts(font)) {
             return {
                 requestedName: fontName,
@@ -317,7 +319,7 @@ export function resolvePdfSystemFont(fontName: string, environmentBonds: Record<
                 packaged: candidate.packaged,
                 source: candidate.source,
                 path: candidate.path,
-                sha256: (font as typeof font & { sha256: any }).sha256,
+                sha256: font.sha256,
                 trueTypeFont: font.trueTypeFont,
                 cffFont: font.cffFont,
             };

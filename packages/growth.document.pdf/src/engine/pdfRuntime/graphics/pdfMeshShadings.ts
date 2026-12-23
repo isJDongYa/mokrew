@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfMeshReadContext, PdfMeshTriangleSnapshot, PdfMeshVertex, PdfShadingSnapshot } from '../pdfTypes.js';
 import type { PdfDictValue, PdfIndirectObject, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfDictValue, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -69,7 +70,7 @@ function readType5MeshTriangles(input: {
     }
     return triangles.length > 0 ? triangles : null;
 }
-export function resolvePdfMeshShading(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined, resources: PdfDictValue | null, environmentBonds: Record<string, any> | undefined, renderingIntent: string | undefined): PdfShadingSnapshot | null {
+export function resolvePdfMeshShading(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined, resources: PdfDictValue | null, environmentBonds: PdfEnvironment | undefined, renderingIntent: string | undefined): PdfShadingSnapshot | null {
     const stream = pdfStreamFromValue(resolvePdfValue(objects, value));
     if (!stream) {
         return null;

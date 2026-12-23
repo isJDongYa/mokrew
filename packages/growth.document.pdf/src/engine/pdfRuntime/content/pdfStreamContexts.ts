@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfColorContext, PdfFunctionContext, PdfFunctionStream, PdfImageEncodingContext } from '../pdfTypes.js';
 import type { PdfDictValue, PdfIndirectObject, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfEmbeddedStreamData, pdfStreamStorageDictionary, resolvePdfStreamStorage } from '../filters/pdfEmbeddedStreamData.js';
@@ -18,7 +19,7 @@ export function createPdfFunctionContext(objects: Map<string, PdfIndirectObject>
         },
     };
 }
-export function createPdfColorContext(objects: Map<string, PdfIndirectObject>, environmentBonds?: Record<string, any> | undefined, renderingIntent?: string): PdfColorContext {
+export function createPdfColorContext(objects: Map<string, PdfIndirectObject>, environmentBonds?: PdfEnvironment | undefined, renderingIntent?: string): PdfColorContext {
     const functionContext = createPdfFunctionContext(objects);
     return {
         ...functionContext,
@@ -33,11 +34,11 @@ export function createPdfColorContext(objects: Map<string, PdfIndirectObject>, e
         },
     };
 }
-export function createPdfImageEncodingContext(objects: Map<string, PdfIndirectObject>, environmentBonds?: Record<string, any> | undefined, resources?: PdfDictValue): PdfImageEncodingContext {
+export function createPdfImageEncodingContext(objects: Map<string, PdfIndirectObject>, environmentBonds?: PdfEnvironment | undefined, resources?: PdfDictValue): PdfImageEncodingContext {
     const resolve = (value: PdfValue | undefined) => value === undefined ? undefined : resolveValue(objects, value);
     const resolveValues = (value: PdfValue | undefined) => {
         const direct = resolve(value);
-        return Array.isArray(direct) ? direct.map(resolve) : direct;
+        return Array.isArray(direct) ? direct.map(item => resolve(item) ?? null) : direct;
     };
     const filterDictionary = (dict: PdfDictValue) => {
         const normalizeParams = (value: PdfValue | undefined) => {
@@ -59,13 +60,13 @@ export function createPdfImageEncodingContext(objects: Map<string, PdfIndirectOb
             DecodeParms:Array.isArray(rawParams) ? rawParams.map(normalizeParams) : normalizeParams(rawParams),
         } };
     };
-    const imageFilters = (dict: any) => resolveValues(pdfStreamStorageDictionary(dict).entries.Filter);
-    const decodeStream = (stream: PdfFunctionStream, options: Record<string, any> = {}) => {
+    const imageFilters = (dict: PdfDictValue) => resolveValues(pdfStreamStorageDictionary(dict).entries.Filter);
+    const decodeStream = (stream: PdfFunctionStream, options: {withoutLastFilter?: boolean} = {}) => {
         const source = resolvePdfStreamStorage(objects, stream, { environmentBonds });
         const dict = filterDictionary(source.dict as PdfDictValue);
         if (options.withoutLastFilter) {
             const rawFilters = dict.entries.Filter;
-            dict.entries.Filter = (Array.isArray(rawFilters) ? rawFilters : [rawFilters]).slice(0,-1);
+            dict.entries.Filter = (Array.isArray(rawFilters) ? rawFilters : rawFilters === undefined ? [] : [rawFilters]).slice(0,-1);
             const params = dict.entries.DecodeParms;
             dict.entries.DecodeParms = (Array.isArray(params) ? params : [params]).slice(0,-1);
         }

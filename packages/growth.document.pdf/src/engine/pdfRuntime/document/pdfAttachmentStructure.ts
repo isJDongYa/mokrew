@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfEmbeddedFileSnapshot } from '../pdfTypes.js';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -236,7 +237,7 @@ export function extractPdfAttachments(document: PdfDocumentModel): PdfEmbeddedFi
         };
     });
 }
-export function readPdfAttachmentThumbnail(document: PdfDocumentModel, resourceId: string, environmentBonds: Record<string, any> | undefined) {
+export function readPdfAttachmentThumbnail(document: PdfDocumentModel, resourceId: string, environmentBonds: PdfEnvironment | undefined) {
     if (Number(effectivePdfVersion(document)) < 2) return undefined;
     const attachment = collectPdfAttachmentContexts(document).find(({ id }: { id: string }) => 'attachment-thumbnail:'+id === resourceId);
     const source = attachment?.fileSpec.entries.Thumb;

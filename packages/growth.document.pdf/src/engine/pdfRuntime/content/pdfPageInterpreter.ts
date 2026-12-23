@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import type {
   ParsedPdfDocument, ParsedPdfPage, PdfColorOperatorContext, PdfContentAstNode, PdfContentStreamAst,
   PdfDecodedTextRun, PdfDisplayDiagnosticSnapshot, PdfFontDefinition, PdfGlyphResourceRegistry,
@@ -38,7 +39,7 @@ import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { createPdfMarkedTextState } from './pdfMarkedText.js';
 import { createPdfPathHitCollector, pdfVectorShapeKey } from './pdfPathHitGeometry.js';
 import { appendPdfHitPath } from './pdfGlyphHitGeometry.js';
-export function interpretPdfPage(filePath: string, document: ParsedPdfDocument, page: ParsedPdfPage, glyphResources: PdfGlyphResourceRegistry = createPdfGlyphResourceRegistry(), environmentBonds: Record<string, any> | undefined, layerOptions: Record<string, any> | undefined, textGeometry?: string, analysis?: Record<string, any>, textBlockObserver?: (run: any) => void): PdfPageInterpretation {
+export function interpretPdfPage(filePath: string, document: ParsedPdfDocument, page: ParsedPdfPage, glyphResources: PdfGlyphResourceRegistry = createPdfGlyphResourceRegistry(), environmentBonds: PdfEnvironment | undefined, layerOptions: Record<string, any> | undefined, textGeometry?: string, analysis?: Record<string, any>, textBlockObserver?: (run: any) => void): PdfPageInterpretation {
     const pageTextItems: PdfTextItemSnapshot[] = [];
     let remainingOperations = 1_000_000;
     let textItems = pageTextItems;
@@ -95,7 +96,7 @@ export function interpretPdfPage(filePath: string, document: ParsedPdfDocument, 
             stream:activeContentSource ? [activeContentSource.objectNumber,activeContentSource.generationNumber] : undefined};
     });
     const host=environmentBonds;
-    environmentBonds={...host,requireById:(name: unknown)=>host?.requireById?.(name),pdfColorHost:host??null,pdfColorFallback:colors.note};
+    environmentBonds={...host,requireById:(name: string)=>host?.requireById?.(name),pdfColorHost:host??null,pdfColorFallback:colors.note};
     let activeResourceScope: any[] = [];
     let formCalls: any[] = [];
     const inspectForm = () => document.inspectObjectPaths && formCalls.length && formCalls.every(call=>call?.edge);

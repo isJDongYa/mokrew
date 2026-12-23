@@ -117,17 +117,17 @@ export function parsePdfTrueTypeCmap(data: Buffer): { unicode: Map<number, numbe
         };
         return score(left) - score(right);
     });
-    const parse = (entry: Record<string, any>) => {
+    const parse = (entry: (typeof subtables)[number] | undefined) => {
         if (!entry) return empty;
         const subtable = data.subarray(entry.offset, entry.offset + entry.length);
         if (entry.format === 12) return parseCmapFormat12(subtable);
         if (entry.format === 6) return parseCmapFormat6(subtable);
         return entry.format === 0 ? parseCmapFormat0(subtable) : parseCmapFormat4(subtable);
     };
-    const isWindowsSymbol = (entry: Record<string, any>) => entry.platform === 3 && entry.encoding === 0;
-    const isMacRoman = (entry: Record<string, any>) => entry.platform === 1 && entry.encoding === 0;
+    const isWindowsSymbol = (entry: (typeof subtables)[number]) => entry.platform === 3 && entry.encoding === 0;
+    const isMacRoman = (entry: (typeof subtables)[number]) => entry.platform === 1 && entry.encoding === 0;
     const unicode = subtables.find(entry => entry.platform === 0 || entry.platform === 3 && (entry.encoding === 1 || entry.encoding === 10));
     const compatible = subtables.find(entry => entry.format === 4 || entry.format === 12);
     const encoded = subtables.find(isWindowsSymbol) ?? subtables.find(isMacRoman);
-    return { unicode: parse(unicode! ?? compatible), encoded: parse(encoded!) };
+    return { unicode: parse(unicode ?? compatible), encoded: parse(encoded) };
 }

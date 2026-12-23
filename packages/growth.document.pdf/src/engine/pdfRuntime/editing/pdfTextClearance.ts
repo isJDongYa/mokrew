@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import { interpretPdfPage } from '../content/pdfPageInterpreter.js';
 import { createParsedPdfDocumentFromModel } from '../document/pdfParsedDocument.js';
 import { pdfPageUserSpaceTransform,pdfPageViewportSize } from '../geometry/pdfPageGeometry.js';
@@ -50,10 +51,10 @@ function extent(shape:Shape) {
   const pad=shape.stroke?Math.max(.05,shape.stroke.width*.5):0;
   return rect([l-pad,b-pad,r+pad,t+pad],shape.matrix);
 }
-function projection(ast:Ast,number:number,environmentBonds:unknown) {
+function projection(ast:Ast,number:number,environmentBonds: PdfEnvironment | undefined) {
   const page=ast.model.getPages()[number-1];
   const doc={...createParsedPdfDocumentFromModel(ast.model),inspectLayerGeometry:true,agentReading:true,glyphDetails:true,measureInk:true};
-  const result=interpretPdfPage('clearance.pdf',doc,page,undefined,environmentBonds as Record<string, unknown>,undefined,'hit',undefined);
+  const result=interpretPdfPage('clearance.pdf',doc,page,undefined,environmentBonds,undefined,'hit',undefined);
   if (!('textItems' in result) || result.unreadableContent)throw new Error('无法核对页面内容与可用空间。');
   const items=result.textItems as Item[];
   for (const item of items) {
@@ -81,7 +82,7 @@ function reject(page:number,start:number,end:number,g:Glyph,obstacle:Blocker):ne
 
 // Inspect a private, immutable AST candidate. This sees the actual compiled
 // placement rules for TJ, fallback runs and dependent text, before publication.
-export function verifyPdfTextClearance(before:Ast,after:Ast,cmd:Command,environmentBonds:unknown) {
+export function verifyPdfTextClearance(before:Ast,after:Ast,cmd:Command,environmentBonds: PdfEnvironment | undefined) {
   const block=cmd.kind==='pdf.setTextBlockGeometry' && !cmd.scaleGlyphs && (cmd.text!==undefined || cmd.width!==undefined);
   const layout=cmd.kind==='pdf.reflowTextBlock';
   if (before===after || !(block || layout || cmd.kind==='pdf.replaceText' && cmd.flow!=='preserve-position' ||
@@ -207,7 +208,7 @@ const equivalent=(a:Mark,b:Mark)=>a.text===b.text && a.code===b.code && a.gid===
 
 // Generate the same bounded diff for the workbench and document_edit previews.
 // A stable suffix is matched independently of operand splits and CID byte count.
-export function pdfTextImpact(before:Ast,after:Ast,edit:Edit,environmentBonds:unknown,signal:AbortSignal) {
+export function pdfTextImpact(before:Ast,after:Ast,edit:Edit,environmentBonds: PdfEnvironment | undefined,signal:AbortSignal) {
   const edits=edit.operation==='batch'?edit.edits??[]:[edit];
   const types=new Set(['replaceText','replaceTextWithFont','reflowTextBlock','setTextBlockGeometry','setTextStyle','clearTextStyle']);
   if (!edits.length || edits.some(c=>!types.has(String(c.operation)) || !Number.isSafeInteger(c.pageNumber)))return;

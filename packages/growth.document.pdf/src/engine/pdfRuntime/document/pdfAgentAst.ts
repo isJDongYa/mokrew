@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import { publicPdfDiagnostics, publicContentDiagnostics } from './pdfAgentDiagnostics.js';
 import { pdfPageViewportSize,pdfPageUserSpaceTransform,pdfPageToUserTransform } from '../geometry/pdfPageGeometry.js';
 import { restrictedPdfObjects } from './pdfRestrictedObjects.js';
@@ -198,7 +199,7 @@ function inspectObject(ast: PdfAst, ref: PdfRef) {
         .filter(([key])=>!['Length','Filter','DecodeParms','DP','F','FFilter','FDecodeParms','DL'].includes(key)))}) } : previewValue(object.value) };
 }
 
-type Options = { filePath?:string; environmentBonds?:unknown; signal?:Pick<AbortSignal,'throwIfAborted'>; readOnly?:boolean; access?:PdfReadAccess; bindAttachment?:AttachmentBinding; hitContext?:PdfObjectHitContext };
+type Options = { filePath?:string; environmentBonds?:PdfEnvironment; signal?:Pick<AbortSignal,'throwIfAborted'>; readOnly?:boolean; access?:PdfReadAccess; bindAttachment?:AttachmentBinding; hitContext?:PdfObjectHitContext };
 
 function authorizePdfAgentAst(ast: PdfAst, options: Options, policyOnly=false) {
   assertPdfDocumentAst(ast);

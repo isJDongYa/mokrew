@@ -43,7 +43,7 @@ export function resolvePdfImageMask(context: PdfImageContext, stream: PdfImageSt
     const width = numericValue(read('Width'));
     const height = numericValue(read('Height'));
     const bitsPerComponent = numericValue(read('BitsPerComponent')) ?? 1;
-    if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width! <= 0 || height! <= 0 || bitsPerComponent !== 1) {
+    if (width === null || height === null || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0 || bitsPerComponent !== 1) {
         return null;
     }
     const jpxImage = decodeJpxImageStream(context as PdfImageEncodingContext, stream);

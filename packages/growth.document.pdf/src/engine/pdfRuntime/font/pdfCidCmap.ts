@@ -1,4 +1,4 @@
-import type { PdfIndirectObject, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfIndirectObject, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { readFileSync } from 'node:fs';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { pdfNumericValue, resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -9,7 +9,8 @@ export function pdfCmapSourceHex(hex: string) {
     const digits=hex.replace(/[\x00\x09\x0a\x0c\x0d\x20]+/gu,'').toUpperCase();
     return digits.length>0 && digits.length<=8 && digits.length%2===0 ? digits : null;
 }
-function codeRange(low: any,high: any) {
+function codeRange(low: string | undefined,high: string | undefined) {
+    if (!low || !high) return null;
     const first=pdfCmapSourceHex(low);
     const last=pdfCmapSourceHex(high);
     if (!first || first.length!==last?.length) return null;
@@ -28,7 +29,7 @@ export function pdfCmapCodeSpaces(text: string) {
     }
     return spaces;
 }
-export function readPdfCmapCode(spaces: any[],bytes: number[],offset: number){
+export function readPdfCmapCode(spaces: ReturnType<typeof pdfCmapCodeSpaces>,bytes: number[],offset: number){
     let code=0;
     for(let length=1;length<=4 && offset+length<=bytes.length;length++){
         code=code*256+bytes[offset+length-1]!;
@@ -58,8 +59,14 @@ function inlineCmap(text: string) {
     }
     return mappings;
 }
-const namedCidCmaps = new Map();
-function predefinedCidCmap(name: string): any {
+export interface CidCmap {
+    name?: string;
+    spaces: ReturnType<typeof pdfCmapCodeSpaces>;
+    writingMode: 0 | 1;
+    map(code: number, length: number): number | undefined;
+}
+const namedCidCmaps = new Map<string, CidCmap>();
+function predefinedCidCmap(name: string | undefined): CidCmap | undefined {
     if (name!=='UniGB-UCS2-H' && name!=='UniGB-UCS2-V') return;
     if (namedCidCmaps.has(name)) return namedCidCmaps.get(name);
     const asset = new URL('../../../../assets/adobe-pdf-cid/'+name,import.meta.url);
@@ -73,7 +80,7 @@ function predefinedCidCmap(name: string): any {
     }
     const spaces = parent?.spaces ?? pdfCmapCodeSpaces(content);
     const fallback = mappings.filter(entry=>entry.notdef).reverse();
-    const cmap = {
+    const cmap: CidCmap = {
         name, spaces, writingMode:parent ? 1 : 0,
         map(code: number,length: number) {
             if (length!==2 || code<0 || code>=codes.length) return;
@@ -84,7 +91,7 @@ function predefinedCidCmap(name: string): any {
     namedCidCmaps.set(name,cmap);
     return cmap;
 }
-export function parsePdfCidCmap(objects: Map<string, PdfIndirectObject> | null,value: PdfStreamValue | undefined,active=new Set()): any{
+export function parsePdfCidCmap(objects: Map<string, PdfIndirectObject> | null,value: PdfValue | undefined,active=new Set<PdfStreamValue>()): CidCmap | null {
     const stream=resolvePdfValue(objects!,value);
     if (isPdfName(stream)) return predefinedCidCmap(stream.value) ?? null;
     if(!isPdfStream(stream) || active.has(stream) || active.size>=12) return null;
@@ -95,7 +102,7 @@ export function parsePdfCidCmap(objects: Map<string, PdfIndirectObject> | null,v
         const inherited=resolvePdfValue(objects!,inheritedValue);
         const baseName=isPdfName(inherited) ? inherited.value
             : content.match(/\/([^\s]+)\s+usecmap\b/u)?.[1];
-        const parent=parsePdfCidCmap(objects,inherited as PdfStreamValue,active) ?? predefinedCidCmap(baseName!);
+        const parent=parsePdfCidCmap(objects,inherited,active) ?? predefinedCidCmap(baseName);
         const declared=pdfNumericValue(resolvePdfValue(objects!,stream.dict.entries.WMode))
             ?? Number(content.match(/\/WMode\s+([01])\s+def\b/u)?.[1]);
         const writingMode=declared===0 || declared===1 ? declared
@@ -105,7 +112,7 @@ export function parsePdfCidCmap(objects: Map<string, PdfIndirectObject> | null,v
         const mappings=inlineCmap(content);
         const ordinary=mappings.filter(entry=>!entry.notdef).reverse();
         const missing=mappings.filter(entry=>entry.notdef).reverse();
-        const locate=(entries: any[],code: number,length: number)=>entries.find(range=>range.bytes===length && code>=range.min && code<=range.max);
+        const locate=(entries: typeof mappings,code: number,length: number)=>entries.find(range=>range.bytes===length && code>=range.min && code<=range.max);
         return {
             writingMode,spaces,name:content.match(/\/CMapName\s+\/([^\s]+)\s+def\b/u)?.[1],
             map(code: number,length: number){

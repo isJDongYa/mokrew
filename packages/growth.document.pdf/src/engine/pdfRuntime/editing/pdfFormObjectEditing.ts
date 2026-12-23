@@ -1,3 +1,4 @@
+import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfOperation } from '../pdfTypes.js';
 import type { PdfDictValue, PdfRefValue, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -284,12 +285,12 @@ export function planPdfNestedImageReplacement(model: PdfDocumentModel, command: 
     return isolateFormBranch(model,context,command,path,pdfImportedImage(command));
 }
 
-export function planPdfFormTextReplacement(model: PdfDocumentModel,command: PdfOperation,environmentBonds: Record<string, unknown>) {
+export function planPdfFormTextReplacement(model: PdfDocumentModel,command: PdfOperation,environmentBonds: PdfEnvironment | undefined) {
     const context=selectedForm(model,command);
     return isolateFormBranch(model,context,command,command.target.formText,undefined,environmentBonds);
 }
 
-function isolateFormBranch(model: PdfDocumentModel,context: Record<string, any>,command: PdfOperation,path: Record<string, any>,replacement?: Record<string, any> | undefined,environmentBonds?: Record<string, any>) {
+function isolateFormBranch(model: PdfDocumentModel,context: Record<string, any>,command: PdfOperation,path: Record<string, any>,replacement?: Record<string, any> | undefined,environmentBonds?: PdfEnvironment) {
     const {calls,leaf}=path;
     const transform=command.kind==='pdf.transformFormInstance';
     const reject=()=>{throw new Error(transform?'PDF 表单对象的调用路径已变化或无法安全分离':
