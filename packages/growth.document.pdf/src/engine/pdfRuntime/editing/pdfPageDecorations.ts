@@ -1,4 +1,8 @@
-import type { PdfPageModel } from '../pdfTypes.js';
+import { isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfDictFromValue as dictionary, pdfNameValue as nameOf, pdfStreamFromValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
+import type { PdfMatrix, PdfPageModel } from '../pdfTypes.js';
 import {readPdfDocumentContentStreamAst} from '../document/pdfDocumentContentAst.js';
 import {parsePdfToUnicodeCMap} from '../font/pdfToUnicodeCmap.js';
 import {pdfSystemGlyphs} from '../font/pdfSystemGlyphs.js';
@@ -17,10 +21,18 @@ export type AppendedText = Omit<Placement,'decoration'> & {
     boxHeight?: number;
     watermarkGlyphs?: ReturnType<typeof pdfSystemGlyphs>;
 };
-type RecordValue=Record<string,any>;
+type AuthoredPlacement = Placement & { rotationDegrees: number; fontSize: number; color: number[] };
+type DecorationStyle = Pick<AuthoredPlacement, 'rotationDegrees' | 'fontSize' | 'color' | 'opacity'> & {face?: string; spacing?: number[]};
+type WatermarkEdit = {operation:'removePageWatermark'; pageNumber:number; groupId:string; nodeId:string}
+    | (AppendedText & {operation:'appendText'; pageNumber:number});
+function isRole(value:unknown): value is Role { return typeof value === 'string' && Object.hasOwn(subtypes,value); }
+function finite(value:unknown): value is number { return typeof value === 'number' && Number.isFinite(value); }
+function matrix(values: readonly PdfValue[] | undefined): values is PdfMatrix {
+    return values?.length===6 && values.every(finite);
+}
 const subtypes={watermark:'Watermark',header:'Header',footer:'Footer','page-number':'Footer',bates:'Footer'};
 const series=(g:Group)=>g.role+':'+g.id;
-const transform=([a,b,c,d,e,f]:number[],x:number,y:number)=>[a!*x+c!*y+e!,b!*x+d!*y+f!] as const;
+const transform=([a,b,c,d,e,f]:PdfMatrix,x:number,y:number)=>[a*x+c*y+e,b*x+d*y+f] as const;
 
 // A tiled mark is a single identified stream. Every copy uses the first
 // show operation and an exact translation, with no per-tile font resources.
@@ -34,8 +46,9 @@ function tileOffsets(grid?:Grid) {
     return offsets;
 }
 function validGrid(grid:unknown):grid is Grid {
-    if(!Array.isArray(grid)||grid.length!==4)return false;
+    if(!Array.isArray(grid)||grid.length!==4||!grid.every(finite))return false;
     const [across,down,dx,dy]=grid;
+    if(across===undefined||down===undefined||dx===undefined||dy===undefined)return false;
     return [across,down].every(n=>Number.isSafeInteger(n)&&n>=0)&&
         (2*across+1)*(2*down+1)<=225&&[dx,dy].every(n=>Number.isFinite(n)&&n>0&&n<=14400);
 }
@@ -52,8 +65,8 @@ export function validatePdfDecoration(c:AppendedText) {
     if(g.grid!==undefined&&(g.role!=='watermark'||!validGrid(g.grid)))
         throw new Error('请增大水印间距，每页最多支持 225 个平铺位置。');
     if (g.policy!==undefined&&g.policy!=='sequence'&&g.policy!=='fixed') throw new Error('页面装饰更新策略无效');
-    if (g.policy==='sequence'&&(g.role!=='page-number'||!Number.isSafeInteger(g.start)||g.start!<0||
-        !Number.isSafeInteger(g.start!+1_000_000)||typeof g.prefix!=='string'||g.prefix.length>512||
+    if (g.policy==='sequence'&&(g.role!=='page-number'||g.start===undefined||!Number.isSafeInteger(g.start)||g.start<0||
+        !Number.isSafeInteger(g.start+1_000_000)||typeof g.prefix!=='string'||g.prefix.length>512||
         /[^\x20-\xff]/u.test(g.prefix)||!c.text.startsWith(g.prefix)||!/^\d+$/u.test(c.text.slice(g.prefix.length))))
         throw new Error('连续纸面编号需要前缀和有效起始值');
 }
@@ -83,52 +96,59 @@ export function pdfDecorationOperations(group:Group, ops: ReturnType<typeof impo
         ...ops,{operator:'EMC',operands:[]}];
 }
 
-function contents(model:RecordValue,value:unknown) {
+function contents(model:PdfDocumentModel,value:PdfValue|undefined):PdfValue[] {
     const resolved=model.resolve(value);
     return Array.isArray(resolved)?resolved:value?[value]:[];
 }
 
 // Only an isolated, marked stream with the exact authored program is eligible
 // for replacement. Never infer a target from a matching string or coordinates.
-function authored(model:RecordValue,ref:any,page:RecordValue) {
-    if (ref?.kind!=='ref')return;
+function authored(model:PdfDocumentModel,ref:PdfValue,page:PdfPageModel) {
+    if (!isPdfRef(ref)) return;
     const stream=model.resolve(ref);
-    const data=stream?.dict?.entries?.MokrewDecoration?.entries;
-    if (data?.V!==1)return;
-    if(data.Grid!==undefined&&!validGrid(data.Grid))return;
-    if(data.Face!==undefined&&data.Face?.kind!=='name')return;
-    const g:Group={...(data.Face?{face:data.Face.value}:{}),...(data.Grid?{grid:data.Grid}:{}),role:data.Role?.value,id:data.Group?.value,policy:data.Policy?.value,
-        ...(data.Policy?.value==='sequence'?{start:data.Start,prefix:data.Prefix}:{})};
-    if (typeof g.role!=='string'||!Object.hasOwn(subtypes,g.role)||typeof g.id!=='string')return;
-    const ast=readPdfDocumentContentStreamAst(model as any,stream,{ref});
-    const nodes=ast.nodes as unknown as RecordValue[];
+    if (!isPdfStream(stream)) return;
+    const data=dictionary(stream.dict.entries.MokrewDecoration)?.entries;
+    if(data?.V!==1)return;
+    const role=nameOf(data.Role),id=nameOf(data.Group),policy=nameOf(data.Policy),face=nameOf(data.Face);
+    if(!isRole(role)||id===null||data.Face!==undefined&&face===null)return;
+    const grid=data.Grid;
+    if(grid!==undefined&&!validGrid(grid))return;
+    if(policy!==null&&policy!=='sequence'&&policy!=='fixed')return;
+    const g:Group={role,id,policy:policy??undefined,...(face?{face}:{}),...(grid?{grid}:{})};
+    if(policy==='sequence'){
+        if(!finite(data.Start)||typeof data.Prefix!=='string')return;
+        g.start=data.Start;
+        g.prefix=data.Prefix;
+    }
+    const ast=readPdfDocumentContentStreamAst(model,stream,{ref});
+    const nodes=ast.nodes;
     const offsets=tileOffsets(g.grid);
     const pattern=nodes.map(n=>n.operator).join(' ');
-    const tag=nodes[0]?.operands?.[1]?.entries;
+    const tag=dictionary(nodes[0]?.operands[1])?.entries;
     if (ast.opaque||pattern!=='BDC q '+(nodes[2]?.operator==='gs'?'gs ':'')+'rg BT Tf '+'Tm Tj '.repeat(offsets.length)+'ET Q EMC'||
-        nodes[0]?.operands?.[0]?.value!=='Artifact'||tag?.Type?.value!=='Pagination'||
-        tag.Subtype?.value!==subtypes[g.role]||tag.MokrewGroup?.value!==g.id)return;
+        nameOf(nodes[0]?.operands[0])!=='Artifact'||nameOf(tag?.Type)!=='Pagination'||
+        nameOf(tag?.Subtype)!==subtypes[g.role]||nameOf(tag?.MokrewGroup)!==g.id)return;
     const args=(op:string)=>nodes.find(n=>n.operator===op)?.operands;
-    const [font,size]=args('Tf');
-    const [a,b,u,v,x,y]=args('Tm');
-    const encoded=args('Tj')[0],color=args('rg');
-    if(typeof encoded!=='string'||encoded.length>540||
-        ![a,b,x,y,size,...color].every(Number.isFinite)||size<1e-6||size>14400||color.length!==3||
-        color.some((n:number)=>n<0||n>1))return;
+    const [fontValue,size]=args('Tf')??[];
+    const font=nameOf(fontValue),tm0=args('Tm');
+    const encoded=args('Tj')?.[0],color=args('rg')?.slice();
+    if(!font||!matrix(tm0)||typeof encoded!=='string'||encoded.length>540||!finite(size)||size<1e-6||size>14400||
+        color?.length!==3||!color.every(finite)||color.some(n=>n<0||n>1))return;
+    const [a,b,u,v,x,y]=tm0;
     const first=nodes.findIndex(node=>node.operator==='Tm');
     for(const [i,[dx,dy]] of offsets.entries()){
         const tm=nodes[first+i*2]?.operands,show=nodes[first+i*2+1]?.operands;
-        if(tm?.length!==6||show?.length!==1||show[0]!==encoded||
-            [a,b,u,v,x+dx,y+dy].some((n,k)=>!Number.isFinite(tm[k])||Math.abs(n-tm[k])>.001))return;
+        if(!matrix(tm)||show?.length!==1||show[0]!==encoded||
+            [a,b,u,v,x+dx,y+dy].some((n,k)=>Math.abs(n-(tm[k]??Infinity))>.001))return;
     }
     let text=encoded;
-    if(g.role==='watermark'&&/^MokrewWatermark\d+$/u.test(font?.value)){
-        const resources=model.resolve(page.dict.entries.Resources)??page.resources;
-        const fonts=model.resolve(resources?.entries?.Font);
-        const face=model.resolve(fonts?.entries?.[font.value])?.entries;
-        if(face?.Subtype?.value!=='Type3'||face.Name?.value!==font.value||face.FirstChar!==1)return;
+    if(g.role==='watermark'&&/^MokrewWatermark\d+$/u.test(font)){
+        const resources=dictionary(model.resolve(page.dict.entries.Resources)??page.resources);
+        const fonts=dictionary(model.resolve(resources?.entries.Font));
+        const face=dictionary(model.resolve(fonts?.entries[font]))?.entries;
+        if(nameOf(face?.Subtype)!=='Type3'||nameOf(face?.Name)!==font||face?.FirstChar!==1||!finite(face.LastChar))return;
         try{
-            const map=parsePdfToUnicodeCMap(model.resolve(face.ToUnicode),model.objects);
+            const map=parsePdfToUnicodeCMap(pdfStreamFromValue(model.resolve(face.ToUnicode)),model.objects);
             if(!map||map.maxCodeBytes!==1)return;
             text='';
             for(const byte of encoded){
@@ -139,22 +159,23 @@ function authored(model:RecordValue,ref:any,page:RecordValue) {
                 text+=char;
             }
         }catch{return}
-    }else if(!/^MokrewHelvetica\d*$/u.test(font?.value))return;
-    const placement:Placement={decoration:g,text,x,y,fontSize:size,color,rotationDegrees:Math.atan2(b,a)*180/Math.PI};
+    }else if(!/^MokrewHelvetica\d*$/u.test(font))return;
+    const placement:AuthoredPlacement={decoration:g,text,x,y,fontSize:size,color,rotationDegrees:Math.atan2(b,a)*180/Math.PI};
     try{validatePdfDecoration(placement)}catch{return}
-    return {placement,state:args('gs')?.[0]?.value,nodeId:ast.meta.nodeId};
+    return {placement,state:nameOf(args('gs')?.[0]),nodeId:ast.meta.nodeId};
 }
 
-export function readPdfPageDecorations(model:RecordValue,page:RecordValue) {
+export function readPdfPageDecorations(model:PdfDocumentModel,page:PdfPageModel) {
     return contents(model,page.dict.entries.Contents).flatMap(ref=>{
+        if(!isPdfRef(ref))return [];
         const owned=authored(model,ref,page);
         if(!owned)return [];
         const {placement:p,state,nodeId}=owned;
         if(state){
-            const resources=model.resolve(page.dict.entries.Resources)??page.resources;
-            const states=model.resolve(resources?.entries?.ExtGState);
-            const alpha=model.resolve(states?.entries?.[state])?.entries?.ca;
-            if(!(alpha>0&&alpha<=1))return [];
+            const resources=dictionary(model.resolve(page.dict.entries.Resources)??page.resources);
+            const states=dictionary(model.resolve(resources?.entries.ExtGState));
+            const alpha=dictionary(model.resolve(states?.entries[state]))?.entries.ca;
+            if(!finite(alpha)||!(alpha>0&&alpha<=1))return [];
             p.opacity=alpha;
         }
         return [{...p,source:'Mokrew',nodeId,ref:[ref.objectNumber,ref.generationNumber]}];
@@ -163,13 +184,13 @@ export function readPdfPageDecorations(model:RecordValue,page:RecordValue) {
 
 type DecorationSelection={kind:string;role?:Role;groupId:string;nodeId:string};
 function decorationRole(role:unknown):Role {
-    if(typeof role!=='string'||!Object.hasOwn(subtypes,role))throw new Error('请选择可识别的页面装饰类型。');
-    return role as Role;
+    if(!isRole(role))throw new Error('请选择可识别的页面装饰类型。');
+    return role;
 }
 
-export function pdfDecorationTargets(model:RecordValue, requested:unknown, signal?:AbortSignal) {
+export function pdfDecorationTargets(model:PdfDocumentModel, requested:unknown, signal?:AbortSignal) {
     const role=decorationRole(requested);
-    const targets:{pageNumber:number;groupId:string;nodeId:string;text:string;style?:RecordValue}[]=[];
+    const targets:{pageNumber:number;groupId:string;nodeId:string;text:string;style?:DecorationStyle}[]=[];
     const ambiguous:number[]=[];
     for(const [index,page] of model.getPages().entries()){
         signal?.throwIfAborted();
@@ -185,8 +206,8 @@ export function pdfDecorationTargets(model:RecordValue, requested:unknown, signa
             if(duplicates.has(id))continue;
             const unit=page.userUnit||1;
             const style=role==='watermark'?{
-                rotationDegrees:((mark.rotationDegrees!-(page.rotation||0)+540)%360)-180,
-                fontSize:mark.fontSize!*unit,color:mark.color,opacity:mark.opacity??1,face,
+                rotationDegrees:((mark.rotationDegrees-(page.rotation||0)+540)%360)-180,
+                fontSize:mark.fontSize*unit,color:mark.color,opacity:mark.opacity??1,face,
                 ...(grid?{spacing:[grid[2]*unit,grid[3]*unit]}:{}),
             }:undefined;
             targets.push({pageNumber:index+1,groupId:id,nodeId,text,...(style?{style}:{})});
@@ -197,35 +218,42 @@ export function pdfDecorationTargets(model:RecordValue, requested:unknown, signa
 
 // Derive each target from the selected document's AST, including rotation,
 // crop-box origin and UserUnit. Never accept arbitrary operations from a queue.
-export function pdfWatermarkCopyPlan(model:RecordValue,requested:unknown,spec:RecordValue,
+export function pdfWatermarkCopyPlan(model:PdfDocumentModel,requested:unknown,spec:unknown,
     environment:Parameters<typeof pdfSystemGlyphs>[1],signal?:AbortSignal){
     const pages=model.getPages();
-    if(!Array.isArray(requested)||!requested.length||requested.length>200||new Set(requested).size!==requested.length||
+    if(!Array.isArray(requested)||!requested.length||requested.length>200||!requested.every(finite)||new Set(requested).size!==requested.length||
         requested.some(n=>!Number.isSafeInteger(n)||n<1||n>pages.length))
         throw new Error('水印页码范围无效。');
+    if(!spec||typeof spec!=='object'||!('action' in spec)||!('groupId' in spec)||!('text' in spec)
+        ||typeof spec.groupId!=='string'||typeof spec.text!=='string')throw new Error('水印设置无效。');
     const {action,groupId,text}=spec;
     if(action!=='add'&&action!=='remove')throw new Error('请选择添加或删除水印。');
-    const decoration={role:'watermark',id:groupId} as const;
+    const decoration:Group={role:'watermark',id:groupId};
     validatePdfDecoration({decoration,text,x:0,y:0});
     let advance=0;
     if(action==='add'){
         if(/[^\x20-\xff]/u.test(text)){
             const glyphs=pdfSystemGlyphs([text],environment);
-            for(const char of text)advance+=glyphs[char]!.width/1000;
+            for(const char of text){
+                const glyph=glyphs[char];
+                if(!glyph)throw new Error('水印文字宽度无效。');
+                advance+=glyph.width/1000;
+            }
         }else{
             const widths=pdfHelveticaWinAnsiWidths(pdfPredefinedEncodingNames.WinAnsiEncoding);
             for(const char of text)advance+=(widths[char.charCodeAt(0)-32]??600)/1000;
         }
         if(!Number.isFinite(advance)||advance<=0)throw new Error('水印文字宽度无效。');
     }
-    const edits:RecordValue[]=[],written:number[]=[],skipped:number[]=[];
+    const edits:WatermarkEdit[]=[],written:number[]=[],skipped:number[]=[];
     for(const pageNumber of requested){
         signal?.throwIfAborted();
         const page=pages[pageNumber-1];
+        if(!page)throw new Error('水印页码范围无效。');
         const same=readPdfPageDecorations(model,page).filter(d=>d.decoration.role==='watermark'&&d.decoration.id===groupId);
         if(action==='remove'){
-            if(same.length!==1||same[0]!.text!==text){skipped.push(pageNumber);continue}
-            edits.push({operation:'removePageWatermark',pageNumber,groupId,nodeId:same[0]!.nodeId});
+            if(same.length!==1||same[0]?.text!==text){skipped.push(pageNumber);continue}
+            edits.push({operation:'removePageWatermark',pageNumber,groupId,nodeId:same[0].nodeId});
         }else{
             if(same.length)throw new Error('第 '+pageNumber+' 页已有同组水印，请另选组名。');
             const {width,height}=pdfPageViewportSize(page);
@@ -241,7 +269,7 @@ export function pdfWatermarkCopyPlan(model:RecordValue,requested:unknown,spec:Re
     return {written,skipped,edits};
 }
 
-export function selectedPdfDecoration(model:RecordValue,page:RecordValue,selection:DecorationSelection) {
+export function selectedPdfDecoration(model:PdfDocumentModel,page:PdfPageModel,selection:DecorationSelection) {
     const role=selection.kind==='pdf.removePageWatermark'?'watermark':decorationRole(selection.role);
     const matches=readPdfPageDecorations(model,page).filter(item=>item.decoration.role===role
         &&item.decoration.id===selection.groupId);
@@ -252,15 +280,15 @@ export function selectedPdfDecoration(model:RecordValue,page:RecordValue,selecti
     return target;
 }
 
-export function removePdfDecoration(model:RecordValue,page:RecordValue,entries:RecordValue,selection:DecorationSelection) {
+export function removePdfDecoration(model:PdfDocumentModel,page:PdfPageModel,entries:PdfDictValue['entries'],selection:DecorationSelection) {
     const {ref}=selectedPdfDecoration(model,page,selection);
-    const kept=contents(model,entries.Contents).filter(item=>item?.kind!=='ref'
+    const kept=contents(model,entries.Contents).filter(item=>!isPdfRef(item)
         ||item.objectNumber!==ref[0]||item.generationNumber!==ref[1]);
     if(kept.length)entries.Contents=kept;
     else delete entries.Contents;
 }
 
-export function replacePdfDecorations(model:RecordValue,page:RecordValue,entries:RecordValue,commands:AppendedText[]) {
+export function replacePdfDecorations(model:PdfDocumentModel,page:PdfPageModel,entries:PdfDictValue['entries'],commands:AppendedText[]) {
     const groups=new Set<string>();
     for(const c of commands){
         if(!c.decoration)continue;
@@ -285,9 +313,9 @@ export function replacePdfDecorations(model:RecordValue,page:RecordValue,entries
 
 // Only whole-document folios opt into renumbering. Bates stamps and partial
 // runs remain attached to the original sheets, independent of PageLabels.
-export function reflowPdfFolios(model:RecordValue,original:PdfPageModel[],pages:PdfPageModel[],
+export function reflowPdfFolios(model:PdfDocumentModel,original:PdfPageModel[],pages:PdfPageModel[],
     pending:Map<string,AppendedText[]>,pageKey:(page:PdfPageModel)=>string) {
-    const plans=new Map<string,{sample:Placement;count:number;page:PdfPageModel}>();
+    const plans=new Map<string,{sample:AuthoredPlacement;count:number;page:PdfPageModel}>();
     for (const page of original) {
         const found=new Set<string>();
         for (const p of readPdfPageDecorations(model,page)) {
@@ -304,16 +332,17 @@ export function reflowPdfFolios(model:RecordValue,original:PdfPageModel[],pages:
     for(const [key,{sample,count,page:source}] of plans){
         if(count!==original.length)continue;
         const g=sample.decoration;
+        if(g.prefix===undefined||g.start===undefined)throw new Error('连续纸面编号需要前缀和有效起始值');
         const [sx,sy]=transform(pdfPageUserSpaceTransform(source),sample.x,sample.y);
         const right=pdfPageViewportSize(source).width-sx;
         for(const [index,page] of pages.entries()){
-            const id=pageKey(page),text=g.prefix!+String(g.start!+index);
+            const id=pageKey(page),text=g.prefix+String(g.start+index);
             const list=pending.get(id)??[];
             if(list.some(c=>c.decoration&&series(c.decoration)===key))continue;
             const existing=readPdfPageDecorations(model,page).find(p=>series(p.decoration)===key);
             if(existing?.text===text)continue;
             const [x,y]=transform(pdfPageToUserTransform(page),pdfPageViewportSize(page).width-right,sy);
-            const placement=existing??{...sample,x,y,fontSize:sample.fontSize!*(source.userUnit||1)/(page.userUnit||1),
+            const placement=existing??{...sample,x,y,fontSize:sample.fontSize*(source.userUnit||1)/(page.userUnit||1),
                 rotationDegrees:((sample.rotationDegrees??0)-(source.rotation||0)+(page.rotation||0))%360};
             list.push({...placement,text});
             pending.set(id,list);

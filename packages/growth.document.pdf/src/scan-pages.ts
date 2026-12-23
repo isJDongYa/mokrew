@@ -35,17 +35,17 @@ export async function scanPage(source: ScanSource, page: number) {
   return {snapshot,view,images};
 }
 function imageBox(matrix: number[]) {
-  return transformPdfOcrBox([0,0,1,1],matrix) as ScanRect;
+  return transformPdfOcrBox([0,0,1,1],matrix);
 }
 function scopeInImage(region: unknown, page: Record<string,unknown>, matrix: number[]): ScanScope | undefined {
   if (region===undefined) return undefined;
   if (!Array.isArray(region)||region.length!==4||!region.every(Number.isFinite)||region[2]<=region[0]||region[3]<=region[1]) throw new TypeError('Invalid scan image selection');
-  const view = transformPdfOcrBox(region, pdfPageUserSpaceTransform(page as Parameters<typeof pdfPageUserSpaceTransform>[0] & Record<string, unknown>)) as ScanRect;
+  const view = transformPdfOcrBox(region, pdfPageUserSpaceTransform(page as Parameters<typeof pdfPageUserSpaceTransform>[0] & Record<string, unknown>));
   const [a,b,c,d,e,f]=matrix as [number,number,number,number,number,number];
   const determinant=a*d-b*c;
   if (!determinant) throw new RangeError('The scan image has no invertible placement');
   const inverse=[d/determinant,-b/determinant,-c/determinant,a/determinant,(c*f-d*e)/determinant,(b*e-a*f)/determinant];
-  const [x0,y0,x1,y1]=transformPdfOcrBox(view,inverse) as ScanRect;
+  const [x0,y0,x1,y1]=transformPdfOcrBox(view,inverse);
   const bounds: ScanRect = [Math.max(0,x0), Math.max(0,1-y1), Math.min(1,x1), Math.min(1,1-y0)];
   if (bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) throw new RangeError('The selected area must intersect the scan image');
   return {

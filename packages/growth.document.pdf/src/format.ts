@@ -24,7 +24,7 @@ import { paintRedactionLabel, redactionLabelWriter } from './redaction-preview.j
 import { planPdfRedactionAppearancePreview } from './engine/pdfRuntime/editing/pdfRedactionAppearancePreview.js';
 import { editableOcrColors, editableOcrGlyphs } from './ocr-editable.js';
 import { pdfOcrCoverage, pdfRegionText, removeRecognizedNativeText } from './ocr-native-text.js';
-import { planPdfOcrBlockEdit, planPdfOcrLayers, transformPdfOcrBox } from './engine/pdfRuntime/editing/pdfOcrTextLayer.js';
+import { planPdfOcrBlockEdit, planPdfOcrPages, transformPdfOcrBox } from './engine/pdfRuntime/editing/pdfOcrTextLayer.js';
 import { scanFilter } from './scan-filters.js';
 import { exportScanImages, scanCommands, pdfPngDensity, pdfJpegDensity } from './scan-pages.js';
 import type { ComparisonPlan } from './compare-ast.js';
@@ -1379,13 +1379,15 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       if (request.view === 'ocr-block-prepare') {
         if (!model) throw new Error('Open the PDF in edit mode to write recognized text');
         if (request.blockRef !== undefined) {
+          if (typeof page !== 'number' || typeof request.blockRef !== 'string' || typeof request.text !== 'string') {
+            throw new RangeError('Invalid PDF OCR block edit');
+          }
           const command = { kind: 'pdf.editOcrBlock', pageNumber: page, blockRef: request.blockRef, text: request.text };
-          const plan = planPdfOcrBlockEdit(model, command as Parameters<typeof planPdfOcrBlockEdit>[1]);
+          const plan = planPdfOcrBlockEdit(model, command);
           const prepared = { ...command, glyphs: editableOcrGlyphs(plan.runs.map(run => run.text), engineOptions.environmentBonds) };
-          return { command: prepared, edit: pdfEditorIntent(prepared as Parameters<typeof pdfEditorIntent>[0]) };
+          return { command: prepared, edit: pdfEditorIntent(prepared) };
         }
-        type Run = { text: string; rect: number[]; confidence: number };
-        const plan = planPdfOcrLayers(model, request) as { pageNumber: number; candidateId?:string; region?: number[]; runs: Run[] }[];
+        const plan = planPdfOcrPages(model, request.pages);
         const glyphs = editableOcrGlyphs(plan.flatMap(({ runs }) => runs.map(run => run.text)), engineOptions.environmentBonds);
         const cancel = signal ?? new AbortController().signal;
         const pages = [];
@@ -1419,7 +1421,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if (request.region !== undefined) {
           if (!Array.isArray(request.region) || request.region.length !== 4 || !request.region.every(Number.isFinite)
             || request.region[2] <= request.region[0] || request.region[3] <= request.region[1]) throw new TypeError('Select a PDF image region');
-          const [left, lower, upperX, upperY] = transformPdfOcrBox(request.region, pdfPageUserSpaceTransform(rendered.page as Parameters<typeof pdfPageUserSpaceTransform>[0] & Record<string, unknown>)) as [number, number, number, number];
+          const [left, lower, upperX, upperY] = transformPdfOcrBox(request.region, pdfPageUserSpaceTransform(rendered.page as Parameters<typeof pdfPageUserSpaceTransform>[0] & Record<string, unknown>));
           const x = Math.max(0, Math.floor(left / width * canvas.width));
           const y = Math.max(0, Math.floor((height - upperY) / height * canvas.height));
           const right = Math.min(canvas.width, Math.ceil(upperX / width * canvas.width));

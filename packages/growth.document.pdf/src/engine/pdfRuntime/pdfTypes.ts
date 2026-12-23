@@ -2190,6 +2190,10 @@ type PdfEditorCommandKind =
   | 'pdf.writeContentsPage' | 'pdf.writeOcrEditableBlocks' | 'pdf.writeOcrTextLayer';
 
 interface PdfEditorInputs extends PdfAnnotationInputs {
+  'pdf.writeOcrTextLayer': import('./editing/pdfOcrTextLayer.js').LayerRequest;
+  'pdf.writeOcrEditableBlocks': import('./editing/pdfOcrTextLayer.js').LayerRequest & import('./editing/pdfOcrTextLayer.js').Glyphs;
+  'pdf.editOcrBlock': import('./editing/pdfOcrTextLayer.js').BlockRequest & import('./editing/pdfOcrTextLayer.js').Glyphs;
+
   'pdf.tagContent': import('./editing/pdfPageTagEditing.js').ContentTag;
   'pdf.addNamedDestination': import('./editing/pdfNamedDestinationEditing.js').DestinationView & {name:string;pageNumber:number};
   'pdf.updateNamedDestination': import('./editing/pdfNamedDestinationEditing.js').DestinationView & {destinationName:string;name?:string;pageNumber?:number};

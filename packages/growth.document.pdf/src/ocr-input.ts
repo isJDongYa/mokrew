@@ -77,7 +77,7 @@ export function prepareOcrInput(crop:Surface,createCanvas:Drawing['createCanvas'
   enhance(canvas,config,signal);
   const fromVision=multiplyPdfMatrix(mapping.surfaceToPage,[1,0,0,-1,0,canvas.height]);
   function restore(rect:Box):Box|undefined {
-    const [l,b,r,t]=transformPdfOcrBox(rect,fromVision) as Box;
+    const [l,b,r,t]=transformPdfOcrBox(rect,fromVision);
     const clipped:Box=[Math.max(l,region[0]),Math.max(b,region[1]),Math.min(r,region[2]),Math.min(t,region[3])];
     if (clipped[0]<clipped[2] && clipped[1]<clipped[3])return clipped;
   }
