@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { accountSiteOrigin, canonicalAccountOrigin, previewAccountOrigin } from '@mokrew/contracts/account';
+import { accountSiteOrigin, canonicalAccountOrigin, legacyAccountOrigin } from '@mokrew/contracts/account';
 import type { AccountEvents, AccountIssue, AccountStatus, SavedAccount } from '@mokrew/contracts/account';
 import type { ManagedCredentialEnvironment } from '@mokrew/contracts/environment';
 import { managedCredential, net } from '@mokrew/contracts/environment-traits';
@@ -10,8 +10,6 @@ import type { StorageContext } from '@mokrew/growth/module';
 import type { Store } from '@mokrew/storage';
 import { AccountService, AccountServiceError } from './service.js';
 import type { AccountTokens, DeviceGrant } from './service.js';
-
-const deployedOrigins = new Set([canonicalAccountOrigin, previewAccountOrigin]);
 
 type Attempt = {
   controller: AbortController;
@@ -40,7 +38,8 @@ export class Account implements AccountEvents {
   private saved(): SavedAccount | undefined {
     const account = this.store.read().account;
     const origin = this.service?.origin;
-    if (account && origin && (account.origin === origin || deployedOrigins.has(origin) && deployedOrigins.has(account.origin))) return account;
+    if (!account || !origin) return;
+    if (account.origin === origin || (origin === canonicalAccountOrigin && account.origin === legacyAccountOrigin)) return account;
   }
 
   snapshot(): AccountStatus {

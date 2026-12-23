@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,12 +12,44 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
+import { accountSiteOrigin, canonicalAccountOrigin, legacyAccountOrigin } from '../dist/tree/node_modules/@mokrew/contracts/dist/account.js';
+import { Account } from '../dist/tree/node_modules/@mokrew/growth.account/dist/index.js';
+import { stageLocalLaunchers } from '../scripts/local-launchers.mjs';
 
 const run = promisify(execFile);
 const id = 'MOKREW_ABCD-2345';
 const avatar = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAABklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==', 'base64');
 const expires = { token_type: 'Bearer', expires_in: 900 };
 const token = () => randomBytes(32).toString('base64url');
+
+test('all launchers use the canonical site and old accounts migrate only to mokrew.com', async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-launchers-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    for (const file of stageLocalLaunchers(folder, 'test-app', platform)) {
+      assert.doesNotMatch(readFileSync(file, 'utf8'), /MOKREW_ACCOUNT_ORIGIN|workers\.dev/);
+    }
+  }
+  assert.equal(canonicalAccountOrigin, 'https://mokrew.com');
+  assert.equal(accountSiteOrigin(legacyAccountOrigin + '/'), canonicalAccountOrigin);
+  assert.equal(accountSiteOrigin('http://localhost:8787'), 'http://localhost:8787');
+  const profile = { id, name: 'Device user' };
+  const data = { account: { origin: legacyAccountOrigin, profile, credential: 'saved' } };
+  const store = { read: () => data, write: update => update(data) };
+  const service = {
+    origin: canonicalAccountOrigin, profile: async () => ({ profile }),
+    refresh: async () => ({ refresh: token(), access: token(), expiresAt: Date.now() + 60_000 }),
+  };
+  const account = new Account(store, { get: token, put() {} }, service);
+  t.after(() => account.close());
+  assert.equal((await account.refresh()).state, 'signed-in');
+  assert.equal(data.account.origin, canonicalAccountOrigin);
+  for (const origin of [legacyAccountOrigin, 'https://unrelated.example']) {
+    const other = new Account(store, {}, { origin });
+    assert.equal(other.snapshot().state, 'signed-out');
+    other.close();
+  }
+});
 
 async function eventually(read, description) {
   const signal = AbortSignal.timeout(35_000);

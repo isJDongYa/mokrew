@@ -1,5 +1,6 @@
 export const canonicalAccountOrigin = 'https://mokrew.com';
-export const previewAccountOrigin = 'https://mokrew-site.jidon-j-chen.workers.dev';
+// Only for upgrading saved profiles and previously generated development launchers.
+export const legacyAccountOrigin = 'https://mokrew-site.jidon-j-chen.workers.dev';
 
 export interface AccountProfile {
   id: string;
@@ -48,7 +49,7 @@ export function accountSiteOrigin(value: string): string {
   if ((!local && url.protocol !== 'https:') || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
     throw new Error('Mokrew 账号地址必须是 HTTPS 源地址');
   }
-  return url.origin;
+  return url.origin === legacyAccountOrigin ? canonicalAccountOrigin : url.origin;
 }
 
 export function accountPage(value: string, origin: string, path: '/activate' | '/account'): URL {
