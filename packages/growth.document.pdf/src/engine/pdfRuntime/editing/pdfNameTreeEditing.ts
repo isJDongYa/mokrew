@@ -1,16 +1,16 @@
 import {isDeepStrictEqual} from 'node:util';
-import {isPdfDict,isPdfRef} from '@mokrew/document/pdf/syntax/pdfValues';
+import {type PdfValue,type PdfRefValue,isPdfDict,isPdfRef} from '@mokrew/document/pdf/syntax/pdfValues';
 import {encodePdfTextStringHex} from '@mokrew/document/pdf/syntax/pdfTextString';
 
-type Dictionary = Record<string,unknown>;
-type Entry = {name:string; value:unknown};
+type Dictionary = Record<string,PdfValue>;
+type Entry = {name:string; value:PdfValue};
 type Writer = {
-    resolve(value:unknown):unknown;
-    replaceEntries(ref:unknown,entries:Dictionary):void;
-    nextRef():unknown;
+    resolve(value:PdfValue | undefined):PdfValue | undefined;
+    replaceEntries(ref:PdfRefValue,entries:Dictionary):void;
+    nextRef():PdfRefValue;
 };
 type Node = {
-    ref:unknown;
+    ref:PdfValue | undefined;
     entries:Dictionary;
     children:Node[];
     size:number;
@@ -23,13 +23,13 @@ export function pdfNameTreeTextKey(text:string):string {
         : Buffer.from(encodePdfTextStringHex(text),'hex').toString('latin1');
 }
 
-function readTree(writer:Writer,ref:unknown,visited:Set<unknown>,depth:number):Node {
+function readTree(writer:Writer,ref:PdfValue | undefined,visited:Set<PdfValue>,depth:number):Node {
     const value=writer.resolve(ref);
-    if (depth>40 || visited.has(value)) throw new Error('PDF 名称树含重复节点或嵌套过深，不能安全改写。');
+    if (depth>40 || value!==undefined && visited.has(value)) throw new Error('PDF 名称树含重复节点或嵌套过深，不能安全改写。');
     if (value==null && !depth) return {ref,entries:{},children:[],size:0};
     if (!isPdfDict(value)) throw new Error('PDF 名称树节点不是字典。');
     visited.add(value);
-    const {entries}=value as {entries:Dictionary};
+    const {entries}=value;
     const kids=writer.resolve(entries.Kids);
     const names=writer.resolve(entries.Names);
     if ((kids!=null && (!Array.isArray(kids) || names!=null))
@@ -45,7 +45,7 @@ function readTree(writer:Writer,ref:unknown,visited:Set<unknown>,depth:number):N
 // Keep the existing partition and any private node entries. Move key/value
 // pairs across boundaries together. Clone changed paths so an unrelated
 // reference to the original leaf still sees the original bytes.
-export function editPdfNameTree(writer:Writer,root:unknown,pairs:readonly Entry[]):Dictionary {
+export function editPdfNameTree(writer:Writer,root:PdfValue|undefined,pairs:readonly Entry[]):Dictionary {
     if (!pairs.length) throw new Error('空 PDF 名称树应移除根引用。');
     const sorted=pairs.map(({name,value})=>{
         if (/[^\x00-\xff]/u.test(name)) throw new Error('PDF 名称树键尚未编码。');
@@ -61,7 +61,7 @@ export function editPdfNameTree(writer:Writer,root:unknown,pairs:readonly Entry[
             entries.Names=sorted.slice(start,end).flatMap(({name,value})=>[name,value]);
             return entries;
         }
-        const kids:unknown[]=[];
+        const kids:PdfRefValue[]=[];
         let offset=start;
         for (const child of node.children) {
             if (offset===end) break;

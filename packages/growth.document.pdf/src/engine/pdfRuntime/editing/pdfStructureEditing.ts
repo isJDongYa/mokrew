@@ -20,7 +20,9 @@ export function isPdfStructureMutation(kind: string) {
 function referenceForElement(structure: PdfLogicalStructureSnapshot, id: string) {
     const item = structure.elements.find((item: Record<string, any>) => item.id === id);
     if (!item?.ref || item.mismatchedParent) throw new Error('PDF structure edit requires a reachable indirect structure element');
-    return { item, ref:parseRefSnapshot(item.ref) };
+    const ref = parseRefSnapshot(item.ref);
+    if (!ref) throw new Error('Invalid PDF structure reference');
+    return {item, ref};
 }
 
 function structureRoleAllowed(role: any, item: Record<string, any>, structure: PdfLogicalStructureSnapshot) {

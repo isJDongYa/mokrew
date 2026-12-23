@@ -64,7 +64,7 @@ export function pdfChangeLinks(before:Ast,after:Ast,changes:(Change & {nodeId:st
 }
 
 type Address={documentId:string;revision:number;nodeId:string;page:number};
-type PageOrigin={source:Address;kind:'copy'|'import'|'replace';target:string};
+export type PageOrigin={source:Address;kind:'copy'|'import'|'replace';target:string};
 const address=(ast:Ast,page:number):Address=>Object.freeze({
   documentId:ast.documentId,revision:ast.revision,page,nodeId:ast.pages[page-1]!.meta.nodeId,
 });

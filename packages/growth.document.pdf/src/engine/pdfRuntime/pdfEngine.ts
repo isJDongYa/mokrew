@@ -371,7 +371,7 @@ class ParsedPdfPreviewDocumentSource {
     readFormData() {
         return serializePdfXfdfFields(this.document.structure.formFields,this.document.model as PdfDocumentModel | undefined);
     }
-    readAnnotationData(selection: Record<string, any>) {
+    readAnnotationData(selection: import('./editing/pdfAnnotationInterchange.js').AnnotationExport) {
         return exportPdfAnnotations(this.document, selection, this.filePath.split(/[\\/]/u).at(-1) || 'Document.pdf');
     }
     readFontResourceBuffer(resourceId: string) {

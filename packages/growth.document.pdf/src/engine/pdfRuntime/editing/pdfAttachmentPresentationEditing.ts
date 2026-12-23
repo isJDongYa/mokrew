@@ -21,7 +21,7 @@ function editableAttachment(model: PdfDocumentModel, command: AttachmentCommand)
   if (typeof command.attachmentId !== 'string') throw new TypeError('请选择有效的 PDF 附件。');
   const attachment = collectPdfAttachmentContexts(model).find((item: {id:string}) => item.id === command.attachmentId);
   if (!attachment?.fileSpecRef || !attachment.embedded) throw new Error('此 PDF 附件没有可编辑的内嵌文件规范。');
-  return attachment;
+  return { ...attachment, fileSpecRef: attachment.fileSpecRef, embedded: attachment.embedded };
 }
 
 function pdfCollectionDate(value: unknown) {
@@ -128,7 +128,7 @@ function readThumbnailPng(value: unknown) {
     BitsPerComponent:8,Filter:pdfName('FlateDecode')});
 }
 
-function reviseThumbnail(model: PdfDocumentModel, owner: {ref:unknown; entries:Record<string,unknown>}, command: ThumbnailChange) {
+function reviseThumbnail(model: PdfDocumentModel, owner: {ref:ReturnType<typeof pdfRef>; entries:Record<string,import('@mokrew/document/pdf/syntax/pdfValues').PdfValue>}, command: ThumbnailChange) {
   const entries={...owner.entries};
   if (command.dataBase64===null) {
     delete entries.Thumb;

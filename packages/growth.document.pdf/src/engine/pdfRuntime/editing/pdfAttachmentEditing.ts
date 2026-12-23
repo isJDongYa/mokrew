@@ -1,5 +1,5 @@
-import type { PdfEditParameters } from '../pdfTypes.js';
-import type { PdfDictValue, PdfIndirectObject, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { Pdf2DocumentEditCommand } from '../pdfTypes.js';
+import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { collectPdfNameTree, pdfStructureResolvedDict } from '../document/pdfDocumentStructureHelpers.js';
 import { collectPdfAttachmentContexts, PDF_AF_RELATIONSHIPS } from '../document/pdfAttachmentStructure.js';
@@ -9,9 +9,22 @@ import { validatePdfTextString } from './pdfEditingValidation.js';
 import { pdfDateString } from './pdfAnnotationReviewEditing.js';
 import { editPdfNameTree, pdfNameTreeTextKey } from './pdfNameTreeEditing.js';
 
+export type AttachmentChanges = {
+    filename?: string;
+    description?: string | null;
+    dataBase64?: string;
+    association?: string | null;
+    contentType?: string | null;
+    modifiedAt?: string;
+};
+type AttachmentCommand = Extract<Pdf2DocumentEditCommand, {
+    kind:'pdf.addAttachment' | 'pdf.updateAttachment' | 'pdf.deleteAttachment';
+}>;
+type Objects = ReadonlyMap<string, {value: PdfValue}>;
+
 export const PDF_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
 
-export function withPdfAttachmentTimestamp<T extends PdfEditParameters>(command: T, clock: { now(): Date } | undefined) {
+export function withPdfAttachmentTimestamp<T extends {kind?:string; dataBase64?:string}>(command: T, clock: { now(): Date } | undefined) {
     if (command.kind === 'pdf.addAttachment' || command.kind === 'pdf.updateAttachment' && command.dataBase64 !== undefined) {
         return {...command,modifiedAt:pdfDateString(clock?.now?.() ?? new Date())};
     }
@@ -44,7 +57,7 @@ export function validatePdfAttachmentContentType(value: string | undefined | nul
     }
 }
 
-function validateAttachmentAssociation(value: string) {
+function validateAttachmentAssociation(value: string | null | undefined) {
     if (value === null || value === undefined) return;
     if (typeof value !== 'string' || !PDF_AF_RELATIONSHIPS.includes(value)) {
         throw new TypeError(`PDF attachment association/AFRelationship must be one of ${PDF_AF_RELATIONSHIPS.join(', ')} or null`);
@@ -63,7 +76,7 @@ export function decodePdfAttachmentBase64(value: string | undefined) {
     return bytes;
 }
 
-export function validatePdfAttachmentCommand(model: PdfDocumentModel, command: PdfEditParameters) {
+export function validatePdfAttachmentCommand(model: PdfDocumentModel, command: AttachmentCommand) {
     const attachments = collectPdfAttachmentContexts(model);
     if (command.kind === 'pdf.addAttachment') {
         validatePdfAttachmentFilename(command.filename);
@@ -84,13 +97,13 @@ export function validatePdfAttachmentCommand(model: PdfDocumentModel, command: P
         }
         return;
     }
-    if (command.kind !== 'pdf.updateAttachment') throw new TypeError(`Unsupported PDF attachment command: ${command.kind}`);
-    if (!['filename', 'description', 'contentType', 'association', 'dataBase64'].some((field) => command[field] !== undefined)) {
+    if (command.kind !== 'pdf.updateAttachment') throw new TypeError('Unsupported PDF attachment command');
+    if (!(['filename', 'description', 'contentType', 'association', 'dataBase64'] as const).some((field) => command[field] !== undefined)) {
         throw new TypeError('PDF attachment update must change at least one property');
     }
     if (command.filename !== undefined) {
         validatePdfAttachmentFilename(command.filename);
-        if (attachments.some(({ id, filename, nameTreeKey }: Record<string, any>) => id !== command.attachmentId
+        if (attachments.some(({ id, filename, nameTreeKey }) => id !== command.attachmentId
             && (filename === command.filename || nameTreeKey === command.filename))) {
             throw new Error(`PDF attachment already exists with filename: ${command.filename}`);
         }
@@ -99,30 +112,30 @@ export function validatePdfAttachmentCommand(model: PdfDocumentModel, command: P
     validatePdfAttachmentContentType(command.contentType);
     validateAttachmentAssociation(command.association);
     if (command.dataBase64 !== undefined) decodePdfAttachmentBase64(command.dataBase64);
-    if (!attachment.fileSpecRef && attachment.associations?.some((claim: Record<string, any>) => claim.scope !== 'document')) {
+    if (!attachment.fileSpecRef && attachment.associations?.some(claim => claim.scope !== 'document')) {
         throw new Error('PDF directly linked FileSpec cannot be updated through the attachment list');
     }
     if (command.association === null && attachment.associatedValue === undefined
-        && attachment.associations?.some((claim: Record<string, any>) => claim.scope !== 'document')) {
+        && attachment.associations?.some(claim => claim.scope !== 'document')) {
         throw new Error('PDF page and object attachments require an AFRelationship');
     }
 }
 
-function refKey(value: PdfRefValue | null): string | null {
+function refKey(value: PdfValue | undefined): string | null {
     return isPdfRef(value) ? objectKey(value.objectNumber, value.generationNumber) : null;
 }
 
-function pendingValue(model: PdfDocumentModel, objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined) {
-    const key = refKey(value as PdfRefValue);
+function pendingValue(model: PdfDocumentModel, objects: Objects, value: PdfValue | undefined) {
+    const key = refKey(value);
     return key ? objects.get(key)?.value ?? model.objects.get(key)?.value : value;
 }
 
-function pendingDict(model: PdfDocumentModel, objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined) {
+function pendingDict(model: PdfDocumentModel, objects: Objects, value: PdfValue | undefined) {
     const resolved = pendingValue(model, objects, value);
     return isPdfDict(resolved) ? resolved : null;
 }
 
-function pendingArray(model: PdfDocumentModel, objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined) {
+function pendingArray(model: PdfDocumentModel, objects: Objects, value: PdfValue | undefined) {
     const resolved = pendingValue(model, objects, value);
     return Array.isArray(resolved) ? [...resolved] : [];
 }
@@ -145,7 +158,7 @@ function attachmentEntries(model: PdfDocumentModel) {
 
 // EmbeddedFiles keys must be unique. Filespec /F and /UF are display names
 // and can legitimately repeat for independent attached streams.
-function attachmentTreeKey(entries: any[], filename: string) {
+function attachmentTreeKey(entries: {name:string}[], filename: string) {
     const used = new Set(entries.map(entry => decodePdfTextString(entry.name)));
     let key = filename;
     for (let suffix = 2; used.has(key); suffix++) key = filename + ' (' + suffix + ')';
@@ -153,14 +166,14 @@ function attachmentTreeKey(entries: any[], filename: string) {
 }
 
 function collectionFolderIds(model: PdfDocumentModel, collection: PdfDictValue | null) {
-    const ids = new Set();
-    const seen = new Set();
+    const ids = new Set<number>();
+    const seen = new Set<PdfDictValue>();
     const pending = [collection?.entries.Folders];
     while (pending.length) {
         const folder = pdfStructureResolvedDict(model, pending.pop());
         if (!folder || seen.has(folder)) continue;
         seen.add(folder);
-        ids.add(folder.entries.ID);
+        if (typeof folder.entries.ID === 'number') ids.add(folder.entries.ID);
         pending.push(folder.entries.Child, folder.entries.Next);
     }
     return ids;
@@ -184,10 +197,22 @@ function without(entries: Record<string, PdfValue>, ...keys: string[]) {
     return result;
 }
 
-export function writePdfAttachments({ model, commands, catalogRef, objects, addObject, replaceEntries, nextRef, dict, name, stream }: Record<string, any>) {
-    const attachmentCommands = commands.filter(({ kind }: { kind: string }) => [
-        'pdf.addAttachment', 'pdf.updateAttachment', 'pdf.deleteAttachment',
-    ].includes(kind));
+type AttachmentWriter = {
+    model: PdfDocumentModel;
+    commands: readonly Pdf2DocumentEditCommand[];
+    catalogRef: PdfRefValue | null;
+    objects: Objects;
+    addObject(ref: PdfRefValue, value: PdfValue): void;
+    replaceEntries(ref: PdfRefValue, entries: PdfDictValue['entries']): void;
+    nextRef(): PdfRefValue;
+    dict: typeof import('@mokrew/document/pdf/syntax/pdfObjectValues').pdfDict;
+    name: typeof import('@mokrew/document/pdf/syntax/pdfObjectValues').pdfName;
+    stream: typeof import('@mokrew/document/pdf/syntax/pdfObjectValues').pdfStream;
+};
+
+export function writePdfAttachments({ model, commands, catalogRef, objects, addObject, replaceEntries, nextRef, dict, name, stream }: AttachmentWriter) {
+    const attachmentCommands = commands.filter(command => command.kind === 'pdf.addAttachment'
+        || command.kind === 'pdf.updateAttachment' || command.kind === 'pdf.deleteAttachment');
     if (attachmentCommands.length === 0) return;
     if (!catalogRef) throw new Error('PDF attachment editing requires an editable indirect Catalog');
 
@@ -197,18 +222,18 @@ export function writePdfAttachments({ model, commands, catalogRef, objects, addO
     const collectionValue = catalog.entries.Collection;
     const collection = pendingDict(model, objects, collectionValue);
     const originalInitialDocument = pendingValue(model, objects, collection?.entries.D);
-    const folderIds = attachmentCommands.some((command: Record<string, any>) => command.kind === 'pdf.updateAttachment' && command.filename !== undefined)
-        ? collectionFolderIds(model, collection) : new Set();
+    const folderIds = attachmentCommands.some(command => command.kind === 'pdf.updateAttachment' && command.filename !== undefined)
+        ? collectionFolderIds(model, collection) : new Set<number>();
     let initialDocument = originalInitialDocument;
     const associatedFilesValue = catalog.entries.AF;
     let associatedFiles = pendingArray(model, objects, associatedFilesValue);
-    const removeAssociatedFile = (value: any) => {
+    const removeAssociatedFile = (value: PdfValue) => {
         associatedFiles = associatedFiles.filter((candidate) => !samePdfValue(candidate, value));
     };
 
     const originalContexts = collectPdfAttachmentContexts(model);
-    const contextById = new Map<string, Record<string, any>>(originalContexts.map((context: Record<string, any>) => [context.id, context]));
-    const entries: {name: string; value: unknown; [key: string]: unknown}[] = attachmentEntries(model);
+    const contextById = new Map(originalContexts.map(context => [context.id, context]));
+    const entries: {name:string; value:PdfValue}[] = attachmentEntries(model);
     let namesChanged = false;
     for (const command of attachmentCommands) {
         if (command.kind === 'pdf.addAttachment') {
@@ -233,7 +258,7 @@ export function writePdfAttachments({ model, commands, catalogRef, objects, addO
             if (command.association) associatedFiles.push(fileSpecRef);
             continue;
         }
-        const context: Record<string, any> | undefined = contextById.get(command.attachmentId);
+        const context = contextById.get(command.attachmentId);
         const index = entries.findIndex(({ value }) => value === context?.nameTreeValue
             || (isPdfRef(value) && isPdfRef(context?.nameTreeValue)
                 && value.objectNumber === context.nameTreeValue.objectNumber
@@ -264,7 +289,7 @@ export function writePdfAttachments({ model, commands, catalogRef, objects, addO
         if (command.description === null) delete fileSpecEntries.Desc;
         else if (command.description !== undefined) fileSpecEntries.Desc = pdfNameTreeTextKey(command.description);
         if (command.association === null) {
-            if (!context.associations?.some((claim: Record<string, any>) => claim.scope !== 'document')) delete fileSpecEntries.AFRelationship;
+            if (!context.associations?.some(claim => claim.scope !== 'document')) delete fileSpecEntries.AFRelationship;
             removeAssociatedFile(originalFileSpecValue);
         }
         else if (command.association !== undefined) {
@@ -289,7 +314,7 @@ export function writePdfAttachments({ model, commands, catalogRef, objects, addO
                 ? Buffer.from(isPdfStream(existingEmbedded) ? existingEmbedded.data : Buffer.alloc(0))
                 : decodePdfAttachmentBase64(command.dataBase64);
             const existingEntries = isPdfStream(existingEmbedded) ? existingEmbedded.dict.entries : {};
-            const streamEntries: Record<string, any> = { ...existingEntries, Type: name('EmbeddedFile') };
+            const streamEntries: Record<string, PdfValue> = { ...existingEntries, Type: name('EmbeddedFile') };
             if (command.contentType === null) delete streamEntries.Subtype;
             else if (command.contentType !== undefined) streamEntries.Subtype = name(command.contentType);
             if (fileSpecEntries.AFRelationship !== undefined && streamEntries.Subtype === undefined) {
@@ -319,7 +344,7 @@ export function writePdfAttachments({ model, commands, catalogRef, objects, addO
         if (index >= 0 && (command.filename !== undefined || !context.fileSpecRef)) {
             const previousKey = entries[index]!.name;
             const nextKey = command.filename === undefined ? previousKey : collection
-                ? renameCollectionAttachment(previousKey, filename, folderIds as Set<number>) : pdfNameTreeTextKey(filename);
+                ? renameCollectionAttachment(previousKey, filename, folderIds) : pdfNameTreeTextKey(filename);
             if (collection && nextKey !== previousKey) {
                 if (entries.some((entry, entryIndex) => entryIndex !== index && entry.name === nextKey)) {
                     throw new Error(`PDF attachment already exists with filename: ${filename}`);
@@ -347,7 +372,7 @@ export function writePdfAttachments({ model, commands, catalogRef, objects, addO
             delete namesEntries.EmbeddedFiles;
         }
         else {
-            const embeddedEntries = editPdfNameTree({resolve:value=>pendingValue(model,objects,value as PdfValue),replaceEntries,nextRef},
+            const embeddedEntries = editPdfNameTree({resolve:value=>pendingValue(model,objects,value),replaceEntries,nextRef},
                 embeddedValue,entries);
             if (isPdfRef(embeddedValue)) {
                 replaceEntries(embeddedValue, embeddedEntries);

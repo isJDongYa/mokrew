@@ -1,3 +1,4 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import { privateValue, legacyPdfKey } from '../privateEntries.js';
 import { pdfShapeMap } from '../content/pdfShapedSpan.js';
@@ -304,7 +305,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
     }
   }
   const resources={...page.resources.entries};
-  const objects:{ref:Ref;value:unknown}[]=[];
+  const objects:{ref:Ref;value:PdfValue}[]=[];
   let nextObject=maxPdfObjectNumber(model)+1;
   let font=run.font, name=textState.fontName, selected=bytes(1);
   let shaped:ReturnType<typeof planPdfEditableFont>['shaped'];

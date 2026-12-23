@@ -1,3 +1,4 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { readPdfDocumentContentStreamAst } from '../document/pdfDocumentContentAst.js';
 import { collectPdfNamedDestinationContexts } from '../document/pdfDestinationStructure.js';
@@ -9,9 +10,9 @@ import { samePdfRef } from './pdfSessionMutationValues.js';
 import { maxPdfObjectNumber, pdfDict, pdfRef } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type Ref=ReturnType<typeof pdfRef>;
-type Entries=Record<string,unknown>;
+type Entries=Record<string,PdfValue>;
 type Dictionary={kind:'dict';entries:Entries};
-type Change={ref:Ref;value:unknown};
+type Change={ref:Ref;value:PdfValue};
 type Transform={pageNumber:number;scale:number;dx?:number;dy?:number};
 const key=(r:Ref)=>objectKey(r.objectNumber,r.generationNumber);
 const ref=(v:unknown):v is Ref=>isPdfRef(v);
@@ -31,7 +32,7 @@ export function planPdfContentTransform(model:PdfDocumentModel,command:Transform
   validatePdfContentTransform(command);
   const {pageNumber,scale,dx=0,dy=0}=command;
   const pages=model.getPages();
-  const page=pages[pageNumber-1] as {pageRef:Ref;dict:Dictionary};
+  const page=pages[pageNumber-1];
   if(!page || !ref(page.pageRef)) throw new Error('无法确定页面对象。');
   const resolve=(v:unknown):unknown=>model.resolve(v);
   const checked=(v:unknown,offset=0)=>{
@@ -39,18 +40,18 @@ export function planPdfContentTransform(model:PdfDocumentModel,command:Transform
     if(typeof n!=='number' || !Number.isFinite(n*scale+offset)) throw new Error('坐标或尺寸不能安全变换。');
     return n*scale+offset;
   };
-  const array=(v:unknown)=>{
-    const a=resolve(v);
+  const array=(v:PdfValue | undefined)=>{
+    const a=model.resolve(v);
     if(!Array.isArray(a)) throw new Error('页面几何数据不是数组。');
-    return a as unknown[];
+    return a;
   };
-  const points=(v:unknown)=>{
+  const points=(v:PdfValue | undefined)=>{
     const a=array(v);
     if(a.length%2) throw new Error('坐标对不完整。');
     return a.map((p,i)=>checked(p,i%2?dy:dx));
   };
   const changes=new Map<string,Change>();
-  const set=(r:Ref,v:unknown)=>changes.set(key(r),{ref:r,value:v});
+  const set=(r:Ref,v:PdfValue)=>changes.set(key(r),{ref:r,value:v});
   const entries={...page.dict.entries};
   if(entries.VP!==undefined || entries.B!==undefined)
     throw new Error('页面含测量视口或文章区域，无法安全地同步变换。');
@@ -134,7 +135,7 @@ export function planPdfContentTransform(model:PdfDocumentModel,command:Transform
     for(const entry of Object.values(e)) scan(entry);
   };
   for(const {value} of model.objects.values()) scan(value);
-  function map(v:unknown):unknown {
+  function map(v:PdfValue):PdfValue {
     if(Array.isArray(v)) {
       if(explicit.has(v)) {
         const fit=pdfNameValue(resolve(v[1]));
@@ -159,9 +160,10 @@ export function planPdfContentTransform(model:PdfDocumentModel,command:Transform
     const incoming=model.objectReferences.incoming.get(key(page.pageRef))??[];
     const visited=new Set<string>();
     for(const {fromKey,from} of incoming) {
-      if(!from || visited.has(fromKey!)) continue;
-      visited.add(fromKey!);
-      const current=changes.get(fromKey!)?.value??model.objects.get(fromKey!)?.value;
+      if(!from || !fromKey || visited.has(fromKey)) continue;
+      visited.add(fromKey);
+      const current=changes.get(fromKey)?.value??model.objects.get(fromKey)?.value;
+      if (current===undefined) continue;
       const next=map(current);
       if(next!==current) set(from,next);
     }

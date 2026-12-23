@@ -89,7 +89,9 @@ export const Pdf2DocumentSession = createPdfDocumentSessionClass({
     validateCommand: validatePdfCommand,
 });
 
-function planGraphicObject(model: PdfDocumentModel, command: Pdf2DocumentEditCommand) {
+type PlannedMutation = ReturnType<import('./pdfDocumentEditor.js').PdfMutationBuilder>;
+
+function planGraphicObject(model: PdfDocumentModel, command: Pdf2DocumentEditCommand): PlannedMutation | undefined {
     switch (command.kind) {
         case 'pdf.stitchPages': return planPdfPageStitch(model, command);
         case 'pdf.replaceImageDefinition': return planPdfImageDefinition(model, command);
@@ -336,7 +338,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         validatePdfOptionalContentCommand(model, command);
         return;
     }
-    if (['pdf.addAttachment', 'pdf.updateAttachment', 'pdf.deleteAttachment'].includes(command.kind)) {
+    if (command.kind === 'pdf.addAttachment' || command.kind === 'pdf.updateAttachment' || command.kind === 'pdf.deleteAttachment') {
         validatePdfAttachmentCommand(model, command);
         return;
     }
@@ -740,13 +742,13 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
     }
     throw new TypeError(`Unsupported PDF edit command: ${command.kind}`);
 }
-function buildPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2DocumentEditCommand[], environmentBonds: PdfEnvironment | undefined): PdfDocumentMutation {
+function buildPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2DocumentEditCommand[], environmentBonds: PdfEnvironment | undefined): PlannedMutation {
     return stagePdfAuthoredContentDrafts(model, planPdfMutation(model, commands, environmentBonds));
 }
 
 type Edit<K extends string> = Extract<Pdf2DocumentEditCommand, {kind: K}>;
 
-function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2DocumentEditCommand[], environmentBonds: PdfEnvironment | undefined) {
+function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2DocumentEditCommand[], environmentBonds: PdfEnvironment | undefined): PlannedMutation {
     const [operation] = commands;
     if (!operation) throw new RangeError('PDF mutation requires a command');
     if (isTextStyleCommand(operation)) return planPdfTextStyle(model, operation, environmentBonds);

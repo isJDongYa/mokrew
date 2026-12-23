@@ -6,21 +6,21 @@ import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/do
 export const xfdfNamespace = 'http://ns.adobe.com/xfdf/';
 export const xfdfChildren = (node: unknown, name: string | undefined) => childOoxmlElements(node!, xfdfNamespace, name);
 
-function identifiers(model: PdfDocumentModel) {
+function identifiers(model: PdfDocumentModel | undefined) {
     const raw=model?.resolve(model.trailer?.entries.ID);
     return Array.isArray(raw)?raw.slice(0,2).map(id=>typeof id==='string'?Buffer.from(id,'latin1').toString('hex'):undefined):[];
 }
 
 export function pdfExchangeIds(model: PdfDocumentModel | undefined) {
-    const [original,modified]=identifiers(model!);
+    const [original,modified]=identifiers(model);
     if(!original||!modified)return '';
     return '  <ids original="'+original+'" modified="'+modified+'"/>\n';
 }
 
 export function validatePdfExchangeIds(model: PdfDocumentModel,values: readonly (string | undefined)[] | undefined) {
-    if(!model || !values!.length)return;
+    if(!model || !values?.length)return;
     const target=identifiers(model);
-    for(const [index,value] of values!.entries()){
+    for(const [index,value] of values.entries()){
         if(value===undefined&&index===1)continue;
         if(!value || !/^(?:[a-f0-9]{2})+$/iu.test(value)||value.toLowerCase()!==target[index])
             throw new Error(index===0?'交换文件的原始文档标识不匹配。':'交换文件对应的文档版本已变化。');

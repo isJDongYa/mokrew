@@ -1,3 +1,4 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import {readPdfDocumentContentStreamAst} from '../document/pdfDocumentContentAst.js';
 import {isPdfDict,isPdfRef,isPdfStream,objectKey} from '@mokrew/document/pdf/syntax/pdfValues';
 import {pdfNameValue} from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -6,7 +7,7 @@ import {addPdfImageObjects,pdfImportedImage} from './pdfImageReplacement.js';
 import type {PdfDocumentModel} from '../document/pdfDocumentModel.js';
 
 type Ref={kind:'ref';objectNumber:number;generationNumber:number};
-type ObjectChange={ref:Ref;value:unknown};
+type ObjectChange={ref:Ref;value:PdfValue};
 
 function unsafe():never {
   throw new Error('无法完整确认 PDF 图片定义的引用范围，请改用单个实例替换');
@@ -105,11 +106,12 @@ export function planPdfImageDefinition(model:PdfDocumentModel,command:Record<str
   const image=pdfImportedImage(command);
   const objects:ObjectChange[]=[];
   let next=maxPdfObjectNumber(model);
-  const imageRef=addPdfImageObjects(image,()=>pdfRef(++next),(id:Ref,value:unknown)=>objects.push({ref:id,value}),source,model);
+  const imageRef=addPdfImageObjects(image,()=>pdfRef(++next),(id:Ref,value:PdfValue)=>objects.push({ref:id,value}),source,model);
   const replacement=objects.find(item=>item.ref===imageRef);
   if (!replacement || !isPdfStream(replacement.value)) unsafe();
   replacement.ref=ref;
-  const entries=(replacement.value as {dict:{entries:Record<string,unknown>}}).dict.entries;
+  if (!isPdfStream(replacement.value)) throw new TypeError('Expected PDF replacement image stream');
+  const entries=replacement.value.dict.entries;
   for (const key of ['Interpolate','Intent','Name']) {
     if (source.dict.entries[key]!==undefined) entries[key]=source.dict.entries[key];
   }

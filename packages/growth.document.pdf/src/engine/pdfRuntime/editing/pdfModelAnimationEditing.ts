@@ -17,6 +17,7 @@ export function planPdfModelAnimationSpeed(model:PdfModel,command:{
     const page=model.getPages()[pageNumber-1];
     const annotationRef=resolvePdfArray(model,page?.dict.entries.Annots)
         .find(ref=>isPdfRef(ref) && 'annot:'+pdfStructureRefKey(ref)===annotationId);
+    if (!isPdfRef(annotationRef)) throw new Error('The selected PDF annotation has no supported model animation.');
     const annotation=resolvedPdfDict(model,annotationRef);
     if (annotation && pdfNameValue(model.resolve(annotation.entries.Subtype))==='3D') {
         const source=annotation.entries['3DD'];

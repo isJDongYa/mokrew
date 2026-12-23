@@ -1,3 +1,4 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfTextString, encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { checkedPdfTimestamp } from '../syntax/pdfDate.js';
 import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -179,8 +180,8 @@ export function buildPdfContentsPage(model:PdfDocumentModel,command:ContentsPage
       || !['page','named'].includes(target.kind)) throw new RangeError('目录链接的目标无效。');
   }
   let last=maxPdfObjectNumber(model);
-  const objects:{ref:ReturnType<typeof pdfRef>;value:unknown}[]=[];
-  const add=(value:unknown)=>{
+  const objects:{ref:ReturnType<typeof pdfRef>;value:PdfValue}[]=[];
+  const add=(value:PdfValue)=>{
     const ref=pdfRef(++last);
     objects.push({ref,value});
     return ref;

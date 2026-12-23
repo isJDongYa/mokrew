@@ -2,7 +2,7 @@ import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { processColorant, processPlateGraphicsState, processPlateOrigin, processScreenResources, roundProcessScreen } from '../graphics/pdfProcessScreenProof.js';
 import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
-import { maxPdfObjectNumber, pdfRef, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
+import { maxPdfObjectNumber, pdfRef, pdfStream, pdfDict } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type StateContext = ReturnType<typeof processPlateGraphicsState>;
 type StateCommand = { pageNumber: number; resource: string };
@@ -15,11 +15,11 @@ function validateResource(resource: string) {
 
 function writePageGraphicsState({page, resources, states}: StateContext, resource: string, entries: Record<string, unknown>) {
   if (!isPdfRef(page.pageRef) || !isPdfDict(page.dict)) throw new Error('此 PDF 页面的资源无法安全编辑。');
-  const pageStates = { ...states.entries, [resource]: { kind: 'dict', entries } };
-  const pageResources = { ...resources.entries, ExtGState: { kind: 'dict', entries: pageStates } };
-  return { ref: page.pageRef, value: { kind: 'dict', entries: {
-    ...page.dict.entries, Resources: { kind: 'dict', entries: pageResources },
-  } } };
+  const pageStates = { ...states.entries, [resource]: pdfDict(entries) };
+  const pageResources = { ...resources.entries, ExtGState: pdfDict(pageStates) };
+  return { ref: page.pageRef, value: pdfDict({
+    ...page.dict.entries, Resources: pdfDict(pageResources),
+  }) };
 }
 
 export function planPdfProcessScreenDefault(model: PdfDocumentModel, command: StateCommand & {colorant: string}) {

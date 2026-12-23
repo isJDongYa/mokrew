@@ -1324,8 +1324,13 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       if (request.view === 'text') return { pages: document.readTextPages(undefined, request.pageNumbers) };
       if (request.view === 'form-data') return { xfdf: document.readFormData() };
       if (request.view === 'annotation-data') {
+        const {pageNumbers, annotationIds} = request;
+        if (!Array.isArray(pageNumbers) || !pageNumbers.every((n): n is number => typeof n === 'number' && Number.isSafeInteger(n)))
+          throw new RangeError('PDF annotation export requires valid selected pages');
+        if (annotationIds !== undefined && (!Array.isArray(annotationIds) || !annotationIds.every((id):id is string => typeof id === 'string')))
+          throw new RangeError('PDF annotation export selection no longer exists');
         const data=document.readAnnotationData({
-          pageNumbers:request.pageNumbers,annotationIds:request.annotationIds,includeThreads:request.includeThreads===true,preview:request.preview===true,
+          pageNumbers,annotationIds,includeThreads:request.includeThreads===true,preview:request.preview===true,
         });
         return typeof data==='string'?{xfdf:data}:data;
       }
@@ -1333,7 +1338,11 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if (!ast || access?.annotate===false) throw new Error('当前 PDF 不允许导入批注。');
         const {previewPdfAnnotationImport}=await import('./engine/pdfRuntime/editing/pdfAnnotationInterchange.js');
         signal?.throwIfAborted();
-        return previewPdfAnnotationImport(ast.model,request);
+        const {dataBase64, pageNumbers} = request;
+        if (typeof dataBase64 !== 'string') throw new TypeError('A supported XFDF annotation file is required');
+        if (pageNumbers !== undefined && (!Array.isArray(pageNumbers) || !pageNumbers.every((n):n is number => typeof n==='number')))
+          throw new RangeError('Choose the XFDF annotation pages to import');
+        return previewPdfAnnotationImport(ast.model,{dataBase64,pageNumbers});
       }
       const page = request.page;
       const options = typeof page === 'number' ? {

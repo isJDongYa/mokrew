@@ -1,24 +1,24 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { parsePdfContentStreamAst, serializePdfContentStreamAst } from '../content/pdfContentStream.js';
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { pdfStructureRefKey, pdfStructureStringValue } from '../document/pdfDocumentStructureHelpers.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
+import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { encodeFormValue } from './pdfTextAppearanceEditing.js';
 
-type Entries = Record<string, unknown>;
-type Dictionary = { kind:string; entries:Entries };
-type Copy = (value: unknown) => unknown;
-type PdfField = { name?: string; terminal: boolean; type?: string; ref?: string; value?: unknown; flags?: number };
+type Entries = Record<string, PdfValue>;
+type Dictionary = ReturnType<typeof pdfDict>;
+type Copy = (value: PdfValue) => PdfValue;
 const resolveDict = (model: PdfDocumentModel, value: unknown): Dictionary | undefined => {
   const entry = model.resolve(value);
   return isPdfDict(entry) ? entry : undefined;
 };
-const resolveList = (model: PdfDocumentModel, value: unknown): unknown[] => {
+const resolveList = (model: PdfDocumentModel, value: PdfValue | undefined): PdfValue[] => {
   const entry = model.resolve(value);
   if (value !== undefined && !Array.isArray(entry)) throw new Error('PDF 表单列表结构无效。');
-  return (entry ?? []) as unknown[];
+  return Array.isArray(entry) ? entry : [];
 };
 const under = (field: string, parent: string) => field === parent || field.startsWith(parent + '.');
 
@@ -30,11 +30,11 @@ export function prepareImportedAcroForm(destination: PdfDocumentModel, source: P
   const target = resolveDict(destination, destination.catalog.entries.AcroForm);
   if (imported.entries.XFA !== undefined || target?.entries.XFA !== undefined) throw new Error('合并 PDF 前请先转换 XFA 表单。');
   const targetFields = resolveList(destination, target?.entries.Fields);
-  const sourceFields = extractPdfAcroFormFields(source) as PdfField[];
+  const sourceFields = extractPdfAcroFormFields(source);
   if (sourceFields.some(field => field.type === 'Sig' && field.value != null))
     throw new Error('带有已签名表单字段的 PDF 无法合并。');
   const sourceFormNames = sourceFields.flatMap(field => field.name ? [field.name] : []);
-  const destinationNames = (extractPdfAcroFormFields(destination) as PdfField[]).flatMap(field => field.name ? [field.name] : []);
+  const destinationNames = (extractPdfAcroFormFields(destination)).flatMap(field => field.name ? [field.name] : []);
   const reserved = new Set([...sourceFormNames, ...destinationNames]);
   const collision = (name: string, names: Iterable<string>) => [...names].some(item => under(item,name) || under(name,item));
   const renamed = new Map<string, string>();
@@ -97,7 +97,7 @@ export function prepareImportedAcroForm(destination: PdfDocumentModel, source: P
     resourceGroups.set(category,{existing,added});
   }
 
-  function defaultAppearance(value: unknown) {
+  function defaultAppearance(value: PdfValue) {
     const resolved = source.resolve(value);
     if (typeof resolved !== 'string' || !fontRenames.size) return resolved;
     const ast = parsePdfContentStreamAst(resolved);
@@ -115,7 +115,7 @@ export function prepareImportedAcroForm(destination: PdfDocumentModel, source: P
     const replacement = renamed.get(rootName);
     return replacement ? replacement + name.slice(rootName.length) : name;
   }
-  function remapName(value:unknown) {
+  function remapName(value:PdfValue) {
     const name = pdfStructureStringValue(source.resolve(value));
     if (name === undefined) return value;
     const replacement = qualifiedName(name);
@@ -144,7 +144,7 @@ export function prepareImportedAcroForm(destination: PdfDocumentModel, source: P
       const exclude = typeof flags === 'number' && Boolean(flags & 1);
       if (entries.Fields === undefined || exclude) {
         const exceptions = scopes.flatMap(value => {
-          const ref = pdfStructureRefKey(value as Parameters<typeof pdfStructureRefKey>[0]);
+          const ref = isPdfRef(value) ? pdfStructureRefKey(value) : null;
           const label = ref ? fieldNamesByRef.get(ref) : pdfStructureStringValue(source.resolve(value));
           return label ? [label] : [];
         });
@@ -154,7 +154,7 @@ export function prepareImportedAcroForm(destination: PdfDocumentModel, source: P
       } else entries.Fields = scopes.map(remapName);
     } else if (action === 'Hide') {
       const targets = source.resolve(entries.T);
-      if (targets !== undefined) entries.T = Array.isArray(targets) ? targets.map(remapName) : remapName(entries.T);
+      if (targets !== undefined && entries.T !== undefined) entries.T = Array.isArray(targets) ? targets.map(remapName) : remapName(entries.T);
     } else if (type === 'SigFieldLock') {
       if (entries.Fields !== undefined) entries.Fields = resolveList(source,entries.Fields).map(remapName);
     }
@@ -177,7 +177,7 @@ export function prepareImportedAcroForm(destination: PdfDocumentModel, source: P
       if (source.resolve(imported.entries.NeedAppearances) === true) entries.NeedAppearances = true;
       const sourceFlags = source.resolve(imported.entries.SigFlags);
       const targetFlags = destination.resolve(target?.entries.SigFlags);
-      if (Number.isInteger(sourceFlags)) entries.SigFlags = (Number.isInteger(targetFlags) ? targetFlags as number : 0) | (sourceFlags as number);
+      if (typeof sourceFlags==='number' && Number.isInteger(sourceFlags)) entries.SigFlags = (typeof targetFlags==='number' && Number.isInteger(targetFlags) ? targetFlags : 0) | sourceFlags;
       return pdfDict(entries);
     },
   };

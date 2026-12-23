@@ -2063,6 +2063,10 @@ type PdfEditorCommandKind =
   | 'pdf.writeContentsPage' | 'pdf.writeOcrEditableBlocks' | 'pdf.writeOcrTextLayer';
 
 interface PdfEditorInputs extends PdfAnnotationInputs {
+  'pdf.addAttachment': import('./editing/pdfAttachmentEditing.js').AttachmentChanges & {filename:string; dataBase64:string};
+  'pdf.updateAttachment': import('./editing/pdfAttachmentEditing.js').AttachmentChanges & {attachmentId:string};
+  'pdf.deleteAttachment': {attachmentId:string};
+  'pdf.importAnnotations': import('./editing/pdfAnnotationInterchange.js').AnnotationImport;
   'pdf.removePageWatermark': Parameters<typeof import('./editing/pdfPageDecorations.js').selectedPdfDecoration>[2] & {pageNumber: number};
   'pdf.removePageDecoration': Parameters<typeof import('./editing/pdfPageDecorations.js').selectedPdfDecoration>[2] & {pageNumber: number};
   'pdf.duplicatePage': {pageNumber: number; position: number; preserveSourceLabel?: boolean};

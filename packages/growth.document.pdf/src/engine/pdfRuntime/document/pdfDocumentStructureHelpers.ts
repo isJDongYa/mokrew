@@ -75,7 +75,7 @@ export function pdfStructureOcgRefIds(values: PdfValue[], prefix = 'ocg'): strin
         return id ? [id] : [];
     });
 }
-export function pdfStructureFirstStreamEntry(document: PdfDocumentModel, efDict: PdfDictValue | null): { key: string; stream: PdfStreamValue } | null {
+export function pdfStructureFirstStreamEntry(document: Pick<PdfDocumentModel, 'objects'>, efDict: PdfDictValue | null): { key: string; stream: PdfStreamValue } | null {
     if (!efDict) {
         return null;
     }
@@ -157,14 +157,8 @@ function collectPdfNameTreeInto(document: PdfDocumentModel, value: PdfValue | un
     if (depth && traversal.entries.length>start && (!limits || limits[0]!==traversal.entries[start]!.name ||
         limits[1]!==traversal.entries.at(-1)!.name)) issue('limits');
 }
-type PdfNameTree = {
-    diagnostics?: {code:string; ref?:string; depth:number}[];
-    rootRef?: string;
-    nodes: { ref?: string; limits?: [string, string]; depth: number; entryCount: number; kidCount: number }[];
-    entries: { name: string; value: unknown; sourceNodeRef?: string; sourceNodeLimits?: [string, string]; indexInNode: number; depth: number }[];
-};
 
-export function collectPdfNameTree(document: PdfDocumentModel, value: PdfValue | undefined, requireStrings = false): PdfNameTree {
+export function collectPdfNameTree(document: PdfDocumentModel, value: PdfValue | undefined, requireStrings = false): PdfNameTreeTraversal {
     const rootRef = isPdfRef(value) ? pdfStructureRefSnapshot(value) : undefined;
     const traversal: PdfNameTreeTraversal = {
         ...(rootRef ? { rootRef } : {}),

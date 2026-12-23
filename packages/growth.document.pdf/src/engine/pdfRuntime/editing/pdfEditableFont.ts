@@ -1,3 +1,4 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { isDeepStrictEqual } from 'node:util';
 import type { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -10,7 +11,7 @@ import { pdfSfntTableSlice, readPdfSfntTables } from '../font/pdfTruetypeReader.
 import { pdfDict, pdfName, pdfRef, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type Ref = ReturnType<typeof pdfRef>;
-type FontObject = { ref: Ref; value: unknown };
+type FontObject = { ref: Ref; value: PdfValue };
 
 function postScriptName(data: Buffer, tables: ReturnType<typeof readPdfSfntTables>): string {
   const names = pdfSfntTableSlice(data, tables!, 'name');
@@ -74,7 +75,7 @@ function existingParts(model: Model, name: string) {
     remember('unicode',top!.ToUnicode as Parameters<typeof remember>[1]);
     remember('type0',{kind:'ref',objectNumber,generationNumber});
   }
-  return (part:FontPart,value:unknown)=>{
+  return (part:FontPart,value: PdfValue)=>{
     const entries=parts.get(part);
     if (!entries) return;
     for (const ref of entries.values()) {
@@ -159,7 +160,7 @@ export function planPdfEditableFont(base64: string, text: string, nextRef: () =>
     '/CMapName /MokrewUnicode def','/CMapType 2 def','1 begincodespacerange','<0000> <FFFF>','endcodespacerange',
     ...blocks,'endcmap','CMapName currentdict /CMap defineresource pop','end','end',''].join('\n');
   const objects: FontObject[] = [];
-  const add = (part:FontPart,value: unknown) => {
+  const add = (part:FontPart,value: PdfValue) => {
     const match=reuse(part,value);
     if (match) return match;
     const ref = nextRef();

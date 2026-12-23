@@ -17,13 +17,12 @@ import { prepareImportedAcroForm } from './pdfPageImportForm.js';
 type ImportCommand = { dataBase64:string; importBinding?:{documentId:string;revision:number}; pageNumbers?:number[]; position?:number; replacePage?:number; replacementPolicy?:string };
 type Dictionary = ReturnType<typeof pdfDict>;
 type Ref = ReturnType<typeof pdfRef>;
-type Page = { pageRef:Ref; dict:Dictionary; rotation:number; userUnit?:number; cropBox:number[]; mediaBox:number[] };
 const maximumBytes = 20 * 1024 * 1024;
 const pdfRefKey = (value: unknown) => {
   const { objectNumber, generationNumber } = value as Ref;
   return objectKey(objectNumber,generationNumber);
 };
-const nameOf = (value:unknown) => isPdfName(value) ? (value as {value:string}).value : undefined;
+const nameOf = (value:unknown) => isPdfName(value) ? value.value : undefined;
 
 export function readPdfPageImportSource(encoded:unknown) {
   if (typeof encoded !== 'string' || !encoded.length || encoded.length > 4 * Math.ceil(maximumBytes / 3)
@@ -76,9 +75,9 @@ export function pdfReplacementImpact(model:ReturnType<typeof parsePdfDocumentMod
 export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel>, command: ImportCommand) {
   const treeSource=readPdfPageImportSource(command.dataBase64);
   const source:ReturnType<typeof parsePdfDocumentModel>=treeSource.model;
-  const oldPages = model.getPages() as Page[];
+  const oldPages = model.getPages();
   const tree = editablePageTreeContext(model,oldPages);
-  const sourcePages = source.getPages() as Page[];
+  const sourcePages = source.getPages();
   const numbers = command.pageNumbers ?? sourcePages.map((_,index)=>index+1);
   validatePdfPageSelection(numbers,sourcePages.length);
   if (numbers.length>200) throw new RangeError('每次最多导入 200 页。');
@@ -112,18 +111,19 @@ export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel
 
   let number=maxPdfObjectNumber(model)+1;
   const next=()=>pdfRef(number++);
-  const records:{ref:Ref;value:unknown}[]=[];
+  const records:{ref:Ref;value:PdfValue}[]=[];
   const pages=new Map(selected.map(page=>[pdfRefKey(page.pageRef),replacement===undefined ? next() : oldPages[replacement-1]!.pageRef]));
   const copies=new Map(pages);
   const tags=importPageStructures(model,source,replacement??position,pages,copies,next);
   const sourcePageKeys=new Set(sourcePages.map(page=>pdfRefKey(page.pageRef)));
   const names=new Map<string,unknown>(collectPdfNamedDestinationContexts(source).flatMap(({name,entryValue})=>name ? [[name,entryValue]] : []));
 
-  function copy(value:unknown, depth=0):unknown {
+  function copy(value:PdfValue, depth=0):PdfValue {
     if (depth>128) throw new RangeError('来源 PDF 对象嵌套过深。');
     if (isPdfRef(value)) {
       const key=pdfRefKey(value);
-      if (copies.has(key)) return copies.get(key);
+      const existing=copies.get(key);
+      if (existing) return existing;
       if (sourcePageKeys.has(key)) throw new Error('所选页引用了未选中的来源页。请同时导入被引用的页。');
       if (copies.size>=100_000) throw new RangeError('来源 PDF 对象过多。');
       if(tags?.dropped.has(key))throw new Error('所选结构依赖其他来源页。');
@@ -136,13 +136,13 @@ export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel
     }
     if (Array.isArray(value)) return value.map(item=>copy(item,depth+1));
     if (isPdfStream(value)) {
-      const stream=value as ReturnType<typeof pdfStream>;
+      const stream=value;
       if (Object.hasOwn(stream.dict.entries,'F')) throw new Error('来源 PDF 使用了外部内容流。');
       const cloned=copyEntries(stream.dict,depth+1);
       delete cloned.Length;
       return pdfStream(stream.data,cloned);
     }
-    if (isPdfDict(value)) return pdfDict(copyEntries(value as Dictionary,depth+1));
+    if (isPdfDict(value)) return pdfDict(copyEntries(value,depth+1));
     return value;
   }
 
@@ -170,7 +170,7 @@ export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel
   }
 
   for (const page of selected) {
-    const { Parent: _oldParent, ...sourceEntries } = materializePdfPageTreeLeafEntries(source,page as Parameters<typeof materializePdfPageTreeLeafEntries>[1],undefined);
+    const { Parent: _oldParent, ...sourceEntries } = materializePdfPageTreeLeafEntries(source,page,undefined);
     const cloned=copyEntries(pdfDict(sourceEntries),0);
     if (prior?.retained.length) {
       const annots=source.resolve(page.dict.entries.Annots)??[];
@@ -202,7 +202,7 @@ export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel
     if (reachable.length){
       const current=model.resolve(catalog.Threads)??[];
       if (!Array.isArray(current))throw new Error('目标文件的文章阅读链结构无效。');
-      catalog.Threads=[...current,...reachable.map(v=>copy(v))] as PdfValue[];
+      catalog.Threads=[...current,...reachable.map(v=>copy(v))];
     }
   }
   if (form) {
@@ -223,9 +223,11 @@ export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel
     catalog.PageLabels=pdfPageLabelNumberTree(ranges,{dict:pdfDict,name:pdfName});
   }
   if (tags || catalog.Threads!==model.catalog.entries.Threads || higherVersion || catalog.PageLabels!==model.catalog.entries.PageLabels || catalog.AcroForm!==model.catalog.entries.AcroForm) {
-    records.push({ref:model.trailer.entries.Root as Ref,value:pdfDict(catalog)});
+    const root=model.trailer.entries.Root;
+    if (!isPdfRef(root)) throw new Error('Missing PDF catalog reference');
+    records.push({ref:root,value:pdfDict(catalog)});
   }
-  const pageOrigins=selected.map((page,index)=>{
+  const pageOrigins: import('../document/pdfChangeImpact.js').PageOrigin[] = selected.map((page,index)=>{
     const number=numbers[index]!;
     const target=pages.get(pdfRefKey(page.pageRef))!;
     return {

@@ -2,7 +2,7 @@ import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfEmbeddedFileSnapshot } from '../pdfTypes.js';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
-import { pdfDictValue, pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { resolvePdfValue, pdfDictValue, pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
@@ -14,10 +14,26 @@ export const PDF_AF_RELATIONSHIPS = Object.freeze([
     'Source', 'Data', 'Alternative', 'Supplement', 'EncryptedPayload', 'FormData', 'Schema', 'Unspecified',
 ]);
 
-const attachmentContexts = new WeakMap();
+type FileLookup = Pick<PdfDocumentModel, 'objects'>;
+type AttachmentClaim = {
+    scope: 'document' | 'page' | 'object';
+    ownerRef?: string;
+    ownerPath?: string;
+    ownerType?: string;
+    ownerSubtype?: string;
+    pageNumber?: number;
+};
+type AttachmentSource = {
+    name?: string;
+    value: PdfValue | undefined;
+    claims?: AttachmentClaim[];
+    associatedValue?: PdfValue;
+};
+type AttachmentContext = NonNullable<ReturnType<typeof createAttachmentContext>>;
+const attachmentContexts = new WeakMap<PdfDocumentModel, AttachmentContext[]>();
 const attachmentVariants = ['UF', 'F', 'DOS', 'Mac', 'Unix'];
 
-function readAttachmentCompanions(document: PdfDocumentModel, fileSpec: PdfDictValue, embedded: { key: string; stream: import('@mokrew/document/pdf/syntax/pdfValues').PdfStreamValue; }, params: PdfDictValue | null) {
+function readAttachmentCompanions(document: FileLookup, fileSpec: PdfDictValue, embedded: ReturnType<typeof pdfStructureFirstStreamEntry>, params: PdfDictValue | null) {
     const related = pdfStructureResolvedDict(document, fileSpec.entries.RF);
     const relatedFiles = [];
     const streams = [];
@@ -26,7 +42,7 @@ function readAttachmentCompanions(document: PdfDocumentModel, fileSpec: PdfDictV
         if (array.length % 2 !== 0) continue;
         for (let index = 0; index < array.length; index += 2) {
             const filename = pdfStructureStringValue(array[index]);
-            const stream = isPdfRef(array[index + 1]) ? document.resolve(array[index + 1]) : undefined;
+            const stream = isPdfRef(array[index + 1]) ? resolvePdfValue(document.objects, array[index + 1]) : undefined;
             if (!filename || !isPdfStream(stream)) continue;
             const suffix = `related:${key}:${index / 2}`;
             const contentType = pdfNameValue(stream.dict.entries.Subtype) ?? undefined;
@@ -39,12 +55,12 @@ function readAttachmentCompanions(document: PdfDocumentModel, fileSpec: PdfDictV
     const macParams = mac?.entries;
     const fourCC = (key: string) => {
         const value = pdfNumericValue(macParams?.[key]);
-        return Number.isInteger(value) && value! >= -0x80000000 && value! <= 0xffffffff ? value : undefined;
+        return typeof value === 'number' && Number.isInteger(value) && value >= -0x80000000 && value <= 0xffffffff ? value : undefined;
     };
-    const fork = isPdfRef(macParams?.ResFork) ? document.resolve(macParams.ResFork) : undefined;
+    const fork = isPdfRef(macParams?.ResFork) ? resolvePdfValue(document.objects, macParams.ResFork) : undefined;
     const resourceFork = isPdfStream(fork) ? {
         filename: pdfStructureStringValue(fileSpec.entries.Mac)
-            ?? pdfStructureStringValue(fileSpec.entries[embedded?.key]) ?? 'attachment',
+            ?? (embedded ? pdfStructureStringValue(fileSpec.entries[embedded.key]) : undefined) ?? 'attachment',
         suffix: 'mac-resource-fork',
         contentType: 'application/octet-stream',
         stream: fork,
@@ -59,13 +75,15 @@ function readAttachmentCompanions(document: PdfDocumentModel, fileSpec: PdfDictV
 
 function listAssociatedFiles(document: PdfDocumentModel) {
     const catalogRef = document.trailer.entries.Root;
-    const roots = new Map();
+    const roots = new Map<string | PdfDictValue | null, {value: PdfValue; claims: AttachmentClaim[]}>();
     const pageNumbers = new Map(document.getPages().map((page) => [pdfStructureRefKey(page.pageRef), page.pageNumber]));
-    const visited = new Set();
+    const visited = new Set<string>();
     const pending: { value: PdfValue; path: string; ref?: string }[] = [{ value: catalogRef ?? document.catalog, path: 'Catalog' }];
     let inspected = 0;
     while (pending.length && inspected++ < 1_000_000) {
-        const { value, path, ref } = pending.pop()!;
+        const item=pending.pop();
+        if (!item) break;
+        const { value, path, ref } = item;
         const selfRef = isPdfRef(value) ? pdfStructureRefKey(value) : undefined;
         if (selfRef && visited.has(selfRef)) continue;
         if (selfRef) visited.add(selfRef);
@@ -88,11 +106,11 @@ function listAssociatedFiles(document: PdfDocumentModel) {
             const file = pdfStructureResolvedDict(document,value);
             if (!file) continue;
             const key = isPdfRef(value) ? pdfStructureRefKey(value) : file;
-            const record = roots.get(key) ?? { value, claims: [] };
+            const record = roots.get(key) ?? { value, claims: new Array<AttachmentClaim>() };
             record.claims.push({
                 scope, ownerRef, ...(ownerPath && scope !== 'document' ? { ownerPath } : {}),
                 ...(type ? { ownerType:type } : {}), ...(subtype ? { ownerSubtype:subtype } : {}),
-                ...(scope === 'page' && pageNumbers.has(ownerRef!) ? { pageNumber:pageNumbers.get(ownerRef!) } : {}),
+                ...(scope === 'page' && ownerRef && pageNumbers.has(ownerRef) ? { pageNumber:pageNumbers.get(ownerRef) } : {}),
             });
             roots.set(key,record);
         }
@@ -103,7 +121,7 @@ function listAssociatedFiles(document: PdfDocumentModel) {
     return roots;
 }
 
-function createAttachmentContext(document: PdfDocumentModel, { name, value, claims = [], associatedValue }: Record<string, any>) {
+function createAttachmentContext(document: FileLookup, { name, value, claims = [], associatedValue }: AttachmentSource) {
     const fileSpecRef = isPdfRef(value) ? value : null;
     const fileSpec = pdfStructureResolvedDict(document, value);
     if (!fileSpec) return null;
@@ -121,7 +139,7 @@ function createAttachmentContext(document: PdfDocumentModel, { name, value, clai
     const payload = relationship === 'EncryptedPayload' ? pdfStructureResolvedDict(document,fileSpec.entries.EP) : undefined;
     const payloadSubtype = pdfNameValue(pdfStructureResolvedValue(document,payload?.entries.Subtype));
     const encryptedPayload = payloadSubtype ? {
-        subtype:payloadSubtype, version:pdfNameValue(pdfStructureResolvedValue(document,payload!.entries.Version)) ?? undefined,
+        subtype:payloadSubtype, version:pdfNameValue(pdfStructureResolvedValue(document,payload?.entries.Version)) ?? undefined,
     } : undefined;
     const id = `embedded-file:${identity}:${embedded?.key ?? 'F'}`;
     return {
@@ -138,7 +156,7 @@ function createAttachmentContext(document: PdfDocumentModel, { name, value, clai
         fileSpec,
         fileSpecRef,
         embedded,
-        ...readAttachmentCompanions(document, fileSpec, embedded!, params),
+        ...readAttachmentCompanions(document, fileSpec, embedded, params),
     };
 }
 
@@ -151,9 +169,9 @@ export function collectPdfAttachmentContexts(document: PdfDocumentModel) {
     const byIdentity = listAssociatedFiles(document);
     const attachmentIdentity = (value: PdfValue) => isPdfRef(value) ? pdfStructureRefKey(value) : pdfStructureResolvedDict(document, value);
     const contexts = [];
-    const seen = new Set();
+    const seen = new Set<string | PdfDictValue | null>();
     for (const { name, value } of collectPdfNameTree(document, embeddedFiles).entries) {
-        const identity = attachmentIdentity(value as PdfValue);
+        const identity = attachmentIdentity(value);
         const claims = byIdentity.get(identity)?.claims;
         const associatedValue = associatedFiles.find(candidate => attachmentIdentity(candidate) === identity);
         const context = createAttachmentContext(document, { name, value, associatedValue, claims });
@@ -177,9 +195,9 @@ export function collectPdfFileAttachmentAnnotationContexts(document: PdfDocument
         for (let index = 0; index < annotations.length; index += 1) {
             const annotationValue = annotations[index];
             const annotation = pdfStructureResolvedDict(document, annotationValue);
-            if (pdfNameValue(annotation?.entries.Subtype) !== 'FileAttachment') continue;
+            if (!annotation || pdfNameValue(annotation.entries.Subtype) !== 'FileAttachment') continue;
             const annotationId = `annot:${pdfStructureRefKey(isPdfRef(annotationValue) ? annotationValue : null) ?? index + 1}`;
-            const context = createAttachmentContext(document, { value: annotation!.entries.FS });
+            const context = createAttachmentContext(document, { value: annotation.entries.FS });
             if (!context?.embedded) continue;
             contexts.push({
                 ...context,
@@ -205,15 +223,15 @@ export function extractPdfFileAttachmentAnnotation(document: PdfDocumentModel, f
         size: context.size,
     };
 }
-export function readPdfFileAttachmentBytes(document: Record<string, any>, fileSpecValue: any) {
-    const context = createAttachmentContext(document as PdfDocumentModel, { value: fileSpecValue });
+export function readPdfFileAttachmentBytes(document: FileLookup, fileSpecValue: PdfValue | undefined) {
+    const context = createAttachmentContext(document, { value: fileSpecValue });
     if (!context?.embedded) return undefined;
     const { stream } = context.embedded;
     return { filename: context.filename, contentType: context.contentType, bytes: Buffer.from(decodePdfEmbeddedStreamData(document.objects, stream)) };
 }
 export function extractPdfAttachments(document: PdfDocumentModel): PdfEmbeddedFileSnapshot[] {
     const inCollection=Boolean(pdfStructureResolvedDict(document,document.catalog.entries.Collection)?.entries.Folders);
-    return collectPdfAttachmentContexts(document).map(({ id, resourceId, filename, description, contentType, size, association, associations, encryptedPayload, nameTreeKey, relatedFiles, macintosh, fileSpec, fileSpecRef, embedded }: Record<string, any>) => {
+    return collectPdfAttachmentContexts(document).map(({ id, resourceId, filename, description, contentType, size, association, associations, encryptedPayload, nameTreeKey, relatedFiles, macintosh, fileSpec, fileSpecRef, embedded }) => {
         const prefix=inCollection ? /^<(\d+)>/u.exec(pdfStructureStringValue(nameTreeKey) ?? '') : undefined;
         const folderId=prefix ? Number(prefix[1]) : undefined;
         const thumbnail = Number(effectivePdfVersion(document)) >= 2 && isPdfRef(fileSpec.entries.Thumb)
@@ -226,7 +244,7 @@ export function extractPdfAttachments(document: PdfDocumentModel): PdfEmbeddedFi
             ...(Number.isSafeInteger(folderId) ? {collectionFolderId:folderId} : {}),
             ...(association === undefined ? {} : {association,associations}),
             ...(encryptedPayload ? {encryptedPayload} : {}),
-            ...(relatedFiles.length ? { relatedFiles: relatedFiles.map(({ suffix, ...file }: Record<string, any>) => ({
+            ...(relatedFiles.length ? { relatedFiles: relatedFiles.map(({ suffix, ...file }) => ({
                 ...file, resourceId: `${id}:${suffix}`,
             })) } : {}),
             ...(macintosh ? { macintosh: {
@@ -246,10 +264,10 @@ export function readPdfAttachmentThumbnail(document: PdfDocumentModel, resourceI
 }
 
 export function readPdfAttachmentResource(document: PdfDocumentModel, resourceId: string, filePath = '') {
-    const attachments = [...collectPdfAttachmentContexts(document as PdfDocumentModel), ...collectPdfFileAttachmentAnnotationContexts(document as PdfDocumentModel)];
+    const attachments = [...collectPdfAttachmentContexts(document), ...collectPdfFileAttachmentAnnotationContexts(document)];
     const attachment = attachments.find(({ id }) => id === resourceId);
     const resource = attachment?.embedded ? { ...attachment, stream: attachment.embedded.stream }
-        : attachments.flatMap(context => context.companionStreams.map((companion: any) => ({ ...context, ...companion })))
+        : attachments.flatMap(context => context.companionStreams.map(companion => ({ ...context, ...companion })))
             .find(({ id, suffix }) => `${id}:${suffix}` === resourceId);
     if (!resource) {
         throw new Error(`PDF attachment resource was not found: ${resourceId}`);
@@ -259,11 +277,11 @@ export function readPdfAttachmentResource(document: PdfDocumentModel, resourceId
         bytes,
         mimeType: resource.contentType ?? 'application/octet-stream',
         source: Object.freeze({
-            kind: resource.annotationId ? 'pdf-file-attachment-annotation-resource' : 'pdf-attachment-resource',
+            kind: 'annotationId' in resource && resource.annotationId ? 'pdf-file-attachment-annotation-resource' : 'pdf-attachment-resource',
             pdfFilePath: filePath,
             resourceId,
             filename: resource.filename,
-            ...(resource.annotationId ? { annotationId: resource.annotationId, pageNumber: resource.pageNumber } : {}),
+            ...('annotationId' in resource && 'pageNumber' in resource && resource.annotationId ? { annotationId: resource.annotationId, pageNumber: resource.pageNumber } : {}),
         }),
     });
 }

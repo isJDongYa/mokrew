@@ -1,3 +1,4 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { readPdfDocumentContentStreamAst, createPdfAuthoredContentStreamAst } from '../document/pdfDocumentContentAst.js';
 import { extractPdfPageLabels } from '../document/pdfPageLabelStructure.js';
@@ -17,7 +18,7 @@ type Placement={matrix:number[];bounds:number[];page:Page};
 type Command={pageNumbers:number[];direction:'horizontal'|'vertical'|'grid';columns?:number};
 const key=(ref:Ref)=>objectKey(ref.objectNumber,ref.generationNumber);
 const indirect=(v:unknown):v is Ref=>isPdfRef(v);
-const dict=(v:unknown):v is {entries:Entries}=>isPdfDict(v);
+const dict=isPdfDict;
 
 function point({matrix:m}:Placement,x:number,y:number){
     return [m[0]!*x+m[2]!*y+m[4]!,m[1]!*x+m[3]!*y+m[5]!];
@@ -54,8 +55,8 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
     let number=maxPdfObjectNumber(model);
     const next=()=>pdfRef(++number);
     const placed=new Map<string,Placement>();
-    const changes=new Map<string,{ref:Ref;value:unknown}>();
-    const put=(ref:Ref,value:unknown)=>changes.set(key(ref),{ref,value});
+    const changes=new Map<string,{ref:Ref;value:PdfValue}>();
+    const put=(ref:Ref,value:PdfValue)=>changes.set(key(ref),{ref,value});
     const contentStreams:{ref:Ref;ast:ReturnType<typeof createPdfAuthoredContentStreamAst>}[]=[];
     function program(nodes:Operation[],metadata:Entries={},source?:ReturnType<typeof readPdfDocumentContentStreamAst>){
         const ref=next();
@@ -135,14 +136,18 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
     // Retarget direct and indirect destinations before discarding any leaf.
     // An unrecognized reference to an omitted page must not silently drag it into the output.
     const removed=new Set(selected.slice(1).map(p=>key(p.pageRef)));
-    function move(v:unknown,depth=0):unknown {
+    function move(v:PdfValue,depth=0):PdfValue {
         if (depth>128)throw new Error('页面关联对象层次过深。');
         if(Array.isArray(v)){
             const place=indirect(v[0])?placed.get(key(v[0])):undefined;
             const kind=pdfNameValue(v[1]);
             if(place && ['XYZ','Fit','FitB','FitR','FitV','FitBV','FitH','FitBH'].includes(kind!)){
-                if(kind==='FitR')return [first,pdfName('FitR'),...rectangle(place,v.slice(2))];
-                if(kind==='XYZ' && Number.isFinite(v[2]) && Number.isFinite(v[3]))
+                if(kind==='FitR') {
+                    const rect=v.slice(2);
+                    if (!rect.every((n):n is number=>typeof n==='number')) throw new Error('页面区域坐标无效。');
+                    return [first,pdfName('FitR'),...rectangle(place,rect)];
+                }
+                if(kind==='XYZ' && typeof v[2]==='number' && typeof v[3]==='number' && Number.isFinite(v[2]) && Number.isFinite(v[3]))
                     return [first,pdfName('XYZ'),...point(place,v[2],v[3]),v[4]??null];
                 return [first,pdfName('FitR'),...place.bounds];
             }

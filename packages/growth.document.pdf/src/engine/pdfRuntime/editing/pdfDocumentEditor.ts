@@ -263,7 +263,7 @@ function editorReplayInput(edit: Record<string, unknown>, nested = false): Edita
 export type PdfMutationBuilder = (
     model: PdfDocumentModel, commands: readonly Pdf2DocumentEditCommand[], environmentBonds?: PdfEnvironment,
 ) => import('../document/pdfDocumentAst.js').AstMutation & {
-    pageOrigins?: Parameters<ReturnType<typeof pageLineage>['step']>[3];
+    pageOrigins?: import('../document/pdfChangeImpact.js').PageOrigin[];
 };
 type EditOptions = {
     clock?: { now(): Date };

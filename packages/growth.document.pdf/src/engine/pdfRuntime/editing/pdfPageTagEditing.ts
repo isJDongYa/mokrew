@@ -25,14 +25,14 @@ function selectedPainting(page: PdfPageModel, model: PdfDocumentModel, target: R
     const references = Array.isArray(resolved) ? resolved : [raw];
     const reference = references.find(value => isPdfRef(value) && value.objectNumber === target.streamObjectNumber
         && value.generationNumber === target.streamGenerationNumber);
-    if (!reference) throw new Error('PDF content tag target is outside of the selected page');
+    if (!isPdfRef(reference)) throw new Error('PDF content tag target is outside of the selected page');
     const allowedOwnerKeys = new Set([objectKey(page.pageRef!.objectNumber,page.pageRef!.generationNumber)]);
     if (Array.isArray(resolved) && isPdfRef(raw)) {
         const key = objectKey(raw.objectNumber,raw.generationNumber);
         if ((model.objectReferences.incoming.get(key) ?? []).every(owner => allowedOwnerKeys.has(owner.fromKey!))) allowedOwnerKeys.add(key);
     }
     const owners = model.objectReferences.incoming.get(objectKey((reference as PdfRefValue).objectNumber,(reference as PdfRefValue).generationNumber)) ?? [];
-    if (owners.some(owner => !allowedOwnerKeys.has(owner.fromKey!)) || references.filter(value => samePdfRef(value as PdfRefValue,reference)).length !== 1) {
+    if (owners.some(owner => !allowedOwnerKeys.has(owner.fromKey!)) || references.filter(value => samePdfRef(value,reference)).length !== 1) {
         throw new Error('PDF content tag target belongs to a shared content stream');
     }
 
