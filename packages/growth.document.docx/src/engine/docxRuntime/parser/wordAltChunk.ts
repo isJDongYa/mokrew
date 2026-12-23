@@ -22,7 +22,7 @@ export function parseWordAltChunkSource(pkg: OfficePackage, partPath: string): P
         } catch (error) {
             const bytes = pkg.readBuffer(partPath);
             if (!bytes) throw error;
-            return retainedWordChunk(bytes, contentType, sourceKind, error as Record<string, unknown>);
+            return retainedWordChunk(bytes, contentType, sourceKind, error);
         }
     }
     const buffer = pkg.readBuffer(partPath);
@@ -51,7 +51,7 @@ export function parseWordAltChunkSource(pkg: OfficePackage, partPath: string): P
         try {
             return parseWordprocessingMlAltChunk(parseOoxmlXml(source, 'altChunk'), contentType, pkg, partPath);
         } catch (error) {
-            return retainedWordChunk(buffer, contentType, sourceKind, error as Record<string, unknown>);
+            return retainedWordChunk(buffer, contentType, sourceKind, error);
         }
     }
     const paragraphs = source.replace(/\r\n?/gu, '\n').split('\n').map((text) => ({
@@ -363,7 +363,7 @@ function parseRtfAltChunk(source: string, contentType: string): ParsedWordAltChu
         text, materializable: true, materialized,
     };
 }
-function retainedWordChunk(buffer: Buffer, contentType: string, sourceKind: WordAltChunkSourceKind, error: Record<string, any>): ParsedWordAltChunkSource {
+function retainedWordChunk(buffer: Buffer, contentType: string, sourceKind: WordAltChunkSourceKind, error: unknown): ParsedWordAltChunkSource {
     return {
     contentType,
     sourceKind,
@@ -395,7 +395,7 @@ function parseWordprocessingMlAltChunk(document: OoxmlXmlDocument, contentType: 
         }
         return link.target;
     }
-    const materialized = childOoxmlElements(body).flatMap<Record<string, any>>((element) => {
+    const materialized = childOoxmlElements(body).flatMap<WordAltChunkMaterializedBlock>((element) => {
         if (isWordElement(element, 'p'))
             return [{ type: 'paragraph', runs: wordMlRuns(element, href) }];
         if (isWordElement(element, 'tbl')) {
@@ -407,13 +407,13 @@ function parseWordprocessingMlAltChunk(document: OoxmlXmlDocument, contentType: 
     const sourceAst = wordMlSourceElement(root);
     return {
         contentType, sourceKind: 'wordprocessingml', sourceAst,
-        text: materialized.map((block) => (block as { type: string }).type === 'paragraph'
-            ? (block as { runs: any[] }).runs.map(({ text }: Record<string, any>) => text).join('')
-            : (block as { rows: any }).rows.flatMap((row: any[]) => row.map((cell: any[]) => cell.map(({ text }: Record<string, any>) => text).join(''))).join('\t')).join('\n'),
-        materializable, materialized: materialized as WordAltChunkMaterializedBlock[],
+        text: materialized.map((block) => block.type === 'paragraph'
+            ? block.runs.map(({ text }) => text).join('')
+            : block.rows.flatMap((row) => row.map((cell) => cell.map(({ text }) => text).join(''))).join('\t')).join('\n'),
+        materializable, materialized,
     };
 }
-function wordMlRuns(parent: OoxmlXmlElement, href: (...args: any[]) => any): WordAltChunkMaterializedRun[] {
+function wordMlRuns(parent: OoxmlXmlElement, href: (id:string) => string): WordAltChunkMaterializedRun[] {
     const output: WordAltChunkMaterializedRun[] = [];
     const visit = (element: OoxmlXmlElement, format: InlineFormat) => {
         if (isWordElement(element, 'hyperlink')) {

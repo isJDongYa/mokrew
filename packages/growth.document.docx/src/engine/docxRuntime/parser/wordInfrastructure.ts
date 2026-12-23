@@ -139,7 +139,7 @@ export function parseWordDocumentSettings(partPath: string, root: OoxmlXmlElemen
         const namespace = strict ? OOXML_NAMESPACE.strictRelationshipAttributes : OOXML_NAMESPACE.relationshipAttributes;
         const id = getOoxmlAttribute(element, namespace, 'id');
         const reference = id && relationships.get(id);
-        const links = (pkg.relationshipsBySource?.get(partPath) as { filter: (...args: any[]) => any })?.filter((item: Record<string, any>) => item.id === id);
+        const links = pkg.relationshipsBySource?.get(partPath)?.filter((item) => item.id === id);
         const code = !reference || links && links.length !== 1 ? 'missing-relationship'
             : reference.type !== namespace + '/' + role || reference.targetMode !== 'External' ? 'invalid-relationship'
             : links?.[0]?.diagnostic;
@@ -147,7 +147,7 @@ export function parseWordDocumentSettings(partPath: string, root: OoxmlXmlElemen
             if (report) diagnostics.push({ part: partPath, code, role, id });
             return;
         }
-        return { id, type: (reference! as { type: string }).type, target: (reference! as { target: any }).target, targetMode: (reference! as { targetMode: string }).targetMode };
+        if (reference) return { id, type: reference.type, target: reference.target, targetMode: reference.targetMode };
     };
     const template = external(directChild(root, 'attachedTemplate'), 'attachedTemplate', false);
     const transformElement = directChild(root, 'saveThroughXslt');
@@ -220,15 +220,22 @@ const passwordHintAttributes = ['cryptProviderType', 'cryptAlgorithmClass', 'cry
     'algIdExt', 'algIdExtSource', 'cryptProviderTypeExt', 'cryptProviderTypeExtSource', 'hash', 'salt',
     'algorithmName', 'hashValue', 'saltValue'];
 function passwordHints(protection: OoxmlXmlElement) {
-    return Object.assign(Object.fromEntries(passwordHintAttributes.flatMap(name => {
+    const hints: Record<string, string | number> = {};
+    for (const name of passwordHintAttributes) {
         const value = localAttribute(protection, name);
-        return value === undefined ? [] : [[name, value]];
-    })), ...['cryptAlgorithmSid', 'cryptSpinCount', 'spinCount'].map(name => optional(name, numberAttribute(protection, name))));
+        if (value !== undefined) hints[name] = value;
+    }
+    for (const name of ['cryptAlgorithmSid', 'cryptSpinCount', 'spinCount']) {
+        const value = numberAttribute(protection, name);
+        if (value !== undefined) hints[name] = value;
+    }
+    return hints;
 }
 
 export function parseWordNoteNumbering(root: OoxmlXmlElement | undefined) {
-    const numbering: Record<string, any> = {};
-    for (const type of ['footnote', 'endnote']) {
+    type Format = {restart?:string; start?:number; format?:string; customFormat?:string; position?:string};
+    const numbering: Partial<Record<'footnote' | 'endnote',Format>> = {};
+    for (const type of ['footnote', 'endnote'] as const) {
         const note = directChild(root, type + 'Pr');
         if (!note) continue;
         const format = directChild(note, 'numFmt');
@@ -316,7 +323,7 @@ const obfuscatedFont = 'application/vnd.openxmlformats-officedocument.obfuscated
 const fontTypes = new Set([obfuscatedFont,'application/x-fontdata','application/vnd.ms-opentype',
     'application/font-sfnt','font/ttf','font/otf','font/collection']);
 
-export function parseWordFontTable(root: OoxmlXmlElement, relationships: ReadonlyMap<string, Relationship>, pkg: OfficePackage, addResource: (partPath: string) => string, part: string, diagnostics: any[]): OfficeWordFontDefinition[] {
+export function parseWordFontTable(root: OoxmlXmlElement, relationships: ReadonlyMap<string, Relationship>, pkg: OfficePackage, addResource: (partPath: string) => string, part: string, diagnostics: import('./model.js').WordDiagnostic[]): OfficeWordFontDefinition[] {
     const ns = root.name.namespaceUri;
     const rel = ns === OOXML_NAMESPACE.strictWordprocessingml
         ? OOXML_NAMESPACE.strictRelationshipAttributes : OOXML_NAMESPACE.relationshipAttributes;

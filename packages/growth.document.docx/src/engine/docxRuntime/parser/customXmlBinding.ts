@@ -26,9 +26,9 @@ export function parseWordCustomXmlStores(pkg: OfficePackage, readData = (partPat
         const propertiesPartPath = [...parseRelationships(pkg, partPath).values()]
             .find(({ type, targetMode }) => targetMode !== 'External' && /\/customXmlProps$/u.test(type))?.target;
         const propertiesDocument = propertiesPartPath && pkg.hasPart(propertiesPartPath) && readData(propertiesPartPath);
-        const item = propertiesDocument && childOoxmlElements(propertiesDocument)[0];
-        const storeNamespace = (item as typeof item & { name: Record<string, any> })?.name.namespaceUri;
-        const properties = (item as typeof item & { name: Record<string, any> })?.name.localName === 'datastoreItem' && storeNamespaces.has(storeNamespace) ? item : undefined;
+        const item = propertiesDocument ? childOoxmlElements(propertiesDocument)[0] : undefined;
+        const storeNamespace = item?.name.namespaceUri ?? '';
+        const properties = item?.name.localName === 'datastoreItem' && storeNamespaces.has(storeNamespace) ? item : undefined;
         const schemaUris = properties
             ? descendants(properties, storeNamespace, 'schemaRef')
                 .flatMap((schema) => {
@@ -62,7 +62,7 @@ function readWordCustomXmlPart(pkg: OfficePackage, partPath: string) {
     return source ? parseOoxmlXml(source, partPath) : undefined;
 }
 
-export function summarizeWordCustomXmlStore(store: WordCustomXmlStore, bindingPaths: any): WordCustomXmlStoreSummary {
+export function summarizeWordCustomXmlStore(store: WordCustomXmlStore, bindingPaths: WeakMap<object,string>): WordCustomXmlStoreSummary {
     return {
         partPath: store.partPath,
         ...(store.propertiesPartPath ? { propertiesPartPath: store.propertiesPartPath } : {}),
@@ -73,15 +73,15 @@ export function summarizeWordCustomXmlStore(store: WordCustomXmlStore, bindingPa
         ...(store.storeItemId ? { bindingTargets: wordXmlBindingTargets(store.document, bindingPaths) } : {}),
     };
 }
-function wordXmlBindingTargets(document: OoxmlXmlDocument, bindingPaths: Map<object, string>) {
-    const targets: Record<string, any>[] = [];
-    const prefixes = new Map();
+function wordXmlBindingTargets(document: OoxmlXmlDocument, bindingPaths: WeakMap<object, string>) {
+    const targets: {xpath:string;kind:string;value:string}[] = [];
+    const prefixes = new Map<string,string>();
     const bindings = (name: OoxmlQualifiedName) => {
         if (!name.namespaceUri) return name.localName;
         if (!prefixes.has(name.namespaceUri)) prefixes.set(name.namespaceUri, 'n' + (prefixes.size + 1));
         return prefixes.get(name.namespaceUri) + ':' + name.localName;
     };
-    const add = (xpath: string, value: string, kind: string, node: Record<string, any>) => {
+    const add = (xpath: string, value: string, kind: string, node: object) => {
         if (targets.length >= 1024 || xpath.length > 4096) return;
         bindingPaths?.set(node, xpath);
         targets.push({ xpath, value: value.slice(0, 240), kind });
@@ -89,7 +89,7 @@ function wordXmlBindingTargets(document: OoxmlXmlDocument, bindingPaths: Map<obj
     let examined = 0;
     function walk(parent: OoxmlXmlParent, path: string, depth: number) {
         if (depth > 48 || examined >= 4096 || targets.length >= 1024) return;
-        const positions = new Map();
+        const positions = new Map<string,number>();
         for (const element of childOoxmlElements(parent)) {
             if (++examined > 4096 || targets.length >= 1024) break;
             const name = bindings(element.name);
@@ -115,7 +115,7 @@ class WordXmlPathError extends Error {}
 // Imported controls can carry paths outside the supported XPath subset.
 // Preserve the authored cache and expose the reason. Explicit edits still
 // use the strict resolver and must have a writable, unambiguous target.
-export function inspectWordCustomXmlBinding(stores: WordCustomXmlStore[], binding: any) {
+export function inspectWordCustomXmlBinding(stores: WordCustomXmlStore[], binding: Parameters<typeof resolveWordCustomXmlBinding>[1]) {
     try {
         return { resolved: resolveWordCustomXmlBinding(stores, binding) };
     } catch (error) {

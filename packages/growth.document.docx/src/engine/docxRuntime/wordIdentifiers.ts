@@ -53,18 +53,18 @@ export function stableWordNodeId(kind: StableWordNodeKind, value: string): strin
 // A relationship names a part, not its individual placeholders. Index the
 // unprojected source so retained MC branches also keep their relationship.
 export function wordAltChunkTargets(root: OoxmlXmlElement) {
-    const groups = new Map();
-    const targets = new Map();
+    const groups = new Map<string,OoxmlXmlElement[]>();
+    const targets = new Map<OoxmlXmlElement,{element:OoxmlXmlElement;id:string;relationshipId:string;shared:boolean}>();
     for (const element of findOoxmlElements(root, root.name.namespaceUri, 'altChunk')) {
         const id = getOoxmlAttribute(element, OOXML_NAMESPACE.relationshipAttributes, 'id')
             ?? getOoxmlAttribute(element, OOXML_NAMESPACE.strictRelationshipAttributes, 'id');
         if (!id) continue;
         if (!groups.has(id)) groups.set(id, []);
-        groups.get(id).push(element);
+        groups.get(id)!.push(element);
     }
     for (const [relationshipId, elements] of groups) {
         const shared = elements.length > 1;
-        elements.forEach((element: any, index: number) => {
+        elements.forEach((element, index) => {
             const id = shared ? `word:alt-chunk-occurrence:${index + 1}:${relationshipId}` : `word:alt-chunk:${relationshipId}`;
             targets.set(element, { element, id, relationshipId, shared });
         });

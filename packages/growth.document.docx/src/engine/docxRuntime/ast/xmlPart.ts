@@ -42,7 +42,7 @@ export function forkDocxXmlPart(part: DocxXmlPart, path: string): DocxXmlPart {
   return Object.freeze({ ...part, path });
 }
 
-export function docxXmlPartLocations(part: DocxXmlPart) {
+export function docxXmlPartLocations(part: Pick<DocxXmlPart,'tree'>) {
   return locationsByTree.get(part.tree);
 }
 

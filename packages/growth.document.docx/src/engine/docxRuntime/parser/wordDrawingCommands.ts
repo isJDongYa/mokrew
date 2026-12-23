@@ -53,7 +53,7 @@ function describe(list: Element, allowed: readonly string[]) {
       ? localName === 'txMk' ? ['cp','len'] : ['id','creationId'] : [];
     const values = keys.flatMap(k=>{
       const value = attr(node,k);
-      return value === undefined ? [] : [[k,value]];
+      return value === undefined ? [] : [[k,value] as const];
     });
     return {role,kind:localName,...Object.fromEntries(values)};
   });

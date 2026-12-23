@@ -1,19 +1,18 @@
 import {childOoxmlElements,getOoxmlAttribute,OOXML_NAMESPACE,parseOoxmlXml} from '@mokrew/document/opc/ooxml/index';
 import {wordBoolean} from './parser/wordSchemaValues.js';
 
-type Node = {name:{namespaceUri?:string;localName:string};children:Node[]};
-type Xml = {children:Node[]};
+import type { OoxmlXmlElement as Node, OoxmlXmlParent as Xml } from '@mokrew/document/opc/ooxml/index';
 type Binding = {partPath:string;id:string;type:string};
 type Control = {id?:string;webExtension?:{created?:boolean;linked?:boolean;state:string;bindings?:Binding[]}};
 type Package = {
   relationshipsBySource?: ReadonlyMap<string,readonly {type:string;targetMode:string;resolvedTarget?:string}[]>;
   partTypes:ReadonlyMap<string,string>;
   readXmlPart?(path:string):{tree:Xml};
-  readText(path:string):string|undefined;
+  readText(path:string):string|null|undefined;
 };
 const extension='http://schemas.microsoft.com/office/webextensions/webextension/2010/11';
 const relation='http://schemas.microsoft.com/office/2011/relationships/';
-const children=(node:Xml,ns:string,name:string):Node[]=>childOoxmlElements(node,ns,name) as Node[];
+const children=(node:Xml,ns:string,name:string):Node[]=>childOoxmlElements(node,ns,name);
 const attr=(node:Node,key:string):string|undefined=>getOoxmlAttribute(node,'',key);
 
 export function controlWebExtension(properties:Node){
@@ -25,7 +24,7 @@ export function controlWebExtension(properties:Node){
   const enabled=(node?:Node)=>{
     if(!node)return;
     const value=getOoxmlAttribute(node,properties.name.namespaceUri,'val');
-    return value===undefined ? true : wordBoolean(value,properties.name.namespaceUri!);
+    return value===undefined ? true : wordBoolean(value,properties.name.namespaceUri);
   };
   const on=enabled(created??linked);
   return {created:enabled(created),linked:enabled(linked),
@@ -57,7 +56,7 @@ export function attachControlLinks(pkg:Package,main:string,controls:Control[]) {
     const source=tree ? undefined : pkg.readText(partPath);
     const data=tree??(source ? parseOoxmlXml(source,partPath) : undefined);
     if(!data)continue;
-    for(const list of bindingList(data as Xml))for(const entry of children(list,extension,'binding')){
+    for(const list of bindingList(data))for(const entry of children(list,extension,'binding')){
       const owner=attr(entry,'appref');
       if(!owner)continue;
       const matches=refs.get(owner)??[];
@@ -76,7 +75,7 @@ export function removeControlLinks(tree:Xml,owner:string) {
   let count=0;
   for(const list of bindingList(tree)){
     const targets=new Set(children(list,extension,'binding').filter(node=>attr(node,'appref')===owner));
-    list.children=list.children.filter(node=>!targets.has(node));
+    list.children=list.children.filter(node=>node.kind!=='element'||!targets.has(node));
     count+=targets.size;
   }
   if(!count)throw new Error('The control binding changed. Reopen the document before removing the control.');

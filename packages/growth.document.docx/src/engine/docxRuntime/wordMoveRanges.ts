@@ -6,8 +6,9 @@ const namespaces = new Set<string>([OOXML_NAMESPACE.wordprocessingml, OOXML_NAME
 
 /** Range starts and ends can be inside different paragraphs in the same story. */
 export function collectWordMoveRanges(root: OoxmlXmlElement) {
-    const active = { moveFrom: new Map(), moveTo: new Map() };
-    const complete: any[] = [];
+    type OpenRange = Omit<WordMoveRange,'end' | 'endIndex' | 'revisionIds'> & {duplicates:boolean};
+    const active = { moveFrom: new Map<string, OpenRange>(), moveTo: new Map<string, OpenRange>() };
+    const complete: WordMoveRange[] = [];
     let order = 0;
     function visit(parent: OoxmlXmlElement) {
         for (const node of parent.children) {
@@ -29,7 +30,7 @@ export function collectWordMoveRanges(root: OoxmlXmlElement) {
                         active[kind].delete(id);
                         if (!range.duplicates) complete.push({
                             ...range, end: node, endParent: parent, endIndex: index,
-                            revisionIds: range.members.map((member: Record<string, unknown>) => member.id),
+                            revisionIds: range.members.map((member) => member.id),
                         });
                     }
                 } else if (local === kind && id) {
@@ -44,21 +45,21 @@ export function collectWordMoveRanges(root: OoxmlXmlElement) {
 }
 
 export function completeWordMovePairs(ranges: WordMoveRange[]) {
-    const groups = new Map();
+    const groups = new Map<string, WordMoveRange[]>();
     for (const range of ranges) {
         const group = groups.get(range.name) ?? [];
         group.push(range);
         groups.set(range.name, group);
     }
-    const memberships = new Map();
+    const memberships = new Map<string,number>();
     for (const range of ranges) for (const id of new Set(range.revisionIds)) {
         memberships.set(id, (memberships.get(id) ?? 0) + 1);
     }
     const pairs = [];
     for (const group of groups.values()) {
         const [first, second] = group;
-        if (group.length === 2 && first.kind !== second.kind && first.endIndex < second.startIndex
-            && group.every((range: Record<string, any>) => range.members.length && range.revisionIds.every((id: string) => memberships.get(id) === 1))) {
+        if (group.length === 2 && first && second && first.kind !== second.kind && first.endIndex < second.startIndex
+            && group.every((range) => range.members.length && range.revisionIds.every((id: string) => memberships.get(id) === 1))) {
             pairs.push(group);
         }
     }

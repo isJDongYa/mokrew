@@ -22,7 +22,7 @@ const one = (node:Element|undefined,uri:string,name:string) => {
   return nodes.length===1 ? nodes[0] : undefined;
 };
 
-export function diagramReference(placement:Element,ref:Element,relationType:(id:string)=>string|undefined) {
+export function diagramReference(placement:Element|undefined,ref:Element,relationType:(id:string)=>string|undefined) {
   const uri=ref.name.namespaceUri;
   const strict=uri===strictDgm;
   const rel=strict ? ns.strictRelationshipAttributes : ns.relationshipAttributes;

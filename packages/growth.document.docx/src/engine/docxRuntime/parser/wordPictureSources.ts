@@ -8,7 +8,7 @@ type Relation={type:string;target:string;targetMode?:string};
 type Package={
   hasPart:(path:string)=>boolean;
   partTypes?:ReadonlyMap<string,string>;
-  readText:(path:string)=>string|undefined;
+  readText:(path:string)=>string|null|undefined;
   pictureBytes?:(path:string)=>Uint8Array|undefined;
 };
 type Source={

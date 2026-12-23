@@ -1,14 +1,14 @@
-import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlEntrySource } from '@mokrew/document/opc/ooxml/index';
 import { projectCoreProperties } from '../opc/coreProperties.js';
 import { readDocxPackageModel } from '../opc/xmlPolicy.js';
 import { inspectOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { readWordAuxiliary } from './wordAuxiliary.js';
-import { docxXmlPartLocations, type DocxArchiveReader, type DocxXmlPart } from '../ast/xmlPart.js';
+import { docxXmlPartLocations, type DocxXmlPart } from '../ast/xmlPart.js';
 import { findMissingDocxTargets, type MissingDocxTarget } from '../opc/missingTargets.js';
 
-export function readWordPackage(entries: DocxArchiveReader, readXmlPart?: (path: string) => DocxXmlPart) {
+export function readWordPackage(entries: OoxmlEntrySource, readXmlPart?: (path: string) => DocxXmlPart) {
   const { model, parts, documentPart, contentType, identity } = readDocxPackageModel(entries, readXmlPart);
   const missingTargets = locateMissingTargets(findMissingDocxTargets(entries, model.relationshipSets), readXmlPart);
   const invalidExternalUris: Array<{ part: string; id: string; target: string }> = [];
@@ -19,12 +19,13 @@ export function readWordPackage(entries: DocxArchiveReader, readXmlPart?: (path:
       }
     }
   }
-  const corePath = (model.propertyParts as {core?:string}).core;
+  const corePath = model.propertyParts.core;
   const metadata = corePath && readXmlPart ? projectCoreProperties(readXmlPart(corePath)) : undefined;
   return { documentPart, identity, contentType, parts, missingTargets, invalidExternalUris,
-    signatureInspection: inspectOoxmlDigitalSignatures(entries as OoxmlArchiveEntries, model),
+    signatureInspection: inspectOoxmlDigitalSignatures(entries, model),
     auxiliary: readWordAuxiliary(entries, documentPart, model, readXmlPart?.(documentPart), readXmlPart), ...model,
-    ...(metadata ? {properties:{...model.properties,core:metadata.core},coreDiagnostics:metadata.issues} : {}) };
+    properties: {...model.properties, ...(metadata && {core:metadata.core})},
+    ...(metadata ? {coreDiagnostics:metadata.issues} : {}) };
 }
 
 function locateMissingTargets(targets: readonly MissingDocxTarget[], readXmlPart?: (path: string) => DocxXmlPart) {

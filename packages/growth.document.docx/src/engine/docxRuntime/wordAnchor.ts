@@ -42,7 +42,9 @@ function axis(position: OoxmlXmlElement | undefined, percentName: string) {
     ...(Number.isFinite(percent) ? { percent } : {}) };
 }
 
-function relativeSize(anchor: any, suffix: string) {
+export type StoredAnchor = {attributes: OoxmlXmlElement['attributes']; children: OoxmlXmlElement[]};
+export type WordPlacement = OoxmlXmlElement & { formerAnchor?: StoredAnchor };
+function relativeSize(anchor: OoxmlXmlElement, suffix: string) {
   const groups=childOoxmlElements(anchor,wp14,'sizeRel'+suffix);
   if (groups.length!==1) return;
   const container=groups[0]!, relativeFrom=attr(container,'relativeFrom');
@@ -61,7 +63,7 @@ export function readInlineDrawingMargins(node: OoxmlXmlElement | undefined) {
   const sides = ['left', 'top', 'right', 'bottom'];
   const margins = sides.flatMap((side,i) => {
     const key = 'dist' + 'LTRB'[i];
-    return attr(node,key) === undefined ? [] : [[side,distance(node,key)]];
+    return attr(node,key) === undefined ? [] : [[side,distance(node,key)] as const];
   });
   return {
     ...(margins.length ? { wrapDistances: Object.fromEntries(margins) } : {}),
@@ -70,8 +72,8 @@ export function readInlineDrawingMargins(node: OoxmlXmlElement | undefined) {
 }
 
 export function readWordDrawingAnchor(node: OoxmlXmlElement | undefined) {
-  if (!isWordDrawingAnchor(node!)) return undefined;
-  const wrap = childOoxmlElements(node!, node!.name.namespaceUri).find(item => wordAnchorWraps.has(item.name.localName));
+  if (!node || !isWordDrawingAnchor(node)) return undefined;
+  const wrap = childOoxmlElements(node, node.name.namespaceUri).find(item => wordAnchorWraps.has(item.name.localName));
   const outline = child(wrap, 'wrapPolygon');
   const points = outline ? childOoxmlElements(outline, outline.name.namespaceUri)
     .filter(point => ['start', 'lineTo'].includes(point.name.localName))

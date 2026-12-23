@@ -11,8 +11,9 @@ import { docxStandardProfile } from '../ast/packageView.js';
 // Document-scoped face caches must distinguish equal filenames and
 // different font programs. Resources are immutable through AST history.
 const fontDigests=new WeakMap<Uint8Array,string>();
-export function parseDocxWordContent(entries: import('../ast/xmlPart.js').DocxArchiveReader, filePath: string, container: Record<string, any>, readXmlPart: (...args: any[]) => any) {
-  const resources: Record<string, any> = {};
+export function parseDocxWordContent(entries: OoxmlEntrySource, filePath: string, container: ReturnType<typeof import('./wordPackage.js').readWordPackage>,
+  readXmlPart: (path:string) => import('../ast/xmlPart.js').DocxXmlPart) {
+  const resources: Record<string, {id:string;path:string;mimeType?:string;url:string}> = {};
   const addResource = (partPath: string) => {
     const path = normalizePartPath(partPath);
     if (!path) return '';
@@ -21,25 +22,28 @@ export function parseDocxWordContent(entries: import('../ast/xmlPart.js').DocxAr
   };
   const { documentPart, identity, contentType, contentTypes, parts, missingTargets, invalidExternalUris, properties,
     specialParts, signatureInspection, auxiliary } = container;
-  const relationshipsBySource = new Map<string, readonly OoxmlPackageRelationship[]>(container.relationshipSets.map(({ sourcePart, relationships }: Record<string, any>) => [sourcePart, relationships]));
-  const office = officePackageFromArchive(entries as OoxmlEntrySource);
-  const pictureBytes = (path: string) => entries.get(office.resolvePartPath!(path)!);
-  const partTypes = new Map<string, string>(parts.map(({path,contentType}: Record<string, any>) => [path,contentType]));
+  const relationshipsBySource = new Map<string, readonly OoxmlPackageRelationship[]>(container.relationshipSets.map(({ sourcePart, relationships }) => [sourcePart, relationships]));
+  const office = officePackageFromArchive(entries);
+  const pictureBytes = (path: string) => {
+    const resolved = office.resolvePartPath?.(path);
+    return resolved === undefined ? undefined : entries.get(resolved);
+  };
+  const partTypes = new Map<string, string>(parts.flatMap(({path,contentType}) => contentType===undefined ? [] : [[path,contentType] as const]));
   // Native edit history may hold an inactive contour outside the serialized
   // drawing. Scope the command hint to this body snapshot and exclude it
   // from the document content used by layout, comparison and cold replay.
   const restorableBodyOutlines = new Set<string>();
-  const parsed = parseWordContent({ ...office, restorableBodyOutlines, pictureBytes, readXmlPart, relationshipsBySource, partTypes }, addResource, documentPart) as ReturnType<typeof parseWordContent> & Parameters<typeof bindWordIntrinsicFields>[0];
-  const word: Record<string, any> = bindWordIntrinsicFields(bindWordPropertyFields(parsed,properties) as Parameters<typeof bindWordIntrinsicFields>[0],documentPart);
+  const parsed = parseWordContent({ ...office, restorableBodyOutlines, pictureBytes, readXmlPart, relationshipsBySource, partTypes }, addResource, documentPart);
+  const word = bindWordIntrinsicFields(bindWordPropertyFields(parsed,properties),documentPart);
   for(const font of [...word.fonts,...(word.glossaryDefinitions?.fonts??[])])for(const variant of font.embeddings??[]){
     const bytes=entries.get(variant.partPath);
     if(!bytes)continue;
     const digest=fontDigests.get(bytes)??createHash('sha256').update(bytes).digest('hex');
     fontDigests.set(bytes,digest);
-    variant.sha256=digest;
+    Object.assign(variant,{sha256:digest});
   }
   const standard = docxStandardProfile(word.documentFamily);
-  const expectedExtension = ({ document: '.docx', macroDocument: '.docm', template: '.dotx', macroTemplate: '.dotm' } as Record<string, string>)[identity];
+  const expectedExtension = ({ document: '.docx', macroDocument: '.docm', template: '.dotx', macroTemplate: '.dotm' })[identity];
   return {
     word,
     standard,
@@ -51,7 +55,7 @@ export function parseDocxWordContent(entries: import('../ast/xmlPart.js').DocxAr
       schemaFamily: word.documentFamily, standard, missingTargets, invalidExternalUris,
       ...(word.partDiagnostics ? {partDiagnostics:word.partDiagnostics} : {}),
       contentTypeDiagnostics: [...(contentTypes.diagnostics ?? []),
-        ...parts.filter((part: Record<string, any>)=>part.retainedDigest).map((part: Record<string, any>)=>({code:'missing-content-type',part:part.path}))], properties,
+        ...parts.filter((part)=>part.retainedDigest).map((part)=>({code:'missing-content-type',part:part.path}))], properties,
       ...(container.coreDiagnostics?.length ? {coreDiagnostics:container.coreDiagnostics} : {}),
       thumbnails: specialParts.thumbnails, signatures: signatureInspection.signatures,
       signatureOrigins: signatureInspection.origins, macros: specialParts.macros,

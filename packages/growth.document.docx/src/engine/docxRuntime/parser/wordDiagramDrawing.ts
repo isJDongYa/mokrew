@@ -47,7 +47,7 @@ function internalPart(item: Relation | undefined, kind: string, pkg: Package) {
   return pkg.hasPart(target) ? target : undefined;
 }
 
-export function readWordDiagramCache(pkg: Package, dataPart: string, dataModel: XmlElement, storyRelationships: Map<string, Relation>,
+export function readWordDiagramCache(pkg: Package, dataPart: string, dataModel: XmlElement, storyRelationships: ReadonlyMap<string, Relation>,
   size?: { width: number; height: number }, theme:Record<string,string> = {}) {
   const ext = children(child(dataModel, 'extLst')).flatMap(node => children(node))
     .find(node => local(node) === 'dataModelExt' && node.name.namespaceUri === diagramDrawing);

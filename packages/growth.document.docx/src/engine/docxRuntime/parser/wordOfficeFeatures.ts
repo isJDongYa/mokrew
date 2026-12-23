@@ -46,7 +46,7 @@ export function wordControlFeatures(properties: Node, checkbox: Node) {
         controlColor: val(officeChild(properties, w15, 'color'), properties.name.namespaceUri),
         checkedState: symbol('checkedState'),
         uncheckedState: symbol('uncheckedState'),
-        webExtension: controlWebExtension(properties as Parameters<typeof controlWebExtension>[0]),
+        webExtension: controlWebExtension(properties),
         formattingAllowed: controlFormattingPermission(properties),
         entityPicker: officeChild(properties, w14, 'entityPicker') ? true : undefined,
     });

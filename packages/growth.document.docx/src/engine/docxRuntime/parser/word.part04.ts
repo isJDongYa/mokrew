@@ -1,3 +1,4 @@
+import type { ParseContext, WordBlock } from './model.js';
 import type { ListContext, SourceNodes, WordTheme } from './model.js';
 import type { OfficePackage, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlParent, Relationship } from '@mokrew/document/opc/ooxml/index';
 import { formatListCounter } from '@mokrew/docx-shared/list-numbering';
@@ -245,7 +246,7 @@ function resolveThemeTypeface(value: string | undefined, theme: WordTheme, categ
     return collection.latin;
 }
 
-function parsePageLayout(section: OoxmlXmlElement, relationships: ReadonlyMap<string, Relationship>, context: Record<string, any>) {
+function parsePageLayout(section: OoxmlXmlElement, relationships: ReadonlyMap<string, Relationship>, context: ParseContext) {
     const size = directWordChild(section, 'pgSz');
     const margins = directWordChild(section, 'pgMar');
     const columns = directWordChild(section, 'cols');
@@ -354,7 +355,7 @@ function parsePageLayout(section: OoxmlXmlElement, relationships: ReadonlyMap<st
     };
 }
 
-function wordPageBorderImages(edge: OoxmlXmlElement | undefined, side: string, relationships: ReadonlyMap<string, Relationship>, context: Record<string, any>) {
+function wordPageBorderImages(edge: OoxmlXmlElement | undefined, side: string, relationships: ReadonlyMap<string, Relationship>, context: ParseContext) {
     const names = side === 'top' ? ['id', 'topLeft', 'topRight']
         : side === 'bottom' ? ['id', 'bottomLeft', 'bottomRight'] : ['id'];
     return Object.fromEntries(names.flatMap(name => {
@@ -446,7 +447,7 @@ function parsePart(pkg: OfficePackage, partPath: string, families: Record<string
     compatibility: Parameters<typeof processMarkupCompatibility>[2] & { sourceNodes?: SourceNodes; partNamespaces?: string[] } = {}) {
     const { sourceNodes, partNamespaces = [], ...callbacks } = compatibility;
     const part = pkg.readXmlPart?.(partPath);
-    const locations = part ? docxXmlPartLocations(part as Parameters<typeof docxXmlPartLocations>[0]) : sourceNodes && new WeakMap<object,{start:number;end:number}>();
+    const locations = part ? docxXmlPartLocations(part) : sourceNodes && new WeakMap<object,{start:number;end:number}>();
     const document = part?.tree ?? readPartXml();
     function readPartXml() {
         const source = pkg.readText(partPath);
@@ -561,11 +562,11 @@ function descendantTextByLocalName(element: OoxmlXmlElement, localName: string) 
     return descendantsByLocalName(element, localName).map(elementText).join('');
 }
 
-function blockText(blocks: any[]) {
+function blockText(blocks: WordBlock[]): string {
     return blocks.flatMap((block) => block.type === 'paragraph'
         ? [block.text]
         : block.type === 'table'
-            ? block.rows.flatMap((row: Record<string, any>) => row.cells.flatMap((cell: Record<string, any>) => [blockText(cell.blocks)]))
+            ? block.rows.flatMap((row) => row.cells.flatMap((cell) => [blockText(cell.blocks)]))
             : block.type === 'drawing' && block.text
                 ? [block.text]
                 : []).join('\n');

@@ -1,4 +1,4 @@
-import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlEntrySource } from '@mokrew/document/opc/ooxml/index';
 import { projectDocxCustomProperties } from '../ast/propertyValues.js';
 import { createHash } from 'node:crypto';
 import { decodeOoxmlXmlSource, ooxmlXmlEncoding, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -15,6 +15,10 @@ const identities = {
   'application/vnd.ms-word.template.macroEnabledTemplate.main+xml': 'macroTemplate',
 } as const;
 
+function isDocxContentType(contentType?: string): contentType is keyof typeof identities {
+  return typeof contentType==='string' && Object.hasOwn(identities, contentType);
+}
+
 const relationshipMime = 'application/vnd.openxmlformats-package.relationships+xml';
 const utf8 = Buffer.from('<!DOCTYPE');
 const littleEndian = Buffer.from('<!DOCTYPE', 'utf16le');
@@ -22,29 +26,30 @@ const doctypes = { 'utf-8': utf8, 'utf-16le': littleEndian, 'utf-16be': Buffer.f
 
 // Both input and compiled metadata must honor the same UTF-8 / UTF-16
 // decoder. Prefer the session's immutable parsed parts whenever available.
-export function readDocxPackageModel(entries: DocxArchiveReader, readPart?: (path: string) => DocxXmlPart) {
-  const model = parseOoxmlPackageModel(entries as OoxmlArchiveEntries, {
+export function readDocxPackageModel(entries: OoxmlEntrySource, readPart?: (path: string) => DocxXmlPart) {
+  const model = parseOoxmlPackageModel(entries, {
     allowEquivalentDefaults: true,
     projectCustomProperties: projectDocxCustomProperties,
     readXmlPart(path: string) {
       if (readPart) return readPart(path).tree;
       const bytes = entries.get(path);
-      return parseOoxmlXml(bytes ? decodeOoxmlXmlSource(bytes) : readArchiveText(entries as OoxmlArchiveEntries, path), path);
+      return parseOoxmlXml(bytes ? decodeOoxmlXmlSource(bytes) : readArchiveText(entries, path), path);
     },
   });
-  const documentPart: string = resolveOoxmlOfficeDocumentPart(entries as OoxmlArchiveEntries, {
+  const documentPart: string = resolveOoxmlOfficeDocumentPart(entries, {
     label: 'DOCX', relationshipTypes: [officeRelationship, strictOfficeRelationship], contentTypes: Object.keys(identities),
   }, model);
-  const contentType = ooxmlContentTypeForPart(model.contentTypes, documentPart) as keyof typeof identities;
+  const contentType = ooxmlContentTypeForPart(model.contentTypes, documentPart);
+  if (!isDocxContentType(contentType)) throw new Error('Invalid DOCX document content type');
   const parts = [...entries.keys()].map(path => {
     // path.extname('.RELS') is empty for a root relationship part with
     // noncanonical casing. It still has the logical extension 'rels'.
     const type = ooxmlContentTypeForPart(model.contentTypes, path)
-      ?? (path.toLowerCase() === '_rels/.rels' ? (model.contentTypes.defaults as Readonly<Record<string,string>>).rels : undefined);
+      ?? (path.toLowerCase() === '_rels/.rels' ? model.contentTypes.defaults.rels : undefined);
     if (path.toLowerCase().endsWith('.rels') !== (type === relationshipMime)) {
       throw new Error('Invalid DOCX relationship content type for ' + path);
     }
-    return { path, contentType: type as string | undefined,
+    return { path, contentType: type,
       ...(!type && path !== '[Content_Types].xml' ? {retainedDigest:createHash('sha256').update(entries.get(path)!).digest('hex')} : {}) };
   });
   for (const { sourcePart, relationshipPart, relationships } of model.relationshipSets) {
@@ -61,14 +66,14 @@ export function readDocxPackageModel(entries: DocxArchiveReader, readPart?: (pat
     }
     for (const link of relationships) {
       if (link.targetMode !== 'Internal') continue;
-      const path = link.resolvedTarget.split(/[?#]/u, 1)[0];
+      const path = link.resolvedTarget.split(/[?#]/u, 1)[0] ?? '';
       // An unresolvable path may be an existing dangling reference, but an
       // invalid encoded path is never a recoverable omission.
-      if (!entries.has(path!)) {
+      if (!entries.has(path)) {
         try { opcPartComparisonKey(path); }
         catch { throw new Error('Unsafe DOCX relationship target in ' + relationshipPart + '#' + link.id + ': ' + link.target); }
       }
-      if (path!.toLowerCase().endsWith('.rels') || path!.toLowerCase() === '[content_types].xml') {
+      if (path.toLowerCase().endsWith('.rels') || path.toLowerCase() === '[content_types].xml') {
         throw new Error('Invalid DOCX relationship target in ' + relationshipPart + '#' + link.id + ': ' + path);
       }
     }

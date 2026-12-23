@@ -1050,7 +1050,9 @@ export interface WordMoveRange {
   readonly end: OoxmlXmlElement;
   readonly revisionIds: readonly string[];
   endParent?: OoxmlXmlParent;
-  members?: any[];
+  members: {id:string;node:OoxmlXmlElement}[];
+  startIndex: number;
+  endIndex: number;
 }
 
 export interface WordSettingsPart {
@@ -1120,7 +1122,7 @@ export interface ParsedWordAltChunkSource {
   readonly text: string;
   readonly materializable: boolean;
   readonly materialized: readonly WordAltChunkMaterializedBlock[];
-  recovery?: Record<string, any>;
+  recovery?: { state: 'source-retained'; detail: string };
 }
 
 export type WordAltChunkSourceKind = 'html' | 'xhtml' | 'text' | 'rtf' | 'wordprocessingml' | 'mht' | 'binary';

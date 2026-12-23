@@ -9,7 +9,7 @@ import { paint, parseLabel, rectangle, transform } from './wordDiagramDrawing.js
 import { readWordShapeGeometry } from './wordShapeGeometry.js';
 import { readWordPictureCrop } from '../wordPictures.js';
 
-type XmlElement = Parameters<typeof transform>[0] & { name: { namespaceUri: string; localName: string } };
+type XmlElement = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 type Rect = ReturnType<typeof rectangle>;
 type Transform = ReturnType<typeof transform> & {name?:string};
 type Resource = { resourceId: string; relationshipId: string };

@@ -8,7 +8,7 @@ export const modelNamespace:string=modelNamespaces[0];
 const relationship='http://schemas.microsoft.com/office/2017/06/relationships/model3d';
 const [,animation,embedded]=modelNamespaces;
 type Relation={type:string;target:string;targetMode?:string};
-type Package={hasPart(path:string):boolean;readBuffer(path:string):Uint8Array|undefined;partTypes?:ReadonlyMap<string,string>};
+type Package={hasPart(path:string):boolean;readBuffer(path:string):Uint8Array|null|undefined;partTypes?:ReadonlyMap<string,string>};
 const elements=(n?:Node)=>n?.children.filter((c):c is Node=>c.kind==='element')??[];
 const is=(n:Node,uri:string,key:string)=>n.name.namespaceUri===uri && n.name.localName===key;
 const attrs=(n:Node,...keys:string[])=>n.attributes.every(a=>a.name.namespaceUri===ns.xmlns ||

@@ -1,3 +1,4 @@
+import type { ListContext, ParagraphProperties, RunProperties } from './model.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, findOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -49,14 +50,23 @@ function directBoxRun(properties: OoxmlXmlElement | undefined, wordArt: boolean)
         bold: explicit('b'), italic: explicit('i') };
 }
 
-function wordStoryParagraph(paragraph: OoxmlXmlElement,insideRuby=false,readPicture?: (...args: any[]) => any,wordArt=false,styles?: Record<string, any>) {
+type PictureReader = (child: OoxmlXmlElement) => object | undefined;
+type BoxStyles = {
+    paragraph(id?: string): {paragraph: ParagraphProperties;run: RunProperties};
+    run(properties: OoxmlXmlElement | undefined, defaults: RunProperties): RunProperties;
+};
+type BoxRun = (RunProperties | ReturnType<typeof directBoxRun>) & {
+    text: string; image?:object; ruby?: {annotationRuns:BoxRun[];baseRuns:BoxRun[];language?:string;
+        fontSize:number;baseFontSize:number;alignment?:string};
+};
+function wordStoryParagraph(paragraph: OoxmlXmlElement,insideRuby=false,readPicture?: PictureReader,wordArt=false,styles?: BoxStyles) {
     const nativeId = getOoxmlAttribute(paragraph, OOXML_NAMESPACE.word2010, 'paraId');
     const style = pick(paragraph, word, 'pPr');
     const directParagraphFormat = parseParagraphProperties(style);
     const defaults = styles?.paragraph(directParagraphFormat.styleId);
     const paragraphFormat = defaults ? mergeParagraphFormats(defaults.paragraph, directParagraphFormat) : directParagraphFormat;
     const alignment = prop(pick(style, word, 'jc'), 'val');
-    const runs = childOoxmlElements(paragraph, undefined, 'r').filter(item => namespace(item, word)).flatMap(run => {
+    const runs: BoxRun[] = childOoxmlElements(paragraph, undefined, 'r').filter(item => namespace(item, word)).flatMap(run => {
         const properties = pick(run, word, 'rPr');
         const phonetic=!insideRuby&&pick(run,word,'ruby');
         const annotation=phonetic&&pick(phonetic,word,'rt'),base=phonetic&&pick(phonetic,word,'rubyBase');
@@ -74,9 +84,9 @@ function wordStoryParagraph(paragraph: OoxmlXmlElement,insideRuby=false,readPict
             if (['br', 'cr'].includes(child.name.localName)) return '\n';
             return '';
         };
-        const format = defaults ? styles!.run(properties, defaults.run) : directBoxRun(properties, wordArt);
-        if (ruby) format.ruby = ruby;
-        const result = [];
+        const format: RunProperties | ReturnType<typeof directBoxRun> = defaults ? styles!.run(properties, defaults.run) : directBoxRun(properties, wordArt);
+        if (ruby) Object.assign(format, {ruby});
+        const result: BoxRun[] = [];
         let contents = '';
         for (const child of childOoxmlElements(run)) {
             const image = readPicture && namespace(child,word) && child.name.localName === 'drawing' && readPicture(child);
@@ -112,7 +122,7 @@ export function wordShapeInsets(body: OoxmlXmlElement | undefined) {
     };
 }
 
-export function readWordTextBox(drawingElement: OoxmlXmlElement, theme: Record<string, string>, readPicture: any, numbering: any, styles: Record<string, any> | undefined = undefined) {
+export function readWordTextBox(drawingElement: OoxmlXmlElement, theme: Record<string, string>, readPicture?: PictureReader, numbering?: ListContext['numbering'], styles?: BoxStyles) {
     if (!drawingElement) return;
     const shapes = drawingElement.name?.namespaceUri===wsh && drawingElement.name.localName==='wsp'
         ? [drawingElement] : findOoxmlElements(drawingElement, wsh, 'wsp');
@@ -142,15 +152,15 @@ export function readWordTextBox(drawingElement: OoxmlXmlElement, theme: Record<s
             && run.name.localName === 'r' && childOoxmlElements(run).every(child => namespace(child, word) && ['t','tab','br','cr'].includes(child.name.localName))));
     // A box owns its own list counters, including when its overflow is
     // displayed in later frames. Never advance the outer document's lists.
-    const storyLists = {numbering, listCounters:new Map()};
+    const storyLists: ListContext | undefined = numbering && {numbering, listCounters:new Map()};
     // Only an independent horizontal text box uses this paragraph layout.
     // Linked stories, rotated text and shape captions have their own flows.
     const independent = initial && !linked && prop(initial,'id') === undefined && !preset && !rotatedLegacy
         && (direction ?? 'horz') === 'horz' && ['1','true'].includes(prop(wsp(shape,'cNvSpPr'),'txBox')!);
-    const readParagraph = (p: any) => {
+    const readParagraph = (p: OoxmlXmlElement) => {
         const parsed = wordStoryParagraph(p,false,readPicture,Boolean(preset),independent ? styles : undefined);
         const {numberingId,numberingLevel=0} = parsed.paragraphFormat ?? {};
-        if (numbering && numberingId && numberingId !== '0') {
+        if (storyLists && numberingId && numberingId !== '0') {
             const marker = nextListMarker(storyLists,numberingId,numberingLevel);
             if (marker) return {...parsed,numberingId,numberingLevel,listMarker:marker};
         }
@@ -175,10 +185,10 @@ export function readWordTextBox(drawingElement: OoxmlXmlElement, theme: Record<s
     };
 }
 
-export function shapeCaption(story: Record<string, any>, inherit: (...args: any[]) => any) {
-    const paragraph = story?.shapeLabel && story.paragraphs[0];
+export function shapeCaption(story: ReturnType<typeof readWordTextBox>, inherit: BoxStyles['paragraph']) {
+    const paragraph = story?.shapeLabel ? story.paragraphs[0] : undefined;
     const run = paragraph?.runs?.[0];
-    if (!run) return;
+    if (!run || !story || !paragraph) return;
     const direct = paragraph.paragraphFormat;
     const defaults = inherit(direct?.styleId);
     const paragraphFormat = mergeParagraphFormats(defaults.paragraph, direct);

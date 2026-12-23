@@ -23,11 +23,11 @@ export function wordMergeField(source: string) {
   const field = parseWordFieldInstruction(source, wordMergeSwitches[opcode]);
   if (!field) return;
   if (opcode === 'MERGEFIELD' && field.args.length === 1 && field.args[0]) {
-    return {kind:'column', name:field.args[0], mapped:field.switches.has('m')};
+    return {kind:'column' as const, name:field.args[0], mapped:field.switches.has('m')};
   }
   if (opcode === 'GREETINGLINE' && !field.args.length) {
     const fallback = switchValue(field,'e');
-    return {kind:'greeting', ...(fallback === undefined ? {} : {fallback})};
+    return {kind:'greeting' as const, ...(fallback === undefined ? {} : {fallback})};
   }
 }
 

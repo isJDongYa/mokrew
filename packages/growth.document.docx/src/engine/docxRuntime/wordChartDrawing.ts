@@ -20,7 +20,7 @@ const local=(node?:Element)=>node?.name.localName;
 
 // Distinguish c:chart under a:graphicData from the unrelated CT_Chart in
 // the destination part. ChartEx has its own existing reader and writer.
-export function wordChartReferenceIssue(placement:Element,ref:Element,type?:string) {
+export function wordChartReferenceIssue(placement:Element|undefined,ref:Element,type?:string) {
   const chart=ref.name.namespaceUri;
   if (chart===chartExNamespace) {
     const source=placement?.name.namespaceUri;

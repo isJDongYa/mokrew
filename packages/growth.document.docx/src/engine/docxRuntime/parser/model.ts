@@ -59,3 +59,154 @@ export type ListContext = {
     restartAfterSection?: Set<string>;
     listCounters: Map<string,(number | undefined)[]>;
 };
+
+import type { OfficePackage, OfficeWordChartContent, OfficeWordDiagramContent } from '@mokrew/document/opc/ooxml/index';
+import type { DocxXmlPart } from '../ast/xmlPart.js';
+import type { Bookmark } from '../ast/bookmarkRange.js';
+import type { WordCustomXmlStore } from '../wordTypes.js';
+import type { PermissionRange } from './wordPermissionRanges.js';
+import type { scanWordParagraphFields } from '../wordFieldNodes.js';
+import type { readWordInteractiveField } from '../wordInteractiveFields.js';
+import type { readWordLinkedField } from '../wordLinkedFields.js';
+import type { wordMergeField } from '../wordMailMergeRules.js';
+import type { readWordFieldDirective } from '../wordFieldDirectives.js';
+import type { readFieldStamp } from '../fieldCache.js';
+import type { readWordReferenceEntry } from '@mokrew/docx-shared/reference-entries';
+import type { parseAltChunk, wordRevisionMarkers } from './word.part01.js';
+import type { parseOfficeMathElement, parseWordPositionalTab, parseWordRuby } from './word.part02.js';
+import type { readContentControl, parseLegacyFieldForm } from './word.part03.js';
+import type { nextListMarker } from './word.part04.js';
+
+export type WordPackage = OfficePackage<DocxXmlPart> &
+  Required<Pick<OfficePackage<DocxXmlPart>, 'readXmlPart' | 'partTypes' | 'relationshipsBySource'>> & {
+    restorableBodyOutlines?: Set<string>;
+    pictureBytes?: (path: string) => Uint8Array | undefined;
+};
+export type SourceSpan = {start:number; end:number};
+export type Revision = {
+    id: string; type: string; author?: string; date?: string; dateUtc?: string; paragraphId?: string; text?: string;
+    previousProperties?: OfficeWordInfrastructureElement; moveName?:string; pairedRevisionId?:string;
+    moveMembers?: {id:string; author?:string; paragraphId?:string}[];
+};
+export type LegacyRevision = Partial<Revision> & {kind: 'paragraph' | 'field'; original?: string};
+export type Mark = {type:string; id?:string; author?:string; date?:string};
+type Hyperlink = {href?:string;linkHistory?:boolean;linkTip?:string};
+export type FieldScan = ReturnType<typeof scanWordParagraphFields>;
+export type ScannedField = FieldScan['fields'][number];
+type FieldBoundary = {kind?:string;ordinal:number;sourceSpan?:SourceSpan;paragraphId?:string};
+export type WordField = Hyperlink & {
+    id: string; representation:'simple'|'complex'; type:string; instruction:string; result:string; paragraphId:string;
+    ordinal:number; sourcePartPath:string; sourceOrder?:number; sourceStartOrder?:number; endParagraphId?:string;
+    preserveReason?:string; rawInstruction?:string; code?:string; locked?:boolean; dirty?:boolean;
+    legacyData?:{boundary?:string;value:string;ast:OfficeWordInfrastructureElement}[];
+    legacyForm?: ReturnType<typeof parseLegacyFieldForm>;
+    bibliographyTags?:string[]; referenceEntry?:ReturnType<typeof readWordReferenceEntry>;
+    directive?: ReturnType<typeof readWordFieldDirective>;
+    interactive?:ReturnType<typeof readWordInteractiveField> & {options?:{id:string;name:string;category?:string}[]};
+    mergeField?: ReturnType<typeof wordMergeField> & {sourceColumn?:string;unmatched?:boolean};
+    linked?:ReturnType<typeof readWordLinkedField>; cache?:ReturnType<typeof readFieldStamp>;
+    boundaries?:FieldBoundary[]; indexRows?:string[][]; hiddenByParent?:boolean;
+    instructionSegments?:(string|{fieldId:string})[]; nestedFieldIds?:string[];
+    intrinsic?:{text:string}; documentProperty?:{source:string;name:string;available:boolean};
+};
+export type WordControl = ReturnType<typeof readContentControl> & {memberIds?:string[]};
+type Point = {paragraphId:string;offset:number};
+type CommentRange = {start?:Point;end?:Point;reference?:Point;endBeforeStart?:boolean};
+export type StoryPart = {part:string; items:OoxmlXmlElement[]; links: WordRelationships};
+export type PageStory = {
+    type:string; partPath:string; blocks:WordBlock[]; inherited?:boolean;
+    watermarks?:ReturnType<typeof import('../wordWatermarks.js').readWordWatermarks>;
+    textParagraphs:string[][];editableText?:string;pageNumber?:string;
+};
+export type StoryReference = PageStory | {type:string;invalid:true};
+export type ParseLocation = {
+    tableId?:string; rowId?:string; cellId?:string; paragraphId?:string; parentContentControlId?:string;
+    repeatingSectionParentId?:string; repeatingSectionItemIndex?:number; mathRoots?:Map<OoxmlXmlElement,number>;
+};
+export type InlineContext = {
+    styles:Map<string,WordStyle>; themeFonts:WordTheme; documentPart:string;
+    hiddenFieldText:WeakSet<OoxmlXmlElement>;
+    fieldResultNodes:WeakMap<OoxmlXmlElement,{field:WordField;continuation:boolean}>;
+    emptyFieldBoundaries:WeakMap<OoxmlXmlElement,WordField>;
+    simpleFieldNodes:WeakMap<OoxmlXmlElement,WordField>;
+    openTypeEnabled?:boolean;
+};
+export type ParseContext = InlineContext & ListContext & {
+    pkg:WordPackage; storyOwner?:string; addResource:AddResource; defaultDpi?:number;
+    tableStyleOverride:boolean; multirowHeaderStyle:boolean; sourceNodes:SourceNodes;
+    altChunkId(element:OoxmlXmlElement):string|undefined;
+    nativeParagraphIds:WeakMap<OoxmlXmlElement,string>;
+    paragraphBookmarks?:WeakMap<OoxmlXmlElement,Map<OoxmlXmlElement,number>>;
+    paragraphIndex:number; tableIndex:number;rowIndex:number;cellIndex:number;fieldIndex:number;mathIndex:number;drawingIndex:number;
+    fieldScans: WeakMap<OoxmlXmlElement,FieldScan>;fieldSourceIds:WeakMap<ScannedField,string>;
+    fieldSpans:{field:WordField;start:OoxmlXmlElement;end:OoxmlXmlElement;paragraphs:OoxmlXmlElement[]}[];
+    fieldDiagnostics: (FieldScan['issues'][number] & {sourcePartPath:string;paragraphId:string})[];
+    defaultParagraphStyle?:WordStyle; defaultParagraph:ParagraphProperties; defaultRun:RunProperties;
+    contentControlIds:Map<string,number>; contentControls:WordControl[];
+    customXmlStores:WordCustomXmlStore[];bindingPaths:WeakMap<object,string>;
+    bookmarks:Bookmark[]; wordPermissions: Map<string,PermissionRange>; fields:WordField[];
+    outline:{paragraphId:string;level:number;text:string}[]; partDiagnostics:WordDiagnostic[];
+    commentRanges:Map<string,CommentRange>; noteReferences:Map<string,string>;schemaFamilies:Record<string,number>;
+};
+export type InlineState = Hyperlink & {
+    paragraphRun: RunProperties; relationships: WordRelationships; hardBreaks?:Map<OoxmlXmlElement,number>; revision?: Mark;
+};
+export type ParagraphInput = Pick<InlineContext,'styles'|'themeFonts'|'documentPart'> & InlineState & {
+    id:string; defaultRun:RunProperties; tableRun?:RunProperties; styleRun?:RunProperties; formatSources:(ParagraphProperties|undefined)[];
+};
+export type InlineLiteral = {
+    path:readonly number[]; previous:Pick<WordParagraph,'text'|'runs'>; runIndex:number;offset:number;limit:number;
+};
+export type WordRun = RunProperties & Hyperlink & {
+    text:string; styleId?:string; revision?:Mark; reviewContainers?:Mark[]; directFormat?:RunProperties;
+    reviewMarkers?: ReturnType<typeof wordRevisionMarkers>; openTypeEnabled?:boolean;
+    contentControl?:{id:string;type?:string;title?:string}; image?: WordDrawing;
+    math?:{id:string;display:string;ordinal?:number;linear?:string;text:string;ast:ReturnType<typeof parseOfficeMathElement>};
+    field?:string; fieldId?:string;fieldLocked?:boolean;fieldCode?:string;fieldContinuation?:boolean;
+    fieldDirective?:WordField['directive'];fieldTip?:string;
+    positionalTab?:ReturnType<typeof parseWordPositionalTab>;
+    break?:{kind:string;source:string;clear?:string};hardBreakOrdinal?:number;lastRenderedPageBreak?:boolean;
+    dynamicBlock?:{kind?:string}; hyphen?:{kind:string};
+    symbol?:{codePoint?:number;character:string;fontFamily?:string};
+    noteReference?:{noteType:'footnote'|'endnote';noteId:string;customMark?:string;brackets?:boolean};
+    storyReferenceMark?:{kind:string;brackets?:boolean};noteSeparatorMark?:{kind:string};
+    ruby?:ReturnType<typeof parseWordRuby>;
+};
+export type WordDrawing = {
+    type:'image'|'drawing'; id?:string;
+    model3d?:NonNullable<ReturnType<typeof import('../wordModel3d.js').readModel>>['info'];
+    group?: ReturnType<typeof import('./wordGroupDrawing.js').readWordDrawingGroup>;
+    anchor?:ReturnType<typeof import('../wordAnchor.js').readWordDrawingAnchor>;
+    wrap?: string; horizontalOffset?:number;verticalOffset?:number; compatibilityMode?:string;
+    attachmentName?:string;programId?:string;linkTarget?:string;relationshipId?:string;previewResourceId?:string;
+    objectResourceId?:string;objectType?:string;drawAspect?:string;objectId?:string;classId?:string;drawingId?:string;anchorParagraphId?:string;partPath?:string;resourceId?:string;
+    name?:string;alt?:string;text?:string;drawingKind?:string;inParagraph?:boolean;placement?:string;baseline?:number;
+    width?:number;height?:number;chart?:OfficeWordChartContent;diagram?:OfficeWordDiagramContent;
+    sourceSpan?:SourceSpan; reviewContainers?:Mark[];
+};
+export type InlineResult = {runs:WordRun[]; images:WordDrawing[]};
+type BlockBase = {
+    id:string; sourceSpan?:SourceSpan; parentContentControlId?:string;
+    reviewContainers?:Mark[];reviewMarkers?:ReturnType<typeof wordRevisionMarkers>;
+};
+export type WordParagraph = BlockBase & {
+    type:'paragraph'; text:string; runs:WordRun[]; styleId?:string; paraId?:string; textId?:string;
+    paragraphFormat:ParagraphProperties; directParagraphFormat:ParagraphProperties;
+    numberingId?:string; numberingLevel?:number; numberingDefinition?:ListLevel; listType?:string;
+    listMarker?:ReturnType<typeof nextListMarker>; outlineLevel?:number;
+};
+export type WordCell = BlockBase & CellProperties & {
+    gridColumnIndex:number; colSpan?:number; verticalMerge?:string; blocks:WordBlock[];
+    directCellProperties:CellProperties; inheritedCellProperties?:CellProperties;
+    styleTrace:{regions:string[];lookSource:string;shadingSource:string};
+};
+export type WordRow = BlockBase & RowProperties & {
+    cells:WordCell[]; gridBefore?:number;gridAfter?:number;paraId?:string;textId?:string;
+    directRowProperties:RowProperties; inheritedRowProperties:RowProperties; rowExceptionProperties?:TableProperties;
+};
+export type WordTable = BlockBase & TableProperties & {
+    type:'table';rows:WordRow[];columnWidths:number[];styleId?:string;caption?:string;description?:string;
+    directTableProperties:TableProperties; inheritedTableProperties:TableProperties;lookSource:string;
+};
+export type WordChunk = NonNullable<ReturnType<typeof parseAltChunk>> & {reviewContainers?:Mark[];sourceSpan?:SourceSpan};
+export type WordBlock = WordParagraph | WordTable | WordDrawing | WordChunk;

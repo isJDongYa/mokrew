@@ -17,7 +17,7 @@ export const namedProperties: Record<string, [string, string]> = {
 type Properties={
   core:Record<string, unknown>;
   extended:Record<string, unknown>;
-  custom:Array<{name:string;propertyId:number;valueType:string}>;
+  custom:ReadonlyArray<{name:string;propertyId:number;valueType:string}>;
 };
 type Instruction={instruction?:string};
 

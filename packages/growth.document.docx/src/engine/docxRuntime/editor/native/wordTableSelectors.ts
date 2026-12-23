@@ -61,7 +61,7 @@ function selections(context: Context, table: Element) {
         if (controls.has(row) || pending(child(row,'trPr'))) continue;
         const exception = child(row,'tblPrEx');
         const active = parseTableLook(child(exception,'tblLook')) ?? look;
-        const current = {...active,horizontalBanding:active.horizontalBanding && horizontal,verticalBanding:active.verticalBanding && vertical};
+        const current = {...active,horizontalBanding:active.horizontalBanding && !!horizontal,verticalBanding:active.verticalBanding && !!vertical};
         const select = (column?: number,span = 1) => {
             const types = tableRegionTypes(current,index,rows.length,styledHeaders,column,columnCount,surface,span);
             return keys.map(k => resolved.conditions.has(k) && types.includes(k) ? '1' : '0').join('');

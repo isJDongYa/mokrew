@@ -5,7 +5,7 @@ const gridLimit = 1000;
 
 // Table rows and cells may be wrapped, but nested tables own their own grid.
 // Keep the enclosing controls so a format change can respect content locks.
-export function wordTableMembers(parent: OoxmlXmlElement, kind: string, wrappers?: Map<object, object[]>, controls: object[] = []): OoxmlXmlElement[] {
+export function wordTableMembers(parent: OoxmlXmlElement, kind: string, wrappers?: Map<OoxmlXmlElement, OoxmlXmlElement[]>, controls: OoxmlXmlElement[] = []): OoxmlXmlElement[] {
   const ns = parent.name.namespaceUri;
   const members = [];
   for (const node of childOoxmlElements(parent)) {
@@ -31,7 +31,7 @@ export function wordTableRowGrid(row: OoxmlXmlElement | undefined, columns?: num
   const gridValue = (name: string) => boundedGridCount(getOoxmlAttribute(get(name), ns, 'val')) ?? 0;
   const cells = members ?? (children.some(n => ['customXml','sdt'].includes(n.name.localName))
     ? wordTableMembers(row!, 'tc') : children.filter(child => child.name.localName === 'tc'));
-  const occupied = cells.reduce((sum: any, cell) => sum + wordTableCellSpan(cell), 0);
+  const occupied = cells.reduce((sum, cell) => sum + wordTableCellSpan(cell), 0);
   const beforeValue = gridValue('gridBefore');
   const before = columns === undefined || beforeValue < columns ? beforeValue : 0;
   const afterValue = gridValue('gridAfter');

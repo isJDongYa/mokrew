@@ -2,7 +2,10 @@ import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { bookmarkOffsetsInParagraph } from './word.part03.js';
 
-export function registerWordPermissionRanges(paragraph: OoxmlXmlElement, paragraphId: string, ranges: Map<string, any>) {
+type Boundary = {paragraphId:string;offset:number};
+export type PermissionRange = { id:string;group?:string;editor?:string; colFirst?:number;colLast?:number;
+  start: Boundary; end?: Boundary; duplicate?:boolean };
+export function registerWordPermissionRanges(paragraph: OoxmlXmlElement, paragraphId: string, ranges: Map<string, PermissionRange>) {
   const text = (node: OoxmlXmlElement, name: string) => getOoxmlAttribute(node, node.name.namespaceUri, name);
   const number = (node: OoxmlXmlElement, name: string) => {
     const value = text(node, name);

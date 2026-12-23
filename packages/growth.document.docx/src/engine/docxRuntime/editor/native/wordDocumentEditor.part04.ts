@@ -292,8 +292,8 @@ function collectWordMoveRanges(context: WordAstContext): WordMoveRange[] {
 
 function pairedWordMoveRevision(context: WordAstContext, revisionId: string, projection = false): Readonly<{ revisionIds: ReadonlySet<string>; ranges: readonly WordMoveRange[] }> | undefined {
     const ranges = collectWordMoveRanges(context);
-    const pairRanges = completeWordMovePairs(ranges).find(group => group.some((range: Record<string, any>) => range.revisionIds.includes(revisionId)));
-    if (pairRanges) return { revisionIds: new Set(pairRanges.flatMap((range: Record<string, any>) => range.revisionIds)), ranges: pairRanges };
+    const pairRanges = completeWordMovePairs(ranges).find(group => group.some((range) => range.revisionIds.includes(revisionId)));
+    if (pairRanges) return { revisionIds: new Set(pairRanges.flatMap((range) => range.revisionIds)), ranges: pairRanges };
     if (ranges.some(range => range.revisionIds.includes(revisionId))
         || !projection && ['moveFrom', 'moveTo'].some(kind => findOoxmlElements(context.body, context.wordNamespace, kind)
             .some(item => getOoxmlAttribute(item, context.wordNamespace, 'id') === revisionId))) {
