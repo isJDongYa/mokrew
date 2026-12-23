@@ -24,7 +24,7 @@ import { SAFE_PPTX_TEXT_ACTIONS } from './editorConstants.js';
 // Only the final compiler supplies this map. Its full package validator checks
 // each recorded slide ID, relationship ID and resolved path before the archive
 // can be emitted. Other callers still resolve their targets by inspecting OPC.
-export function boundSlideContext(entries: OoxmlArchiveEntries, slide: PresentationSlide, bindings: Map<string, any> | undefined, textShapeId?: string, nextText?: OoxmlXmlElement) {
+export function boundSlideContext(entries: OoxmlArchiveEntries, slide: PresentationSlide, bindings: Map<string, {partPath: string; relationshipId: string}> | undefined, textShapeId?: string, nextText?: OoxmlXmlElement) {
   if (!bindings) return;
   if (!slide.id || !slide.partPath || !slide.relationshipId) throw new Error('Missing PPTX slide binding: ' + slide.id);
   const earlier = bindings.get(slide.id);
@@ -36,20 +36,22 @@ export function boundSlideContext(entries: OoxmlArchiveEntries, slide: Presentat
   const slideDocument = parseOoxmlXml(readArchiveText(entries, slide.partPath), slide.partPath);
   const slideRoot = root(slideDocument);
   if (slideRoot.name.namespaceUri !== OOXML_NAMESPACE.presentationml || slideRoot.name.localName !== 'sld'
-      || hasPptxCompatibilityMarkup(slideDocument as Parameters<typeof hasPptxCompatibilityMarkup>[0])) return;
+      || hasPptxCompatibilityMarkup(slideDocument)) return;
   if (textShapeId !== undefined && (referencedPptxRelationshipIds(requiredShape(slideRoot, textShapeId)).size
       || nextText && referencedPptxRelationshipIds(nextText).size)) return;
   return { entries, slide, slideDocument, slideRoot };
 }
 
-function slideEditContext(entries: OoxmlArchiveEntries, slideId: string) {
+export type SlideEditContext = ReturnType<typeof slideEditContext<Map<string, Uint8Array>>>;
+
+function slideEditContext<Entries extends OoxmlArchiveEntries>(entries: Entries, slideId: string) {
   const inspection = inspectPptxPackage(entries);
   const slide = requiredSlide(inspection, slideId);
   const slideDocument = parseOoxmlXml(readArchiveText(entries, slide.partPath), slide.partPath);
   return { entries, inspection, slide, slideDocument, slideRoot: root(slideDocument) };
 }
 
-function requiredSlide(inspection: Record<string, any>, slideId: string) {
+function requiredSlide(inspection: ReturnType<typeof inspectPptxPackage>, slideId: string) {
   const id = validatedId(slideId, 'slideId');
   const slide = inspection.parts.slides.find(({ id: candidate }: { id: string }) => candidate === id);
   if (!slide) throw new Error(`PPTX slide was not found: ${id}`);
@@ -1020,7 +1022,7 @@ function allDescendants(node: OoxmlXmlElement | undefined): OoxmlXmlElement[] {
 }
 
 export function referencedPptxRelationshipIds(rootNode: OoxmlXmlElement) {
-  const ids = new Set();
+  const ids = new Set<string>();
   for (const element of [rootNode, ...allDescendants(rootNode)]) {
     for (const item of element.attributes ?? []) {
       if ((item.name.localName === 'id' || item.name.localName === 'embed' || item.name.localName === 'link')

@@ -1,4 +1,4 @@
-import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlXmlElement, OoxmlPackageRelationship } from '@mokrew/document/opc/ooxml/index';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -7,6 +7,7 @@ import { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxRelationshipsFor } from './package.js';
 import { attribute, elementChildrenInNamespace, firstChild, firstChildInNamespace, root } from './editorXmlSupport.js';
 
+export type DiagramContext = Pick<import('./drawingModel.js').DrawingContext, 'entries' | 'packageModel' | 'relationshipMap' | 'diagrams'>;
 export const drawingNamespace = 'http://schemas.microsoft.com/office/drawing/2008/diagram';
 export const isDiagram = (node: OoxmlXmlElement | undefined) => /\/drawingml\/(?:2006\/)?diagram$/u.test(node?.name?.namespaceUri ?? '');
 export const relationshipAttribute = (node: OoxmlXmlElement | undefined, name: string | undefined) => node?.attributes.find(attribute => attribute.name.localName === name
@@ -18,7 +19,7 @@ export const partDefinition = {
   colors: ['cs', 'diagramColors', 'colorsDef'],
 };
 
-function readPart(context: Record<string, any>, records: Map<string, any>, id: string | undefined, kind: string | undefined, rootName: string | undefined) {
+function readPart(context: DiagramContext, records: ReadonlyMap<string, OoxmlPackageRelationship>, id: string | undefined, kind: string | undefined, rootName: string | undefined) {
   const relation = records.get(id!);
   if (!relation?.type.endsWith('/' + kind) || relation.targetMode !== 'Internal'
     || !context.entries.has(relation.resolvedTarget)) return undefined;
@@ -49,7 +50,9 @@ export function diagramDrawingExtension(data: OoxmlXmlElement) {
   return extensions.length === 1 ? extensions[0] : undefined;
 }
 
-export function diagramSource(graphic: OoxmlXmlElement | undefined, context: Record<string, any>) {
+type DiagramPart = NonNullable<ReturnType<typeof readPart>> & { ownerSlot?: 'data' | 'slide' };
+export type DiagramParts = Record<string, DiagramPart | undefined> & { data: DiagramPart };
+export function diagramSource(graphic: OoxmlXmlElement | undefined, context: DiagramContext): DiagramParts | undefined {
   const related = firstChild(graphic, 'relIds');
   if (!isDiagram(related)) return undefined;
   const parts = Object.fromEntries(Object.entries(partDefinition).map(([slot, [name, kind, rootName]]) => [
@@ -62,7 +65,6 @@ export function diagramSource(graphic: OoxmlXmlElement | undefined, context: Rec
   const internal = new Map(pptxRelationshipsFor(context.packageModel, data.partPath).map(relation => [relation.id, relation]));
   const slideDrawing = readPart(context, context.relationshipMap, id, 'diagramDrawing', 'drawing');
   const internalDrawing = slideDrawing ? undefined : readPart(context, internal, id, 'diagramDrawing', 'drawing');
-  parts.drawing = slideDrawing ?? internalDrawing;
-  if (parts.drawing) (parts.drawing as Record<string, any>).ownerSlot = internalDrawing ? 'data' : 'slide';
-  return parts;
+  const drawing = slideDrawing ?? internalDrawing;
+  return { ...parts, data, ...(drawing ? { drawing: { ...drawing, ownerSlot: internalDrawing ? 'data' : 'slide' } } : {}) };
 }

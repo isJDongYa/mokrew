@@ -49,21 +49,22 @@ export function decodePptxShapeClipboard(dataBase64: string, native: any) {
 }
 
 export function parsePptxClipboardDrawings(drawings: OoxmlXmlElement[], { entries, relationships, model, theme, presentationml }: Record<string, any>) {
-  const raw = new WeakMap();
+  const raw = new WeakMap<OoxmlXmlElement, OoxmlXmlElement>();
   const tree = ooxmlElement(ooxmlName('p', 'spTree', presentationml), [], drawings);
   const [shapeTree] = processMarkupCompatibility({ kind: 'document', children: [tree] }, SUPPORTED_PPTX_NAMESPACES, {
     ignorePreservation: true, onElement(source, node: OoxmlXmlElement) { raw.set(node, source); },
   }).children;
-  const resources = new Map();
+  if (shapeTree?.kind !== 'element') throw new Error('PPTX clipboard shape tree is missing');
+  const resources = new Map<string, string | undefined>();
   const boxes: Record<string, any> = {};
   const shapes = parsePptxShapeTree({
     entries, relationships, packageModel: model, shapeTree, theme,
-    pictureMarkupSource: (node: OoxmlXmlElement) => raw.get(node),
-    addResource(partPath: string, mime: unknown) {
+    pictureMarkupSource: (node: OoxmlXmlElement) => raw.get(node) ?? node,
+    addResource(partPath: string, mime?: string) {
       resources.set(partPath, mime);
       return partPath;
     },
-    captureTextBody(id: string, body: Record<string, unknown>) {
+    captureTextBody(id, body) {
       // A native shape can omit txBody. Keep a text-box entry for later
       // edits, but do not fabricate (or try to freeze) missing syntax.
       if (!id) return;

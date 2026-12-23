@@ -17,7 +17,7 @@ export function copyPptxDrawingPictures(ast: PresentationSnapshot, entries: Ooxm
     !modelPreviews.has(shape.id));
   if (!images.length) return;
   const taken = new Set([...entries.keys(), ...ast.resourcePaths, ...Object.keys(ast.clipboardAssets ?? {})].map(partsComparisonKey));
-  const usedIds = new Set(ast.source.relationshipSets.flatMap((set: Record<string, any>) => set.relationships.map((link: Record<string, any>) => link.id)));
+  const usedIds = new Set(ast.source.relationshipSets.flatMap((set) => set.relationships.map((link) => link.id)));
   for (const edit of ast.shapeStructureEdits) {
     if (edit.slideId === slide.id) for (const link of edit.relationships ?? []) usedIds.add(link.id);
   }

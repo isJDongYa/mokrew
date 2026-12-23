@@ -238,7 +238,7 @@ function inverseEdit(command: PresentationEdit, animationId: string, before: Rec
   }
 }
 
-function dirtyNodeMeta(meta: Record<string, unknown>) {
+function dirtyNodeMeta(meta: ReturnType<typeof createNodeMeta>) {
   return meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
 }
 

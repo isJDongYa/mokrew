@@ -1,4 +1,5 @@
-import type { PresentationSlide } from '../presentationTypes.js';
+import type { SlideEditContext } from '../presentation/editorXmlSupport.js';
+import type { PresentationSnapshot, PresentationTextLink } from '../presentationTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { wrapPptxMathShape } from '../ast/mathDrawing.js';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
@@ -13,13 +14,13 @@ import {
 } from '../presentation/editorXmlSupport.js';
 
 /** Write the specific authored text subtree and preserve the rest of the source slide. */
-export function writePptxTextBody(entries: Map<string, Uint8Array>, slideId: string, shapeId: string, syntax: any, pictures: any[], mathFallback: any, links: any[], wrapMathShape = false, bound: {entries: ReadonlyMap<string, Uint8Array>; [key: string]: any} | undefined = undefined) {
+export function writePptxTextBody(entries: Map<string, Uint8Array>, slideId: string, shapeId: string, syntax: OoxmlXmlElement, pictures: PresentationSnapshot['textPictureAssets'], mathFallback: OoxmlXmlElement | undefined, links: Readonly<Record<string, PresentationTextLink>> | undefined, wrapMathShape = false, bound?: ReturnType<typeof import('../presentation/editorXmlSupport.js').boundSlideContext>) {
   const context = bound ?? slideEditContext(entries, slideId);
   const shape = requiredShape(context.slideRoot, shapeId);
-  const namespace = bound ? bound.slideRoot.name.namespaceUri : context.inspection.profile.presentationml;
+  const namespace = 'inspection' in context ? context.inspection.profile.presentationml : context.slideRoot.name.namespaceUri;
   let previous = firstOoxmlElement(shape, namespace, 'txBody');
   if (!previous) {
-    const sources = new WeakMap();
+    const sources = new WeakMap<OoxmlXmlElement, OoxmlXmlElement>();
     processMarkupCompatibility(context.slideDocument, SUPPORTED_PPTX_NAMESPACES, {
       onElement(source: OoxmlXmlElement, effective: OoxmlXmlElement) {
         if (source === shape) previous = sources.get(firstOoxmlElement(effective, namespace, 'txBody')!);
@@ -28,7 +29,7 @@ export function writePptxTextBody(entries: Map<string, Uint8Array>, slideId: str
     });
   }
   const written = cloneOoxmlNode(syntax);
-  const oldRelationships = previous ? referencedPptxRelationshipIds(previous) : new Set();
+  const oldRelationships = previous ? referencedPptxRelationshipIds(previous) : new Set<string>();
   if (previous) {
     const parent = findParent(shape, previous);
     parent.children.splice(parent.children.indexOf(previous), 1, written);
@@ -46,11 +47,11 @@ export function writePptxTextBody(entries: Map<string, Uint8Array>, slideId: str
     parent.children.splice(parent.children.indexOf(shape),1,wrapPptxMathShape(shape,copy));
   } else if (mathFallback) writeMathFallback(context.slideRoot, shape, namespace, mathFallback);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  if (!bound) writeTextRelationships(context, written, oldRelationships, pictures, links);
+  if ('inspection' in context) writeTextRelationships(context, written, oldRelationships, pictures, links);
   else if (oldRelationships.size || referencedPptxRelationshipIds(written).size) throw new Error('Unexpected PPTX text relationship');
 }
 
-export function writeTextRelationships(context: Record<string, any>, written: OoxmlXmlElement, oldRelationships: Set<unknown>, pictures: any[], links: any[]) {
+export function writeTextRelationships(context: SlideEditContext, written: OoxmlXmlElement, oldRelationships: Set<string>, pictures: PresentationSnapshot['textPictureAssets'], links: Readonly<Record<string, PresentationTextLink>> | undefined) {
   const { entries, slide } = context;
   const slideId = slide.id;
   const nextRelationships = referencedPptxRelationshipIds(written);
@@ -60,22 +61,22 @@ export function writeTextRelationships(context: Record<string, any>, written: Oo
     // Created slides have no physical part name until structure is emitted.
     let link = pending;
     if (pending.targetSlideId) {
-      const page = context.inspection.parts.slides.find((item: PresentationSlide) => item.id === pending.targetSlideId);
+      const page = context.inspection.parts.slides.find(item => item.id === pending.targetSlideId);
       if (!page) throw new Error('PPTX text hyperlink has no live destination: ' + pending.targetSlideId);
       link = { ...pending, target: relativeTarget(slide.partPath, page.partPath), resolvedTarget: page.partPath };
     }
-    const previous = slide.relationships.find((rel: Record<string, any>) => rel.id === link.id);
+    const previous = slide.relationships.find(rel => rel.id === link.id);
     if (!previous) additions.push(link);
     else if (previous.target !== link.target || previous.targetMode !== link.targetMode || previous.type !== link.type) {
       throw new Error('PPTX text hyperlink conflicts with an existing relationship: ' + link.id);
     }
   }
-  const overrides: Record<string, any> = {};
+  const overrides: Record<string, string> = {};
   const type = context.inspection.profile.documentRelationships + '/image';
   for (const [part, asset] of Object.entries(pictures ?? {})) {
     const id = asset.relationshipId;
     if (!asset.slideIds.includes(slideId) || !nextRelationships.has(id)) continue;
-    const previous = context.slide.relationships.find((relationship: Record<string, any>) => relationship.id === id);
+    const previous = context.slide.relationships.find((relationship) => relationship.id === id);
     if (previous && (previous.type !== type || previous.targetMode !== 'Internal' || previous.resolvedTarget !== part)) {
       throw new Error('PPTX text image relationship conflicts with an existing relationship: ' + id);
     }
@@ -90,11 +91,11 @@ export function writeTextRelationships(context: Record<string, any>, written: Oo
   }
   if (Object.keys(overrides).length) updateOoxmlContentTypes(entries, { overrides });
   if (additions.length || [...oldRelationships].some(id => !nextRelationships.has(id))) {
-    reconcilePptxTextRelationships(context, oldRelationships as Set<string>, additions, ['slide']);
+    reconcilePptxTextRelationships(context, oldRelationships, additions, ['slide']);
   }
 }
 
-function writeMathFallback(slideRoot: OoxmlXmlElement, shape: OoxmlXmlElement, namespace: string, syntax: any) {
+function writeMathFallback(slideRoot: OoxmlXmlElement, shape: OoxmlXmlElement, namespace: string, syntax: OoxmlXmlElement) {
   const mc = OOXML_NAMESPACE.markupCompatibility;
   const choice = findParent(slideRoot, shape);
   const alternate = choice?.name.namespaceUri === mc && choice.name.localName === 'Choice' ? findParent(slideRoot, choice) : undefined;

@@ -186,6 +186,6 @@ export function refreshPptxLayoutText(ast: PresentationSnapshot, slide: Presenta
   return { elements: visit(elements), native: Object.freeze({ ...native, boxes: Object.freeze(boxes) }), dirtyFields };
 }
 
-function modified(meta: Record<string, unknown>) {
+function modified(meta: ReturnType<typeof createNodeMeta>) {
   return meta.dirtyState === 'clean' ? createNodeMeta({ ...meta, dirtyState: 'modified' }) : meta;
 }

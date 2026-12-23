@@ -1,5 +1,5 @@
 import type { PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
-import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlPackageRelationship, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { posix } from 'node:path';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { childOoxmlElements, cloneOoxmlNode, ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -23,16 +23,16 @@ export function editPptxTransitionSound(ast: PresentationSnapshot, command: Pres
   const previous = slide.transitionMarkup ?? emptyPptxTransitionMarkup(ast, slide);
   const containers = previous.containers.map(cloneOoxmlNode);
   const namespace = previous.rootName.namespaceUri;
-  const slots: { node: OoxmlXmlElement }[] = pptxTransitionSlots({ children: containers } as OoxmlXmlElement, namespace);
+  const slots: { node: OoxmlXmlElement }[] = pptxTransitionSlots({ children: containers }, namespace);
   const sounds = slots.map(({ node }) => childOoxmlElements(node, namespace, 'sndAc')[0]);
   if (action === null && !sounds.some(Boolean)) return undefined;
-  if (action?.kind === 'stop' && sounds.length && sounds.every((sound: unknown) => sound && childOoxmlElements(sound, namespace, 'endSnd').length)) {
+  if (action?.kind === 'stop' && sounds.length && sounds.every(sound => sound && childOoxmlElements(sound, namespace, 'endSnd').length)) {
     return undefined;
   }
 
   let replacement;
   let asset;
-  let relationships: any[] = [];
+  let relationships: OoxmlPackageRelationship[] = [];
   if (action?.kind === 'start') {
     ({ asset, relationships, replacement } = startSound(ast, slide, previous, action));
   } else if (action?.kind === 'stop') {
@@ -50,7 +50,7 @@ export function editPptxTransitionSound(ast: PresentationSnapshot, command: Pres
     if (sound) node.children.splice(node.children.indexOf(sound), 1);
     if (replacement) insertBeforeNamedChildren(node, cloneOoxmlNode(replacement), ['extLst']);
   }
-  const references = new Set(pptxTransitionSoundReferences({ children: containers } as OoxmlXmlElement).map(({ value }) => value));
+  const references = new Set(pptxTransitionSoundReferences({ children: containers }).map(({ value }) => value));
   const preserved = previous.relationships.filter(({ id }: { id: string }) => references.has(id));
   const markup = Object.freeze({
     ...previous,
@@ -60,7 +60,7 @@ export function editPptxTransitionSound(ast: PresentationSnapshot, command: Pres
   });
   const projection = projectPptxTransitionMarkup(markup);
   const nodeId = `pptx:slide:${slide.id}`;
-  const markDirty = (meta: Record<string, unknown>) => createNodeMeta({ ...meta, dirtyState: meta.dirtyState === 'created' ? 'created' : 'modified' });
+  const markDirty = (meta: ReturnType<typeof createNodeMeta>) => createNodeMeta({ ...meta, dirtyState: meta.dirtyState === 'created' ? 'created' : 'modified' });
   const meta = markDirty(ast.meta);
   const changed = Object.freeze({ ...slide, transitionFallback: undefined, ...projection,
     transitionMarkup: markup, meta: markDirty(slide.meta) });
@@ -89,16 +89,16 @@ export function editPptxTransitionSound(ast: PresentationSnapshot, command: Pres
   });
 }
 
-function startSound(ast: PresentationSnapshot, slide: PresentationSlide, markup: Record<string, any>, action: Record<string, any>) {
+function startSound(ast: PresentationSnapshot, slide: PresentationSlide, markup: import('../ast/transitionMarkup.js').TransitionMarkup, action: Record<string, any>) {
   if (action.mimeType !== 'audio/wav') throw new TypeError('PPTX transition sounds must be WAV files');
   const name = nonemptyString(action.name, 'transition sound name');
   audioBytes(action);
   const loop = action.loop === undefined ? false : requiredBoolean(action.loop, 'transition sound loop');
   const directory = posix.join(posix.dirname(ast.presentation.partPath), 'media');
-  const usedParts = new Set<string>([...ast.source.parts.map((part: Record<string, unknown>) => part.partPath), ...ast.resourcePaths]);
+  const usedParts = new Set<string>([...ast.source.parts.map((part) => part.partPath), ...ast.resourcePaths]);
   const partPath = allocatePart(usedParts, directory, 'mokrewTransitionSound', '.wav');
   const existingIds = new Set([
-    ...ast.source.relationshipSets.flatMap((set: Record<string, any>) => set.relationships.map(({ id }: { id: string }) => id)),
+    ...ast.source.relationshipSets.flatMap((set) => set.relationships.map(({ id }: { id: string }) => id)),
     ...markup.relationships.map(({ id }: { id: string }) => id),
   ]);
   let number = 1;

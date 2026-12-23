@@ -8,7 +8,7 @@ import { editableChartText, readChartTitle } from './chartAppearance.js';
 import { elementText } from './editorXmlSupport.js';
 import { pptxRelationshipsFor } from './package.js';
 
-type Entries = Map<string, Uint8Array>;
+type Entries = ReadonlyMap<string, Uint8Array>;
 type PackageModel = Parameters<typeof pptxRelationshipsFor>[0];
 type XmlElement = { kind: 'element'; name: { namespaceUri: string; localName: string } };
 type Relationship = { id: string; type: string; targetMode: string; resolvedTarget?: string };

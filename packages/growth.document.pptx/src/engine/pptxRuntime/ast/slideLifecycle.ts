@@ -137,7 +137,7 @@ export function movePptxAstSlides(ast: PresentationSnapshot, command: Presentati
 function nextSlidePart(ast: PresentationSnapshot, source: string | undefined = undefined) {
   const directory = source ? path.dirname(source) : path.join(path.dirname(ast.presentation.partPath), 'slides');
   const extension = source ? path.extname(source) || '.xml' : '.xml';
-  const occupied = new Set(ast.source.parts.map((part: Record<string, any>) => part.partPath));
+  const occupied = new Set(ast.source.parts.map((part) => part.partPath));
   for (const edit of ast.structuralEdits) {
     if (edit.kind === 'presentation.deleteSlide') occupied.delete(edit.removedPart);
     if (edit.kind === 'presentation.importSlides') for (const part of edit.parts) occupied.add(part.partPath);
@@ -626,7 +626,7 @@ function addDirtyField(current: Record<string, any> = {}, nodeId: string, field:
   });
 }
 
-function dirtyNodeMeta(meta: Record<string, any>) {
+function dirtyNodeMeta(meta: ReturnType<typeof createNodeMeta>) {
   if (meta.dirtyState === 'modified') return meta;
   return createNodeMeta({ ...meta, dirtyState: 'modified' });
 }

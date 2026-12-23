@@ -87,7 +87,7 @@ export async function openPptxDocumentSession(filePath: string, input: any, { si
   return attachSession(filePath, bytes, options, parsed);
 }
 
-function attachSession(filePath: string, input: Uint8Array, options: Record<string, any>, { ast: initialAst, entries: initialEntries, physicalEntries: sourcePhysicalEntries }: Record<string, any>) {
+function attachSession(filePath: string, input: Uint8Array, options: Record<string, any> & { drawingClipboard?: PptxDrawingClipboard, slideClipboard?: PptxSlideClipboard }, { ast: initialAst, entries: initialEntries, physicalEntries: sourcePhysicalEntries }: Record<string, any>) {
   // A host may withhold review text. A selector is supplied by the reader
   // and must never be able to raise the host's access level.
   const readComments = options.agentAccess?.comments !== false;

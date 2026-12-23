@@ -293,9 +293,9 @@ export function newPptxDesignPlan(ast: PresentationSnapshot) {
       ids.push(id);
       return id;
     },
-    relation(owner: Record<string, any>, destination: string, stem: string) {
+    relation(owner: string, destination: string, stem: string) {
       const used = new Set([
-        ...(ast.source.relationshipSets.find((set: Record<string, any>) => set.sourcePart === owner)?.relationships ?? []),
+        ...(ast.source.relationshipSets.find((set) => set.sourcePart === owner)?.relationships ?? []),
         ...designEdits.flatMap((edit: Record<string, any>) => edit.relations.filter((relation: Record<string, any>) => relation.owner === owner)),
       ].map(relation => relation.id));
       const base = 'rIdMokrew' + stem;

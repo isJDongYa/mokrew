@@ -1,10 +1,10 @@
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import { PPTX_HANDOUT_EXTENSION, PPTX_PRINT_ATTRIBUTES } from '../ast/printProperties.js';
+import { type PptxPrintProperties, PPTX_HANDOUT_EXTENSION, PPTX_PRINT_ATTRIBUTES } from '../ast/printProperties.js';
 import { elementChildrenInNamespace, firstChildInNamespace, insertBeforeNamedChildren } from '../presentation/editorXmlSupport.js';
 import { openPptxPresentationPropertiesPart } from '../presentation/presentationPropertiesPart.js';
 
-function writeHandoutOrder(print: OoxmlXmlElement, value: string) {
+function writeHandoutOrder(print: OoxmlXmlElement, value: string | undefined) {
   const { prefix, namespaceUri } = print.name;
   const list = firstChildInNamespace(print, 'extLst', namespaceUri);
   const slot = elementChildrenInNamespace(list, 'ext', namespaceUri)
@@ -24,7 +24,11 @@ function writeHandoutOrder(print: OoxmlXmlElement, value: string) {
   setOoxmlAttribute(order, ooxmlName('', 'val', ''), value);
 }
 
-export function writePptxPrintProperties(entries: Map<string, Uint8Array>, values: Record<string, any>, fields: any[]) {
+function isPrintField(name: string): name is keyof typeof PPTX_PRINT_ATTRIBUTES {
+  return Object.hasOwn(PPTX_PRINT_ATTRIBUTES, name);
+}
+
+export function writePptxPrintProperties(entries: Map<string, Uint8Array>, values: PptxPrintProperties, fields: readonly string[]) {
   const part = openPptxPresentationPropertiesPart(entries);
   const { settings, profile } = part;
   const namespace = profile.presentationml;
@@ -38,8 +42,8 @@ export function writePptxPrintProperties(entries: Map<string, Uint8Array>, value
       writeHandoutOrder(print, values.handoutOrder);
       continue;
     }
-    const name = PPTX_PRINT_ATTRIBUTES[field as keyof typeof PPTX_PRINT_ATTRIBUTES];
-    if (!name) throw new TypeError('Unknown PPTX print property: ' + field);
+    if (!isPrintField(field)) throw new TypeError('Unknown PPTX print property: ' + field);
+    const name = PPTX_PRINT_ATTRIBUTES[field];
     const value = values[field];
     const token = typeof value === 'boolean' ? (value ? '1' : '0') : value;
     setOoxmlAttribute(print, ooxmlName('', name, ''), token);

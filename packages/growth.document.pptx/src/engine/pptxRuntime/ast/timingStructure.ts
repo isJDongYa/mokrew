@@ -36,7 +36,7 @@ export type TimingSlide = {
   readonly partPath: string;
   readonly timingPrefix?: string;
   readonly activeTiming?: XmlElement;
-  readonly transitionMarkup?: { readonly rootName: XmlName };
+  readonly transitionMarkup?: import('./transitionMarkup.js').TransitionMarkup;
 };
 
 export function describePptxTimingRoots(rootName: XmlName, source: readonly XmlNode[], partPath: string): readonly TimingNode[] {
@@ -51,7 +51,7 @@ export function describePptxTimingRoots(rootName: XmlName, source: readonly XmlN
 }
 
 export function pptxTimingRecords(slide: TimingSlide, query?: unknown): readonly Omit<TimingNode, 'children'>[] {
-  const transition: XmlElement | undefined = effectivePptxSlideTransition(slide.transitionMarkup!);
+  const transition: XmlElement | undefined = effectivePptxSlideTransition(slide.transitionMarkup);
   const timing = slide.activeTiming;
   const namespace = (transition ?? timing)?.name.namespaceUri;
   if (!namespace) return [];

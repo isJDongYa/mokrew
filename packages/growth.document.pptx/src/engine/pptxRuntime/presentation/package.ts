@@ -501,11 +501,11 @@ function assertPartRoot(entries: OoxmlArchiveEntries, partPath: string, localNam
   return raw;
 }
 
-export function pptxRelationshipsFor(packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, sourcePart: string) {
+export function pptxRelationshipsFor(packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes'>, sourcePart: string) {
   return relationshipsFor(packageModel, sourcePart);
 }
 
-function relationshipsFor(packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, sourcePart: string) {
+function relationshipsFor(packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes'>, sourcePart: string) {
   return pptxOwnerRelationships(packageModel, sourcePart);
 }
 

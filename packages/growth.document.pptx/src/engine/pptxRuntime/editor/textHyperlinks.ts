@@ -1,27 +1,27 @@
-import type { PresentationNamespaces, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
+import type { PresentationTextLink, PresentationNamespaces, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { relativeTarget } from '../presentation/editorXmlSupport.js';
 import { createHash } from 'node:crypto';
 import { validateSafePptxHyperlinkTarget } from '../presentation/editorTextTransition.js';
 
 // Bind references to the live slide without changing the imported relationship set.
 export function pptxTextLinks(ast: PresentationSnapshot, slide: PresentationSlide, part: string, profile: Pick<PresentationNamespaces, 'relationshipAttributes'>) {
-  const source = ast.importedRelationships?.[part] ?? ast.source.relationshipSets.find((set: Record<string, unknown>) => set.sourcePart === part)?.relationships ?? [];
+  const source = ast.importedRelationships?.[part] ?? ast.source.relationshipSets.find((set) => set.sourcePart === part)?.relationships ?? [];
   const links = { ...ast.textLinks?.[slide.id] };
   const byId = new Map([...source, ...Object.values(links)].map(link => [link.id, link]));
-  function linkFor(value: Record<string, any>) {
+  function linkFor(value: { kind: string; target?: string; relationshipId?: string; targetSlideId?: string }) {
     if (!value || typeof value !== 'object' || !['internal', 'external'].includes(value.kind)) {
       throw new TypeError('Invalid PPTX text hyperlink');
     }
     const { kind, relationshipId } = value;
     const internal = kind === 'internal';
-    const destination = internal && ast.presentation.slides.find((page) => value.targetSlideId !== undefined
+    const destination = !internal ? undefined : ast.presentation.slides.find((page) => value.targetSlideId !== undefined
       ? page.id === value.targetSlideId : page.partPath === value.target);
     if (internal && (!destination || (value.target !== undefined && destination.partPath !== value.target))) {
       throw new Error('PPTX text hyperlink destination is stale or mismatched');
     }
-    const target = internal ? (destination as PresentationSlide).partPath : value.target;
+    const target = internal ? destination?.partPath : value.target;
     if (typeof target !== 'string' || !target.trim()) throw new TypeError('Invalid PPTX text hyperlink');
-    const matches = (link: Record<string, any>) => kind === 'external'
+    const matches = (link: PresentationTextLink | undefined) => kind === 'external'
       ? link?.type.endsWith('/hyperlink') && link.targetMode === 'External' && link.target === target
       : link?.type.endsWith('/slide') && link.targetMode === 'Internal' && link.resolvedTarget === target;
     if (relationshipId !== undefined) {
@@ -34,9 +34,10 @@ export function pptxTextLinks(ast: PresentationSnapshot, slide: PresentationSlid
     const stem = 'rIdMokrewLink' + createHash('sha256').update(target).digest('hex').slice(0, 24);
     let id = stem;
     for (let i = 1; byId.has(id); i++) id = stem + '_' + i;
-    links[id] = internal ? { id, type: profile.relationshipAttributes + '/slide', targetMode: 'Internal',
-      target: relativeTarget(slide.partPath, target), resolvedTarget: target, targetSlideId: (destination as PresentationSlide).id } : { id, type: profile.relationshipAttributes + '/hyperlink', targetMode: 'External', target };
-    byId.set(id, links[id]);
+    const link: PresentationTextLink = internal ? { id, type: profile.relationshipAttributes + '/slide', targetMode: 'Internal',
+      target: relativeTarget(slide.partPath, target), resolvedTarget: target, targetSlideId: destination?.id } : { id, type: profile.relationshipAttributes + '/hyperlink', targetMode: 'External', target };
+    links[id] = link;
+    byId.set(id, link);
     return { kind, target, relationshipId: id };
   }
   return { linkFor, links };

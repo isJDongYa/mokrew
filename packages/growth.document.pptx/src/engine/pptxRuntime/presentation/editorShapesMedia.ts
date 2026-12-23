@@ -1,3 +1,4 @@
+import type { SlideEditContext } from '../presentation/editorXmlSupport.js';
 import type { PresentationEdit } from '../presentationTypes.js';
 import type { OoxmlRelationshipMutation, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import * as path from 'node:path';
@@ -64,7 +65,7 @@ export function applyPptxDeleteShapeEdit(entries: Map<string, Uint8Array>, comma
   retainPptxCompatibilityBranches(source as Parameters<typeof retainPptxCompatibilityBranches>[0], entries);
 }
 
-export function removeUnusedPptxDeletedShapeRelationships(context: Record<string, any>, relationshipIds: string[]) {
+export function removeUnusedPptxDeletedShapeRelationships(context: SlideEditContext, relationshipIds: string[]) {
   const { entries } = context;
   const model = context.inspection.packageModel;
   const linkTypes = new Set(['hyperlink', 'slide'].map(kind => context.inspection.profile.documentRelationships + '/' + kind));
@@ -73,9 +74,9 @@ export function removeUnusedPptxDeletedShapeRelationships(context: Record<string
   const remainingReferences = new Set(relationshipReferences(context.slideRoot));
   const removableRelationships = relationshipIds
     .filter((id: string) => !remainingReferences.has(id))
-    .map((id: string) => context.slide.relationships.find((relationship: Record<string, any>) => relationship.id === id))
-    .filter((relationship) => relationship
-      && (linkTypes.has(relationship.type) || diagramTypes.has(relationship.type)
+    .map((id: string) => context.slide.relationships.find((relationship) => relationship.id === id))
+    .filter(relationship => relationship !== undefined)
+    .filter(relationship => (linkTypes.has(relationship.type) || diagramTypes.has(relationship.type)
         || ownedShapeRelationship(relationship) || relationship.type===addInRelationship || relationship.type === PPTX_MEDIA_TRACK_RELATIONSHIP
         || relationship.type.endsWith('/customXml') && relationship.targetMode === 'Internal'
           && ooxmlContentTypeForPart(model.contentTypes, relationship.resolvedTarget) === PPTX_INK_MIME));
@@ -334,11 +335,11 @@ export function applyPptxAddImageEdit(entries: Map<string, Uint8Array>, command:
   return shapeId;
 }
 
-function writePictureSources(entries: Map<string, Uint8Array>, context: Record<string, any>, blip: OoxmlXmlElement, image: Record<string, any>) {
+function writePictureSources(entries: Map<string, Uint8Array>, context: SlideEditContext, blip: OoxmlXmlElement, image: Record<string, any>) {
   const profile = context.inspection.profile;
   const directory = path.posix.join(path.posix.dirname(context.inspection.parts.presentation), 'media');
-  const relationships = [...context.slide.relationships];
-  const additions: Record<string, any>[] = [];
+  const relationships: OoxmlRelationshipMutation[] = [...context.slide.relationships];
+  const additions: OoxmlRelationshipMutation[] = [];
   const store = (bytes: Uint8Array, mimeType: string, extension: string) => {
     const part = allocatePart(entries, directory, 'image', `.${extension}`);
     entries.set(part, bytes);
@@ -346,7 +347,7 @@ function writePictureSources(entries: Map<string, Uint8Array>, context: Record<s
     if (defaultType !== mimeType) updateOoxmlContentTypes(entries, defaultType
       ? { overrides: { [part]: mimeType } } : { defaults: { [extension]: mimeType } });
     const id = allocateRelationshipId(relationships);
-    const relationship = { id, type: `${profile.documentRelationships}/image`,
+    const relationship: OoxmlRelationshipMutation = { id, type: `${profile.documentRelationships}/image`,
       target: relativeTarget(context.slide.partPath, part), targetMode: 'Internal' };
     relationships.push(relationship);
     additions.push(relationship);
@@ -355,7 +356,7 @@ function writePictureSources(entries: Map<string, Uint8Array>, context: Record<s
   const fallbackId = store(image.bytes, image.mimeType, IMAGE_FORMATS[image.mimeType as keyof typeof IMAGE_FORMATS]);
   const vectorId = image.svg ? store(image.svg, PPTX_SVG_MIME, 'svg') : undefined;
   writePptxPictureSourceMarkup(blip, profile, fallbackId, vectorId);
-  updateOoxmlRelationships(entries, context.slide.partPath, { upsert: additions as OoxmlRelationshipMutation[] });
+  updateOoxmlRelationships(entries, context.slide.partPath, { upsert: additions });
 }
 
 export function applyPptxAddVideoEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
@@ -406,7 +407,7 @@ export function applyPptxReplaceImageEdit(entries: Map<string, Uint8Array>, comm
     assertShapeUnlocked(picture, 'noSelect', 'picture processing');
     assertShapeUnlocked(picture, 'noCrop', 'picture processing');
     const id = relationshipAttributeValue(blip, 'embed');
-    const source = context.slide.relationships.find((item: Record<string, any>) => item.id === id && item.targetMode === 'Internal' && item.type.endsWith('/image'));
+    const source = context.slide.relationships.find((item) => item.id === id && item.targetMode === 'Internal' && item.type.endsWith('/image'));
     const data = source && entries.get(source.resolvedTarget);
     if (!data || source.resolvedTarget !== command.sourceResource || sha256Hex(data) !== command.sourceHash
       || relationshipAttributeValue(blip,'link') || firstDescendant(blip,'svgBlip') || firstDescendant(blip,'imgProps')) {
@@ -421,7 +422,7 @@ export function applyPptxReplaceImageEdit(entries: Map<string, Uint8Array>, comm
   return shapeIdentity(picture);
 }
 
-function pictureBlip(context: Record<string, any>, picture: OoxmlXmlElement) {
+function pictureBlip(context: SlideEditContext, picture: OoxmlXmlElement) {
   const namespace = context.inspection.profile;
   const blipFill = firstChildInNamespace(picture, 'blipFill', namespace.presentationml);
   const blip = firstChildInNamespace(blipFill, 'blip', namespace.drawingml);
@@ -433,9 +434,9 @@ function pictureBlip(context: Record<string, any>, picture: OoxmlXmlElement) {
   return blip;
 }
 
-function retirePictureResources(context: Record<string, any>, ids: (string)[]) {
+function retirePictureResources(context: SlideEditContext, ids: (string)[]) {
   const references = referencedPptxRelationshipIds(context.slideRoot);
-  const removed = context.slide.relationships.filter((item: Record<string, any>) => ids.includes(item.id) && !references.has(item.id)
+  const removed = context.slide.relationships.filter((item) => ids.includes(item.id) && !references.has(item.id)
     && item.type.endsWith('/image'));
   if (!removed.length) return;
   const removedIds = new Set(removed.map(({ id }: { id: string }) => id));
@@ -673,7 +674,7 @@ function assertReferencedMediaBookmarksRemain(slideRoot: OoxmlXmlElement, mediaS
   }
 }
 
-function createPowerpoint2010Media(context: Record<string, any>, picture: OoxmlXmlElement) {
+function createPowerpoint2010Media(context: SlideEditContext, picture: OoxmlXmlElement) {
   const sourceElement = ['audioFile', 'videoFile', 'quickTimeFile']
     .map((localName) => firstDescendant(picture, localName))
     .find(Boolean);
@@ -690,14 +691,14 @@ function createPowerpoint2010Media(context: Record<string, any>, picture: OoxmlX
   return createPptxMediaExtension(context.inspection.profile, picture, relationshipId, sourceRelationship.targetMode === 'External');
 }
 
-function removeUnusedPptxResourceRelationship(context: Record<string, any>, relationshipId: string | undefined) {
+function removeUnusedPptxResourceRelationship(context: SlideEditContext, relationshipId: string | undefined) {
   if (!relationshipId || referencedPptxRelationshipIds(context.slideRoot).has(relationshipId)) return;
   const relationship = context.slide.relationships.find(({ id }: { id: string }) => id === relationshipId);
   if (!relationship) return;
   updateOoxmlRelationships(context.entries, context.slide.partPath, { removeIds: [relationshipId] });
   if (relationship.targetMode !== 'Internal') return;
   const retainedReferences = referencedPptxRelationshipIds(context.slideRoot);
-  const retainedRelationshipTargetsPart = context.slide.relationships.some((candidate: Record<string, any>) =>
+  const retainedRelationshipTargetsPart = context.slide.relationships.some((candidate) =>
     candidate.id !== relationshipId
       && retainedReferences.has(candidate.id)
       && candidate.targetMode === 'Internal'

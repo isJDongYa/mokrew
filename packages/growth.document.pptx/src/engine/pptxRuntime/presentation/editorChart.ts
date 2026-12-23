@@ -1,3 +1,4 @@
+import type { SlideEditContext } from '../presentation/editorXmlSupport.js';
 import type { PresentationEdit } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlAttribute, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import 'node:path';
@@ -149,7 +150,7 @@ export function applyPptxChartDataEdit(entries: Map<string, Uint8Array>, command
   writeArchiveText(entries, output.chartPart, markup);
 }
 
-function isolateChartDataTarget(context: Record<string, any>, chartReference: OoxmlXmlElement, reference: OoxmlXmlAttribute, relationship: Record<string, any>, workbook: Record<string, any>, editedWorkbook: boolean) {
+function isolateChartDataTarget(context: SlideEditContext, chartReference: OoxmlXmlElement, reference: OoxmlXmlAttribute, relationship: Record<string, any>, workbook: Record<string, any>, editedWorkbook: boolean) {
   const { entries, inspection, slide, slideRoot, slideDocument } = context;
   const model = inspection.packageModel;
   const chartPart = relationship.resolvedTarget;
@@ -181,7 +182,7 @@ export function isolatedChart(entries: OoxmlArchiveEntries, command: Presentatio
   const context = slideEditContext(entries, command.slideId);
   const frame = requiredShape(context.slideRoot, command.shapeId);
   const relationship = frame.name.localName === 'graphicFrame'
-    && context.slide.relationships.find((item: Record<string, any>) => item.id === attribute(firstDescendant(frame, 'chart'), 'id'));
+    && context.slide.relationships.find((item) => item.id === attribute(firstDescendant(frame, 'chart'), 'id'));
   if (!relationship || relationship.targetMode !== 'Internal' || !relationship.type.endsWith('/chart')
     || !entries.has(relationship.resolvedTarget)) throw new TypeError(`PPTX shape is not an editable chart: ${command.shapeId}`);
   const part = relationship.resolvedTarget;

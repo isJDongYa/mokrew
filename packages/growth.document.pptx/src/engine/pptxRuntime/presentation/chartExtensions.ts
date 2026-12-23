@@ -5,11 +5,7 @@ import { pptxChartSeriesNodes } from './chartSeriesFilter.js';
 
 // Read only extensions of an identified chart owner. In particular a matching
 // local name inside a drawing, fallback preview or unrelated ext is not a point.
-type Node = {
-  name: { namespaceUri: string; localName: string };
-  kind: string;
-  children: (Node | { kind: 'text'; value: string })[];
-};
+type Node = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 type Match = { field: ChartField; node: Node; parent: Node; ancestors: Node[] };
 const c = OOXML_NAMESPACE.chart;
 const office = 'http://schemas.microsoft.com/office/drawing/';
@@ -17,7 +13,7 @@ const ns = { c14: office+'2007/8/2/chart', c15: office+'2012/chart', c16: office
   c16ac: office+'2014/chart/ac', c16r3: office+'2017/03/chart', format: office+'2015/06/chart' };
 const filterUri = '{02D57815-91ED-43CB-92C2-25804820EDAC}';
 const nodes = (parent:Node|undefined, name?:string, uri:string=c):Node[] =>
-  parent ? childOoxmlElements(parent,uri,name) as Node[] : [];
+  parent ? childOoxmlElements(parent,uri,name) : [];
 const child = (parent:Node|undefined, name:string, uri:string=c) => nodes(parent,name,uri)[0];
 const attr = (node:Node|undefined, key='val'):string|undefined => getOoxmlAttribute(node,'',key);
 const text = (node:Node|undefined) => node?.children.map(x=>'value' in x ? x.value : '').join('');
@@ -120,7 +116,7 @@ export function scanChartExtensions(space:Node):Match[] {
       for(const fmt of nodes(item,'numFmt')) visit(fmt,{axisId});
     }
     if (!item.name.localName.endsWith('Chart')) continue;
-    for (const series of pptxChartSeriesNodes(item) as Node[]) {
+    for (const series of pptxChartSeriesNodes(item)) {
       const seriesIndex=Number(attr(child(series,'idx')));
       if (!Number.isSafeInteger(seriesIndex)) continue;
       visit(series,{seriesIndex});

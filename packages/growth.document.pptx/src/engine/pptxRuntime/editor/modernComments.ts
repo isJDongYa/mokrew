@@ -249,6 +249,6 @@ function createdMeta(nodeId: string) {
   return createNodeMeta({ nodeId, dirtyState: 'created', extensionSlots: [] });
 }
 
-function dirtyMeta(meta: Record<string, unknown>) {
+function dirtyMeta(meta: ReturnType<typeof createNodeMeta>) {
   return meta.dirtyState === 'clean' ? createNodeMeta({ ...meta, dirtyState: 'modified' }) : meta;
 }

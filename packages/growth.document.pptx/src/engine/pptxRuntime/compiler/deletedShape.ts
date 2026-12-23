@@ -26,7 +26,7 @@ export function writePptxDeletedShape(entries: Map<string, Uint8Array>, deletion
   }
 
   const removed = new Set(deletion.removedShapeIds.map(pptxLocalReferenceId));
-  const detachedEndpoints: any[] = [];
+  const detachedEndpoints: OoxmlXmlElement[] = [];
   processMarkupCompatibility({ kind:'document', children:[context.slideRoot] }, SUPPORTED_PPTX_NAMESPACES, {
     ignorePreservation:true,
     onElement(source, node: OoxmlXmlElement) {
@@ -44,11 +44,11 @@ export function writePptxDeletedShape(entries: Map<string, Uint8Array>, deletion
 }
 
 function previewEnvelope(slideRoot: OoxmlXmlElement,target: OoxmlXmlElement,kind: string) {
-  let owner;
+  let owner: OoxmlXmlElement | undefined;
   processMarkupCompatibility({kind:'document',children:[slideRoot]},SUPPORTED_PPTX_NAMESPACES,{
     ignorePreservation:true,
-    onAlternate(info: Record<string, any>,wrapper: any) {
-      const match=matchedAlternative(info as Parameters<typeof matchedAlternative>[0],wrapper);
+    onAlternate(info,wrapper) {
+      const match=matchedAlternative(info,wrapper);
       if(match?.picture===target&&match.selected.name.localName===kind)owner=wrapper;
     },
   });

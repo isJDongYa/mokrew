@@ -214,7 +214,7 @@ export function prepareClipboardGraph(ast: PresentationSnapshot, slide: Presenta
   const isSlide = (relation: Record<string, unknown>) => relation.targetMode === 'Internal' && relation.type === profile.relationshipAttributes + '/slide';
   const copied = trackParts(fragment, sourceModel,
     incoming.filter(relation => relation.targetMode === 'Internal' && !isSlide(relation)).map(relationTarget), assign);
-  const dependency = (relation: Record<string, any>, owner: string) => {
+  const dependency = (relation: import('@mokrew/document/opc/ooxml/index').OoxmlPackageRelationship, owner: string) => {
     if (relation.targetMode === 'External') return relation;
     const source = relationTarget(relation);
     const target = assigned.get(source);

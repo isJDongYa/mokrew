@@ -30,7 +30,7 @@ export const diagramEditCommands = new Set([
 
 export function editPptxDiagramAst(ast: PresentationSnapshot, slide: PresentationSlide, shape: PresentationDrawing, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries) {
   if (shape.diagram?.readOnlyReason) throw new Error('Unsupported PPTX diagram layout is read-only');
-  const original = shape.diagramMarkup;
+  const original: import('../presentation/diagramModel.js').DiagramMarkup | undefined = shape.diagramMarkup;
   if (!original?.drawing || !original.data) throw new Error('Native diagram source or drawing is unavailable');
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
   // Node text and embedded pictures affect only the logical and cached
@@ -39,25 +39,26 @@ export function editPptxDiagramAst(ast: PresentationSnapshot, slide: Presentatio
   const targeted = nodeOnly && command.anchor === undefined && command.format === undefined &&
     Object.isFrozen(original.data.syntax) && Object.isFrozen(original.drawing.syntax);
   const docs = Object.fromEntries(Object.entries(original).map(([slot, part]) => {
-    if (targeted) return [slot, (part as Record<string, any>).syntax];
+    if (targeted) return [slot, part.syntax];
     // A picture held only by the drawing has no image relationship in the
     // model. Its existing syntax can be inspected directly. The picture edit
     // still checks the model for dangling and conflicting image sources.
     const modelReadOnly = command.kind === 'presentation.replaceImage' && slot === 'data' &&
-      !(part as Record<string, any>).relationships.some((relation: Record<string, any>) => relation.type.endsWith('/image'));
+      !part.relationships.some(relation => relation.type.endsWith('/image'));
     const mutable = !nodeOnly || slot === 'drawing' || slot === 'data' && !modelReadOnly;
-    return [slot, mutable ? cloneOoxmlNode((part as Record<string, any>).syntax) : (part as Record<string, any>).syntax];
+    return [slot, mutable ? cloneOoxmlNode(part.syntax) : part.syntax];
   }));
   const parts = Object.fromEntries(Object.entries(docs).map(([slot, doc]) => [slot, root(doc)]));
   const { data, drawing } = parts;
+  if (!data || !drawing) throw new Error('Native diagram source or drawing is unavailable');
   const viewport = { ...shape.diagram.viewport, pptxBranchLayout: true };
-  const editProcess = (action: (...args: any[]) => any) => {
+  const editProcess = (action: () => void) => {
     const reverse = shape.diagram.appearance.direction === 'rtl';
     if (reverse) reflectProcess(drawing, viewport);
     action();
     if (reverse) reflectProcess(drawing, viewport);
   };
-  let edited, picture: any;
+  let edited: string[], picture: ReturnType<typeof replaceDiagramNodePicture> | undefined;
   switch (command.kind) {
     case 'presentation.replaceImage':
       picture=replaceDiagramNodePicture(ast,slide,shape,docs,profile,command,sourceEntries,targeted);
@@ -120,7 +121,7 @@ export function editPptxDiagramAst(ast: PresentationSnapshot, slide: Presentatio
   if (['presentation.insertDiagramNode','presentation.deleteDiagramNode','presentation.changeDiagramNodeLevel'].includes(command.kind!))
     refreshDiagramColors(data,drawing);
   const revised = Object.freeze(Object.fromEntries(Object.entries(original).map(([slot, part]) => [
-    slot, edited.includes(slot) ? Object.freeze({ ...(part as Record<string, any>),...picture?.bindings[slot], syntax: targeted ? docs[slot] : freezePptxTextMarkup(docs[slot]) }) : part,
+    slot, edited.includes(slot) ? Object.freeze({ ...part,...picture?.bindings[slot], syntax: targeted ? docs[slot] : freezePptxTextMarkup(docs[slot] ?? part.syntax) }) : part,
   ])));
   const markup = splitSharedDiagramMarkup(ast,slide,shape,revised as Parameters<typeof splitSharedDiagramMarkup>[3],edited as Parameters<typeof splitSharedDiagramMarkup>[4]);
   const diagram = projectCurrentPptxDiagram(picture?{...ast,...picture.resources}:ast,slide,markup,sourceEntries);
@@ -159,15 +160,15 @@ export function splitPptxDiagramAst(ast: PresentationSnapshot, slide: Presentati
     }
   }
   group.attributes.push(...declarations.values());
-  const slideRelations = ast.importedRelationships?.[slide.partPath] ?? ast.source.relationshipSets.find((set: Record<string, unknown>) => set.sourcePart === slide.partPath)?.relationships ?? [];
+  const slideRelations = ast.importedRelationships?.[slide.partPath] ?? ast.source.relationshipSets.find((set) => set.sourcePart === slide.partPath)?.relationships ?? [];
   const { dependencies } = rebasePptxDiagramSplitRelationships(group, drawing.relationships, slideRelations, slide.partPath);
   const syntax = freezePptxTextMarkup(group);
-  const textBoxes: Record<string, any> = {};
+  const textBoxes: Record<string, { syntax: OoxmlXmlElement; inheritedListStyles: readonly OoxmlXmlElement[]; inheritedBoxProperties: object }> = {};
   const [projection] = parsePptxShapeTree({
     ...projectionContext(ast, slide, sourceEntries, dependencies), shapeTree: { children: [syntax] }, relationships: dependencies,
-    captureTextBody(id: string, body: Record<string, unknown>) {
+    captureTextBody(id, body) {
       if (!id || !body) return;
-      textBoxes[id] = Object.freeze({ syntax: freezePptxTextMarkup(body as Parameters<typeof freezePptxTextMarkup>[0]),
+      textBoxes[id] = Object.freeze({ syntax: freezePptxTextMarkup(body),
         inheritedListStyles: Object.freeze([]), inheritedBoxProperties: Object.freeze({}) });
     },
   });
@@ -180,15 +181,16 @@ export function splitPptxDiagramAst(ast: PresentationSnapshot, slide: Presentati
     } : {}), meta: createNodeMeta(original ? { ...original.meta, dirtyState: 'modified' } : { nodeId, dirtyState: 'created' }),
     ...(item.children ? { children: Object.freeze(item.children.map(child => decorate(child))) } : {}) });
   };
+  if (!projection) throw new Error('PPTX diagram projection is missing');
   return { group: decorate(projection, shape), nodeIds, textBoxes,
     edit: Object.freeze({ kind:'splitDiagram', slideId:slide.id, shapeId:shape.id, syntax, relationships:Object.freeze(dependencies) }) };
 }
 
-export function projectCurrentPptxDiagram(ast: PresentationSnapshot, slide: PresentationSlide, markup: Record<string, any>, sourceEntries: OoxmlArchiveEntries) {
+export function projectCurrentPptxDiagram(ast: PresentationSnapshot, slide: PresentationSlide, markup: import('../presentation/diagramModel.js').DiagramMarkup, sourceEntries: OoxmlArchiveEntries) {
   return projectPptxDiagramDrawingMarkup(markup, projectionContext(ast, slide, sourceEntries, markup.drawing?.relationships));
 }
 
-function projectionContext(ast: PresentationSnapshot, slide: PresentationSlide, sourceEntries: OoxmlArchiveEntries, relationships: any[] = []) {
+function projectionContext(ast: PresentationSnapshot, slide: PresentationSlide, sourceEntries: OoxmlArchiveEntries, relationships: readonly import('@mokrew/document/opc/ooxml/index').OoxmlPackageRelationship[] = []) {
   const entries = new Map(sourceEntries);
   const overrides = { ...ast.source.contentTypes.overrides };
   for (const { resolvedTarget } of relationships) {
@@ -199,9 +201,10 @@ function projectionContext(ast: PresentationSnapshot, slide: PresentationSlide, 
     if (mime) overrides['/' + resolvedTarget] = mime;
   }
   return {
-    entries, packageModel: { relationshipSets: ast.source.relationshipSets,
+    entries, relationshipMap: new Map(relationships.map(item => [item.id, item])),
+    packageModel: { relationshipSets: ast.source.relationshipSets,
       contentTypes: { ...ast.source.contentTypes, overrides, overrideKeys: new Map() } },
-    addResource: (part: Record<string, unknown>) => part, theme: slide.theme,
+    addResource: (part: string) => part, theme: slide.theme,
   };
 }
 

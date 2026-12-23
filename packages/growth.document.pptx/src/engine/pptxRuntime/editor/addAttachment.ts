@@ -30,7 +30,7 @@ export function addPptxAstAttachment(ast: PresentationSnapshot, command: Present
   const folder = posix.dirname(ast.presentation.partPath);
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
   const relationships = new Set([
-    ...(ast.importedRelationships?.[slide.partPath] ?? ast.source.relationshipSets.find((set: Record<string, unknown>) => set.sourcePart === slide.partPath)?.relationships ?? []),
+    ...(ast.importedRelationships?.[slide.partPath] ?? ast.source.relationshipSets.find((set) => set.sourcePart === slide.partPath)?.relationships ?? []),
     ...(ast.mediaSourcesBySlide?.[slide.id]?.relationships ?? []),
   ].map(relation => relation.id));
   const existingPart = (candidate: any) => sourceEntries?.has(candidate) || Object.hasOwn(ast.attachmentAssets ?? {}, candidate);

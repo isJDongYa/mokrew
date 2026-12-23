@@ -51,7 +51,7 @@ import { pastePptxAstTableRange } from '../ast/tableRange.js';
 import { paintPptxAstShapeAnimation, pastePptxAstShapes } from './clipboardPaste.js';
 import { paintPptxAstShapeFormat, templateAppearance } from './shapeFormatBrush.js';
 import { applyPptxAstSlideTransition } from '../ast/slideTransition.js';
-import { editPptxTransitionMarkup, emptyPptxTransitionMarkup, projectPptxTransitionMarkup,
+import { type ProjectedTransition, editPptxTransitionMarkup, emptyPptxTransitionMarkup, projectPptxTransitionMarkup,
   validatePptxMorphOption } from '../ast/transitionMarkup.js';
 import { PPTX_STANDARD_TRANSITION_TYPES, validatePptxTransitionEffect,
   editablePptxExtensionTransition, patchPptxTransition, validatePptxExtensionTransition } from '../presentation/transitionValidation.js';
@@ -426,7 +426,7 @@ function replaceText(ast: PresentationSnapshot, command: PresentationEdit) {
   });
 }
 
-function dirtyNodeMeta(meta: Record<string, unknown>) {
+function dirtyNodeMeta(meta: ReturnType<typeof createNodeMeta>) {
   if (meta.dirtyState === 'modified') return meta;
   return createNodeMeta({ ...meta, dirtyState: 'modified' });
 }
@@ -717,8 +717,8 @@ function setDrawingExtension(ast: PresentationSnapshot, command: PresentationEdi
   if (!result) return noChange(ast);
   const { patch,summary } = result;
   if (result.partPath) {
-    const links=ast.source.relationshipSets.flatMap((owner: Record<string, unknown>)=>owner.relationships)
-      .filter((link: Record<string, unknown>)=>link.resolvedTarget===result.partPath&&link.targetMode==='Internal');
+    const links=ast.source.relationshipSets.flatMap((owner)=>owner.relationships)
+      .filter((link)=>link.resolvedTarget===result.partPath&&link.targetMode==='Internal');
     const hosts=[];
     function visit(elements: readonly PresentationDrawing[]) {
       for (const element of elements) {
@@ -1160,7 +1160,7 @@ function setEmbeddedWorkbookCells(ast: PresentationSnapshot, command: Presentati
   const part = chart ? element.sourceWorkbook.partPath : object.sourcePartPath;
   const uses = (elements: readonly PresentationDrawing[]) : number => elements.reduce((count, other) => count + Number(other.embeddedObject?.sourcePartPath === part
     || other.sourceWorkbook?.partPath === part) + (other.children ? uses(other.children) : 0), 0);
-  const owners = ast.source.relationshipSets.flatMap((set: Record<string, unknown>) => set.relationships).filter((link: Record<string, unknown>) => link.resolvedTarget === part);
+  const owners = ast.source.relationshipSets.flatMap((set) => set.relationships).filter((link) => link.resolvedTarget === part);
   if (command.dataScope !== undefined && (!chart || !['shared', 'selection'].includes(command.dataScope))) {
     throw new Error('Unsupported embedded workbook edit scope');
   }
@@ -1194,19 +1194,19 @@ function setEmbeddedWorkbookCells(ast: PresentationSnapshot, command: Presentati
   }
   const prior = ast.embeddedWorkbookEdits?.[part];
   const owner = slide.partPath;
-  const links = ast.source.relationshipSets.find((set: Record<string, unknown>) => set.sourcePart === owner)?.relationships ?? [];
+  const links = ast.source.relationshipSets.find((set) => set.sourcePart === owner)?.relationships ?? [];
   const poster = object.fallback;
-  const relation = links.find((r: Record<string, unknown>) => r.id === poster.relationshipId && r.resolvedTarget === (prior?.originalPreview ?? poster.resourceId));
-  if (!relation || !links.some((r: Record<string, unknown>) => r.id === object.relationshipId && r.resolvedTarget === part))
+  const relation = links.find((r) => r.id === poster.relationshipId && r.resolvedTarget === (prior?.originalPreview ?? poster.resourceId));
+  if (!relation || !links.some((r) => r.id === object.relationshipId && r.resolvedTarget === part))
     throw new Error('The embedded workbook owner changed');
   const child = editChartWorkbookAst(book, values);
   checkWorkbookInputs(book,child.changes);
   if (!child.changes.length) return noChange(ast);
   let preview = poster.resourceId;
   if (!prior) {
-    const links = ast.source.relationshipSets.flatMap((set: Record<string, unknown>) => set.relationships);
-    if (links.filter((r: Record<string, unknown>) => r.resolvedTarget === preview).length > 1) {
-      const reserved = new Set([...ast.resourcePaths, ...ast.source.parts.map((p: Record<string, unknown>) => p.partPath), ...links.map((r: Record<string, unknown>) => r.resolvedTarget)]);
+    const links = ast.source.relationshipSets.flatMap((set) => set.relationships);
+    if (links.filter((r) => r.resolvedTarget === preview).length > 1) {
+      const reserved = new Set([...ast.resourcePaths, ...ast.source.parts.map((p) => p.partPath), ...links.map((r) => r.resolvedTarget)]);
       const folder = posix.dirname(preview);
       for (let n = 1; reserved.has(preview); ++n) preview = posix.join(folder, 'embedded-preview-' + n + '.png');
     }
@@ -1308,7 +1308,7 @@ function editSharedChartOwners(ast: PresentationSnapshot, target: Record<string,
   const workbookPart = target.element.sourceWorkbook.partPath;
   const chartParts = new Set(owners.map(owner => owner.partPath));
   for (const links of ast.source.relationshipSets) {
-    if (!chartParts.has(links.sourcePart) && links.relationships.some((link: Record<string, unknown>) => link.resolvedTarget === workbookPart)) {
+    if (!chartParts.has(links.sourcePart) && links.relationships.some((link) => link.resolvedTarget === workbookPart)) {
       throw new Error('The shared workbook also has an unsupported owner');
     }
   }
@@ -1946,11 +1946,12 @@ function setSlideTransition(ast: PresentationSnapshot, command: PresentationEdit
       throw new TypeError('PPTX transition.durationMs must be non-negative');
     }
   }
+  const previousFields: Readonly<Record<string, ProjectedTransition[keyof ProjectedTransition]>> = previous ?? {};
   const fields = new Set([...Object.keys(previous ?? {}), ...Object.keys(desired ?? {})]
-    .filter(field => previous?.[field] !== desired?.[field]));
+    .filter(field => previousFields[field] !== desired?.[field]));
   if (!fields.size) return noChange(ast);
   const transitionMarkup = editPptxTransitionMarkup(slide.transitionMarkup ?? emptyPptxTransitionMarkup(ast, slide), desired, fields);
-  const projection = projectPptxTransitionMarkup(transitionMarkup!) as Record<string, any>;
+  const projection = projectPptxTransitionMarkup(transitionMarkup);
   const transition = projection.transition;
   const nodeId = `pptx:slide:${slide.id}`;
   const slides = replaceSlide(ast.presentation.slides, slideIndex, {
@@ -2083,7 +2084,7 @@ function setPrintProperties(ast: PresentationSnapshot, command: PresentationEdit
   if (!fields.length) return noChange(ast);
   const printProperties = Object.freeze(next);
   const partPath = ast.source.presentationPropertiesPart ?? allocatePptxPresentationPropertiesPath(
-    presentation.partPath, ast.source.parts.map((part: Record<string, unknown>) => part.partPath),
+    presentation.partPath, ast.source.parts.map((part) => part.partPath),
   );
   const handoutMasters = fields.includes('printWhat') || fields.includes('handoutOrder') ? Object.freeze(presentation.handoutMasters.map((master: any) =>
     Object.freeze({ ...master, printLayout: pptxHandoutPrintLayout(printProperties, partPath) }))) : presentation.handoutMasters;

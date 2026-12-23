@@ -7,14 +7,14 @@ const nonVisual = new Set(['nvSpPr', 'nvGrpSpPr', 'nvPicPr', 'nvCxnSpPr', 'nvGra
 
 // MS-PPTX §2.2.9. Search only the drawing's own nvPr. Never consume
 // a nested drawing's marker, a cNvPr creationId or a vendor namesake.
-type Source = (properties: Element) => Element;
+type Source = (properties: import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement) => Element;
 export function drawingModificationMarker(node: Element, source?: Source) {
   const ns = node.name.namespaceUri;
   if (ns !== OOXML_NAMESPACE.presentationml && ns !== OOXML_NAMESPACE.strictPresentationml) return;
   const extensions = childOoxmlElements(node, ns, undefined)
     .filter((child: Element) => nonVisual.has(child.name.localName))
     .flatMap((parent: Element) => childOoxmlElements(parent, ns, 'nvPr'))
-    .flatMap((properties: Element) => childOoxmlElements(source?.(properties) ?? properties, ns, 'extLst'))
+    .flatMap(properties => childOoxmlElements(source?.(properties) ?? properties, ns, 'extLst'))
     .flatMap((list: Element) => childOoxmlElements(list, ns, 'ext'))
     .filter((ext: Element) => getOoxmlAttribute(ext, '', 'uri')?.toUpperCase() === extensionUri);
   if (extensions.length !== 1) return;

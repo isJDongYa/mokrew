@@ -125,6 +125,6 @@ export function removeDrawings(elements: readonly PresentationDrawing[], removed
   return next.length === elements.length && next.every((item, index: number) => item === elements[index]) ? elements : Object.freeze(next);
 }
 
-function modified(meta: Record<string, unknown>) {
+function modified(meta: ReturnType<typeof createNodeMeta>) {
   return meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState:'modified' });
 }

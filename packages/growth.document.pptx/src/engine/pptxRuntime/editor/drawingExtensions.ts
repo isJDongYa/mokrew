@@ -4,7 +4,7 @@ import { inkContextSites } from '../ast/drawingContent.js';
 import type { DrawingExtension } from '../ast/drawingExtensions.js';
 type Fields = Readonly<Record<string, any>>;
 
-export function extensionChange(shape: Fields, command: Fields, dirty: string[]) {
+export function extensionChange(shape: Fields, command: Fields, dirty: readonly string[]) {
   const { extension, operation, host } = command;
   if (typeof extension !== 'string' || !['show','hide','remove'].includes(operation)
     || host !== undefined && typeof host !== 'string') throw new TypeError('Invalid drawing extension operation');

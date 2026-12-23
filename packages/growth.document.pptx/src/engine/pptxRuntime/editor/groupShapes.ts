@@ -269,6 +269,6 @@ function drawingGroupIdentities(ast: PresentationSnapshot, slide: PresentationSl
   return Object.freeze({ ...previous, [slide.id]: Object.freeze(groups) });
 }
 
-function modified(meta: Record<string, unknown>) {
+function modified(meta: ReturnType<typeof createNodeMeta>) {
   return meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
 }

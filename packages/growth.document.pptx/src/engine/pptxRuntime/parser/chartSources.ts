@@ -2,17 +2,13 @@ import { readChartSourceExtensions } from './chartLabelExtensions.js';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { PptxChartCache, PptxChartPoint, PptxChartSeriesSources, PptxChartSource } from '../ast/chartSources.js';
 
-type ChartNode = {
-  kind: string;
-  name: { namespaceUri: string; localName: string };
-  children: readonly (ChartNode | { kind: 'text'; value: string })[];
-};
+type ChartNode = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 const cacheNames = {
   strRef: 'strCache', numRef: 'numCache', multiLvlStrRef: 'multiLvlStrCache', strLit: 'strLit', numLit: 'numLit',
 } as const;
 
 function nodes(node: ChartNode | undefined, name?: string): ChartNode[] {
-  return node ? childOoxmlElements(node, node.name.namespaceUri, name) as ChartNode[] : [];
+  return node ? childOoxmlElements(node, node.name.namespaceUri, name) : [];
 }
 
 function child(node: ChartNode | undefined, name: string): ChartNode | undefined {

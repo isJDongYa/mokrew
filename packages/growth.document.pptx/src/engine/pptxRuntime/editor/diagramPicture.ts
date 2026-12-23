@@ -122,7 +122,8 @@ export function replaceDiagramNodePicture(ast: PresentationSnapshot,slide: Prese
     placement:{mode:'stretch',stretchBounds:emptyPictureFillBounds},
     partStem:'mokrew-diagram-'+slide.id+'-'+shape.id,relationshipStem:'rIdMokrewDiagram',
   });
-  const path=staged.fill.partPath!;
+  const path=staged.fill.partPath;
+  if (!path || !staged.asset) throw new Error('PPTX diagram picture requires a new embedded asset');
   const bindings: Record<string, any>={};
   const ids=new Set([node.id,...node.drawingIds]);
   for(const slot of ['data','drawing']) {
@@ -167,7 +168,7 @@ export function replaceDiagramNodePicture(ast: PresentationSnapshot,slide: Prese
   const resources={
     pictureFillAssets:Object.freeze({...ast.pictureFillAssets,[path]:staged.asset}),
     resourcePaths:Object.freeze([...new Set([...ast.resourcePaths,path])].sort()),
-    resourceMimeTypes:Object.freeze({...ast.resourceMimeTypes,[path]:staged.asset!.mimeType}),
+    resourceMimeTypes:Object.freeze({...ast.resourceMimeTypes,[path]:staged.asset.mimeType}),
   };
   return {bindings,resources};
 }

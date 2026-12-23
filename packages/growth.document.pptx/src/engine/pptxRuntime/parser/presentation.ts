@@ -204,13 +204,15 @@ function cleanNodeMeta(nodeId: string, locator: string) {
   });
 }
 
-function decorateElements(elements: readonly PresentationDrawing[], slide: PresentationSlide): readonly PresentationDrawing[] {
+function decorateElements(elements: readonly PresentationDrawing[], slide: Pick<PresentationSlide, 'id' | 'partPath'>): readonly PresentationDrawing[] {
   return Object.freeze(elements.map((element) => Object.freeze({
     ...element,
     ...(element.children ? { children: decorateElements(element.children, slide) } : {}),
     meta: cleanNodeMeta(`pptx:shape:${slide.id}:${element.id}`, `${slide.partPath}#shape=${element.id}`),
   })));
 }
+
+export type PptxSource = ReturnType<typeof buildPptxSource>;
 
 function buildPptxSource(entries: ReadonlyMap<string, Uint8Array>, inspection: ReturnType<typeof inspectPptxPackage>,
   resources: ReadonlySet<string>, mimeTypes: Readonly<Record<string, string>>, opaqueMarkup: PptxOpaqueMarkup[],

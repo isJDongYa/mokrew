@@ -5,6 +5,7 @@ import { processDiagramLayout } from '@mokrew/document/drawing/process-diagram';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { allDescendants, attribute, elementChildren, firstChild, insertBeforeNamedChildren, removeNode } from './editorXmlSupport.js';
 
+type Viewport = import('@mokrew/pptx-shared/drawing-frame').DrawingBounds;
 const verticalProcess = 'urn:mokrew:drawingml:layout/vertical-process/1';
 const officeColors = 'urn:microsoft.com/office/officeart/2005/8/colors/';
 const simpleStyle = 'urn:microsoft.com/office/officeart/2005/8/quickstyle/simple1';
@@ -54,7 +55,7 @@ function processDirection(model: OoxmlXmlElement) {
 
 // Mirror the card rectangle and the optional text rectangle independently.
 // The glyphs and semantic order themselves must never be reflected.
-export function reflectProcess(drawing: OoxmlXmlElement | undefined, viewport: Record<string, any>) {
+export function reflectProcess(drawing: OoxmlXmlElement, viewport: Viewport) {
   for (const shape of cachedCards(drawing!)) {
     const properties = firstChild(shape, 'spPr');
     for (const frame of [firstChild(properties, 'xfrm'), firstChild(shape, 'txXfrm')]) {
@@ -71,11 +72,11 @@ export function reflectProcess(drawing: OoxmlXmlElement | undefined, viewport: R
   return drawing;
 }
 
-export function logicalProcessDrawing(appearance: Record<string, any>, drawing: Record<string, any>, viewport: any) {
-  return appearance.direction === 'rtl' ? reflectProcess(cloneOoxmlNode(drawing) as OoxmlXmlElement | undefined, viewport) : drawing;
+export function logicalProcessDrawing(appearance: { direction?: string }, drawing: OoxmlXmlElement, viewport: Viewport) {
+  return appearance.direction === 'rtl' ? reflectProcess(cloneOoxmlNode(drawing), viewport) : drawing;
 }
 
-function changeDirection(model: OoxmlXmlElement, drawing: OoxmlXmlElement, layout: OoxmlXmlElement, viewport: any, direction: string, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+function changeDirection(model: OoxmlXmlElement, drawing: OoxmlXmlElement, layout: OoxmlXmlElement, viewport: Viewport, direction: string, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const root = presentationRoot(model);
   if (!root || attribute(layout, 'uniqueId') !== processDiagramLayout || !['rtl', 'ltr'].includes(direction))
     throw new Error('Select a horizontal SmartArt process before changing its direction');
@@ -107,7 +108,7 @@ function changeDirection(model: OoxmlXmlElement, drawing: OoxmlXmlElement, layou
   return ['data', 'drawing', 'layout'];
 }
 
-export function diagramAppearance(model: OoxmlXmlElement, drawing: Record<string, any>, layout: OoxmlXmlElement, colors?: any[], quickStyle?: any) {
+export function diagramAppearance(model: OoxmlXmlElement, drawing?: OoxmlXmlElement, layout?: OoxmlXmlElement, colors?: OoxmlXmlElement, quickStyle?: OoxmlXmlElement) {
   const layoutId = attribute(layout, 'uniqueId');
   const source = logicalProperties(model);
   const palette = colorKey(source);
@@ -122,7 +123,7 @@ export function diagramAppearance(model: OoxmlXmlElement, drawing: Record<string
   });
 }
 
-function transposeFrame(frame: OoxmlXmlElement | undefined, viewport: Record<string, any>) {
+function transposeFrame(frame: OoxmlXmlElement | undefined, viewport: Viewport) {
   const offset = firstChild(frame, 'off'), extent = firstChild(frame, 'ext');
   if (!offset || !extent) return;
   const x = Number(attribute(offset, 'x')), y = Number(attribute(offset, 'y'));
@@ -134,7 +135,7 @@ function transposeFrame(frame: OoxmlXmlElement | undefined, viewport: Record<str
   put(extent, 'cy', Math.max(1, Math.round(width * viewport.height / viewport.width)));
 }
 
-export function ensureViewport(drawing: OoxmlXmlElement | undefined, size: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml'>) {
+export function ensureViewport(drawing: OoxmlXmlElement | undefined, size: Viewport, profile: Pick<PresentationNamespaces, 'drawingml'>) {
   const tree = firstChild(drawing, 'spTree');
   let properties = firstChild(tree, 'grpSpPr');
   if (!properties) {
@@ -147,7 +148,7 @@ export function ensureViewport(drawing: OoxmlXmlElement | undefined, size: Recor
   properties.children.unshift(a('xfrm', [], [a('off', offset), a('ext', extent), a('chOff', offset), a('chExt', extent)]));
 }
 
-function changeLayout(model: OoxmlXmlElement, drawing: OoxmlXmlElement, layout: OoxmlXmlElement, viewport: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, value: string) {
+function changeLayout(model: OoxmlXmlElement, drawing: OoxmlXmlElement, layout: OoxmlXmlElement, viewport: Viewport, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, value: string) {
   const current = diagramAppearance(model, drawing, layout).layout;
   if (!current || !viewport?.width || !viewport.height || !['horizontal', 'vertical'].includes(value)) {
     throw new Error('This SmartArt layout cannot change its process orientation');
@@ -256,8 +257,9 @@ function changePalette(model: OoxmlXmlElement, drawing: OoxmlXmlElement, colors:
 }
 
 function changeStyle(model: OoxmlXmlElement, drawing: OoxmlXmlElement, quickStyle: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, key: string) {
-  if (!quickStyle || !Object.hasOwn(styles,key)) throw new Error('Select a native SmartArt quick style');
-  const style: Record<string, any> = styles[key as keyof typeof styles], properties = logicalProperties(model);
+  const style = Object.entries(styles).find(([name]) => name === key)?.[1];
+  if (!quickStyle || !style) throw new Error('Select a native SmartArt quick style');
+  const properties = logicalProperties(model);
   if (attribute(properties,'qsTypeId') === style.id) return [];
   put(properties,'qsTypeId',style.id);
   put(properties,'qsCatId','simple');
@@ -276,7 +278,7 @@ function changeStyle(model: OoxmlXmlElement, drawing: OoxmlXmlElement, quickStyl
     }
     const previous = firstChild(list,'outerShdw');
     if (previous) removeNode(list,previous);
-    if (!style.effect) continue;
+    if (!('opacity' in style)) continue;
     const alpha = profile.drawingml === OOXML_NAMESPACE.strictDrawingml ? style.opacity + '%' : style.opacity * 1000;
     const color = a('srgbClr',[plain('val','000000')],[a('alpha',[plain('val',alpha)])]);
     insertBeforeNamedChildren(list,a('outerShdw',[plain('blurRad',style.blur * 12700),
@@ -287,7 +289,7 @@ function changeStyle(model: OoxmlXmlElement, drawing: OoxmlXmlElement, quickStyl
 
 function resetStyle(model: OoxmlXmlElement, drawing: OoxmlXmlElement, colors: OoxmlXmlElement, quickStyle: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   if (!quickStyle) throw new Error('This SmartArt source has no native style');
-  const affected = new Set();
+  const affected = new Set<string>();
   const properties = logicalProperties(model);
   if (changePalette(model, drawing, colors, 'accent1')) for (const part of ['data', 'drawing', 'colors']) affected.add(part);
   const styleChanged = put(properties, 'qsTypeId', simpleStyle);
@@ -320,12 +322,14 @@ function resetStyle(model: OoxmlXmlElement, drawing: OoxmlXmlElement, colors: Oo
   return [...affected];
 }
 
-export function editDiagramAppearance(parts: Record<string, any>, viewport: any, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, command: PresentationEdit) {
+export function editDiagramAppearance(parts: Record<string, OoxmlXmlElement>, viewport: Viewport, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, command: PresentationEdit) {
   const { data, drawing, layout, quickStyle, colors } = parts;
+  if (!data || !drawing) throw new Error('Native diagram source or drawing is unavailable');
   if (command.kind === 'presentation.setDiagramLayout') {
+    if (!layout) throw new Error('Select a native SmartArt layout');
     if (command.direction !== undefined) {
       if (command.layout === undefined) return changeDirection(data, drawing, layout, viewport, command.direction, profile);
-      const changed = new Set();
+      const changed = new Set<string>();
       if (command.direction !== processDirection(data)) {
         for (const part of changeLayout(data,drawing,layout,viewport,profile,'horizontal')) changed.add(part);
         for (const part of changeDirection(data,drawing,layout,viewport,command.direction,profile)) changed.add(part);
@@ -336,9 +340,12 @@ export function editDiagramAppearance(parts: Record<string, any>, viewport: any,
     return changeLayout(data, drawing, layout, viewport, profile, command.layout);
   }
   if (command.kind === 'presentation.setDiagramPalette') {
-    const slots = command.quickStyle !== undefined ? changeStyle(data,drawing,quickStyle,profile,command.quickStyle) : [];
+    if (command.quickStyle !== undefined && !quickStyle) throw new Error('Select a native SmartArt quick style');
+    const slots = command.quickStyle !== undefined && quickStyle ? changeStyle(data,drawing,quickStyle,profile,command.quickStyle) : [];
     if (command.palette === undefined && command.quickStyle !== undefined) return slots;
+    if (!colors) throw new Error('Select a native SmartArt palette');
     return changePalette(data,drawing,colors,command.palette) ? [...new Set([...slots,'data','drawing','colors'])] : slots;
   }
+  if (!colors || !quickStyle) throw new Error('Missing SmartArt palette or style');
   return resetStyle(data, drawing, colors, quickStyle, profile);
 }

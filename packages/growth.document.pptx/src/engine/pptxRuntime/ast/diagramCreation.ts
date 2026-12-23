@@ -13,8 +13,7 @@ export const pptxDiagramCreationSlots = Object.freeze({
 
 export type PptxDiagramPartSlot = keyof typeof pptxDiagramCreationSlots;
 export type PptxDiagramPartPaths = Readonly<Record<PptxDiagramPartSlot, string>>;
-type Relationship = Readonly<{ id: string; type: string; targetMode: string; target: string; resolvedTarget?: string }>;
-type MarkupPart = Readonly<{ partPath: string; syntax: unknown; relationships: readonly Relationship[] }>;
+type MarkupPart = import('../presentation/diagramModel.js').DiagramMarkup[string];
 
 type Source = Readonly<{
   presentationPart: string;

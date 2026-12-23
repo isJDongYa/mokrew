@@ -44,7 +44,7 @@ export function activePptxMathDrawing(syntax: Syntax) {
       if (original.name.localName === 'txBody') textSources.set(effective, original);
     },
   });
-  const [shape] = result.children as Syntax[];
+  const [shape] = result.children;
   if (shape?.kind !== 'element' || shape.name.localName !== 'sp') throw new Error('PPTX equation has no active drawing');
   return { shape, textSources };
 }

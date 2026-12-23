@@ -262,10 +262,12 @@ function editCaption(ast: PresentationSnapshot, slide: PresentationSlide, shape:
   };
 }
 
-function usedRelationshipIds(ast: PresentationSnapshot, slide: PresentationSlide, info: Record<string, unknown>) {
+function usedRelationshipIds(ast: PresentationSnapshot, slide: PresentationSlide, info: {
+  relationships?: readonly { id: string }[];
+} | undefined) {
   const authored = info?.relationships ?? ast.source.relationshipSets
-    .find((set: Record<string, unknown>) => set.sourcePart === slide.partPath)?.relationships ?? [];
-  const occupied = new Set(authored.map((link: Record<string, unknown>) => link.id));
+    .find((set) => set.sourcePart === slide.partPath)?.relationships ?? [];
+  const occupied = new Set(authored.map((link) => link.id));
   for (const edit of Object.values(ast.mediaResourceChanges?.[slide.id] ?? {})) {
     for (const link of [(edit as Record<string, any>).poster, ...((edit as Record<string, any>).captions ?? [])]) if (link) occupied.add(link.relationshipId);
     if ((edit as Record<string, any>).source?.legacyRelationshipId) occupied.add((edit as Record<string, any>).source.legacyRelationshipId);
@@ -288,7 +290,7 @@ function makeAsset(ast: PresentationSnapshot, slideId: string, shapeId: string, 
   const token = sha256Hex(bytes).slice(0, 24);
   const stem = `mokrew-${role}-${slideId}-${shapeId}-${token}`;
   const source = new Set([
-    ...ast.source.parts.map((part: Record<string, unknown>) => part.partPath), ...Object.keys(ast.importedSlideAssets ?? {}),
+    ...ast.source.parts.map((part) => part.partPath), ...Object.keys(ast.importedSlideAssets ?? {}),
   ]);
   const dataBase64 = Buffer.from(bytes).toString('base64');
   const content = Object.freeze({ mimeType, dataBase64 });
@@ -309,7 +311,7 @@ function findShape(elements: readonly PresentationDrawing[], id: string): Presen
   }
 }
 
-function editElementList(elements: readonly PresentationDrawing[], id: string, properties: Record<string, unknown>, meta?: Record<string, unknown>): readonly PresentationDrawing[] {
+function editElementList(elements: readonly PresentationDrawing[], id: string, properties: Record<string, unknown>, meta?: ReturnType<typeof createNodeMeta>): readonly PresentationDrawing[] {
   let changed = false;
   const next = elements.map(shape => {
     if (shape.id === id) {

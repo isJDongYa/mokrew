@@ -706,8 +706,8 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
   }
   const { assets, entries, relationshipMap, contentTypes } = picture;
   const addResource = (path: string) => path;
-  const direct = parsePptxTextBody(effective, slide.theme, relationshipMap as Parameters<typeof parsePptxTextBody>[2], addResource, {
-    entries, relationshipMap, packageModel: { contentTypes }, addResource,
+  const direct = parsePptxTextBody(effective, slide.theme, relationshipMap, addResource, {
+    entries, relationshipMap, packageModel: { contentTypes, relationshipSets: ast.source.relationshipSets }, addResource,
   }, native?.inheritedListStyles);
   const boxChange = command.kind === 'presentation.setTextBoxProperties';
   const textBody = Object.freeze({
@@ -777,7 +777,7 @@ export function projectPptxLayoutMarkup(ast: PresentationSnapshot, slide: Presen
   const context = { entries, relationshipMap, packageModel: { contentTypes, relationshipSets: ast.source.relationshipSets }, addResource };
   return {
     text(syntax: OoxmlXmlElement, styles?: any[]) {
-      return parsePptxTextBody(projectTextBodyMarkup(syntax, nativeSlide), theme, relationshipMap as Parameters<typeof parsePptxTextBody>[2], addResource, context, styles);
+      return parsePptxTextBody(projectTextBodyMarkup(syntax, nativeSlide), theme, relationshipMap, addResource, context, styles);
     },
     background(markup: OoxmlXmlNode) {
       return parsePptxBackground({ children: [markup] } as OoxmlXmlElement, theme, context);
@@ -878,7 +878,7 @@ function updateTextShape(elements: readonly PresentationDrawing[], id: string, u
   return next.every((element: unknown, index: number) => element === elements[index]) ? elements : Object.freeze(next);
 }
 
-function dirtyMeta(meta: Record<string, unknown>) {
+function dirtyMeta(meta: ReturnType<typeof createNodeMeta>) {
   return meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
 }
 

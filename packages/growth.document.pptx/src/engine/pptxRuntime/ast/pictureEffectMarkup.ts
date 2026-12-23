@@ -26,7 +26,7 @@ export function isPictureBlipExtension(node: Syntax, namespace: string) {
   return node.kind === 'element' && node.name?.namespaceUri === namespace && node.name.localName === 'extLst';
 }
 
-export function readPptxPictureEffectMarkup(blip: Syntax, effects: readonly EffectNode[], source: (node: Syntax) => Syntax): PictureEffectMarkup {
+export function readPptxPictureEffectMarkup<T extends Syntax>(blip: T, effects: readonly { node: T; value: PictureEffect }[], source: (node: T) => T): PictureEffectMarkup {
   const raw = source(blip);
   const namespace = raw.name!.namespaceUri;
   // The extension list owns resources and is maintained by the picture source compiler.

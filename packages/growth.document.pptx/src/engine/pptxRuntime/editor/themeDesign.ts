@@ -107,10 +107,10 @@ function reprojectDesign(ast: PresentationSnapshot, replacements: Map<string, an
   const oldLayouts = new Map(presentation.layouts.map((layout: Record<string, unknown>) => [layout.partPath, layout]));
   const textBodies = { ...ast.textBodiesBySlide };
   const resources = new Map();
-  const addResource = (part: Record<string, unknown>, mime: unknown) => { resources.set(part, mime); return part; };
+  const addResource = (part: string, mime: unknown) => { resources.set(part, mime); return part; };
   const aliases = Object.entries(ast.themeCopyOrigins ?? {}).flatMap(([destination, original]) => {
-    const source = ast.source.relationshipSets.find((set: Record<string, unknown>) => set.sourcePart === original);
-    return source ? [{ sourcePart: destination, relationships: source.relationships }] : [];
+    const source = ast.source.relationshipSets.find((set) => set.sourcePart === original);
+    return source ? [{ ...source, sourcePart: destination }] : [];
   });
   const design = { ...ast, source: { ...ast.source, relationshipSets: [...ast.source.relationshipSets, ...aliases] },
     presentation: { ...presentation, themes } };

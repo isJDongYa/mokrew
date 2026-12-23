@@ -71,7 +71,7 @@ export function removePptxInkDrawing(root: OoxmlXmlElement, target: OoxmlXmlElem
     return references;
   }
   // In a carrier with neighboring objects remove only representations sharing the ink's native identity.
-  const references = new Set();
+  const references = new Set<string>();
   for (const { branch, children } of members) {
     for (const child of children) {
       if (child !== target && shapeIdentity(child) !== inkId) continue;

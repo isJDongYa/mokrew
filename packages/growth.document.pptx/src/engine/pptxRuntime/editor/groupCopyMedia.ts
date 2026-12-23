@@ -6,9 +6,9 @@ export function capturePptxGroupMedia(ast: PresentationSnapshot, slide: Presenta
     .filter(shape => shape.type === 'video' || shape.type === 'audio');
   if (!active.length) return undefined;
   const sourcePart = ast.textBodiesBySlide[slide.id]?.sourcePart ?? slide.partPath;
-  const authored = ast.importedRelationships?.[sourcePart] ?? ast.source.relationshipSets.find((set: Record<string, unknown>) => set.sourcePart === sourcePart)?.relationships ?? [];
+  const authored = ast.importedRelationships?.[sourcePart] ?? ast.source.relationshipSets.find((set) => set.sourcePart === sourcePart)?.relationships ?? [];
   const occupied = new Set([
-    ...authored.map((link: Record<string, unknown>) => link.id),
+    ...authored.map((link) => link.id),
     ...(ast.mediaSourcesBySlide[slide.id]?.relationships ?? []).map((link: Record<string, unknown>) => link.id),
   ]);
   const changes: Record<string, any> = {};

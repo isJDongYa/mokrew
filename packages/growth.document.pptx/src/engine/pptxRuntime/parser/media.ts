@@ -1,3 +1,5 @@
+import type { DrawingContext } from '../presentation/drawingModel.js';
+import { compactPptxFields } from '../ast/dictionary.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -24,16 +26,16 @@ function link(node: OoxmlXmlElement, name: string) {
   return node?.attributes.find(({ name: key }) => key.localName === name
     && (standardRelationships as readonly string[]).includes(key.namespaceUri))?.value;
 }
-function compact(fields: Record<string, unknown>) {
-  return Object.freeze(Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)));
+function compact<T extends object>(fields: T) {
+  return Object.freeze(compactPptxFields(fields));
 }
 function blobRelationship(node: OoxmlXmlElement | undefined) {
   // CT_Media and CT_Track give r:link precedence when both attributes exist.
   return link(node!, 'link') ?? link(node!, 'embed');
 }
 
-function readSource(context: Record<string, any>, relationshipId: string, expectedKinds: string[], allowMediaExtension = false) {
-  const relation = context.relationshipMap.get(relationshipId);
+function readSource(context: DrawingContext, relationshipId: string, expectedKinds: string[], allowMediaExtension = false) {
+  const relation = relationshipId ? context.relationshipMap.get(relationshipId) : undefined;
   if (!relation || !expectedKinds.some(kind => standardRelationships.some(namespace => relation.type === namespace + '/' + kind))
       && !(allowMediaExtension && relation.type === MEDIA_RELATIONSHIP_TYPE)) return undefined;
   if (relation.targetMode === 'External') return { externalSource: relation.target, relationshipId };
@@ -43,13 +45,13 @@ function readSource(context: Record<string, any>, relationshipId: string, expect
   return { part, mimeType, relationshipId };
 }
 
-function readCaptions(tracks: OoxmlXmlElement | undefined, context: Record<string, any>) {
+function readCaptions(tracks: OoxmlXmlElement | undefined, context: DrawingContext) {
   const ns = OOXML_NAMESPACE.powerpoint2017MediaTracks;
   const list = child(tracks, ns, 'trackLst');
   if (!tracks) return undefined;
   return Object.freeze((list ? childOoxmlElements(list, ns, 'track') : []).map(track => {
     const relationshipId = blobRelationship(track);
-    const relation = context.relationshipMap.get(relationshipId);
+    const relation = relationshipId ? context.relationshipMap.get(relationshipId) : undefined;
     const recognized = relation?.type === PPTX_MEDIA_TRACK_RELATIONSHIP;
     const part = recognized && relation.targetMode === 'Internal' && context.entries.has(relation.resolvedTarget)
       ? relation.resolvedTarget : undefined;
@@ -63,7 +65,7 @@ function readCaptions(tracks: OoxmlXmlElement | undefined, context: Record<strin
   }));
 }
 
-export function parsePptxMediaPicture(picture: OoxmlXmlElement, blip: OoxmlXmlElement | undefined, context: Record<string, any>) {
+export function parsePptxMediaPicture(picture: OoxmlXmlElement, blip: OoxmlXmlElement | undefined, context: DrawingContext) {
   const pml = picture.name.namespaceUri;
   const drawing = pml === OOXML_NAMESPACE.strictPresentationml ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
   const { nonVisual, media, narration, tracks } = mediaExtensionSites(picture);
@@ -79,7 +81,7 @@ export function parsePptxMediaPicture(picture: OoxmlXmlElement, blip: OoxmlXmlEl
   const sameSource = modern && legacy && (modern.part ? modern.part === legacy.part : modern.externalSource === legacy.externalSource);
   const active = sameSource ? legacy : modern ?? legacy;
   const type = explicitType ?? (active?.mimeType?.startsWith('audio/')
-    || context.relationshipMap.get(active?.relationshipId)?.type.endsWith('/audio') ? 'audio' : 'video');
+    || active && context.relationshipMap.get(active.relationshipId)?.type.endsWith('/audio') ? 'audio' : 'video');
   const relationshipId = legacyId ?? mediaExtensionRelationshipId;
   const posterRelationshipId = link(blip!, 'embed') ?? link(blip!, 'link');
   const poster = readSource(context, posterRelationshipId!, ['image']);
@@ -151,7 +153,7 @@ export function parsePptxMediaPlayback(timing: OoxmlXmlElement | undefined) {
     const startTarget = child(child(start, pml, 'tgtEl'), pml, 'spTgt');
     const canStartOnLoad = start && !read(start, 'evt') && !childOoxmlElements(start).length && delay !== undefined;
     const startsOnClick = read(start, 'evt') === 'onClick' && read(startTarget, 'spid') === shapeId;
-    const defaults: Record<string, any> = pptxMediaPlaybackDefaults(kind);
+    const defaults = pptxMediaPlaybackDefaults(kind);
     output.set(shapeId, compact({
       ...defaults,
       volume: volumePercentage(read(common, 'vol'), defaults.volume),
@@ -166,8 +168,8 @@ export function parsePptxMediaPlayback(timing: OoxmlXmlElement | undefined) {
       rewind: read(timeNode, 'fill') === 'remove',
       autoplay: canStartOnLoad ? true : startsOnClick ? false : undefined,
       startDelayMs: canStartOnLoad ? delay : undefined,
-      ...(kind === 'video' ? { fullScreen: boolean(read(node, 'fullScrn'), defaults.fullScreen) }
-        : { narration: boolean(read(node, 'isNarration'), defaults.narration) }),
+      ...(kind === 'video' ? { fullScreen: boolean(read(node, 'fullScrn'), 'fullScreen' in defaults && defaults.fullScreen) }
+        : { narration: boolean(read(node, 'isNarration'), 'narration' in defaults && defaults.narration) }),
     }));
   });
   return output;

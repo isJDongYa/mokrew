@@ -433,9 +433,9 @@ function materializePresentationProperties(entries: Map<string, Uint8Array>, ast
     kind: 'presentation.setViewProperties', ...ast.presentation.viewProperties,
   }, { fields: ast.dirtyFields?.[viewPropertiesId] });
   if (dirtyNodeIds.has(PPTX_PRINT_PROPERTIES_NODE)) {
-    writePptxPrintProperties(entries, ast.presentation.printProperties, ast.dirtyFields[PPTX_PRINT_PROPERTIES_NODE]);
+    writePptxPrintProperties(entries, ast.presentation.printProperties, ast.dirtyFields[PPTX_PRINT_PROPERTIES_NODE] ?? []);
   }
-  if (dirtyNodeIds.has(PPTX_DEFAULTS_NODE)) writeDocumentDefaults(entries, ast.presentation as Parameters<typeof writeDocumentDefaults>[1], ast.dirtyFields[PPTX_DEFAULTS_NODE]);
+  if (dirtyNodeIds.has(PPTX_DEFAULTS_NODE)) writeDocumentDefaults(entries, ast.presentation as Parameters<typeof writeDocumentDefaults>[1], ast.dirtyFields[PPTX_DEFAULTS_NODE] ?? []);
 }
 
 function flattenElements(elements: readonly PresentationDrawing[]): PresentationDrawing[] {

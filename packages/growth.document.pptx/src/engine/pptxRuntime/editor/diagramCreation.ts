@@ -78,7 +78,7 @@ export function createPptxAstDiagram(ast: PresentationSnapshot, command: Present
       resolvedTarget:parts.drawing,target:relativeTarget(parts.data,parts.drawing),
     }));
     return [slot, Object.freeze({
-      partPath:parts[slot as keyof typeof parts], syntax:freezePptxTextMarkup({kind:'document',children:[element]}),
+      partPath:parts[slot as keyof typeof parts], syntax:freezePptxTextMarkup({kind:'document' as const,children:[element]}),
       relationships:Object.freeze(relationships),
     })];
   })));
@@ -134,7 +134,7 @@ export function createPptxAstDiagram(ast: PresentationSnapshot, command: Present
   });
 }
 
-function modified(meta: Record<string, unknown>) {
+function modified(meta: ReturnType<typeof createNodeMeta>) {
   return meta.dirtyState === 'created' || meta.dirtyState === 'modified' ? meta : createNodeMeta({...meta,dirtyState:'modified'});
 }
 
@@ -147,9 +147,9 @@ function unionBounds(shapes: readonly PresentationDrawing[]) {
 }
 
 function allocateDiagramRelationshipIds(ast: PresentationSnapshot, slideId: string, shapeId: string) {
-  const used = new Set(ast.source.relationshipSets.flatMap((set: Record<string, any>)=>set.relationships.map((relation: Record<string, any>)=>relation.id)));
+  const used = new Set(ast.source.relationshipSets.flatMap((set)=>set.relationships.map((relation)=>relation.id)));
   for (const edit of ast.shapeStructureEdits) {
-    if (edit.kind === 'insertDiagram') for (const id of Object.values(edit.relationshipIds)) used.add(id);
+    if (edit.kind === 'insertDiagram') for (const id of Object.values(edit.relationshipIds)) if (typeof id === "string") used.add(id);
   }
   return Object.freeze(Object.fromEntries(Object.keys(pptxDiagramCreationSlots).map(slot => {
     const base = 'rIdMokrewDiagram' + slideId + '_' + shapeId + '_' + slot;

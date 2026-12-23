@@ -1,3 +1,4 @@
+type ModernCommentContext = ReturnType<typeof modernEditContext>;
 import type { PresentationDrawing, PresentationEdit, PresentationSlide } from '../presentationTypes.js';
 import type {
   OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlDocument, OoxmlXmlElement,
@@ -515,7 +516,7 @@ function modernCommentPartForSlide(entries: OoxmlArchiveEntries, packageModel: P
   return { relationship, extension: extension[0], partPath, document, root: partRoot, slideDocument, slideRoot };
 }
 
-function ensureModernAuthor(entries: Map<string, Uint8Array>, context: Record<string, any>, { id, name, initials, userId, providerId }: Record<string, any>) {
+function ensureModernAuthor(entries: Map<string, Uint8Array>, context: ModernCommentContext, { id, name, initials, userId, providerId }: Record<string, any>) {
   const target = ensureModernAuthorPart(entries, context);
   const existing = elementChildrenInNamespace(target.root, 'author', PPTX_MODERN_COMMENTS_NAMESPACE)
     .find((author) => attribute(author, 'id')?.toUpperCase() === id);
@@ -532,7 +533,7 @@ function ensureModernAuthor(entries: Map<string, Uint8Array>, context: Record<st
   writeArchiveText(entries, target.partPath, serializeOoxmlXml(target.document as OoxmlXmlDocument));
 }
 
-function ensureModernAuthorPart(entries: Map<string, Uint8Array>, context: Record<string, any>) {
+function ensureModernAuthorPart(entries: Map<string, Uint8Array>, context: ModernCommentContext) {
   const relationships = pptxRelationshipsFor(context.inspection.packageModel, context.inspection.parts.presentation)
     .filter(({ type }) => type === PPTX_MODERN_AUTHORS_RELATIONSHIP);
   if (relationships.length > 1) throw new Error('PPTX has multiple modern comment author relationships');
@@ -557,7 +558,7 @@ function ensureModernAuthorPart(entries: Map<string, Uint8Array>, context: Recor
   return { partPath, document, root: root(document as OoxmlXmlDocument) };
 }
 
-function ensureModernCommentPart(entries: Map<string, Uint8Array>, context: Record<string, any>) {
+function ensureModernCommentPart(entries: Map<string, Uint8Array>, context: ModernCommentContext) {
   const existing = modernCommentPartForSlide(entries, context.inspection.packageModel, context.slide, { required: false });
   if (existing) return existing;
   const partPath = allocatePptxModernCommentPath(entries, context.inspection.parts.presentation, 'comments');
@@ -687,7 +688,7 @@ function modernReply(comment: OoxmlXmlElement, replyId: string) {
   return reply;
 }
 
-function removeModernCommentPart(entries: Map<string, Uint8Array>, context: Record<string, any>, target: Record<string, any>) {
+function removeModernCommentPart(entries: Map<string, Uint8Array>, context: ModernCommentContext, target: Record<string, any>) {
   updateOoxmlRelationships(entries, context.slide.partPath, { removeIds: [target.relationship.id] });
   const slideDocument = target.slideDocument;
   const slideRoot = target.slideRoot;

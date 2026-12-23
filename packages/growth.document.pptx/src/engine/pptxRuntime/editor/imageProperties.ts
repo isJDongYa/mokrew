@@ -117,7 +117,7 @@ function addDirtyFields(current: any, nodeId: string, fields: any[]) {
   });
 }
 
-function dirtyNodeMeta(meta: Record<string, any>) {
+function dirtyNodeMeta(meta: ReturnType<typeof createNodeMeta>) {
   if (meta.dirtyState === 'modified' || meta.dirtyState === 'created') return meta;
   return createNodeMeta({ ...meta, dirtyState: 'modified' });
 }

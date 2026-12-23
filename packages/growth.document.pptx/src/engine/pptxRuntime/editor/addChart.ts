@@ -11,8 +11,8 @@ export function addPptxAstChart(ast: PresentationSnapshot, command: Presentation
   const placement = pptxContentPlacement(ast, slide, command, 'chart');
   const { id, bounds, placeholder } = placement;
   const seed = newPptxChartSpec(command, ast.source.conformance === 'strict');
-  const baseline = new Set((ast.source.relationshipSets.find((set: Record<string, unknown>) => set.sourcePart === slide.partPath)?.relationships ?? [])
-    .map((relation: Record<string, unknown>) => relation.id));
+  const baseline = new Set((ast.source.relationshipSets.find((set) => set.sourcePart === slide.partPath)?.relationships ?? [])
+    .map((relation) => relation.id));
   const stem = `rIdMokrewChart${slide.id}_${id}`;
   let relationshipId = stem;
   for (let suffix = 1; baseline.has(relationshipId); suffix++) relationshipId = stem + '_' + suffix;

@@ -160,15 +160,15 @@ function validateReplacement(picture: PresentationDrawing | undefined, command: 
 
 function prepareSources(ast: PresentationSnapshot, id: string, asset: Record<string, any>, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries) {
   const directory = posix.join(posix.dirname(ast.presentation.partPath), 'media');
-  const usedParts = new Set([...ast.source.parts.map((part: Record<string, unknown>) => part.partPath), ...Object.keys(ast.pictureAssets ?? {})]);
+  const usedParts = new Set([...ast.source.parts.map((part) => part.partPath), ...Object.keys(ast.pictureAssets ?? {})]);
   // Missing targets are reserved too. A new image must not silently repair an
   // unrelated drawing that happened to reference the same absent path.
   for (const set of ast.source.relationshipSets) for (const link of set.relationships) {
-    if (link.targetMode === 'Internal') usedParts.add(link.resolvedTarget.split(/[?#]/u, 1)[0]);
+    if (link.targetMode === 'Internal') usedParts.add(link.resolvedTarget.split(/[?#]/u, 1)[0] ?? link.resolvedTarget);
   }
   // A duplicated slide can already own picture relationships staged on the
   // source slide. Reserve both original and staged IDs across the presentation.
-  const usedIds = new Set(ast.source.relationshipSets.flatMap((set: Record<string, any>) => set.relationships.map((relation: Record<string, any>) => relation.id)));
+  const usedIds = new Set(ast.source.relationshipSets.flatMap((set) => set.relationships.map((relation) => relation.id)));
   for (const source of Object.values(ast.pictureAssets ?? {})) usedIds.add((source as Record<string, any>).relationshipId);
   // One part can back multiple pictures. Keep a separate slide relationship
   // for each drawing so that retiring one source cannot detach another.
@@ -224,11 +224,11 @@ function pictureReference(slide: PresentationSlide, source: Record<string, any>)
 
 function projectInsertedPicture(syntax: Readonly<OoxmlXmlElement>, slide: PresentationSlide, sources: readonly any[], profile: Pick<PresentationNamespaces, 'relationshipAttributes'>) {
   const [picture] = parsePptxShapeTree({
-    shapeTree: { children: [syntax] }, theme: slide.theme, addResource: (part: Record<string, unknown>) => part, pictureMarkupSource: (node: Record<string, unknown>) => node,
+    shapeTree: { children: [syntax] }, theme: slide.theme, addResource: part => part, pictureMarkupSource: node => node,
     entries: new Map(sources.map(source => [source.partPath, Buffer.from(source.dataBase64, 'base64')])),
     relationships: sources.map(source => ({ ...pictureReference(slide, source), id: source.relationshipId,
       type: `${profile.relationshipAttributes}/image`, resolvedTarget: source.partPath })),
-    packageModel: { contentTypes: { defaults: {}, overrides: Object.fromEntries(sources.map(source => ['/' + source.partPath, source.mimeType])) } },
+    packageModel: { relationshipSets: [], contentTypes: { defaults: {}, overrides: Object.fromEntries(sources.map(source => ['/' + source.partPath, source.mimeType])) } },
   });
   return picture;
 }

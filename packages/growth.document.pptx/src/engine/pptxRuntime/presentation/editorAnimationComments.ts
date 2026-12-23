@@ -1,3 +1,4 @@
+import type { SlideEditContext } from '../presentation/editorXmlSupport.js';
 import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import * as path from 'node:path';
@@ -24,22 +25,22 @@ import { relationshipReferences } from './editorSlideLifecycle.js';
 import { powerpoint2010Media } from './editorXmlSupport.js';
 import { applyPptxTimingTreeEdit, removeAnimationsForShape } from '../editor/timingTree.js';
 export function applyPptxAnimationEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
-  const context = slideEditContext(entries, command.slideId) as ReturnType<typeof slideEditContext> & Partial<{ requireShape: any; hasTextShape: (id: string) => boolean; requireMediaBookmark: any }>;
-  context.requireShape = (id: string) => requiredShape(context.slideRoot, id);
-  context.hasTextShape = (id: string) => !!firstChild(context.requireShape(id), 'txBody');
-  context.requireMediaBookmark = (shapeId: string, name: string) => {
-    const picture = context.requireShape(shapeId);
+  const context = slideEditContext(entries, command.slideId);
+  const requireShape = (id: string) => requiredShape(context.slideRoot, id);
+  const hasTextShape = (id: string) => !!firstChild(requireShape(id), 'txBody');
+  const requireMediaBookmark = (shapeId: string, name: string) => {
+    const picture = requireShape(shapeId);
     mediaShapeKind(context, picture);
     const media = powerpoint2010Media(picture);
     if (!elementChildren(firstChild(media, 'bmkLst'), 'bmk').some(bookmark => attribute(bookmark, 'name') === name)) {
       throw new Error(`PPTX media bookmark was not found: ${name}`);
     }
   };
-  applyPptxTimingTreeEdit(context, command);
+  applyPptxTimingTreeEdit({ ...context, requireShape, hasTextShape, requireMediaBookmark }, command);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
-function mediaShapeKind(context: Record<string, any>, picture: OoxmlXmlElement) {
+function mediaShapeKind(context: SlideEditContext, picture: OoxmlXmlElement) {
   if (picture.name.localName !== 'pic') throw new TypeError('PPTX media playback target must be a picture shape');
   const mediaElement = ['audioFile', 'wavAudioFile', 'videoFile', 'quickTimeFile', 'media']
     .map((localName) => firstDescendant(picture, localName))
@@ -50,7 +51,7 @@ function mediaShapeKind(context: Record<string, any>, picture: OoxmlXmlElement) 
   if (['audioFile', 'wavAudioFile'].includes(mediaElement?.name.localName!) || relationshipKind === 'audio') return 'audio';
   if (relationship?.resolvedTarget && ooxmlContentTypeForPart(context.inspection.packageModel.contentTypes, relationship.resolvedTarget)
     ?.startsWith('audio/')) return 'audio';
-  if (mediaElement || ['media', 'video'].includes(relationshipKind)) return 'video';
+  if (mediaElement || relationshipKind === 'media' || relationshipKind === 'video') return 'video';
   throw new TypeError('PPTX media playback target is not audio or video');
 }
 
@@ -117,7 +118,7 @@ export function applyPptxAddCommentEdit(entries: Map<string, Uint8Array>, comman
   const lastIndex = Number(attribute(author.element, 'lastIdx')) || 0;
   setOoxmlAttribute(author.element, ooxmlName('', 'lastIdx', ''), String(Math.max(lastIndex, Number(index))));
   writeArchiveText(entries, authors.partPath, serializeOoxmlXml(authors.document as OoxmlXmlDocument));
-  if (options.authorOnly) return;
+  if (!('slide' in context)) return;
   const target = ensureSlideCommentsPart(entries, context);
   target.root.children.push(createCommentElement(context.inspection.profile, {
     authorId: author.id,
@@ -217,7 +218,7 @@ function pptxCommentDocuments(entries: OoxmlArchiveEntries, inspection: Record<s
   });
 }
 
-function ensureCommentAuthorsPart(entries: Map<string, Uint8Array>, context: Record<string, any>) {
+function ensureCommentAuthorsPart(entries: Map<string, Uint8Array>, context: Pick<SlideEditContext, 'inspection'>) {
   const existing = context.inspection.parts.commentAuthors;
   if (existing) {
     const document = parseOoxmlXml(readArchiveText(entries, existing.partPath), existing.partPath);
@@ -275,11 +276,11 @@ function nextCommentIndex(author: OoxmlXmlElement, commentDocuments: any[], auth
   return String(Math.max(0, ...values) + 1);
 }
 
-function ensureSlideCommentsPart(entries: Map<string, Uint8Array>, context: Record<string, any>) {
+function ensureSlideCommentsPart(entries: Map<string, Uint8Array>, context: SlideEditContext) {
   const relationships = context.slide.relationships.filter(({ type }: { type: string }) => type === `${context.inspection.profile.documentRelationships}/comments`);
   if (relationships.length > 1) throw new Error(`PPTX slide has multiple comment relationships: ${context.slide.partPath}`);
-  if (relationships.length === 1) {
-    const relationship = relationships[0];
+  const [relationship] = relationships;
+  if (relationship) {
     if (relationship.targetMode !== 'Internal' || !entries.has(relationship.resolvedTarget)) {
       throw new Error(`PPTX slide comment relationship is invalid: ${context.slide.partPath}`);
     }

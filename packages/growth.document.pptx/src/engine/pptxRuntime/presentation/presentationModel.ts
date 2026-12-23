@@ -1,3 +1,4 @@
+import { compactPptxFields as compact } from '../ast/dictionary.js';
 import { PptxParseError } from '../parser/diagnostics.js';
 import type { PresentationDrawing, PresentationNamespaces, PresentationTheme } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -55,7 +56,7 @@ const DEFAULT_NOTES_SIZE = Object.freeze({ width: 6_858_000, height: 9_144_000 }
 const SECTION_EXTENSION_URI = '{521415D9-36F7-43E2-AB2F-B90AF26B5E84}';
 const LEGACY_COMMENT_PRESENCE_EXTENSION_URI = '{19B8F6BF-5375-455C-9EA6-DF929625EA0E}';
 
-export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, addResource: (partPath: string, mime: string) => string = () => '', inspection = inspectPptxPackage(entries),
+export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, addResource: (partPath: string, mime?: string) => string = () => '', inspection = inspectPptxPackage(entries),
   readMarkup = (partPath: string | undefined) => readPptxMarkupPart(entries, partPath!), captureSlideText: (slideId: string, text: Record<string, any>) => void, captureSlideMedia: any, captureTextInheritance: (...args: any[]) => any,
   selectedSlideIds: ReadonlySet<string> | undefined, incomingMarkup: ReadonlyMap<string, unknown> | undefined, captureExtensions?: any) {
   const { packageModel, parts, profile } = inspection;
@@ -633,7 +634,7 @@ function effectivePartTheme(entries: OoxmlArchiveEntries, relationships: readonl
   return pptxThemeWithColorMap(variant, colorMap);
 }
 
-function parseNotes(entries: OoxmlArchiveEntries, readMarkup: (...args: any[]) => any, packageModel: unknown, slideRecord: Record<string, any>, profile: PresentationNamespaces, addResource: unknown, slideTheme: unknown, notesMastersByPart: Map<string, any>) {
+function parseNotes(entries: OoxmlArchiveEntries, readMarkup: (...args: any[]) => any, packageModel: Parameters<typeof parsePptxShapeTree>[0]['packageModel'], slideRecord: Record<string, any>, profile: PresentationNamespaces, addResource: Parameters<typeof parsePptxShapeTree>[0]['addResource'], slideTheme: PresentationTheme, notesMastersByPart: Map<string, any>) {
   const relation = slideRecord.relationships.find(({ type }: { type: string }) => type === `${profile.documentRelationships}/notesSlide`);
   if (!relation || relation.targetMode !== 'Internal' || !entries.has(relation.resolvedTarget)) {
     return Object.freeze({ partPath: undefined, text: '', elements: Object.freeze([]), inheritedElements: Object.freeze([]) });
@@ -925,10 +926,6 @@ function relationshipAttribute(node: OoxmlXmlElement | undefined, localName: str
 
 function attribute(node: OoxmlXmlElement | undefined, localName: string | undefined) {
   return node?.attributes.find(({ name }) => name.localName === localName)?.value;
-}
-
-function compact(value: any) {
-  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined));
 }
 
 function number(value: string | undefined, fallback: number) {

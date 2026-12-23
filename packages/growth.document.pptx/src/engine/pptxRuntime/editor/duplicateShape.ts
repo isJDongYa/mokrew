@@ -211,8 +211,8 @@ function captureShapeCopy(ast: PresentationSnapshot, slide: PresentationSlide, c
 
 function copyPictureRelationship(ast: PresentationSnapshot, slide: PresentationSlide, shapeId: string) {
   const authoredPart = ast.textBodiesBySlide[slide.id]?.sourcePart ?? slide.partPath;
-  const original = ast.importedRelationships?.[authoredPart] ?? ast.source.relationshipSets.find((set: Record<string, unknown>) => set.sourcePart === authoredPart)?.relationships ?? [];
-  const occupied = new Set(original.map((link: Record<string, unknown>) => link.id));
+  const original = ast.importedRelationships?.[authoredPart] ?? ast.source.relationshipSets.find((set) => set.sourcePart === authoredPart)?.relationships ?? [];
+  const occupied = new Set(original.map((link) => link.id));
   const stem = 'rIdMokrewCopiedFill' + shapeId;
   let candidate = stem;
   for (let i = 1; occupied.has(candidate); i += 1) candidate = stem + '_' + i;
@@ -261,6 +261,6 @@ function insertSibling(elements: readonly PresentationDrawing[], shapeId: string
   return changed ? Object.freeze(output) : elements;
 }
 
-function modified(meta: Record<string, unknown>) {
+function modified(meta: ReturnType<typeof createNodeMeta>) {
   return meta.dirtyState === 'created' || meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
 }

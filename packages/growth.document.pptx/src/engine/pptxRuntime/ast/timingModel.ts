@@ -1,4 +1,4 @@
-import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { pptxEffectById,pptxNumberProperty } from '@mokrew/pptx-shared/pptx-timeline';
 import { effectivePptxTimingValue } from './timingDefaults.js';
 import { paragraphBuilds } from './timingReferences.js';
@@ -8,8 +8,8 @@ import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 
 /** Freeze the owned PresentationML timing syntax subtree for the document snapshot. */
-export function freezePptxTiming(node: OoxmlXmlElement) {
-  if (!node) return undefined;
+export function freezePptxTiming<T extends OoxmlXmlNode | undefined>(node: T): T {
+  if (!node) return node;
   if (node.kind === 'element') {
     Object.freeze(node.name);
     for (const attribute of node.attributes) {
@@ -17,7 +17,7 @@ export function freezePptxTiming(node: OoxmlXmlElement) {
       Object.freeze(attribute);
     }
     Object.freeze(node.attributes);
-    for (const child of node.children) freezePptxTiming(child as OoxmlXmlElement);
+    for (const child of node.children) freezePptxTiming(child);
     Object.freeze(node.children);
   }
   return Object.freeze(node);

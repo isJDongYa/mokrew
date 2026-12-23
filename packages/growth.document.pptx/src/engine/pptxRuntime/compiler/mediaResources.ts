@@ -1,3 +1,4 @@
+import type { SlideEditContext } from '../presentation/editorXmlSupport.js';
 import type { PresentationDrawing, PresentationNamespaces, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlPackageRelationship, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
@@ -63,7 +64,7 @@ function writeMediaShape(entries: Map<string, Uint8Array>, slideId: string, elem
   const { profile } = context.inspection;
   const upsert = [];
   const retire = new Set<string>();
-  const displaced = new Set();
+  const displaced = new Set<string>();
   let picture;
   if (edit.inserted !== undefined) {
     const shapeTree = firstDescendant(context.slideRoot, 'spTree');
@@ -109,7 +110,7 @@ function writeMediaShape(entries: Map<string, Uint8Array>, slideId: string, elem
   if (edit.captionOrder) writeCaptionOrder(context, picture, edit.captionOrder, displaced, retire);
   const references = referencedPptxRelationshipIds(context.slideRoot);
   const removeIds = [...displaced].filter(id => !references.has(id));
-  updateOoxmlRelationships(entries, context.slide.partPath, { upsert: upsert as OoxmlPackageRelationship[], removeIds: removeIds as string[] });
+  updateOoxmlRelationships(entries, context.slide.partPath, { upsert: upsert as OoxmlPackageRelationship[], removeIds });
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
   removeUnusedPptxResourceRelationship(context, previousPoster);
   discardUnreferencedPptxAssets(entries, retire, { cleanupUnusedDefaults: true });
@@ -117,7 +118,7 @@ function writeMediaShape(entries: Map<string, Uint8Array>, slideId: string, elem
 
 // Reorder complete authored nodes, including any unrecognised attributes and
 // alternate blob relationships. Never reconstruct a track from the active URL.
-function writeCaptionOrder(context: Record<string, any>, picture: OoxmlXmlElement, order: any[], displaced: Set<unknown>, retire: Set<unknown>) {
+function writeCaptionOrder(context: SlideEditContext, picture: OoxmlXmlElement, order: any[], displaced: Set<string>, retire: Set<unknown>) {
   const { profile } = context.inspection;
   const ns = OOXML_NAMESPACE.powerpoint2017MediaTracks;
   const media = powerpoint2010Media(picture);
@@ -137,7 +138,7 @@ function writeCaptionOrder(context: Record<string, any>, picture: OoxmlXmlElemen
     if (selected.has(id)) continue;
     for (const { name, value } of node.attributes) {
       if (name.namespaceUri !== profile.relationshipAttributes || !['embed', 'link'].includes(name.localName)) continue;
-      const link = context.slide.relationships.find((item: Record<string, any>) => item.id === value && item.type === PPTX_MEDIA_TRACK_RELATIONSHIP);
+      const link = context.slide.relationships.find((item) => item.id === value && item.type === PPTX_MEDIA_TRACK_RELATIONSHIP);
       if (!link) continue;
       displaced.add(link.id);
       if (link.targetMode === 'Internal' && link.resolvedTarget) retire.add(link.resolvedTarget.replace(/[?#].*$/u, ''));
@@ -149,9 +150,9 @@ function writeCaptionOrder(context: Record<string, any>, picture: OoxmlXmlElemen
     : cursor < order.length ? [byId.get(order[cursor++])] : []) as OoxmlXmlNode[];
 }
 
-function installCaptionMedia(context: Record<string, any>, picture: OoxmlXmlElement, element: PresentationDrawing, edit: Record<string, any>, upsert: any[]) {
+function installCaptionMedia(context: SlideEditContext, picture: OoxmlXmlElement, element: PresentationDrawing, edit: Record<string, any>, upsert: any[]) {
   const primary = upsert.find(item => item.id === element.relationshipId)
-    ?? context.slide.relationships.find((item: Record<string, any>) => item.id === element.relationshipId);
+    ?? context.slide.relationships.find((item) => item.id === element.relationshipId);
   if (!primary || !edit.captionMediaRelationshipId) {
     throw new Error(`PPTX captioned video has no native media relationship: ${element.id}`);
   }
@@ -161,7 +162,7 @@ function installCaptionMedia(context: Record<string, any>, picture: OoxmlXmlElem
   return createPptxMediaExtension(context.inspection.profile, picture, edit.captionMediaRelationshipId, primary.targetMode === 'External');
 }
 
-function replaceMediaLinks(context: Record<string, any>, picture: OoxmlXmlElement, element: Record<string, any>, source: Record<string, any>, upsert: any[], retire: Set<unknown>, displaced: Set<unknown>) {
+function replaceMediaLinks(context: SlideEditContext, picture: OoxmlXmlElement, element: Record<string, any>, source: Record<string, any>, upsert: any[], retire: Set<unknown>, displaced: Set<string>) {
   const { profile } = context.inspection;
   const pml = profile.presentationml;
   const nonVisual = firstChildInNamespace(firstChildInNamespace(picture, 'nvPicPr', pml), 'nvPr', pml);
@@ -184,7 +185,7 @@ function replaceMediaLinks(context: Record<string, any>, picture: OoxmlXmlElemen
     if (!nativeLinks.length) throw new Error('PPTX source media relationship disappeared before writeback');
     for (const { name, value } of nativeLinks) {
       if (value !== nextId) displaced.add(value);
-      const previous = context.slide.relationships.find((item: Record<string, any>) => item.id === value);
+      const previous = context.slide.relationships.find((item) => item.id === value);
       if (previous?.targetMode === 'Internal' && previous.resolvedTarget) retire.add(previous.resolvedTarget.replace(/[?#].*$/u, ''));
       setOoxmlAttribute(authored, name, undefined);
     }
@@ -211,11 +212,11 @@ function writeRelationshipAttribute(node: OoxmlXmlElement, profile: Pick<Present
   setOoxmlAttribute(node, ooxmlName('r', name, profile.relationshipAttributes), id);
 }
 
-function relationship(context: Record<string, any>, id: string, type: string, part: string) {
+function relationship(context: SlideEditContext, id: string, type: string, part: string) {
   return { id, type, target: relativeTarget(context.slide.partPath, part), targetMode: 'Internal' };
 }
 
-function writeAsset(context: Record<string, any>, assets: Record<string, any>, part: string) {
+function writeAsset(context: SlideEditContext, assets: Record<string, any>, part: string) {
   const asset = assets[part];
   if (!asset) throw new Error('PPTX staged media bytes are missing: ' + part);
   const bytes = Buffer.from(asset.dataBase64, 'base64');

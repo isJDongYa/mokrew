@@ -128,6 +128,6 @@ export function templateAppearance(ast: PresentationSnapshot, sources: Record<st
     effects: layout?.effects?.length ? layout.effects : master?.effects };
 }
 
-function modified(meta: Record<string, unknown>) {
+function modified(meta: ReturnType<typeof createNodeMeta>) {
   return meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
 }

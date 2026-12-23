@@ -1,5 +1,5 @@
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
-import type { OoxmlArchiveEntries, XmlNode } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { pptxSelectedPictureSource, resolvePptxPictureSelection } from '../ast/pictureBatch.js';
 import { readPptxResourceBytes } from '../ast/resourceBytes.js';
@@ -16,15 +16,15 @@ import { pptxSlideTextInheritance, resolvePptxSlidePlaceholders } from '../prese
 import { nonnegativeInteger, validatedId } from '../presentation/editorXmlSupport.js';
 import { preparePptxTextPictures } from './textPictureAssets.js';
 
-const constructors = new Map<string, (...args: any[]) => any>([
+type DrawingConstructor = (profile: ReturnType<typeof pptxDrawingMarkupProfile>, id: string, edit: PresentationEdit) => OoxmlXmlElement;
+const constructors = new Map<string, DrawingConstructor>([
   ['presentation.addShape', createPptxPresetShapeMarkup],
   ['presentation.addTextShape', createPptxTextShapeMarkup],
   ['presentation.addConnector', createPptxConnectorMarkup],
-  ['presentation.insertMath', createPptxMathDrawingMarkup],
 ]);
 
 export function addPptxAstDrawing(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries, makeMarkup = constructors.get(command.kind!)) {
-  if (!makeMarkup) return undefined;
+  if (!makeMarkup && command.kind !== 'presentation.insertMath') return undefined;
   const slideIndex = ast.presentation.slides.findIndex((slide: PresentationSlide) => slide.id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex]!;
@@ -47,12 +47,17 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
   const drawingCommand = isMath && !command.bounds ? { ...command, bounds: {
     x: Math.round(width * .25), y: Math.round(height * .4), width: Math.round(width * .5), height: Math.round(height * .25),
   } } : command;
-  const syntax = freezePptxTextMarkup(makeMarkup === createPptxConnectorMarkup
-    ? makeMarkup(profile, id, command, validateConnection(slide, id, command.startConnection, 'startConnection') as number | null | undefined,
+  const nativeDrawing = makeMarkup && freezePptxTextMarkup(makeMarkup === createPptxConnectorMarkup
+    ? createPptxConnectorMarkup(profile, id, command, validateConnection(slide, id, command.startConnection, 'startConnection'),
       validateConnection(slide, id, command.endConnection, 'endConnection'))
     : makeMarkup(profile, id, drawingCommand));
-  const math = isMath ? activePptxMathDrawing(syntax as Parameters<typeof activePptxMathDrawing>[0]) : undefined;
-  const fallbacks = math ? createPptxMathFallbackIndex(syntax as Parameters<typeof createPptxMathFallbackIndex>[0], profile) : undefined;
+  const syntax = nativeDrawing ?? freezePptxTextMarkup(createPptxMathDrawingMarkup(profile, id, {
+    text: drawingCommand.text, bounds: drawingCommand.bounds, name: drawingCommand.name,
+  }));
+  const math = isMath ? activePptxMathDrawing(syntax) : undefined;
+  const fallbacks = math ? createPptxMathFallbackIndex(syntax, profile) : undefined;
+  const projectedMarkup = math?.shape ?? nativeDrawing;
+  if (!projectedMarkup) throw new Error('PPTX drawing has no active shape');
   const authored = ast.textBodiesBySlide[slide.id];
   const sourcePart = authored?.sourcePart ?? slide.partPath;
   const isPlaceholder = makeMarkup === createPptxSlidePlaceholderMarkup;
@@ -64,17 +69,17 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
   const mimeTypes = { ...ast.resourceMimeTypes };
   let textBody;
   const [drawing] = parsePptxShapeTree({
-    entries, shapeTree: { children: [math?.shape ?? syntax] }, relationships: [...relationshipMap.values()],
-    packageModel: { contentTypes }, theme: slide.theme,
+    entries, shapeTree: { children: [projectedMarkup] }, relationships: [...relationshipMap.values()],
+    packageModel: { contentTypes, relationshipSets: ast.source.relationshipSets }, theme: slide.theme,
     ...(inheritance ? { inheritedTextStyles: () => inheritance.styles } : {}),
     addResource(path: string, mime: unknown) {
       resources.add(path);
       if (mime) mimeTypes[path] = mime;
       return path;
     },
-    captureTextBody(_: unknown, body: XmlNode) {
-      const source = math?.textSources.get(body as typeof body & Parameters<NonNullable<typeof math>['textSources']['get']>[0]) ?? body;
-      const mathFallback = fallbacks?.get(source as Parameters<NonNullable<typeof fallbacks>["get"]>[0]);
+    captureTextBody(_, body) {
+      const source = body && (math?.textSources.get(body) ?? body);
+      const mathFallback = source && fallbacks?.get(source);
       textBody = Object.freeze({ syntax: source,
         ...(mathFallback ? { mathFallback } : {}),
         inheritedListStyles: (inheritance as Exclude<typeof inheritance, "" | false | 0>)?.styles ?? Object.freeze([]), inheritedBoxProperties: (inheritance as Exclude<typeof inheritance, "" | false | 0>)?.properties ?? Object.freeze({}),
@@ -87,7 +92,7 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
   const shape = Object.freeze({ ...drawing, meta: createNodeMeta({ nodeId, dirtyState: 'created' }) });
   const projected = isPlaceholder ? resolvePptxSlidePlaceholders([shape], layout?.elements ?? [], master?.elements ?? [], {
     directPartPath: slide.partPath, layoutPartPath: layout?.partPath, masterPartPath: master?.partPath,
-  })[0] : shape;
+  })[0] ?? shape : shape;
   const slides = [...ast.presentation.slides];
   slides[slideIndex] = Object.freeze({
     ...slide, elements: Object.freeze([...slide.elements, projected]),
@@ -116,7 +121,7 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
   });
 }
 
-function validateConnection(slide: PresentationSlide, connectorId: string, value: Record<string, any>, field: string) {
+function validateConnection(slide: PresentationSlide, connectorId: string, value: { shapeId: string; index: number } | null | undefined, field: string) {
   if (value == null) return undefined;
   if (typeof value !== 'object' || Array.isArray(value)) throw new TypeError(`PPTX ${field} must be a connection object or null`);
   const shapeId = validatedId(value.shapeId, `${field}.shapeId`);

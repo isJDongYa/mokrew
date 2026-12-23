@@ -79,7 +79,7 @@ function freezeViewProperties(value: Record<string, any>) {
   });
 }
 
-function dirtyNodeMeta(meta: Record<string, any>) {
+function dirtyNodeMeta(meta: ReturnType<typeof createNodeMeta>) {
   if (meta.dirtyState === 'modified') return meta;
   return createNodeMeta({ ...meta, dirtyState: 'modified' });
 }

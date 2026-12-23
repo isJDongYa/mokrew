@@ -1,5 +1,5 @@
 import type { PresentationNamespaces } from '../presentationTypes.js';
-import type { OoxmlXmlAttribute, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlPackageRelationship, OoxmlXmlAttribute, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 import { allocateRelationshipId, allDescendants, attribute, elementChildren, elementText, firstChild, firstDescendant,
   paragraphElement, referencedPptxRelationshipIds, relativeTarget, transformElement } from './editorXmlSupport.js';
@@ -128,11 +128,11 @@ export function makePptxDiagramSplitGroup(cache: OoxmlXmlElement, shape: Record<
   return group;
 }
 
-export function rebasePptxDiagramSplitRelationships(group: OoxmlXmlElement, available: any[], ownerRelationships: any[], ownerPart: string) {
+export function rebasePptxDiagramSplitRelationships(group: OoxmlXmlElement, available: readonly OoxmlPackageRelationship[], ownerRelationships: readonly OoxmlPackageRelationship[], ownerPart: string) {
   const current = [...ownerRelationships];
-  const map = new Map();
+  const map = new Map<string, string>();
   const added = [];
-  const dependencies = new Map();
+  const dependencies = new Map<string, OoxmlPackageRelationship>();
   for (const key of referencedPptxRelationshipIds(group)) {
     const source = available.find(relation => relation.id === key);
     if (!source) {
@@ -153,7 +153,7 @@ export function rebasePptxDiagramSplitRelationships(group: OoxmlXmlElement, avai
   }
   for (const node of allDescendants(group)) {
     for (const property of node.attributes ?? []) {
-      if (property.name.namespaceUri.endsWith('/relationships') && map.has(property.value)) property.value = map.get(property.value);
+      if (property.name.namespaceUri.endsWith('/relationships') && map.has(property.value)) property.value = map.get(property.value) ?? property.value;
     }
   }
   return { added, dependencies: [...dependencies.values()] };

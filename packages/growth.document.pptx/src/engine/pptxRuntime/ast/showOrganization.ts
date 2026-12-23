@@ -290,7 +290,7 @@ function allocateSectionId(values: any[]) {
   throw new RangeError('PPTX section identity space is exhausted');
 }
 
-function dirtyNodeMeta(meta: Record<string, any>) {
+function dirtyNodeMeta(meta: ReturnType<typeof createNodeMeta>) {
   if (meta.dirtyState === 'modified') return meta;
   return createNodeMeta({ ...meta, dirtyState: 'modified' });
 }

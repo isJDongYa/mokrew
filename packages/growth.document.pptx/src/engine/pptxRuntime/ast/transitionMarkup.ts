@@ -1,5 +1,6 @@
+import { compactPptxFields } from './dictionary.js';
 import type { PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
-import type { OoxmlXmlAttribute, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlPackageRelationship, OoxmlXmlAttribute, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, cloneOoxmlNode, getOoxmlAttribute, ooxmlElement, ooxmlName,
@@ -26,7 +27,7 @@ function named(node: OoxmlXmlElement | undefined, namespace: string, localName: 
   return node && childOoxmlElements(node, namespace, localName)[0];
 }
 
-function is(node: OoxmlXmlElement, namespace: string, name: string) {
+function is(node: OoxmlXmlElement | undefined, namespace: string, name: string) {
   return node?.kind === 'element' && node.name.namespaceUri === namespace && node.name.localName === name;
 }
 
@@ -34,9 +35,11 @@ function branches(node: OoxmlXmlElement) {
   return childOoxmlElements(node, compatibility).filter(child => ['Choice', 'Fallback'].includes(child.name.localName));
 }
 
+type TransitionParent = { readonly children: readonly OoxmlXmlNode[] };
+
 /** Markup carrying a slide-level transition may be wrapped by one or more MCE branches. */
-export function pptxTransitionSlots(parent: OoxmlXmlElement, namespace: string, fallback = false): { parent: OoxmlXmlElement; node: OoxmlXmlElement; fallback: boolean }[] {
-  return parent.children.flatMap(node => {
+export function pptxTransitionSlots<T extends TransitionParent>(parent: T, namespace: string, fallback = false): { parent: T | OoxmlXmlElement; node: OoxmlXmlElement; fallback: boolean }[] {
+  return parent.children.flatMap<{ parent: T | OoxmlXmlElement; node: OoxmlXmlElement; fallback: boolean }>(node => {
     if (node.kind !== 'element') return [];
     if (is(node, namespace, 'transition')) return [{ parent, node, fallback }];
     return is(node, compatibility, 'AlternateContent')
@@ -59,13 +62,13 @@ function isolatedCarrier(node: OoxmlXmlElement, namespace: string) {
   return container;
 }
 
-export function capturePptxTransitionMarkup(slideRoot: OoxmlXmlElement, partPath: string, relationships: any[]) {
+export function capturePptxTransitionMarkup(slideRoot: OoxmlXmlElement, partPath: string, relationships: readonly OoxmlPackageRelationship[]) {
   const rootName = Object.freeze({ ...slideRoot.name });
-  const wrapped = wrappedPptxTransition(slideRoot as Parameters<typeof wrappedPptxTransition>[0]);
-  const bindings = new Map();
+  const wrapped = wrappedPptxTransition(slideRoot);
+  const bindings = new Map<string, OoxmlXmlAttribute>();
   for (const element of [slideRoot, ...wrapped?.ancestors ?? []]) {
-    for (const { name, value } of (element as OoxmlXmlElement).attributes) {
-      if ([OOXML_NAMESPACE.xmlns, compatibility].includes(name.namespaceUri as typeof OOXML_NAMESPACE.xmlns)) {
+    for (const { name, value } of element.attributes) {
+      if (name.namespaceUri === OOXML_NAMESPACE.xmlns || name.namespaceUri === compatibility) {
         bindings.set(name.namespaceUri + '/' + name.localName, Object.freeze({ name: Object.freeze({ ...name }), value }));
       }
     }
@@ -73,9 +76,9 @@ export function capturePptxTransitionMarkup(slideRoot: OoxmlXmlElement, partPath
   const scope = Object.freeze([...bindings.values()]);
   const carriers = wrapped ? [wrapped.node] : childOoxmlElements(slideRoot).filter(node =>
     is(node, rootName.namespaceUri, 'transition') || is(node, compatibility, 'AlternateContent')
-      && pptxTransitionSlots({ children: [node] } as OoxmlXmlElement, rootName.namespaceUri).length > 0);
-  const containers = carriers.map(node => freezePptxTiming(isolatedCarrier(node as OoxmlXmlElement, rootName.namespaceUri)));
-  const referenceIds = new Set(pptxTransitionSoundReferences({ children: containers as OoxmlXmlNode[] } as OoxmlXmlElement).map(ref => ref.value));
+      && pptxTransitionSlots({ children: [node] }, rootName.namespaceUri).length > 0);
+  const containers = carriers.map(node => freezePptxTiming(isolatedCarrier(node, rootName.namespaceUri)));
+  const referenceIds = new Set(pptxTransitionSoundReferences({ children: containers }).map(ref => ref.value));
   return Object.freeze({
     sourcePart: partPath, rootName, scope, containers: Object.freeze(containers),
     occupiedRelationshipIds: Object.freeze(relationships.map(({ id }) => id)),
@@ -91,18 +94,20 @@ export function emptyPptxTransitionMarkup(ast: PresentationSnapshot, slide: Pres
   return capturePptxTransitionMarkup(root, slide.partPath, []);
 }
 
-export function copyPptxTransitionMarkup(source: Record<string, any>, target: Record<string, any>) {
+export type TransitionMarkup = ReturnType<typeof capturePptxTransitionMarkup>;
+
+export function copyPptxTransitionMarkup(source: TransitionMarkup, target: TransitionMarkup) {
   const containers = source.containers.map(cloneOoxmlNode);
   const allocated = new Set(target.occupiedRelationshipIds);
-  const current = new Map(target.relationships.map((item: Record<string, any>) => [item.id, item]));
-  const ids = new Map();
+  const current = new Map(target.relationships.map(item => [item.id, item]));
+  const ids = new Map<string, string>();
   let suffix = 1;
-  const relationships = source.relationships.map((relation: Record<string, any>) => {
+  const relationships = source.relationships.map(relation => {
     let id = relation.id;
     const existing = current.get(id);
-    const matches = (candidate: Record<string, unknown>) => candidate?.type === relation.type && candidate?.targetMode === relation.targetMode
+    const matches = (candidate: OoxmlPackageRelationship | undefined) => candidate?.type === relation.type && candidate?.targetMode === relation.targetMode
       && (relation.targetMode === 'External' ? candidate.target === relation.target : candidate.resolvedTarget === relation.resolvedTarget);
-    if (allocated.has(id) && !matches(existing as Record<string, any>)) {
+    if (allocated.has(id) && !matches(existing)) {
       const reusable = target.relationships.find(matches);
       if (reusable) id = reusable.id;
       else do { id = 'rIdMokrewTransition' + suffix++ } while (allocated.has(id));
@@ -111,7 +116,7 @@ export function copyPptxTransitionMarkup(source: Record<string, any>, target: Re
     ids.set(relation.id, id);
     return id === relation.id ? relation : Object.freeze({ ...relation, id });
   });
-  for (const reference of pptxTransitionSoundReferences({ children: containers } as OoxmlXmlElement)) {
+  for (const reference of pptxTransitionSoundReferences({ children: containers })) {
     reference.value = ids.get(reference.value) ?? reference.value;
   }
   return Object.freeze({ ...source, sourcePart: target.sourcePart,
@@ -120,13 +125,13 @@ export function copyPptxTransitionMarkup(source: Record<string, any>, target: Re
   });
 }
 
-export function pptxTransitionSoundReferences(parent: OoxmlXmlElement) {
-  const references: any[] = [];
+export function pptxTransitionSoundReferences(parent: TransitionParent) {
+  const references: OoxmlXmlAttribute[] = [];
   visitOoxmlElements(parent, element => {
     if (element.name.localName !== 'snd') return;
     for (const attr of element.attributes) {
       if (attr.name.localName === 'embed'
-          && [OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes].includes(attr.name.namespaceUri as typeof OOXML_NAMESPACE.relationshipAttributes)) {
+          && (attr.name.namespaceUri === OOXML_NAMESPACE.relationshipAttributes || attr.name.namespaceUri === OOXML_NAMESPACE.strictRelationshipAttributes)) {
         references.push(attr);
       }
     }
@@ -139,29 +144,28 @@ function parseInteger(value: string | undefined) {
   return Number.isSafeInteger(n) ? n : undefined;
 }
 
-function projectedTransition(node: OoxmlXmlElement, markup: Record<string, any>, addResource: (...args: any[]) => any) {
+function projectedTransition(node: OoxmlXmlElement | undefined, markup: TransitionMarkup, addResource: (partPath: string) => string) {
   if (!node) return undefined;
   const pml = markup.rootName.namespaceUri;
   const effect = transitionEffect(node, pml);
   const soundAction = named(node, pml, 'sndAc');
   const start = named(soundAction, pml, 'stSnd');
   const snd = named(start, pml, 'snd');
-  const relationshipId = snd && pptxTransitionSoundReferences({ children: [snd] } as OoxmlXmlElement)[0]?.value;
-  const rule = markup.relationships.find((relation: Record<string, any>) => relation.id === relationshipId);
+  const relationshipId = snd && pptxTransitionSoundReferences({ children: [snd] })[0]?.value;
+  const rule = markup.relationships.find(relation => relation.id === relationshipId);
   const resourceId = rule?.targetMode === 'Internal' && rule.resolvedTarget ? addResource(rule.resolvedTarget) : undefined;
   const soundName = getOoxmlAttribute(snd, '', 'name');
   const optionalBool = (value: string | undefined) => value === undefined ? undefined : ['1', 'true', 'on'].includes(value);
-  const expose = (object: any) => Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined));
-  return Object.freeze(expose({
+  return Object.freeze(compactPptxFields({
     type: effect?.name.localName ?? 'none',
-    pattern: is(effect!, durationNamespace, 'glitter') || is(effect!, durationNamespace, 'shred')
+    pattern: is(effect, durationNamespace, 'glitter') || is(effect, durationNamespace, 'shred')
       ? getOoxmlAttribute(effect, '', 'pattern') : undefined,
-    hasBounce: is(effect!, durationNamespace, 'flythrough') ? optionalBool(getOoxmlAttribute(effect, '', 'hasBounce')) : undefined,
-    isContent: is(effect!, durationNamespace, 'prism') ? optionalBool(getOoxmlAttribute(effect, '', 'isContent')) : undefined,
-    isInverted: is(effect!, durationNamespace, 'prism') ? optionalBool(getOoxmlAttribute(effect, '', 'isInverted')) : undefined,
-    preset: is(effect!, OOXML_NAMESPACE.powerpoint2012, 'prstTrans') ? getOoxmlAttribute(effect, '', 'prst') : undefined,
-    invX: is(effect!, OOXML_NAMESPACE.powerpoint2012, 'prstTrans') ? optionalBool(getOoxmlAttribute(effect, '', 'invX')) : undefined,
-    invY: is(effect!, OOXML_NAMESPACE.powerpoint2012, 'prstTrans') ? optionalBool(getOoxmlAttribute(effect, '', 'invY')) : undefined,
+    hasBounce: is(effect, durationNamespace, 'flythrough') ? optionalBool(getOoxmlAttribute(effect, '', 'hasBounce')) : undefined,
+    isContent: is(effect, durationNamespace, 'prism') ? optionalBool(getOoxmlAttribute(effect, '', 'isContent')) : undefined,
+    isInverted: is(effect, durationNamespace, 'prism') ? optionalBool(getOoxmlAttribute(effect, '', 'isInverted')) : undefined,
+    preset: is(effect, OOXML_NAMESPACE.powerpoint2012, 'prstTrans') ? getOoxmlAttribute(effect, '', 'prst') : undefined,
+    invX: is(effect, OOXML_NAMESPACE.powerpoint2012, 'prstTrans') ? optionalBool(getOoxmlAttribute(effect, '', 'invX')) : undefined,
+    invY: is(effect, OOXML_NAMESPACE.powerpoint2012, 'prstTrans') ? optionalBool(getOoxmlAttribute(effect, '', 'invY')) : undefined,
     morphOption: effect?.name.namespaceUri === morph ? getOoxmlAttribute(effect, '', 'option') : undefined,
     direction: getOoxmlAttribute(effect, '', 'dir'),
     orientation: getOoxmlAttribute(effect, '', 'orient'),
@@ -178,14 +182,14 @@ function projectedTransition(node: OoxmlXmlElement, markup: Record<string, any>,
   }));
 }
 
-function nativeDocument(markup: Record<string, any>) {
-  return { kind: 'document', children: [ooxmlElement(markup.rootName, markup.scope, markup.containers)] };
+function nativeDocument(markup: TransitionMarkup): OoxmlXmlDocument {
+  return { kind: 'document', children: [ooxmlElement(markup.rootName, [...markup.scope], [...markup.containers])] };
 }
 
-function activeTransition(markup: Record<string, any>, supported = SUPPORTED_PPTX_NAMESPACES) {
-  const originals = new WeakMap();
-  const projection = processMarkupCompatibility(nativeDocument(markup) as OoxmlXmlDocument, supported, {
-    onElement(original: OoxmlXmlElement, effective: any) {
+function activeTransition(markup: TransitionMarkup, supported = SUPPORTED_PPTX_NAMESPACES) {
+  const originals = new WeakMap<OoxmlXmlElement, OoxmlXmlElement>();
+  const projection = processMarkupCompatibility(nativeDocument(markup), supported, {
+    onElement(original, effective) {
       if (is(original, markup.rootName.namespaceUri, 'transition')) originals.set(effective, original);
     },
   });
@@ -194,21 +198,26 @@ function activeTransition(markup: Record<string, any>, supported = SUPPORTED_PPT
   return { node, original: node && originals.get(node) };
 }
 
-export function effectivePptxSlideTransition(markup: Record<string, any>) {
+export function effectivePptxSlideTransition(markup: TransitionMarkup | undefined) {
   return markup?.containers.length ? activeTransition(markup).node : undefined;
 }
 
-export function projectPptxTransitionMarkup(markup: Record<string, any>, addResource = (id: string) => id) {
+export type ProjectedTransition = NonNullable<ReturnType<typeof projectedTransition>>;
+
+export function projectPptxTransitionMarkup(markup: TransitionMarkup | undefined, addResource = (id: string) => id): {
+  transition?: ProjectedTransition;
+  transitionFallback?: ProjectedTransition;
+} {
   if (!markup) return {};
   const active = effectivePptxSlideTransition(markup);
-  const fallback = pptxTransitionSlots({ children: markup.containers } as OoxmlXmlElement, markup.rootName.namespaceUri).find(slot => slot.fallback)?.node;
+  const fallback = pptxTransitionSlots({ children: markup.containers }, markup.rootName.namespaceUri).find(slot => slot.fallback)?.node;
   return {
-    transition: projectedTransition(active!, markup, addResource),
+    transition: projectedTransition(active, markup, addResource),
     ...(fallback && active ? { transitionFallback: projectedTransition(fallback, markup, addResource) } : {}),
   };
 }
 
-function transitionEffect(node: OoxmlXmlElement, namespace: string) {
+function transitionEffect(node: OoxmlXmlElement | undefined, namespace: string) {
   return node && childOoxmlElements(node).find(({ name }) =>
     name.namespaceUri !== namespace || !['sndAc', 'extLst'].includes(name.localName));
 }
@@ -239,7 +248,7 @@ function writeDuration(node: OoxmlXmlElement, value: string) {
   setOoxmlAttribute(node, ooxmlName(prefix, 'dur', durationNamespace), String(value));
 }
 
-function makeTransition(markup: Record<string, any>) {
+function makeTransition(markup: TransitionMarkup) {
   return ooxmlElement(ooxmlName(markup.rootName.prefix, 'transition', markup.rootName.namespaceUri));
 }
 
@@ -255,7 +264,7 @@ function replaceEffect(node: OoxmlXmlElement, type: string, transition: Record<s
   node.children.unshift(next);
 }
 
-function addExtensionCarrier(markup: Record<string, any>, transition: Record<string, any>, active: OoxmlXmlElement | undefined) {
+function addExtensionCarrier(markup: Omit<TransitionMarkup, "containers"> & { containers: OoxmlXmlElement[] }, transition: Record<string, any>, active: OoxmlXmlElement | undefined) {
   const [prefix, ns] = (extensionTypes as Record<string, any>)[transition.type];
   const pml = markup.rootName.namespaceUri;
   const node = active ? cloneOoxmlNode(active) : makeTransition(markup);
@@ -265,7 +274,7 @@ function addExtensionCarrier(markup: Record<string, any>, transition: Record<str
     const inherit = (element: OoxmlXmlElement, scope: Map<string, OoxmlXmlAttribute>): boolean => {
       if (element === active) {
         for (const { name, value } of scope.values()) {
-          if (!(node as Record<string, any>).attributes.some((a: OoxmlXmlAttribute) => a.name.qualifiedName === name.qualifiedName)) setOoxmlAttribute(node, name, value);
+          if (!node.attributes.some((a: OoxmlXmlAttribute) => a.name.qualifiedName === name.qualifiedName)) setOoxmlAttribute(node, name, value);
         }
         return true;
       }
@@ -275,7 +284,7 @@ function addExtensionCarrier(markup: Record<string, any>, transition: Record<str
       }
       return childOoxmlElements(element).some(child => inherit(child, local));
     };
-    markup.containers.some((element: any) => inherit(element, new Map()));
+    markup.containers.some(element => inherit(element, new Map()));
   }
   const fallback = cloneOoxmlNode(node);
   replaceEffect(node, transition.type, transition, pml);
@@ -283,7 +292,7 @@ function addExtensionCarrier(markup: Record<string, any>, transition: Record<str
   const choice = ooxmlElement(ooxmlName('mc', 'Choice', compatibility), [
     { name: ooxmlName('', 'Requires', ''), value: prefix },
   ], [node]);
-  const first = markup.containers.find((container: any) => is(container, compatibility, 'AlternateContent'));
+  const first = markup.containers.find(container => is(container, compatibility, 'AlternateContent'));
   if (first) {
     setOoxmlAttribute(choice, ooxmlName('xmlns', 'mc', OOXML_NAMESPACE.xmlns), compatibility);
     setOoxmlAttribute(choice, ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), ns);
@@ -296,7 +305,7 @@ function addExtensionCarrier(markup: Record<string, any>, transition: Record<str
       // Keep existing namespace bindings, attributes and non-element content.
       setOoxmlAttribute(owned, ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), ns);
       alteredAttribute(owned, 'Requires', prefix);
-      owned.children[owned.children.indexOf(active!)] = node as OoxmlXmlNode;
+      owned.children[owned.children.indexOf(active!)] = node;
     } else first.children.unshift(choice);
   } else {
     const last = ooxmlElement(ooxmlName('mc', 'Fallback', compatibility), [], [fallback]);
@@ -308,7 +317,7 @@ function addExtensionCarrier(markup: Record<string, any>, transition: Record<str
   return node;
 }
 
-export function editPptxTransitionMarkup(markup: Record<string, any>, transition: Record<string, any>, changed: Set<string>) {
+export function editPptxTransitionMarkup(markup: TransitionMarkup, transition: Record<string, any>, changed: Set<string>) {
   if (!markup) return undefined;
   if (!transition) return Object.freeze({ ...markup, containers: Object.freeze([]) });
   const working = { ...markup, containers: markup.containers.map(cloneOoxmlNode) };
@@ -322,20 +331,20 @@ export function editPptxTransitionMarkup(markup: Record<string, any>, transition
     active = makeTransition(working);
     working.containers.push(active);
   }
-  for (const { node } of pptxTransitionSlots({ children: working.containers } as OoxmlXmlElement, pml)) {
+  for (const { node } of pptxTransitionSlots({ children: working.containers }, pml)) {
     for (const [property, key] of Object.entries(attrs)) if (changed.has(property)) alteredAttribute(node, key, transition[property]);
     if (changed.has('durationMs') && node === active) writeDuration(node, transition.durationMs);
     const effect = transitionEffect(node, pml);
     if (spec) {
-      if (node === active && is(effect!, spec[1], transition.type)) {
+      if (effect && node === active && is(effect, spec[1], transition.type)) {
         for (const [property, key] of Object.entries(spec[2])) if (changed.has(property)) {
-          alteredAttribute(effect!, key as string, property === 'morphOption' ? transition.morphOption ?? 'byObject' : transition[property]);
+          alteredAttribute(effect, key as string, property === 'morphOption' ? transition.morphOption ?? 'byObject' : transition[property]);
         }
       }
     } else if (changed.has('type') || !effect && transition.type !== 'none' && node === active) {
       replaceEffect(node, transition.type, transition, pml);
-    } else if (effect?.name.namespaceUri === pml && effect!.name.localName === transition.type) {
-      for (const [property, key] of Object.entries(effectAttrs)) if (changed.has(property)) alteredAttribute(effect!, key, transition[property]);
+    } else if (effect?.name.namespaceUri === pml && effect.name.localName === transition.type) {
+      for (const [property, key] of Object.entries(effectAttrs)) if (changed.has(property)) alteredAttribute(effect, key, transition[property]);
     }
   }
   return Object.freeze({ ...working, containers: Object.freeze(working.containers.map(freezePptxTiming)) });
