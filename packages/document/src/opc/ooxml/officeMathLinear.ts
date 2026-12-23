@@ -2,20 +2,14 @@ import { childOoxmlElements, ooxmlName, setOoxmlAttribute } from './xmlAst.js';
 import { combineMathText, formatUnicodeMath, readUnicodeMath } from './unicodeMath.js';
 import type { MathSequence, MathTerm } from './unicodeMath.js';
 
-type XmlText = { kind: 'text' | 'cdata'; value: string };
-type XmlNode = {
-  kind: 'element';
-  name: { localName: string; namespaceUri: string | null; prefix: string };
-  attributes: { name: { localName: string; namespaceUri: string | null }; value: string }[];
-  children: (XmlNode | XmlText | { kind: 'comment' | 'processing-instruction' | 'doctype' })[];
-};
+import type { OoxmlXmlElement as XmlNode } from './types.js';
 type SourceTerm = { term: MathTerm; nodes: XmlNode[] };
 const xmlSpace = ooxmlName('xml', 'space', 'http://www.w3.org/XML/1998/namespace');
 const symbols = new Set([...('∫∬∭∮∯∰∑∏∐⋃⋂')]);
 const editableArguments = new Set(['num', 'den', 'e', 'sub', 'sup', 'deg', 'lim', 'fName']);
 const accents = new Set(['̂', '̃', '̇', '̈', '⃗']);
 const blockers = /[\u0000-\u001f\u007f\uFFFE\uFFFF\uD800-\uDFFF]/u;
-const elements = (node: XmlNode): XmlNode[] => childOoxmlElements(node, undefined, undefined) as XmlNode[];
+const elements = (node: XmlNode): XmlNode[] => childOoxmlElements(node);
 const isMath = (node: XmlNode, parent: XmlNode) => node.name.namespaceUri === parent.name.namespaceUri;
 const children = (node: XmlNode, name: string) => elements(node).filter(child => isMath(child, node) && child.name.localName === name);
 const child = (node: XmlNode, name: string): XmlNode | undefined => children(node, name)[0];
