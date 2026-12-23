@@ -1,4 +1,4 @@
-import type { PdfEditParameters, PdfPageModel } from '../pdfTypes.js';
+import type { PdfPageModel } from '../pdfTypes.js';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { isPdfDict, isPdfName, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { parseRefSnapshot } from './pdfEditingValidation.js';
@@ -18,20 +18,29 @@ export function existingPdfAnnotationContext(model: PdfDocumentModel, page: PdfP
     return { key, ref: annotationRef, object, entries: object.value.entries };
 }
 
-export function writablePdfAnnotationContext(model: PdfDocumentModel, page: PdfPageModel, command: PdfEditParameters) {
+type AnnotationEdit = {
+    annotationId: string;
+    kind?: string;
+    flags?: number;
+    text?: string | null;
+    overlayText?: string | null;
+    richText?: string | null;
+};
+
+export function writablePdfAnnotationContext(model: PdfDocumentModel, page: PdfPageModel, command: AnnotationEdit) {
     const annotation = existingPdfAnnotationContext(model, page, command.annotationId);
     const rawFlags = model.resolve(annotation.entries.F);
     const flags = typeof rawFlags === 'number' ? rawFlags : 0;
     if (flags & 64) throw new Error('此 PDF 批注为只读。');
     if (flags & 128) throw new Error('此 PDF 批注已锁定。');
-    if (flags & 512 && (['text','overlayText','richText'].some(key=>command[key]!==undefined)
-        || command.kind==='pdf.setAnnotationFlags' && !(command.flags & 512))) {
+    if (flags & 512 && (command.text!==undefined || command.overlayText!==undefined || command.richText!==undefined
+        || command.kind==='pdf.setAnnotationFlags' && !((command.flags ?? 0) & 512))) {
         throw new Error('此 PDF 批注的内容已锁定。');
     }
     return annotation;
 }
 
-export function validateExistingPdfAnnotationUpdate<T extends PdfEditParameters>(model: PdfDocumentModel, page: PdfPageModel, command: T, subtype: string, validate: (command: T, { update }?: { update?: boolean | undefined; }) => void) {
+export function validateExistingPdfAnnotationUpdate<T extends AnnotationEdit>(model: PdfDocumentModel, page: PdfPageModel, command: T, subtype: string, validate: (command: T, { update }?: { update?: boolean | undefined; }) => void) {
     const annotation = writablePdfAnnotationContext(model, page, command);
     const actual = annotation.entries.Subtype;
     if (!isPdfName(actual) || actual.value !== subtype) {

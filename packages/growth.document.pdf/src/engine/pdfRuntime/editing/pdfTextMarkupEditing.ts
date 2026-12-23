@@ -3,8 +3,9 @@ import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { pdfTextMarkupLine } from '@mokrew/document/canvas/pdfMarkupGeometry';
 export const PDF_TEXT_MARKUP_TYPES = Object.freeze(['Highlight', 'Underline', 'StrikeOut', 'Squiggly']);
 
-export function validatePdfTextMarkupType(value: string | undefined): asserts value is string {
-    if (typeof value !== 'string' || !PDF_TEXT_MARKUP_TYPES.includes(value)) {
+type MarkupType = 'Highlight' | 'Underline' | 'StrikeOut' | 'Squiggly';
+export function validatePdfTextMarkupType(value: string | undefined): asserts value is MarkupType {
+    if (value !== 'Highlight' && value !== 'Underline' && value !== 'StrikeOut' && value !== 'Squiggly') {
         throw new RangeError(`PDF text-markup type must be one of ${PDF_TEXT_MARKUP_TYPES.join(', ')}`);
     }
 }
@@ -15,34 +16,30 @@ export function validatePdfTextMarkupOpacity(value: number) {
     }
 }
 
-export function validatePdfTextMarkupQuadPoints(value: any[]) {
+export function validatePdfTextMarkupQuadPoints(value: number[]) {
     if (!Array.isArray(value) || value.length === 0 || value.length % 8 !== 0
         || value.some((item) => !Number.isFinite(item))) {
         throw new TypeError('PDF text-markup QuadPoints must contain one or more groups of eight finite coordinates');
     }
     for (let index = 0; index < value.length; index += 8) {
         const points = value.slice(index, index + 8);
-        const xs = [points[0], points[2], points[4], points[6]];
-        const ys = [points[1], points[3], points[5], points[7]];
+        const xs = points.filter((_, i) => i%2===0);
+        const ys = points.filter((_, i) => i%2===1);
         if (Math.max(...xs) <= Math.min(...xs) || Math.max(...ys) <= Math.min(...ys)) {
             throw new RangeError('PDF text-markup quadrilaterals must have positive width and height');
         }
     }
 }
 
-export function pdfTextMarkupRect(quadPoints: any[]) {
-    const xs = [];
-    const ys = [];
-    for (let index = 0; index < quadPoints.length; index += 2) {
-        xs.push(quadPoints[index]);
-        ys.push(quadPoints[index + 1]);
-    }
+export function pdfTextMarkupRect(quadPoints: number[]): [number, number, number, number] {
+    const xs = quadPoints.filter((_, i) => i%2===0);
+    const ys = quadPoints.filter((_, i) => i%2===1);
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
 
-export function createPdfTextMarkupAppearanceStream(markupType: string, quadPoints: any[], color: any[], opacity: PdfValue) {
+export function createPdfTextMarkupAppearanceStream(markupType: string, quadPoints: number[], color: number[], opacity: PdfValue) {
     validatePdfTextMarkupType(markupType);
-    const [left, bottom, right, top] = (pdfTextMarkupRect(quadPoints)) as [number, number, number, number];
+    const [left, bottom, right, top] = pdfTextMarkupRect(quadPoints);
     const commands = ['q', '/GS0 gs'];
     if (markupType === 'Highlight') {
         commands.push(`${color.map(formatNumber).join(' ')} rg`);
@@ -75,25 +72,28 @@ export function createPdfTextMarkupAppearanceStream(markupType: string, quadPoin
     });
 }
 
-function appendHighlightPaths(commands: string[], quadPoints: any[], left: number | undefined, bottom: number | undefined) {
+function appendHighlightPaths(commands: string[], quadPoints: number[], left: number, bottom: number) {
     for (let index = 0; index < quadPoints.length; index += 8) {
         const [x1, y1, x2, y2, x3, y3, x4, y4] = quadPoints.slice(index, index + 8);
+        if (x1===undefined || x2===undefined || x3===undefined || x4===undefined ||
+            y1===undefined || y2===undefined || y3===undefined || y4===undefined)
+            throw new RangeError('Incomplete PDF text-markup rectangle');
         commands.push(
-            `${formatNumber(x1 - left!)} ${formatNumber(y1 - bottom!)} m`,
-            `${formatNumber(x2 - left!)} ${formatNumber(y2 - bottom!)} l`,
-            `${formatNumber(x4 - left!)} ${formatNumber(y4 - bottom!)} l`,
-            `${formatNumber(x3 - left!)} ${formatNumber(y3 - bottom!)} l`,
+            `${formatNumber(x1 - left)} ${formatNumber(y1 - bottom)} m`,
+            `${formatNumber(x2 - left)} ${formatNumber(y2 - bottom)} l`,
+            `${formatNumber(x4 - left)} ${formatNumber(y4 - bottom)} l`,
+            `${formatNumber(x3 - left)} ${formatNumber(y3 - bottom)} l`,
             'h', 'f',
         );
     }
 }
 
-function appendLineMarkupPaths(commands: string[], markupType: string, quadPoints: any[], left: number | undefined, bottom: number | undefined) {
+function appendLineMarkupPaths(commands: string[], markupType: Exclude<MarkupType, 'Highlight'>, quadPoints: number[], left: number, bottom: number) {
     for (let index = 0; index < quadPoints.length; index += 8) {
-        const { points, width } = pdfTextMarkupLine(markupType as Parameters<typeof pdfTextMarkupLine>[0], quadPoints.slice(index, index + 8));
+        const { points, width } = pdfTextMarkupLine(markupType, quadPoints.slice(index, index + 8));
         commands.push(`${formatNumber(width)} w`);
         for (const [position, [x, y]] of points.entries()) {
-            commands.push(`${formatNumber(x - left!)} ${formatNumber(y - bottom!)} ${position===0 ? 'm' : 'l'}`);
+            commands.push(`${formatNumber(x - left)} ${formatNumber(y - bottom)} ${position===0 ? 'm' : 'l'}`);
         }
         commands.push('S');
     }

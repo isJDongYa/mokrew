@@ -1,3 +1,4 @@
+import type { PdfAnnotationInputs } from './editing/pdfAnnotationCommands.js';
 import type {
   ParsedPdfPage, PdfIndirectObjectSource, PdfObjectReferenceIndex, PdfPageInheritanceModel,
   PdfXrefEntry,
@@ -2020,27 +2021,27 @@ export interface PdfStandardAuthenticationResult {
 }
 
 type PdfEditorCommandKind =
-  | 'pdf.addAttachment' | 'pdf.addCaretAnnotation' | 'pdf.addEmbeddedMedia'
-  | 'pdf.addFileAttachmentAnnotation' | 'pdf.addFormField' | 'pdf.addFreeTextAnnotation'
-  | 'pdf.addImage' | 'pdf.addImageWatermark' | 'pdf.addInkAnnotation'
-  | 'pdf.addLinkAnnotation' | 'pdf.addNamedDestination' | 'pdf.addOutlineItem'
-  | 'pdf.addPopupAnnotation' | 'pdf.addRedactAnnotation' | 'pdf.addReplyAnnotation'
-  | 'pdf.addReusableForm' | 'pdf.addShapeAnnotation' | 'pdf.addStampAnnotation'
-  | 'pdf.addTextMarkupAnnotation' | 'pdf.addVectorShape' | 'pdf.appendText'
-  | 'pdf.applyOptionalContentConfiguration' | 'pdf.clearTextStyle' | 'pdf.deleteAnnotation'
+  | keyof PdfAnnotationInputs
+  | 'pdf.addAttachment' | 'pdf.addEmbeddedMedia'
+  | 'pdf.addFormField'
+  | 'pdf.addImage' | 'pdf.addImageWatermark'
+  | 'pdf.addNamedDestination' | 'pdf.addOutlineItem'
+  | 'pdf.addReusableForm'
+  | 'pdf.addVectorShape' | 'pdf.appendText'
+  | 'pdf.applyOptionalContentConfiguration' | 'pdf.clearTextStyle'
   | 'pdf.deleteAttachment' | 'pdf.deleteFormInstance' | 'pdf.deleteImage'
   | 'pdf.deleteNamedDestination' | 'pdf.deleteOutlineItem' | 'pdf.deletePage'
   | 'pdf.deletePageLabelRange' | 'pdf.deleteVectorPath' | 'pdf.detachFormInstance'
   | 'pdf.duplicateFormField' | 'pdf.duplicatePage' | 'pdf.editOcrBlock'
   | 'pdf.executeFormAction' | 'pdf.groupVectorShapes' | 'pdf.importAnnotations'
   | 'pdf.importFormData' | 'pdf.importPages' | 'pdf.insertBlankPage'
-  | 'pdf.keepPages' | 'pdf.moveAnnotation' | 'pdf.moveOutlineItem'
+  | 'pdf.keepPages' | 'pdf.moveOutlineItem'
   | 'pdf.movePage' | 'pdf.moveVectorShape' | 'pdf.orderVectorShape'
   | 'pdf.placeReusableForm' | 'pdf.reflowTextBlock' | 'pdf.removePageDecoration'
   | 'pdf.removePageWatermark' | 'pdf.replaceImage' | 'pdf.replaceImageDefinition'
   | 'pdf.replaceImageOccurrence' | 'pdf.replaceText' | 'pdf.replaceTextWithFont'
-  | 'pdf.resetForm' | 'pdf.restoreObjectGraph' | 'pdf.setAnnotationFlags'
-  | 'pdf.setAnnotationState' | 'pdf.setAttachmentCollectionValues' | 'pdf.setAttachmentThumbnail'
+  | 'pdf.resetForm' | 'pdf.restoreObjectGraph'
+  | 'pdf.setAttachmentCollectionValues' | 'pdf.setAttachmentThumbnail'
   | 'pdf.setCatalogMetadata' | 'pdf.setClassic3dNodeVisibility' | 'pdf.setClassic3dPlacement'
   | 'pdf.setCollectionFolderThumbnail' | 'pdf.setCollectionFolderValues' | 'pdf.setDocumentPartRanges'
   | 'pdf.setFormAction' | 'pdf.setFormFieldValue' | 'pdf.setFormInstanceFill'
@@ -2055,15 +2056,13 @@ type PdfEditorCommandKind =
   | 'pdf.setTextStyle' | 'pdf.setVectorOutline' | 'pdf.setVectorVertices'
   | 'pdf.setViewerPreferences' | 'pdf.stitchPages' | 'pdf.tagContent'
   | 'pdf.transformFormInstance' | 'pdf.transformPageContent' | 'pdf.transformVectorShape'
-  | 'pdf.ungroupVectorShapes' | 'pdf.updateAnnotationReviewMetadata' | 'pdf.updateAttachment'
-  | 'pdf.updateCaretAnnotation' | 'pdf.updateFileAttachmentAnnotation' | 'pdf.updateFormField'
-  | 'pdf.updateFreeTextAnnotation' | 'pdf.updateInkAnnotation' | 'pdf.updateLinkAnnotation'
-  | 'pdf.updateNamedDestination' | 'pdf.updateOutlineItem' | 'pdf.updatePopupAnnotation'
-  | 'pdf.updateRedactAnnotation' | 'pdf.updateShapeAnnotation' | 'pdf.updateStampAnnotation'
-  | 'pdf.updateTextAnnotation' | 'pdf.updateTextMarkupAnnotation' | 'pdf.useDefaultProcessScreen'
+  | 'pdf.ungroupVectorShapes' | 'pdf.updateAttachment'
+  | 'pdf.updateFormField'
+  | 'pdf.updateNamedDestination' | 'pdf.updateOutlineItem'
+  | 'pdf.useDefaultProcessScreen'
   | 'pdf.writeContentsPage' | 'pdf.writeOcrEditableBlocks' | 'pdf.writeOcrTextLayer';
 
-interface PdfEditorInputs {
+interface PdfEditorInputs extends PdfAnnotationInputs {
   'pdf.removePageWatermark': Parameters<typeof import('./editing/pdfPageDecorations.js').selectedPdfDecoration>[2] & {pageNumber: number};
   'pdf.removePageDecoration': Parameters<typeof import('./editing/pdfPageDecorations.js').selectedPdfDecoration>[2] & {pageNumber: number};
   'pdf.duplicatePage': {pageNumber: number; position: number; preserveSourceLabel?: boolean};
@@ -2089,12 +2088,6 @@ interface PdfEditorInputs {
   'pdf.replaceTextWithFont': Parameters<typeof import('./editing/pdfTextStyleEditing.js').planPdfTextStyle>[1];
   'pdf.reflowTextBlock': Parameters<typeof import('./editing/pdfTextStyleEditing.js').planPdfTextStyle>[1];
   'pdf.clearTextStyle': Parameters<typeof import('./editing/pdfTextStyleEditing.js').planPdfTextStyle>[1];
-  'pdf.addRedactAnnotation': import('./editing/pdfRedactAnnotationEditing.js').RedactionCommand & {
-    pageNumber:number; x:number; y:number; width:number; height:number;
-  };
-  'pdf.updateRedactAnnotation': import('./editing/pdfRedactAnnotationEditing.js').RedactionCommand & {
-    pageNumber:number; annotationId:string;
-  };
   'pdf.setAttachmentCollectionValues': Parameters<typeof import('./editing/pdfAttachmentPresentationEditing.js').planPdfAttachmentCollectionValues>[1];
   'pdf.setAttachmentThumbnail': Parameters<typeof import('./editing/pdfAttachmentPresentationEditing.js').planPdfAttachmentThumbnail>[1];
   'pdf.setCollectionFolderValues': Parameters<typeof import('./editing/pdfAttachmentPresentationEditing.js').planPdfCollectionFolderValues>[1];
@@ -2113,8 +2106,10 @@ interface PdfEditorInputs {
   'pdf.appendText': import('./editing/pdfPageDecorations.js').AppendedText & {pageNumber:number};
 }
 type PdfEditorCommand = {
-  [K in PdfEditorCommandKind]: { readonly kind: K; readonly [field: string]: any }
-    & (K extends keyof PdfEditorInputs ? PdfEditorInputs[K] : {})
+  [K in PdfEditorCommandKind]: { readonly kind: K } & (
+    K extends keyof PdfAnnotationInputs ? PdfAnnotationInputs[K]
+    : { readonly [field: string]: any } & (K extends keyof PdfEditorInputs ? PdfEditorInputs[K] : {})
+  )
 }[PdfEditorCommandKind];
 
 export type Pdf2DocumentEditCommand =
@@ -2122,15 +2117,6 @@ export type Pdf2DocumentEditCommand =
   | Readonly<{
       readonly kind: 'pdf.setMetadata';
       readonly values: Readonly<Record<string, string | null>>;
-    }>
-  | Readonly<{
-      readonly kind: 'pdf.addTextAnnotation';
-      readonly pageNumber: number;
-      readonly x: number;
-      readonly y: number;
-      readonly width: number;
-      readonly height: number;
-      readonly text: string;
     }>;
 
 export interface PdfFilterDict {

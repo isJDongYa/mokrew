@@ -1,3 +1,4 @@
+import { finiteArray, rgb } from './pdfAnnotationCommands.js';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { Pdf2DocumentEditCommand, PdfDocumentMutation, PdfEditParameters, PdfPageModel } from '../pdfTypes.js';
@@ -503,7 +504,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         validatePdfLinkAnnotationCommand(command, {
             pageCount: currentPages.length,
             update: true,
-            namedDestinationNames: new Set(collectPdfNamedDestinationContexts(currentModel).map(({ name }) => name)),
+            namedDestinationNames: new Set(collectPdfNamedDestinationContexts(currentModel).flatMap(({ name }) => name===undefined ? [] : [name])),
         });
         return;
     }
@@ -673,14 +674,14 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         validatePdfReplyAnnotationCommand(command);
         const currentModel = model;
         const page = pdfPageAt(currentModel.getPages(), command.pageNumber);
-        validatePdfReplyParent((existingAnnotationContext(currentModel, page, command.parentAnnotationId).object.value! as PdfDictValue).entries);
+        validatePdfReplyParent(existingAnnotationContext(currentModel, page, command.parentAnnotationId).entries);
         return;
     }
     if (command.kind === 'pdf.addLinkAnnotation') {
         const currentModel = model;
         validatePdfLinkAnnotationCommand(command, {
             pageCount,
-            namedDestinationNames: new Set(collectPdfNamedDestinationContexts(currentModel).map(({ name }) => name)),
+            namedDestinationNames: new Set(collectPdfNamedDestinationContexts(currentModel).flatMap(({ name }) => name===undefined ? [] : [name])),
         });
         return;
     }
@@ -701,7 +702,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         validatePdfPopupAnnotationCommand(command);
         const currentModel = model;
         const page = pdfPageAt(currentModel.getPages(), command.pageNumber);
-        validatePdfPopupParent((existingAnnotationContext(currentModel, page, command.parentAnnotationId).object.value! as PdfDictValue).entries);
+        validatePdfPopupParent(existingAnnotationContext(currentModel, page, command.parentAnnotationId).entries);
         return;
     }
     if (command.kind === 'pdf.addFileAttachmentAnnotation') {
@@ -783,7 +784,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
     let documentPartRanges;
     const viewerPreferences = {};
     const optionalContentMutation = createPdfOptionalContentMutation();
-    const annotations = new Map();
+    const annotations = new Map<string, Edit<`pdf.add${string}Annotation` | 'pdf.addEmbeddedMedia'>[]>();
     const pageGeometry = new Map<string, Edit<'pdf.setPageGeometry'>>();
     const pageSurfaces = new Map();
     const pagePresentation = new Map<string, ReturnType<typeof pdfPagePresentationValues>>();
@@ -804,8 +805,8 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
     const annotationReviewMetadata = new Map<string, Annotation & {command: Edit<'pdf.updateAnnotationReviewMetadata'>}>();
     const annotationFlags = new Map<string, Annotation & {command: Edit<'pdf.setAnnotationFlags'>}>();
     const annotationDeletes = new Map<string, Set<string>>();
-    const popupParentUpdates = new Map();
-    const popupParentDeletes = new Map();
+    const popupParentUpdates = new Map<string, {parentRef: PdfRefValue; popupRef: PdfRefValue}>();
+    const popupParentDeletes = new Map<string, {parentRef: PdfRefValue; popupRef: PdfRefValue}>();
     const objects = new Map<string, PdfDocumentMutation['objects'][number]>();
     const trailerEntries: Record<string, PdfValue> = {};
     let nextObjectNumber = maxObjectNumber(model) + 1;
@@ -922,7 +923,11 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             virtualPages.splice(0, virtualPages.length, ...command.pageNumbers.map((pageNumber: number) => current[pageNumber - 1]));
             pageTreeChanged = true;
         }
-        else if (['pdf.addTextAnnotation', 'pdf.addReplyAnnotation', 'pdf.addLinkAnnotation', 'pdf.addStampAnnotation', 'pdf.addCaretAnnotation', 'pdf.addRedactAnnotation', 'pdf.addPopupAnnotation', 'pdf.addFileAttachmentAnnotation', 'pdf.addTextMarkupAnnotation', 'pdf.addFreeTextAnnotation', 'pdf.addInkAnnotation', 'pdf.addShapeAnnotation', 'pdf.addEmbeddedMedia'].includes(command.kind)) {
+        else if (command.kind === 'pdf.addTextAnnotation' || command.kind === 'pdf.addReplyAnnotation' || command.kind === 'pdf.addLinkAnnotation' ||
+            command.kind === 'pdf.addStampAnnotation' || command.kind === 'pdf.addCaretAnnotation' || command.kind === 'pdf.addRedactAnnotation' ||
+            command.kind === 'pdf.addPopupAnnotation' || command.kind === 'pdf.addFileAttachmentAnnotation' || command.kind === 'pdf.addTextMarkupAnnotation' ||
+            command.kind === 'pdf.addFreeTextAnnotation' || command.kind === 'pdf.addInkAnnotation' || command.kind === 'pdf.addShapeAnnotation' ||
+            command.kind === 'pdf.addEmbeddedMedia') {
             const page = virtualPages[command.pageNumber - 1];
             const key = pageObjectKey(page);
             const list = annotations.get(key) ?? [];
@@ -1372,7 +1377,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
     for (const update of annotationUpdates.values()) {
         const command = update.command;
         const entries = { ...update.entries };
-        if (command.modifiedAt) entries.M = command.modifiedAt;
+        if ('modifiedAt' in command && command.modifiedAt) entries.M = command.modifiedAt;
         if (command.kind === 'pdf.updatePopupAnnotation') {
             addObject(update.ref, dict(updatePdfPopupAnnotationEntries(entries, command)));
             continue;
@@ -1412,10 +1417,10 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
         }
         if (command.kind === 'pdf.updateTextMarkupAnnotation') {
             const quadPoints = command.quadPoints ?? entries.QuadPoints;
-            if (!Array.isArray(quadPoints)) throw new Error('PDF text-markup annotation has no editable QuadPoints');
+            if (!finiteArray(quadPoints)) throw new Error('PDF text-markup annotation has no editable QuadPoints');
             const markupType = isPdfName(entries.Subtype) ? entries.Subtype.value : undefined;
             validatePdfTextMarkupType(markupType);
-            const color = command.color ?? (Array.isArray(entries.C) ? entries.C : [1, 0.92, 0.2]);
+            const color = command.color ?? (finiteArray(entries.C) ? entries.C : [1, 0.92, 0.2]);
             const opacity = command.opacity ?? (typeof entries.CA === 'number' ? entries.CA : 0.35);
             if (command.quadPoints !== undefined) {
                 entries.QuadPoints = [...command.quadPoints];
@@ -1461,7 +1466,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             const originals = Object.fromEntries(Object.entries(entries).map(([key, value]) => [key, model.resolve(value)]));
             const allowPath = supportsPdfAnnotationPath(model,isPdfName(originals.Subtype) ? originals.Subtype.value : '');
             const style = pdfShapeAnnotationStyle(command,{...originals,Measure:entries.Measure},value=>model.resolve(value),allowPath);
-            writePdfShapeProperties(entries, style, originals.BS as PdfValue);
+            writePdfShapeProperties(entries, style, originals.BS);
             if (allowPath && command.geometry !== undefined) delete entries.Path;
             const appearanceRef = ref(nextObjectNumber++);
             addObject(appearanceRef, createPdfShapeAnnotationAppearanceStream(style));
@@ -1477,10 +1482,10 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
         if (command.open !== undefined) entries.Open = command.open;
         if (command.x !== undefined || command.color !== undefined || command.opacity !== undefined || !entries.AP) {
             const rectangle = model.resolve(entries.Rect);
-            if (Array.isArray(rectangle) && rectangle.length === 4) {
+            if (finiteArray(rectangle) && rectangle.length === 4) {
                 const appearanceRef = ref(nextObjectNumber++);
                 const color = model.resolve(entries.C);
-                addObject(appearanceRef, createPdfNoteAppearance(rectangle, Array.isArray(color) && color.length === 3 ? color : [1, .82, 0],
+                addObject(appearanceRef, createPdfNoteAppearance(rectangle, rgb(color,[1, .82, 0]),
                     typeof entries.CA === 'number' ? entries.CA : 1, Boolean(entries.IRT)));
                 setPdfNormalAppearance(model, entries, appearanceRef);
             }

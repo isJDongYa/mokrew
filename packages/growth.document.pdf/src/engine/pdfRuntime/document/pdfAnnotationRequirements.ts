@@ -1,16 +1,17 @@
 import { readPdfAnnotationPath } from './pdfAnnotationPath.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
-import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
+import { isPdfDict, isPdfName, type PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 
-type Model = { resolve(value: unknown): any };
-type Entries = Record<string,unknown>;
+type Model = Pick<import('./pdfDocumentModel.js').PdfDocumentModel, 'resolve'|'catalog'|'header'>;
+type Entries = Record<string,PdfValue>;
 export type AnnotationCondition = 'AP' | 'AS' | 'IRT' | 'Vertices';
 
 // An appearance stream has its own dictionary. Only a separate dictionary
 // of named streams represents user-selectable appearance states.
 export function annotationEntryRequired(model: Model, entries: Entries, key: AnnotationCondition,
-                                      version = Number(effectivePdfVersion(model as Parameters<typeof effectivePdfVersion>[0]))) {
-    const subtype = model.resolve(entries.Subtype)?.value;
+                                      version = Number(effectivePdfVersion(model))) {
+    const type = model.resolve(entries.Subtype);
+    const subtype = isPdfName(type) ? type.value : '';
     if (key === 'Vertices') {
         return (subtype==='Polygon' || subtype==='PolyLine') &&
             (version<2 || !readPdfAnnotationPath(entries.Path,value=>model.resolve(value)));
@@ -35,7 +36,7 @@ export function annotationEntryRequired(model: Model, entries: Entries, key: Ann
 }
 
 export function missingAnnotationEntries(model: Model, entries: Entries) {
-    const version = Number(effectivePdfVersion(model as Parameters<typeof effectivePdfVersion>[0]));
+    const version = Number(effectivePdfVersion(model));
     const keys: AnnotationCondition[] = ['AP','AS','IRT','Vertices'];
     return keys.filter(key => model.resolve(entries[key]) == null && annotationEntryRequired(model, entries, key, version));
 }

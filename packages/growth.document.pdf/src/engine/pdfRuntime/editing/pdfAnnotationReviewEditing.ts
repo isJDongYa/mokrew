@@ -1,4 +1,6 @@
-import type { PdfEditParameters } from '../pdfTypes.js';
+import type { PdfAnnotationInputs } from './pdfAnnotationCommands.js';
+
+type ReviewUpdate = PdfAnnotationInputs['pdf.updateAnnotationReviewMetadata'];
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { checkedPdfTimestamp } from '../syntax/pdfDate.js';
 import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -18,9 +20,9 @@ const PDF_MARKUP_ANNOTATION_UPDATES = new Set([
     'pdf.setAnnotationState', 'pdf.updateAnnotationReviewMetadata',
 ]);
 
-export function validatePdfAnnotationReviewMetadataCommand(command: PdfEditParameters, entries: Record<string, PdfValue>) {
+export function validatePdfAnnotationReviewMetadataCommand(command: ReviewUpdate, entries: Record<string, PdfValue>) {
     const subtype = isPdfName(entries.Subtype) ? entries.Subtype.value : undefined;
-    if (!pdfAnnotationCanHavePopup(subtype!)) {
+    if (!subtype || !pdfAnnotationCanHavePopup(subtype)) {
         throw new Error(`PDF review metadata requires a markup annotation, received ${subtype ?? 'unknown'}`);
     }
     if (command.authorName === undefined && command.subject === undefined) {
@@ -30,7 +32,7 @@ export function validatePdfAnnotationReviewMetadataCommand(command: PdfEditParam
     validateOptionalReviewText(command.subject, 'subject');
 }
 
-export function updatePdfAnnotationReviewMetadataEntries(entries: Record<string, PdfValue>, command: PdfEditParameters) {
+export function updatePdfAnnotationReviewMetadataEntries(entries: Record<string, PdfValue>, command: ReviewUpdate) {
     const next = { ...entries };
     updateOptionalEntry(next, 'T', command.authorName);
     updateOptionalEntry(next, 'Subj', command.subject);
@@ -38,7 +40,7 @@ export function updatePdfAnnotationReviewMetadataEntries(entries: Record<string,
     return next;
 }
 
-export function withPdfAnnotationTimestamps<T extends PdfEditParameters>(command: T, clock: { now(): Date } | undefined) {
+export function withPdfAnnotationTimestamps<T extends {kind?: string; createdAt?: string; modifiedAt?: string}>(command: T, clock: { now(): Date } | undefined) {
     if (!command.kind) return command;
     if (!PDF_MARKUP_ANNOTATION_ADDITIONS.has(command.kind)
         && !PDF_MARKUP_ANNOTATION_UPDATES.has(command.kind)) return command;
@@ -62,7 +64,7 @@ export function pdfAnnotationTimestampEntries(command: {createdAt?:string; modif
     };
 }
 
-function validateOptionalReviewText(value: string, field: string) {
+function validateOptionalReviewText(value: string | null | undefined, field: string) {
     if (value === undefined || value === null) return;
     if (typeof value !== 'string' || !value.trim()) {
         throw new TypeError(`PDF review ${field} must be a non-empty string or null`);
@@ -70,13 +72,13 @@ function validateOptionalReviewText(value: string, field: string) {
     validatePdfTextString(value);
 }
 
-function updateOptionalEntry(entries: Record<string, PdfValue>, key: string, value: string) {
+function updateOptionalEntry(entries: Record<string, PdfValue>, key: string, value: string | null | undefined) {
     if (value === undefined) return;
     if (value === null) delete entries[key];
     else entries[key] = value.trim();
 }
 
-export function pdfDateString(value: any) {
+export function pdfDateString(value: Date | string | number | null | undefined) {
     if (value === undefined || value === null) return undefined;
     const date = value instanceof Date ? value : new Date(value);
     if (!Number.isFinite(date.getTime())) throw new TypeError('PDF editing clock returned an invalid date');

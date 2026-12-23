@@ -1,3 +1,4 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 
 const pathSubtypes = new Set(['Ink', 'Polygon', 'PolyLine']);
@@ -7,7 +8,7 @@ export function supportsPdfAnnotationPath(document: Parameters<typeof effectiveP
     return majorVersion >= 2 && pathSubtypes.has(subtype);
 }
 
-export function readPdfAnnotationPath(value: unknown, resolve: (value: unknown) => unknown = value => value): number[][] | undefined {
+export function readPdfAnnotationPath(value: PdfValue | undefined, resolve: (value: PdfValue | undefined) => PdfValue | undefined = value => value): number[][] | undefined {
     const entries = resolve(value);
     if (!Array.isArray(entries) || entries.length < 2) return;
     const path: number[][] = [];

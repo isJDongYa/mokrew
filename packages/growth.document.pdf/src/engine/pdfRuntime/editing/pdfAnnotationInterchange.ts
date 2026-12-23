@@ -118,7 +118,7 @@ function appearanceFor(data: Record<string, any>, entries: Record<string, any>, 
     return createPdfShapeAnnotationAppearanceStream({ ...style, rect });
   }
   if (type === 'Ink') {
-    return createPdfInkAppearanceStream({ rect, inkList: data.inkList, color: rgb(source.C, [.15, .35, .8]),
+    return createPdfInkAppearanceStream({ rect, inkList: data.inkList, color: rgb(source.C) ?? [.15, .35, .8],
       opacity, width: source.BS?.entries.W ?? 1 });
   }
   if (type === 'Text') {

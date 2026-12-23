@@ -1,16 +1,16 @@
-import type { PdfEditParameters } from '../pdfTypes.js';
+import { type TextNote } from './pdfAnnotationCommands.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { validatePdfTextString, validateRgb } from './pdfEditingValidation.js';
 import { pdfDict as dict, pdfName as name } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
-export function validatePdfTextAnnotationCommand(command: PdfEditParameters, { update = false } = {}) {
-    const geometry = ['x', 'y', 'width', 'height'];
+export function validatePdfTextAnnotationCommand(command: TextNote, { update = false } = {}) {
+    const geometry = ['x', 'y', 'width', 'height'] as const;
     const hasGeometry = geometry.some((key) => command[key] !== undefined);
     if (!update || hasGeometry) {
         if (geometry.some((key) => !Number.isFinite(command[key]))) {
             throw new TypeError('PDF text annotation geometry requires finite x, y, width, and height');
         }
-        if (command.width <= 0 || command.height <= 0) {
+        if ((command.width ?? 0) <= 0 || (command.height ?? 0) <= 0) {
             throw new RangeError('PDF text annotation size must be positive');
         }
     }
@@ -34,9 +34,12 @@ export function validatePdfTextAnnotationCommand(command: PdfEditParameters, { u
     }
 }
 
-export function createPdfNoteAppearance(rect: Record<string, any>, color: any[], opacity = 1, reply = false) {
-    const width = Math.abs(rect[2] - rect[0]);
-    const height = Math.abs(rect[3] - rect[1]);
+export function createPdfNoteAppearance(rect: number[], color: number[], opacity = 1, reply = false) {
+    const [left,bottom,right,top]=rect;
+    if (left===undefined || bottom===undefined || right===undefined || top===undefined)
+        throw new RangeError('PDF note requires a rectangle');
+    const width = Math.abs(right - left);
+    const height = Math.abs(top - bottom);
     const format = (value: number) => Number(value.toFixed(6));
     const path = reply
         ? '12 27 m 12 87 l 88 87 l 88 36 l 44 36 l 24 19 l 24 36 l 12 36 l h B'

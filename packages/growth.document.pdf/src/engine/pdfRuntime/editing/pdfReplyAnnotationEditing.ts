@@ -1,4 +1,4 @@
-import type { PdfEditParameters } from '../pdfTypes.js';
+import type { PdfAnnotationInputs, Reply } from './pdfAnnotationCommands.js';
 import type { PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { encodeFormValue as encodeTextValue } from './pdfTextAppearanceEditing.js';
 import { isPdfName, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -9,8 +9,12 @@ export const PDF_ANNOTATION_STATES = Object.freeze({
     Review: Object.freeze(['None', 'Accepted', 'Rejected', 'Cancelled', 'Completed']),
 });
 
-export function validatePdfReplyAnnotationCommand(command: PdfEditParameters) {
-    const geometry = ['x', 'y', 'width', 'height'];
+function reviewStates(key: string | undefined) {
+    return key === 'Marked' || key === 'Review' ? PDF_ANNOTATION_STATES[key] : undefined;
+}
+
+export function validatePdfReplyAnnotationCommand(command: Reply) {
+    const geometry = ['x', 'y', 'width', 'height'] as const;
     if (geometry.some((key) => !Number.isFinite(command[key]))) {
         throw new TypeError('PDF reply annotation geometry requires finite x, y, width, and height');
     }
@@ -19,7 +23,7 @@ export function validatePdfReplyAnnotationCommand(command: PdfEditParameters) {
         throw new TypeError('PDF reply annotation requires a parent annotation identity');
     }
     const settingState = command.stateModel !== undefined || command.state !== undefined;
-    if (settingState && !PDF_ANNOTATION_STATES[command.stateModel as keyof typeof PDF_ANNOTATION_STATES]?.includes(command.state)) throw new RangeError('PDF reply has an unsupported review state');
+    if (settingState && (!command.state || !reviewStates(command.stateModel)?.includes(command.state))) throw new RangeError('PDF reply has an unsupported review state');
     if (typeof command.text !== 'string' || !command.text && !settingState) throw new TypeError('PDF reply annotation text must not be empty');
     validatePdfTextString(command.text);
     if (typeof command.authorName !== 'string' || !command.authorName.trim()) {
@@ -37,12 +41,12 @@ export function validatePdfReplyParent(entries: Record<string, PdfValue>) {
     }
 }
 
-export function validatePdfAnnotationStateCommand(command: PdfEditParameters, entries: Record<string, PdfValue>) {
+export function validatePdfAnnotationStateCommand(command: PdfAnnotationInputs['pdf.setAnnotationState'], entries: Record<string, PdfValue>) {
     const subtype = isPdfName(entries.Subtype) ? entries.Subtype.value : undefined;
     if (subtype !== 'Text' || !isPdfRef(entries.IRT)) {
         throw new Error('PDF annotation state requires a Text annotation reply with an IRT parent');
     }
-    const states = PDF_ANNOTATION_STATES[command.stateModel as keyof typeof PDF_ANNOTATION_STATES];
+    const states = reviewStates(command.stateModel);
     if (!states) {
         throw new RangeError(`PDF annotation stateModel must be one of ${Object.keys(PDF_ANNOTATION_STATES).join(', ')}`);
     }
@@ -51,7 +55,7 @@ export function validatePdfAnnotationStateCommand(command: PdfEditParameters, en
     }
 }
 
-export function createPdfReplyAnnotationEntries(command: PdfEditParameters, parentRef: PdfRefValue, pageRef: PdfRefValue) {
+export function createPdfReplyAnnotationEntries(command: Reply, parentRef: PdfRefValue, pageRef: PdfRefValue) {
     return {
         Type: name('Annot'), Subtype: name('Text'),
         Rect: [command.x, command.y, command.x + command.width, command.y + command.height],

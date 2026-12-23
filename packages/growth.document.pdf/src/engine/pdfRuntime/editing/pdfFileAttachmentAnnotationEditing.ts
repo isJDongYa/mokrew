@@ -1,5 +1,5 @@
-import type { PdfEditParameters } from '../pdfTypes.js';
-import type { PdfDictValue, PdfIndirectObject, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type FileAttachment, annotationRectangle } from './pdfAnnotationCommands.js';
+import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { pdfNameTreeTextKey } from './pdfNameTreeEditing.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
@@ -14,14 +14,14 @@ import { validatePdfTextString } from './pdfEditingValidation.js';
 
 export const PDF_FILE_ATTACHMENT_ICON_NAMES = Object.freeze(['Graph', 'PushPin', 'Paperclip', 'Tag']);
 
-export function validatePdfFileAttachmentAnnotationCommand(command: PdfEditParameters, { update = false } = {}) {
-  const geometry = ['x', 'y', 'width', 'height'];
+export function validatePdfFileAttachmentAnnotationCommand(command: FileAttachment, { update = false } = {}) {
+  const geometry = ['x', 'y', 'width', 'height'] as const;
   const hasGeometry = geometry.some((key) => command[key] !== undefined);
   if (!update || hasGeometry) {
     if (geometry.some((key) => !Number.isFinite(command[key]))) {
       throw new TypeError('PDF FileAttachment annotation geometry requires finite x, y, width, and height');
     }
-    if (command.width <= 0 || command.height <= 0) {
+    if ((command.width ?? 0) <= 0 || (command.height ?? 0) <= 0) {
       throw new RangeError('PDF FileAttachment annotation size must be positive');
     }
   }
@@ -30,7 +30,7 @@ export function validatePdfFileAttachmentAnnotationCommand(command: PdfEditParam
   validatePdfAttachmentContentType(command.contentType);
   if (!update || command.dataBase64 !== undefined) decodePdfAttachmentBase64(command.dataBase64);
   if (!update || command.iconName !== undefined) {
-    if (!PDF_FILE_ATTACHMENT_ICON_NAMES.includes(command.iconName)) {
+    if (!command.iconName || !PDF_FILE_ATTACHMENT_ICON_NAMES.includes(command.iconName)) {
       throw new RangeError(`PDF FileAttachment annotation icon must be one of ${PDF_FILE_ATTACHMENT_ICON_NAMES.join(', ')}`);
     }
   }
@@ -38,16 +38,14 @@ export function validatePdfFileAttachmentAnnotationCommand(command: PdfEditParam
     if (typeof command.text !== 'string') throw new TypeError('PDF FileAttachment annotation text must be a string or null');
     validatePdfTextString(command.text);
   }
-  if (update && !hasGeometry && !['filename', 'description', 'contentType', 'dataBase64', 'iconName', 'text']
+  if (update && !hasGeometry && !(['filename', 'description', 'contentType', 'dataBase64', 'iconName', 'text'] as const)
     .some((field) => command[field] !== undefined)) {
     throw new TypeError('PDF FileAttachment annotation update must change geometry, file, icon, or text');
   }
 }
 
-export function pdfFileAttachmentAnnotationStyle(command: PdfEditParameters, entries: Record<string, any> = {}) {
-  const rect = command.x === undefined
-    ? normalizedRect(entries.Rect)
-    : [command.x, command.y, command.x + command.width, command.y + command.height];
+export function pdfFileAttachmentAnnotationStyle(command: FileAttachment, entries: Record<string, PdfValue> = {}) {
+  const rect = annotationRectangle(command, entries.Rect, 'FileAttachment');
   const iconName = command.iconName ?? (isPdfName(entries.Name) ? entries.Name.value : 'PushPin');
   if (!PDF_FILE_ATTACHMENT_ICON_NAMES.includes(iconName)) {
     throw new Error(`PDF FileAttachment annotation has an unsupported icon: ${iconName}`);
@@ -55,7 +53,13 @@ export function pdfFileAttachmentAnnotationStyle(command: PdfEditParameters, ent
   return Object.freeze({ rect, iconName });
 }
 
-export function createPdfFileAttachmentFileSpec(command: PdfEditParameters, { nextRef, addObject }: Record<string, any>) {
+type Writer = {
+  nextRef(): PdfRefValue;
+  addObject(ref: PdfRefValue, value: PdfValue): void;
+};
+type Pending = ReadonlyMap<string, {value:PdfValue}>;
+
+export function createPdfFileAttachmentFileSpec(command: FileAttachment & { filename: string; dataBase64: string }, { nextRef, addObject }: Writer) {
   const embeddedRef = nextRef();
   const bytes = decodePdfAttachmentBase64(command.dataBase64);
   addObject(embeddedRef, stream(bytes, {
@@ -71,10 +75,15 @@ export function createPdfFileAttachmentFileSpec(command: PdfEditParameters, { ne
   });
 }
 
-export function updatePdfFileAttachmentFileSpec({ model, objects, fileSpecValue, command, nextRef, addObject }: Record<string, any>) {
+export function updatePdfFileAttachmentFileSpec({ model, objects, fileSpecValue, command, nextRef, addObject }: Writer & {
+  model: PdfDocumentModel;
+  objects: Pending;
+  fileSpecValue: PdfValue | undefined;
+  command: FileAttachment;
+}) {
   const fileSpec = pendingDict(model, objects, fileSpecValue);
   if (!fileSpec) throw new Error('PDF FileAttachment annotation has no editable file specification');
-  const entries: Record<string, any> = { ...fileSpec.entries, Type: name('Filespec') };
+  const entries: Record<string, PdfValue> = { ...fileSpec.entries, Type: name('Filespec') };
   if (command.filename !== undefined) {
     entries.F = pdfNameTreeTextKey(command.filename);
     entries.UF = entries.F;
@@ -110,7 +119,7 @@ export function updatePdfFileAttachmentFileSpec({ model, objects, fileSpecValue,
   return dict(entries);
 }
 
-export function createPdfFileAttachmentAppearanceStream(style: Record<string, any>) {
+export function createPdfFileAttachmentAppearanceStream(style: ReturnType<typeof pdfFileAttachmentAnnotationStyle>) {
   const width = style.rect[2] - style.rect[0];
   const height = style.rect[3] - style.rect[1];
   const pad = Math.max(1, Math.min(width, height) * 0.16);
@@ -140,20 +149,14 @@ export function createPdfFileAttachmentAppearanceStream(style: Record<string, an
   });
 }
 
-function normalizedRect(value: any[]): number[] | null {
-  if (!Array.isArray(value) || value.length !== 4 || value.some((item) => !Number.isFinite(item))) {
-    throw new Error('PDF FileAttachment annotation has no editable Rect');
-  }
-  return [Math.min(value[0], value[2]), Math.min(value[1], value[3]), Math.max(value[0], value[2]), Math.max(value[1], value[3])];
-}
 
-function pendingValue(model: PdfDocumentModel, objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined) {
+function pendingValue(model: PdfDocumentModel, objects: Pending, value: PdfValue | undefined) {
   if (!isPdfRef(value)) return value;
   const key = objectKey(value.objectNumber, value.generationNumber);
   return objects.get(key)?.value ?? model.objects.get(key)?.value;
 }
 
-function pendingDict(model: PdfDocumentModel, objects: Map<string, PdfIndirectObject>, value: any) {
+function pendingDict(model: PdfDocumentModel, objects: Pending, value: PdfValue | undefined) {
   const resolved = pendingValue(model, objects, value);
   return isPdfDict(resolved) ? resolved : null;
 }

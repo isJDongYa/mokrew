@@ -55,9 +55,10 @@ export function planPdfFlattenAppearance(model: PdfDocumentModel, annotation: Pd
         } else if (subtype==='Link' && frame.length) {
             stream=emptyAppearance();
         } else if (subtype === 'Square' && rect.length === 4) {
+            const alpha = read('CA');
             stream = createPdfShapeAnnotationAppearanceStream(pdfShapeAnnotationStyle({ shapeType: 'Square', geometry: rect,
                 color: rgbColor(read('C')) ?? [0, 0, 0], fillColor: rgbColor(read('IC')) ?? undefined,
-                width: pdfAnnotationBorderWidth(model, annotation!), opacity: read('CA') ?? 1 }));
+                width: pdfAnnotationBorderWidth(model, annotation!), opacity: typeof alpha === 'number' ? alpha : 1 }));
         } else if (!pdfAnnotationRequiresPaintedAppearance(model, annotation!)) {
             return tagged ? { stream: emptyAppearance(), fit: [1, 0, 0, 1, 0, 0], structParent } : undefined;
         } else throw new Error(`PDF ${subtype} has no flattenable normal appearance`);

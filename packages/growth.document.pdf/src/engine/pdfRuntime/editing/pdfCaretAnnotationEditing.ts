@@ -1,4 +1,4 @@
-import type { PdfEditParameters } from '../pdfTypes.js';
+import { type Caret, annotationRectangle, rgb } from './pdfAnnotationCommands.js';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -6,14 +6,14 @@ import { validatePdfTextString } from './pdfEditingValidation.js';
 
 export const PDF_CARET_SYMBOLS = Object.freeze(['None', 'P']);
 
-export function validatePdfCaretAnnotationCommand(command: PdfEditParameters, { update = false } = {}) {
-    const geometry = ['x', 'y', 'width', 'height'];
+export function validatePdfCaretAnnotationCommand(command: Caret, { update = false } = {}) {
+    const geometry = ['x', 'y', 'width', 'height'] as const;
     const hasGeometry = geometry.some((key) => command[key] !== undefined);
     if (!update || hasGeometry) {
         if (geometry.some((key) => !Number.isFinite(command[key]))) {
             throw new TypeError('PDF Caret annotation geometry requires finite x, y, width, and height');
         }
-        if (command.width <= 0 || command.height <= 0) throw new RangeError('PDF Caret annotation size must be positive');
+        if ((command.width ?? 0) <= 0 || (command.height ?? 0) <= 0) throw new RangeError('PDF Caret annotation size must be positive');
     }
     if (!update || command.symbol !== undefined) validateCaretSymbol(command.symbol);
     if (command.text !== undefined && typeof command.text !== 'string') throw new TypeError('PDF Caret annotation text must be a string');
@@ -28,9 +28,8 @@ export function validatePdfCaretAnnotationCommand(command: PdfEditParameters, { 
     }
 }
 
-export function pdfCaretAnnotationStyle(command: PdfEditParameters, entries: Record<string, any> = {}) {
-    const rect = command.x === undefined ? normalizedRect(entries.Rect)
-        : [command.x, command.y, command.x + command.width, command.y + command.height];
+export function pdfCaretAnnotationStyle(command: Caret, entries: Record<string, PdfValue> = {}) {
+    const rect = annotationRectangle(command, entries.Rect, 'Caret');
     const symbol = command.symbol ?? (isPdfName(entries.Sy) ? entries.Sy.value : 'None');
     validateCaretSymbol(symbol);
     return Object.freeze({
@@ -41,7 +40,7 @@ export function pdfCaretAnnotationStyle(command: PdfEditParameters, entries: Rec
     });
 }
 
-export function createPdfCaretAnnotationAppearanceStream(style: Record<string, any>) {
+export function createPdfCaretAnnotationAppearanceStream(style: ReturnType<typeof pdfCaretAnnotationStyle>) {
     const width = style.rect[2] - style.rect[0];
     const height = style.rect[3] - style.rect[1];
     const color = style.color.map(formatNumber).join(' ');
@@ -67,21 +66,14 @@ export function createPdfCaretAnnotationAppearanceStream(style: Record<string, a
     });
 }
 
-function normalizedRect(value: any[]): number[] | null {
-    if (!Array.isArray(value) || value.length !== 4 || value.some((item) => !Number.isFinite(item))) {
-        throw new Error('PDF Caret annotation has no editable Rect');
-    }
-    return [Math.min(value[0], value[2]), Math.min(value[1], value[3]), Math.max(value[0], value[2]), Math.max(value[1], value[3])];
+function validateCaretSymbol(value: string | undefined) {
+    if (!value || !PDF_CARET_SYMBOLS.includes(value)) throw new RangeError('PDF Caret symbol must be None or P');
 }
-function validateCaretSymbol(value: string) {
-    if (!PDF_CARET_SYMBOLS.includes(value)) throw new RangeError('PDF Caret symbol must be None or P');
-}
-function validateRgb(value: any[]) {
+function validateRgb(value: number[]) {
     if (!Array.isArray(value) || value.length !== 3 || value.some((item) => !Number.isFinite(item) || item < 0 || item > 1)) {
         throw new TypeError('PDF Caret annotation color must contain three numbers from 0 through 1');
     }
 }
-function rgb(value: any[], fallback: number[]) { return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite) ? [...value] : [...fallback]; }
 function name(value: string) { return { kind: 'name' as const, value }; }
 function dict(entries: Record<string, PdfValue>): PdfDictValue { return { kind: 'dict' as const, entries }; }
 function formatNumber(value: number) { return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6))); }

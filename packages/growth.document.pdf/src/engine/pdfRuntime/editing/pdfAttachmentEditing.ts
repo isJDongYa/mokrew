@@ -18,7 +18,7 @@ export function withPdfAttachmentTimestamp<T extends PdfEditParameters>(command:
     return command;
 }
 
-export function validatePdfAttachmentFilename(value: string) {
+export function validatePdfAttachmentFilename(value: string | undefined) {
     if (typeof value !== 'string' || value.trim() !== value || value.length === 0 || value.length > 255) {
         throw new TypeError('PDF attachment filename must be a non-empty string of at most 255 characters');
     }
@@ -28,7 +28,7 @@ export function validatePdfAttachmentFilename(value: string) {
     validatePdfTextString(value);
 }
 
-export function validatePdfAttachmentDescription(value: string) {
+export function validatePdfAttachmentDescription(value: string | undefined | null) {
     if (value === null || value === undefined) return;
     if (typeof value !== 'string' || value.length > 4_096) {
         throw new TypeError('PDF attachment description must be a string of at most 4096 characters or null');
@@ -36,7 +36,7 @@ export function validatePdfAttachmentDescription(value: string) {
     validatePdfTextString(value);
 }
 
-export function validatePdfAttachmentContentType(value: string) {
+export function validatePdfAttachmentContentType(value: string | undefined | null) {
     if (value === null || value === undefined) return;
     if (typeof value !== 'string' || value.length > 127
         || !/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/u.test(value)) {
@@ -51,7 +51,7 @@ function validateAttachmentAssociation(value: string) {
     }
 }
 
-export function decodePdfAttachmentBase64(value: string) {
+export function decodePdfAttachmentBase64(value: string | undefined) {
     if (typeof value !== 'string'
         || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(value)) {
         throw new TypeError('PDF attachment dataBase64 must be canonical Base64');

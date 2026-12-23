@@ -1,4 +1,4 @@
-import type { PdfEditParameters } from '../pdfTypes.js';
+import { type Stamp, annotationRectangle, rgb } from './pdfAnnotationCommands.js';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { checkedPdfTimestamp } from '../syntax/pdfDate.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
@@ -12,14 +12,14 @@ export const PDF_STANDARD_STAMP_NAMES = Object.freeze([
     'ForComment', 'TopSecret', 'Draft', 'ForPublicRelease',
 ]);
 
-export function validatePdfStampAnnotationCommand(command: PdfEditParameters, { update = false } = {}) {
-    const geometry = ['x', 'y', 'width', 'height'];
+export function validatePdfStampAnnotationCommand(command: Stamp, { update = false } = {}) {
+    const geometry = ['x', 'y', 'width', 'height'] as const;
     const hasGeometry = geometry.some((key) => command[key] !== undefined);
     if (!update || hasGeometry) {
         if (geometry.some((key) => !Number.isFinite(command[key]))) {
             throw new TypeError('PDF Stamp annotation geometry requires finite x, y, width, and height');
         }
-        if (command.width <= 0 || command.height <= 0) {
+        if ((command.width ?? 0) <= 0 || (command.height ?? 0) <= 0) {
             throw new RangeError('PDF Stamp annotation size must be positive');
         }
     }
@@ -52,10 +52,8 @@ export function validatePdfStampAnnotationCommand(command: PdfEditParameters, { 
     }
 }
 
-export function pdfStampAnnotationStyle(command: PdfEditParameters, entries: Record<string, any> = {}) {
-    const rect = command.x === undefined
-        ? normalizedRect(entries.Rect)
-        : [command.x, command.y, command.x + command.width, command.y + command.height];
+export function pdfStampAnnotationStyle(command: Stamp, entries: Record<string, PdfValue> = {}) {
+    const rect = annotationRectangle(command, entries.Rect, 'Stamp');
     const stampName = command.stampName ?? (isPdfName(entries.Name) ? entries.Name.value : 'Draft');
     if (stampName !== 'Custom') validateStampName(stampName);
     else if (!command.dataBase64 && (!entries.AP || command.color !== undefined || command.opacity !== undefined))
@@ -69,7 +67,7 @@ export function pdfStampAnnotationStyle(command: PdfEditParameters, entries: Rec
     });
 }
 
-export function createPdfStampAnnotationAppearanceStream(style: Record<string, any>, imageRef = undefined) {
+export function createPdfStampAnnotationAppearanceStream(style: ReturnType<typeof pdfStampAnnotationStyle>, imageRef?: import('@mokrew/document/pdf/syntax/pdfValues').PdfRefValue) {
     const width = style.rect[2] - style.rect[0];
     const height = style.rect[3] - style.rect[1];
     if (style.stampName === 'Custom') {
@@ -105,24 +103,17 @@ export function createPdfStampAnnotationAppearanceStream(style: Record<string, a
     });
 }
 
-function normalizedRect(value: any[]): number[] | null {
-    if (!Array.isArray(value) || value.length !== 4 || value.some((item) => !Number.isFinite(item))) {
-        throw new Error('PDF Stamp annotation has no editable Rect');
-    }
-    return [Math.min(value[0], value[2]), Math.min(value[1], value[3]), Math.max(value[0], value[2]), Math.max(value[1], value[3])];
-}
-function validateStampName(value: string) {
-    if (!PDF_STANDARD_STAMP_NAMES.includes(value)) {
+function validateStampName(value: string | undefined) {
+    if (!value || !PDF_STANDARD_STAMP_NAMES.includes(value)) {
         throw new RangeError(`PDF standard Stamp name must be one of ${PDF_STANDARD_STAMP_NAMES.join(', ')}`);
     }
 }
-function validateRgb(value: any[]) {
+function validateRgb(value: number[]) {
     if (!Array.isArray(value) || value.length !== 3 || value.some((item) => !Number.isFinite(item) || item < 0 || item > 1)) {
         throw new TypeError('PDF Stamp annotation color must contain three numbers from 0 through 1');
     }
 }
-function rgb(value: any[], fallback: number[]) { return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite) ? [...value] : [...fallback]; }
-function stampLabel(value: Record<string, any>) { return value.replace(/([a-z])([A-Z])/gu, '$1 $2').toLocaleUpperCase('en-US'); }
+function stampLabel(value: string) { return value.replace(/([a-z])([A-Z])/gu, '$1 $2').toLocaleUpperCase('en-US'); }
 function name(value: string) { return { kind: 'name' as const, value }; }
 function dict(entries: Record<string, PdfValue>): PdfDictValue { return { kind: 'dict' as const, entries }; }
 function formatNumber(value: number) { return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(6))); }
