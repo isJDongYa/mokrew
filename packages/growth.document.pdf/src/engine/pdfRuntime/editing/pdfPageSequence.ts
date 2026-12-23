@@ -1,8 +1,9 @@
-import type { PdfOutlineItemSnapshot, PdfPageModel } from '../pdfTypes.js';
-import type { PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfObjectReference, PdfOutlineItemSnapshot, PdfPageModel } from '../pdfTypes.js';
+import type { PdfRefValue, PdfValue, PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { isPdfDict, isPdfName, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { isTagPageEdge } from './pdfPageStructureProjection.js';
+import { pdfStructureRefKey } from '../document/pdfDocumentStructureHelpers.js';
 import { extractPdfNamedDestinations } from '../document/pdfDestinationStructure.js';
 import { extractPdfOutline } from '../document/pdfOutlineStructure.js';
 import { extractPdfPageAnnotations } from '../document/pdfAnnotationStructure.js';
@@ -11,7 +12,7 @@ import { readPdfLegacyPresentationHidden, extractPdfOpenDestination } from '../d
 
 const PAGE_TREE_DEPTH_LIMIT = 256;
 const PAGE_TREE_NODE_LIMIT = 100_000;
-const INHERITABLE_PAGE_ENTRIES = Object.freeze(['Resources', 'MediaBox', 'CropBox', 'Rotate']);
+const INHERITABLE_PAGE_ENTRIES = Object.freeze(['Resources', 'MediaBox', 'CropBox', 'Rotate'] as const);
 
 export function validateCurrentPageNumber(pageNumber: number, pageCount: number) {
     if (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || pageNumber > pageCount) {
@@ -59,7 +60,7 @@ export function validatePdfPageSelection(pageNumbers: number[], pageCount: numbe
     if (pageNumbers.length > pageCount) {
         throw new RangeError('PDF page selection cannot contain more pages than the document');
     }
-    const seen = new Set();
+    const seen = new Set<number>();
     for (const pageNumber of pageNumbers) {
         validateCurrentPageNumber(pageNumber, pageCount);
         if (seen.has(pageNumber)) {
@@ -74,18 +75,25 @@ export function pdfPageObjectKey(page: PdfPageModel) {
     return objectKey(page.pageRef.objectNumber, page.pageRef.generationNumber);
 }
 
-export function editablePageTreeContext(model: PdfDocumentModel, pages: any[]) {
+export type EditablePage = import('@mokrew/document/pdf/syntax/pdfValues').ParsedPdfPage & {
+    created?:boolean;
+    resourceOverride?:PdfDictValue;
+};
+type Branch = {ref:PdfRefValue; value:PdfDictValue; kidsRef?:PdfRefValue};
+type PageTree = ReturnType<typeof editablePageTreeContext>;
+
+export function editablePageTreeContext(model: PdfDocumentModel, pages: readonly PdfPageModel[]) {
     const rootRef = model.catalog.entries.Pages;
     if (!isPdfRef(rootRef)) throw new Error('PDF page management requires an indirect Pages root');
-    const nodes = new Map();
-    const indirectKids = new Map();
-    const parentByPageKey = new Map();
+    const nodes = new Map<string,Branch>();
+    const indirectKids = new Map<string,string>();
+    const parentByPageKey = new Map<string,PdfRefValue>();
     const orderedPageKeys: string[] = [];
-    const visiting = new Set();
-    const visited = new Set();
+    const visiting = new Set<string>();
+    const visited = new Set<string>();
     let visitedCount = 0;
 
-    const walk = (nodeRef: PdfRefValue | null, parentRef: PdfRefValue | null, depth: number) => {
+    const walk = (nodeRef: PdfValue, parentRef: PdfRefValue | null, depth: number) => {
         if (!isPdfRef(nodeRef)) throw new Error('PDF Page Tree Kids must contain indirect Page or Pages references');
         if (depth > PAGE_TREE_DEPTH_LIMIT) throw new Error(`PDF Page Tree exceeds depth limit ${PAGE_TREE_DEPTH_LIMIT}`);
         const key = refKey(nodeRef);
@@ -95,7 +103,7 @@ export function editablePageTreeContext(model: PdfDocumentModel, pages: any[]) {
         visited.add(key);
         visitedCount += 1;
         if (visitedCount > PAGE_TREE_NODE_LIMIT) throw new Error(`PDF Page Tree exceeds node limit ${PAGE_TREE_NODE_LIMIT}`);
-        const object = model.objects.get(key!);
+        const object = model.objects.get(key);
         if (!isPdfDict(object?.value)) throw new Error(`PDF Page Tree object is not an editable dictionary: ${key}`);
         const value = object.value;
         const type = isPdfName(value.entries.Type) ? value.entries.Type.value : undefined;
@@ -105,24 +113,25 @@ export function editablePageTreeContext(model: PdfDocumentModel, pages: any[]) {
         if (type === 'Page') {
             if (!parentRef) throw new Error('PDF Page Tree root cannot be a Page');
             parentByPageKey.set(key, parentRef);
-            orderedPageKeys.push(key!);
+            orderedPageKeys.push(key);
             visiting.delete(key);
             return 1;
         }
         if (type !== 'Pages') throw new Error(`PDF Page Tree node has unsupported Type: ${type ?? 'missing'}`);
         const kidsRef=isPdfRef(value.entries.Kids) ? value.entries.Kids : undefined;
-        const kids=kidsRef ? model.objects.get(refKey(kidsRef)!)?.value : value.entries.Kids;
+        const kids=kidsRef ? model.objects.get(refKey(kidsRef))?.value : value.entries.Kids;
         if (!Array.isArray(kids)) throw new Error(`PDF Pages node requires a Kids array: ${key}`);
         if (kidsRef) {
-            const owners=model.objectReferences.incoming.get(refKey(kidsRef)!) ?? [];
-            if (owners.length!==1 || owners[0]!.fromKey!==key || owners[0]!.path.join('/')!=='Kids') {
+            const owners=model.objectReferences.incoming.get(refKey(kidsRef)) ?? [];
+            const [owner]=owners;
+            if (owners.length!==1 || !owner || owner.fromKey!==key || owner.path.join('/')!=='Kids') {
                 throw new Error('Cannot change a PDF Kids array shared outside its parent: '+key);
             }
             indirectKids.set(refKey(kidsRef),key);
         }
         nodes.set(key, { ref: nodeRef, value, kidsRef });
         let count = 0;
-        for (const kid of kids) count += walk(kid as PdfRefValue, nodeRef, depth + 1);
+        for (const kid of kids) count += walk(kid, nodeRef, depth + 1);
         const declared=model.resolve(value.entries.Count);
         if (!Number.isSafeInteger(declared) || declared !== count) {
             throw new Error(`PDF Pages Count does not match descendant pages: ${key}`);
@@ -136,20 +145,24 @@ export function editablePageTreeContext(model: PdfDocumentModel, pages: any[]) {
     if (count !== pages.length || orderedPageKeys.some((key, index) => key !== expectedPageKeys[index])) {
         throw new Error('PDF Page Tree order does not match the parsed page sequence');
     }
-    if (model.resolve(nodes.get(refKey(rootRef)).value.entries.Parent) != null) {
+    const root = nodes.get(refKey(rootRef))?.value;
+    if (!root) throw new Error('PDF Page Tree root is missing');
+    if (model.resolve(root.entries.Parent) != null) {
         throw new Error('PDF Page Tree root must not have a Parent');
     }
     assertPageTreeNodesHaveNoExternalReferences(model, rootRef, nodes, new Set([...nodes.keys(), ...orderedPageKeys]),indirectKids);
-    return { rootRef, root: nodes.get(refKey(rootRef)).value, nodes, parentByPageKey };
+    return { rootRef, root, nodes, parentByPageKey };
 }
 
 export function materializePdfPageTreeLeafEntries(model: PdfDocumentModel, page: PdfPageModel, parentRef: PdfRefValue | undefined) {
     if (!isPdfDict(page?.dict)) throw new Error('PDF page does not have an editable dictionary');
-    const entries: Record<string, any> = { ...page.dict.entries, Parent: parentRef };
+    const entries: PdfDictValue['entries'] = { ...page.dict.entries };
+    if (parentRef) entries.Parent=parentRef;
+    else delete entries.Parent;
     for (const key of INHERITABLE_PAGE_ENTRIES) {
         if (model.resolve(entries[key]) != null) continue;
-        const sourceRef = page.inheritance?.attributes?.[key as keyof NonNullable<typeof page.inheritance>['attributes']]?.objectRef;
-        const source = isPdfRef(sourceRef) ? model.objects.get(refKey(sourceRef)!)?.value : undefined;
+        const sourceRef = page.inheritance?.attributes?.[key]?.objectRef;
+        const source = isPdfRef(sourceRef) ? model.objects.get(refKey(sourceRef))?.value : undefined;
         if (isPdfDict(source) && source.entries[key] !== undefined) entries[key] = source.entries[key];
         else entries[key] = effectivePageEntry(page, key);
     }
@@ -162,23 +175,26 @@ export function materializePdfPageTreeLeafEntries(model: PdfDocumentModel, page:
 
 // A permutation within a sibling group changes the page references in
 // Kids, but no page parent, inherited property or descendant count.
-export function pdfSiblingPageOrder(model: PdfDocumentModel,tree: Record<string, any>,original: Record<string, any>,ordered: any) {
+export function pdfSiblingPageOrder(model: PdfDocumentModel,tree: PageTree,original: readonly PdfPageModel[],ordered: readonly EditablePage[]) {
     if (original.length !== ordered.length) return undefined;
-    const replacements = new Map();
-    const parents = new Set();
+    const replacements = new Map<string,PdfRefValue>();
+    const parents = new Set<string>();
     for (const [index,page] of original.entries()) {
         const next = ordered[index];
+        if (!next) return undefined;
         if (sameRef(page.pageRef,next.pageRef)) continue;
         const key = pdfPageObjectKey(page);
         const parent = tree.parentByPageKey.get(key);
-        if (!sameRef(parent,tree.parentByPageKey.get(pdfPageObjectKey(next)))) return undefined;
+        if (!parent || !sameRef(parent,tree.parentByPageKey.get(pdfPageObjectKey(next)))) return undefined;
         replacements.set(key,next.pageRef);
         parents.add(refKey(parent));
     }
     const changes = [];
     for (const key of parents) {
         const node = tree.nodes.get(key);
-        const kids = (model.resolve(node.value.entries.Kids) as PdfRefValue[]).map((ref: PdfRefValue)=>replacements.get(refKey(ref)) ?? ref);
+        const values = node && model.resolve(node.value.entries.Kids);
+        if (!node || !Array.isArray(values) || !values.every(isPdfRef)) return undefined;
+        const kids = values.map(ref=>replacements.get(refKey(ref)) ?? ref);
         changes.push(node.kidsRef ? {ref:node.kidsRef,value:kids}
             : {ref:node.ref,value:{kind:'dict' as const,entries:{...node.value.entries,Kids:kids}}});
     }
@@ -187,8 +203,9 @@ export function pdfSiblingPageOrder(model: PdfDocumentModel,tree: Record<string,
 
 // Report both the owning indirect objects and navigation through an alias.
 // Page ordinals are only presentation. Match the generation-qualified reference.
-export function describePageReferences(model: PdfDocumentModel, page: PdfPageModel, incoming: any[]=[]) {
-    const target=page.pageRef!.objectNumber+':'+page.pageRef!.generationNumber;
+export function describePageReferences(model: PdfDocumentModel, page: PdfPageModel, incoming: readonly PdfObjectReference[]=[]) {
+    const target=pdfStructureRefKey(page.pageRef);
+    if (!target) throw new Error('PDF page does not have an editable indirect object');
     const matches=(item?: { pageRef?: string; structureDestination?: { pageRef?: string } })=>item?.pageRef===target || item?.structureDestination?.pageRef===target;
     const references=[];
     const named=extractPdfNamedDestinations(model);
@@ -219,7 +236,7 @@ export function describePageReferences(model: PdfDocumentModel, page: PdfPageMod
 // An incremental update can replace an indirect outline action with a new
 // destination. The old action still appears in xref but no longer owns a page.
 // Follow incoming edges through shared objects and cycles to any trailer entry.
-function hasLiveSource(model: PdfDocumentModel, key: string, detaching: string | undefined = undefined) {
+function hasLiveSource(model: PdfDocumentModel, key: string | null, detaching: string | undefined = undefined) {
     if (key == null || !isPdfRef(model.trailer.entries.Root)) return true;
     const sources = new Set([key]);
     for (const source of sources) {
@@ -234,17 +251,17 @@ function hasLiveSource(model: PdfDocumentModel, key: string, detaching: string |
     return false;
 }
 
-export function assertPageCanBeDetached(model: PdfDocumentModel, pageTree: Record<string, any>, page: Record<string, any>) {
+export function assertPageCanBeDetached(model: PdfDocumentModel, pageTree: PageTree, page: PdfPageModel & {created?:boolean}) {
     if (page.blank || page.created) return;
-    const key = pdfPageObjectKey(page as PdfPageModel);
+    const key = pdfPageObjectKey(page);
     const parentRef = pageTree.parentByPageKey.get(key);
     const parentKey = parentRef ? refKey(parentRef) : undefined;
-    const arrayRef=pageTree.nodes.get(parentKey)?.kidsRef;
+    const arrayRef=parentKey ? pageTree.nodes.get(parentKey)?.kidsRef : undefined;
     const owner=arrayRef ? refKey(arrayRef) : parentKey;
     const externalReferences = (model.objectReferences.incoming.get(key) ?? []).filter(edge=>edge.fromKey!==owner &&
-        !(model.catalog.entries.StructTreeRoot && isTagPageEdge(model,edge as Parameters<typeof isTagPageEdge>[1])) && hasLiveSource(model,edge.fromKey!,key));
+        !(model.catalog.entries.StructTreeRoot && isTagPageEdge(model,edge)) && hasLiveSource(model,edge.fromKey,key));
     if (externalReferences.length > 0) {
-        const references=describePageReferences(model,page as PdfPageModel,externalReferences);
+        const references=describePageReferences(model,page,externalReferences);
         const shown=references.slice(0,12).map(item=>item.label.replace(/[\x00-\x1f]/gu,' ').slice(0,100)).join('，');
         const more=references.length>12?'，另有 '+(references.length-12)+' 项':'';
         throw Object.assign(new Error('页面仍被引用，已保留原页。'+shown+more+
@@ -253,7 +270,7 @@ export function assertPageCanBeDetached(model: PdfDocumentModel, pageTree: Recor
     }
 }
 
-function assertPageTreeNodesHaveNoExternalReferences(model: PdfDocumentModel, rootRef: PdfRefValue, nodes: Map<string, unknown>, treeKeys: Set<string>, indirectKids: Map<string, unknown>) {
+function assertPageTreeNodesHaveNoExternalReferences(model: PdfDocumentModel, rootRef: PdfRefValue, nodes: ReadonlyMap<string,Branch>, treeKeys: Set<string>, indirectKids: ReadonlyMap<string,string>) {
     const catalogRef = model.trailer.entries.Root;
     const catalogKey = isPdfRef(catalogRef) ? refKey(catalogRef) : undefined;
     const rootKey = refKey(rootRef);
@@ -261,10 +278,11 @@ function assertPageTreeNodesHaveNoExternalReferences(model: PdfDocumentModel, ro
         const external = (model.objectReferences.incoming.get(key) ?? [])
             .filter(({ fromKey, path }) => {
                 if (fromKey === catalogKey) return key !== rootKey || path.length !== 1 || path[0] !== 'Pages';
-                if (indirectKids.has(fromKey!)) return path.length!==1;
-                if (!treeKeys.has(fromKey!)) return hasLiveSource(model,fromKey!);
+                if (fromKey===null) return true;
+                if (indirectKids.has(fromKey)) return path.length!==1;
+                if (!treeKeys.has(fromKey)) return hasLiveSource(model,fromKey);
                 if (path.length === 1 && path[0] === 'Parent') return false;
-                return !nodes.has(fromKey!) || path.length !== 2 || path[0] !== 'Kids';
+                return !nodes.has(fromKey) || path.length !== 2 || path[0] !== 'Kids';
             });
         if (external.length > 0) {
             throw new Error(`PDF Page Tree canonicalization is blocked because a Pages node has external references: ${key}`);
@@ -279,11 +297,11 @@ function effectivePageEntry(page: PdfPageModel, key: string) {
     return Number.isFinite(page.rotation) ? page.rotation : 0;
 }
 
-function refKey(value: PdfRefValue | null): string | null {
-    return objectKey(value!.objectNumber, value!.generationNumber);
+function refKey(value: PdfRefValue): string {
+    return objectKey(value.objectNumber, value.generationNumber);
 }
 
-function sameRef(left: PdfValue | undefined, right: PdfRefValue) {
+function sameRef(left: PdfValue | undefined, right: PdfRefValue | undefined) {
     return isPdfRef(left) && isPdfRef(right)
         && left.objectNumber === right.objectNumber
         && left.generationNumber === right.generationNumber;

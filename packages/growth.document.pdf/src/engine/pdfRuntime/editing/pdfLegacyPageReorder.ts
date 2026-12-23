@@ -49,13 +49,14 @@ export function openPdfLegacyPageReorder(locked: PdfDocumentModel, authenticated
   if (pages.length < 2) return;
   let tree;
   try {
-    tree = editablePageTreeContext(authenticated as PdfDocumentModel, pages);
+    tree = editablePageTreeContext(authenticated, pages);
   } catch {
     return;
   }
   if (tree.nodes.size !== 1 || !isStructuralValue(tree.root)) return;
   const rootKey = referenceKey(tree.rootRef);
   const { Kids, ...originalEntries } = tree.root.entries;
+  if (!Array.isArray(Kids) || !Kids.every(isPdfRef)) return;
   const originalOrder = Kids.map(referenceKey).sort();
 
   let open = true;
@@ -66,7 +67,10 @@ export function openPdfLegacyPageReorder(locked: PdfDocumentModel, authenticated
         && (command.kind !== 'pdf.keepPages' || command.pageNumbers.length !== current.length))) {
         throw new Error('此旧版加密 PDF 只允许移动页面。');
       }
-      const reordered = effectiveVirtualPages(current, commands).map(({ pageRef }) => pageRef);
+      const reordered = effectiveVirtualPages(current, commands).map(({ pageRef }) => {
+        if (!pageRef) throw new Error('Legacy PDF page has no indirect reference');
+        return pageRef;
+      });
       return { objects: [{ ref: tree.rootRef, value: { kind: 'dict' as const, entries: { ...tree.root.entries, Kids: reordered } } }] };
     },
     matches(model: PdfDocumentModel) { return open && model === authenticated; },

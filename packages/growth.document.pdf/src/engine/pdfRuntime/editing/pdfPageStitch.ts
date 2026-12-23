@@ -11,27 +11,27 @@ import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef, pdfStream } from '@mokrew
 import { encodeFormValue } from './pdfTextAppearanceEditing.js';
 
 type Ref=ReturnType<typeof pdfRef>;
-type Entries=Record<string,unknown>;
+type Entries=Record<string,PdfValue>;
 type Operation=Parameters<typeof createPdfAuthoredContentStreamAst>[2][number];
-type Page={pageRef:Ref;dict:{entries:Entries};resources:unknown;cropBox:number[]};
+type Page=ReturnType<PdfDocumentModel['getPages']>[number];
 type Placement={matrix:number[];bounds:number[];page:Page};
 type Command={pageNumbers:number[];direction:'horizontal'|'vertical'|'grid';columns?:number};
 const key=(ref:Ref)=>objectKey(ref.objectNumber,ref.generationNumber);
 const indirect=(v:unknown):v is Ref=>isPdfRef(v);
 const dict=isPdfDict;
 
-function point({matrix:m}:Placement,x:number,y:number){
+function point({matrix:m}:Placement,x:number,y:number):[number,number]{
     return [m[0]!*x+m[2]!*y+m[4]!,m[1]!*x+m[3]!*y+m[5]!];
 }
-function rectangle(place:Placement,box:number[]) {
-    if(box?.length!==4||!box.every(Number.isFinite))throw new Error('页面区域坐标无效。');
+function rectangle(place:Placement,box:PdfValue|undefined):[number,number,number,number] {
+    if(!Array.isArray(box)||box.length!==4||!box.every((n):n is number=>typeof n==='number' && Number.isFinite(n)))throw new Error('页面区域坐标无效。');
     const [x,y]=point(place,box[0]!,box[1]!);
     const [u,v]=point(place,box[2]!,box[3]!);
-    return [Math.min(x!,u!),Math.min(y!,v!),Math.max(x!,u!),Math.max(y!,v!)];
+    return [Math.min(x,u),Math.min(y,v),Math.max(x,u),Math.max(y,v)];
 }
 
 export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,columns}:Command){
-    const pages=model.getPages() as Page[];
+    const pages=model.getPages();
     validatePdfPageSelection(pageNumbers,pages.length);
     if (pageNumbers.length<2 || pageNumbers.length>16 || !['horizontal','vertical','grid'].includes(direction))
         throw new RangeError('请按拼接顺序选择 2 至 16 页并指定方向。');
@@ -42,7 +42,7 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
     const perRow=direction==='grid'?columns:direction==='horizontal'?selected.length:1;
     if(!perRow||!Number.isSafeInteger(perRow)||perRow<1||perRow>selected.length
         ||direction!=='grid'&&columns!==undefined)throw new RangeError('请检查拼接列数。');
-    const sizes=selected.map(page=>pdfPageViewportSize(page as Parameters<typeof pdfPageViewportSize>[0]));
+    const sizes=selected.map(page=>pdfPageViewportSize(page));
     const widths=Array<number>(perRow).fill(0),heights=Array<number>(Math.ceil(selected.length/perRow)).fill(0);
     sizes.forEach(({width,height},i)=>{
         const col=i%perRow,row=Math.floor(i/perRow);
@@ -75,7 +75,7 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
         const {width:w,height:h}=sizes[i]!;
         const x=sum(widths.slice(0,i%perRow));
         const y=height-h-sum(heights.slice(0,Math.floor(i/perRow)));
-        const matrix=[...pdfPageUserSpaceTransform(page as Parameters<typeof pdfPageUserSpaceTransform>[0])];
+        const matrix=[...pdfPageUserSpaceTransform(page)];
         matrix[4]!+=x;matrix[5]!+=y;
         const place={page,matrix,bounds:[x,y,x+w,y+h]};
         placed.set(key(page.pageRef),place);
@@ -115,7 +115,7 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
                 ['StructParent','AP','Popup','IRT'].some(k=>value.entries[k]!==undefined))
                 throw new Error('拼接只能迁移独立链接，其他批注和表单请先另存扁平化副本。');
             known.add(key(ref));
-            const r=rectangle(place,model.resolve(value.entries.Rect) as number[]);
+            const r=rectangle(place,model.resolve(value.entries.Rect));
             const clipped=[Math.max(x,r[0]!),Math.max(y,r[1]!),Math.min(x+w,r[2]!),Math.min(y+h,r[3]!)];
             if(clipped[0]!>=clipped[2]!||clipped[1]!>=clipped[3]!){
                 // A cut page may contain an annotation belonging entirely to the other half.
@@ -126,8 +126,14 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
             const values:Entries={...value.entries,P:first,Rect:clipped};
             if(values.QuadPoints!==undefined){
                 const q=model.resolve(values.QuadPoints);
-                if(!Array.isArray(q)||q.length%8||!q.every(Number.isFinite))throw new Error('链接四边形无效。');
-                values.QuadPoints=q.flatMap((v,i)=>i%2?[]:point(place,v,q[i+1]));
+                if(!Array.isArray(q)||q.length%8||!q.every((n):n is number=>typeof n==='number' && Number.isFinite(n)))throw new Error('链接四边形无效。');
+                const transformed:number[]=[];
+                for(let i=0;i<q.length;i+=2){
+                    const x=q[i],y=q[i+1];
+                    if(x===undefined||y===undefined)throw new Error('链接四边形无效。');
+                    transformed.push(...point(place,x,y));
+                }
+                values.QuadPoints=transformed;
             }
             put(ref,pdfDict(values));
             links.push(ref);
@@ -186,7 +192,7 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
         else if(removed.has(key(p.pageRef))){
             const {Parent:_old,...detached}=p.dict.entries;
             put(p.pageRef,pdfDict(detached));
-        }else put(p.pageRef,pdfDict(materializePdfPageTreeLeafEntries(model,p as Parameters<typeof materializePdfPageTreeLeafEntries>[1],tree.rootRef)));
+        }else put(p.pageRef,pdfDict(materializePdfPageTreeLeafEntries(model,p,tree.rootRef)));
     }
     const skip=new Set<string>();
     for(const node of tree.nodes.values()){

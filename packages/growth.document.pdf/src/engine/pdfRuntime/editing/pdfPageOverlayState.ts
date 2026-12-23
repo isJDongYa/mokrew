@@ -8,7 +8,7 @@ import { isPdfPageBackground } from './pdfPageSurfaceEditing.js';
 // old program. Localize that program before adding text or placing images.
 const leaks = new Set(['cm','W','W*','gs','Tc','Tw','Tz','Tr','Ts','ri','i']);
 
-export function isolatePdfPageOverlayState(model:PdfDocumentModel, contents:unknown,
+export function isolatePdfPageOverlayState(model:PdfDocumentModel, contents:import('@mokrew/document/pdf/syntax/pdfValues').PdfValue,
     makeStream:(operators:string[])=>ReturnType<typeof pdfRef>) {
     if(contents==null)return contents;
     const resolved=model.resolve(contents);

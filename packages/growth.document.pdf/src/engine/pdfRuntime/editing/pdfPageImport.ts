@@ -18,8 +18,8 @@ type ImportCommand = { dataBase64:string; importBinding?:{documentId:string;revi
 type Dictionary = ReturnType<typeof pdfDict>;
 type Ref = ReturnType<typeof pdfRef>;
 const maximumBytes = 20 * 1024 * 1024;
-const pdfRefKey = (value: unknown) => {
-  const { objectNumber, generationNumber } = value as Ref;
+const pdfRefKey = (value: Ref) => {
+  const { objectNumber, generationNumber } = value;
   return objectKey(objectNumber,generationNumber);
 };
 const nameOf = (value:unknown) => isPdfName(value) ? value.value : undefined;
@@ -59,7 +59,7 @@ export function pdfReplacementImpact(model:ReturnType<typeof parsePdfDocumentMod
     }
     for(const ref of remove) {
       const incoming=model.objectReferences.incoming.get(pdfRefKey(ref))??[];
-      if (incoming.some((e)=>!owners.has(e.fromKey!)))throw new Error('其他对象仍引用旧批注，请保留批注或先解除引用。');
+      if (incoming.some((e)=>e.fromKey===null || !owners.has(e.fromKey)))throw new Error('其他对象仍引用旧批注，请保留批注或先解除引用。');
     }
   }
   const fields=extractPdfAcroFormFields(model).filter((f)=>
@@ -105,7 +105,10 @@ export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel
   }
   const needsForm=selected.some(page=>{
     const annots=source.resolve(page.dict.entries.Annots);
-    return Array.isArray(annots) && annots.some(r=>nameOf((source.resolve(r) as { entries: Record<string, any> })?.entries?.Subtype)==='Widget');
+    return Array.isArray(annots) && annots.some(ref=>{
+      const value=source.resolve(ref);
+      return isPdfDict(value) && nameOf(value.entries.Subtype)==='Widget';
+    });
   });
   const form = replacement === undefined && (needsForm || selected.length===sourcePages.length) ? prepareImportedAcroForm(model,source) : undefined;
 
@@ -116,7 +119,7 @@ export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel
   const copies=new Map(pages);
   const tags=importPageStructures(model,source,replacement??position,pages,copies,next);
   const sourcePageKeys=new Set(sourcePages.map(page=>pdfRefKey(page.pageRef)));
-  const names=new Map<string,unknown>(collectPdfNamedDestinationContexts(source).flatMap(({name,entryValue})=>name ? [[name,entryValue]] : []));
+  const names=new Map<string,PdfValue>(collectPdfNamedDestinationContexts(source).flatMap(({name,entryValue})=>name ? [[name,entryValue]] : []));
 
   function copy(value:PdfValue, depth=0):PdfValue {
     if (depth>128) throw new RangeError('来源 PDF 对象嵌套过深。');
@@ -185,7 +188,7 @@ export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel
   if (replacement===undefined) kids.splice(position-1,0,...pages.values());
   for (const page of oldPages) {
     if (replacement!==undefined && oldPages[replacement-1]===page) continue;
-    records.push({ref:page.pageRef,value:pdfDict(materializePdfPageTreeLeafEntries(model,page as Parameters<typeof materializePdfPageTreeLeafEntries>[1],tree.rootRef))});
+    records.push({ref:page.pageRef,value:pdfDict(materializePdfPageTreeLeafEntries(model,page,tree.rootRef))});
   }
   for (const {ref,value} of tree.nodes.values()) {
     if (pdfRefKey(ref)===pdfRefKey(tree.rootRef)) continue;
@@ -193,7 +196,7 @@ export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel
     records.push({ref,value:pdfDict({...entries,Kids:[],Count:0})});
   }
   records.push({ref:tree.rootRef,value:pdfDict({...tree.root.entries,Kids:kids,Count:kids.length})});
-  const version=(pdf:typeof model) => Math.max(Number(pdf.header.version),Number((pdf.resolve(pdf.catalog.entries.Version) as {value?:string})?.value)||0);
+  const version=(pdf:typeof model) => Math.max(Number(pdf.header.version),Number(nameOf(pdf.resolve(pdf.catalog.entries.Version)))||0);
   const catalog={...model.catalog.entries};
   tags?.merge(catalog,copy,(ref,value)=>records.push({ref,value}));
   const threads=source.resolve(source.catalog.entries.Threads);

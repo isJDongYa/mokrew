@@ -827,10 +827,14 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
         addObject(objectRef, dict(entries));
     };
     const originalPages = model.getPages();
-    const virtualPages = originalPages.map((page: any) => ({ ...page }));
+    const virtualPages:import('./pdfPageSequence.js').EditablePage[] = originalPages.map(page=>({ ...page }));
     const detachedPages = [];
     const hasPageStructureCommands = commands.some(({ kind }) => ['pdf.insertBlankPage', 'pdf.duplicatePage', 'pdf.deletePage', 'pdf.movePage', 'pdf.keepPages'].includes(kind));
     const pageTree = hasPageStructureCommands ? editablePageTreeContext(model, originalPages) : null;
+    function requiredPageTree() {
+        if (!pageTree) throw new Error('PDF page edit requires an editable Page Tree');
+        return pageTree;
+    }
     const catalogRef = isPdfRef(model.trailer.entries.Root) ? model.trailer.entries.Root : null;
     let outlineRootRef = isPdfRef(model.catalog.entries.Outlines) ? model.catalog.entries.Outlines : null;
     let pageTreeChanged = false;
@@ -851,11 +855,11 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             Object.assign(viewerPreferences, pdfViewerPreferencesValues(command));
         }
         else if (command.kind === 'pdf.setPagePresentation') {
-            const key = pageObjectKey(virtualPages[command.pageNumber - 1]);
+            const key = pageObjectKey(pdfPageAt(virtualPages,command.pageNumber));
             pagePresentation.set(key, { ...pagePresentation.get(key), ...pdfPagePresentationValues(command) });
         }
         else if (command.kind === 'pdf.setPageTabOrder') {
-            const key = pageObjectKey(virtualPages[command.pageNumber - 1]);
+            const key = pageObjectKey(pdfPageAt(virtualPages,command.pageNumber));
             const previous = pageTabOrders.get(key);
             pageTabOrders.set(key, {
                 mode: command.mode,
@@ -863,16 +867,30 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             });
         }
         else if (command.kind === 'pdf.setOpenView') {
-            openView = { pageRef: virtualPages[command.pageNumber - 1]?.pageRef, zoom: pdfOpenViewZoom(command) };
+            openView = { pageRef: pdfPageAt(virtualPages,command.pageNumber)?.pageRef, zoom: pdfOpenViewZoom(command) };
         }
         else if (isPdfOptionalContentCommand(command)) optionalContentMutation.apply(command);
         else if (command.kind === 'pdf.insertBlankPage') {
             const pageRef = ref(nextObjectNumber++);
+            const direct={objectType:'Page' as const, objectRef:pageRef, inherited:false};
+            const fromCrop={objectType:'default' as const,objectRef:null,inherited:false,defaultFrom:'CropBox' as const};
+            const box=[0,0,command.width,command.height];
             virtualPages.splice(command.position - 1, 0, {
                 pageRef,
+                pageNumber:command.position,
+                contents:[],
+                bleedBox:[...box], trimBox:[...box], artBox:[...box], userUnit:1,
+                inheritance:{
+                    ancestors:[requiredPageTree().rootRef],
+                    attributes:{
+                        Resources:direct, MediaBox:direct, CropBox:direct,
+                        Rotate:{objectType:'default',objectRef:null,inherited:false},
+                        BleedBox:fromCrop, TrimBox:fromCrop, ArtBox:fromCrop,
+                    },
+                },
                 dict: dict({
                     Type: name('Page'),
-                    Parent: pageTree!.rootRef,
+                    Parent: requiredPageTree().rootRef,
                     MediaBox: [0, 0, command.width, command.height],
                     CropBox: [0, 0, command.width, command.height],
                     Resources: dict({}),
@@ -886,14 +904,14 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             pageTreeChanged = true;
         }
         else if (command.kind === 'pdf.duplicatePage') {
-            const sourcePage = virtualPages[command.pageNumber - 1];
+            const sourcePage = pdfPageAt(virtualPages,command.pageNumber);
             const pageRef = ref(nextObjectNumber++);
             const clonedPage = clonePdfPageForDuplication({
                 model,
                 sourcePage,
                 pageRef,
-                pageTreeRef: pageTree!.rootRef,
-                sourceEntries: materializePdfPageTreeLeafEntries(model, sourcePage, pageTree!.rootRef),
+                pageTreeRef: requiredPageTree().rootRef,
+                sourceEntries: materializePdfPageTreeLeafEntries(model, sourcePage, requiredPageTree().rootRef),
                 objects,
                 addObject,
                 addContentStream,
@@ -903,26 +921,28 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             pageTreeChanged = true;
         }
         else if (command.kind === 'pdf.deletePage') {
-            const [removed] = virtualPages.splice(command.pageNumber - 1, 1);
-            assertPageCanBeDetached(model, pageTree!, removed);
+            const removed=pdfPageAt(virtualPages,command.pageNumber);
+            virtualPages.splice(command.pageNumber - 1, 1);
+            assertPageCanBeDetached(model, requiredPageTree(), removed);
             detachedPages.push(removed);
             pageTreeChanged = true;
         }
         else if (command.kind === 'pdf.movePage') {
-            const [moved] = virtualPages.splice(command.pageNumber - 1, 1);
+            const moved=pdfPageAt(virtualPages,command.pageNumber);
+            virtualPages.splice(command.pageNumber - 1, 1);
             virtualPages.splice(command.position - 1, 0, moved);
             pageTreeChanged = true;
         }
         else if (command.kind === 'pdf.keepPages') {
             const selected = new Set(command.pageNumbers);
-            virtualPages.forEach((page: any, index: number) => {
+            virtualPages.forEach((page, index) => {
                 if (!selected.has(index + 1)) {
-                    assertPageCanBeDetached(model, pageTree!, page);
+                    assertPageCanBeDetached(model, requiredPageTree(), page);
                     detachedPages.push(page);
                 }
             });
             const current = [...virtualPages];
-            virtualPages.splice(0, virtualPages.length, ...command.pageNumbers.map((pageNumber: number) => current[pageNumber - 1]));
+            virtualPages.splice(0, virtualPages.length, ...command.pageNumbers.map((pageNumber: number) => pdfPageAt(current,pageNumber)));
             pageTreeChanged = true;
         }
         else if (command.kind === 'pdf.addTextAnnotation' || command.kind === 'pdf.addReplyAnnotation' || command.kind === 'pdf.addLinkAnnotation' ||
@@ -930,28 +950,28 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             command.kind === 'pdf.addPopupAnnotation' || command.kind === 'pdf.addFileAttachmentAnnotation' || command.kind === 'pdf.addTextMarkupAnnotation' ||
             command.kind === 'pdf.addFreeTextAnnotation' || command.kind === 'pdf.addInkAnnotation' || command.kind === 'pdf.addShapeAnnotation' ||
             command.kind === 'pdf.addEmbeddedMedia') {
-            const page = virtualPages[command.pageNumber - 1];
+            const page = pdfPageAt(virtualPages,command.pageNumber);
             const key = pageObjectKey(page);
             const list = annotations.get(key) ?? [];
             list.push(command);
             annotations.set(key, list);
         }
         else if (command.kind === 'pdf.setAnnotationState') {
-            const page = virtualPages[command.pageNumber - 1];
+            const page = pdfPageAt(virtualPages,command.pageNumber);
             const annotation = existingAnnotationContext(model, page, command.annotationId);
             annotationStates.set(annotation.key, { ...annotation, command });
         }
         else if (command.kind === 'pdf.moveAnnotation') {
-            const annotation = planPdfAnnotationMove(model, virtualPages[command.pageNumber - 1], command);
+            const annotation = planPdfAnnotationMove(model, pdfPageAt(virtualPages,command.pageNumber), command);
             addObject(annotation.ref, dict(annotation.entries));
         }
         else if (command.kind === 'pdf.updateAnnotationReviewMetadata') {
-            const page = virtualPages[command.pageNumber - 1];
+            const page = pdfPageAt(virtualPages,command.pageNumber);
             const annotation = existingAnnotationContext(model, page, command.annotationId);
             annotationReviewMetadata.set(annotation.key, { ...annotation, command });
         }
         else if (command.kind === 'pdf.setAnnotationFlags') {
-            const page = virtualPages[command.pageNumber - 1];
+            const page = pdfPageAt(virtualPages,command.pageNumber);
             const annotation = existingAnnotationContext(model, page, command.annotationId);
             annotationFlags.set(annotation.key, { ...annotation, command });
         }
@@ -959,12 +979,12 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             command.kind === 'pdf.updateCaretAnnotation' || command.kind === 'pdf.updateRedactAnnotation' || command.kind === 'pdf.updatePopupAnnotation' ||
             command.kind === 'pdf.updateFileAttachmentAnnotation' || command.kind === 'pdf.updateTextMarkupAnnotation' || command.kind === 'pdf.updateFreeTextAnnotation' ||
             command.kind === 'pdf.updateInkAnnotation' || command.kind === 'pdf.updateShapeAnnotation') {
-            const page = virtualPages[command.pageNumber - 1];
+            const page = pdfPageAt(virtualPages,command.pageNumber);
             const annotation = existingAnnotationContext(model, page, command.annotationId);
             annotationUpdates.set(annotation.key, { ...annotation, command });
         }
         else if (command.kind === 'pdf.deleteAnnotation') {
-            const page = virtualPages[command.pageNumber - 1];
+            const page = pdfPageAt(virtualPages,command.pageNumber);
             const annotation = existingAnnotationContext(model, page, command.annotationId);
             const key = pageObjectKey(page);
             const deleted = annotationDeletes.get(key) ?? new Set<string>();
@@ -982,7 +1002,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             }
         }
         else if (command.kind === 'pdf.setPageGeometry') {
-            const key = pageObjectKey(virtualPages[command.pageNumber - 1]);
+            const key = pageObjectKey(pdfPageAt(virtualPages,command.pageNumber));
             pageGeometry.set(key, { ...(pageGeometry.get(key) ?? {}), ...command });
         }
         else if (command.kind === 'pdf.setPageBackground' || command.kind === 'pdf.addImageWatermark') {
@@ -996,33 +1016,33 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             }
         }
         else if (command.kind === 'pdf.addVectorShape') {
-            const key = pageObjectKey(virtualPages[command.pageNumber - 1]);
+            const key = pageObjectKey(pdfPageAt(virtualPages,command.pageNumber));
             const list = pageVectors.get(key) ?? [];
             list.push(command);
             pageVectors.set(key, list);
         }
         else if (command.kind==='pdf.removePageWatermark'||command.kind==='pdf.removePageDecoration') {
-            const key=pageObjectKey(virtualPages[command.pageNumber-1]);
+            const key=pageObjectKey(pdfPageAt(virtualPages,command.pageNumber));
             const list=decorationDeletes.get(key)??[];
             if(list.some(item=>item.nodeId===command.nodeId))throw new Error('同一装饰不能重复移除。');
             list.push(command);
             decorationDeletes.set(key,list);
         }
         else if (command.kind === 'pdf.appendText') {
-            const key = pageObjectKey(virtualPages[command.pageNumber - 1]);
+            const key = pageObjectKey(pdfPageAt(virtualPages,command.pageNumber));
             const list = pageText.get(key) ?? [];
             list.push(command);
             pageText.set(key, list);
         }
         else if (command.kind === 'pdf.replaceText') {
-            const page = virtualPages[command.pageNumber - 1];
+            const page = pdfPageAt(virtualPages,command.pageNumber);
             const key = pageObjectKey(page);
             const list = pageTextReplacements.get(key) ?? [];
             list.push(command);
             pageTextReplacements.set(key, list);
         }
         else if (command.kind === 'pdf.replaceImage' || command.kind === 'pdf.addImage') {
-            const page = virtualPages[command.pageNumber - 1];
+            const page = pdfPageAt(virtualPages,command.pageNumber);
             const addition = applyPdfPageImageCommand({
                 model,pendingValue,command,
                 page,
@@ -1039,7 +1059,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             else pageImageReplacements.add(pageKey);
         }
         else if (isImageCommand(command)) {
-            const key = pageObjectKey(virtualPages[command.pageNumber - 1]);
+            const key = pageObjectKey(pdfPageAt(virtualPages,command.pageNumber));
             const edits = pageImageOccurrenceEdits.get(key) ?? [];
             edits.push(command);
             pageImageOccurrenceEdits.set(key, edits);
@@ -1051,10 +1071,10 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             writePdfFormDefinition(model, command, addObject, () => ref(nextObjectNumber++));
         }
         else if (command.kind === 'pdf.addFormField') {
-            writePdfFormFieldCreation({ model, page: virtualPages[command.pageNumber - 1], command, addObject, nextRef: () => ref(nextObjectNumber++) });
+            writePdfFormFieldCreation({ model, page: pdfPageAt(virtualPages,command.pageNumber), command, addObject, nextRef: () => ref(nextObjectNumber++) });
         }
         else if (command.kind === 'pdf.duplicateFormField') {
-            writePdfFormFieldDuplicate({model,page:virtualPages[command.pageNumber - 1],command,addObject,nextRef:()=>ref(nextObjectNumber++)});
+            writePdfFormFieldDuplicate({model,page:pdfPageAt(virtualPages,command.pageNumber),command,addObject,nextRef:()=>ref(nextObjectNumber++)});
         }
         else if (command.kind === 'pdf.importFormData') {
             for (const fill of planPdfFormImport(model, command)) applyPdfFormCommandValues(model, fill, formValues, formIndexes);
@@ -1105,7 +1125,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
     }
     if (openView) {
         const catalog = catalogRef ? pendingDict(catalogRef) : undefined;
-        if (!catalog || !openView.pageRef || !virtualPages.some((page: Record<string, any>) => sameRef(page.pageRef, openView.pageRef))) {
+        if (!catalog || !openView.pageRef || !virtualPages.some((page) => sameRef(page.pageRef, openView.pageRef))) {
             throw new Error('PDF opening view requires an editable Catalog and a live page reference');
         }
         const OpenAction = pdfOpenViewDestination(model, catalog.entries, openView.pageRef, openView.zoom);
@@ -1120,7 +1140,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
     }
     if(pageTreeChanged)reflowPdfFolios(model,originalPages,virtualPages,pageText,pageObjectKey);
     const siblingOrder = pageTreeChanged && commands.every(command=>command.kind==='pdf.movePage')
-        ? pdfSiblingPageOrder(model,pageTree!,originalPages,virtualPages) : undefined;
+        ? pdfSiblingPageOrder(model,requiredPageTree(),originalPages,virtualPages) : undefined;
     const rebuildPageTree = pageTreeChanged && !siblingOrder;
     let appendedTextFontRef = null;
     const pageSurfaceImages:import('./pdfPageSurfaceEditing.js').SurfaceImages = new Map();
@@ -1133,7 +1153,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             throw new Error('PDF page does not have an editable indirect object');
         }
         const entries = rebuildPageTree
-            ? materializePdfPageTreeLeafEntries(model, page, pageTree!.rootRef)
+            ? materializePdfPageTreeLeafEntries(model, page, requiredPageTree().rootRef)
             : { ...page.dict.entries };
         const geometry = pageGeometry.get(pageKey);
         if (geometry?.rotation !== undefined) entries.Rotate = geometry.rotation;
@@ -1283,7 +1303,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
         const textAdditions = pageText.get(pageKey) ?? [];
         if(textAdditions.length||pageImageAdditions.has(pageKey)){
             if(textAdditions.length)replacePdfDecorations(model,page,entries,textAdditions);
-            entries.Contents=isolatePdfPageOverlayState(model,entries.Contents,operators=>{
+            if (entries.Contents!==undefined) entries.Contents=isolatePdfPageOverlayState(model,entries.Contents,operators=>{
                 const id=ref(nextObjectNumber++);
                 addObject(id,stream(Buffer.alloc(0)));
                 addContentStream(id,createPdfAuthoredContentStreamAst(model,id,operators.map(operator=>({operator,operands:[]}))));
@@ -1538,18 +1558,19 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             delete entries.Parent;
             addObject(page.pageRef, dict(entries));
         }
-        const leafRefs=virtualPages.map(({pageRef}: Record<string, any>)=>pageRef);
-        for (const node of pageTree!.nodes.values()) {
-            const root=sameRef(node.ref,pageTree!.rootRef);
+        const leafRefs=virtualPages.map(({pageRef})=>pageRef);
+        const tree=requiredPageTree();
+        for (const node of tree.nodes.values()) {
+            const root=sameRef(node.ref,tree.rootRef);
             if (node.kidsRef) addObject(node.kidsRef,root ? leafRefs : []);
             if (root) continue;
-            const entries = { ...node.value.entries, Kids: node.kidsRef ?? [], Count: 0 };
+            const entries:PdfDictValue["entries"] = { ...node.value.entries, Kids: node.kidsRef ?? [], Count: 0 };
             delete entries.Parent;
             addObject(node.ref, dict(entries));
         }
-        addObject(pageTree!.rootRef, dict({
-            ...pageTree!.root.entries,
-            Kids: isPdfRef(pageTree!.root.entries.Kids) ? pageTree!.root.entries.Kids : leafRefs,
+        addObject(tree.rootRef, dict({
+            ...tree.root.entries,
+            Kids: isPdfRef(tree.root.entries.Kids) ? tree.root.entries.Kids : leafRefs,
             Count: virtualPages.length,
         }));
     }

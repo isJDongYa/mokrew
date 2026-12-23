@@ -47,7 +47,8 @@ const idTree=(pairs:Map<string,PdfValue>)=>pdfDict({Names:[...pairs].sort(([a],[
 
 // A page may also be referenced by a destination or a structure attribute.
 // Exempt only the standard /Pg owner edges handled by the tree walk below.
-export function isTagPageEdge(model:Model,edge:{fromKey:string;path:(string|number)[]}) {
+export function isTagPageEdge(model:Model,edge:{fromKey:string|null;path:(string|number)[]}) {
+    if(edge.fromKey===null)return false;
     const node=model.objects.get(edge.fromKey)?.value;
     if(!isPdfDict(node)||edge.path.at(-1)!=='Pg')return false;
     const role=pdfNameValue(node.entries.Type);
