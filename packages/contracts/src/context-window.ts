@@ -10,8 +10,12 @@ export const contextWindowLimits = {
 
 export type ContextWindowLimit = keyof typeof contextWindowLimits;
 
+function isContextWindowLimit(value: unknown): value is ContextWindowLimit {
+  return typeof value === 'string' && Object.hasOwn(contextWindowLimits, value);
+}
+
 export function contextWindowLimit(value: unknown): ContextWindowLimit {
-  return typeof value === 'string' && Object.hasOwn(contextWindowLimits, value) ? value as ContextWindowLimit : '256K';
+  return isContextWindowLimit(value) ? value : '256K';
 }
 
 export function readContextWindowLimit(settings: unknown): ContextWindowLimit {

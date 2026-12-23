@@ -187,6 +187,10 @@
 .setup-controls .setup-fields:has(> label > input[type="url"]) { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 .setup-fields label:has(input[type="url"]) { grid-column: 1/-1 }
 [data-step="model"] .setup-controls { margin-block-start: 22px }
+.setup-model-settings :is(.field, select) { min-inline-size: 0 }
+@media (min-width: 520px) {
+  .setup-model-settings { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) }
+}
 .setup-fields > .flat-button { justify-self: start; min-block-size: 36px }
 .setup-folder { display: flex; gap: 18px; align-items: center; overflow-wrap: anywhere }
 .setup-folder .icon { color: var(--setup-accent); inline-size: 32px; block-size: 32px }

@@ -1,6 +1,7 @@
 import { defaultAppearance, defaultTypography, fontSizeLimits } from '@mokrew/contracts/appearance';
 import type { Appearance, FontSizeSetting, TypographyPreferences } from '@mokrew/contracts/appearance';
-import { contextWindowLimits, readContextWindowLimit } from '@mokrew/contracts/context-window';
+import { readContextWindowLimit } from '@mokrew/contracts/context-window';
+import { contextWindowOptions } from './context-window.js';
 import { errorText, providerModels } from '@mokrew/contracts/schema';
 import type { Model, ToolDescription } from '@mokrew/contracts/schema';
 import type { CustomModelConfig, ProviderCatalog, ProviderPreset } from '@mokrew/contracts/model-providers';
@@ -574,7 +575,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
   }
   function providers(pane: HTMLElement): void {
     const windowChoice = runtimeChoice('contextWindowLimit', 'contextWindowLimit',
-      Object.keys(contextWindowLimits).map(id => new Option(id === 'model-default' ? app.tr('modelDefaultWindow') : id, id)),
+      contextWindowOptions(app.tr('modelDefaultWindow')),
       () => readContextWindowLimit(app.state?.settings));
     const search = input(app.tr('filterProviders'), providerFilter, 'search');
     search.autocomplete = 'off';

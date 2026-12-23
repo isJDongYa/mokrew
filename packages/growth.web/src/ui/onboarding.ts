@@ -1,9 +1,11 @@
+import { contextWindowLimit, readContextWindowLimit } from '@mokrew/contracts/context-window';
 import type { ProviderCatalog } from '@mokrew/contracts/model-providers';
 import { errorText, providerModels } from '@mokrew/contracts/schema';
 import { languages } from '@mokrew/workbench/workbench-ui';
 import type { Snapshot } from '@mokrew/workbench/workbench-ui';
 import { button, element, field, icon, input, textButton, updateIconButton } from '@mokrew/workbench/ui/elements';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
+import { contextWindowOptions } from './context-window.js';
 import type { Preferences } from './management.js';
 import type { Workbench } from './web.js';
 
@@ -23,6 +25,7 @@ function modelSetup(app: Workbench, state: Snapshot) {
   const providers = [...state.providers];
   let active = state.activeProviderId;
   let selected = state.defaultModel?.modelId;
+  let savedLimit = readContextWindowLimit(state.settings);
   let catalog: ProviderCatalog | undefined;
   return async (host: HTMLElement) => {
     catalog ??= await app.api<ProviderCatalog>('provider.catalog');
@@ -33,29 +36,35 @@ function modelSetup(app: Workbench, state: Snapshot) {
     for (const item of providers) provider.add(new Option(item.name + ' · ' + app.tr('configured'), 'saved:' + item.id));
     for (const item of presets) provider.add(new Option(item.name, 'preset:' + item.id));
     if (active) provider.value = 'saved:' + active;
+    const limit = element('select');
+    limit.name = 'contextWindowLimit';
+    limit.append(...contextWindowOptions(app.tr('modelDefaultWindow')));
+    limit.value = savedLimit;
+    const controls = element('div', 'setup-fields setup-model-settings');
+    controls.append(field(app.tr('setupProvider'), provider), field(app.tr('contextWindowLimit'), limit));
     const fields = element('div', 'setup-fields');
-    host.append(field(app.tr('setupProvider'), provider), fields);
+    host.append(controls, fields);
     let save: (() => Promise<void>) | undefined;
     function update() {
       fields.replaceChildren();
       save = undefined;
       const existing = providers.find(item => 'saved:' + item.id === provider.value);
       const preset = presets.find(item => 'preset:' + item.id === provider.value);
-      if (!existing && !preset) return;
+      const models = existing ? providerModels(existing) : preset?.models;
+      if (!models) return;
       const url = input(preset?.urlExample ?? '', '', 'url');
       url.removeAttribute('aria-label');
       if (preset && !preset.url) {
         url.required = true;
         fields.append(field(app.tr('apiUrl'), url));
       }
-      const models = existing ? providerModels(existing) : preset!.models;
       const model = models.length ? element('select') : input('');
       model.name = 'model';
       model.required = true;
       model.removeAttribute('aria-label');
       if (model instanceof HTMLSelectElement) {
         for (const item of models) model.add(new Option(item.label || item.id, item.id));
-        if (existing && existing.id === active && models.some(item => item.id === selected)) model.value = selected!;
+        if (existing && existing.id === active && selected !== undefined && models.some(item => item.id === selected)) model.value = selected;
       }
       fields.append(field(app.tr(models.length ? 'model' : 'modelId'), model));
       const key = input(app.tr('keyOptional'), '', 'password');
@@ -80,7 +89,13 @@ function modelSetup(app: Workbench, state: Snapshot) {
     }
     provider.addEventListener('change', update);
     update();
-    return () => save?.();
+    return async () => {
+      await save?.();
+      const chosen = contextWindowLimit(limit.value);
+      if (chosen === savedLimit) return;
+      await app.api('settings.set', { values: { contextWindowLimit: chosen } });
+      savedLimit = chosen;
+    };
   };
 }
 
@@ -125,7 +140,7 @@ export async function showOnboarding(app: Workbench, state: Snapshot, preview: (
   const done = Promise.withResolvers<void>();
   let index = 0;
   let dispose: (() => void) | undefined;
-  let saveModel: (() => Promise<void> | undefined) | undefined;
+  let saveModel: (() => Promise<void>) | undefined;
 
   function labels() {
     updateIconButton(close, app.tr('close'), 'x');

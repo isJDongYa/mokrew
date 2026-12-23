@@ -281,7 +281,7 @@ async function dragFile(evaluate, request, selector, file) {
   for (const type of ['dragEnter', 'dragOver', 'drop']) await request('Input.dispatchDragEvent', { type, ...drag });
 }
 
-async function checkOnboarding(evaluate, dismiss) {
+async function checkOnboarding(evaluate, dismiss, expectedLimit, nextLimit) {
   const step = id => waitFor(() => evaluate(`document.querySelector('.onboarding')?.dataset.step === '${id}'`), '启动导览 ' + id);
   const click = selector => evaluate(`document.querySelector('${selector}').click()`);
   await step('language');
@@ -314,6 +314,27 @@ async function checkOnboarding(evaluate, dismiss) {
   await step('model');
   assert.equal(await evaluate('document.documentElement.dataset.theme'), 'dark');
   await waitFor(() => evaluate("!!document.querySelector('.onboarding option[value=\"preset:deepseek\"]')"), '导览读取模型提供商');
+  const budget = 'select[name=contextWindowLimit]';
+  const currentLimit = () => evaluate("document.querySelector('" + budget + "')?.value");
+  const change = (name, value) => evaluate("(() => { const field = document.querySelector('select[name=" + name + "]');"
+    + " field.value = " + JSON.stringify(value) + "; field.dispatchEvent(new Event('change', { bubbles: true })); return field.value })()");
+  assert.deepEqual(await evaluate("Array.from(document.querySelector('" + budget + "').options, o => o.text)"),
+    ['256K', '512K', '768K', '1M', '模型默认']);
+  assert.equal(await currentLimit(), expectedLimit);
+  assert.equal(await change('contextWindowLimit', '768K'), '768K');
+  await change('provider', 'preset:deepseek');
+  assert.equal(await currentLimit(), '768K', '切换提供商保留本页预算');
+  await click('.setup-skip');
+  await step('workspace');
+  await click('.setup-back');
+  await step('model');
+  await waitFor(async () => await currentLimit() === expectedLimit, '跳过模型设置不改预算');
+  assert.equal(await change('contextWindowLimit', nextLimit), nextLimit);
+  await click('.setup-next');
+  await step('workspace');
+  await click('.setup-back');
+  await step('model');
+  await waitFor(async () => await currentLimit() === nextLimit, '未配置提供商也能单独保存预算');
   await click('.setup-skip');
   await step('workspace');
   assert.equal(await evaluate('document.querySelector("#setup-title").textContent'), '选择默认工作区');
@@ -379,7 +400,7 @@ async function checkDesktop(expectedMode = 'persistent', dockCheck, { mode = 'au
     }
     const evaluate = async expression => (await request('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value;
     if (show) {
-      await checkOnboarding(evaluate, dismiss);
+      await checkOnboarding(evaluate, dismiss, mode === '1' ? '512K' : '256K', mode === '1' ? 'model-default' : '512K');
       if (dismiss) {
         await waitFor(() => child.exitCode !== null, '右上角关闭导览退出桌面');
         assert.equal(child.exitCode, 0);
