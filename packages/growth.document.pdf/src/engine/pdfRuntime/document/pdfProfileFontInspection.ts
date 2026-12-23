@@ -1,58 +1,73 @@
-import type { PdfTextState } from '../pdfTypes.js';
-import type { PdfArrayValue, PdfDictValue, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDecodedGlyph, PdfFontDefinition } from '../pdfTypes.js';
+import type { PdfArrayValue, PdfValue, PdfDictValue, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { parsePdfContentStreamAst } from '../content/pdfContentStream.js';
 import { decodePdfStream } from '../content/pdfStreamContexts.js';
 import { pdfFontDescriptorForFont, pdfFontFileStreamForDescriptor } from '../font/pdfFontDescriptors.js';
-import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { pdfDictFromValue, pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureRefSnapshot } from './pdfDocumentStructureHelpers.js';
 
 import { createPdfFontDefinition } from '../font/pdfFontDefinition.js';
 import { decodeAndMeasurePdfText } from '../font/pdfTextRun.js';
 
+type ScanState = {
+    mode:number; fontName?:string|null; font?:PdfValue;
+    fillPattern?:PdfValue; strokePattern?:PdfValue;
+};
+type MissingMapping = {
+    page:number; stream?:string; operatorIndex:number; glyphIndex:number;
+    font?:string|null; code?:string; source:PdfDecodedGlyph['mapping'];
+};
+type FontUse = { name:string; ref?:string; embedded:boolean; pages:Set<number> };
+
 const showText = new Set(['Tj','TJ',"'",'"']);
 const fillPaint = new Set(['f','F','f*','B','B*','b','b*']);
 const strokePaint = new Set(['S','s','B','B*','b','b*']);
 
 export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal: AbortSignal, checkUnicode=false) {
-    const definitions=new Map(), streams=new Map(), unmapped: any[]=[];
+    const definitions=new Map<PdfDictValue,PdfFontDefinition>();
+    const streams=new Map<PdfStreamValue,string>();
+    const unmapped: MissingMapping[]=[];
     const metrics={fontSize:1,horizontalScale:100,charSpacing:0,wordSpacing:0};
     const mapping={inspected:0,unmapped,unresolved:false};
     if(checkUnicode) for(const entry of document.objects.values()) {
         if (isPdfStream(entry.value)) streams.set(entry.value,entry.objectNumber+':'+entry.generationNumber);
     }
-    const references = new Map();
-    const pagesWithUnreadableContent = new Set();
-    const object = (value: unknown) => document.resolve(value);
-    const value = (dict: PdfDictValue,key: string | null) => object(dict?.entries[key!]);
-    const font = (resources: PdfDictValue,name: string) => (value(resources,'Font') as PdfDictValue)?.entries[name];
-    const graphics = (resources: PdfDictValue,name: string | null) => value(value(resources,'ExtGState') as PdfDictValue,name);
-    const formResources = (stream: PdfStreamValue,resources: PdfDictValue) => value(stream.dict,'Resources') ?? resources;
-    const fontProgram = (raw: unknown) => {
-        const dict = object(raw) as PdfDictValue;
-        if (pdfNameValue(dict?.entries.Subtype) === 'Type3') return Boolean(Object.keys((value(dict,'CharProcs') as PdfDictValue)?.entries ?? {}).length);
-        return Boolean(pdfFontFileStreamForDescriptor(document.objects,pdfFontDescriptorForFont(document.objects,dict as PdfDictValue | null),dict)?.stream?.data.length);
+    const references = new Map<PdfDictValue|string,FontUse>();
+    const pagesWithUnreadableContent = new Set<number>();
+    const object = (value: PdfValue|undefined) => document.resolve(value);
+    const value = (dict: PdfValue|undefined,key: string|null) =>
+        key!==null && isPdfDict(dict) ? object(dict.entries[key]) : undefined;
+    const font = (resources: PdfDictValue,name: string|null) =>
+        name===null ? undefined : pdfDictFromValue(value(resources,'Font'))?.entries[name];
+    const graphics = (resources: PdfDictValue,name: string|null) => value(value(resources,'ExtGState'),name);
+    const formResources = (stream: PdfStreamValue,resources: PdfDictValue) =>
+        pdfDictFromValue(value(stream.dict,'Resources')) ?? resources;
+    const fontProgram = (dict: PdfDictValue|null) => {
+        if (!dict) return false;
+        if (pdfNameValue(dict.entries.Subtype) === 'Type3') return Boolean(Object.keys(pdfDictFromValue(value(dict,'CharProcs'))?.entries ?? {}).length);
+        return Boolean(pdfFontFileStreamForDescriptor(document.objects,pdfFontDescriptorForFont(document.objects,dict),dict)?.stream?.data.length);
     };
     const remaining = { operations:2_000_000 };
     for (const page of document.getPages()) {
         signal?.throwIfAborted();
-        const active = new Set();
-        const scannedType3 = new Set();
-        const initial = { mode:0, fontName:undefined, font:undefined, fillPattern:undefined, strokePattern:undefined };
-        function inspectCodes(state: Record<string, any>,strings: PdfArrayValue,stream: PdfStreamValue,operatorIndex: number) {
+        const active = new Set<PdfStreamValue>();
+        const scannedType3 = new Set<PdfDictValue>();
+        const initial:ScanState = { mode:0, fontName:undefined, font:undefined, fillPattern:undefined, strokePattern:undefined };
+        function inspectCodes(state: ScanState,strings: PdfArrayValue,stream: PdfStreamValue,operatorIndex: number) {
             const fontDict=object(state.font);
             if (!isPdfDict(fontDict)) { mapping.unresolved=true; return; }
             let definition=definitions.get(fontDict);
             if (!definition) {
-                definition=createPdfFontDefinition(document.objects,state.fontName,fontDict,isPdfRef(state.font)?state.font:null);
+                definition=createPdfFontDefinition(document.objects,state.fontName??'',fontDict,isPdfRef(state.font)?state.font:null);
                 definitions.set(fontDict,definition);
             }
             let glyphIndex=0;
             for(const value of strings) {
                 if (typeof value!=='string' || !value.length) continue;
                 if(value.length>65536 || mapping.inspected>2_000_000) { mapping.unresolved=true; return; }
-                const {glyphs}=decodeAndMeasurePdfText(value,definition,metrics as PdfTextState);
+                const {glyphs}=decodeAndMeasurePdfText(value,definition,metrics);
                 for(const glyph of glyphs) {
                     if(!glyph.unicodeMapped || /[\u0000\uFFFE\uFFFF]/u.test(glyph.text)) {
                         if(unmapped.length>=2048) {mapping.unresolved=true;return;}
@@ -65,33 +80,33 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
                 }
             }
         }
-        function note(current: Record<string, unknown>, resources: PdfDictValue) {
-            const dict = object(current.font) as PdfDictValue;
+        function note(current: ScanState, resources: PdfDictValue) {
+            const dict = pdfDictFromValue(object(current.font));
             const name = pdfNameValue(dict?.entries.BaseFont) ?? current.fontName ?? '<default>';
             const key = dict ?? 'missing:' + name;
             const found = references.get(key) ?? {
                 name, ...(isPdfRef(current.font) ? { ref:pdfStructureRefSnapshot(current.font) } : {}),
-                embedded:fontProgram(current.font), pages:new Set(),
+                embedded:fontProgram(dict), pages:new Set<number>(),
             };
             found.pages.add(page.pageNumber);
             references.set(key,found);
-            if (pdfNameValue(dict?.entries.Subtype) !== 'Type3' || scannedType3.has(dict)) return;
+            if (!dict || pdfNameValue(dict.entries.Subtype) !== 'Type3' || scannedType3.has(dict)) return;
             scannedType3.add(dict);
-            const procedures = value(dict,'CharProcs') as PdfDictValue;
+            const procedures = pdfDictFromValue(value(dict,'CharProcs'));
             for (const raw of Object.values(procedures?.entries ?? {})) {
                 const program = object(raw);
-                if (isPdfStream(program)) scan(program,(value(dict,'Resources') ?? resources) as PdfDictValue,{ ...initial });
+                if (isPdfStream(program)) scan(program,pdfDictFromValue(value(dict,'Resources')) ?? resources,{ ...initial });
             }
         }
-        function scanForm(form: Record<string, unknown>, resources: PdfDictValue, state: Record<string, unknown>) {
-            if (isPdfStream(form) && pdfNameValue(form.dict.entries.Subtype) === 'Form') scan(form,formResources(form,resources) as PdfDictValue,{ ...state });
+        function scanForm(form: PdfValue|undefined, resources: PdfDictValue, state: ScanState) {
+            if (isPdfStream(form) && pdfNameValue(form.dict.entries.Subtype) === 'Form') scan(form,formResources(form,resources),{ ...state });
         }
-        function scanPattern(pattern: Record<string, unknown>, resources: PdfDictValue, state: Record<string, unknown>) {
+        function scanPattern(pattern: PdfValue|undefined, resources: PdfDictValue, state: ScanState) {
             if (isPdfStream(pattern) && pattern.dict.entries.PatternType === 1) {
-                scan(pattern,formResources(pattern,resources) as PdfDictValue,{ ...state,fillPattern:undefined,strokePattern:undefined });
+                scan(pattern,formResources(pattern,resources),{ ...state,fillPattern:undefined,strokePattern:undefined });
             }
         }
-        function scan(stream: PdfStreamValue,resources: PdfDictValue,state: Record<string, any>,stack: any[] = []) {
+        function scan(stream: PdfStreamValue,resources: PdfDictValue,state: ScanState,stack: ScanState[] = []) {
             if (!isPdfStream(stream) || active.has(stream) || active.size >= 40 || remaining.operations < 0) {
                 pagesWithUnreadableContent.add(page.pageNumber);
                 return;
@@ -110,19 +125,19 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
                     else if (operator === 'Tf') {
                         state.fontName = pdfNameValue(operands[0]);
                         state.font = font(resources,state.fontName);
-                    } else if (operator === 'Tr') state.mode = operands[0];
+                    } else if (operator === 'Tr' && typeof operands[0]==='number') state.mode = operands[0];
                     else if (operator === 'gs') {
                         const settings = graphics(resources,pdfNameValue(operands[0]));
-                        const selected = value(settings as PdfDictValue,'Font');
+                        const selected = value(settings,'Font');
                         if (Array.isArray(selected)) {
                             state.font = selected[0];
                             state.fontName = undefined;
                         }
-                        const mask = value(settings as PdfDictValue,'SMask');
-                        scanForm(value(mask as PdfDictValue,'G') as Record<string, any>,resources,state);
-                    } else if (operator === 'Do') scanForm(value(value(resources,'XObject') as PdfDictValue,pdfNameValue(operands[0])) as Record<string, any>,resources,state);
+                        const mask = value(settings,'SMask');
+                        scanForm(value(mask,'G'),resources,state);
+                    } else if (operator === 'Do') scanForm(value(value(resources,'XObject'),pdfNameValue(operands[0])),resources,state);
                     else if (operator === 'scn' || operator === 'SCN') {
-                        const pattern = value(value(resources,'Pattern') as PdfDictValue,pdfNameValue(operands.at(-1)));
+                        const pattern = value(value(resources,'Pattern'),pdfNameValue(operands.at(-1)));
                         if (operator === 'scn') state.fillPattern = pattern;
                         else state.strokePattern = pattern;
                     } else if (['cs','rg','g','k','sc'].includes(operator)) state.fillPattern = undefined;
@@ -147,18 +162,18 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
             }
         }
         const state = { ...initial };
-        const stack: any[] = [];
+        const stack: ScanState[] = [];
         for (const stream of page.contents) scan(stream,page.resources,state,stack);
         const fields = value(document.catalog,'AcroForm');
         const defaults = isPdfDict(fields) ? value(fields,'DR') : undefined;
         const annots = value(page.dict,'Annots');
         for (const raw of Array.isArray(annots) ? annots : []) {
-            const annotations = value(object(raw) as PdfDictValue,'AP');
+            const annotations = value(object(raw),'AP');
             for (const key of ['N','R','D']) {
-                const entry = value(annotations as PdfDictValue,key);
+                const entry = value(annotations,key);
                 const sources = isPdfDict(entry) ? Object.values(entry.entries).map(object) : [entry];
                 for (const stream of sources) if (isPdfStream(stream)) {
-                    scan(stream,formResources(stream,isPdfDict(defaults) ? defaults : page.resources) as PdfDictValue,{ ...initial });
+                    scan(stream,formResources(stream,isPdfDict(defaults) ? defaults : page.resources),{ ...initial });
                 }
             }
         }

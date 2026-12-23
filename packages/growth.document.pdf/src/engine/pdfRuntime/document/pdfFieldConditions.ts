@@ -1,3 +1,5 @@
+import type { PdfValue, PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { isPdfDict, isPdfName, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 
 export type PdfFieldCondition =
@@ -19,16 +21,16 @@ const baseFonts=new Set([
 
 // Resolve from the dictionary that owns the entry. An adjacent dictionary
 // with the same field name must not affect the decision on this revision.
-export function pdfFieldContainer(value:any,path:readonly (string|number)[]) {
+export function pdfFieldContainer(value: PdfValue | undefined,path:readonly (string|number)[]) {
     for (const part of path.slice(0,-1)) {
         const members=Array.isArray(value)?value:isPdfStream(value)?value.dict.entries:isPdfDict(value)?value.entries:undefined;
         if (!members || !Object.hasOwn(members,part)) return;
-        value=(members as Record<string, unknown>)[part];
+        value=Array.isArray(members) ? (typeof part==='number'?members[part]:undefined) : members[part];
     }
     return Array.isArray(value)?value:isPdfStream(value)?value.dict.entries:isPdfDict(value)?value.entries:undefined;
 }
 
-export function matchesPdfFieldCondition(model:any, entries:Record<string,unknown>, version:number, rule:PdfFieldCondition):boolean {
+export function matchesPdfFieldCondition(model: PdfDocumentModel, entries:PdfDictValue['entries'], version:number, rule:PdfFieldCondition):boolean {
     const matches=(item:PdfFieldCondition)=>matchesPdfFieldCondition(model,entries,version,item);
     if ('all' in rule) return rule.all.every(matches);
     if ('any' in rule) return rule.any.some(matches);

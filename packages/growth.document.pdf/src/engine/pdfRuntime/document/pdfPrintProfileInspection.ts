@@ -4,7 +4,14 @@ import { inspectPdfPrintContent } from './pdfPrintContent.js';
 import { extractPdfOutputIntents } from './pdfOutputIntentStructure.js';
 
 // ISO 15930 Parts 1 and 3–9. Page-level print intents apply in PDF/X-6.
-const rules = new Map([
+type Rule = {
+  placement:'registry-or-embedded'|'embedded'|'external'|'embedded-or-external';
+  device:'cmyk'|'multi'|'mixed-multi'|'common';
+  pageIntents?:boolean;
+};
+type IntentResult = {source:'external'|'embedded'|'registry'|'missing'|'ambiguous'; color?:string; valid?:boolean};
+type Profile = IntentResult & {id:string; pages:number[]};
+const rules = new Map<string,Rule>([
   ['PDF/X-1', { placement:'registry-or-embedded', device:'cmyk' }],
   ['PDF/X-1a', { placement:'registry-or-embedded', device:'cmyk' }],
   ['PDF/X-2', { placement:'registry-or-embedded', device:'common' }],
@@ -35,7 +42,7 @@ function components(space: string) {
   const count = /^([2-9A-F])CLR$/u.exec(space)?.[1];
   return count ? Number.parseInt(count,16) : undefined;
 }
-function inspectIntent(entry: Record<string, any>) {
+function inspectIntent(entry: PdfOutputIntentSnapshot): IntentResult {
   const external = entry.externalProfile;
   const embedded = entry.destinationOutputProfile;
   if (external && embedded) return { source:'ambiguous' };
@@ -49,18 +56,18 @@ function inspectIntent(entry: Record<string, any>) {
   return { source:'missing' };
 }
 
-function wrongStorage(result: Record<string, any>, rule: Record<string, any>) {
+function wrongStorage(result: IntentResult, rule: Rule) {
   const acceptable = {
     'registry-or-embedded':['registry','embedded'], 'embedded':['embedded'], 'external':['external'],
     'embedded-or-external':['embedded','external'],
   };
-  return !(acceptable as Record<string, any>)[rule.placement].includes(result.source) || result.valid === false;
+  return !acceptable[rule.placement].includes(result.source) || result.valid === false;
 }
-function wrongColor(result: Record<string, any>, rule: Record<string, any>) {
+function wrongColor(result: IntentResult, rule: Rule) {
   if (result.source === 'registry' || result.valid !== true) return false;
-  const common = ['GRAY','CMYK','RGB'].includes(result.color);
+  const common = ['GRAY','CMYK','RGB'].includes(result.color ?? '');
   const multiple = Boolean(components(result.color ?? '') && !common);
-  if (rule.device === 'cmyk') return !['GRAY','CMYK'].includes(result.color);
+  if (rule.device === 'cmyk') return !['GRAY','CMYK'].includes(result.color ?? '');
   if (rule.device === 'multi') return !multiple;
   if (rule.device === 'mixed-multi') return !common && !(multiple && result.source === 'external');
   return !common;
@@ -68,27 +75,28 @@ function wrongColor(result: Record<string, any>, rule: Record<string, any>) {
 
 export function inspectPdfPrintProfile(document: PdfDocumentModel, label: string, signal: AbortSignal) {
   const base=editions.get(label) ?? label;
-  const rule = rules.get(base)!;
+  const rule = rules.get(base);
+  if(!rule)throw new RangeError('Unsupported PDF print profile ' + label);
   const intents = extractPdfOutputIntents(document).filter(item=>item.subtype === 'GTS_PDFX');
-  const global = intents.filter(item=>!(item as PdfOutputIntentSnapshot & { pageNumber?: number }).pageNumber);
+  const global = intents.filter(item=>!item.pageNumber);
   const pages = document.getPages();
-  const byPage = new Map();
-  for (const intent of intents) if ((intent as PdfOutputIntentSnapshot & { pageNumber?: number }).pageNumber) {
-    const list = byPage.get((intent as PdfOutputIntentSnapshot & { pageNumber?: number }).pageNumber) ?? [];
+  const byPage = new Map<number,PdfOutputIntentSnapshot[]>();
+  for (const intent of intents) if (intent.pageNumber) {
+    const list = byPage.get(intent.pageNumber) ?? [];
     list.push(intent);
-    byPage.set((intent as PdfOutputIntentSnapshot & { pageNumber?: number }).pageNumber,list);
+    byPage.set(intent.pageNumber,list);
   }
   const missingCoverage = [];
-  const covered = new Map();
+  const covered = new Map<string,Profile>();
   for (const { pageNumber } of pages) {
     const perPage = byPage.get(pageNumber);
     const eligible = rule.pageIntents && perPage?.length ? perPage : global;
-    if (eligible.length !== 1 || !eligible[0].outputConditionIdentifier) {
+    if (eligible.length !== 1 || !eligible[0]?.outputConditionIdentifier) {
       missingCoverage.push(String(pageNumber));
       continue;
     }
     const entry = eligible[0];
-    const result = covered.get(entry.id) ?? { ...inspectIntent(entry), id:entry.id, pages:[] };
+    const result: Profile = covered.get(entry.id) ?? { ...inspectIntent(entry), id:entry.id, pages:[] };
     result.pages.push(pageNumber);
     covered.set(entry.id,result);
   }

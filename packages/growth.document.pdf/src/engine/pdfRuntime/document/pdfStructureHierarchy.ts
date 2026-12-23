@@ -10,7 +10,7 @@ interface StructureElement {
   ref?: string;
   treeParentId?: string;
   mismatchedParent?: boolean;
-  effectiveRole: { role?: string; namespace?: { standard?: string }; cycle?: boolean };
+  effectiveRole?: { role?: string; namespace?: { standard?: string }; cycle?: boolean };
   kids: StructureKid[];
 }
 interface HierarchyIssue {
@@ -35,14 +35,14 @@ const rules = new Map(Object.entries(pdfStructureInclusionRules).map(([parent, r
 ]));
 
 function roleOf(element: StructureElement): string {
-  const { role, namespace, cycle } = element.effectiveRole;
+  const { role, namespace, cycle } = element.effectiveRole ?? {};
   if (!role || cycle) return unknown;
   if (namespace?.standard === 'MathML') return 'MathML';
   if (!namespace?.standard || !isStandardPdfStructureRole(role, namespace.standard)) return unknown;
   return /^H[1-9][0-9]*$/u.test(role) ? 'Hn' : role;
 }
 
-export function inspectPdfStructureHierarchy(tree: { elements: StructureElement[]; topLevelKids: StructureKid[] } | undefined) {
+export function inspectPdfStructureHierarchy(tree: { elements: StructureElement[]; topLevelKids?: StructureKid[] } | undefined) {
   const issues: HierarchyIssue[] = [];
   const manual: HierarchyIssue[] = [];
   const elements = tree?.elements ?? [];
@@ -69,7 +69,7 @@ export function inspectPdfStructureHierarchy(tree: { elements: StructureElement[
   const children = new Map(elements.map(element => [element.id, childrenOf(element.id, element.kids)]));
   const top = childrenOf(root, tree?.topLevelKids ?? []);
   const topDocument = elements.find(element => element.id === top[0]?.id);
-  if (top.length !== 1 || top[0]?.role !== 'Document' || topDocument?.effectiveRole.namespace?.standard !== 'PDF2.0') {
+  if (top.length !== 1 || top[0]?.role !== 'Document' || topDocument?.effectiveRole?.namespace?.standard !== 'PDF2.0') {
     issues.push({ parent:root, child:top[0]?.role, childId:top[0]?.id, reason:'quantity' });
   }
 

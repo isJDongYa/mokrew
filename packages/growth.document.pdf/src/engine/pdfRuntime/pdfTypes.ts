@@ -627,6 +627,10 @@ export interface PdfDocumentMetadataSnapshot {
 
 export interface PdfOutputIntentSnapshot {
   id: string;
+  pageNumber?: number;
+  externalProfile?: {
+    ref?: string; checksum?: string; iccVersion?: string; colorSpace?: string; name?: string; urls: string[];
+  };
   ref?: string;
   type?: string;
   subtype?: string;

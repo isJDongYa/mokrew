@@ -1,3 +1,5 @@
+import type { PdfDocumentModel } from './pdfDocumentModel.js';
+import type { PdfValue, PdfIndirectObjectSource } from '@mokrew/document/pdf/syntax/pdfValues';
 import {isDeepStrictEqual} from 'node:util';
 import {pdfWrapperFiles,validPdfCollectionMember,validPdfRelatedStreams,validPdfAssociation} from './pdfFileRelationships.js';
 import { usesPdfMember, type PdfMemberFamily } from './pdfFieldUse.js';
@@ -82,8 +84,8 @@ export type PdfFieldRule = PdfFieldAddress & {
         | {profile:'PDF/A-3' | 'PDF/X' | 'PDF/VT' | 'WTPDF' | 'EA-PDF'; baseVersion:string};
 };
 type FieldSource = {
-    model: any;
-    objectNodes: ReadonlyMap<string,{value: any; source?: unknown}>;
+    model: PdfDocumentModel;
+    objectNodes: ReadonlyMap<string,{value: PdfValue; source?: PdfIndirectObjectSource}>;
 };
 const owns = (entries: object, key: string | number) => Object.prototype.hasOwnProperty.call(entries,key);
 const refKey = (ref: Reference) => ref.objectNumber+' '+ref.generationNumber;
@@ -96,30 +98,31 @@ function locate(ast: FieldSource, address: PdfFieldAddress, minimumLength?: numb
     if (!anchor || !path.length) return {error:'missing-owner'} as const;
     let value=anchor.value;
     for (let i=0;i<path.length;i++) {
-        const key=path[i]!;
+        const key=path[i];
+        if(key===undefined)return {error:'invalid-path'} as const;
         const array=Array.isArray(value);
-        const entries=array ? value : isPdfStream(value) ? value.dict.entries : isPdfDict(value) ? value.entries : undefined;
+        const entries=Array.isArray(value) ? value : isPdfStream(value) ? value.dict.entries : isPdfDict(value) ? value.entries : undefined;
         if (!entries || (array ? !Number.isSafeInteger(key) || Number(key)<0 : typeof key!=='string'))
             return {error:'invalid-path'} as const;
         const found=owns(entries,key);
+        const raw: PdfValue | undefined = found ? (Array.isArray(entries) ? typeof key==='number' ? entries[key] : undefined : entries[key]) : undefined;
         if (i===path.length-1) {
             if (minimumLength!==undefined) {
-                if (!array || !Number.isSafeInteger(minimumLength) || minimumLength<0)
+                if (!Array.isArray(entries) || !Number.isSafeInteger(minimumLength) || minimumLength<0)
                     return {error:'invalid-path'} as const;
                 if (entries.length<minimumLength) return {error:'short-array'} as const;
             }
-            const raw=found ? entries[key] : undefined;
             if (!found || (!array && raw===null)) return {missing:true,source:anchor.source} as const;
             if (isPdfRef(raw) && !ast.objectNodes.has(refKey(raw))) return {error:'unresolved-reference',raw} as const;
             return {source:anchor.source,raw,value:ast.model.resolve(raw)} as const;
         }
-        if (!found || isPdfRef(entries[key])) return {error:'invalid-path'} as const;
-        value=entries[key];
+        if (!found || raw===undefined || isPdfRef(raw)) return {error:'invalid-path'} as const;
+        value=raw;
     }
     return {error:'invalid-path'} as const;
 }
 
-function accepts(type: FieldType, value: any) {
+function accepts(type: FieldType, value: PdfValue | undefined) {
     switch(type) {
         case 'array': return Array.isArray(value);
         case 'dictionary': return isPdfDict(value);
@@ -139,7 +142,7 @@ function accepts(type: FieldType, value: any) {
     }
 }
 
-function versionAllows(model: any, version: number, rule: PdfFieldRule) {
+function versionAllows(model: PdfDocumentModel, version: number, rule: PdfFieldRule) {
     const extension=rule.extension;
     if (rule.minVersion!==undefined && version>=rule.minVersion) return true;
     if (!extension) return rule.minVersion===undefined;
@@ -159,7 +162,7 @@ function versionAllows(model: any, version: number, rule: PdfFieldRule) {
     }
     const options='any' in extension ? extension.any : [extension];
     return pdfExtensionDeclarations(model).some(entry=>options.some(option=>entry.prefix===option.prefix
-        && entry.baseVersion===extension.baseVersion && option.levels.includes(entry.level as number)
+        && entry.baseVersion===extension.baseVersion && typeof entry.level==='number' && option.levels.includes(entry.level)
         && entry.versionMatches && entry.revisionMatches!==false));
 }
 
@@ -214,8 +217,9 @@ export function readPdfAstField(ast: FieldSource, rule: PdfFieldRule) {
         ? pdfSignatureMember(signature.entries,path[0]) : undefined;
     if (rule.signatureMember && !member) return problem('invalid-path');
     const conditional=rule.fileRole || rule.memberFamily || rule.applicableWhen || rule.requiredWhen || rule.excludes || rule.simpleFontWidths || rule.bounds || rule.memberLengths || rule.alternatives.some(alt=>alt.when);
-    const parent=(conditional && pdfFieldContainer(owner==='trailer'? ast.model.trailer : ast.objectNodes.get(refKey(owner))?.value,path)) as Record<string, unknown>;
-    if (conditional && !parent) return problem('invalid-path');
+    const container=conditional ? pdfFieldContainer(owner==='trailer'? ast.model.trailer : ast.objectNodes.get(refKey(owner))?.value,path) : undefined;
+    if (conditional && !container) return problem('invalid-path');
+    const parent=container && !Array.isArray(container) ? container : {};
     let triggered=rule.requiredWhen && matchesPdfFieldCondition(ast.model,parent,version,rule.requiredWhen);
     const payloads=rule.fileRole==='collection'?pdfWrapperFiles(ast.model):[];
     if(rule.fileRole==='collection')triggered=!!triggered || payloads.length>0;
@@ -263,7 +267,7 @@ export function readPdfAstField(ast: FieldSource, rule: PdfFieldRule) {
     if (!dated.length) return problem('date',address);
     const active=dated.filter(branch=>(branch.minVersion===undefined || version>=branch.minVersion)
         && (!branch.requiresExtension || versionAllows(ast.model,version,{...rule,minVersion:undefined,extension:branch.requiresExtension}))
-        && (branch.type!=='string-text' || version>=2 || !value.startsWith('\xef\xbb\xbf')));
+        && (branch.type!=='string-text' || version>=2 || typeof value==='string' && !value.startsWith('\xef\xbb\xbf')));
     if (!active.length) return problem('version',address);
     const indirect=isPdfRef(raw);
     if (rule.indirectSince!==undefined && version>=rule.indirectSince && !indirect) return problem('reference-form',address);
@@ -281,15 +285,15 @@ export function readPdfAstField(ast: FieldSource, rule: PdfFieldRule) {
         } else if (literal!=='adbe.pkcs7.detached' && literal!=='adbe.x509.rsa_sha1') return problem('value',address);
     }
     const matched=forms.find(branch=>(!branch.when||matchesPdfFieldCondition(ast.model,parent,version,branch.when))
-        && (branch.values===undefined || branch.values.includes(literal))
+        && (branch.values===undefined || (typeof literal==='number' || typeof literal==='string' || typeof literal==='boolean') && branch.values.includes(literal))
         && (branch.minimum===undefined || typeof literal==='number' && literal>=branch.minimum)
         && (branch.maximum===undefined || typeof literal==='number' && literal<=branch.maximum)
         && (branch.multipleOf===undefined || typeof literal==='number' && branch.multipleOf>0 && literal%branch.multipleOf===0)
         && (branch.itemCounts===undefined || Array.isArray(value) && branch.itemCounts.includes(value.length))
         && (branch.child===undefined || isPdfDict(value) && matchesPdfFieldCondition(ast.model,value.entries,version,branch.child))
         && (branch.minItems===undefined || Array.isArray(literal) && literal.length>=branch.minItems));
-    if (!matched || member && !validPdfSignatureMember(signature.entries,String(path[0]),value)) return problem('value',address);
-    if (rule.memberLengths && (!Array.isArray(parent) || !rule.memberLengths.includes(parent.length)))
+    if (!matched || member && (!isPdfDict(signature) || !validPdfSignatureMember(signature.entries,String(path[0]),value))) return problem('value',address);
+    if (rule.memberLengths && (!Array.isArray(container) || !rule.memberLengths.includes(container.length)))
         return problem('member-length',address);
     if (rule.countLike) {
         const expected=locate(ast,rule.countLike);
@@ -305,22 +309,22 @@ export function readPdfAstField(ast: FieldSource, rule: PdfFieldRule) {
     if (rule.excludes?.some(key=>Object.hasOwn(parent,key) && ast.model.resolve(parent[key])!=null))
         return problem('mutually-exclusive',address);
     if (rule.positiveDimensions && (!Array.isArray(value) || value.length!==2 ||
-        !value.every(item=>Number.isFinite(ast.model.resolve(item)) && ast.model.resolve(item)>0))) return problem('dimensions',address);
+        !value.every(item=>{ const dimension=ast.model.resolve(item); return typeof dimension==='number' && Number.isFinite(dimension) && dimension>0; }))) return problem('dimensions',address);
     if (rule.bounds) {
         const upper='atMost' in rule.bounds;
         const peer='atMost' in rule.bounds?rule.bounds.atMost:rule.bounds.atLeast;
         const bound=ast.model.resolve(parent[peer]);
-        if (bound!=null && (!Number.isFinite(bound) || !Number.isFinite(value) ||
+        if (bound!=null && (typeof bound!=='number' || typeof value!=='number' || !Number.isFinite(bound) || !Number.isFinite(value) ||
             (upper ? value>bound : value<bound))) return problem('bounds',address);
     }
     if (rule.simpleFontWidths) {
-        const first=ast.model.resolve((parent as { FirstChar: any }).FirstChar),last=ast.model.resolve((parent as { LastChar: any }).LastChar);
-        if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first<0 || last>255 ||
+        const first=ast.model.resolve(parent.FirstChar),last=ast.model.resolve(parent.LastChar);
+        if (typeof first!=='number' || typeof last!=='number' || !Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first<0 || last>255 ||
             first>last || !Array.isArray(value) || value.length!==last-first+1 ||
             !value.every(item=>Number.isFinite(ast.model.resolve(item)))) return problem('width-count',address);
     }
     if(rule.members){
-        const forEach=(raw:unknown,check:(v:any)=>boolean)=>{
+        const forEach=(raw:PdfValue | undefined,check:(v:PdfValue | undefined)=>boolean)=>{
             const data=ast.model.resolve(raw);
             return Array.isArray(data)&&data.every(entry=>check(ast.model.resolve(entry)));
         };
@@ -347,7 +351,7 @@ export function readPdfAstField(ast: FieldSource, rule: PdfFieldRule) {
         const records=collectPdfNameTree(ast.model,asset.raw,true);
         if(records.diagnostics?.length || !records.entries.some(entry=>{
             const target=entry.value;
-            return isPdfRef(target) && refKey(target as Reference)===refKey(raw);
+            return isPdfRef(target) && refKey(target)===refKey(raw);
         }))return problem('tree',address);
     }
     if (rule.catalogName) {
@@ -441,7 +445,7 @@ export function pdfEncryptionRequirementRules({owner,path}: PdfFieldAddress): Pd
     ];
 }
 
-function requirementRules(model:any,root:Reference,rules:PdfFieldRule[]) {
+function requirementRules(model: PdfDocumentModel,root:Reference,rules:PdfFieldRule[]) {
     const container=model.catalog.entries.Requirements;
     const list=model.resolve(container);
     if (!Array.isArray(list)) return;

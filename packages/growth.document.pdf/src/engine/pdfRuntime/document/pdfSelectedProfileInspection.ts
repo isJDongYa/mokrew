@@ -1,5 +1,4 @@
-import type { PdfOutputIntentSnapshot } from '../pdfTypes.js';
-import type { PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { extractPdfLogicalStructure } from './pdfLogicalStructure.js';
 import { pdfDeclaredProfileChecks } from './pdfProfileChecks.js';
@@ -37,12 +36,12 @@ export async function inspectSelectedPdfProfile(document: PdfDocumentModel, labe
         const transparent=[];
         const unready=[];
         const unknown=[];
-        const invalid=[],unmanaged: any[]=[];
+        const invalid=[],unmanaged: string[]=[];
         for (const page of document.getPages()) {
-            const intent=intents.find(i=>!(i as PdfOutputIntentSnapshot & { pageNumber?: number }).pageNumber || part===4 && (i as PdfOutputIntentSnapshot & { pageNumber?: number }).pageNumber===page.pageNumber);
+            const intent=intents.find(i=>!i.pageNumber || part===4 && i.pageNumber===page.pageNumber);
             const result=inspectPdfPageTransparency(document,page,signal,(device,resource,ref)=>{
                 if ((part!==2 && part!==3) || !device || resource) return;
-                const space=intent!?.destinationOutputProfile!.colorSpace?.trim();
+                const space=intent?.destinationOutputProfile?.colorSpace?.trim();
                 if (!space || device!=='DeviceGray' && device!=='Device'+space) unmanaged.push(
                     [page.pageNumber,ref,device].filter(Boolean).join(' · '));
             });
@@ -51,9 +50,9 @@ export async function inspectSelectedPdfProfile(document: PdfDocumentModel, labe
             if (result.containsTransparency) {
                 if (part===1) unready.push(page.pageNumber);
                 else if (!hasArchivalGroupSpace(document,page.dict.entries.Group)) {
-                    const group=document.resolve(page.dict.entries.Group) as PdfDictValue;
+                    const group=document.resolve(page.dict.entries.Group);
                     if (!intent) unready.push(page.pageNumber);
-                    if (group?.entries?.CS!==undefined) invalid.push(page.pageNumber);
+                    if (isPdfDict(group) && group.entries.CS!==undefined) invalid.push(page.pageNumber);
                 }
             }
             await new Promise(resolve=>setImmediate(resolve));
@@ -68,7 +67,7 @@ export async function inspectSelectedPdfProfile(document: PdfDocumentModel, labe
     }
     const logical = extractPdfLogicalStructure(document);
     const elements = logical?.elements ?? [];
-    const hierarchy = label === 'PDF/UA-2' ? inspectPdfStructureHierarchy(logical as Parameters<typeof inspectPdfStructureHierarchy>[0]) : undefined;
+    const hierarchy = label === 'PDF/UA-2' ? inspectPdfStructureHierarchy(logical) : undefined;
     let checks;
     if (label === 'PDF/UA-2') checks = pdfDeclaredProfileChecks(document,[{label}],logical,new Map());
     else {
@@ -84,7 +83,7 @@ export async function inspectSelectedPdfProfile(document: PdfDocumentModel, labe
         ];
     }
     const byRef = new Set(elements.map(tag=>tag.ref));
-    const broken = elements.filter(tag=>(tag as Record<string, any>).mismatchedParent || tag.kids.some(kid=>kid.kind==='unresolved'
+    const broken = elements.filter(tag=>tag.mismatchedParent || tag.kids.some(kid=>kid.kind==='unresolved'
         || kid.kind==='element' && kid.ref && !byRef.has(kid.ref)));
     checks.push({ label, code:'pdfua-structure-links', passed:elements.length > 0 && !broken.length, objects:broken.map(tag=>tag.id) });
     if (hierarchy) checks.push({ label, code:'pdfua2-structure-hierarchy', passed:hierarchy.passed! });

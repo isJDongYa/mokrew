@@ -1,4 +1,5 @@
-import type { PdfPageModel } from '@mokrew/document/pdf/syntax/pdfValues';
+import { isPdfDict, isPdfName, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDictValue as Dict, PdfStreamValue as Stream, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createHash } from 'node:crypto';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -6,20 +7,19 @@ import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { pdfPrinterMarkDetails } from './pdfPrintCropMarks.js';
 import { inspectPdfPageTransparency } from './pdfPageTransparencyInspection.js';
 
-type Props = Record<string,unknown>;
-type Dict = {kind:'dict';entries:Props};
-type Stream = {kind:'stream';dict:Dict;data:Buffer};
-type Page = PdfPageModel & {pageNumber:number;dict:Dict;mediaBox:number[];cropBox:number[];trimBox:number[];bleedBox:number[];artBox:number[]};
-type Paint = {
-  node:{operator:string;nodeId?:string;operands:readonly unknown[];sourceSpan:{start:number;end:number}}; index:number;
-  stream:Stream; kind:string; space:unknown; pool:Dict; object?:Stream;
-};
+import type { PdfPaint as Paint } from './pdfPageTransparencyInspection.js';
 type Space = {family:string; components?:number; profile?:Icc; inks?:string[]; alternate?:string; named?:string};
 type Icc = {ref?:string; valid:boolean; color?:string; components?:number; names?:string[]; hash?:string; deviceClass?:string};
 type Intent = { id:string; outputConditionIdentifier?:string; destinationOutputProfile?:{ref?:string}; externalProfile?:{name?:string} };
 type Target = {id:string; source:string; color?:string; pages:number[]; valid?:boolean};
 type Issue = {code:string;passed:boolean|null;objects:string[]};
-const asName=(v:unknown)=> (v as {kind?:string})?.kind==='name' ? (v as {value:string}).value : undefined;
+type PaintSource = {
+  page:number; stream?:string; index:number; span:Paint['node']['sourceSpan']; operator:string; kind:Paint['kind']; object?:string;
+};
+type ColorSource = Omit<PaintSource,'span'> & {
+  nodeId?:string; resource?:string; profile:Icc; declaredChannels?:number; alternate?:string;
+};
+const asName=(v:PdfValue|undefined)=> isPdfName(v) ? v.value : undefined;
 const inside=(small:number[],big:number[])=>small.length===4 && big.length===4 && small.every(Number.isFinite) &&
   small[0]! < small[2]! && small[1]! < small[3]! && small[0]! >= big[0]! && small[1]! >= big[1]! &&
   small[2]! <= big[2]! && small[3]! <= big[3]!;
@@ -29,7 +29,7 @@ const channels=new Map([['GRAY',1],['RGB',3],['CMYK',4]]);
 function iccInfo(document:PdfDocumentModel,value:Stream,ref?:string):Icc {
   const invalid={ref,valid:false};
   try {
-    const data:Buffer=decodePdfEmbeddedStreamData(document.objects,value as Parameters<typeof decodePdfEmbeddedStreamData>[1]);
+    const data:Buffer=decodePdfEmbeddedStreamData(document.objects,value);
     const end=data.readUInt32BE(0), count=data.readUInt32BE(128);
     if (data.toString('latin1',36,40)!=='acsp' || end>data.length || end<132 || !count || count>(end-132)/12) return invalid;
     const color=data.toString('latin1',16,20).trim();
@@ -60,24 +60,27 @@ function paintResources(document:PdfDocumentModel){
   const refs=new Map<object,string>();
   const streams=new Map<string,Stream>();
   for(const [key,entry] of document.objects) {
-    if ((entry.value as { kind?: string })?.kind!=='stream') continue;
+    if (!isPdfStream(entry.value)) continue;
     const id=key.replace(' ',':');
-    refs.set(entry.value as object,id);
-    streams.set(id,entry.value as Stream);
+    refs.set(entry.value,id);
+    streams.set(id,entry.value);
   }
-  const resolve=(v:unknown):unknown=>document.resolve(v);
-  const fields=(value:unknown):Props=>{
-    const result=resolve(value) as Dict;
-    return result?.kind==='dict'?result.entries:{};
+  const resolve=(v:PdfValue|undefined)=>document.resolve(v);
+  const fields=(value:PdfValue|undefined):Dict['entries']=>{
+    const result=resolve(value);
+    return isPdfDict(result)?result.entries:{};
   };
   const profiles=new Map<Stream,Icc>();
-  function profile(v:unknown):Icc {
-    const stream=resolve(v) as Stream;
-    if(stream?.kind!=='stream')return {valid:false};
-    if (!profiles.has(stream)) profiles.set(stream,iccInfo(document,stream,refs.get(stream)));
-    return profiles.get(stream)!;
+  function profile(v:PdfValue|undefined):Icc {
+    const stream=resolve(v);
+    if(!isPdfStream(stream))return {valid:false};
+    const cached=profiles.get(stream);
+    if(cached)return cached;
+    const decoded=iccInfo(document,stream,refs.get(stream));
+    profiles.set(stream,decoded);
+    return decoded;
   }
-  function space(raw:unknown,pool:Dict,depth=0):Space {
+  function space(raw:PdfValue|undefined,pool:Dict,depth=0):Space {
     if (depth>8) return {family:'Unresolved'};
     const value=resolve(raw);
     const name=asName(Array.isArray(value)?resolve(value[0]):value) ?? '';
@@ -108,8 +111,8 @@ function paintResources(document:PdfDocumentModel){
 // A named resource alone is not evidence that a page uses the profile.
 export function inspectPdfSourceProfiles(document:PdfDocumentModel,signal?:AbortSignal){
   const {refs,streams,space,resolve,fields}=paintResources(document);
-  const sources:Props[]=[],incomplete:number[]=[];
-  for(const page of document.getPages() as Page[]){
+  const sources:ColorSource[]=[],incomplete:number[]=[];
+  for(const page of document.getPages()){
     signal?.throwIfAborted();
     const scan=inspectPdfPageTransparency(document,page,signal,undefined,(event:Paint)=>{
       const color=space(event.space,event.pool),profile=color.profile;
@@ -117,8 +120,8 @@ export function inspectPdfSourceProfiles(document:PdfDocumentModel,signal?:Abort
       const {operator,operands,nodeId}=event.node;
       const objectKey=operator==='Do'?'XObject':operator==='sh'?'Shading':undefined;
       const resource=objectKey?asName(operands[0]):color.named;
-      const raw=resource&&objectKey?fields(event.pool.entries[objectKey])[resource] as {kind:string;objectNumber:number;generationNumber:number}:undefined;
-      const object=raw?.kind==='ref'?raw.objectNumber+':'+raw.generationNumber:event.object&&refs.get(event.object);
+      const raw=resource&&objectKey?fields(event.pool.entries[objectKey])[resource]:undefined;
+      const object=isPdfRef(raw)?raw.objectNumber+':'+raw.generationNumber:event.object&&refs.get(event.object);
       const entries=profile.ref&&streams.get(profile.ref)?.dict.entries;
       const count=entries?resolve(entries.N):undefined;
       const alternate=entries?asName(resolve(entries.Alternate)):undefined;
@@ -142,11 +145,12 @@ export function inspectPdfPrintContent(document:PdfDocumentModel,edition:string,
     return {id:intent.id,condition:intent.outputConditionIdentifier,icc:ref?profile(streams.get(ref)):undefined,
       external:intent.externalProfile?.name};
   });
-  for (const page of document.getPages() as Page[]) {
+  for (const page of document.getPages()) {
     signal?.throwIfAborted();
     const n=page.pageNumber, target=byPage.get(n);
     const output=details.find(item=>item.id===target?.id);
-    const paints:Props[]=[], references:Props[]=[];
+    const paints:(PaintSource & {color:Space;problems:string[]})[]=[];
+    const references:(PaintSource & {file?:string;embedded:boolean;targetPage?:PdfValue})[]=[];
     let incomplete=false;
     const trim=page.dict.entries.TrimBox!==undefined, art=page.dict.entries.ArtBox!==undefined;
     const boundary=trim?page.trimBox:page.artBox;
@@ -158,7 +162,9 @@ export function inspectPdfPrintContent(document:PdfDocumentModel,edition:string,
     for(const annotation of Array.isArray(annotations)?annotations:[]){
       const entry=fields(annotation);
       if (asName(resolve(entry.Subtype))!=='PrinterMark' || !(Number(resolve(entry.F))&4)) continue;
-      const mark=pdfPrinterMarkDetails(document,resolve(annotation) as Parameters<typeof pdfPrinterMarkDetails>[1],page);
+      const resolved=resolve(annotation);
+      if (!isPdfDict(resolved)) continue;
+      const mark=pdfPrinterMarkDetails(document,resolved,page);
       marks.push(mark);
       const finished = mark.linkedBoxes?.find(box=>box.name===(trim?'TrimBox':'ArtBox'));
       const detached = mark.markName==='CropMarks' && (!finished?.alignedEdges.length || finished.position==='inside');
@@ -172,12 +178,11 @@ export function inspectPdfPrintContent(document:PdfDocumentModel,edition:string,
         operator:event.node.operator,kind:event.kind,object};
       const location=[n,source.stream,event.index,source.operator,object].filter(x=>x!==undefined).join(' · ');
       if (event.kind==='reference'){
-        const reference=fields(event.object?.dict.entries.Ref);
+        const reference=fields(event.object && 'dict' in event.object ? event.object.dict.entries.Ref : undefined);
         const spec=fields(reference.F), path=resolve(spec.UF??spec.F??reference.F);
         const file=typeof path==='string'?path.slice(0,256):undefined;
         const embedded=fields(spec.EF);
-        const stream=resolve(embedded.UF??embedded.F) as Stream|undefined;
-        const available=stream?.kind==='stream';
+        const available=isPdfStream(resolve(embedded.UF??embedded.F));
         references.push({...source,file,embedded:available,targetPage:resolve(reference.Page)});
         if (!available) dependencies.push(location+' · '+(file??'Ref'));
         return;
@@ -219,11 +224,11 @@ export function inspectPdfPrintContent(document:PdfDocumentModel,edition:string,
   const version=effectivePdfVersion(document);
   const year=edition.split(':')[1];
   const ceiling=year==='2001'||year==='2002'?'1.3':year==='2003'?'1.4':undefined;
-  if (ceiling) pressChecks.push(report('pdfx-version-limit',(Number(version)>Number(ceiling)?[version,ceiling]:[]) as string[]));
+  if (ceiling) pressChecks.push(report('pdfx-version-limit',Number(version)>Number(ceiling)?[String(version),ceiling]:[]));
   if (legacy || base==='PDF/X-3') pressChecks.push(report('pdfx-opaque',
     pageReports.filter(p=>p.transparency.containsTransparency).map(p=>String(p.page)),
     pageReports.some(p=>p.transparency.containsTransparency===null)));
   if (base==='PDF/X-5n') pressChecks.push(report('pdfx-inks',unmapped,
-    !pageReports.some(p=>p.paints.some(item=>(item.color as Space).family==='DeviceN'))));
+    !pageReports.some(p=>p.paints.some(item=>item.color.family==='DeviceN'))));
   return {edition,pressChecks,press:{version,ceiling,intents:details,pages:pageReports}};
 }

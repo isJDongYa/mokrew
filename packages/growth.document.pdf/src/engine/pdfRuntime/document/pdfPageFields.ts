@@ -1,3 +1,5 @@
+import type { PdfPageModel, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfDictFromValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { describePdfDate } from '../syntax/pdfDate.js';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfExtensionDeclarations } from './pdfDocumentHeader.js';
@@ -10,20 +12,20 @@ import type { PdfDocumentModel } from './pdfDocumentModel.js';
 
 type Finding={owner:string;field:string;code:string};
 type Fail=(field:string,reason:string)=>void;
-const refKey=(v:any)=>isPdfRef(v)?v.objectNumber+':'+v.generationNumber:undefined;
-const type=(value:any)=>isPdfName(value)?value.value:undefined;
+const refKey=(v:PdfValue | undefined)=>isPdfRef(v)?v.objectNumber+':'+v.generationNumber:undefined;
+const type=(value:PdfValue|undefined)=>isPdfName(value)?value.value:undefined;
 
 export function validPdfPageTabs(model:PdfDocumentModel,mode:string) {
     const version=Number(effectivePdfVersion(model));
     if (['R','C','S'].includes(mode)) return version>=1.5;
     if (!['A','W'].includes(mode)) return false;
     return version>=2 || version===1.7 && pdfExtensionDeclarations(model).some(ext=>
-        ext.prefix==='ADBE' && ext.baseVersion==='1.7' && [3,5,8].includes(ext.level as number) &&
+        ext.prefix==='ADBE' && ext.baseVersion==='1.7' && typeof ext.level==='number' && [3,5,8].includes(ext.level) &&
         ext.versionMatches && ext.revisionMatches!==false);
 }
 
 function templateEntries(model:PdfDocumentModel) {
-    const names=(model.resolve(model.catalog.entries.Names) as { entries: Record<string, any> })?.entries;
+    const names=pdfDictFromValue(model.resolve(model.catalog.entries.Names))?.entries;
     const entries=new Map<string,Set<string>>();
     const pages=new Set<string>();
     for (const field of ['Templates','Pages']) {
@@ -31,7 +33,7 @@ function templateEntries(model:PdfDocumentModel) {
         if (tree==null) continue;
         for (const entry of collectPdfNameTree(model,tree).entries) {
             const ref=refKey(entry.value);
-            const value=(model.resolve(entry.value) as { entries: Record<string, any> })?.entries;
+            const value=pdfDictFromValue(model.resolve(entry.value))?.entries;
             if (!ref || !value) continue;
             if (field==='Pages') {
                 pages.add(ref);
@@ -48,7 +50,7 @@ function templateEntries(model:PdfDocumentModel) {
 
 // Only page content streams own these MCIDs. Form XObjects have their own
 // namespace even when invoked by a marked /Do in the page.
-function pageTags(model:PdfDocumentModel,page:any,structure:any,fail:Fail) {
+function pageTags(model:PdfDocumentModel,page:PdfPageModel,structure:ReturnType<typeof extractPdfLogicalStructure> | undefined,fail:Fail) {
     const key=model.resolve(page.dict.entries.StructParents);
     const pageRef=refKey(page.pageRef);
     const properties=model.resolve(page.resources?.entries.Properties);
@@ -65,21 +67,21 @@ function pageTags(model:PdfDocumentModel,page:any,structure:any,fail:Fail) {
             if (op.operator!=='DP') active.push(ignored);
             if (ignored || op.operator==='BMC') continue;
             const propertyName=type(raw);
-            const props=propertyName!==undefined?model.resolve((properties as { entries: Record<string, any> })?.entries?.[propertyName]):raw;
-            const mcid=model.resolve((props as any)?.entries?.MCID);
+            const props=propertyName!==undefined?model.resolve(pdfDictFromValue(properties)?.entries[propertyName]):raw;
+            const mcid=model.resolve(pdfDictFromValue(props)?.entries.MCID);
             if (mcid==null) continue;
-            if (!Number.isSafeInteger(mcid) || (mcid as number)<0 || ids.has(mcid as number)) fail('StructParents','invalid-mcid');
-            else ids.add(mcid as number);
+            if (typeof mcid!=='number' || !Number.isSafeInteger(mcid) || (mcid)<0 || ids.has(mcid)) fail('StructParents','invalid-mcid');
+            else ids.add(mcid);
         }
     }
     if (!ids.size) return;
     if (key==null) return fail('StructParents','missing-required');
-    const matches=structure?.parentTree?.entries.filter((e:any)=>e.key===key)??[];
-    if (matches.length!==1) return fail('StructParents','mapping');
+    const matches=structure?.parentTree?.entries.filter(e=>e.key===key)??[];
+    if (matches.length!==1 || !matches[0]) return fail('StructParents','mapping');
     const slots=matches[0].slots??(matches[0].valueType==='array'?matches[0].elementRefs:undefined);
     const owners=new Map<number,string[]>();
     for (const node of structure?.elements??[]) {
-        for (const kid of node.kids) if (kid.pageRef===pageRef && !kid.streamRef && ids.has(kid.mcid)) {
+        for (const kid of node.kids) if ((kid.kind==='marked-content'||kid.kind==='mcid') && kid.pageRef===pageRef && !kid.streamRef && ids.has(kid.mcid)) {
             const list=owners.get(kid.mcid)??[];
             if (node.ref) list.push(node.ref);
             owners.set(kid.mcid,list);
@@ -96,7 +98,7 @@ function pageTags(model:PdfDocumentModel,page:any,structure:any,fail:Fail) {
 export function inspectPdfPageFields(model:PdfDocumentModel) {
     const issues:Finding[]=[];
     const report=(owner:string):Fail=>(field,reason)=>{issues.push({owner,field,code:'pdf-page.'+reason})};
-    const read=(v:unknown)=>model.resolve(v);
+    const read=(v:PdfValue|undefined)=>model.resolve(v);
     const version=Number(effectivePdfVersion(model));
     const templates=templateEntries(model);
     const structure=model.catalog.entries.StructTreeRoot!=null?extractPdfLogicalStructure(model):undefined;
@@ -120,7 +122,7 @@ export function inspectPdfPageFields(model:PdfDocumentModel) {
     };
     for (const [id,node] of model.objects) {
         const stream=isPdfStream(node.value);
-        const dict=stream?(node.value! as { dict: any }).dict:node.value;
+        const dict=isPdfStream(node.value)?node.value.dict:node.value;
         if (!isPdfDict(dict)) continue;
         const e=dict.entries;
         const role=type(read(e.Type));
@@ -135,7 +137,7 @@ export function inspectPdfPageFields(model:PdfDocumentModel) {
         }
         if (role==='Pages' || role==='Page') {
             const rotate=read(e.Rotate);
-            if (e.Rotate!=null && (!Number.isSafeInteger(rotate) || (rotate as number)%90!==0)) fail('Rotate','angle');
+            if (e.Rotate!=null && (typeof rotate!=='number' || !Number.isSafeInteger(rotate) || rotate%90!==0)) fail('Rotate','angle');
             if (e.Resources!=null && !isPdfDict(read(e.Resources))) fail('Resources','type');
             if (e.Hid!=null && typeof read(e.Hid)!=='boolean') fail('Hid','type');
             const box=read(e.MediaBox);
@@ -145,13 +147,13 @@ export function inspectPdfPageFields(model:PdfDocumentModel) {
     }
     for (const page of model.getPages()) {
         const e=page.dict.entries;
-        const id=refKey(page.pageRef)!;
+        const id=refKey(page.pageRef)??'page:'+page.pageNumber;
         const fail=report(id);
         inspectAssets(e,fail);
         if (e.B!=null) {
             const beads=read(e.B);
             if (!Array.isArray(beads)) fail('B','type');
-            else if (beads.some(v=>v!=null && (!isPdfRef(v) || refKey((read(v) as { entries: Record<string, any> })?.entries?.P)!==id))) fail('B','owner');
+            else if (beads.some(v=>v!=null && (!isPdfRef(v) || refKey(pdfDictFromValue(read(v))?.entries.P)!==id))) fail('B','owner');
         }
         if (e.Annots!=null) {
             const notes=read(e.Annots);
@@ -172,7 +174,8 @@ export function inspectPdfPageFields(model:PdfDocumentModel) {
             if (templates.pages.has(id) || [...templates.entries.values()].some(parts=>parts.size &&
                 [...parts].every(ref=>refs.has(ref)))) fail('TemplateInstantiated','missing-required');
         }
-        if (e.StructParents!=null && (!Number.isSafeInteger(read(e.StructParents)) || (read(e.StructParents) as number)<0))
+        const structParents=read(e.StructParents);
+        if (e.StructParents!=null && (typeof structParents!=='number' || !Number.isSafeInteger(structParents) || structParents<0))
             fail('StructParents','value');
         else if (structure || e.StructParents!=null) pageTags(model,page,structure,fail);
     }
