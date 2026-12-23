@@ -18,7 +18,8 @@ export function chartExRoot(pkg:Source, target:string|undefined) {
     if (!target || !pkg.hasPart(target)
         || pkg.partTypes && pkg.partTypes.get(target)!=='application/vnd.ms-office.chartex+xml') return;
     try {
-        const xml=pkg.readXmlPart?.(target)?.tree??parseOoxmlXml(pkg.readText(target)!,target);
+        const part=pkg.readXmlPart?.(target);
+        const xml=part && 'tree' in part ? part.tree : part ?? parseOoxmlXml(pkg.readText(target)!,target);
         const root=child(xml,'chartSpace');
         if (root && child(root,'chartData') && child(root,'chart')) return root;
     } catch {

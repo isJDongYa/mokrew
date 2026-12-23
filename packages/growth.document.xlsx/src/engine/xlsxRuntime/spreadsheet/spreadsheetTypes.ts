@@ -2528,36 +2528,10 @@ export interface XlsxWorksheetViewStateEdit {
   readonly selections?: readonly XlsxWorksheetSelectionEdit[];
 }
 
-export interface OfficeSpreadsheetSheet {
-  [key:string]: any;
-  position?: number;
-  id: string;
-  name: string;
-  partPath: string;
-  maxRow: number;
-  maxColumn: number;
-  showDataTypeIcons: boolean;
-  phoneticProperties?: OfficeSpreadsheetPhoneticProperties;
-  printSettings?: OfficeSpreadsheetPrintSettings;
-  protection?: XlsxWorksheetProtectionModel;
-  protectedRanges: readonly XlsxProtectedRangeModel[];
-  scenarios?: XlsxScenarioCollectionModel;
-  cellWatches: readonly XlsxCellWatchModel[];
-  ignoredErrors: readonly XlsxIgnoredErrorModel[];
-  autoFilter?: XlsxAutoFilterModel;
-  sortState?: XlsxSortStateModel;
-  customViews: readonly XlsxCustomSheetViewModel[];
-  customProperties: readonly XlsxWorksheetCustomPropertyModel[];
-  smartTags: readonly XlsxCellSmartTagsModel[];
-  webPublishItems: readonly XlsxWebPublishItemModel[];
-  rows: OfficeSpreadsheetRow[];
-  merges: OfficeSpreadsheetMerge[];
-  hyperlinks: OfficeSpreadsheetHyperlink[];
-  comments: OfficeSpreadsheetComment[];
-  dataValidations: OfficeSpreadsheetDataValidation[];
-  conditionalFormattingRules: OfficeSpreadsheetConditionalFormattingRule[];
-  sparklineGroups: OfficeSpreadsheetSparklineGroup[];
-}
+export type OfficeSpreadsheetSheet = import('../preview/spreadsheet.js').ProjectedSheet;
+export type OpaqueSpreadsheetSheet = ReturnType<typeof parseXlsxWorkbookModel>['sheets'][number] & {
+  maxRow: number; maxColumn: number; rows: OfficeSpreadsheetRow[]; diagnostics: string[];
+};
 
 export interface OfficeSpreadsheetPhoneticProperties {
   fontId: number;
@@ -2742,12 +2716,11 @@ export interface OfficeSpreadsheetSparklineGroup {
   sparklines: { id: string; dataFormula?: string; targetCell: string }[];
 }
 
-export interface OfficeWorkbookPreview {
-  [key:string]: any;
-  views?: readonly Record<string, any>[];
-  sheets: OfficeSpreadsheetSheet[];
-  identity?: unknown;
-  documentProperties?: any;
+export interface OfficeWorkbookPreview extends Pick<ReturnType<typeof parseXlsxWorkbookModel>,
+  'identity' | 'documentProperties' | 'views' | 'customWorkbookViews' | 'advancedData' |
+  'connections' | 'pivotCaches' | 'externalReferences' | 'extensions'> {
+  sheets: (OfficeSpreadsheetSheet | OpaqueSpreadsheetSheet)[];
+  formulaFunctions: typeof import('./formulaLanguage.js').XLSX_FORMULA_FUNCTION_CATALOG;
 }
 
 // Extension fields are supplied by the active formula provider or workbook editor.

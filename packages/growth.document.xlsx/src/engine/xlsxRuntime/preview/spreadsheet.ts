@@ -1,10 +1,10 @@
 import type {
   OfficeSpreadsheetCell, OfficeSpreadsheetComment, OfficeSpreadsheetConditionalFormattingRule,
   OfficeSpreadsheetDataValidation, OfficeSpreadsheetHyperlink, OfficeSpreadsheetMerge,
-  OfficeSpreadsheetSheet, OfficeSpreadsheetSparklineGroup, OfficeWorkbookPreview, XlsxSparklineColor,
-  XlsxWorksheetCellModel, XlsxWorksheetModel,
+  OfficeSpreadsheetSheet, OfficeSpreadsheetSparklineGroup, OfficeWorkbookPreview, OpaqueSpreadsheetSheet, XlsxSparklineColor,
+  XlsxWorksheetCellModel, XlsxWorksheetModel, XlsxWorksheetDrawing, XlsxCellPresentation, XlsxSharedStringItemModel,
 } from '../spreadsheet/spreadsheetTypes.js';
-import type { OfficePackage, OoxmlArchiveEntries, Relationship, XmlNode } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlArchiveEntries, Relationship, XmlNode } from '@mokrew/document/opc/ooxml/index';
 import { missingArrayIssue } from '../spreadsheet/missingArray.js';
 import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
 import { officePackageFromArchive, readArchiveText } from '@mokrew/document/opc/opc/package';
@@ -30,8 +30,68 @@ import { parseXlsxWorksheetDrawings, readXlsxWorksheetBackground } from '../spre
 import { parsePositiveInteger } from '@mokrew/document/opc/projection/pathUtils';
 import { findDescendant, getAttribute, getChild, getChildren, getRelationshipId, localName, parseRelationships, projectOoxmlXmlDocument, textContent } from '@mokrew/document/opc/projection/xml';
 // Resource registrations belong to one projection, not to the package.
-const sheetResources = new WeakMap();
-export function parseWorkbookPreview(entries: OoxmlArchiveEntries, addResource: (path: string, ...args: any[]) => string = () => '', parsed: Record<string, any> = {}): OfficeWorkbookPreview {
+type ReadXml = (path: string) => ReturnType<typeof parseOoxmlXml>;
+type RegisterImage = (path: string) => string | undefined;
+type ParsedBook = ReturnType<typeof parseXlsxWorkbookModel>;
+type SheetInfo = ParsedBook['sheets'][number] & {chartDrawings?: readonly XlsxWorksheetDrawing[]};
+type Workbook = Omit<ParsedBook, 'sheets'> & {sheets: readonly SheetInfo[]};
+export type PreviewWorksheet = XlsxWorksheetModel & {
+    opaqueSource?: false;
+    properties: XlsxWorksheetModel['properties'] & { tabColor?: ReturnType<typeof parseXlsxStyleColor> };
+};
+export type OpaqueSource = {
+    opaqueSource: true;
+    id: string;
+    sheetId: number;
+    name: string;
+    partPath: string;
+    cells: readonly [];
+    rows: readonly [];
+};
+type PreviewPackage = Parameters<typeof parseRelationships>[0];
+type TextResources = ReturnType<typeof xlsxTextResources>;
+type DrawingTree = import('../spreadsheet/worksheetDrawingSource.js').DrawingSourceTree;
+type DrawingPreview = Omit<DrawingTree, 'children' | 'image'> & {
+    children?: DrawingPreview[];
+    crop?: NonNullable<DrawingTree['image']>['crop'];
+    resourceId?: string;
+    resourceDiagnostic?: XlsxWorksheetDrawing['resourceDiagnostic'];
+};
+
+export interface PreviewInputs {
+    readXmlPart?: ReadXml;
+    sharedStrings?: readonly XlsxSharedStringItemModel[];
+    textResources?: TextResources;
+    workbookModel?: Workbook;
+    worksheets?: ReadonlyMap<string, PreviewWorksheet | OpaqueSource>;
+    reuse?: ReadonlyMap<string, OfficeSpreadsheetSheet>;
+    refreshDisplay?: boolean;
+}
+
+interface SheetOptions {
+    id: string;
+    name: string;
+    position: number;
+    state: string;
+    kind?: Workbook['sheets'][number]['kind'];
+    sheetId?: number | null;
+    strict: boolean;
+    relationshipNamespace: string;
+    sharedStrings: readonly XlsxSharedStringItemModel[];
+    textResources: TextResources;
+    worksheetModel?: PreviewWorksheet;
+    background?: XlsxWorksheetModel['background'];
+    drawings?: readonly XlsxWorksheetDrawing[];
+    tabColor?: ReturnType<typeof parseXlsxStyleColor>;
+    addResource: RegisterImage;
+    readXmlPart?: ReadXml;
+    conditionalDateSystem: ReturnType<typeof xlsxCalendarSystem>;
+    refreshDateSystem?: ReturnType<typeof xlsxCalendarSystem>;
+    advancedData?: Workbook['advancedData'];
+}
+
+const sheetResources = new WeakMap<OfficeSpreadsheetSheet, ReadonlySet<string>>();
+export function parseWorkbookPreview(entries: OoxmlArchiveEntries, addResource: RegisterImage = () => '', parsed: PreviewInputs = {}): OfficeWorkbookPreview {
     const archive = officePackageFromArchive(entries);
     const pkg = parsed.readXmlPart ? { ...archive, readXmlPart: parsed.readXmlPart } : archive;
     const inspection = inspectXlsxPackage(entries);
@@ -40,26 +100,28 @@ export function parseWorkbookPreview(entries: OoxmlArchiveEntries, addResource: 
     const workbookRelationships = parseRelationships(pkg, workbookPart);
     const sharedStrings = parsed.sharedStrings ?? parseXlsxSharedStringTable(entries)?.items ?? [];
     const textResources = parsed.textResources ?? xlsxTextResources(entries);
-    const workbookModel = parsed.workbookModel ?? parseXlsxWorkbookModel(entries as Map<string, Uint8Array<ArrayBufferLike>>, parsed);
+    const workbookModel: Workbook = parsed.workbookModel ?? parseXlsxWorkbookModel(entries, parsed);
     const sheetNodes = getChildren(findDescendant(workbookDocument, 'sheets'), 'sheet');
-    const sheets = sheetNodes.flatMap((sheetNode, position) => {
+    const sheets = sheetNodes.flatMap<OfficeSpreadsheetSheet | OpaqueSpreadsheetSheet>((sheetNode, position) => {
         const relationshipId = getRelationshipId(sheetNode) ?? '';
         const relationship = workbookRelationships.get(relationshipId);
         if (!relationship?.target) {
             return [];
         }
-        const workbookSheet = workbookModel.sheets.find(({ partPath }: Record<string, any>) => partPath === relationship.target);
-        const existing = parsed.reuse?.get(workbookSheet?.id);
-        if (existing && sheetResources.has(existing)) {
-            for (const path of sheetResources.get(existing)) addResource(path);
+        const workbookSheet = workbookModel.sheets.find(({ partPath }) => partPath === relationship.target);
+        const existing = workbookSheet && parsed.reuse?.get(workbookSheet.id);
+        const existingPaths = existing && sheetResources.get(existing);
+        if (existing && existingPaths) {
+            for (const path of existingPaths) addResource(path);
             return [existing];
         }
-        const worksheetModel = workbookSheet?.kind === 'worksheet'
+        const worksheetModel: PreviewWorksheet | OpaqueSource | undefined = workbookSheet?.kind === 'worksheet'
             ? parsed.worksheets?.get(workbookSheet.id) ?? parseXlsxWorksheetModel(entries, workbookSheet.id, undefined, {
                 workbook: workbookModel, readXmlPart: parsed.readXmlPart,
             })
             : undefined;
         if (worksheetModel?.opaqueSource) {
+            if (!workbookSheet) throw new Error('Opaque worksheet has no workbook entry');
             return [{ ...workbookSheet, maxRow: 0, maxColumn: 0, rows: [],
                 diagnostics: ['The worksheet source is preserved as opaque content.'] }];
         }
@@ -79,7 +141,7 @@ export function parseWorkbookPreview(entries: OoxmlArchiveEntries, addResource: 
         const drawings = workbookSheet?.kind === 'chartSheet' && drawingContext
             ? workbookSheet.chartDrawings ?? parseXlsxWorksheetDrawings(entries, source, drawingContext) : worksheetModel?.drawings;
         const background = drawingContext ? readXlsxWorksheetBackground(entries, source, drawingContext) : worksheetModel?.background;
-        const paths = new Set();
+        const paths = new Set<string>();
         const projected = parseWorksheet(pkg, relationship.target, {
                 strict: inspection.profile.conformance === 'strict',
                 relationshipNamespace: inspection.profile.documentRelationships,
@@ -129,15 +191,16 @@ export function parseWorkbookPreview(entries: OoxmlArchiveEntries, addResource: 
         extensions: workbookModel.extensions,
     };
 }
-function drawingSource(tree: Record<string, any>,addResource: (...args: any[]) => any) {
-    if(tree.children)return {...tree,children:tree.children.map((child: any)=>drawingSource(child,addResource))};
+function drawingSource(tree: DrawingTree, addResource: RegisterImage): DrawingPreview {
+    if(tree.children)return {...tree,children:tree.children.map(child=>drawingSource(child,addResource))};
     if(!tree.image)return tree;
     const {image,...member}=tree;
-    return {...member,crop:image.crop,...(image.resourceDiagnostic ? {resourceDiagnostic:image.resourceDiagnostic}
+    return {...member,crop:image.crop,...('resourceDiagnostic' in image && image.resourceDiagnostic ? {resourceDiagnostic:image.resourceDiagnostic}
         : image.resourcePartPath?{resourceId:addResource(image.resourcePartPath)}:{})};
 }
 
-function parseWorksheet(pkg: OfficePackage, worksheetPartPath: string, options: { id: string; name: string; sharedStrings: string[]; worksheetModel?: XlsxWorksheetModel; [key: string]: any }): OfficeSpreadsheetSheet {
+export type ProjectedSheet = ReturnType<typeof parseWorksheet>;
+function parseWorksheet(pkg: PreviewPackage, worksheetPartPath: string, options: SheetOptions) {
     const worksheetDocument = parseXlsxSemanticPart(pkg, worksheetPartPath, options.readXmlPart);
     const paperImages = readSpreadsheetPaperImages(pkg, worksheetPartPath, worksheetDocument, options.addResource, options.relationshipNamespace);
     const picture = options.background;
@@ -151,7 +214,7 @@ function parseWorksheet(pkg: OfficePackage, worksheetPartPath: string, options: 
     let maxRow = 0;
     let maxColumn = 0;
     const semanticCells = new Map(options.worksheetModel?.cells.map((cell) => [cell.reference, cell]) ?? []);
-    const cellPresentations = options.worksheetModel?.cellPresentations ?? new Map();
+    const cellPresentations = options.worksheetModel?.cellPresentations ?? new Map<string, XlsxCellPresentation>();
     const semanticHyperlinks = options.worksheetModel?.hyperlinks ?? [];
     const hyperlinks: OfficeSpreadsheetHyperlink[] = projectWorksheetHyperlinks(semanticHyperlinks);
     const threadIds = new Set((options.worksheetModel?.reviewConversations ?? [])
@@ -294,19 +357,20 @@ function parseWorksheet(pkg: OfficePackage, worksheetPartPath: string, options: 
     const tables = (options.worksheetModel?.tables ?? []).map(table => ({
         id: table.id, name: table.name, displayName: table.displayName, range: table.range,
         headerRowCount: table.headerRowCount, totalsRowCount: table.totalsRowCount, totalsRowShown: table.totalsRowShown,
-        autoFilter: table.autoFilter, filter: table.filter, sortState: table.sortState, columns: table.columns.map((column: any) => ({ ...column })),
+        autoFilter: table.autoFilter, filter: table.filter, sortState: table.sortState, columns: table.columns.map((column) => ({ ...column })),
         ...(table.style ? { style: { ...table.style }, styleRegions: resolveXlsxTableStyle(options.textResources.styles,
             options.textResources.theme, table.style.name, false) } : {}),
     }));
-    const pivotTables = (options.advancedData?.pivotTables ?? []).filter(({ sourcePart }: Record<string, any>) => sourcePart === worksheetPartPath)
-        .map((pivot: Record<string, any>) => ({ ...pivot, ...(pivot.style ? { styleRegions: resolveXlsxTableStyle(options.textResources.styles,
+    const pivotTables = (options.advancedData?.pivotTables ?? []).filter(({ sourcePart }) => sourcePart === worksheetPartPath)
+        .map((pivot) => ({ ...pivot, ...(pivot.style?.name ? { styleRegions: resolveXlsxTableStyle(options.textResources.styles,
             options.textResources.theme, pivot.style.name, true) } : {}) }));
     applyStructuredTableStyles(rows, tables, pivotTables, options.textResources.styles);
     // Refresh and expansion may materialize new cells with no explicit style.
     for(const pivot of pivotTables) {
-        const area=pivot.location && parseSpreadsheetRange(pivot.location.reference);
+        if (!pivot.location) continue;
+        const area=parseSpreadsheetRange(pivot.location.reference);
         const measure=pivot.dataFields?.length===1 && pivot.dataFields[0];
-        const format=measure && new Map([[1,'0'],[2,'0.00'],[3,'#,##0'],[4,'#,##0.00'],[9,'0%'],[10,'0.00%']]).get(measure.numberFormatId);
+        const format=measure && measure.numberFormatId!==undefined && new Map([[1,'0'],[2,'0.00'],[3,'#,##0'],[4,'#,##0.00'],[9,'0%'],[10,'0.00%']]).get(measure.numberFormatId);
         if(!area || !format) continue;
         for(const row of rows) {
             if(row.index<area.startRow+pivot.location.firstDataRow || row.index>area.endRow) continue;
@@ -411,7 +475,7 @@ function parseWorksheet(pkg: OfficePackage, worksheetPartPath: string, options: 
         conditionalFormattingRules,
         sparklineGroups,
         tables,
-        drawings: (options.drawings ?? []).filter((drawing: Record<string, any>) => !drawing.hidden).map((drawing: Record<string, any>) => ({
+        drawings: (options.drawings ?? []).filter((drawing) => !drawing.hidden).map((drawing) => ({
             id: drawing.id, kind: drawing.kind, name: drawing.name, anchor: drawing.anchor,
             anchorSource: drawing.anchorSource,
             ...(drawing.rotation===undefined ? {} : {rotation:drawing.rotation}),
@@ -421,16 +485,16 @@ function parseWorksheet(pkg: OfficePackage, worksheetPartPath: string, options: 
             ...(drawing.tree ? { tree: drawingSource(drawing.tree,options.addResource) } : {}),
             ...(drawing.lockedCanvas ? { lockedCanvas:true } : {}),
             ...(drawing.control ? { control:{...drawing.control,label:drawing.control.name || drawing.tree?.text || drawing.name} } : {}),
-            ...(drawing.crop ? { crop: drawing.crop } : {}),
-            ...(drawing.attachmentPartPath ? { attachment: { name:drawing.name,kind:'embedded-package' } } : {}),
+            ...('crop' in drawing && drawing.crop ? { crop: drawing.crop } : {}),
+            ...('attachmentPartPath' in drawing && drawing.attachmentPartPath ? { attachment: { name:drawing.name,kind:'embedded-package' } } : {}),
             ...(drawing.camera ? { camera:drawing.camera } : {}),
-            ...(drawing.mimeType ? { mimeType: drawing.mimeType } : {}),
+            ...('mimeType' in drawing && drawing.mimeType ? { mimeType: drawing.mimeType } : {}),
             ...(drawing.resourceDiagnostic ? { resourceDiagnostic: drawing.resourceDiagnostic }
                 : drawing.resourcePartPath ? { resourceId: options.addResource(drawing.resourcePartPath) } : {}),
-            ...(drawing.target ? { target: drawing.target } : {}),
+            ...('target' in drawing && drawing.target ? { target: drawing.target } : {}),
             ...(drawing.chart ? { chart: drawing.chart } : {}),
-            ...(drawing.slicerName ? { slicerName: drawing.slicerName } : {}),
-            ...(drawing.timelineName ? { timelineName:drawing.timelineName } : {}),
+            ...('slicerName' in drawing && drawing.slicerName ? { slicerName: drawing.slicerName } : {}),
+            ...('timelineName' in drawing && drawing.timelineName ? { timelineName:drawing.timelineName } : {}),
         })),
         review: {
             ...(options.strict ? {layoutReadOnly:true} : {}),
@@ -439,7 +503,7 @@ function parseWorksheet(pkg: OfficePackage, worksheetPartPath: string, options: 
                 id: conversation.id, reference: conversation.reference, done: conversation.done,
                 ...(threadLayouts.has(conversation.messages[0]!.id.toUpperCase())
                     ? {noteLayout: threadLayouts.get(conversation.messages[0]!.id.toUpperCase())} : {}),
-                messages: conversation.messages.map((message: Record<string, any>) => ({
+                messages: conversation.messages.map((message) => ({
                     id: message.id, text: message.text, done: message.done,
                     ...(message.parentId ? { parentId: message.parentId } : {}),
                     ...(message.createdAt ? { createdAt: message.createdAt } : {}),
@@ -450,13 +514,17 @@ function parseWorksheet(pkg: OfficePackage, worksheetPartPath: string, options: 
             protectedRanges: options.worksheetModel?.protectedRanges ?? [],
         },
         pivotTables,
-        queryTables: (options.advancedData?.queryTables ?? []).filter(({ sourcePart }: Record<string, any>) => sourcePart === worksheetPartPath),
+        queryTables: (options.advancedData?.queryTables ?? []).filter(({ sourcePart }) => sourcePart === worksheetPartPath),
     };
 }
 
-function readSpreadsheetPaperImages(pkg: OfficePackage, worksheet: string, worksheetDocument: XmlNode | null, addResource: (...args: any[]) => any, namespace: string) {
+function readSpreadsheetPaperImages(pkg: PreviewPackage, worksheet: string, worksheetDocument: XmlNode | null, addResource: RegisterImage, namespace: string) {
     const relations = parseRelationships(pkg, worksheet);
-    const images: Record<string, any>[] = [];
+    const images: {
+        position: string; section: string; variant: string; identity?: string;
+        partPath: string; imagePartPath: string; resourceId: string;
+        width?: number; height?: number; consumesPictureToken: boolean;
+    }[] = [];
     const positions = { L: 'left', C: 'center', R: 'right' };
     const section = { H: 'header', F: 'footer' };
     const variants = { O: 'odd', E: 'even', F: 'first' };
@@ -514,7 +582,12 @@ function drawingDescendants(root: XmlNode | null): XmlNode[] {
 }
 
 // Project a bounded sample through the same table-style cascade as the grid.
-export function tableStyleSample(table: Record<string, any>, name: string, rows: Map<any, any>, resources: any) {
+type TableArea = Omit<Parameters<typeof tableStyleCascade>[1], 'totalsRowShown'> & { range: string; totalsRowShown?: boolean };
+type StyleRegions = ReturnType<typeof resolveXlsxTableStyle>;
+type Pivot = Workbook['advancedData']['pivotTables'][number];
+type RowStyle = {index: number; cells: (Pick<OfficeSpreadsheetCell, 'column' | 'style'> & {styleId?: string | number})[]};
+interface SampleRow { cells: readonly {column: number; styleId?: number | string; value?: unknown}[] }
+export function tableStyleSample(table: TableArea, name: string, rows: ReadonlyMap<number, SampleRow>, resources: import('../spreadsheet/styles.js').StyleResources) {
     const range = parseSpreadsheetRange(table.range);
     const {styles,theme} = resources;
     const styleRegions = resolveXlsxTableStyle(styles,theme,name,false);
@@ -525,7 +598,7 @@ export function tableStyleSample(table: Record<string, any>, name: string, rows:
         const source = rows.get(index)?.cells ?? [];
         const cells = [];
         for (let column=startColumn; column<=Math.min(startColumn+3,endColumn); column++) {
-            const cell=source.find((c: Record<string, any>)=>c.column===column);
+            const cell=source.find(c=>c.column===column);
             cells.push({column,styleId:cell?.styleId,value:String(cell?.value??'').slice(0,60),
                 style:previewCellStyle(resolveXlsxStyle(styles,theme,Number(cell?.styleId??0)),undefined)});
         }
@@ -535,15 +608,15 @@ export function tableStyleSample(table: Record<string, any>, name: string, rows:
     return {rows:sample};
 }
 
-function applyStructuredTableStyles(rows: any[], tables: any[], pivots: any[], styles: import('../spreadsheet/styles.js').StylesModel) {
-    const areas = [...tables.map(table => ({ ...table, pivot: false })), ...pivots.filter(pivot => pivot.location).map(pivot => ({
+function applyStructuredTableStyles(rows: RowStyle[], tables: (TableArea & {styleRegions?: StyleRegions})[], pivots: (Pivot & {styleRegions?: StyleRegions})[], styles: import('../spreadsheet/styles.js').StylesModel) {
+    const areas = [...tables.map(table => ({ ...table, totalsRowShown: !!table.totalsRowShown, pivot: false })), ...pivots.flatMap(pivot => pivot.location ? [{
         ...pivot, pivot: true, range: pivot.location.reference, headerRowCount: pivot.location.firstDataRow,
-        totalsRowCount: Number(pivot.rowGrandTotals), totalsRowShown: pivot.rowGrandTotals,
-    }))].filter(area => area.styleRegions);
+        totalsRowCount: Number(pivot.rowGrandTotals), totalsRowShown: !!pivot.rowGrandTotals,
+    }] : [])].filter(area => area.styleRegions);
     if (!areas.length) return;
     for (const area of areas) {
         const range = parseSpreadsheetRange(area.range);
-        if (!range) continue;
+        if (!range || !area.styleRegions) continue;
         const overlay = tableStyleCascade(styles, area, range, area.styleRegions.regions);
         for (const row of rows) {
             if (row.index < range.startRow || row.index > range.endRow) continue;
@@ -555,12 +628,12 @@ function applyStructuredTableStyles(rows: any[], tables: any[], pivots: any[], s
         }
     }
 }
-function parseXlsxSemanticPart(pkg: OfficePackage, partPath: string, readXmlPart?: (...args: any[]) => any): XmlNode | null {
+function parseXlsxSemanticPart(pkg: PreviewPackage, partPath: string, readXmlPart?: ReadXml): XmlNode | null {
     if (!pkg.hasPart(partPath)) return null;
     const document = readXmlPart?.(partPath) ?? parseOoxmlXml(pkg.readText(partPath)!, partPath);
     return projectOoxmlXmlDocument(processMarkupCompatibility(document, SUPPORTED_XLSX_NAMESPACES));
 }
-function parseSpreadsheetCell(cellNode: XmlNode, options: Record<string, any>, fallbackRow: number, semanticCell: XlsxWorksheetCellModel | undefined, cellPresentation: Record<string, any>, showDataTypeIcons: boolean): OfficeSpreadsheetCell | null {
+function parseSpreadsheetCell(cellNode: XmlNode, options: SheetOptions, fallbackRow: number, semanticCell: XlsxWorksheetCellModel | undefined, cellPresentation: Partial<XlsxCellPresentation> | undefined, showDataTypeIcons: boolean): OfficeSpreadsheetCell | null {
     const ref = getAttribute(cellNode, 'r') ?? '';
     const address = parseSpreadsheetCellReference(ref);
     if (!address) {

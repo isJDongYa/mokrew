@@ -8,6 +8,13 @@ import { copyXlsxPackagePart, diffXlsxPartState, snapshotXlsxAuthoredParts, xlsx
 type SourceEntries = ReadonlyMap<string, Uint8Array>;
 type SourceParts = ReadonlyMap<string, XlsxXmlPart>;
 
+// A read-only query may bind pending edits to a private draft. There is no
+// write set to compute and the draft never replaces the session's source.
+export function projectXlsxSourceParts<T>(sourceParts: SourceParts, sourceEntries: SourceEntries,
+  project: (entries: XlsxMutableArchive) => T): T {
+  return project(new XlsxMutableArchive(sourceParts, sourceEntries));
+}
+
 export function editXlsxSourceParts(sourceParts: SourceParts, sourceEntries: SourceEntries,
   apply: (entries: XlsxMutableArchive) => void, allocateObjectIdentity?: () => string) {
   const archive = new XlsxMutableArchive(sourceParts, sourceEntries, allocateObjectIdentity);

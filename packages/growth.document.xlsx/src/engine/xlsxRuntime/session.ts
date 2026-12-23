@@ -47,7 +47,7 @@ import { readXlsxRangeSharing } from './ast/shareRange.js';
 import { readXlsxSurveyIntake } from './editor/surveyIntake.js';
 import { planTextConnectionImport } from './spreadsheet/textConnection.js';
 import { readXlsxXmlMap } from './spreadsheet/xmlMappedFields.js';
-import { editXlsxSourceParts } from './editor/sourceTransaction.js';
+import { projectXlsxSourceParts } from './editor/sourceTransaction.js';
 import { bindXlsxDomainEdits } from './opc/workbookPartEdits.js';
 import { sheetDependencies } from './ast/sheetDependencies.js';
 import { exportXlsxWorksheetCopy } from './spreadsheet/worksheetTransfer.js';
@@ -237,21 +237,18 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
   };
   // Read through a private source AST draft. Discard it after projecting;
   // never compile the workbook as a side effect of a query.
-  const withSourceView = (project: (...args: any[]) => any, ast = documentAst) => {
-    let result;
-    editXlsxSourceParts(ast.source.xmlParts, sourceEntries, draft => {
+  const withSourceView = <T>(project: (entries: Map<string, Uint8Array>) => T, ast = documentAst): T =>
+    projectXlsxSourceParts(ast.source.xmlParts, sourceEntries, draft => {
       bindXlsxDomainEdits(draft,ast,options);
-      result = project(draft);
+      return project(draft);
     });
-    return result;
-  };
   // Keep at most one derived layout. Never replace the session AST, enable
   // the interactive preview or attach the layout to undo/redo snapshots.
   let printCache: any;
-  const printWorkbook = (ast: Record<string, any>) => {
+  const printWorkbook = (ast: typeof documentAst & Parameters<typeof projectDeferredPrint>[2]) => {
     if (!ast.preview.deferred) return ast;
     if (printCache?.source === ast) return printCache.view;
-    const preview = withSourceView(draft => projectDeferredPrint(filePath, draft, ast, xlsxPreviewSource(draft)), ast as Parameters<typeof withSourceView>[1]);
+    const preview = withSourceView(draft => projectDeferredPrint(filePath, draft, ast, xlsxPreviewSource(draft)), ast);
     return {...ast,preview};
   };
   const materializedEntries = () => preserveCompatibility(materializeXlsxWorkbookAst(documentAst, sourceEntries, options));

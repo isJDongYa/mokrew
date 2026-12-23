@@ -1,12 +1,20 @@
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { createOpcDocumentPreview } from '@mokrew/document/opc/projection/documentPreview';
 import { freezeXlsxTree } from '../ast/workbookAst.js';
-import { parseWorkbookPreview } from './spreadsheet.js';
+import { parseWorkbookPreview, type PreviewInputs, type PreviewWorksheet, type OpaqueSource } from './spreadsheet.js';
 import { xlsxImageIssue } from '../spreadsheet/mediaResources.js';
 
-export function parseXlsxPreviewArchive(filePath: string, entries: OoxmlArchiveEntries, options: Record<string, any>) {
+type Source = ReturnType<typeof import('../opc/partTrees.js').xlsxPreviewSource>;
+type Pages = import('../ast/rowPages.js').XlsxRowPages;
+interface ArchiveOptions {
+  source: Source;
+  resourceUrlBuilder?: (source: string, part: string) => string;
+  parsed?: PreviewInputs;
+}
+
+export function parseXlsxPreviewArchive(filePath: string, entries: OoxmlArchiveEntries, options: ArchiveOptions) {
   const { contentType } = options.source;
-  const resourcesSeen=new Map();
+  const resourcesSeen=new Map<string, string | undefined>();
   const preview = createOpcDocumentPreview({
     entries,
     filePath,
@@ -41,13 +49,22 @@ export { parseWorkbookPreview } from './spreadsheet.js';
 // A session without the interactive grid can still request a print job.
 // Use its private source trees, including unsaved AST edits. Indexed sheets
 // keep their lazy rows, just as in the normal workbook preview.
-export function projectDeferredPrint(filePath: string, entries: OoxmlArchiveEntries, ast: Record<string, any>, source: Record<string, any>) {
+interface PrintSource {
+  workbook: NonNullable<PreviewInputs['workbookModel']>;
+  worksheets: ReadonlyMap<string, OpaqueSource | (PreviewWorksheet & { pages?: Pages })>;
+  sharedStrings: NonNullable<PreviewInputs['sharedStrings']>;
+  textResources?: PreviewInputs['textResources'];
+  gridEdits: { length: number };
+  formulaCacheEdits: { length: number };
+}
+
+export function projectDeferredPrint(filePath: string, entries: OoxmlArchiveEntries, ast: PrintSource, source: Source) {
   const worksheets = new Map(ast.worksheets);
-  const indexed = new Map();
+  const indexed = new Map<string, Pages>();
   for (const [id, sheet] of worksheets) {
-    if (!(sheet as { pages: any }).pages) continue;
-    indexed.set((sheet as { partPath: string }).partPath, (sheet as { pages: any }).pages);
-    worksheets.set(id, {...sheet as Record<string, any>, cells: [], rows: []});
+    if (sheet.opaqueSource || !sheet.pages) continue;
+    indexed.set(sheet.partPath, sheet.pages);
+    worksheets.set(id, {...sheet, cells: [], rows: []});
   }
   const preview = freezeXlsxTree(parseXlsxPreviewArchive(filePath, entries, {
     source,

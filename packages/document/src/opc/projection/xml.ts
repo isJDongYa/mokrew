@@ -98,12 +98,12 @@ export function parseXmlPart(pkg: OfficePackage<OoxmlXmlDocument | { tree: Ooxml
     if (tree) return projectOoxmlXmlDocument(tree);
     if (pkg.readXmlPart && pkg.hasPart(partPath)) {
         const tree = pkg.readXmlPart(partPath);
-        if (tree) return projectOoxmlXmlDocument(tree as OoxmlXmlDocument);
+        if (tree) return projectOoxmlXmlDocument('tree' in tree ? tree.tree : tree);
     }
     const xml = pkg.readText(partPath);
     return xml ? parseXmlDocument(xml) : null;
 }
-export function parseRelationships(pkg: OfficePackage, sourcePartPath: string): Map<string, Relationship> {
+export function parseRelationships(pkg: Parameters<typeof parseXmlPart>[0], sourcePartPath: string): Map<string, Relationship> {
     const normalizedSourcePartPath = normalizePartPath(sourcePartPath);
     const relsPath = normalizedSourcePartPath
         ? normalizePartPath(path.posix.join(path.posix.dirname(normalizedSourcePartPath), '_rels', `${path.posix.basename(normalizedSourcePartPath)}.rels`))

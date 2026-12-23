@@ -14,8 +14,7 @@ import { parseXlsxWebPublishItems } from '../spreadsheet/webPublish.js';
 
 type Element = ReturnType<typeof firstOoxmlElement>;
 type Sheet = { id: string; kind: string; partPath: string };
-type Book = { sheets: readonly Sheet[]; views: readonly unknown[]; conformance: string;
-  customWorkbookViews: readonly { guid: string }[] };
+type Book = ReturnType<typeof import('../spreadsheet/workbookModel.js').parseXlsxWorkbookModel>;
 type Link = { id: string; targetMode: string; type: string; resolvedTarget: string };
 type Binding = { role: string; id?: string; target?: string; mode?: string; shapeId?: number; name?: string };
 const attr = (node: Element, name: string): string | undefined => getOoxmlAttribute(node, '', name);
