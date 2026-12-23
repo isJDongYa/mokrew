@@ -1,3 +1,4 @@
+import {isPdfStream,isPdfDict,type PdfValue} from '@mokrew/document/pdf/syntax/pdfValues';
 import {createHash} from 'node:crypto';
 import {deflateSync} from 'node:zlib';
 import {isDeepStrictEqual} from 'node:util';
@@ -10,7 +11,7 @@ import { pdfDict as dict, pdfName as name, pdfRef, pdfStream as stream } from '@
 
 type Ref=ReturnType<typeof pdfRef>;
 type Bonds=import('../pdfTypes.js').PdfEnvironment;
-type Plan={text:string;fontResource:unknown;multiline:boolean;advances:number[];quadding:number};
+type Plan={text:string;fontResource:PdfValue;multiline:boolean;advances:number[];quadding:number};
 const packagedHeros='6ae1a09d5a940367b7aaaa91ee8bd8a2c333bfe193e7096e23f931357d62081f';
 
 // Embed only the unmodified bundled face. A system font match or a user
@@ -38,7 +39,7 @@ function unicodeMap(codes:string[]) {
   return Buffer.from([...ranges,'endcmap','CMapName currentdict /CMap defineresource pop','end','end',''].join('\n'),'ascii');
 }
 
-function writeFace(model:PdfDocumentModel,bonds:Bonds|undefined,next:()=>Ref,add:(ref:Ref,value:unknown)=>void) {
+function writeFace(model:PdfDocumentModel,bonds:Bonds|undefined,next:()=>Ref,add:(ref:Ref,value:PdfValue)=>void) {
   const {face,bytes}=packagedFace(bonds);
   const font=name(face.postScriptName!);
   const encoding=name('WinAnsiEncoding');
@@ -56,8 +57,8 @@ function writeFace(model:PdfDocumentModel,bonds:Bonds|undefined,next:()=>Ref,add
   const program=stream(packed,{Filter:name('FlateDecode'),Subtype:name('OpenType')});
   let resource:Ref|undefined;
   for (const {value,objectNumber,generationNumber} of model.objects.values()) {
-    if ((value as { kind?: string })?.kind!=='stream' || (value as typeof value & { data: any[] }).data.length!==packed.length || !(value as typeof value & { data: Record<string, any> }).data.equals(packed)) continue;
-    const {Length,...fields}=(value as typeof value & { dict: Record<string, any> }).dict.entries;
+    if (!isPdfStream(value) || value.data.length !== packed.length || !value.data.equals(packed)) continue;
+    const {Length,...fields}=value.dict.entries;
     if (isDeepStrictEqual(fields,program.dict.entries)) {
       resource={kind:'ref',objectNumber,generationNumber};
       break;
@@ -76,14 +77,14 @@ function writeFace(model:PdfDocumentModel,bonds:Bonds|undefined,next:()=>Ref,add
 // Missing fonts in an empty widget's DA may never have been painted on input.
 // Once the widget has text, its AP must be self-contained. Preserve the DA and
 // AcroForm resources so fields which share the original font remain unchanged.
-export function taggedFormAppearances(model:PdfDocumentModel,bonds:Bonds|undefined,next:()=>Ref,add:(ref:Ref,value:unknown)=>void) {
+export function taggedFormAppearances(model:PdfDocumentModel,bonds:Bonds|undefined,next:()=>Ref,add:(ref:Ref,value:PdfValue)=>void) {
   let required:boolean|undefined, fallback:ReturnType<typeof writeFace>|undefined;
   return (plan:Plan)=>{
     if (!plan.text) return;
     required??=extractPdfMetadata(model).declarations.some(d=>d.family==='PDF/UA');
     if (!required) return;
     const font=model.resolve(plan.fontResource);
-    if (!font || pdfFontFileStreamForDescriptor(model.objects,pdfFontDescriptorForFont(model.objects,font as Parameters<typeof pdfFontDescriptorForFont>[1]),font)) return;
+    if (!font || pdfFontFileStreamForDescriptor(model.objects,pdfFontDescriptorForFont(model.objects,isPdfDict(font)?font:null),font)) return;
     const {reference,widths,unicode}=fallback??=writeFace(model,bonds,next,add);
     const lines=plan.multiline ? plan.text.split(/\r\n?|\n/u) : [plan.text.replace(/\r\n?|\n/gu,' ')];
     plan.advances=lines.map(line=>[...line].reduce((sum,char)=>{

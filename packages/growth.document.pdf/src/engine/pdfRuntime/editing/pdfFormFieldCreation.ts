@@ -1,5 +1,5 @@
-import type { PdfOperation } from '../pdfTypes.js';
-import type { PdfPageModel, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { Entries, ObjectWriter } from './pdfCatalogWriter.js';
+import type { PdfPageModel, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -11,12 +11,20 @@ import { pdfDict as dict, pdfName as name } from '@mokrew/document/pdf/syntax/pd
 import { createFormTextAppearanceStream, encodeFormValue } from './pdfTextAppearanceEditing.js';
 
 const types = { text: 'Tx', choice: 'Ch', checkbox: 'Btn', radio: 'Btn', signature: 'Sig', button: 'Btn' };
-const flags = { choice: 1 << 17, radio: 1 << 15, button: 1 << 16 };
+type Placement = {pageNumber:number; name:string; x:number; y:number};
+export type NewFormField = Placement & {description?:string; width:number; height:number} & (
+    | {fieldType:'text' | 'signature' | 'checkbox'}
+    | {fieldType:'choice' | 'radio'; options:string[]}
+    | {fieldType:'button'; caption:string}
+);
+export type DuplicateFormField = Placement & {fieldId:string; widgetId:string};
+type FieldWriter<T> = ObjectWriter & {page:PdfPageModel; command:T};
+const flags: Partial<Record<keyof typeof types, number>> = { choice: 1 << 17, radio: 1 << 15, button: 1 << 16 };
 const background = [0.93, 0.96, 1];
 const border = [0.31, 0.41, 0.56];
 const chrome = { appearanceCharacteristics: { backgroundColor: background, borderColor: border }, borderStyle: { width: 1 } };
 
-export function validatePdfFormFieldCreation(model: PdfDocumentModel, page: PdfPageModel, command: PdfOperation) {
+export function validatePdfFormFieldCreation(model: PdfDocumentModel, page: PdfPageModel, command: NewFormField) {
     if (!isPdfRef(page?.pageRef) || !isPdfRef(model.trailer.entries.Root)) throw new Error('PDF form creation requires an indirect Catalog and page');
     if (!Object.hasOwn(types, command.fieldType)) throw new TypeError('Unknown PDF form field type');
     const partial = pdfPartialFieldName(command.name);
@@ -41,7 +49,7 @@ export function validatePdfFormFieldCreation(model: PdfDocumentModel, page: PdfP
         || /[^\u0020-\u007e\u00a0-\u00ff]/u.test(command.caption))) throw new TypeError('PDF pushbutton caption requires printable text supported by the form font');
 }
 
-export function writePdfFormFieldCreation({ model, page, command, addObject, nextRef }: Record<string, any>) {
+export function writePdfFormFieldCreation({ model, page, command, addObject, nextRef }: FieldWriter<NewFormField>) {
     const type = command.fieldType;
     const currentForm = model.catalog.entries.AcroForm;
     const form = resolvedPdfDict(model, currentForm)?.entries ?? {};
@@ -49,33 +57,38 @@ export function writePdfFormFieldCreation({ model, page, command, addObject, nex
     const fonts = { ...resolvedPdfDict(model, resources.Font)?.entries };
     let fontName = 'MokrewForm';
     while (fontName in fonts) fontName += '1';
-    let font: any;
-    if (['text', 'choice', 'signature', 'button', 'radio'].includes(type)) {
+    let font: PdfRefValue | undefined;
+    if (type !== 'checkbox') {
         font = nextRef();
         fonts[fontName] = font;
         addObject(font, dict({ Type: name('Font'), Subtype: name('Type1'), BaseFont: name('Helvetica'), Encoding: name('WinAnsiEncoding') }));
     }
     const fieldRef = nextRef();
-    const field: Record<string, any> = {
-        FT: name(types[type as keyof typeof types]), T: encodeFormValue(pdfPartialFieldName(command.name)),
+    const fieldFlags = flags[type];
+    const field: Entries = {
+        FT: name(types[type]), T: encodeFormValue(pdfPartialFieldName(command.name)),
         ...(command.description ? { TU: encodeFormValue(command.description) } : {}),
-        ...(flags[type as keyof typeof flags] ? { Ff: flags[type as keyof typeof flags] } : {}),
+        ...(fieldFlags ? { Ff: fieldFlags } : {}),
     };
     if (type === 'text' || type === 'choice') field.DA = `/${fontName} 0 Tf 0 g`;
     if (type === 'choice') field.Opt = command.options.map(encodeFormValue);
     if (type === 'button') field.MK = dict({ CA: encodeFormValue(command.caption), BG: background, BC: border });
     if (type === 'checkbox' || type === 'radio') { field.V = name('Off'); field.DV = name('Off'); }
 
-    const textAppearance = (rect: unknown, text: string) => createFormTextAppearanceStream({ fontName, fontResource: font,
+    const fieldFont = () => {
+        if (!font) throw new Error('PDF form font missing');
+        return font;
+    };
+    const textAppearance = (rect: number[], text: string) => createFormTextAppearanceStream({ fontName, fontResource: fieldFont(),
         configuredFontSize: 0, colorOperator: '0.13 0.2 0.31 rg', text, multiline: false }, { rect, ...chrome });
-    const writeWidget = (box: unknown, off: unknown, on?: unknown, state?: string) => {
+    const writeWidget = (box: number[], off: PdfValue, on?: PdfValue, state?: string) => {
         const offRef = nextRef();
         addObject(offRef, off);
-        let normal = offRef;
-        if (on) {
+        let normal: PdfValue = offRef;
+        if (on && state) {
             const onRef = nextRef();
             addObject(onRef, on);
-            normal = dict({ Off: offRef, [state as string]: onRef });
+            normal = dict({ Off: offRef, [state]: onRef });
         }
         return { Type: name('Annot'), Subtype: name('Widget'), F: 4, P: page.pageRef,
             Rect: box, AP: dict({ N: normal }), ...(on ? { AS: name('Off') } : {}) };
@@ -84,10 +97,10 @@ export function writePdfFormFieldCreation({ model, page, command, addObject, nex
     const rectangle = (top: number) => [x, top - height, x + width, top];
     let widgets;
     if (type === 'radio') {
-        widgets = command.options.map((option: any, index: number) => {
+        widgets = command.options.map((option, index) => {
             const rect = rectangle(y - (height + 6) * index);
             const widgetRef = nextRef();
-            const ap = (selected: boolean) => markAppearance(width, height, selected, { text: option, fontName, font });
+            const ap = (selected: boolean) => markAppearance(width, height, selected, { text: option, fontName, font:fieldFont() });
             addObject(widgetRef, dict({ ...writeWidget(rect, ap(false), ap(true), option), Parent: fieldRef }));
             return widgetRef;
         });
@@ -106,7 +119,8 @@ export function writePdfFormFieldCreation({ model, page, command, addObject, nex
         font ? { DR: dict({ ...resources, Font: dict(fonts) }) } : {});
 }
 
-function appendFormField(model: PdfDocumentModel, page: PdfPageModel, original: Record<string, unknown>, form: Record<string, PdfValue>, field: string, widgets: any[], addObject: (...args: any[]) => any, nextRef: (...args: any[]) => any, extra: Record<string, unknown> = {}) {
+function appendFormField(model: PdfDocumentModel, page: PdfPageModel, original: PdfValue | undefined, form: Entries, field: PdfRefValue, widgets: PdfRefValue[], addObject: ObjectWriter['addObject'], nextRef: ObjectWriter['nextRef'], extra: Entries = {}) {
+    if (!isPdfRef(page.pageRef) || !isPdfRef(model.trailer.entries.Root)) throw new Error('PDF form creation requires an indirect Catalog and page');
     const acroFormRef = isPdfRef(original) ? original : nextRef();
     addObject(acroFormRef, dict({ ...form, ...extra, Fields: [...resolvePdfArray(model, form.Fields), field] }));
     if (!isPdfRef(original)) addObject(model.trailer.entries.Root, dict({ ...model.catalog.entries, AcroForm: acroFormRef }));
@@ -116,13 +130,13 @@ function appendFormField(model: PdfDocumentModel, page: PdfPageModel, original: 
 const independentFieldKeys = ['V','DV','Ff','DA','Q','MaxLen','Opt','I','TI','RV','DS'];
 const widgetAppearanceKeys = ['F','AP','AS','MK','BS','Border','C','CA','OC','H'];
 
-function duplicateFieldPlan(model: PdfDocumentModel, page: PdfPageModel, command: PdfOperation) {
+function duplicateFieldPlan(model: PdfDocumentModel, page: PdfPageModel, command: DuplicateFormField) {
     if (!isPdfRef(page?.pageRef) || !isPdfRef(model.trailer.entries.Root)) throw new Error('PDF field duplication requires an indirect Catalog and page');
     const fields=extractPdfAcroFormFields(model);
     const source=fields.find(field=>field.id===command.fieldId && field.terminal && field.ref);
     const selected=source?.widgets?.find(widget=>widget.id===command.widgetId && widget.pageNumber===page.pageNumber);
-    if (!source || !selected?.ref || selected.screenVisible===false || selected.flags! & (2|32|64|128)
-        || !['Tx','Ch','Btn'].includes(source.type!) || source.type==='Btn' && (source.flags! & ((1<<15)|(1<<16)))) {
+    if (!source || !selected?.ref || selected.screenVisible===false || (selected.flags ?? 0) & (2|32|64|128)
+        || !source.type || !['Tx','Ch','Btn'].includes(source.type) || source.type==='Btn' && ((source.flags ?? 0) & ((1<<15)|(1<<16)))) {
         throw new TypeError('Select an editable text, choice, or checkbox widget to make an independent copy');
     }
     const title=pdfPartialFieldName(command.name);
@@ -137,14 +151,14 @@ function duplicateFieldPlan(model: PdfDocumentModel, page: PdfPageModel, command
     }
     const [left,bottom,right,top]=selected.rect;
     const {x,y}=command;
-    const rect=[x,y,x+right-left,y+top-bottom];
+    const rect: [number,number,number,number]=[x,y,x+right-left,y+top-bottom];
     if (!rect.every(Number.isFinite) || rect[0]>=rect[2] || rect[1]>=rect[3]
         || rect[0]<page.cropBox[0]! || rect[1]<page.cropBox[1]! || rect[2]>page.cropBox[2]! || rect[3]>page.cropBox[3]!) {
         throw new RangeError('Place the copied PDF field completely inside the visible page');
     }
-    const field: Record<string, any>={FT:name(source.type!),T:encodeFormValue(title), Type:name('Annot'),Subtype:name('Widget'),P:page.pageRef,Rect:rect};
+    const field: Entries={FT:name(source.type),T:encodeFormValue(title), Type:name('Annot'),Subtype:name('Widget'),P:page.pageRef,Rect:rect};
     if (source.alternateName) field.TU=encodeFormValue(source.alternateName+' ('+title+')');
-    const visited=new Set();
+    const visited=new Set<string>();
     for (let cursor: PdfValue | undefined=sourceRef; isPdfRef(cursor) && visited.size<40;) {
         const key=objectKey(cursor.objectNumber,cursor.generationNumber);
         if (visited.has(key)) break;
@@ -160,11 +174,11 @@ function duplicateFieldPlan(model: PdfDocumentModel, page: PdfPageModel, command
     return field;
 }
 
-export function validatePdfFormFieldDuplicate(model: PdfDocumentModel, page: PdfPageModel, command: PdfOperation) {
+export function validatePdfFormFieldDuplicate(model: PdfDocumentModel, page: PdfPageModel, command: DuplicateFormField) {
     duplicateFieldPlan(model,page,command);
 }
 
-export function writePdfFormFieldDuplicate({ model, page, command, addObject, nextRef }: Record<string, any>) {
+export function writePdfFormFieldDuplicate({ model, page, command, addObject, nextRef }: FieldWriter<DuplicateFormField>) {
     const field=duplicateFieldPlan(model,page,command);
     const fieldRef=nextRef();
     const currentForm=model.catalog.entries.AcroForm;
@@ -173,25 +187,25 @@ export function writePdfFormFieldDuplicate({ model, page, command, addObject, ne
     appendFormField(model,page,currentForm,form,fieldRef,[fieldRef],addObject,nextRef);
 }
 
-function markAppearance(width: number | string, height: number | string, selected: boolean, label?: Record<string, any>) {
-    const side = Math.max(2, Math.min(width as number, height as number) - 4);
-    const y = ((height as number) - side) / 2;
+function markAppearance(width: number, height: number, selected: boolean, label?: {text:string; fontName:string; font:PdfRefValue}) {
+    const side = Math.max(2, Math.min(width, height) - 4);
+    const y = (height - side) / 2;
     const mark = ['q', `0 0 ${width} ${height} re W n`, '0.93 0.96 1 rg 0.31 0.41 0.56 RG 1 w'];
     const circle = (x: number, y: number, r: number) => {
         const z = r * 0.55228475;
         return `${x + r} ${y} m ${x + r} ${y + z} ${x + z} ${y + r} ${x} ${y + r} c ${x - z} ${y + r} ${x - r} ${y + z} ${x - r} ${y} c ${x - r} ${y - z} ${x - z} ${y - r} ${x} ${y - r} c ${x + z} ${y - r} ${x + r} ${y - z} ${x + r} ${y} c`;
     };
     if (label) {
-        mark.push(circle(2 + side / 2, (height as number) / 2, side / 2), 'B');
-        if (selected) mark.push('0.13 0.2 0.31 rg', circle(2 + side / 2, (height as number) / 2, side / 4), 'f');
+        mark.push(circle(2 + side / 2, height / 2, side / 2), 'B');
+        if (selected) mark.push('0.13 0.2 0.31 rg', circle(2 + side / 2, height / 2, side / 4), 'f');
     } else {
         mark.push(`2 ${y} ${side} ${side} re B`);
         if (selected) mark.push('0.13 0.2 0.31 RG 1.5 w', `${2 + side * .2} ${y + side * .5} m ${2 + side * .42} ${y + side * .25} l ${2 + side * .81} ${y + side * .77} l S`);
     }
     if (label) {
         const text = label.text.replace(/[()\\]/gu, '\\$&');
-        const fontSize = Math.min(12, Math.max(4, (height as number) - 4));
-        mark.push(`BT /${label.fontName} ${fontSize} Tf 0.13 0.2 0.31 rg 1 0 0 1 ${side + 8} ${Math.max(2, ((height as number) - fontSize) / 2)} Tm (${text}) Tj ET`);
+        const fontSize = Math.min(12, Math.max(4, height - 4));
+        mark.push(`BT /${label.fontName} ${fontSize} Tf 0.13 0.2 0.31 rg 1 0 0 1 ${side + 8} ${Math.max(2, (height - fontSize) / 2)} Tm (${text}) Tj ET`);
     }
     mark.push('Q');
     return pdfAuthoredContentDraft(mark.join('\n'), { Type: name('XObject'), Subtype: name('Form'), BBox: [0, 0, width, height],

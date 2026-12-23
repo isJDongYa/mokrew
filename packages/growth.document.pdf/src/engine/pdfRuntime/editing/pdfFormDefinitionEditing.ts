@@ -1,6 +1,8 @@
 import { pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
-import type { PdfFormFieldSnapshot, PdfOperation } from '../pdfTypes.js';
-import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { ObjectWriter, Entries } from './pdfCatalogWriter.js';
+import type { FormInput } from './pdfFormEditingValues.js';
+import type { PdfFormFieldSnapshot, PdfAnnotationSnapshot } from '../pdfTypes.js';
+import type { PdfStreamValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { pdfStructureStringValue } from '../document/pdfDocumentStructureHelpers.js';
@@ -13,6 +15,39 @@ import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { pdfCalculationScript, pdfNumberAppearance } from '../document/pdfStandardFormRules.js';
 import { createFormTextAppearanceStream, encodeFormValue, formTextAppearancePlan } from './pdfTextAppearanceEditing.js';
 
+interface FieldSettings {
+    widgetId: string;
+    readOnly?: boolean;
+    required?: boolean;
+    visibility?: 0 | 2 | 4 | 36;
+    multiline?: boolean;
+    align?: 0 | 1 | 2;
+    limit?: number;
+    number?: {min?:number; max?:number; precision:number} | null;
+    style?: {
+        ink: number[]; size: number; background: number[];
+        border: number[]; width: number; line: 'S'|'D';
+    };
+}
+
+export interface FormFieldUpdate {
+    fieldId: string;
+    partialName?: string;
+    alternateName?: string | null;
+    defaultValue?: FormInput;
+    widgetId?: string;
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+    targetPageNumber?: number;
+    settings?: FieldSettings;
+}
+
+type FieldUpdate = {ref:PdfRefValue; entries:Entries};
+type Appearance = [PdfRefValue,PdfStreamValue];
+type Rename = {previous:string; next:string};
+
 export function pdfPartialFieldName(value: string) {
     if (typeof value !== 'string' || !value.trim() || /[.\u0000-\u001f\u007f]/u.test(value)) {
         throw new TypeError('PDF partial field name must be nonempty text without periods or control characters');
@@ -23,11 +58,11 @@ export function pdfPartialFieldName(value: string) {
 function fieldObject(model: PdfDocumentModel, reference: string | undefined) {
     const ref = parseRefSnapshot(reference);
     const object = ref && model.objects.get(objectKey(ref.objectNumber, ref.generationNumber));
-    if (!isPdfDict(object?.value)) throw new Error(`PDF field or widget has no editable indirect dictionary: ${reference}`);
+    if (!ref || !isPdfDict(object?.value)) throw new Error(`PDF field or widget has no editable indirect dictionary: ${reference}`);
     return { ref, entries: { ...object.value.entries } };
 }
 
-function encodedDefaultValue(model: PdfDocumentModel, field: PdfFormFieldSnapshot, value: string | string[] | null) {
+function encodedDefaultValue(model: PdfDocumentModel, field: PdfFormFieldSnapshot, value: FormInput) {
     if (!['Tx', 'Ch', 'Btn'].includes(field.type!) || isPdfPushbuttonField(field)) {
         throw new TypeError('This PDF field type does not store a default value');
     }
@@ -45,16 +80,16 @@ function encodedDefaultValue(model: PdfDocumentModel, field: PdfFormFieldSnapsho
     return Array.isArray(normalized) ? normalized.map(encodeFormValue) : encodeFormValue(normalized);
 }
 
-function definitionChanges(model: PdfDocumentModel, command: PdfOperation, nextRef?: any) {
+function definitionChanges(model: PdfDocumentModel, command: FormFieldUpdate, nextRef?: ObjectWriter['nextRef']) {
     const fields = extractPdfAcroFormFields(model);
     const field = fields.find(item => item.id === command.fieldId && item.ref);
     if (!field) throw new RangeError(`PDF form field was not found: ${command.fieldId}`);
     const current = fieldObject(model, field.ref);
-    let renamed;
-    let widget: any;
-    const pages=[];
-    const calculations: any[]=[];
-    const appearances: any[]=[];
+    let renamed: Rename | undefined;
+    let widget: FieldUpdate | undefined;
+    const pages: FieldUpdate[]=[];
+    const calculations: FieldUpdate[]=[];
+    const appearances: Appearance[]=[];
     if (command.targetPageNumber!==undefined && !command.widgetId) throw new Error('请选择要移动的控件。');
     if (command.partialName !== undefined) {
         const partial = pdfPartialFieldName(command.partialName);
@@ -65,7 +100,7 @@ function definitionChanges(model: PdfDocumentModel, command: PdfOperation, nextR
             (item.name === qualified || item.name.startsWith(qualified + '.')))) {
             throw new RangeError(`PDF form field already exists: ${qualified}`);
         }
-        if (field.partialName && qualified !== field.name) renamed = { previous: field.name, next: qualified };
+        if (field.partialName && field.name && qualified !== field.name) renamed = { previous: field.name, next: qualified };
         current.entries.T = encodeFormValue(partial);
     }
     if (command.alternateName !== undefined) {
@@ -86,24 +121,27 @@ function definitionChanges(model: PdfDocumentModel, command: PdfOperation, nextR
         if (!selected?.ref || !selected.rect) throw new RangeError('PDF widget does not belong to the selected field');
         const [left, , , top] = selected.rect;
         const x = command.x === undefined ? left : command.x;
-        const y = command.y === undefined ? top - command.height : command.y;
-        if (![command.width, command.height].every(value => Number.isFinite(value) && value > 0))
+        if (command.width === undefined || command.height === undefined ||
+            ![command.width, command.height].every(value => Number.isFinite(value) && value > 0))
             throw new RangeError('PDF widget dimensions must be positive finite values');
+        const y = command.y === undefined ? top - command.height : command.y;
         if (![x, y, x + command.width, y + command.height].every(Number.isFinite))
             throw new RangeError('PDF widget bounds must be finite');
         widget = field.ref === selected.ref ? current : fieldObject(model, selected.ref);
         widget.entries.Rect = [x, y, x + command.width, y + command.height];
         if (command.targetPageNumber!==undefined && command.targetPageNumber!==selected.pageNumber) {
             const number=command.targetPageNumber;
-            const source=model.getPages()[selected.pageNumber!-1],target=model.getPages()[number-1];
+            const source=selected.pageNumber === undefined ? undefined : model.getPages()[selected.pageNumber-1],target=model.getPages()[number-1];
             if (!Number.isSafeInteger(number)|| !source || !target || !isPdfRef(source.pageRef)||!isPdfRef(target.pageRef))
                 throw new RangeError('控件目标页不存在。');
             if (field.type==='Sig'||widget.entries.StructParent!==undefined||widget.entries.Popup!==undefined)
                 throw new Error('不能跨页移动带标签、弹窗或签名的控件。');
             const [l,b,r,t]=pdfBoxCoordinates(target.cropBox);
             if (x<l || y<b || x+command.width>r || y+command.height>t) throw new Error('控件超出了目标页的可见范围。');
-            const owner=(ref: PdfValue)=>isPdfRef(ref)&&ref.objectNumber===widget.ref.objectNumber&&ref.generationNumber===widget.ref.generationNumber;
+            const {ref:widgetRef}=widget;
+            const owner=(ref: PdfValue)=>isPdfRef(ref)&&ref.objectNumber===widgetRef.objectNumber&&ref.generationNumber===widgetRef.generationNumber;
             for(const page of [source,target]){
+                if (!page.pageRef) throw new RangeError('控件目标页不存在。');
                 const entries={...page.dict.entries};
                 const annots=model.resolve(entries.Annots)??[];
                 if (!Array.isArray(annots)||annots.filter(owner).length!==(page===source?1:0))throw new Error('控件所属页面不唯一。');
@@ -128,14 +166,14 @@ function definitionChanges(model: PdfDocumentModel, command: PdfOperation, nextR
         const rule=calc.rule;
         if (!rule){
             const script=target.additionalActions?.find(a=>a.event==='C')?.action?.script;
-            if(script?.includes(previous!))throw new Error('未识别的计算脚本可能引用此字段，已保留原名称。');
+            if(script?.includes(previous))throw new Error('未识别的计算脚本可能引用此字段，已保留原名称。');
             continue;
         }
-        const names=rule.names.map((name: string)=>name===previous||name.startsWith(previous+'.')?next+name.slice(previous!.length):name);
+        const names=rule.names.map((name: string)=>name===previous||name.startsWith(previous+'.')?next+name.slice(previous.length):name);
         if(names.every((name: string,i: number)=>name===rule.names[i]))continue;
         const script=pdfCalculationScript({operation:rule.operation,names});
         const item=target.ref===field.ref?current:fieldObject(model,target.ref);
-        const actions=model.resolve(item.entries.AA),action=model.resolve((actions as PdfDictValue)?.entries?.C);
+        const actions=model.resolve(item.entries.AA),action=isPdfDict(actions) ? model.resolve(actions.entries.C) : undefined;
         if(!isPdfDict(action)||!isPdfDict(actions))throw new Error('无法定位计算动作。');
         item.entries.AA=pdfDict({...actions.entries,C:pdfDict({...action.entries,JS:encodeFormValue(script)})});
         if(item!==current)calculations.push(item);
@@ -143,11 +181,11 @@ function definitionChanges(model: PdfDocumentModel, command: PdfOperation, nextR
     return { current, widget, renamed, pages, calculations, appearances };
 }
 
-function rewriteFieldReferences(model: PdfDocumentModel, value: PdfValue, { previous, next }: Record<string, any>, depth = 0): any {
+function rewriteFieldReferences(model: PdfDocumentModel, value: PdfValue, { previous, next }: Rename, depth = 0): PdfValue {
     if (depth > 128) return value;
     if (Array.isArray(value)) {
         const items = value.map(item => rewriteFieldReferences(model, item, { previous, next }, depth + 1));
-        return items.some((item: unknown, index: number) => item !== value[index]) ? items : value;
+        return items.some((item, index) => item !== value[index]) ? items : value;
     }
     if (!isPdfDict(value)) return value;
     const entries = { ...value.entries };
@@ -163,7 +201,7 @@ function rewriteFieldReferences(model: PdfDocumentModel, value: PdfValue, { prev
         if (Array.isArray(fields)) {
             const mapped = fields.map(item => {
                 const name = pdfStructureStringValue(model.resolve(item));
-                return name === previous || name?.startsWith(previous + '.') ? encodeFormValue(next + name!.slice(previous.length)) : item;
+                return name === previous || name?.startsWith(previous + '.') ? encodeFormValue(next + name.slice(previous.length)) : item;
             });
             if (mapped.some((item, index) => item !== fields[index])) { entries.Fields = mapped; changed = true; }
         }
@@ -171,14 +209,14 @@ function rewriteFieldReferences(model: PdfDocumentModel, value: PdfValue, { prev
     return changed ? pdfDict(entries) : value;
 }
 
-export function validatePdfFormDefinition(model: PdfDocumentModel, command: PdfOperation) {
+export function validatePdfFormDefinition(model: PdfDocumentModel, command: FormFieldUpdate) {
     definitionChanges(model, command);
 }
 
-export function writePdfFormDefinition(model: PdfDocumentModel, command: PdfOperation, addObject: (...args: any[]) => any, nextRef: unknown) {
+export function writePdfFormDefinition(model: PdfDocumentModel, command: FormFieldUpdate, addObject: ObjectWriter['addObject'], nextRef: ObjectWriter['nextRef']) {
     const { current, widget, renamed, pages, calculations, appearances } = definitionChanges(model, command, nextRef);
     for(const [ref,stream] of appearances)addObject(ref,stream);
-    const replacements = new Map([current,...pages,...calculations, ...(widget && widget !== current ? [widget] : [])].map(({ ref, entries }) =>
+    const replacements = new Map<string, {ref:PdfRefValue; value:PdfValue}>([current,...pages,...calculations, ...(widget && widget !== current ? [widget] : [])].map(({ ref, entries }) =>
         [objectKey(ref.objectNumber, ref.generationNumber), { ref, value: pdfDict(entries) }]));
     if (renamed) for (const [key, object] of model.objects) {
         const replacement = replacements.get(key);
@@ -190,23 +228,24 @@ export function writePdfFormDefinition(model: PdfDocumentModel, command: PdfOper
 }
 // Field defaults live on the terminal field. Visibility and border paint are
 // widget-local. Never overwrite an appearance stream shared by another widget.
-function updateFieldSettings(model: PdfDocumentModel,field: PdfFormFieldSnapshot,current: { ref: import('@mokrew/document/pdf/syntax/pdfValues').PdfRefValue | null; entries: { [x: string]: PdfValue; }; },settings: Record<string, any>,changes: any[],appearances: any[],nextRef: (...args: any[]) => any){
-    if(!settings || typeof settings!=='object' || !['Tx','Ch','Btn'].includes(field.type!))throw new Error('请选择可修改的表单字段。');
+function updateFieldSettings(model: PdfDocumentModel, field: PdfFormFieldSnapshot, current: FieldUpdate,
+    settings: FieldSettings, changes: FieldUpdate[], appearances: Appearance[], nextRef?: ObjectWriter['nextRef']) {
+    if(!settings || typeof settings!=='object' || !field.type || !['Tx','Ch','Btn'].includes(field.type))throw new Error('请选择可修改的表单字段。');
     const entries=current.entries;
     const selected=field.widgets?.find(item=>item.id===settings.widgetId);
     if(!selected?.ref || (selected.flags??0)&(64|128|512))throw new Error('所选控件已锁定或发生变化。');
     const updated={...field};
     const widgets=new Map([[field.ref,current]]);
-    function dictionary(widget: import('../pdfTypes.js').PdfAnnotationSnapshot){
-        if(!widgets.has(widget.ref)){
-            const obj=fieldObject(model,widget.ref);
-            widgets.set(widget.ref,obj);
-            changes.push(obj);
-        }
-        return widgets.get(widget.ref)!.entries;
+    function dictionary(widget: PdfAnnotationSnapshot){
+        const existing = widgets.get(widget.ref);
+        if (existing) return existing.entries;
+        const obj = fieldObject(model,widget.ref);
+        widgets.set(widget.ref,obj);
+        changes.push(obj);
+        return obj.entries;
     }
     const primary=dictionary(selected);
-    const boolean=(key: string,mask: number)=>{
+    const boolean=(key: 'readOnly'|'required'|'multiline',mask: number)=>{
         if(settings[key]===undefined)return;
         if(typeof settings[key]!=='boolean')throw new Error('字段属性值无效。');
         entries.Ff=updated.flags=settings[key]?(updated.flags??0)|mask:(updated.flags??0)&~mask;
@@ -218,9 +257,9 @@ function updateFieldSettings(model: PdfDocumentModel,field: PdfFormFieldSnapshot
     }
     const {multiline,align,limit,number,style}=settings;
     if([multiline,align,limit,number,style].every(v=>v===undefined))return;
-    if(field.type!=='Tx' || field.flags! & (8192|1048576|16777216|33554432))throw new Error('此类字段不能直接更改文字格式。');
+    if(field.type!=='Tx' || (field.flags ?? 0) & (8192|1048576|16777216|33554432))throw new Error('此类字段不能直接更改文字格式。');
     if(multiline && (field.dateFormat || field.numberRule && number!==null))throw new Error('日期或数值字段应保持单行。');
-    if(multiline===false && [field.value,field.defaultValue].some(value=>/[\r\n]/u.test((value??'') as string)))throw new Error('请先处理已有换行。');
+    if(multiline===false && [field.value,field.defaultValue].some(value=>/[\r\n]/u.test(String(value??''))))throw new Error('请先处理已有换行。');
     boolean('multiline',4096);
     if(align!==undefined){
         if(![0,1,2].includes(align))throw new Error('请选择有效的文字对齐方式。');
@@ -234,16 +273,16 @@ function updateFieldSettings(model: PdfDocumentModel,field: PdfFormFieldSnapshot
     }
     if(number!==undefined){
         const actions=model.resolve(entries.AA);
-        const aa={...(actions as PdfDictValue)?.entries};
-        if((!field.numberRule && ['F','K','V'].some(k=>aa[k]!==undefined)) || field.dateFormat || number && updated.flags!&4096)
+        const aa:Entries = isPdfDict(actions) ? {...actions.entries} : {};
+        if((!field.numberRule && ['F','K','V'].some(k=>aa[k]!==undefined)) || field.dateFormat || number && (updated.flags ?? 0)&4096)
             throw new Error('已有格式或动作不能无损更改，已保留原设置。');
         if(number===null){
             delete aa.F;delete aa.K;delete aa.V;
             updated.numberRule=undefined;
         }else{
             const {min,max,precision}=number;
-            const literal=(n: unknown)=>Number.isFinite(n)&&/^-?\d+(?:\.\d+)?$/u.test(String(n));
-            if(!Number.isSafeInteger(precision)||precision<0||precision>12||[min,max].some(n=>n!==undefined&&!literal(n))||min>max)
+            const literal=(n: number)=>Number.isFinite(n)&&/^-?\d+(?:\.\d+)?$/u.test(String(n));
+            if(!Number.isSafeInteger(precision)||precision<0||precision>12||[min,max].some(n=>n!==undefined&&!literal(n))||min!==undefined && max!==undefined && min>max)
                 throw new Error('数值精度或上下界无效。');
             const format={separators:1,currency:'',prefix:true,parentheses:false,...field.numberRule?.format,precision};
             updated.numberRule={format,range:{min,max}};
@@ -260,18 +299,19 @@ function updateFieldSettings(model: PdfDocumentModel,field: PdfFormFieldSnapshot
     }
     if(style){
         const {ink,size,background,border,width,line}=style;
-        const color=(rgb: any[])=>Array.isArray(rgb)&&rgb.length===3&&rgb.every(v=>Number.isFinite(v)&&v>=0&&v<=1);
+        const color=(rgb: number[])=>Array.isArray(rgb)&&rgb.length===3&&rgb.every(v=>Number.isFinite(v)&&v>=0&&v<=1);
         if(!Number.isFinite(width)||width<0||width>50||!['S','D'].includes(line)||![ink,border,background].every(color)
             ||!Number.isFinite(size)||size<0||size>512)throw new Error('请检查字号、颜色和边框设置。');
         const plan=formTextAppearancePlan(model,field,field.value??'');
         updated.defaultAppearance='/'+plan.fontName+' '+size+' Tf '+ink.join(' ')+' rg';
         entries.DA=encodeFormValue(updated.defaultAppearance);
-        primary.MK=pdfDict({...(model.resolve(primary.MK) as PdfDictValue)?.entries,BG:background,BC:border});
+        const characteristics=model.resolve(primary.MK);
+        primary.MK=pdfDict({...(isPdfDict(characteristics) ? characteristics.entries : {}),BG:background,BC:border});
         primary.BS=pdfDict({W:width,S:pdfName(line),...(line==='D'?{D:[3]}:{})});
     }
     if([style,multiline,align,number].every(v=>v===undefined))return;
     const plan=formTextAppearancePlan(model,updated,field.value??'');
-    for(const widget of field.widgets!){
+    for(const widget of field.widgets ?? []){
         const obj=dictionary(widget);
         const ap=model.resolve(obj.AP);
         if(widget.appearanceCharacteristics?.rotation || widget.appearance?.normal?.some(item=>item.state))
@@ -283,7 +323,7 @@ function updateFieldSettings(model: PdfDocumentModel,field: PdfFormFieldSnapshot
         if(nextRef){
             const ref=nextRef();
             appearances.push([ref,stream]);
-            obj.AP=pdfDict({...(ap as PdfDictValue)?.entries,N:ref});
+            obj.AP=pdfDict({...(isPdfDict(ap) ? ap.entries : {}),N:ref});
         }
     }
 }

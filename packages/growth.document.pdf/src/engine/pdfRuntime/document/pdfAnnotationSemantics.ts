@@ -1,18 +1,18 @@
-import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { pdfNameValue, resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { isPdfDict, isPdfRef, type PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfExtensionDeclarations } from './pdfDocumentHeader.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 
-type Entries = Record<string, any>;
+type Entries = Record<string, PdfValue>;
 const styledBorders=new Set(['Circle','Ink','Line','Polygon','PolyLine','Square','Widget','Link','FreeText']);
 
 // Keep both declarations in the AST. The projection and the paint/flatten
 // paths must agree even for /BS << >> with its implicit width.
-type PaintSource = Pick<PdfDocumentModel,'objects'> & {version:string};
-export function usePdfBorderStyle(model: PdfDocumentModel|PaintSource,entries:Entries) {
-    const type=(resolvePdfValue(model.objects,entries.Subtype) as {value?: string} | undefined)?.value;
-    if (!styledBorders.has(type!) || !isPdfDict(resolvePdfValue(model.objects,entries.BS))) return false;
+export type BorderDocument = PdfDocumentModel | (Pick<PdfDocumentModel,'objects'> & {version:string | null});
+export function usePdfBorderStyle(model: BorderDocument,entries:Entries) {
+    const type=pdfNameValue(resolvePdfValue(model.objects,entries.Subtype));
+    if (!type || !styledBorders.has(type) || !isPdfDict(resolvePdfValue(model.objects,entries.BS))) return false;
     if (type==='FreeText' || type==='Link') {
         const version='version' in model ? model.version : effectivePdfVersion(model);
         return Number(version)>=(type==='FreeText'?1.7:1.2);
@@ -20,25 +20,25 @@ export function usePdfBorderStyle(model: PdfDocumentModel|PaintSource,entries:En
     return true;
 }
 
-export function pdfMarkupData(model:PdfDocumentModel,raw:unknown) {
+export function pdfMarkupData(model:PdfDocumentModel,raw:PdfValue | undefined) {
     const dict=model.resolve(raw);
     if (dict==null) return;
     const entries=isPdfDict(dict)?dict.entries:undefined;
-    const subtype=(model.resolve(entries?.Subtype) as { value?: string })?.value;
-    const type=(model.resolve(entries?.Type) as { value?: string })?.value;
+    const subtype=pdfNameValue(model.resolve(entries?.Subtype)) ?? undefined;
+    const type=pdfNameValue(model.resolve(entries?.Type)) ?? undefined;
     const version=Number(effectivePdfVersion(model));
     const reject=(reason:string)=>({subtype,valid:false,reason});
-    if (type!=='ExData') return reject('type');
+    if (!entries || type!=='ExData') return reject('type');
     if (version<1.7) return reject('version');
     if (subtype==='Markup3D') {
-        const target=model.resolve(entries!['3DA']);
-        if (!(typeof target==='string' || isPdfDict(target) && (model.resolve(target.entries.Subtype) as { value?: string })?.value==='3D'))
+        const target=model.resolve(entries['3DA']);
+        if (!(typeof target==='string' || isPdfDict(target) && pdfNameValue(model.resolve(target.entries.Subtype))==='3D'))
             return reject('3DA');
-        if (!isPdfDict(model.resolve(entries!['3DV']))) return reject('3DV');
+        if (!isPdfDict(model.resolve(entries['3DV']))) return reject('3DV');
     } else if (subtype==='MarkupGeo' || subtype==='3DM') {
         if (version<2 && !pdfExtensionDeclarations(model).some(x=>x.prefix==='ADBE' &&
-            [3,5,8].includes(x.level as number) && x.versionMatches && x.revisionMatches!==false)) return reject('extension');
-        if (subtype==='3DM' && (!isPdfRef(entries!.M3DREF) || !isPdfDict(model.resolve(entries!.M3DREF))))
+            x.level != null && [3,5,8].includes(x.level) && x.versionMatches && x.revisionMatches!==false)) return reject('extension');
+        if (subtype==='3DM' && (!isPdfRef(entries.M3DREF) || !isPdfDict(model.resolve(entries.M3DREF))))
             return reject('M3DREF');
     } else return reject('subtype');
     return {subtype,valid:true};

@@ -2155,49 +2155,19 @@ export interface PdfStandardAuthenticationResult {
   authenticatedAs: 'user' | 'owner';
 }
 
-type PdfEditorCommandKind =
-  | keyof PdfAnnotationInputs
-  | 'pdf.addAttachment' | 'pdf.addEmbeddedMedia'
-  | 'pdf.addFormField'
-  | 'pdf.addImage' | 'pdf.addImageWatermark'
-  | 'pdf.addNamedDestination' | 'pdf.addOutlineItem'
-  | 'pdf.addReusableForm'
-  | 'pdf.addVectorShape' | 'pdf.appendText'
-  | 'pdf.applyOptionalContentConfiguration' | 'pdf.clearTextStyle'
-  | 'pdf.deleteAttachment' | 'pdf.deleteFormInstance' | 'pdf.deleteImage'
-  | 'pdf.deleteNamedDestination' | 'pdf.deleteOutlineItem' | 'pdf.deletePage'
-  | 'pdf.deletePageLabelRange' | 'pdf.deleteVectorPath' | 'pdf.detachFormInstance'
-  | 'pdf.duplicateFormField' | 'pdf.duplicatePage' | 'pdf.editOcrBlock'
-  | 'pdf.executeFormAction' | 'pdf.groupVectorShapes' | 'pdf.importAnnotations'
-  | 'pdf.importFormData' | 'pdf.importPages' | 'pdf.insertBlankPage'
-  | 'pdf.keepPages' | 'pdf.moveOutlineItem'
-  | 'pdf.movePage' | 'pdf.moveVectorShape' | 'pdf.orderVectorShape'
-  | 'pdf.placeReusableForm' | 'pdf.reflowTextBlock' | 'pdf.removePageDecoration'
-  | 'pdf.removePageWatermark' | 'pdf.replaceImage' | 'pdf.replaceImageDefinition'
-  | 'pdf.replaceImageOccurrence' | 'pdf.replaceText' | 'pdf.replaceTextWithFont'
-  | 'pdf.resetForm' | 'pdf.restoreObjectGraph'
-  | 'pdf.setAttachmentCollectionValues' | 'pdf.setAttachmentThumbnail'
-  | 'pdf.setCatalogMetadata' | 'pdf.setClassic3dNodeVisibility' | 'pdf.setClassic3dPlacement'
-  | 'pdf.setCollectionFolderThumbnail' | 'pdf.setCollectionFolderValues' | 'pdf.setDocumentPartRanges'
-  | 'pdf.setFormAction' | 'pdf.setFormFieldValue' | 'pdf.setFormInstanceFill'
-  | 'pdf.setImageCrop' | 'pdf.setImageOpacity' | 'pdf.setImagePlacement'
-  | 'pdf.setLegacyProcessCurve' | 'pdf.setModelAnimationSpeed' | 'pdf.setModelMeasurementCaption'
-  | 'pdf.setOpenView' | 'pdf.setOptionalContentBaseState' | 'pdf.setOptionalContentGroupLocked'
-  | 'pdf.setOptionalContentGroupVisibility' | 'pdf.setOutlineItemOpen' | 'pdf.setPageBackground'
-  | 'pdf.setPageGeometry' | 'pdf.setPageLabelRange' | 'pdf.setPagePresentation'
-  | 'pdf.setPageTabOrder' | 'pdf.setProcessScreenOrigin' | 'pdf.setRequirementPenalty'
-  | 'pdf.setRichMediaInitialView' | 'pdf.setSignatureAppearance' | 'pdf.setStructureElement'
-  | 'pdf.setStructureOrder' | 'pdf.setStructureTableHeaders' | 'pdf.setTextBlockGeometry'
-  | 'pdf.setTextStyle' | 'pdf.setVectorOutline' | 'pdf.setVectorVertices'
-  | 'pdf.setViewerPreferences' | 'pdf.stitchPages' | 'pdf.tagContent'
-  | 'pdf.transformFormInstance' | 'pdf.transformPageContent' | 'pdf.transformVectorShape'
-  | 'pdf.ungroupVectorShapes' | 'pdf.updateAttachment'
-  | 'pdf.updateFormField'
-  | 'pdf.updateNamedDestination' | 'pdf.updateOutlineItem'
-  | 'pdf.useDefaultProcessScreen'
-  | 'pdf.writeContentsPage' | 'pdf.writeOcrEditableBlocks' | 'pdf.writeOcrTextLayer';
+type PdfEditorCommandKind = keyof PdfEditorInputs
+  | 'pdf.setPagePresentation' | 'pdf.setStructureElement' | 'pdf.setPageTabOrder'
+  | 'pdf.setStructureTableHeaders' | 'pdf.setOpenView' | 'pdf.restoreObjectGraph'
+  | 'pdf.addEmbeddedMedia' | 'pdf.setDocumentPartRanges' | 'pdf.setStructureOrder'
+  | 'pdf.setPageGeometry';
 
 interface PdfEditorInputs extends PdfAnnotationInputs {
+  'pdf.deleteFormFields': import('./editing/pdfFlattenEditing.js').FieldSelection;
+  'pdf.flattenFields': import('./editing/pdfFlattenEditing.js').FieldSelection;
+  'pdf.flattenAnnotations': import('./editing/pdfFlattenEditing.js').AnnotationSelection;
+  'pdf.updateFormField': import('./editing/pdfFormDefinitionEditing.js').FormFieldUpdate;
+  'pdf.addFormField': import('./editing/pdfFormFieldCreation.js').NewFormField;
+  'pdf.duplicateFormField': import('./editing/pdfFormFieldCreation.js').DuplicateFormField;
   'pdf.setFormFieldValue': import('./editing/pdfFormEditingValues.js').FillField;
   'pdf.resetForm': import('./editing/pdfFormEditingValues.js').ResetFields;
   'pdf.executeFormAction': import('./editing/pdfFormEditingValues.js').ExecuteAction;

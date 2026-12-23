@@ -380,7 +380,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         planPdfFormAction(model, command);
         return;
     }
-    if (isPdfFlattenCommand(command.kind)) {
+    if (isPdfFlattenCommand(command)) {
         planPdfFlatten(model, command);
         return;
     }
@@ -1083,7 +1083,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
         else if (command.kind === 'pdf.setFormAction') {
             for(const {ref,value} of planPdfFormAction(model,command))addObject(ref,value);
         }
-        else if (isPdfFlattenCommand(command.kind)) {
+        else if (isPdfFlattenCommand(command)) {
             writePdfFlatten(model, command, addObject, addContentStream, () => ref(nextObjectNumber++));
         }
         else if (command.kind === 'pdf.setFormFieldValue' || command.kind === 'pdf.resetForm' || command.kind === 'pdf.executeFormAction') {

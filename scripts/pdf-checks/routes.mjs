@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync} from 'node:fs';
 import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import ts from 'typescript';
 import {save,sha,engine,parse,compile,sample} from './support/runtime.mjs';
 
@@ -162,22 +163,17 @@ test('PDF-K-011/020/031 all built document tools, operations and PDF views must 
   const block=service.slice(starts,service.indexOf("const renderDocument = (",starts));
   assert.ok(starts>0 && block.includes('readPdfSnapshot('));
   assert.equal(block.match(/pdfQuery\(/gu)?.length,2);
-  // The saved workbook branch rechecks its source file on disk after each read.
+  // All disk projections run inside the same access and version check.
   const savedWorkbook=block.indexOf('await readWorkbookAst(args, { id, ...document }');
   const endWorkbook=block.indexOf(' : await provider.project(id, { ...readRequest(',savedWorkbook);
   assert.ok(savedWorkbook>block.indexOf('await pdfQuery({ id, ...document }') && endWorkbook>savedWorkbook);
   const workbookOnly=block.slice(savedWorkbook,endWorkbook);
   assert.doesNotMatch(workbookOnly,/pdf/iu);
-  const versionCheck='versionOf(this.files.readFileSync(path))';
-  assert.ok(workbookOnly.includes(versionCheck));
-  const savedVersion='versionOf(this.files.readFileSync(saved.path))';
-  assert.equal(block.split(savedVersion).length,3);
-  assert.equal(block.split(versionCheck).length,2);
-  assert.ok(block.includes(savedVersion+' !== version'));
-  assert.ok(block.includes(savedVersion+' !== saved.version'));
+  assert.equal(block.match(/this\.readSavedTarget\(/gu)?.length,4);
+  assert.ok(block.includes('this.readSavedTarget(path, context, async ({ id, ...document }, provider)'));
   const pdfBody=block.slice(block.indexOf('const pdfQuery ='),savedWorkbook);
   assert.doesNotMatch(pdfBody,/readFileSync|\.serialize\(|createPreviewSnapshot|extractPdf/u);
-  assert.doesNotMatch(block.replaceAll(savedVersion,'').replace(versionCheck,''),/readFileSync|\.serialize\(|createPreviewSnapshot|extractPdf/u);
+  assert.doesNotMatch(block,/readFileSync|\.serialize\(|createPreviewSnapshot|extractPdf/u);
   const reference=source('growth.documents','reference-selection');
   const selection=source('growth.document.pdf','engine/pdfRuntime/document/pdfReferenceSelection');
   const branch=format.slice(format.indexOf("if (request.view === 'pdf-agent-ast'"),format.indexOf('return readPdfAgentAst(snapshot, selector, options);'));
@@ -192,6 +188,50 @@ test('PDF-K-011/020/031 all built document tools, operations and PDF views must 
     goal:['saved path only','readPdfSnapshot / readPdfAgentAst','snapshot','access-resources'],
     replay:['document and command digests','history / editPdfDocumentAst','revision','active-boundaries']};
   save('routes',report);
+});
+
+test('Saved projections must recheck access before reading a changed file and always close their isolated session', async()=>{
+  const {Documents}=await import(pathToFileURL(resolve(tree,'growth.documents/dist/documents.js')).href);
+  for (const format of ['pdf','xlsx','docx','pptx']) {
+    for (const outcome of ['stable','changed','revoked']) {
+      const path='saved.'+format, events=[];
+      const documents=Object.create(Documents.prototype);
+      let projected=false;
+      documents.documentReadPath=()=>{
+        events.push('authorize');
+        return projected && outcome==='revoked' ? undefined : path;
+      };
+      documents.files={readFileSync(file) {
+        assert.equal(file,path);
+        events.push('read');
+        return Buffer.from(projected && outcome==='changed' ? 'updated' : 'original');
+      }};
+      let opened;
+      documents.provider=()=>({
+        probe:()=>true,
+        open({id,isolatedRead}) {
+          assert.equal(isolatedRead,true);
+          opened=id;
+          events.push('open');
+        },
+        close(id) {
+          assert.equal(id,opened);
+          events.push('close');
+        },
+      });
+      const result=documents.readSavedTarget(path,{signal:new AbortController().signal},async source=>{
+        assert.equal(source.format,format);
+        assert.equal(source.id,opened);
+        events.push('project');
+        projected=true;
+        return 'snapshot';
+      });
+      if (outcome==='stable') assert.equal(await result,'snapshot');
+      if (outcome==='changed') await assert.rejects(result,{code:format==='xlsx'?'XLSX_STALE_READ':'DOCUMENT_STALE_READ'});
+      if (outcome==='revoked') await assert.rejects(result,/读取路径已变化/u);
+      assert.deepEqual(events,['authorize','read','open','project','authorize',...(outcome==='revoked'?[]:['read']),'close']);
+    }
+  }
 });
 
 // Inventory every dispatched operation, including commands recognized by separate
@@ -256,7 +296,7 @@ const writers={
 function auditWrites(extra=[]) {
   const names=new Set(),edges=[],seen=new Map();
   const root=resolve(tree,'growth.document.pdf','dist');
-  const selectors=split('pdfDocumentEditor pdfDocumentSession pdfOptionalContentEditing pdfStructureEditing pdfFlattenEditing');
+  const selectors=split('pdfDocumentEditor pdfDocumentSession pdfOptionalContentEditing pdfStructureEditing pdfFlattenEditing pdfOutlineEditing pdfNamedDestinationEditing pdfImagePlacementEditing');
   const relevant=new RegExp(Object.keys(writers).join('|'),'u');
   const files=readdirSync(root,{recursive:true}).filter(f=>f.endsWith('.js')).map(f=>[
     f.replaceAll('\\','/').replace(/^engine\/pdfRuntime\//u,'').slice(0,-3),readFileSync(resolve(root,f),'utf8')]);
