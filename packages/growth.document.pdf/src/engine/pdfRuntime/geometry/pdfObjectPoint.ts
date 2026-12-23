@@ -1,20 +1,19 @@
+import type { PdfHitClip, PdfPathHit, PdfImageResourceSnapshot } from '../pdfTypes.js';
 import { invertPdfMatrix } from './pdfGeometry.js';
 
 type Point = readonly [number,number];
-type Matrix = [number,number,number,number,number,number];
-type Clip = { points:number[]; matrix:Matrix; rule:'evenodd'|'nonzero' };
-type Stroke = { width:number; cap:number; join:number; miter:number; dash:number[]; phase:number };
-type Path = { points:number[]; matrix:Matrix; clips:Clip[]; fill?:Clip['rule']; stroke?:Stroke };
-type Image = { transform:Matrix; opacity?:number; hitClips?:Clip[]|null };
+type Path = Pick<PdfPathHit, 'points' | 'matrix' | 'clips' | 'fill' | 'stroke'>;
+type Image = Pick<PdfImageResourceSnapshot, 'transform' | 'opacity' | 'hitClips'>;
 
 export type PdfObjectHitContext = Pick<CanvasRenderingContext2D,
   'save'|'restore'|'resetTransform'|'beginPath'|'moveTo'|'lineTo'|'bezierCurveTo'|'closePath'|
   'lineWidth'|'lineJoin'|'lineCap'|'miterLimit'|'lineDashOffset'|'setLineDash'> & {
-    isPointInPath(x:number,y:number,rule:Clip['rule']):boolean;
+    isPointInPath(x:number,y:number,rule:PdfHitClip['rule']):boolean;
     isPointInStroke(x:number,y:number):boolean;
   };
 
-function local([x,y]:Point,matrix:Matrix):Point|undefined {
+function local([x,y]:Point,matrix:readonly number[] | undefined):Point|undefined {
+  if (!matrix || matrix.length!==6) return;
   const inverse=invertPdfMatrix(matrix);
   if(!inverse)return;
   const [a,b,c,d,e,f]=inverse;
@@ -38,11 +37,8 @@ function replay(context:PdfObjectHitContext,points:number[]) {
   return points.length>0;
 }
 
-const caps=['butt','round','square'] as const;
-const joins=['miter','round','bevel'] as const;
-
 export function pdfObjectPoint(context:PdfObjectHitContext,point:Point,item:Path|Image) {
-  const clips='transform' in item ? item.hitClips : item.clips;
+  const clips='points' in item ? item.clips : item.hitClips;
   if(clips===null)return false;
   context.save();
   try {
@@ -51,7 +47,7 @@ export function pdfObjectPoint(context:PdfObjectHitContext,point:Point,item:Path
       const p=local(point,clip.matrix);
       if(!p || !replay(context,clip.points) || !context.isPointInPath(p[0],p[1],clip.rule))return false;
     }
-    if('transform' in item) {
+    if(!('points' in item)) {
       const p=local(point,item.transform);
       return !!p && (item.opacity??1)>0 && p[0]>=0 && p[1]>=0 && p[0]<=1 && p[1]<=1;
     }
@@ -60,10 +56,10 @@ export function pdfObjectPoint(context:PdfObjectHitContext,point:Point,item:Path
     if(item.fill && context.isPointInPath(p[0],p[1],item.fill))return true;
     const stroke=item.stroke;
     if(!stroke)return false;
-    const [a,b,c,d]=item.matrix;
+    const [a=0,b=0,c=0,d=0]=item.matrix;
     context.lineWidth=stroke.width || 1/Math.max(.01,Math.hypot(a,b),Math.hypot(c,d));
-    context.lineCap=caps[stroke.cap]??'butt';
-    context.lineJoin=joins[stroke.join]??'miter';
+    context.lineCap=stroke.cap;
+    context.lineJoin=stroke.join;
     context.miterLimit=stroke.miter||10;
     context.setLineDash(stroke.dash);
     context.lineDashOffset=stroke.phase||0;

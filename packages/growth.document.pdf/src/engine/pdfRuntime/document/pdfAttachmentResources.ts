@@ -1,3 +1,4 @@
+import type { PdfAnnotationSnapshot, PdfEmbeddedFileSnapshot, PdfPreviewSnapshot } from '../pdfTypes.js';
 import {randomUUID} from 'node:crypto';
 
 export type AttachmentBinding=(resource:string)=>string;
@@ -40,38 +41,29 @@ class PdfAttachmentResources {
 
 export const attachmentResources=new PdfAttachmentResources();
 
-type Row=Record<string,unknown>;
-function bindId(value:Row,key:string,bind:AttachmentBinding):Row {
-    const resource=value[key];
-    return typeof resource==='string' ? {...value,[key]:bind(resource)} : value;
-}
-
-export function bindPdfAttachment(value:Row,bind:AttachmentBinding):Row {
-    const result=bindId(value,'resourceId',bind);
+export function bindPdfAttachment(value: PdfEmbeddedFileSnapshot, bind: AttachmentBinding): PdfEmbeddedFileSnapshot {
+    const {resourceId, relatedFiles, macintosh}=value;
     return {
-        ...result,
-        ...(Array.isArray(value.relatedFiles) ? {
-            relatedFiles:value.relatedFiles.map(entry=>bindId(entry,'resourceId',bind)),
-        } : {}),
-        ...(value.macintosh ? {macintosh:bindId(value.macintosh as Row,'resourceForkId',bind)} : {}),
+        ...value,
+        ...(typeof resourceId==='string' ? {resourceId:bind(resourceId)} : {}),
+        ...(relatedFiles ? {relatedFiles:relatedFiles.map(file=>({...file,resourceId:bind(file.resourceId)}))} : {}),
+        ...(macintosh?.resourceForkId!==undefined
+            ? {macintosh:{...macintosh,resourceForkId:bind(macintosh.resourceForkId)}} : {}),
     };
 }
-export function bindPdfFileAnnotation(value:Row,bind:AttachmentBinding):Row {
-    if (!value.fileAttachment) return value;
-    return {...value,fileAttachment:bindPdfAttachment(value.fileAttachment as Row,bind)};
+
+export function bindPdfFileAnnotation(value: PdfAnnotationSnapshot, bind: AttachmentBinding): PdfAnnotationSnapshot {
+    const attachment=value.fileAttachment;
+    if (!attachment) return value;
+    return {...value,fileAttachment:{...attachment,resourceId:bind(attachment.resourceId)}};
 }
 
-export function bindPdfPreviewAttachments<T extends Row>(snapshot:T,bind:AttachmentBinding):T {
-    const annotations=(rows:Row[])=>rows.map(item=>bindPdfFileAnnotation(item,bind));
+export function bindPdfPreviewAttachments(snapshot: PdfPreviewSnapshot, bind: AttachmentBinding): PdfPreviewSnapshot {
+    const annotations=(rows:PdfAnnotationSnapshot[])=>rows.map(item=>bindPdfFileAnnotation(item,bind));
     return {
         ...snapshot,
-        ...(Array.isArray(snapshot.attachments) ? {
-            attachments:snapshot.attachments.map(item=>bindPdfAttachment(item,bind)),
-        } : {}),
-        ...(Array.isArray(snapshot.annotationIndex) ? {annotationIndex:annotations(snapshot.annotationIndex)} : {}),
-        ...(Array.isArray(snapshot.pages) ? {
-            pages:snapshot.pages.map(page=>Array.isArray(page.annotations)
-                ? {...page,annotations:annotations(page.annotations)} : page),
-        } : {}),
+        attachments:snapshot.attachments.map(item=>bindPdfAttachment(item,bind)),
+        ...(snapshot.annotationIndex ? {annotationIndex:annotations(snapshot.annotationIndex)} : {}),
+        pages:snapshot.pages.map(page=>({...page,annotations:annotations(page.annotations)})),
     };
 }

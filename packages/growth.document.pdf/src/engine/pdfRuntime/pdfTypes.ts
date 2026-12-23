@@ -349,13 +349,7 @@ export interface PdfOutlineItemSnapshot {
   id?: string;
 }
 
-export interface PdfEmbeddedFileSnapshot {
-  id: string;
-  filename?: string;
-  description?: string;
-  contentType?: string;
-  size?: number;
-}
+export type PdfEmbeddedFileSnapshot = ReturnType<typeof import('./document/pdfAttachmentStructure.js').extractPdfAttachments>[number];
 
 export interface PdfAnnotationSnapshot {
   [key: string]: unknown;
@@ -1520,7 +1514,7 @@ export interface PdfHitClip {
   points: number[];
   matrix: number[];
   rule: 'nonzero' | 'evenodd';
-  source?: PdfHitSource;
+  source?: PdfHitSource & { startOperatorIndex: number };
 }
 export interface PdfPathHit {
   points: number[];
@@ -1978,6 +1972,8 @@ export interface PdfPageSnapshot {
 }
 
 export interface PdfPreviewSnapshot {
+  attachments: PdfEmbeddedFileSnapshot[];
+  annotationIndex?: PdfAnnotationSnapshot[];
   [field: string]: unknown;
   kind: 'pdf-preview';
   path: string;
@@ -1992,6 +1988,7 @@ export interface PdfPreviewSnapshot {
 }
 
 export interface PdfPreviewPageSnapshot {
+  annotations: PdfAnnotationSnapshot[];
   pageNumber: number;
   width: number;
   height: number;

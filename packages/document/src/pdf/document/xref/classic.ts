@@ -1,4 +1,4 @@
-import type { PdfValue, PdfXrefSectionSource } from '../../syntax/valueTypes.js';
+import type { PdfValue, PdfRawXrefEntry, PdfXrefSectionSource } from '../../syntax/valueTypes.js';
 import { PdfObjectParser } from '../../syntax/objectParser/pdfObjectParser.js';
 import { pdfNumericValue as numericValue } from '../../syntax/pdfValueAccessors.js';
 import { isPdfDict, objectKey } from '../../syntax/pdfValues.js';
@@ -49,7 +49,7 @@ export function parseClassicXrefSection(buffer: Buffer, startOffset: number, sou
     }
     const text = options.tableText?.() ?? buffer.toString('latin1');
     let cursor = startOffset + 4;
-    const entries = new Map();
+    const entries = new Map<string, PdfRawXrefEntry>();
     while (cursor < text.length) {
         const first = readToken(text, cursor);
         cursor = first.next;

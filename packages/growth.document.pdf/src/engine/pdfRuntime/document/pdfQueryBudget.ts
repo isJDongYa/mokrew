@@ -1,3 +1,5 @@
+import { record } from '@mokrew/contracts/schema';
+
 type Data = Record<string, unknown>;
 type Signal = Pick<AbortSignal, 'throwIfAborted'>;
 
@@ -42,7 +44,7 @@ export function pdfQueryBudget(request:Data, parent?:Signal, snapshot?:object) {
     signal.throwIfAborted();
     const hide = (key:string, value:unknown) => readOnly &&
       (key === 'editTarget' || key === 'editTargets' || key === 'blockTarget' || key === 'replacementTarget') ? undefined : value;
-    const section = result.section as Data | undefined;
+    const section = result.section === undefined ? undefined : record(result.section);
     const source = section ?? result;
     const key = section || Array.isArray(source.items) ? 'items'
       : result.scope === 'content-stream' && Array.isArray(source.nodes) ? 'nodes'
@@ -74,7 +76,7 @@ export function pdfQueryBudget(request:Data, parent?:Signal, snapshot?:object) {
       if (!json) throw Object.assign(new RangeError('PDF 查询字节上限不足，请提高上限或缩小范围'),
         {code:'PDF_QUERY_BYTES'});
     }
-    const detached = JSON.parse(json);
+    const detached = record(JSON.parse(json), 'PDF 查询结果');
     signal.throwIfAborted();
     if(snapshot) {
       const prior=pdfQueryUsage(snapshot);

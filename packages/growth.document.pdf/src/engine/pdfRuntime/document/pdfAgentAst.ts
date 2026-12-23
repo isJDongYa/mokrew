@@ -16,7 +16,7 @@ import { pdfTableBoundaryReview } from './pdfTableBoundaryReview.js';
 import type { PdfObjectHitContext } from '../geometry/pdfObjectPoint.js';
 import type { AttachmentBinding } from './pdfAttachmentResources.js';
 import { record } from '@mokrew/contracts/schema';
-import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfValue, type PdfStreamValue, isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfVersionDeclarations } from '@mokrew/document/pdf/document/pdfVersion';
 import { readPdfAstContentStream, readPdfAstOperation, readPdfPageContentMember } from './pdfDocumentAst.js';
 import type { createPdfDocumentAst } from './pdfDocumentAst.js';
@@ -65,12 +65,14 @@ type PdfExpansion = {
   complete?:boolean;
   nextOffset?:number;
 };
-function expand(value:unknown, request:Record<string,unknown>, changed?:boolean):PdfExpansion {
+function expand(value:PdfValue | undefined, request:Record<string,unknown>, changed?:boolean):PdfExpansion {
   if (request.path===undefined) return {};
-  const path=request.path;
-  if (!Array.isArray(path) || path.length>16 || path.some(key=>typeof key==='string'
-    ? key.length>512 : !Number.isSafeInteger(key) || key<0)) throw new RangeError('PDF 节点展开路径无效');
-  let entry:any=value;
+  const rawPath: readonly unknown[] | undefined=Array.isArray(request.path) ? request.path : undefined;
+  if (!rawPath || rawPath.length>16 || !rawPath.every((key): key is string | number =>
+    typeof key==='string' ? key.length<=512 : typeof key==='number' && Number.isSafeInteger(key) && key>=0))
+    throw new RangeError('PDF 节点展开路径无效');
+  const path=[...rawPath];
+  let entry:PdfValue | Buffer | undefined=value;
   const missing=()=>{ throw new RangeError('PDF 节点展开路径不存在'); };
   for (const key of path) {
     if (isPdfStream(entry)) {
@@ -102,7 +104,7 @@ function expand(value:unknown, request:Record<string,unknown>, changed?:boolean)
     return page('dict',keys.length,keys.slice(offset,offset+limit).map(key=>({key,value:previewValue(entry.entries[key],2)})));
   }
   if (Array.isArray(entry)) return page('array',entry.length,entry.slice(offset,offset+limit).map(item=>previewValue(item,2)));
-  return page(entry?.kind ?? typeof entry,1,offset===0?[previewValue(entry)]:[]);
+  return page(typeof entry==='object' ? entry.kind : typeof entry,1,offset===0?[previewValue(entry)]:[]);
 }
 
 // Raw inspection can locate any instruction. Only an actual, unique editable
@@ -188,6 +190,12 @@ function inspectPage(ast: PdfAst, page: number) {
   };
 }
 
+function pendingContent(value: PdfValue): PdfStreamValue {
+  if (!isPdfStream(value)) throw new Error('Missing stream for a pending PDF content edit');
+  const {Length, Filter, DecodeParms, DP, F, FFilter, FDecodeParms, DL, ...entries}=value.dict.entries;
+  return {...value, dict:{kind:'dict', entries}};
+}
+
 function inspectObject(ast: PdfAst, ref: PdfRef) {
   const object = ast.objectNodes.get(objectKey(ref.objectNumber, ref.generationNumber));
   if (!object) throw new RangeError('PDF 对象不存在或已失效');
@@ -195,8 +203,7 @@ function inspectObject(ast: PdfAst, ref: PdfRef) {
   return { ref, nodeId: object.meta.nodeId,
     handle:{documentId:ast.documentId,revision:ast.revision,nodeId:object.meta.nodeId}, source: object.meta.sourceAnchor,
     value: changed ? { kind:'stream', encodedLength:'pending', operations:changed.nodes.length,
-      dictionary:previewValue({kind:'dict',entries:Object.fromEntries(Object.entries((object.value as any).dict.entries)
-        .filter(([key])=>!['Length','Filter','DecodeParms','DP','F','FFilter','FDecodeParms','DL'].includes(key)))}) } : previewValue(object.value) };
+      dictionary:previewValue(pendingContent(object.value).dict) } : previewValue(object.value) };
 }
 
 type Options = { filePath?:string; environmentBonds?:PdfEnvironment; signal?:Pick<AbortSignal,'throwIfAborted'>; readOnly?:boolean; access?:PdfReadAccess; bindAttachment?:AttachmentBinding; hitContext?:PdfObjectHitContext };
@@ -304,8 +311,7 @@ function query(ast: PdfAst, value: unknown, options: Options) {
     const key=objectKey(ref.objectNumber,ref.generationNumber);
     const current=ast.objectNodes.get(key)!.value;
     const changed=ast.contentStreams.has(key);
-    const data=changed ? {...(current as Record<string, any>),dict:{kind:'dict',entries:Object.fromEntries(Object.entries((current as Record<string, any>).dict.entries)
-      .filter(([name])=>!['Length','Filter','DecodeParms','DP','F','FFilter','FDecodeParms','DL'].includes(name)))}} : current;
+    const data=changed ? pendingContent(current) : current;
     const expansion=expand(data,request,changed);
     const section=expansion.section;
     if (section?.kind==='bytes' && section.path.length===1 && section.path[0]==='data'
@@ -399,7 +405,7 @@ function query(ast: PdfAst, value: unknown, options: Options) {
     const result = readPdfAstOperation(ast, request.nodeId,options.signal);
     if (!result?.operation) throw new RangeError('PDF 内容流节点不存在或已失效');
     return { ...identity, scope, ref: result.ref, node: inspectOperation(result.operation, result.operatorIndex, ast,textTargets(ast,result.ref,options)),
-      ...expand(result.operation.operands,request) };
+      ...expand([...result.operation.operands],request) };
   }
   if (scope !== 'content-stream' && scope !== 'object') {
     const result=readPdfSemanticAst(ast,request,options);

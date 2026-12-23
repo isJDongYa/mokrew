@@ -1,5 +1,4 @@
 import type { PdfEnvironment } from '../pdfTypes.js';
-import type { PdfEmbeddedFileSnapshot } from '../pdfTypes.js';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { resolvePdfValue, pdfDictValue, pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -229,7 +228,7 @@ export function readPdfFileAttachmentBytes(document: FileLookup, fileSpecValue: 
     const { stream } = context.embedded;
     return { filename: context.filename, contentType: context.contentType, bytes: Buffer.from(decodePdfEmbeddedStreamData(document.objects, stream)) };
 }
-export function extractPdfAttachments(document: PdfDocumentModel): PdfEmbeddedFileSnapshot[] {
+export function extractPdfAttachments(document: PdfDocumentModel) {
     const inCollection=Boolean(pdfStructureResolvedDict(document,document.catalog.entries.Collection)?.entries.Folders);
     return collectPdfAttachmentContexts(document).map(({ id, resourceId, filename, description, contentType, size, association, associations, encryptedPayload, nameTreeKey, relatedFiles, macintosh, fileSpec, fileSpecRef, embedded }) => {
         const prefix=inCollection ? /^<(\d+)>/u.exec(pdfStructureStringValue(nameTreeKey) ?? '') : undefined;

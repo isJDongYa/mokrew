@@ -18,12 +18,30 @@ const {applyPdfDocumentAstMutation,compilePdfDocumentAst}=await engine('document
 const {pdfDict,pdfRef,maxPdfObjectNumber}=await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 
 function letterClip() {
-  const base=parse(sample(atlas)),page=base.model.getPageTree().pages[0],at=maxPdfObjectNumber(base.model)+1;
-  const text=[
+  return withPageStreams([
     'q BT /F1 90 Tf 7 Tr 48 105 Td (O) Tj\n',
     '140 0 Td (O) Tj ET 1 0 0 rg 0 0 300 200 re f Q\n',
     '0 0 1 RG 6 w 32 230 m 180 330 l S\n',
-  ];
+  ]);
+}
+
+test('PDF point selection follows round and square stroke ends and the bevel join',()=>setup(async ctx=>{
+  const bytes=withPageStreams([
+    'q 20 w 1 J 50 70 m 130 70 l S Q\n',
+    'q 20 w 2 J 50 120 m 130 120 l S Q\n',
+    'q 20 w 2 j 50 170 m 130 170 l 130 230 l S Q\n',
+  ]);
+  const file=join(ctx.project,'stroke-styles.pdf');
+  writeFileSync(file,bytes);
+  const {id}=await ctx.send('document.open',{path:file,editor:true});
+  for (const [x,y,expected] of [[44,70,1],[42,78,0],[42,128,1],[39,120,0],[134,167,1],[138,162,0]]) {
+    const {items}=await ctx.query(id,'objects',{page:1,point:[x,y]});
+    assert.equal(items.length,expected,'stroke at '+x+','+y);
+  }
+}));
+
+function withPageStreams(text) {
+  const base=parse(sample(atlas)),page=base.model.getPageTree().pages[0],at=maxPdfObjectNumber(base.model)+1;
   const streams=text.map((text,i)=>({ref:pdfRef(at+i),value:{kind:'stream',dict:pdfDict({}),data:Buffer.from(text,'latin1')}}));
   const value=pdfDict({...page.dict.entries,Contents:streams.map(s=>s.ref)});
   return compilePdfDocumentAst(applyPdfDocumentAstMutation(base,{objects:[...streams,{ref:page.pageRef,value}]}));

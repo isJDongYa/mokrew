@@ -1,5 +1,5 @@
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
-import type { PdfEnvironment, PdfFormFieldSnapshot } from '../pdfTypes.js';
+import type { PdfEnvironment, PdfFormFieldSnapshot, PdfImageResourceSnapshot, PdfPathHit, PdfFormHit } from '../pdfTypes.js';
 import { unlabelledOutlines } from './pdfTextSource.js';
 import {bindPdfAttachment,bindPdfFileAnnotation,type AttachmentBinding} from './pdfAttachmentResources.js';
 import { inspectPdfClipImpact } from '../editing/pdfPageVectorEditing.js';
@@ -114,9 +114,30 @@ function normalized(value:string,form:unknown) {
   return {text,start:(i:number)=>starts[i] ?? value.length,end:(i:number)=>ends[i-1] ?? 0};
 }
 
+type PageObject =
+  | { type: 'image'; item: PdfImageResourceSnapshot }
+  | { type: 'path'; item: PdfPathHit }
+  | { type: 'form'; item: PdfFormHit };
+
+function* pageObjects(page: {images: PdfImageResourceSnapshot[]; pathHits?: PdfPathHit[]; formHits?: PdfFormHit[]}): Generator<PageObject> {
+  for (const item of page.images) yield {type:'image',item};
+  for (const item of page.pathHits ?? []) yield {type:'path',item};
+  for (const item of page.formHits ?? []) yield {type:'form',item};
+}
+
+function paintOrder(object:PageObject) {
+  return (object.type==='image' ? object.item.paintOrder : object.item.source.paintOrder) ?? 0;
+}
+
+function validRect(rect:unknown): rect is [number, number, number, number] {
+  if (!Array.isArray(rect) || rect.length!==4) return false;
+  const [x1,y1,x2,y2]: readonly unknown[]=rect;
+  return typeof x1==='number' && typeof y1==='number' && typeof x2==='number' && typeof y2==='number'
+    && [x1,y1,x2,y2].every(Number.isFinite) && x1<x2 && y1<y2;
+}
+
 function transformedRect(rect:unknown, matrix:number[]) {
-  if (!Array.isArray(rect)) throw new Error('PDF 查询区域无效');
-  within(rect);
+  if (!validRect(rect)) throw new Error('PDF 查询区域无效');
   const xs:number[]=[],ys:number[]=[];
   for (const x of [rect[0],rect[2]]) for (const y of [rect[1],rect[3]]) {
     xs.push(matrix[0]!*x+matrix[2]!*y+matrix[4]!);
@@ -192,13 +213,13 @@ function describeRun(run:Run, readOnly:boolean, details=false) {
 }
 
 function overlaps(rect:unknown, box:readonly number[]|undefined) {
-  if (!Array.isArray(rect)) return true;
+  if (!validRect(rect)) return true;
   if (!box) return false;
   return box[0]!<rect[2] && box[2]!>rect[0] && box[1]!<rect[3] && box[3]!>rect[1];
 }
 
 function annotationBounds(box:unknown,matrix:number[]) {
-  if(!Array.isArray(box) || box.length!==4 || !box.every(Number.isFinite) || box[0]>=box[2] || box[1]>=box[3])return;
+  if(!validRect(box))return;
   return transformedRect(box,matrix);
 }
 
@@ -275,7 +296,7 @@ function objectBounds(item:{transform?:number[]; matrix?:number[]; points?:numbe
 
 function within(rect:unknown) {
   if (rect===undefined) return ()=>true;
-  if (!Array.isArray(rect)||rect.length!==4||!rect.every(Number.isFinite)||rect[0]>=rect[2]||rect[1]>=rect[3]) {
+  if (!validRect(rect)) {
     throw new Error('PDF 查询区域无效');
   }
   return (run:Run) => overlaps(rect,bounds(run));
@@ -565,17 +586,19 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
       ...(pageId?{pageId,pageHandle:{documentId:ast.documentId,revision:ast.revision,nodeId:pageId}}:{}),
       ...(Array.isArray(item.items)?{items:item.items.map(bookmark)}:{})};
   }
-  const fixed = scope==='diagnostics' ? ast.diagnostics : scope==='attachments' ? structure.attachments : scope==='outline' ? structure.outline : layerGroups;
+  const fixed = scope==='diagnostics' ? ast.diagnostics : scope==='outline' ? structure.outline : layerGroups;
   if (scope==='fields') {
     for (const field of structure.formFields ?? []) {
       if (!push({...fieldSummary(field),handle:handle(field.ref)})) break;
+    }
+  } else if (scope==='attachments') {
+    for (const entry of structure.attachments) {
+      if (!push(options.bindAttachment ? bindPdfAttachment(entry,options.bindAttachment) : entry)) break;
     }
   } else if (fixed) {
     for(const entry of fixed) {
       if(scope==='outline') {
         if(!push(bookmark(entry as Request))) break;
-      } else if(scope==='attachments' && options.bindAttachment) {
-        if(!push(bindPdfAttachment(entry as Request,options.bindAttachment))) break;
       } else if(!push(entry)) break;
     }
   } else {
@@ -613,7 +636,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
           if(!overlaps(rect,pageRect)) continue;
           const mask=annotation.subtype==='Widget' && privateWidgets.has(annotation.ref??annotation.id);
           const visible=mask?widgetSummary(annotation as Request):options.bindAttachment?
-            bindPdfFileAnnotation(annotation as Parameters<typeof bindPdfFileAnnotation>[0],options.bindAttachment):annotation;
+            bindPdfFileAnnotation(annotation,options.bindAttachment):annotation;
           if(!push({...meta,rect:pageRect,annotation:visible,handle:handle(annotation.ref)})) break pageLoop;
         }
         continue;
@@ -708,78 +731,74 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
           }
         }
         const clipImpacts=new Map<string,Request>();
-        const groups=[['image',result.images],['path',result.pathHits],['form',result.formHits]] as const;
-        // A Form's bounding rectangle is not paint. Report its full call chain
-        // on each leaf that actually covers the point, before applying pagination.
-        const matches=point ? groups.flatMap(([type,objects])=>type==='form' ? [] :
-          (objects??[]).filter((item: any)=>{
-            options.signal?.throwIfAborted();
-            return pdfObjectPoint(options.hitContext!,point,item);
-          }).map((item: any)=>({type,item,order:item.paintOrder??item.source?.paintOrder??0})))
-          .sort((a,b)=>b.order-a.order).map(({type,item})=>[type,[item]] as const) : groups;
-        for (const [type,objects] of matches) {
-          for (const item of objects ?? []) {
-            if (request.imageResource!==undefined && (type!=='image' || item.resourceId!==request.imageResource
-              || request.imageInstance!==undefined && item.occurrenceId!==request.imageInstance)) continue;
-            const originalBounds=objectBounds(item);
-            let box=originalBounds;
-            if (box && type==='image' && item.formPath) {
-              for (const edge of item.formPath.calls) {
-                const bounds=transformedRect(edge.bbox,edge.matrix);
-                box=[Math.max(box[0]!,bounds[0]!),Math.max(box[1]!,bounds[1]!),
-                  Math.min(box[2]!,bounds[2]!),Math.min(box[3]!,bounds[3]!)];
-              }
-              if (box[0]!>=box[2]! || box[1]!>=box[3]!) continue;
+        // A form's bounding box is not paint. Hit-test leaves before sorting and pagination.
+        const objects=pageObjects(result);
+        const matches=point ? Array.from(objects).filter(object=>{
+          if (object.type==='form') return false;
+          options.signal?.throwIfAborted();
+          return pdfObjectPoint(options.hitContext!,point,object.item);
+        }).sort((a,b)=>paintOrder(b)-paintOrder(a)) : objects;
+        for (const {type,item} of matches) {
+          if (request.imageResource!==undefined && (type!=='image' || item.resourceId!==request.imageResource
+            || request.imageInstance!==undefined && item.occurrenceId!==request.imageInstance)) continue;
+          const originalBounds=objectBounds(item);
+          let box=originalBounds;
+          if (box && type==='image' && item.formPath) {
+            for (const edge of item.formPath.calls) {
+              const bounds=transformedRect(edge.bbox,edge.matrix);
+              box=[Math.max(box[0]!,bounds[0]!),Math.max(box[1]!,bounds[1]!),
+                Math.min(box[2]!,bounds[2]!),Math.min(box[3]!,bounds[3]!)];
             }
-            const clips=type==='image' ? item.hitClips : item.clips;
-            if (box && clips?.length) {
-              for (const clip of clips) {
-                const extent=objectBounds(clip);
-                if (extent) box=[Math.max(box[0]!,extent[0]!),Math.max(box[1]!,extent[1]!),
-                  Math.min(box[2]!,extent[2]!),Math.min(box[3]!,extent[3]!)];
-              }
-              if (box[0]!>=box[2]! || box[1]!>=box[3]!) continue;
-            }
-            if (!overlaps(rect,box)) continue;
-            const source=item.source ?? item.editTarget ?? item.astSelection;
-            const calls=item.formPath?.calls ?? source?.formPath?.calls;
-            const occurrenceId=item.occurrenceId ?? [meta.pageId,type,...(calls??[]).map((call:{nodeId:string})=>call.nodeId),
-              source?.streamIndex,source?.nodeId,source?.paintOrder].join('/');
-            if(sources) {
-              if(type==='form' || !box || box[2]!<=box[0]! || box[3]!<=box[1]!) continue;
-              const detail=type==='image' ? {sourceType:'image',reason:'image',resourceId:item.resourceId,
-                nodeId:source?.nodeId,evidence:{kind:'image-placement',width:item.width,height:item.height}} : unlabelledOutlines(item,labels);
-              if(!detail || request.sourceType!==undefined && request.sourceType!==detail.sourceType) continue;
-              if(!push({...meta,...detail,occurrenceId,rect:box,userRect:toUser && transformedRect(box,toUser),
-                    readOnly:true,actions:[]}))break pageLoop;
-              continue;
-            }
-            const restriction=options.readOnly ? 'read-only' :
-              source?.continued || calls?.some((call:Request)=>call.continued) ? 'continued-stream'
-              : type!=='image' && calls?.length ? 'nested-form-content'
-              : type==='image' && !item.editTarget && !item.replacementTarget ? 'no-image-instance'
-              : !source?.nodeId ? 'no-native-target' : undefined;
-            const clipEffects=[];
-            for(const clip of clips??[])if(clip.source?.nodeId){
-              const {nodeId}=clip.source;
-              if(!clipImpacts.has(nodeId)){
-                try{
-                  const effect=inspectPdfClipImpact(ast.model,{pageNumber:page,target:clip.source});
-                  clipImpacts.set(nodeId,{...effect,source:clip.source,readOnly:!!options.readOnly});
-                } catch{
-                  clipImpacts.set(nodeId,{source:clip.source,readOnly:true,reason:'unbounded-or-shared-clip'});
-                }
-              }
-              clipEffects.push(clipImpacts.get(nodeId));
-            }
-            const definition=type==='image'?item.definition:undefined;
-            const definitionHandle=definition ? handle(definition.objectNumber+':'+definition.generationNumber) : undefined;
-            if (!push({...meta,type,item,...layerEvidence(type,item),rect:box,...(clipEffects.length?{clipEffects}:{}),
-                ...(definitionHandle?{definitionHandle}:{}),
-                ...(type==='image' && item.astSelection ? {occurrenceHandle:item.astSelection}:{}),
-                ...(box!==originalBounds?{originalBounds,boundary:'clip-bounds'}:{}),occurrenceId,
-                ...(restriction?{readOnly:true,reason:restriction}:{})})) break pageLoop;
+            if (box[0]!>=box[2]! || box[1]!>=box[3]!) continue;
           }
+          const clips=type==='image' ? item.hitClips : item.clips;
+          if (box && clips?.length) {
+            for (const clip of clips) {
+              const extent=objectBounds(clip);
+              if (extent) box=[Math.max(box[0]!,extent[0]!),Math.max(box[1]!,extent[1]!),
+                Math.min(box[2]!,extent[2]!),Math.min(box[3]!,extent[3]!)];
+            }
+            if (box[0]!>=box[2]! || box[1]!>=box[3]!) continue;
+          }
+          if (!overlaps(rect,box)) continue;
+          const source=type==='image' ? item.editTarget ?? item.astSelection : item.source;
+          const calls=type==='image' ? item.formPath?.calls : item.source.formPath?.calls;
+          const occurrenceId=(type==='image' ? item.occurrenceId : undefined) ?? [meta.pageId,type,...(calls??[]).map((call:{nodeId:string})=>call.nodeId),
+            type==='image' ? undefined : item.source.streamIndex,source?.nodeId,type==='image' ? undefined : item.source.paintOrder].join('/');
+          if(sources) {
+            if(type==='form' || !box || box[2]!<=box[0]! || box[3]!<=box[1]!) continue;
+            const detail=type==='image' ? {sourceType:'image',reason:'image',resourceId:item.resourceId,
+              nodeId:source?.nodeId,evidence:{kind:'image-placement',width:item.width,height:item.height}} : unlabelledOutlines(item,labels);
+            if(!detail || request.sourceType!==undefined && request.sourceType!==detail.sourceType) continue;
+            if(!push({...meta,...detail,occurrenceId,rect:box,userRect:toUser && transformedRect(box,toUser),
+                  readOnly:true,actions:[]}))break pageLoop;
+            continue;
+          }
+          const restriction=options.readOnly ? 'read-only' :
+            source?.continued || calls?.some(call=>call.continued) ? 'continued-stream'
+            : type!=='image' && calls?.length ? 'nested-form-content'
+            : type==='image' && !item.editTarget && !item.replacementTarget ? 'no-image-instance'
+            : !source?.nodeId ? 'no-native-target' : undefined;
+          const clipEffects=[];
+          for(const clip of clips??[])if(clip.source?.nodeId){
+            const {nodeId}=clip.source;
+            if(!clipImpacts.has(nodeId)){
+              try{
+                const effect=inspectPdfClipImpact(ast.model,{pageNumber:page,target:clip.source});
+                clipImpacts.set(nodeId,{...effect,source:clip.source,readOnly:!!options.readOnly});
+              } catch{
+                clipImpacts.set(nodeId,{source:clip.source,readOnly:true,reason:'unbounded-or-shared-clip'});
+              }
+            }
+            clipEffects.push(clipImpacts.get(nodeId));
+          }
+          const definition=type==='image'?item.definition:undefined;
+          const definitionHandle=definition ? handle(definition.objectNumber+':'+definition.generationNumber) : undefined;
+          if (!push({...meta,type,item,...layerEvidence(type,item),rect:box,...(clipEffects.length?{clipEffects}:{}),
+              ...(definitionHandle?{definitionHandle}:{}),
+              ...(type==='image' && item.astSelection ? {occurrenceHandle:item.astSelection}:{}),
+              ...(box!==originalBounds?{originalBounds,boundary:'clip-bounds'}:{}),occurrenceId,
+              ...(restriction?{readOnly:true,reason:restriction}:{})})) break pageLoop;
         }
       } else if(scope==='tables') {
         const tagged=groups(runs,(structure.logicalStructure?.elements??[]) as Element[],true);

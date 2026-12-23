@@ -134,8 +134,8 @@ export function materializePdfDocumentAst(ast: PdfDocumentAst) {
 
 // A full-copy filter can depend on object identity (for example Filespec / EF).
 // Build it from the very same materialization that will be visited by the writer.
-export function compilePdfFullCopy(ast: PdfDocumentAst, prepare: (model:typeof ast.model) => {
-  filter?: PdfCompileOptions['filter']; report?: Record<string,unknown>;
+export function compilePdfFullCopy<Report extends object>(ast: PdfDocumentAst, prepare: (model:typeof ast.model) => {
+  filter?: PdfCompileOptions['filter']; report: Report;
 }, preservePageTree = false, linearized = false) {
   requireWriter(ast, 'full', false);
   const model = materializePdfDocumentAst(ast);
@@ -155,7 +155,7 @@ export function compilePdfDocumentAst(ast: PdfDocumentAst, { mode, protection, f
   mode = policy.mode;
   if (mode === 'full') {
     if (protection) throw new Error('A protected PDF rewrite requires an explicit encryption policy');
-    return compilePdfFullCopy(ast, () => ({filter}), linearized ? false : preservePageTree, linearized).bytes;
+    return compilePdfFullCopy(ast, () => ({filter, report:{}}), linearized ? false : preservePageTree, linearized).bytes;
   }
   const trailerEntries = ast.trailerEntries;
   if (policy.strategy === 'original') return Buffer.from(ast.baseModel.originalBytes);

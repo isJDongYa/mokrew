@@ -9,7 +9,7 @@ export const omitPdfValue = Symbol('omit PDF value');
 
 export function inspectReachablePdfValues(model: PdfDocumentModel, references = new Set<string>()) {
     const pending = [model.trailer.entries.Root, model.trailer.entries.Info];
-    const visited = new Set();
+    const visited = new Set<object>();
     const values = [];
     while (pending.length) {
         let value = pending.pop();
@@ -35,7 +35,7 @@ function getPageTreeOverrides(model: PdfDocumentModel) {
     const pages = model.getPages();
     const sourceRoot = model.resolve(root);
     if (!isPdfRef(root) || !isPdfDict(sourceRoot) || !pages.length) throw new Error('A PDF rewrite requires a valid non-empty page tree');
-    const overrides = new Map();
+    const overrides = new Map<string, PdfValue>();
     const { Parent, Resources, MediaBox, CropBox, Rotate, ...preserved } = sourceRoot.entries;
     overrides.set(keyOf(root), { kind:'dict', entries:{ ...preserved, Kids:pages.map(page => page.pageRef), Count:pages.length } });
     for (const page of pages) {
@@ -48,21 +48,28 @@ function getPageTreeOverrides(model: PdfDocumentModel) {
     return { overrides, pages };
 }
 
-export function rewritePdfDocument(model: PdfDocumentModel, filter: (value:unknown, entry?:string)=>unknown = () => undefined,
+type MappedValue = PdfValue | typeof omitPdfValue;
+export type PdfRewriteFilter = (value: PdfValue, entry: string) => MappedValue | undefined;
+type RecordToWrite = { ref: PdfRefValue; value: PdfValue } & (
+    | { entry: string; mapped?: false }
+    | { mapped: true }
+);
+
+export function rewritePdfDocument(model: PdfDocumentModel, filter: PdfRewriteFilter = () => undefined,
     options: { preservePageTree?:boolean; linearized?:boolean } = {}) {
     if (model.security.encrypted || model.trailer.entries.Encrypt !== undefined) throw new Error('An encrypted PDF requires an explicit output encryption policy');
     const sourceRoot = model.trailer.entries.Root;
     if (!isPdfRef(sourceRoot)) throw new Error('A PDF rewrite requires an indirect Catalog');
     const { overrides, pages } = options.preservePageTree
-        ? { overrides:new Map(), pages:model.getPages() } : getPageTreeOverrides(model);
-    const refs = new Map();
-    const records = [];
-    const direct = (value: any, entry: string) => {
+        ? { overrides:new Map<string, PdfValue>(), pages:model.getPages() } : getPageTreeOverrides(model);
+    const refs = new Map<string, PdfRefValue>();
+    const records: RecordToWrite[] = [];
+    const direct = (value: PdfValue, entry: string): MappedValue => {
         const replacement = filter(value, entry);
         if (replacement === omitPdfValue) return omitPdfValue;
         return replacement === undefined ? value : replacement;
     };
-    const register = (ref: PdfRefValue, entry: string) => {
+    const register = (ref: PdfRefValue, entry: string): PdfRefValue | typeof omitPdfValue => {
         const key = keyOf(ref);
         const known = refs.get(key);
         if (known) return known;
@@ -76,22 +83,22 @@ export function rewritePdfDocument(model: PdfDocumentModel, filter: (value:unkno
         return target;
     };
     const mapEntries = (entries: Record<string, PdfValue>) => {
-        const output = {};
+        const output: Record<string, PdfValue> = {};
         for (const [key,value] of Object.entries(entries)) {
-            const remapped = map(value as PdfRefValue, key);
+            const remapped = map(value, key);
             if (remapped === omitPdfValue || (key === 'AF' || key === 'Annots') && Array.isArray(remapped) && !remapped.length) continue;
             Object.defineProperty(output, key, { value:remapped, enumerable:true });
         }
         return output;
     };
-    function map(value: PdfValue | undefined, entry: string): any {
+    function map(value: PdfValue, entry: string): MappedValue {
         if (isPdfRef(value)) {
             if (direct(model.resolve(value), entry) === omitPdfValue) return omitPdfValue;
             return register(value, entry);
         }
         return mapDirect(direct(value, entry), entry);
     }
-    function mapDirect(value: PdfValue | typeof omitPdfValue, entry: string): any {
+    function mapDirect(value: MappedValue, entry: string): MappedValue {
         if (value === omitPdfValue) return value;
         if (Array.isArray(value)) return value.map(item => map(item, entry)).filter(item => item !== omitPdfValue);
         if (isPdfRef(value)) return map(value, entry);
@@ -105,7 +112,7 @@ export function rewritePdfDocument(model: PdfDocumentModel, filter: (value:unkno
     const root = map(sourceRoot, 'Root');
     if (!isPdfRef(root)) throw new Error('A PDF rewrite must retain the Catalog');
     const infoValue = model.trailer.entries.Info;
-    let info = infoValue === undefined ? undefined : map(infoValue as PdfRefValue, 'Info');
+    let info = infoValue === undefined ? undefined : map(infoValue, 'Info');
     if (isPdfDict(info)) {
         const ref = { kind:'ref' as const, objectNumber:records.length+1, generationNumber:0 };
         // A tolerated direct Info dictionary becomes a valid indirect trailer entry in the copy.
@@ -113,13 +120,16 @@ export function rewritePdfDocument(model: PdfDocumentModel, filter: (value:unkno
         records.push({ ref, value:info, mapped:true });
         info = ref;
     }
-    for (let index = 0; index < records.length; index += 1) {
-        const record = records[index]!;
-        if (!record.mapped) record.value = mapDirect(record.value, (record as Record<string, any>).entry);
+    // Mapping one reference may register additional objects. Visit those in the same pass.
+    for (const record of records) {
+        if (record.mapped) continue;
+        const mapped = mapDirect(record.value, record.entry);
+        if (mapped === omitPdfValue) throw new Error('A PDF rewrite cannot omit an already assigned object');
+        record.value = mapped;
     }
     if (info !== undefined && info !== omitPdfValue && info !== null && !isPdfRef(info)) throw new Error('Invalid PDF Info dictionary');
     const ids = model.resolve(model.trailer.entries.ID);
     const write=options.linearized ? createLinearizedPdf : createPdfFile;
-    const bytes = write(records, root, isPdfRef(info) ? info : undefined, model.header.version, Array.isArray(ids) ? ids[0] as string | undefined : undefined);
+    const bytes = write(records, root, isPdfRef(info) ? info : undefined, model.header.version, Array.isArray(ids) && typeof ids[0] === 'string' ? ids[0] : undefined);
     return { bytes, pages:pages.length, objects:records.length };
 }

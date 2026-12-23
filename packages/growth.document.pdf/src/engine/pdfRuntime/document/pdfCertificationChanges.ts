@@ -165,11 +165,11 @@ function changedObjects(before: PdfDocumentModel, after: PdfDocumentModel, step:
 }
 
 function comparableTrailer(document: PdfDocumentModel) {
-  const entries = { ...(document.trailer as Dict).entries };
+  const entries = { ...document.trailer.entries };
   const isStream = pdfNameValue(entries.Type) === 'XRef';
   for (const name of ['Size', 'Prev', 'XRefStm']) delete entries[name];
   if (isStream) for (const name of ['Type', 'W', 'Index', 'Length', 'Filter', 'DecodeParms']) delete entries[name];
-  if (Array.isArray(entries.ID) && entries.ID.length === 2) entries.ID = [entries.ID[0]];
+  if (Array.isArray(entries.ID) && entries.ID.length === 2) entries.ID = entries.ID.slice(0, 1);
   return entries;
 }
 

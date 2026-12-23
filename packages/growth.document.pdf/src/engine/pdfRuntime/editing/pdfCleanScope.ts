@@ -139,8 +139,8 @@ function valuesHaveNestedContent(ast:Parameters<typeof readPdfAstContentStream>[
     return false;
 }
 
-export function cleanPolicy(model:Model, values:unknown[], selected:Set<string>, removed:Set<unknown>){
-    const state=inspectCleanScope(model,values as Parameters<typeof inspectCleanScope>[1]);
+export function cleanPolicy(model:Model, values:ReturnType<typeof inspectReachablePdfValues>, selected:ReadonlySet<string>, removed:Set<PdfValue | undefined>){
+    const state=inspectCleanScope(model,values);
     const {fields,notes,scripts,hidden,names,form,counts}=state;
     const edits=new Map<Dictionary,Dictionary>();
     const dropKeys=(d:Dictionary,keys:string[])=>{
@@ -148,8 +148,8 @@ export function cleanPolicy(model:Model, values:unknown[], selected:Set<string>,
         for(const key of keys)delete entries[key];
         edits.set(d,{...d,entries});
     };
-    const privateValues=new Set<unknown>();
-    function protect(value:unknown){
+    const privateValues=new Set<PdfValue>();
+    function protect(value:PdfValue | undefined){
         const v=model.resolve(value);
         if(v&&typeof v==='object')privateValues.add(v);
     }

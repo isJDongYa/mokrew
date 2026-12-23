@@ -1,8 +1,10 @@
+import type {PdfHitSource} from '../pdfTypes.js';
+
 type RecordData=Record<string,unknown>;
 
 // Geometry can suggest that a path contains outlines, but cannot recover the
 // spelling or establish that an author intended a glyph rather than a logo.
-export function unlabelledOutlines(item:{points?:number[];fill?:string;source?:RecordData},labels:Set<string>) {
+export function unlabelledOutlines(item:{points?:number[];fill?:string;source?:PdfHitSource},labels:Set<string>) {
   const {points,source}=item;
   if (!item.fill || !points || !source || !source.nodeId) return;
   const ref=source.streamObjectNumber+':'+source.streamGenerationNumber;

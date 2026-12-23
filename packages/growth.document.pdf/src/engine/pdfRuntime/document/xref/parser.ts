@@ -72,7 +72,8 @@ function decodeExternalXref(buffer: Buffer, dictionary: PdfDictValue, indexArray
         throw new PdfSyntaxError('PDF external cross-reference stream exceeds the row budget', offset);
     }
     const files = options.externalXrefFiles;
-    const input = files === undefined ? undefined : Map.prototype.get.call(files, fileName);
+    const readCompanion: (this: ReadonlyMap<string, Uint8Array>, key: string) => Uint8Array | undefined = Map.prototype.get;
+    const input = files === undefined ? undefined : readCompanion.call(files, fileName);
     if (input === undefined) throw new PdfExternalXrefRequired(fileName);
     if (!(input instanceof Uint8Array) || input.byteLength > pdfExternalXrefFileLimit) {
         throw new PdfSyntaxError('PDF cross-reference companion exceeds the input budget or is invalid', offset);
