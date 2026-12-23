@@ -13,7 +13,7 @@ import type { DocumentTarget, DocumentCompileOptions, DocumentAsset, DocumentEng
 import type { DocumentDevice } from './canvas/documentDevice.js';
 export { DocumentDevice } from './canvas/documentDevice.js';
 
-export type NativeSession = {
+export type NativeSession<Ast extends object = object> = {
   assertEditable?(modifyPassword?: string): boolean | void;
   compare?(selector: DocumentFields, saved: boolean, other: NativeSession, signal: AbortSignal): unknown;
   preflight?(command: DocumentFields, options?: { signal?: AbortSignal; checkQuality?: boolean }): unknown;
@@ -33,7 +33,7 @@ export type NativeSession = {
   readPreviewResource?(id: string): DocumentAsset | undefined;
   preview?(options?: DocumentFields): unknown;
   projectionGuard?(request: DocumentFields): ((result: unknown) => void) | undefined;
-  ast?(): { model?: unknown } | undefined;
+  ast?(): Ast | undefined;
   // Recovery marks the history position reached by replay. Publication
   // consumes the format's receipt for a particular ordinary compilation.
   restoreCleanCursor(): void;
@@ -41,16 +41,16 @@ export type NativeSession = {
   acceptSaved(receipt: unknown): void;
   close(): void;
 };
-interface LiveDocument { source: OpenDocument; native?: NativeSession; deferredRedo?: number }
-export type FormatDriver = {
+interface LiveDocument<Session extends NativeSession> { source: OpenDocument; native?: Session; deferredRedo?: number }
+export type FormatDriver<Session extends NativeSession = NativeSession> = {
   compatibility?: CompatibilityAdapter;
   /** Opt in only after both the AST projection and diagnostic views enforce access. */
   scopedReads?: true;
   device?: DocumentDevice;
   policy?(target: Readonly<DocumentTarget>): readonly TargetDecision[];
-  open(source: OpenDocument, signal?: AbortSignal): Promise<NativeSession | undefined>;
-  projection?(value: LiveDocument, request: DocumentFields, signal?: AbortSignal): Promise<unknown> | unknown;
-  asset?(value: LiveDocument, resource: string, serialized: () => Promise<Uint8Array>): Promise<DocumentAsset | undefined>;
+  open(source: OpenDocument, signal?: AbortSignal): Promise<Session | undefined>;
+  projection?(value: LiveDocument<Session>, request: DocumentFields, signal?: AbortSignal): Promise<unknown> | unknown;
+  asset?(value: LiveDocument<Session>, resource: string, serialized: () => Promise<Uint8Array>): Promise<DocumentAsset | undefined>;
   render?(page: number, projection: () => Promise<unknown>, asset: (id: string) => Promise<DocumentAsset | undefined>, signal: AbortSignal): Promise<DocumentAsset>;
   originalIfUnchanged?: boolean;
 };
@@ -70,13 +70,13 @@ function checkOfficeOutput(source: Uint8Array, output: Uint8Array, encrypted: bo
   }
 }
 
-export class NativeFormat implements DocumentEngine {
-  private readonly reviews = new WeakMap<LiveDocument,CompatibilitySession>();
-  private readonly opened = new Map<string, Promise<LiveDocument>>();
+export class NativeFormat<Session extends NativeSession = NativeSession> implements DocumentEngine {
+  private readonly reviews = new WeakMap<LiveDocument<Session>,CompatibilitySession>();
+  private readonly opened = new Map<string, Promise<LiveDocument<Session>>>();
 
-  constructor(readonly format: Format, private readonly driver: FormatDriver) {}
+  constructor(readonly format: Format, private readonly driver: FormatDriver<Session>) {}
   probe(name: string, signature?: Uint8Array): boolean { return documentFormat(name, signature) === this.format }
-  private async load({ modifyPassword, signal: sourceSignal, ...source }: OpenDocument, signal = sourceSignal): Promise<LiveDocument> {
+  private async load({ modifyPassword, signal: sourceSignal, ...source }: OpenDocument, signal = sourceSignal): Promise<LiveDocument<Session>> {
     // Cancellation belongs to this load, not the persisted document or its history.
     signal?.throwIfAborted();
     const native = await this.driver.open(signal && this.format === 'docx' ? { ...source, signal } : source, signal);
@@ -125,13 +125,13 @@ export class NativeFormat implements DocumentEngine {
       throw error;
     }
   }
-  private readonly live = new Map<string, LiveDocument>();
-  protected get(id: string): LiveDocument {
+  private readonly live = new Map<string, LiveDocument<Session>>();
+  protected get(id: string): LiveDocument<Session> {
     const value = this.live.get(id);
     if (!value) throw new Error('格式引擎中文档未打开');
     return value;
   }
-  private requireNative(id: string): NativeSession {
+  private requireNative(id: string): Session {
     const native = this.get(id).native;
     if (!native) throw new Error('当前文档仅可预览，原生编辑不可用');
     return native;
@@ -250,7 +250,7 @@ export class NativeFormat implements DocumentEngine {
   }
   // Only one ordinary save may be in flight per binding. Other compilations
   // cannot acquire or replace its receipt, even if they produce equal bytes.
-  private readonly publications = new WeakMap<LiveDocument, { saveId: string; digest?: string; receipt?: unknown }>();
+  private readonly publications = new WeakMap<LiveDocument<Session>, { saveId: string; digest?: string; receipt?: unknown }>();
   async serialize(id: string, unchanged: boolean, options?: DocumentCompileOptions): Promise<Uint8Array> {
     const live = this.get(id);
     options?.signal?.throwIfAborted();

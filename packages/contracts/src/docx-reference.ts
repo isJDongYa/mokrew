@@ -13,15 +13,29 @@ export function checkDocxReference(ref: unknown, key: string | undefined, scope:
   id: unknown, story?: unknown, review?: unknown): void {
   if (ref === undefined) return;
   if (!key || typeof ref !== 'string' || typeof id !== 'string' || !id ||
-      ref !== docxNodeReference(key,scope,id,story as string|undefined,review as string|undefined)) {
+      (story !== undefined && typeof story !== 'string') || (review !== undefined && typeof review !== 'string') ||
+      ref !== docxNodeReference(key,scope,id,story,review)) {
     throw Object.assign(new Error('Word nodeRef 与当前文档、版本或节点不匹配，请重新读取。'),
       {code:'docx-reference-mismatch',action:'refresh'});
   }
 }
 
+type WithoutNodeRef<T> = T extends Fields ? 'nodeRef' extends keyof T ? Omit<T, 'nodeRef'> : T : T;
+type ResolvedEdit<T> = T extends { kind: 'word.replaceFoundRanges'; ranges: infer R extends readonly unknown[] }
+  ? Omit<T, 'nodeRef' | 'ranges'> & { ranges: { [I in keyof R]: WithoutNodeRef<R[I]> } }
+  : T extends { kind: 'document.batch' } ? T : WithoutNodeRef<T>;
+type ResolvedCommand<T> = T extends { kind: 'document.batch'; commands: infer C extends readonly unknown[] }
+  ? Omit<T, 'nodeRef' | 'commands'> & { commands: { [I in keyof C]: ResolvedEdit<C[I]> } }
+  : ResolvedEdit<T>;
+
+function fields(value: unknown): value is Fields {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 // A persisted command must be usable by recovery in a new session. Resolve
 // the original caller's references before storing any operation, including
 // references on individual ranges and the children of a batch.
+export function resolveDocxReferences<T extends Fields>(command: T, key: string): ResolvedCommand<T>;
 export function resolveDocxReferences(command:Fields, key:string):Fields {
   const resolve = (item:Fields):Fields => {
     if (!item || typeof item !== 'object' || item.nodeRef === undefined) return item;
@@ -31,10 +45,10 @@ export function resolveDocxReferences(command:Fields, key:string):Fields {
   };
   const op = resolve(command);
   if (op.kind === 'document.batch' && Array.isArray(op.commands)) return {
-    ...op, commands:op.commands.map(part=>part && typeof part === 'object' && part.kind !== 'document.batch'
+    ...op, commands:op.commands.map((part: unknown) => fields(part) && part.kind !== 'document.batch'
       ? resolveDocxReferences(part,key) : part),
   };
   if (op.kind === 'word.replaceFoundRanges' && Array.isArray(op.ranges))
-    return {...op, ranges:op.ranges.map(resolve)};
+    return {...op, ranges:op.ranges.map((range: unknown) => fields(range) ? resolve(range) : range)};
   return op;
 }
