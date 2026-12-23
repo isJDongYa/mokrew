@@ -20,7 +20,7 @@ import { pptxRelationshipsFor } from '../presentation/package.js';
 import { copyNamespaces, directShapes, identityNodes, partTypes, partsComparisonKey,
   pruneShapeLinks, relationTarget, remapRelationshipAttributes, trackParts, usedRelationships } from './shapeClipboard.js';
 
-export function pastePptxAstShapes(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries, drawingFragment: any) {
+export function pastePptxAstShapes(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries, drawingFragment?: import('../parser/shapeClipboard.js').DrawingFragment) {
   const slideIndex = ast.presentation.slides.findIndex((item: PresentationSlide) => item.id === command.slideId);
   if (slideIndex < 0) throw new Error('PPTX slide was not found: ' + command.slideId);
   const slide = ast.presentation.slides[slideIndex]!;
@@ -33,15 +33,15 @@ export function pastePptxAstShapes(ast: PresentationSnapshot, command: Presentat
   const sourceCommon = firstChild(source, 'cSld');
   const sourceTree = firstChild(sourceCommon, 'spTree');
   const drawings = directShapes(sourceTree, profile.presentationml);
-  if (!drawings.length || drawings.length > 500) throw new Error('PPTX clipboard drawing is empty or invalid');
+  if (!sourceTree || !sourceCommon || !drawings.length || drawings.length > 500) throw new Error('PPTX clipboard drawing is empty or invalid');
   for (const shape of drawings) copyNamespaces(shape, [sourceTree, sourceCommon, source]);
-  const ids = new Map();
-  const parents: Record<string, any> = {};
+  const ids = new Map<string, string>();
+  const parents: Record<string, string> = {};
   const used = new Set(['1', ...(ast.authoredShapeIdsBySlide?.[slide.id] ?? []), ...(ast.retiredIdentities.shapes[slide.id] ?? [])]);
   for (const shape of flattenDrawings(slide.elements)) used.add(shape.id);
   for (const shape of drawings) for (const identity of identityNodes(shape)) {
     const previous = attribute(identity, 'id');
-    if (!pptxNativeId(previous!, 1, PPTX_MAX_SHAPE_ID) || ids.has(previous)) {
+    if (!previous || !pptxNativeId(previous, 1, PPTX_MAX_SHAPE_ID) || ids.has(previous)) {
       throw new Error('PPTX clipboard drawing identities must be unique integers');
     }
     const id = allocatePptxNativeId(used, 1, PPTX_MAX_SHAPE_ID);
@@ -50,10 +50,11 @@ export function pastePptxAstShapes(ast: PresentationSnapshot, command: Presentat
     used.add(id);
     setOoxmlAttribute(identity, ooxmlName('', 'id', ''), id);
   }
-  if (!ids.size) throw new Error('PPTX clipboard contains no native drawing identities');
+  const rootId = ids.values().next().value;
+  if (!rootId) throw new Error('PPTX clipboard contains no native drawing identities');
   const timing = firstChild(source, 'timing');
   const nodes = timing ? [...drawings, timing] : drawings;
-  const graph = prepareClipboardGraph(ast, slide, command, sourceEntries, data, nodes, profile, ids.values().next().value);
+  const graph = prepareClipboardGraph(ast, slide, command, sourceEntries, data, nodes, profile, rootId);
   for (const drawing of drawings) {
     pruneShapeLinks(drawing, ids);
     remapRelationshipAttributes(drawing, profile.relationshipAttributes, graph.relationIds);
@@ -69,12 +70,12 @@ export function pastePptxAstShapes(ast: PresentationSnapshot, command: Presentat
   const elements = Object.freeze(shapes.map(annotate));
   const resourcePaths = Object.freeze([...new Set([...ast.resourcePaths, ...resources.keys()])].sort());
   const resourceMimeTypes = Object.freeze({ ...ast.resourceMimeTypes,
-    ...Object.fromEntries([...resources].filter(([, mime]) => mime)) });
+    ...Object.fromEntries([...resources].flatMap(([part, mime]) => mime ? [[part, mime] as const] : [])) });
   const timeline = timing && pasteTiming(slide, timing, source, ids, graph.relationIds, profile);
   const rootMeta = createNodeMeta({ ...ast.meta, dirtyState: 'modified' });
   const slideKey = 'pptx:slide:' + slide.id;
   const groups = new Map(flattenDrawings(slide.elements).filter((item) => item.type === 'group').map((item) => [item.id, item]));
-  const additions = new Map();
+  const additions = new Map<string | undefined, PresentationDrawing[]>();
   const structuralChanges = Object.freeze(elements.map(shape => {
     const parentId = parents[shape.id];
     const parent = parentId ? groups.get(parentId) : undefined;
@@ -87,7 +88,7 @@ export function pastePptxAstShapes(ast: PresentationSnapshot, command: Presentat
       parentNodeId: parentId ? 'pptx:shape:' + slide.id + ':' + parentId : slideKey, position });
   }));
   const hasGroupedCopies = additions.size > (additions.has(undefined) ? 1 : 0);
-  const append = (values: readonly any[], parentId?: string) : readonly any[] => {
+  const append = (values: readonly PresentationDrawing[], parentId?: string) : readonly PresentationDrawing[] => {
     const siblings = additions.get(parentId);
     const nested = hasGroupedCopies
       ? values.map(item => {
@@ -96,7 +97,7 @@ export function pastePptxAstShapes(ast: PresentationSnapshot, command: Presentat
         return children === item.children ? item : Object.freeze({ ...item, children });
       }) : values;
     if (siblings) return Object.freeze([...nested, ...siblings]);
-    return nested.some((item: unknown, index: number) => item !== values[index]) ? Object.freeze(nested) : values;
+    return nested.some((item, index) => item !== values[index]) ? Object.freeze(nested) : values;
   };
   const slides = [...ast.presentation.slides];
   slides[slideIndex] = Object.freeze({ ...slide, ...timeline,
@@ -110,7 +111,9 @@ export function pastePptxAstShapes(ast: PresentationSnapshot, command: Presentat
   const authoredGroups = Object.fromEntries(drawings.flatMap(shape => [shape, ...allDescendants(shape)]).filter(shape =>
     shape.name.namespaceUri === profile.presentationml && shape.name.localName === 'grpSp').map(group => {
     const identity = firstChild(firstChild(group, 'nvGrpSpPr'), 'cNvPr');
-    return [attribute(identity, 'id'), Object.freeze(identityNodes(group).map(node => attribute(node, 'id')))];
+    const id = attribute(identity, 'id');
+    if (!id) throw new Error('PPTX group identity is missing');
+    return [id, Object.freeze(identityNodes(group).flatMap(node => attribute(node, 'id') ?? []))] as const;
   }));
   return Object.freeze({
     ast: Object.freeze({
@@ -132,7 +135,7 @@ export function pastePptxAstShapes(ast: PresentationSnapshot, command: Presentat
   });
 }
 
-export function paintPptxAstShapeAnimation(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries, drawingFragment: unknown) {
+export function paintPptxAstShapeAnimation(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries, drawingFragment?: import('../parser/shapeClipboard.js').DrawingFragment) {
   const slide = ast.presentation.slides.find((item: PresentationSlide) => item.id === command.slideId);
   if (!slide) throw new Error('PPTX slide was not found: ' + command.slideId);
   const target = flattenDrawings(slide.elements).find((shape) => shape.id === command.shapeId);
@@ -172,9 +175,9 @@ export function paintPptxAstShapeAnimation(ast: PresentationSnapshot, command: P
   });
 }
 
-function stageClipboardInsertion(ast: PresentationSnapshot, slideId: string, graph: Record<string, any>, drawings: OoxmlXmlElement[], parents?: Record<string, any>) {
+function stageClipboardInsertion(ast: PresentationSnapshot, slideId: string, graph: ReturnType<typeof prepareClipboardGraph>, drawings: OoxmlXmlElement[], parents?: Record<string, string>) {
   if (!drawings.length && !graph.parts.length && !graph.relationships.length) return {};
-  const assets = Object.fromEntries(graph.parts.map(({ partPath, dataBase64 }: Record<string, any>) => [partPath, Object.freeze({ dataBase64 })]));
+  const assets = Object.fromEntries(graph.parts.map(({ partPath, dataBase64 }) => [partPath, Object.freeze({ dataBase64 })]));
   const insertion = Object.freeze({
     kind: 'insertClipboardShapes', slideId, drawings: Object.freeze(drawings),
     parts: Object.freeze(graph.parts), relationships: Object.freeze(graph.relationships),
@@ -184,15 +187,15 @@ function stageClipboardInsertion(ast: PresentationSnapshot, slideId: string, gra
     shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, insertion]) };
 }
 
-export function prepareClipboardGraph(ast: PresentationSnapshot, slide: PresentationSlide, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries, data: Record<string, any>, nodes: OoxmlXmlElement[], profile: Pick<PresentationNamespaces, 'relationshipAttributes'>, rootId: string) {
+export function prepareClipboardGraph(ast: PresentationSnapshot, slide: PresentationSlide, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries, data: ReturnType<typeof decodePptxShapeClipboard>, nodes: OoxmlXmlElement[], profile: Pick<PresentationNamespaces, 'relationshipAttributes'>, rootId: string) {
   const { fragment, manifest, sourceModel } = data;
   const usedParts = new Set([...sourceEntries.keys(), ...Object.keys(ast.clipboardAssets ?? {}),
     ...ast.presentation.slides.map((item: PresentationSlide) => item.partPath)].map(partsComparisonKey));
-  const assigned = new Map();
+  const assigned = new Map<string, string>();
   // Only stage asset bytes and semantic relationships. The compiler owns the
   // destination content type manifest and every generated .rels part.
-  const graphEntries = new Map();
-  const overrides: Record<string, any> = {};
+  const graphEntries = new Map<string, Uint8Array>();
+  const overrides: Record<string, string> = {};
   let nextPart = 0;
   const assign = (part: string) => {
     if (part === manifest.slidePart || part === pptxShapeClipboardManifestPath || part === legacyClipboardManifestPath) {
@@ -206,12 +209,15 @@ export function prepareClipboardGraph(ast: PresentationSnapshot, slide: Presenta
     usedParts.add(partsComparisonKey(target));
     usedParts.add(partsComparisonKey(relationshipPart(target)));
     assigned.set(part, target);
-    graphEntries.set(target, fragment.get(part));
-    overrides[target] = partTypes(sourceModel, part);
+    const bytes = fragment.get(part);
+    const mimeType = partTypes(sourceModel, part);
+    if (!bytes || !mimeType) throw new Error('Missing PPTX clipboard part: ' + part);
+    graphEntries.set(target, bytes);
+    overrides[target] = mimeType;
   };
   const selected = usedRelationships(nodes, profile.relationshipAttributes);
   const incoming = pptxRelationshipsFor(sourceModel, manifest.slidePart).filter(relation => selected.has(relation.id));
-  const isSlide = (relation: Record<string, unknown>) => relation.targetMode === 'Internal' && relation.type === profile.relationshipAttributes + '/slide';
+  const isSlide = (relation: import('@mokrew/document/opc/ooxml/index').OoxmlPackageRelationship) => relation.targetMode === 'Internal' && relation.type === profile.relationshipAttributes + '/slide';
   const copied = trackParts(fragment, sourceModel,
     incoming.filter(relation => relation.targetMode === 'Internal' && !isSlide(relation)).map(relationTarget), assign);
   const dependency = (relation: import('@mokrew/document/opc/ooxml/index').OoxmlPackageRelationship, owner: string) => {
@@ -224,8 +230,11 @@ export function prepareClipboardGraph(ast: PresentationSnapshot, slide: Presenta
   };
   const parts = [...copied].map(part => {
     const partPath = assigned.get(part);
-    const relationships = Object.freeze(pptxRelationshipsFor(sourceModel, part as string).map(item => Object.freeze(dependency(item, partPath))));
-    return Object.freeze({ partPath, mimeType: overrides[partPath], dataBase64: Buffer.from(fragment.get(part)).toString('base64'),
+    if (!partPath || !overrides[partPath]) throw new Error('PPTX clipboard part was not allocated: ' + part);
+    const bytes = graphEntries.get(partPath);
+    if (!bytes) throw new Error('Missing PPTX clipboard part: ' + part);
+    const relationships = Object.freeze(pptxRelationshipsFor(sourceModel, part).map(item => Object.freeze(dependency(item, partPath))));
+    return Object.freeze({ partPath, mimeType: overrides[partPath], dataBase64: Buffer.from(bytes).toString('base64'),
       relationships });
   });
   const packageModel = ast.source;
@@ -235,7 +244,7 @@ export function prepareClipboardGraph(ast: PresentationSnapshot, slide: Presenta
     for (const relation of edit.relationships ?? []) usedIds.add(relation.id);
     for (const relation of edit.pictures?.relationships ?? []) usedIds.add(relation.id);
   }
-  const relationIds = new Map();
+  const relationIds = new Map<string, string>();
   const relationships = [];
   let nextId = 0;
   for (const relation of incoming) {
@@ -261,34 +270,34 @@ export function prepareClipboardGraph(ast: PresentationSnapshot, slide: Presenta
     })),
   };
   for (const relation of relationships) {
-    if (isSlide(relation) && !graphEntries.has((relation as Record<string, any>).resolvedTarget)) {
+    if (isSlide(relation) && !graphEntries.has(relation.resolvedTarget)) {
       // A slide staged in the destination still resolves as a current native action target.
-      graphEntries.set((relation as Record<string, any>).resolvedTarget, sourceEntries.get((relation as Record<string, any>).resolvedTarget) ?? new Uint8Array());
+      graphEntries.set(relation.resolvedTarget, sourceEntries.get(relation.resolvedTarget) ?? new Uint8Array());
     }
   }
   return { parts, relationships, relationIds, entries: graphEntries, model, destinationModel: packageModel };
 }
 
-function pasteTiming(slide: PresentationSlide, timing: OoxmlXmlElement, source: OoxmlXmlElement, ids: Map<string, string>, relationships: ReadonlyMap<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, brushTarget?: unknown) {
+function pasteTiming(slide: PresentationSlide, timing: OoxmlXmlElement, source: OoxmlXmlElement, ids: Map<string, string>, relationships: ReadonlyMap<string, string>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, brushTarget?: string) {
   copyNamespaces(timing, [source]);
-  remapRelationshipAttributes(timing, profile.relationshipAttributes, relationships as Parameters<typeof remapRelationshipAttributes>[2]);
+  remapRelationshipAttributes(timing, profile.relationshipAttributes, relationships);
   return mergeDrawingTiming(slide, timing, ids, profile, brushTarget);
 }
 
 // Same-page copies keep the page's existing sound and media relationships.
 // Capture once for the whole selection so that click triggers can cross roots.
-export function duplicatePptxDrawingTiming(slide: PresentationSlide, ids: ReadonlyMap<string, string>, conformance: any) {
+export function duplicatePptxDrawingTiming(slide: PresentationSlide, ids: ReadonlyMap<string, string>, conformance: PresentationSnapshot['source']['conformance']) {
   const timing = captureSelectedTiming(slide.timing, ids);
   if (timing) return mergeDrawingTiming(slide, timing, ids, pptxDrawingMarkupProfile(conformance));
 }
 
-function mergeDrawingTiming(slide: PresentationSlide, timing: any, ids: ReadonlyMap<string, any>, profile: Pick<PresentationNamespaces, 'presentationml'>, brushTarget?: any) {
+function mergeDrawingTiming(slide: PresentationSlide, timing: OoxmlXmlElement, ids: ReadonlyMap<string, string>, profile: Pick<PresentationNamespaces, 'presentationml'>, brushTarget?: string) {
   const frame = ooxmlElement(ooxmlName(slide.timingPrefix ?? 'p', 'sld', profile.presentationml),
     [...slide.timingAttributes ?? []], slide.timing ? [cloneOoxmlNode(slide.timing)] : []);
   const positions = brushTarget && replacePaintedTiming(frame, brushTarget);
-  mergeSelectedTiming(timing, frame, ids as Parameters<typeof mergeSelectedTiming>[2], copyNamespaces, positions || undefined);
+  mergeSelectedTiming(timing, frame, ids, copyNamespaces, positions || undefined);
   const [effective] = processMarkupCompatibility({ kind: 'document', children: [frame] }, SUPPORTED_PPTX_NAMESPACES).children;
-  return capturePptxTiming(firstChild(frame, 'timing'), firstChild(effective as OoxmlXmlElement | undefined, 'timing'));
+  return capturePptxTiming(firstChild(frame, 'timing'), firstChild(effective?.kind === 'element' ? effective : undefined, 'timing'));
 }
 
 function flattenDrawings(elements: readonly PresentationDrawing[]): readonly PresentationDrawing[] {

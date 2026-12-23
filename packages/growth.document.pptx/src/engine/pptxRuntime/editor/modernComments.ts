@@ -79,10 +79,11 @@ export function editPptxAstModernComment(ast: PresentationSnapshot, command: Pre
   }
   const changedSlide = Object.freeze({ ...slide, modernComments: Object.freeze(threads), meta: dirtyMeta(slide.meta) });
   const nextSlides = Object.freeze(slides.map((previous, index: number) => index === slideIndex ? changedSlide : previous));
-  const nextAuthors = (result as Record<string, any>).removeUnusedAuthors
+  const addedAuthor = 'author' in result.change ? result.change.author : undefined;
+  const nextAuthors = 'removeUnusedAuthors' in result && result.removeUnusedAuthors
     ? retainReferencedAuthors(authors, nextSlides)
-    : (result.change as Record<string, any>).author && !authors.includes((result.change as Record<string, any>).author)
-      ? Object.freeze([...authors, (result.change as Record<string, any>).author]) : authors;
+    : addedAuthor && !authors.some(author => author === addedAuthor)
+      ? Object.freeze([...authors, addedAuthor]) : authors;
   const { ownership, parts } = planModernCommentParts(ast, slide, threads, nextAuthors);
   const rootMeta = dirtyMeta(ast.meta);
   const changedNodeIds = Object.freeze([result.nodeId]);
@@ -214,7 +215,7 @@ function authorFields({ id, name, initials, userId, providerId }: Record<string,
 function resolveAuthor(ast: PresentationSnapshot, command: PresentationEdit) {
   const values = normalizePptxModernCommentAuthor(command);
   const authors = ast.presentation.modernCommentAuthors;
-  const existing = authors.find(({ userId, providerId }: Record<string, any>) => userId === values.userId && providerId === values.providerId);
+  const existing = authors.find(({ userId, providerId }) => userId === values.userId && providerId === values.providerId);
   if (existing) return existing;
   const id = newId();
   return Object.freeze({ id, ...values, partPath: authors[0]?.partPath, meta: createdMeta(`pptx:modern-comment-author:${id}`) });

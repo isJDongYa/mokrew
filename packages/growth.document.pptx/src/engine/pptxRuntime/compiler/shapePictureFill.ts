@@ -4,16 +4,16 @@ import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import type { PictureFillAsset, PictureFillProjection, ShapePictureFill } from '../ast/pictureFills.js';
+import type { PictureFillAsset, PictureFillProjection } from '../ast/pictureFills.js';
 import { applyPptxSlideBackgroundEdit, reconcilePptxTextRelationships } from '../presentation/editorTextTransition.js';
 import {
-  ensureShapeProperties, firstChildInNamespace, referencedPptxRelationshipIds, relativeTarget,
+  type SlideEditContext, ensureShapeProperties, firstChildInNamespace, referencedPptxRelationshipIds, relativeTarget,
   requiredShape, setPaintElement, slideEditContext,
 } from '../presentation/editorXmlSupport.js';
 import { pictureFillElement, pictureFillRect, writePictureFillPlacement } from '../presentation/pictureFillMarkup.js';
 
 export function writePptxShapePictureFill(entries: Map<string, Uint8Array>, slideId: string, shapeId: string,
-  fill: ShapePictureFill, asset: PictureFillAsset | undefined, fields: ReadonlySet<string>) {
+  fill: PictureFillProjection, asset: PictureFillAsset | undefined, fields: ReadonlySet<string>) {
   const context = slideEditContext(entries, slideId);
   const { profile } = context.inspection;
   const shape = requiredShape(context.slideRoot, shapeId);
@@ -60,7 +60,7 @@ export function writePptxSlideBackground(entries: Map<string, Uint8Array>,
   assets?: Readonly<Record<string, PictureFillAsset>>) {
   const fill = slide.directBackground?.fill;
   const prepareImage = fill?.kind === 'image'
-    ? (context: ReturnType<typeof slideEditContext>, previous: ReturnType<typeof firstChildInNamespace>, relationships: ImageRelationship[]) =>
+    ? (context: SlideEditContext, previous: ReturnType<typeof firstChildInNamespace>, relationships: ImageRelationship[]) =>
       preparePptxPictureFill(context, previous, fill, fill.partPath ? assets?.[fill.partPath] : undefined, relationships)
     : undefined;
   return applyPptxSlideBackgroundEdit(entries, {
@@ -68,7 +68,7 @@ export function writePptxSlideBackground(entries: Map<string, Uint8Array>,
   }, prepareImage);
 }
 
-export function preparePptxPictureFill(context: ReturnType<typeof slideEditContext>, previous: ReturnType<typeof firstChildInNamespace>,
+export function preparePptxPictureFill(context: SlideEditContext, previous: ReturnType<typeof firstChildInNamespace>,
   fill: PictureFillProjection, asset: PictureFillAsset | undefined, relationships: ImageRelationship[]) {
   const { entries } = context;
   const { profile } = context.inspection;
@@ -86,9 +86,9 @@ export function preparePptxPictureFill(context: ReturnType<typeof slideEditConte
       || link.type !== profile.documentRelationships + '/image' || link.targetMode !== 'Internal')) {
       throw new Error('PPTX picture fill asset conflicts with an authored relationship');
     }
-    if (!current) (entries as typeof entries & { set: (...args: any[]) => any }).set(part, bytes);
+    if (!current) entries.set(part, bytes);
     if (ooxmlContentTypeForPart(context.inspection.packageModel.contentTypes, part) !== asset.mimeType) {
-      updateOoxmlContentTypes(entries as Map<string, Uint8Array>, { overrides: { [part]: asset.mimeType } });
+      updateOoxmlContentTypes(entries, { overrides: { [part]: asset.mimeType } });
     }
     relationships.push({
       id, type: profile.documentRelationships + '/image',

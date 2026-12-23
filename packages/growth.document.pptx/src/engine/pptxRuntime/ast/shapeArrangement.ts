@@ -23,7 +23,7 @@ export function arrangePptxAstShapes(ast: PresentationSnapshot, command: Present
   const minimum = alignToSlide ? 1 : command.kind === 'presentation.distributeShapes' ? 3 : 2;
   const ids = validatedIds(command.shapeIds, minimum);
   const selected = ids.map((id) => {
-    const shape = slide.elements.find((candidate: Record<string, any>) => candidate.id === id);
+    const shape = slide.elements.find((candidate) => candidate.id === id);
     if (!shape) throw new Error(`PPTX top-level shape was not found: ${id}`);
     return shape;
   });
@@ -37,7 +37,7 @@ export function arrangePptxAstShapes(ast: PresentationSnapshot, command: Present
     ? Object.freeze({ ...shape, ...transforms.get(shape.id), transformExplicit: true, meta: dirtyNodeMeta(shape.meta!) })
     : shape));
   const slides = [...ast.presentation.slides];
-  const directElements = slide.directElements && Object.freeze(slide.directElements.map((shape: Record<string, any>) =>
+  const directElements = slide.directElements && Object.freeze(slide.directElements.map((shape) =>
     changedIds.has(shape.id) ? Object.freeze({ ...shape, ...transforms.get(shape.id), transformExplicit: true,
       ...(shape.meta && { meta: dirtyNodeMeta(shape.meta) }) }) : shape));
   slides[slideIndex] = Object.freeze({ ...slide, elements, directElements, meta: dirtyNodeMeta(slide.meta) });
@@ -235,7 +235,7 @@ function assertTransformUnlocked(shape: Record<string, any>, next: Record<string
   }
 }
 
-function validatedIds(value: any[], minimum: number) {
+function validatedIds(value: readonly string[] | undefined, minimum: number): readonly string[] {
   if (!Array.isArray(value) || value.length < minimum || new Set(value).size !== value.length
     || value.some((id) => typeof id !== 'string' || id.length === 0)) {
     throw new TypeError(`PPTX shapeIds must contain at least ${minimum} unique identities`);

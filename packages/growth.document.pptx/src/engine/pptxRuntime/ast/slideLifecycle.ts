@@ -83,7 +83,7 @@ function assignSlidesToSection(sections: Sections, orderedSlides: readonly Prese
 export function movePptxAstSlides(ast: PresentationSnapshot, command: PresentationEdit) {
   const { slides, sections } = ast.presentation;
   const single = command.kind === 'presentation.moveSlide';
-  const ids = single ? [command.slideId] : command.slideIds;
+  const ids = single ? (command.slideId ? [command.slideId] : []) : command.slideIds;
   if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string' || !id)) {
     throw new TypeError('PPTX slide moves require at least one slide ID');
   }
@@ -95,7 +95,7 @@ export function movePptxAstSlides(ast: PresentationSnapshot, command: Presentati
   if (!Number.isSafeInteger(command.position) || command.position < 0 || command.position > limit) {
     throw new TypeError(`PPTX slide position must be between 0 and ${limit}`);
   }
-  const previousPosition = positions.get(ids[0]);
+  const previousPosition = positions.get(ids[0] ?? '');
   if (single && previousPosition === command.position && command.sectionId === undefined) return { ast, changed: false };
   // Single-slide callers use a final index. Dragging a selection supplies the gap in the original order.
   const insertion = single ? command.position
@@ -285,10 +285,10 @@ export function duplicatePptxAstSlide(ast: PresentationSnapshot, command: Presen
     do { creationId = randomInt(0x1_0000_0000); } while (used.has(creationId));
   }
   const partPath = nextSlidePart(ast, source.partPath);
-  const chartParts = new Map(ast.shapeStructureEdits.filter(edit => edit.kind === 'insertChart' && edit.slideId === source.id)
-    .map(edit => [edit.shapeId, allocatePptxChartParts(ast.source, slideId, edit.shapeId)]));
-  const diagramParts = new Map(ast.shapeStructureEdits.filter(edit => edit.kind === 'insertDiagram' && edit.slideId === source.id)
-    .map(edit => [edit.shapeId, allocatePptxDiagramParts(ast.source, slideId, edit.shapeId)]));
+  const chartParts = new Map(ast.shapeStructureEdits.flatMap(edit => edit.kind === 'insertChart' && edit.slideId === source.id
+    ? [[edit.shapeId, allocatePptxChartParts(ast.source, slideId, edit.shapeId)] as const] : []));
+  const diagramParts = new Map(ast.shapeStructureEdits.flatMap(edit => edit.kind === 'insertDiagram' && edit.slideId === source.id
+    ? [[edit.shapeId, allocatePptxDiagramParts(ast.source, slideId, edit.shapeId)] as const] : []));
   const drawingCreationIds = pptxDictionary<string>();
   const rebaseDrawings = (drawings: readonly any[]): any => drawings.map(drawing => {
     if (drawing.drawingCreationId) {
@@ -300,7 +300,7 @@ export function duplicatePptxAstSlide(ast: PresentationSnapshot, command: Presen
     if (drawing.type === 'chart' && drawing.sourceWorkbook?.kind === 'embedded') {
       drawing = { ...drawing, detachedData: true };
     }
-    const parts: Record<string, any> | undefined = chartParts.get(drawing.id) as Record<string, any> | undefined;
+    const parts: Record<string, any> | undefined = chartParts.get(drawing.id);
     const diagram = diagramParts.get(drawing.id);
     const children = drawing.children ? rebaseDrawings(drawing.children) : undefined;
     return parts ? { ...drawing, partPath: parts.chartPart,
@@ -453,15 +453,15 @@ function captureCopiedSlideChanges(ast: PresentationSnapshot, source: Record<str
   const mediaChanges = ast.mediaResourceChanges?.[source.id];
   const dirtyNodeIds = Object.freeze(Object.keys(dirtyFields));
   const textPictureAssets = Object.freeze(Object.fromEntries(Object.entries(ast.textPictureAssets ?? {})
-    .filter(([, asset]) => (asset as { slideIds: any }).slideIds.includes(source.id))
+    .filter(([, asset]) => asset.slideIds.includes(source.id))
     .map(([part, asset]) => [part, Object.freeze({
-      ...asset as Record<string, unknown>, slideIds: Object.freeze([...(asset as { slideIds: any }).slideIds, copy.id]),
+      ...asset, slideIds: Object.freeze([...(asset).slideIds, copy.id]),
     })])));
   if (!dirtyNodeIds.length && !shapeStructureEdits.length && !tableEdits.length && !commentEdits.length
     && !modernCommentEdits.length && !chartDataEdits.length && !drawingEffectEdits.length && !mediaChanges
     && !Object.keys(textPictureAssets).length) return undefined;
   const mediaPaths = new Set(Object.values(mediaChanges ?? {}).flatMap(change =>
-    [(change as { source: any }).source, (change as { poster: any }).poster, ...((change as { captions: any }).captions ?? [])].filter(Boolean).map(link => link.resourceId)));
+    [change.source, change.poster, ...(change.captions ?? [])].flatMap(link => link?.resourceId ? [link.resourceId] : [])));
   const picturePaths = new Set<string>();
   const addPictures = (shapes: any[]) => {
     for (const shape of shapes) {
@@ -553,7 +553,7 @@ export function deletePptxAstSlide(ast: PresentationSnapshot, command: Presentat
         ...ast.dirtyNodeIds.filter((nodeId: string) => nodeId !== slideNodeId && !nodeId.startsWith(shapeNodePrefix)),
         'pptx:presentation:slides',
       ])]),
-      ...(retired.length && ast.customXmlEdits ? { customXmlEdits: ast.customXmlEdits.filter((edit: Record<string, any>) =>
+      ...(retired.length && ast.customXmlEdits ? { customXmlEdits: ast.customXmlEdits.filter((edit) =>
         !retired.some(item => item.partPath === edit.partPath || item.propertiesPart === edit.partPath)) } : {}),
       dirtyFields: addDirtyField(removal.range ? addDirtyField(dirtyFields, showNode, 'selection') : dirtyFields,
         'pptx:presentation:slides', 'children'),
@@ -564,7 +564,7 @@ export function deletePptxAstSlide(ast: PresentationSnapshot, command: Presentat
       shapeStructureEdits: filterSlideEdits(ast.shapeStructureEdits, slide.id),
       drawingEffectEdits: filterSlideEdits(ast.drawingEffectEdits ?? [], slide.id),
       tableEdits: filterSlideEdits(ast.tableEdits, slide.id),
-      commentEdits: Object.freeze(ast.commentEdits.flatMap((edit: Record<string, any>) => {
+      commentEdits: Object.freeze(ast.commentEdits.flatMap((edit) => {
         if (edit.slideId !== slide.id) return [edit];
         return edit.kind === 'presentation.addComment'
           ? [Object.freeze({ ...edit, slideId: undefined, authorOnly: true })] : [];

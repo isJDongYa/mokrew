@@ -238,7 +238,7 @@ function collectionChange(ast: PresentationSnapshot, options: {
   });
 }
 
-function presentationSlideIds(ast: PresentationSnapshot, value: string[], label: string) {
+function presentationSlideIds(ast: PresentationSnapshot, value: readonly string[] | undefined, label: string) {
   if (!Array.isArray(value) || value.length === 0) throw new TypeError(`PPTX ${label} must be a non-empty array`);
   if (value.some((slideId) => typeof slideId !== 'string' || slideId.length === 0)) {
     throw new TypeError(`PPTX ${label} must contain non-empty slide identities`);
@@ -249,7 +249,7 @@ function presentationSlideIds(ast: PresentationSnapshot, value: string[], label:
   return [...value];
 }
 
-function sectionSlideIds(ast: PresentationSnapshot, value: string[], otherSections: PresentationSnapshot['presentation']['sections']) {
+function sectionSlideIds(ast: PresentationSnapshot, value: readonly string[] | undefined, otherSections: PresentationSnapshot['presentation']['sections']) {
   const slideIds = presentationSlideIds(ast, value, 'section slideIds');
   if (new Set(slideIds).size !== slideIds.length) throw new TypeError('PPTX section slideIds must contain unique slide identities');
   const assigned = new Set(otherSections.flatMap((section) => section.slideIds));
@@ -269,7 +269,7 @@ function slideRelationshipIds(ast: PresentationSnapshot, slideIds: readonly stri
   return Object.freeze(slideIds.map((slideId: string) => byId.get(slideId)).filter(Boolean));
 }
 
-function collectionName(value: string, label: string) {
+function collectionName(value: string | undefined, label: string) {
   if (typeof value !== 'string' || value.length === 0 || value.trim() !== value
     || value.length > 255 || /[\u0000-\u001F\u007F]/u.test(value)) {
     throw new TypeError(`PPTX ${label} must be trimmed, contain no control characters, and use at most 255 characters`);

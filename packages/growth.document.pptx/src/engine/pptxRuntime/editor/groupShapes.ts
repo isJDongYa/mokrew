@@ -218,7 +218,7 @@ function validBounds({ x, y, width, height }: Record<string, any>) {
     && width >= 0 && height >= 0;
 }
 
-function drawingId(value: string) {
+function drawingId(value: string | undefined) {
   if (typeof value !== 'string' || !value.trim()) throw new TypeError('PPTX shapeId must not be empty');
   return value.trim();
 }

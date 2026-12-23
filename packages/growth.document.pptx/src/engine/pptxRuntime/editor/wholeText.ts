@@ -20,7 +20,7 @@ export function planWholeText(ast: PresentationSnapshot, slide: PresentationSlid
       { ...input, kind: 'image' }, profile);
     assets = result.assets;
     const { relationshipId } = result.prepared as Record<string, any>;
-    const path = (result.relationshipMap.get(relationshipId) as Record<string, any>).resolvedTarget;
+    const path = result.relationshipMap.get(relationshipId)?.resolvedTarget;
     if ((resourceId && path !== resourceId) || (partPath && path !== partPath)) {
       throw new Error('PPTX text image relationship is stale or mismatched');
     }
@@ -46,7 +46,7 @@ export function planWholeText(ast: PresentationSnapshot, slide: PresentationSlid
       textPictureAssets: assets,
       resourcePaths: [...new Set([...ast.resourcePaths, ...Object.keys(assets!)])].sort(),
       resourceMimeTypes: { ...ast.resourceMimeTypes, ...Object.fromEntries(
-        Object.entries(assets!).map(([path, asset]) => [path, (asset as Record<string, any>).mimeType])) },
+        Object.entries(assets!).map(([path, asset]) => [path, asset.mimeType])) },
     } : {}),
   };
   return { pending, paragraphs, links, assets, syntax };

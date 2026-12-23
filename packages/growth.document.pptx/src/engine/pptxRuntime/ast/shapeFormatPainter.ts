@@ -10,9 +10,9 @@ export function pptxDrawingFormatProperties(shape: OoxmlXmlElement | undefined) 
   return firstChild(shape, 'spPr') ?? firstChild(shape, 'grpSpPr');
 }
 
-export function capturePptxShapeFormat(source: OoxmlXmlElement | undefined, profile: Pick<PresentationNamespaces, 'presentationml' | 'drawingml' | 'relationshipAttributes'>, group: boolean, inheritNamespaces: (...args: any[]) => any) {
+export function capturePptxShapeFormat(source: OoxmlXmlElement | undefined, profile: Pick<PresentationNamespaces, 'presentationml' | 'drawingml' | 'relationshipAttributes'>, group: boolean, inheritNamespaces: (copy: OoxmlXmlElement, ancestors: OoxmlXmlElement[]) => void) {
   const sourceProperties = pptxDrawingFormatProperties(source);
-  if (!sourceProperties) throw new Error('PPTX format painting requires drawing objects with native shape properties');
+  if (!source || !sourceProperties) throw new Error('PPTX format painting requires drawing objects with native shape properties');
   const properties = elementChildren(sourceProperties).filter(node => isStyle(node, profile)
     && (!group || !['ln', 'sp3d'].includes(node.name.localName))).map(cloneOoxmlNode);
   const reference = group ? undefined : firstChild(source, 'style');
@@ -22,7 +22,7 @@ export function capturePptxShapeFormat(source: OoxmlXmlElement | undefined, prof
   return { properties, style };
 }
 
-export function applyPptxShapeFormat(target: OoxmlXmlElement, format: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+export function applyPptxShapeFormat(target: OoxmlXmlElement, format: { properties: readonly OoxmlXmlElement[]; style?: OoxmlXmlElement }, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const properties = pptxDrawingFormatProperties(target);
   if (!properties) throw new Error('PPTX format painting requires drawing objects with native shape properties');
   properties.children = properties.children.filter(node => node.kind !== 'element' || !isStyle(node, profile));

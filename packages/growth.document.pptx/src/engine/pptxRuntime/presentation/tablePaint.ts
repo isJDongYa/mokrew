@@ -17,7 +17,8 @@ export function normalizePptxTablePaint(command: PresentationEdit, colors: Recor
   const paint: Record<string, any> = {};
   if (command.fill !== undefined) paint.fill = image ?? normalizeFill(command.fill, colors);
   if (command.border !== undefined) {
-    const { target, line, range } = requiredObject(command.border, 'table border') as Record<string, any>;
+    const { target, line, range } = requiredObject(command.border, 'table border');
+    if (typeof target !== 'string') throw new TypeError('Invalid PPTX table border target');
     if (range !== undefined) {
       requiredObject(range, 'table border range');
       if (command.fill !== undefined || command.borderSegment || !RANGE_TARGETS.includes(target)) {
@@ -27,7 +28,7 @@ export function normalizePptxTablePaint(command: PresentationEdit, colors: Recor
       throw new TypeError('Unsupported PPTX table border target');
     }
     paint.border = Object.freeze({ target, line: normalizeLine(target === 'none' ? { kind: 'none' } : line),
-      ...(range && { range: Object.freeze({ ...range }) }) });
+      ...(isRecord(range) ? { range: Object.freeze({ ...range }) } : {}) });
   }
   if (!Object.keys(paint).length) throw new TypeError('PPTX table paint requires a fill or border');
   return Object.freeze(paint);
@@ -116,16 +117,16 @@ function borderRangeSlots(matrix: any[][], row: number, column: number, target: 
 
 function normalizeFill(value: unknown, colors: Record<string, unknown>) {
   if (value === null) return null;
-  const { kind = 'solid', scheme, color, transparency } = requiredObject(value, 'table fill') as Record<string, any>;
+  const { kind = 'solid', scheme, color, transparency } = requiredObject(value, 'table fill');
   if (kind === 'none') return Object.freeze({ kind });
   if (kind === 'gradient' || kind === 'pattern') return normalizeSlideBackground(value);
   if (kind !== 'solid') throw new TypeError('Unsupported PPTX table fill');
-  if (transparency !== undefined && (!Number.isFinite(transparency) || transparency < 0 || transparency > 100)) {
+  if (transparency !== undefined && (typeof transparency !== 'number' || !Number.isFinite(transparency) || transparency < 0 || transparency > 100)) {
     throw new RangeError('PPTX table fill transparency must be between 0 and 100');
   }
   const alpha = transparency === undefined ? {} : { transparency: Math.round(transparency * 1000) / 1000 };
   if (scheme !== undefined) {
-    if (color !== undefined || !PPTX_TABLE_SCHEME_COLORS.includes(scheme)) throw new TypeError('Invalid PPTX table theme color');
+    if (color !== undefined || typeof scheme !== 'string' || !PPTX_TABLE_SCHEME_COLORS.includes(scheme)) throw new TypeError('Invalid PPTX table theme color');
     return Object.freeze({ kind, scheme, ...(colors[scheme] ? { color: colors[scheme] } : {}), ...alpha });
   }
   return Object.freeze({ kind, color: normalizedColor(color), ...alpha });
@@ -133,21 +134,25 @@ function normalizeFill(value: unknown, colors: Record<string, unknown>) {
 
 function normalizeLine(value: unknown) {
   if (value === null) return null;
-  const { kind = 'solid', width, color, dash = 'solid' } = requiredObject(value, 'table border line') as Record<string, any>;
+  const { kind = 'solid', width, color, dash = 'solid' } = requiredObject(value, 'table border line');
   if (kind === 'none') return Object.freeze({ kind, width: 0 });
-  if (kind !== 'solid' || !DASH_STYLES.includes(dash)) throw new TypeError('Unsupported PPTX table border line');
-  if (!Number.isFinite(width) || width <= 0 || width > 1584 || Math.round(width * 12700) === 0) {
+  if (kind !== 'solid' || typeof dash !== 'string' || !DASH_STYLES.includes(dash)) throw new TypeError('Unsupported PPTX table border line');
+  if (typeof width !== 'number' || !Number.isFinite(width) || width <= 0 || width > 1584 || Math.round(width * 12700) === 0) {
     throw new RangeError('PPTX table border width must fit the DrawingML line width');
   }
   return Object.freeze({ kind, width: Math.round(width * 12700) / 12700, color: normalizedColor(color), dash });
 }
 
-function normalizedColor(color: Record<string, unknown>) {
+function normalizedColor(color: unknown) {
   if (typeof color !== 'string' || !/^#?[0-9a-f]{6}$/iu.test(color)) throw new TypeError('PPTX table color must use six hexadecimal digits');
-  return '#' + (color as Record<string, any>).replace(/^#/u, '').toUpperCase();
+  return '#' + color.replace(/^#/u, '').toUpperCase();
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
 function requiredObject(value: unknown, name: string) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError(`PPTX ${name} must be an object`);
+  if (!isRecord(value)) throw new TypeError(`PPTX ${name} must be an object`);
   return value;
 }

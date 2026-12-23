@@ -80,9 +80,11 @@ export function editPptxDiagramAst(ast: PresentationSnapshot, slide: Presentatio
         editText(data, drawing, id, command.text, profile, command.emptyNode === true);
       } else {
         if (!['before', 'after'].includes(command.position)) throw new TypeError('Select a valid SmartArt insertion position');
-        const blank = command.emptyNode === true && command.text === '';
+        const text = command.text;
+        if (typeof text !== 'string') throw new TypeError('PPTX diagram text must be a string');
+        const blank = command.emptyNode === true && text === '';
         const previous = blank && new Set(modelRecords(data).map(item => item.id));
-        editProcess(() => insertProcessNode(data, drawing!, blank ? '[Text]' : command.text,
+        editProcess(() => insertProcessNode(data, drawing!, blank ? '[Text]' : text,
           { id: command.nodeId, before: command.position === 'before' }));
         if (blank) {
           const records = modelRecords(data);
@@ -101,8 +103,8 @@ export function editPptxDiagramAst(ast: PresentationSnapshot, slide: Presentatio
     case 'presentation.changeDiagramNodeLevel':
       if (command.draftText !== undefined) editText(data,drawing,command.nodeId,command.draftText,profile);
       if (command.parentId !== undefined) {
-        const levels = new Map((shape.diagram.hierarchy ?? []).map((item: Record<string, unknown>) => [item.id, item.parentId]));
-        for (let id = command.parentId; id; id = levels.get(id)) {
+        const levels = new Map((shape.diagram.hierarchy ?? []).map(item => [item.id, item.parentId]));
+        for (let id: string | undefined = command.parentId; id; id = levels.get(id)) {
           if (id === command.nodeId) throw new Error('A SmartArt node cannot be moved below its descendant (cycle)');
         }
         throw new Error('Change the level by direction only, without an explicit parent');
@@ -227,7 +229,7 @@ function setNodeAnchor(model: OoxmlXmlElement | undefined, drawing: OoxmlXmlElem
   return changed;
 }
 
-function editText(model: OoxmlXmlElement | undefined, drawing: OoxmlXmlElement | undefined, nodeId: string, value: string, profile: Pick<PresentationNamespaces, 'presentationml' | 'drawingml' | 'relationshipAttributes'>, allowEmpty = false, docs = undefined) {
+function editText(model: OoxmlXmlElement | undefined, drawing: OoxmlXmlElement | undefined, nodeId: string, value: string | undefined, profile: Pick<PresentationNamespaces, 'presentationml' | 'drawingml' | 'relationshipAttributes'>, allowEmpty = false, docs = undefined) {
   const records = modelRecords(model);
   const selected = records.find(item => item.id === nodeId && ['node', 'asst'].includes(item.type));
   if (!selected) throw new Error('PPTX diagram semantic node does not exist');

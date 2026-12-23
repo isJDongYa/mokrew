@@ -43,7 +43,7 @@ export function withoutPptxPlaceholderShapeEdits(ast: PresentationSnapshot, slid
   const id = placement.id;
   const nodeId = `pptx:shape:${slideId}:${id}`;
   const { [nodeId]: fields, ...remaining } = ast.dirtyFields ?? {};
-  const compatible = (fields ?? []).filter((field: any) => ['hidden', 'title', 'description', 'decorative', 'clickAction', 'hoverAction'].includes(field));
+  const compatible = (fields ?? []).filter((field) => ['hidden', 'title', 'description', 'decorative', 'clickAction', 'hoverAction'].includes(field));
   const dirtyFields = Object.freeze(compatible.length ? { ...remaining, [nodeId]: Object.freeze(compatible) } : remaining);
   const source = ast.textBodiesBySlide?.[slideId];
   if (!source || !Object.hasOwn(source.boxes, id)) return { dirtyFields };

@@ -18,6 +18,9 @@ import { parsePptxShapeTree } from '../presentation/drawingModel.js';
 import { fitPptxPicture, PPTX_SVG_MIME, pptxPhysicalPictureSize } from '../presentation/pictureResources.js';
 import { pptxContentPlacement, putPptxContentDrawing, withoutPptxPlaceholderShapeEdits, withPptxContentPlaceholder } from './placeholderContent.js';
 
+type PictureInput = ReturnType<typeof preparePptxPictureInput>;
+type PictureAsset = NonNullable<PresentationSnapshot['pictureAssets']>[string];
+
 export function editPptxAstPictureSources(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: ReadonlyMap<string, Uint8Array>) {
   if (!['presentation.addImage', 'presentation.replaceImage'].includes(command.kind!)) return undefined;
   if (command.imageResourceId !== undefined) {
@@ -34,11 +37,11 @@ export function editPptxAstPictureSources(ast: PresentationSnapshot, command: Pr
   return stagePictureSources(ast, command, sourceEntries);
 }
 
-export function stagePptxAstPaintedPicture(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries, painted: unknown) {
+export function stagePptxAstPaintedPicture(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries, painted: PictureInput) {
   return stagePictureSources(ast, command, sourceEntries, painted);
 }
 
-function stagePictureSources(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries, painted?: any) {
+function stagePictureSources(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries, painted?: PictureInput) {
   const insertion = command.kind === 'presentation.addImage';
   const slideIndex = ast.presentation.slides.findIndex((slide: PresentationSlide) => slide.id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
@@ -52,7 +55,7 @@ function stagePictureSources(ast: PresentationSnapshot, command: PresentationEdi
   const sources = prepareSources(ast, id, asset, command, sourceEntries);
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
   let syntax;
-  let picture: Record<string, any> | undefined;
+  let picture: { -readonly [K in keyof PresentationDrawing]: PresentationDrawing[K] };
   if (insertion) {
     const slot = placement!.bounds;
     const bounds = !placement!.placeholder && command.fitImage === true ? fitPptxPicture(slot, asset.dimensions) : slot;
@@ -64,25 +67,26 @@ function stagePictureSources(ast: PresentationSnapshot, command: PresentationEdi
     }, blip));
     picture = projectInsertedPicture(syntax, slide, sources, profile);
   } else {
+    if (!current) throw new Error('Missing PPTX picture: ' + command.shapeId);
     const [embedded, vector] = sources.map(source => pictureReference(slide, source));
-    const original = (painted || preserveOriginal) && current?.pictureSources?.original;
+    const original = painted || preserveOriginal ? current.pictureSources?.original : undefined;
     const originalBytes = readPptxResourceBytes(ast, sourceEntries, original?.resourceId);
-    const originalSize = originalBytes ? pptxPhysicalPictureSize(originalBytes, original.mimeType) : undefined;
+    const originalSize = originalBytes && original?.mimeType ? pptxPhysicalPictureSize(originalBytes, original.mimeType) : undefined;
     const physicalSize = (asset.svg && pptxPhysicalPictureSize(asset.svg, PPTX_SVG_MIME))
       ?? originalSize ?? pptxPhysicalPictureSize(asset.bytes, embedded!.mimeType);
     picture = { ...current, resourceId: embedded!.resourceId, mimeType: embedded!.mimeType, relationshipId: embedded!.relationshipId,
-      pictureSources: Object.freeze({ ...(painted || preserveOriginal ? current!.pictureSources : {}), embedded,
+      pictureSources: Object.freeze({ ...(painted || preserveOriginal ? current.pictureSources : {}), embedded,
         ...(vector ? { vector, fallbackResourceId: embedded!.resourceId } : {}) }),
     };
     // The native fill is also used by later duplicates and resource lifetime
     // checks. Do not keep its old relationship IDs in the edited AST.
-    if (current!.pictureFillMarkup) {
-      const syntax = cloneOoxmlNode(current!.pictureFillMarkup.syntax);
+    if (current.pictureFillMarkup) {
+      const syntax = cloneOoxmlNode(current.pictureFillMarkup.syntax);
       const blip = firstChildInNamespace(syntax, 'blip', profile.drawingml);
       if (blip) {
         replacePptxPictureBlip(blip, profile, {kind:painted ? 'paintPicture' : 'replacePicture', sources, preserveOriginal});
         const ids = new Set(relationshipReferences(syntax));
-        const retained = current!.pictureFillMarkup.relationships.filter((link: Record<string, any>) => ids.has(link.id));
+        const retained = current.pictureFillMarkup.relationships.filter((link) => ids.has(link.id));
         picture.pictureFillMarkup = Object.freeze({syntax:freezePptxTextMarkup(syntax),
           relationships:Object.freeze([...retained, ...sources.map(source => Object.freeze({
             ...pictureReference(slide, source), id:source.relationshipId,
@@ -101,8 +105,8 @@ function stagePictureSources(ast: PresentationSnapshot, command: PresentationEdi
   const meta = createNodeMeta({ ...ast.meta, dirtyState: 'modified' });
   picture = Object.freeze({ ...picture, meta: createNodeMeta({ ...current?.meta, nodeId,
     dirtyState: insertion || current!.meta?.dirtyState === 'created' ? 'created' : 'modified' }) });
-  if (placement) picture = withPptxContentPlaceholder(picture as PresentationDrawing, placement);
-  const put = (elements: readonly PresentationDrawing[]) => insertion ? putPptxContentDrawing(elements, picture as PresentationDrawing, placement!) : replacePicture(elements, picture);
+  if (placement) picture = withPptxContentPlaceholder(picture, placement);
+  const put = (elements: readonly PresentationDrawing[]) => insertion ? putPptxContentDrawing(elements, picture, placement!) : replacePicture(elements, picture);
   const slides = [...ast.presentation.slides];
   slides[slideIndex] = Object.freeze({ ...slide, elements: put(slide.elements), directElements: put(slide.directElements ?? slide.elements),
     meta: createNodeMeta({ ...slide.meta, dirtyState: 'modified' }) });
@@ -128,14 +132,14 @@ function stagePictureSources(ast: PresentationSnapshot, command: PresentationEdi
       ? { kind: 'property', nodeId, property: 'type', before: 'shape', after: 'image' }
       : insertion
       ? { kind: 'insert', nodeId, parentNodeId, position: slide.elements.length }
-      : painted ? { kind: 'property', nodeId, property: command.paint.channel, before: current!.pictureSources, after: picture.pictureSources }
+      : painted ? { kind: 'property', nodeId, property: command.paint.channel, before: current?.pictureSources, after: picture.pictureSources }
         : { kind: 'property', nodeId, property: 'resourceId', before: current!.resourceId, after: picture.resourceId })]),
     inverse: Object.freeze(insertion && !placeholder ? { kind: 'presentation.deleteShape', slideId: slide.id, shapeId: id }
       : { kind: 'pptx.internal.restore', commandKind: command.kind }),
   });
 }
 
-function cropPictureToSlot(slot: Record<string, any>, image: Record<string, any>) {
+function cropPictureToSlot(slot: {width:number; height:number}, image: {width:number; height:number}): Record<string, number> | undefined {
   const ratio = (slot.width / slot.height) / (image.width / image.height);
   const horizontal = Math.max(0, Math.round(50_000 * (1 - ratio)));
   const vertical = Math.max(0, Math.round(50_000 * (1 - 1 / ratio)));
@@ -158,7 +162,7 @@ function validateReplacement(picture: PresentationDrawing | undefined, command: 
   }
 }
 
-function prepareSources(ast: PresentationSnapshot, id: string, asset: Record<string, any>, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries) {
+function prepareSources(ast: PresentationSnapshot, id: string, asset: PictureInput, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries) {
   const directory = posix.join(posix.dirname(ast.presentation.partPath), 'media');
   const usedParts = new Set([...ast.source.parts.map((part) => part.partPath), ...Object.keys(ast.pictureAssets ?? {})]);
   // Missing targets are reserved too. A new image must not silently repair an
@@ -169,7 +173,7 @@ function prepareSources(ast: PresentationSnapshot, id: string, asset: Record<str
   // A duplicated slide can already own picture relationships staged on the
   // source slide. Reserve both original and staged IDs across the presentation.
   const usedIds = new Set(ast.source.relationshipSets.flatMap((set) => set.relationships.map((relation) => relation.id)));
-  for (const source of Object.values(ast.pictureAssets ?? {})) usedIds.add((source as Record<string, any>).relationshipId);
+  for (const source of Object.values(ast.pictureAssets ?? {})) usedIds.add(source.relationshipId);
   // One part can back multiple pictures. Keep a separate slide relationship
   // for each drawing so that retiring one source cannot detach another.
   for (const edit of ast.shapeStructureEdits) {
@@ -212,17 +216,18 @@ function prepareSources(ast: PresentationSnapshot, id: string, asset: Record<str
     usedIds.add(relationshipId);
     return Object.freeze({ partPath, relationshipId, mimeType, extension, dataBase64, byteLength });
   };
-  const embedded = store(command.dataBase64, asset.bytes.byteLength, asset.mimeType, IMAGE_FORMATS[asset.mimeType as keyof typeof IMAGE_FORMATS], 'Raster');
-  const vector = asset.svg ? store(command.svgBase64, asset.svg.byteLength, PPTX_SVG_MIME, 'svg', 'Vector') : undefined;
+  if (!command.dataBase64) throw new TypeError('PPTX image dataBase64 is invalid');
+  const embedded = store(command.dataBase64, asset.bytes.byteLength, asset.mimeType, IMAGE_FORMATS[asset.mimeType], 'Raster');
+  const vector = asset.svg && command.svgBase64 ? store(command.svgBase64, asset.svg.byteLength, PPTX_SVG_MIME, 'svg', 'Vector') : undefined;
   return Object.freeze(vector ? [embedded, vector] : [embedded]);
 }
 
-function pictureReference(slide: PresentationSlide, source: Record<string, any>) {
+function pictureReference(slide: PresentationSlide, source: PictureAsset) {
   return Object.freeze({ relationshipId: source.relationshipId, target: relativeTarget(slide.partPath, source.partPath),
     targetMode: 'Internal', resourceId: source.partPath, mimeType: source.mimeType, byteLength: source.byteLength });
 }
 
-function projectInsertedPicture(syntax: Readonly<OoxmlXmlElement>, slide: PresentationSlide, sources: readonly any[], profile: Pick<PresentationNamespaces, 'relationshipAttributes'>) {
+function projectInsertedPicture(syntax: Readonly<OoxmlXmlElement>, slide: PresentationSlide, sources: readonly PictureAsset[], profile: Pick<PresentationNamespaces, 'relationshipAttributes'>) {
   const [picture] = parsePptxShapeTree({
     shapeTree: { children: [syntax] }, theme: slide.theme, addResource: part => part, pictureMarkupSource: node => node,
     entries: new Map(sources.map(source => [source.partPath, Buffer.from(source.dataBase64, 'base64')])),
@@ -230,10 +235,11 @@ function projectInsertedPicture(syntax: Readonly<OoxmlXmlElement>, slide: Presen
       type: `${profile.relationshipAttributes}/image`, resolvedTarget: source.partPath })),
     packageModel: { relationshipSets: [], contentTypes: { defaults: {}, overrides: Object.fromEntries(sources.map(source => ['/' + source.partPath, source.mimeType])) } },
   });
+  if (!picture) throw new Error('Failed to project inserted PPTX picture');
   return picture;
 }
 
-function findDrawing(elements: readonly PresentationDrawing[], id: string): PresentationDrawing | undefined {
+function findDrawing(elements: readonly PresentationDrawing[], id: string | undefined): PresentationDrawing | undefined {
   for (const item of elements) {
     if (item.id === id) return item;
     const child = item.children && findDrawing(item.children, id);
@@ -241,20 +247,20 @@ function findDrawing(elements: readonly PresentationDrawing[], id: string): Pres
   }
 }
 
-function replacePicture(elements: readonly PresentationDrawing[], picture: Record<string, unknown>): any {
+function replacePicture(elements: readonly PresentationDrawing[], picture: PresentationDrawing): readonly PresentationDrawing[] {
   const next = elements.map(item => {
     if (item.id === picture.id) return picture;
     if (!item.children) return item;
     const children = replacePicture(item.children, picture);
     return children === item.children ? item : Object.freeze({ ...item, children });
   });
-  return next.every((item: unknown, index: number) => item === elements[index]) ? elements : Object.freeze(next);
+  return next.every((item, index) => item === elements[index]) ? elements : Object.freeze(next);
 }
 
 // Fit adds transparent margins and fill crops, both in source coordinates.
 // Unit focus coordinates describe the source point to center where possible.
-export function pictureReplacementEdits(ast: PresentationSnapshot, { slideId, shapeId, replacementMode, focalPoint }: Record<string, any>) {
-  if (!['retain','fit','fill'].includes(replacementMode)) throw new Error('未知的图片替换方式。');
+export function pictureReplacementEdits(ast: PresentationSnapshot, { slideId, shapeId, replacementMode, focalPoint }: PresentationEdit) {
+  if (!replacementMode || !['retain','fit','fill'].includes(replacementMode)) throw new Error('未知的图片替换方式。');
   if (focalPoint !== undefined && (replacementMode !== 'fill' || !focalPoint ||
       ![focalPoint.x, focalPoint.y].every(v => Number.isFinite(v) && v >= 0 && v <= 1))) {
     throw new Error('填充图片焦点应是 0 至 1 之间的源图坐标。');
@@ -262,7 +268,8 @@ export function pictureReplacementEdits(ast: PresentationSnapshot, { slideId, sh
   if (replacementMode === 'retain') return [];
   const slide = ast.presentation.slides.find((slide: PresentationSlide) => slide.id === slideId);
   const image = findDrawing(slide!.elements, shapeId);
-  const { bounds, naturalSize } = image as Record<string, any>;
+  if (!image) throw new Error('Missing PPTX image: ' + shapeId);
+  const { bounds, naturalSize } = image;
   if (!naturalSize || ![bounds.width,bounds.height,naturalSize.width,naturalSize.height].every(v=>Number.isFinite(v) && v>0)) {
     throw new Error('无法确定替换图像的原始比例。');
   }

@@ -83,7 +83,7 @@ export function removeUnusedPptxDeletedShapeRelationships(context: SlideEditCont
   if (removableRelationships.length > 0) {
     const removeIds = new Set(removableRelationships.map(({ id }) => id));
     const owned = removableRelationships.filter(relation => relation.targetMode === 'Internal' && !linkTypes.has(relation.type)
-      && !model.relationshipSets.some(({ sourcePart, relationships }: Record<string, any>) => relationships.some((other: Record<string, any>) =>
+      && !model.relationshipSets.some(({ sourcePart, relationships }) => relationships.some((other: Record<string, any>) =>
         other.targetMode === 'Internal' && other.resolvedTarget === relation.resolvedTarget
         && (sourcePart !== context.slide.partPath || !removeIds.has(other.id)))));
     const charts = owned.filter(relation => isPptxChartRelationship(relation.type)).map(relation => relation.resolvedTarget);
@@ -377,6 +377,7 @@ function applyPptxAddMediaEdit(entries: Map<string, Uint8Array>, command: Presen
   if (!shapeTree) throw new Error(`PPTX slide shape tree is missing: ${context.slide.partPath}`);
   const bounds = validateBounds(command.bounds);
   const bytes = media.bytes(command);
+  if (!command.mimeType) throw new TypeError('PPTX media MIME type is required');
   const extension = media.formats[command.mimeType];
   const mediaDirectory = path.posix.join(path.posix.dirname(context.inspection.parts.presentation), 'media');
   const mediaPart = allocatePart(entries, mediaDirectory, media.stem, `.${extension}`);
@@ -441,11 +442,11 @@ function retirePictureResources(context: SlideEditContext, ids: (string)[]) {
   if (!removed.length) return;
   const removedIds = new Set(removed.map(({ id }: { id: string }) => id));
   updateOoxmlRelationships(context.entries, context.slide.partPath, { removeIds: [...removedIds] as string[] });
-  const retained = context.inspection.packageModel.relationshipSets.flatMap(({ sourcePart, relationships }: Record<string, any>) => relationships
+  const retained = context.inspection.packageModel.relationshipSets.flatMap(({ sourcePart, relationships }) => relationships
     .filter((item: Record<string, any>) => item.targetMode === 'Internal' && (sourcePart !== context.slide.partPath || !removedIds.has(item.id)))
     .map(({ resolvedTarget }: Record<string, any>) => resolvedTarget));
-  const unused = new Set(removed.filter((item: Record<string, any>) => item.targetMode === 'Internal' && !retained.includes(item.resolvedTarget))
-    .map(({ resolvedTarget }: Record<string, any>) => resolvedTarget));
+  const unused = new Set(removed.filter((item) => item.targetMode === 'Internal' && !retained.includes(item.resolvedTarget))
+    .map(({ resolvedTarget }) => resolvedTarget));
   for (const part of unused) deletePart(context.entries, part as string);
   if (unused.size) updateOoxmlContentTypes(context.entries, {
     overrides: Object.fromEntries([...unused].map(part => [part, null])), cleanupOrphans: true, cleanupUnusedDefaults: true,
@@ -727,6 +728,7 @@ function applyPptxReplaceMediaEdit(entries: Map<string, Uint8Array>, command: Pr
     throw new Error(`PPTX ${media.label} relationship is missing: ${command.shapeId}`);
   }
   const bytes = media.bytes(command);
+  if (!command.mimeType) throw new TypeError('PPTX media MIME type is required');
   const extension = media.formats[command.mimeType];
   const mediaDirectory = path.posix.join(path.posix.dirname(context.inspection.parts.presentation), 'media');
   const mediaPart = allocatePart(entries, mediaDirectory, media.stem, `.${extension}`);

@@ -2,7 +2,9 @@ import { pptxDictionary } from './dictionary.js';
 export type PptxMediaAsset = Readonly<{ mimeType: string; dataBase64: string }>;
 export type PptxMediaLink = Readonly<{ relationshipId: string; resourceId: string }>;
 /** Only the authored roles selected by the replacement are written back. */
-export type PptxMediaSourceLink = Readonly<{ resourceId: string; legacyRelationshipId?: string; extensionRelationshipId?: string }>;
+export type PptxMediaSourceLink = Readonly<{
+  legacyRelationshipId?: string; extensionRelationshipId?: string;
+} & ({ resourceId: string; externalSource?: never } | { resourceId?: never; externalSource: string })>;
 export type PptxMediaCaptionLink = PptxMediaLink & Readonly<{ id: string; label: string; language?: string }>;
 export type PptxMediaChanges = Readonly<{
   inserted?: number;
@@ -74,8 +76,11 @@ export function copyPptxMediaSources(ast: MediaSnapshot & {
   for (const [id, change] of Object.entries(changes)) {
     if (change.source) {
       const { legacyRelationshipId, extensionRelationshipId, resourceId } = change.source;
-      if (legacyRelationshipId) retain(legacyRelationshipId, 'media', resourceId);
-      if (extensionRelationshipId) retain(extensionRelationshipId, 'media', resourceId);
+      if (legacyRelationshipId && change.source.externalSource !== undefined) {
+        const target = change.source.externalSource;
+        links.set(legacyRelationshipId, Object.freeze({ id: legacyRelationshipId, type: 'pptx/media', target, targetMode: 'External' }));
+      } else if (legacyRelationshipId && resourceId) retain(legacyRelationshipId, 'media', resourceId);
+      if (extensionRelationshipId && resourceId) retain(extensionRelationshipId, 'media', resourceId);
     }
     if (change.poster) retain(change.poster.relationshipId, 'image', change.poster.resourceId);
     for (const caption of change.captions ?? []) retain(caption.relationshipId, 'mediaTrack', caption.resourceId);
@@ -117,7 +122,7 @@ export function pruneUnusedPptxMediaAssets<T extends MediaSnapshot>(ast: T): T {
         continue;
       }
       activeEdits[id] = edit;
-      if (edit.source) used.add(edit.source.resourceId);
+      if (edit.source?.resourceId) used.add(edit.source.resourceId);
       if (edit.poster) used.add(edit.poster.resourceId);
       for (const caption of edit.captions ?? []) used.add(caption.resourceId);
     }

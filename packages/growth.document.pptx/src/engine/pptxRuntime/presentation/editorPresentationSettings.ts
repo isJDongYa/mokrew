@@ -354,7 +354,7 @@ function presentationSectionSlideIds(value: any, inspection: Record<string, any>
   return slideIds;
 }
 
-function presentationSlideIds(value: any[], inspection: Record<string, any>, label: string) {
+function presentationSlideIds(value: readonly string[] | undefined, inspection: Record<string, any>, label: string) {
   if (!Array.isArray(value) || value.length === 0) throw new TypeError(`PPTX ${label} must be a non-empty array`);
   if (value.some((slideId) => typeof slideId !== 'string' || slideId.length === 0)) {
     throw new TypeError(`PPTX ${label} must contain non-empty slide identities`);
@@ -365,7 +365,7 @@ function presentationSlideIds(value: any[], inspection: Record<string, any>, lab
   return [...value];
 }
 
-function presentationCollectionName(value: string, label: string) {
+function presentationCollectionName(value: string | undefined, label: string) {
   const name = nonemptyString(value, label);
   if (name.trim() !== name || name.length > 255 || /[\u0000-\u001F\u007F]/u.test(name)) {
     throw new TypeError(`PPTX ${label} must be trimmed, contain no control characters, and use at most 255 characters`);

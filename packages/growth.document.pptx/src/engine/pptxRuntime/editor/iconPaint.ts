@@ -36,7 +36,7 @@ export function editPptxAstIconPaint(ast: IconSnapshot, command: IconPaintComman
   const { original, bytes, hash } = preparePptxSvgPaint(ast, sourceEntries, command);
   if (hash !== command.paintedHash) throw new Error('PPTX fallback does not match the prepared SVG paint');
   if (Buffer.from(original).equals(bytes)) return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
-  if (command.mimeType !== 'image/png') throw new TypeError('PPTX SVG paint requires a PNG fallback');
+  if (typeof command.dataBase64 !== 'string' || command.mimeType !== 'image/png') throw new TypeError('PPTX SVG paint requires a PNG fallback');
   const svgBase64 = bytes.toString('base64');
   const asset = preparePptxPictureInput({ mimeType: command.mimeType, dataBase64: command.dataBase64, svgBase64 });
   const { width, height } = asset.dimensions;
@@ -47,7 +47,7 @@ export function editPptxAstIconPaint(ast: IconSnapshot, command: IconPaintComman
   if (Math.abs(rasterWidth - width * scale) > 2 || Math.abs(rasterHeight - height * scale) > 2) {
     throw new RangeError('PPTX SVG compatibility image does not match the vector aspect ratio');
   }
-  return stagePptxAstPaintedPicture(ast as Parameters<typeof stagePptxAstPaintedPicture>[0], { ...command, svgBase64 }, sourceEntries, asset);
+  return stagePptxAstPaintedPicture(ast as Parameters<typeof stagePptxAstPaintedPicture>[0], { ...command, dataBase64: command.dataBase64, mimeType: command.mimeType, svgBase64 }, sourceEntries, asset);
 }
 
 function preparePptxSvgPaint(ast: IconSnapshot, sourceEntries: SourceEntries, selector: IconPaintSelector) {

@@ -57,22 +57,22 @@ export function currentPptxDiagramPicture(ast: PresentationSnapshot, slide: Pres
   }
   if (fields.includes('pictureEffectMarkup') && shape.pictureEffectMarkup) {
     const extensions = blip.children.filter((node: any) => isPictureBlipExtension(node,profile.drawingml));
-    blip.children = [...shape.pictureEffectMarkup.children.flatMap((node: any) =>
+    blip.children = [...shape.pictureEffectMarkup.children.flatMap((node) =>
       isPictureBlipExtension(node,profile.drawingml) ? extensions.splice(0,1) : [cloneOoxmlNode(node)]), ...extensions];
   }
-  const available = new Map(native.relationships.filter((item: Record<string, any>) => item.type.endsWith('/image')).map((item: Record<string, any>) => [item.id,item]));
+  const available = new Map(native.relationships.filter((item) => item.type.endsWith('/image')).map((item) => [item.id,item]));
   const imageType = profile.relationshipAttributes + '/image';
   for (const source of [embedded,link,vector,vectorLink,original]) {
     if (!source?.relationshipId) continue;
     if (source.resourceId) available.set(source.relationshipId,{ id:source.relationshipId,type:imageType,
-      targetMode:'Internal',resolvedTarget:source.resourceId,target:source.target });
-    else if (source.targetMode === 'External') available.set(source.relationshipId,{
-      id:source.relationshipId,type:imageType,targetMode:'External',target:source.target,
+      targetMode:'Internal',resolvedTarget:source.resourceId,target:source.target ?? relativeTarget(slide.partPath, source.resourceId) });
+    else if (source.targetMode === 'External' && source.target !== undefined) available.set(source.relationshipId,{
+      id:source.relationshipId,type:imageType,targetMode:'External',target:source.target,resolvedTarget:source.target,
     });
   }
   const relationships = new Map();
   for (const id of referencedPptxRelationshipIds(picture)) {
-    const candidate = available.get(id) as Record<string, any>;
+    const candidate = available.get(id);
     if (!candidate || (candidate.targetMode === 'Internal' && !readPptxResourceBytes(ast,sourceEntries,candidate.resolvedTarget))) {
       throw new Error('The selected picture contains a missing native image dependency: ' + id);
     }

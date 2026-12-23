@@ -198,7 +198,7 @@ export function editPptxAstAnimation(ast: PresentationSnapshot, command: Present
   });
 }
 
-function findShape(elements: readonly PresentationDrawing[], id: string): PresentationDrawing | undefined {
+function findShape(elements: readonly PresentationDrawing[], id: string | undefined): PresentationDrawing | undefined {
   for (const element of elements) {
     if (element.id === id) return element;
     const child = findShape(element.children ?? [], id);

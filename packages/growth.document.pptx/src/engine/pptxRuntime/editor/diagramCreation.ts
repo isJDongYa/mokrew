@@ -42,7 +42,7 @@ export function createPptxAstDiagram(ast: PresentationSnapshot, command: Present
   const cards = placement ? command.labels.map((text: string) => ({ label:label(text), level:0 })) : picture ? selected.map((shape: PresentationDrawing) => ({
     label:label(shape.description || shape.title || shape.name || ''), size:shape.bounds,
     ...currentPptxDiagramPicture(ast,slide,shape,profile,sourceEntries),
-  })) : (anchor.textBody?.paragraphs ?? []).filter((item: Record<string, any>) => item.text?.trim()).map((item: Record<string, any>) => ({
+  })) : (anchor.textBody?.paragraphs ?? []).filter((item) => item.text?.trim()).map((item) => ({
     label: item.text, level: item.level ?? 0,
   }));
   if (cards.length < 2 || cards.length > 12) throw new Error('Select a text shape with two to twelve items');
@@ -106,8 +106,8 @@ export function createPptxAstDiagram(ast: PresentationSnapshot, command: Present
   const removedKeys = new Set([...removed].map(shapeKey));
   const anchorKey = shapeKey(anchor.id);
   const dirtyFields = Object.fromEntries(Object.entries(ast.dirtyFields).filter(([id])=>!removedKeys.has(id)));
-  dirtyFields[anchorKey] = Object.freeze(((dirtyFields[anchorKey] ?? []) as Record<string, any>).filter((field: any)=>editableMetadata.has(field)));
-  dirtyFields[slideKey] = Object.freeze([...new Set([...(dirtyFields[slideKey] ?? []) as any[],'shapeTree',...(timing ? ['animations'] : [])])]);
+  dirtyFields[anchorKey] = Object.freeze(((dirtyFields[anchorKey] ?? [])).filter((field: any)=>editableMetadata.has(field)));
+  dirtyFields[slideKey] = Object.freeze([...new Set([...(dirtyFields[slideKey] ?? []),'shapeTree',...(timing ? ['animations'] : [])])]);
   const edits = Object.freeze({
     kind:'insertDiagram',slideId:slide.id,shapeId:anchor.id,sourceIds:Object.freeze(selected.map((item)=>item.id)),
     identity, syntax:freezePptxTextMarkup(graphic), markup, relationshipIds,

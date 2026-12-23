@@ -14,7 +14,7 @@ export function deletePptxAstShape(ast: PresentationSnapshot, command: Presentat
     for (const child of element.children ?? []) collect(child);
   }
   collect(located.shape);
-  const models = slide.models3d?.filter((model: Record<string, any>) => removed.has(model.drawingId)) ?? [];
+  const models = slide.models3d?.filter((model) => model.drawingId !== undefined && removed.has(model.drawingId)) ?? [];
   for (const model of models) {
     if (!model.pairedDrawing || !model.primaryDrawingId || (model.primaryDrawingId !== model.drawingId && locate(slide.elements, model.primaryDrawingId))) {
       throw new Error('Cannot delete an ambiguous 3D model branch');
@@ -33,13 +33,13 @@ export function deletePptxAstShape(ast: PresentationSnapshot, command: Presentat
   const authoredGroups = ast.authoredGroupShapeIdsBySlide?.[slide.id];
   const remainingGroups = authoredGroups && Object.freeze(Object.fromEntries(Object.entries(authoredGroups)
     .filter(([id]) => !removed.has(id))
-    .map(([id, members]) => [id, Object.freeze((members as Record<string, any>).filter((member: any) => !removed.has(member)))])));
+    .map(([id, members]) => [id, Object.freeze(members.filter((member: any) => !removed.has(member)))])));
   dirtyFields[slideKey] = Object.freeze([...new Set([
-    ...(dirtyFields[slideKey] ?? []) as any[], 'shapeTree', ...(timing ? ['animations'] : []),
+    ...(dirtyFields[slideKey] ?? []), 'shapeTree', ...(timing ? ['animations'] : []),
   ])]);
   const boxes = ast.textBodiesBySlide[slide.id];
   const filterEdits = (edits: readonly PresentationEdit[]) => Object.freeze(edits.filter(edit =>
-    edit.slideId !== slide.id || !removed.has(edit.shapeId)));
+    edit.slideId !== slide.id || !edit.shapeId || !removed.has(edit.shapeId)));
   const root = modified(ast.meta);
   const survivors = [...connectorChanges.keys()].map(shapeKey);
   const changedNodeIds = Object.freeze([slideKey, ...removedKeys, ...survivors]);
@@ -49,7 +49,7 @@ export function deletePptxAstShape(ast: PresentationSnapshot, command: Presentat
     shape:located.shape,
     changes:pendingMedia,
     assets:Object.freeze(Object.fromEntries([pendingMedia.source, pendingMedia.poster, ...(pendingMedia.captions ?? [])]
-      .filter(item => item != null).map(item => [item.resourceId, ast.mediaAssets?.[item.resourceId]]))),
+      .flatMap(item => item?.resourceId ? [[item.resourceId, ast.mediaAssets?.[item.resourceId]] as const] : []))),
   }) : undefined;
   const structuralChanges = [
     { kind:'delete', nodeId:shapeKey(located.shape.id), parentNodeId:located.parentId ? shapeKey(located.parentId) : slideKey, position:located.index },
@@ -79,11 +79,11 @@ export function deletePptxAstShape(ast: PresentationSnapshot, command: Presentat
       drawingEffectEdits:filterEdits(ast.drawingEffectEdits ?? []),
       shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, Object.freeze({
         kind:'presentation.deleteShape', slideId:slide.id, shapeId:located.shape.id, ink:located.shape.type === 'ink',
-        ...(located.shape.textBody!?.paragraphs!.some((paragraph: Record<string, any>) => paragraph.runs.some((run: Record<string, any>) => run.math)) ? { math: true } : {}),
+        ...(located.shape.textBody!?.paragraphs!.some((paragraph) => paragraph.runs.some((run: Record<string, any>) => run.math)) ? { math: true } : {}),
         ...(located.shape.zoom && !located.shape.zoom.summaryItem ?
           {alternate:located.shape.zoom.kind==='slide'?'sldZm':located.shape.zoom.kind+'Zm'} : {}),
         ...(located.shape.officeAddIn ? { alternate:'webextensionref' } : {}),
-        ...(located.shape.drawingExtensions?.some((item: Record<string, any>)=>item.summary.host==='inkAlternative') ? {alternate:'contentPart'} : {}),
+        ...(located.shape.drawingExtensions?.some((item)=>item.summary.host==='inkAlternative') ? {alternate:'contentPart'} : {}),
         ...(models.some((model: Record<string, unknown>) => model.drawingId === located.shape.id) ? { pairedModel: true } : {}),
         removedShapeIds:Object.freeze([...removed]), ...(transientMedia ? { transientMedia } : {}),
       })]),
@@ -96,7 +96,7 @@ export function deletePptxAstShape(ast: PresentationSnapshot, command: Presentat
   });
 }
 
-function locate(elements: readonly PresentationDrawing[], id: string, parentId?: string): { shape: PresentationDrawing; index: number; parentId?: string } | undefined {
+function locate(elements: readonly PresentationDrawing[], id: string | undefined, parentId?: string): { shape: PresentationDrawing; index: number; parentId?: string } | undefined {
   for (const [index, shape] of elements.entries()) {
     if (shape.id === id) return { shape, index, parentId };
     if (shape.children) {

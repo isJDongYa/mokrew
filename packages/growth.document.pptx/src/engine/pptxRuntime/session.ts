@@ -585,9 +585,11 @@ function attachSession(filePath: string, input: Uint8Array, options: Record<stri
       }
       const parts = documentAst === initialAst ? sourceEntries : pptxClipboardParts(documentAst, sourceEntries, [slideId]);
       if (!native) return capturePptxShapes(parts, documentAst, previewOptions);
-      const { fragment, ...summary } = capturePptxShapes(parts, documentAst, {
+      const capture = capturePptxShapes(parts, documentAst, {
         ...previewOptions, includeTiming: purpose === 'copy' ? previewOptions.includeTiming : purpose === 'animation',
-      }) as ReturnType<typeof capturePptxShapes> & { fragment?: any };
+      });
+      if (!('fragment' in capture)) throw new Error('Missing native PPTX drawing fragment');
+      const { fragment, ...summary } = capture;
       return { ...summary, token: drawings.capture(sessionId, purpose, fragment) };
     }
     if (previewOptions.view === 'slide-clipboard') {
@@ -600,7 +602,7 @@ function attachSession(filePath: string, input: Uint8Array, options: Record<stri
       const ids = [...slideIds];
       const ast = documentAst;
       const entries = sourceEntries;
-      const key = clipboard.capture(sessionId, (local: any, native: any) => {
+      const key = clipboard.capture(sessionId, (local, native) => {
         if (local && ast === documentAst) return { duplicateIds: ids, revision };
         // Only the fragment, never the original package, can leave the session.
         const parts = ast === initialAst ? entries : pptxClipboardParts(ast, entries, ids);

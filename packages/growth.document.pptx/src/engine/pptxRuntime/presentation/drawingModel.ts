@@ -534,7 +534,7 @@ type ProjectionValue<T, Key extends PropertyKey> = T extends object ? Key extend
 type NativeDrawingKey = Exclude<ProjectionKeys<DrawingProjection>, 'id' | 'type' | 'children' | 'placeholder' | 'bounds' |
   'textBody' | 'transformExplicit' | 'rotation' | 'flipHorizontal' | 'flipVertical'>;
 export type NativeDrawingProperties = {
-  readonly [K in Exclude<NativeDrawingKey, 'rows' | 'diagram' | 'diagramMarkup' | 'embeddedObject' | 'effects' | 'pictureSources'>]?: ProjectionValue<DrawingProjection, K>;
+  readonly [K in Exclude<NativeDrawingKey, 'rows' | 'diagram' | 'diagramMarkup' | 'embeddedObject' | 'effects' | 'pictureSources' | 'mediaCaptions'>]?: ProjectionValue<DrawingProjection, K>;
 };
 export type DrawingParts = {
   readonly [K in NativeDrawingKey]?: ProjectionValue<DrawingProjection, K>;

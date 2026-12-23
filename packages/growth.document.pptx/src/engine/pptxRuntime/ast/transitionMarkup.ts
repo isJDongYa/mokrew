@@ -16,7 +16,7 @@ const durationNamespace = OOXML_NAMESPACE.powerpoint2010;
 const attrs = { speed: 'spd', advanceOnClick: 'advClick', advanceAfterMs: 'advTm' };
 const effectAttrs = { direction: 'dir', orientation: 'orient', throughBlack: 'thruBlk', spokes: 'spokes' };
 const modes = new Set(['byObject', 'byWord', 'byChar']);
-const extensionTypes = {
+const extensionTypes: Readonly<Record<string, readonly [string, string, Readonly<Record<string, string>>]>> = {
   morph: ['p159', morph, { morphOption: 'option' }],
   ...Object.fromEntries(Object.entries(pptx2010TransitionAttributes)
     .map(([name, attributes]) => [name, ['p14', durationNamespace, attributes]])),
@@ -222,7 +222,7 @@ function transitionEffect(node: OoxmlXmlElement | undefined, namespace: string) 
     name.namespaceUri !== namespace || !['sndAc', 'extLst'].includes(name.localName));
 }
 
-function alteredAttribute(node: OoxmlXmlElement, key: string, value: boolean) {
+function alteredAttribute(node: OoxmlXmlElement, key: string, value: string | number | boolean | undefined) {
   setOoxmlAttribute(node, ooxmlName('', key, ''), value === undefined
     ? undefined : typeof value === 'boolean' ? value ? '1' : '0' : String(value));
 }
@@ -256,7 +256,7 @@ function replaceEffect(node: OoxmlXmlElement, type: string, transition: Record<s
   const before = transitionEffect(node, namespace);
   if (before) node.children.splice(node.children.indexOf(before), 1);
   if (type === 'none') return;
-  const spec = (extensionTypes as Record<string, any>)[type];
+  const spec = extensionTypes[type];
   const next = ooxmlElement(ooxmlName(spec?.[0] ?? node.name.prefix, type, spec?.[1] ?? namespace));
   for (const [property, key] of Object.entries(spec?.[2] ?? effectAttrs)) {
     alteredAttribute(next, key as string, property === 'morphOption' ? transition.morphOption ?? 'byObject' : transition[property]);
@@ -265,7 +265,9 @@ function replaceEffect(node: OoxmlXmlElement, type: string, transition: Record<s
 }
 
 function addExtensionCarrier(markup: Omit<TransitionMarkup, "containers"> & { containers: OoxmlXmlElement[] }, transition: Record<string, any>, active: OoxmlXmlElement | undefined) {
-  const [prefix, ns] = (extensionTypes as Record<string, any>)[transition.type];
+  const extension = extensionTypes[transition.type];
+  if (!extension) throw new TypeError('Unsupported PPTX extension transition');
+  const [prefix, ns] = extension;
   const pml = markup.rootName.namespaceUri;
   const node = active ? cloneOoxmlNode(active) : makeTransition(markup);
   // A transition can inherit p14:dur and sound relationship prefixes
@@ -323,7 +325,7 @@ export function editPptxTransitionMarkup(markup: TransitionMarkup, transition: R
   const working = { ...markup, containers: markup.containers.map(cloneOoxmlNode) };
   const pml = markup.rootName.namespaceUri;
   let active = activeTransition(working).original;
-  const spec = editablePptxExtensionTransition(transition) && (extensionTypes as Record<string, any>)[transition.type];
+  const spec = editablePptxExtensionTransition(transition) && extensionTypes[transition.type];
   if (spec && !is(transitionEffect(active, pml)!, spec[1], transition.type)) {
     active = addExtensionCarrier(working, transition, active);
   }

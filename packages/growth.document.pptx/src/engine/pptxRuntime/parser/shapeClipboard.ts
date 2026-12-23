@@ -1,4 +1,5 @@
-import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import { relationshipPart } from '../presentation/editorXmlSupport.js';
+import type { OoxmlXmlElement, OoxmlPackageRelationship } from '@mokrew/document/opc/ooxml/index';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
@@ -13,16 +14,38 @@ export const pptxShapeClipboardLimits = Object.freeze({
 export const pptxShapeClipboardManifestPath = 'mokrew/shape-clipboard.json';
 export const legacyClipboardManifestPath = 'echoink/shape-clipboard.json';
 
-export function decodePptxShapeClipboard(dataBase64: string, native: any) {
+interface ClipboardManifest {
+  version: number;
+  conformance: string;
+  slidePart: string;
+}
+
+export interface DrawingFragment {
+  manifest: ClipboardManifest;
+  source: OoxmlXmlElement;
+  relationships: readonly OoxmlPackageRelationship[];
+  assets: readonly {
+    part: string; mimeType: string; dataBase64: string; relationships: readonly OoxmlPackageRelationship[];
+  }[];
+}
+
+function isClipboardManifest(value: unknown): value is ClipboardManifest {
+  return !!value && typeof value === 'object' && 'version' in value && value.version === 1
+    && 'conformance' in value && typeof value.conformance === 'string'
+    && 'slidePart' in value && typeof value.slidePart === 'string';
+}
+
+export function decodePptxShapeClipboard(dataBase64: string | undefined, native?: DrawingFragment) {
   if (native) {
     const { manifest, source, relationships, assets } = native;
     if (manifest.version !== 1) throw new Error('Unsupported PPTX drawing snapshot');
-    const fragment = new Map();
-    const contentTypes = { overrides: {}, overrideKeys: new Map(), defaults: {} };
-    const relationshipSets = [{ sourcePart: manifest.slidePart, relationships }];
+    const fragment = new Map<string, Uint8Array>();
+    const overrides: Record<string, string> = {};
+    const contentTypes = { overrides, overrideKeys: new Map<string, string>(), defaults: {} };
+    const relationshipSets = [{ sourcePart: manifest.slidePart, relationshipPart: relationshipPart(manifest.slidePart), relationships }];
     for (const asset of assets) {
-      (contentTypes.overrides as Record<string, any>)['/' + asset.part] = asset.mimeType;
-      relationshipSets.push({ sourcePart: asset.part, relationships: asset.relationships });
+      overrides['/' + asset.part] = asset.mimeType;
+      relationshipSets.push({ sourcePart: asset.part, relationshipPart: relationshipPart(asset.part), relationships: asset.relationships });
       fragment.set(asset.part, Buffer.from(asset.dataBase64, 'base64'));
     }
     // ID and namespace remapping writes into a private tree on every paste.
@@ -38,9 +61,9 @@ export function decodePptxShapeClipboard(dataBase64: string, native: any) {
     maxCompressedBytes: maxArchiveBytes, maxTotalUncompressedBytes: maxContentBytes,
     maxPartUncompressedBytes: maxContentBytes, maxEntries: maxParts,
   });
-  const manifest = JSON.parse(readArchiveText(fragment,
+  const manifest: unknown = JSON.parse(readArchiveText(fragment,
     fragment.has(pptxShapeClipboardManifestPath) ? pptxShapeClipboardManifestPath : legacyClipboardManifestPath));
-  if (!manifest || manifest.version !== 1 || !fragment.has(manifest.slidePart)) throw new Error('Unsupported PPTX clipboard fragment');
+  if (!isClipboardManifest(manifest) || !fragment.has(manifest.slidePart)) throw new Error('Unsupported PPTX clipboard fragment');
   const sourceModel = parseOoxmlPackageModel(fragment, { allowUnnamedCustomProperties: true, packIri: true });
   const document = parseOoxmlXml(readArchiveText(fragment, manifest.slidePart), manifest.slidePart);
   const source = document.children.find(node => node.kind === 'element');
@@ -48,7 +71,9 @@ export function decodePptxShapeClipboard(dataBase64: string, native: any) {
   return { fragment, manifest, sourceModel, source };
 }
 
-export function parsePptxClipboardDrawings(drawings: OoxmlXmlElement[], { entries, relationships, model, theme, presentationml }: Record<string, any>) {
+export function parsePptxClipboardDrawings(drawings: OoxmlXmlElement[], { entries, relationships, model, theme, presentationml }: Pick<ReturnType<typeof import('../editor/clipboardPaste.js').prepareClipboardGraph>, 'entries' | 'relationships' | 'model'> & {
+  theme: import('../presentationTypes.js').PresentationSlide['theme']; presentationml: string;
+}) {
   const raw = new WeakMap<OoxmlXmlElement, OoxmlXmlElement>();
   const tree = ooxmlElement(ooxmlName('p', 'spTree', presentationml), [], drawings);
   const [shapeTree] = processMarkupCompatibility({ kind: 'document', children: [tree] }, SUPPORTED_PPTX_NAMESPACES, {
@@ -56,7 +81,7 @@ export function parsePptxClipboardDrawings(drawings: OoxmlXmlElement[], { entrie
   }).children;
   if (shapeTree?.kind !== 'element') throw new Error('PPTX clipboard shape tree is missing');
   const resources = new Map<string, string | undefined>();
-  const boxes: Record<string, any> = {};
+  const boxes: Record<string, import('../presentation/presentationModel.js').SlideTextSource['boxes'][string]> = {};
   const shapes = parsePptxShapeTree({
     entries, relationships, packageModel: model, shapeTree, theme,
     pictureMarkupSource: (node: OoxmlXmlElement) => raw.get(node) ?? node,

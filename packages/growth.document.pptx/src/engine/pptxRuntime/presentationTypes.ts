@@ -41,6 +41,24 @@ export interface PresentationTheme {
 // Internal editing helpers also accept the payload after dispatch has consumed the command kind.
 export interface PresentationEdit {
   readonly kind?: string;
+  slideId?: string;
+  shapeId?: string;
+  slideIds?: readonly string[];
+  shapeIds?: readonly string[];
+  parentId?: string;
+  name?: string;
+  text?: string;
+  alt?: string;
+  title?: string | number | null;
+  dataBase64?: string;
+  mimeType?: string;
+  sameDocument?: boolean;
+  clipboardToken?: string;
+  offsetX?: number;
+  offsetY?: number;
+  svgBase64?: string;
+  focalPoint?: {x: number; y: number};
+  replacementMode?: string;
   [field: string]: any;
 }
 
@@ -57,11 +75,14 @@ type DiagramAppearance = Readonly<{
   layout?: string; palette?: string; reset?: boolean; direction?: string;
 }>;
 export type PresentationDrawing = DrawingTransform & NativeDrawingProperties & {
+  readonly mediaCaptions?: readonly Partial<NonNullable<DrawingParts['mediaCaptions']>[number]>[];
   readonly pictureSources?: Partial<NonNullable<DrawingParts['pictureSources']>>;
   readonly embeddedObject?: DrawingParts['embeddedObject'] | InsertedAttachment['embeddedObject'];
   readonly diagram?: Omit<DiagramProjection, 'appearance'> & { readOnlyReason?: string; appearance: DiagramAppearance };
   readonly diagramMarkup?: import('./presentation/diagramModel.js').DiagramMarkup;
-  readonly drawingExtensionChanges?: readonly { summary: {kind: string; host: string}; operation: string }[];
+  readonly drawingExtensionChanges?: readonly (import('./ast/drawingExtensions.js').DrawingExtension & {
+    operation: 'show' | 'hide' | 'remove'; legacySignatureId?: boolean;
+  })[];
   readonly rows?: readonly PresentationRow[];
   readonly effects?: readonly (NonNullable<DrawingParts['effects']>[number] |
     {type: 'softEdge'; radius: number})[];
@@ -129,14 +150,32 @@ export type PresentationTextLink = {
 export type LegacyAuthor = Partial<ParsedPresentation['commentAuthors'][number]> &
   Pick<ParsedPresentation['commentAuthors'][number], 'meta'>;
 
-type ShapeStructureKind = 'insertDrawing' | 'insertTable' | 'insertClipboardShapes' | 'paintClipboardFormat' |
-  'insertPicture' | 'replacePicture' | 'paintPicture' | 'insertInk' | 'splitDiagram' | 'insertDiagram' | 'insertMedia' |
-  'groupDrawing' | 'ungroupDrawing' | 'presentation.deleteShape' | 'presentation.duplicateShape' |
+type ShapeStructureKind = 'insertDrawing' | 'insertTable' |
+  'insertInk' | 'splitDiagram' | 'insertMedia' |
+  'groupDrawing' | 'ungroupDrawing' | 'presentation.deleteShape' |
   'presentation.setConnectorConnections' | 'presentation.reorderShape';
+export interface ClipboardDependencies {
+  parts: readonly {
+    partPath: string; mimeType: string; dataBase64: string;
+    relationships: readonly import('@mokrew/document/opc/ooxml/index').OoxmlPackageRelationship[];
+  }[];
+  relationships: readonly import('@mokrew/document/opc/ooxml/index').OoxmlPackageRelationship[];
+}
 export type ShapeStructureEdit = PresentationEdit & (
+  (ClipboardDependencies & {kind: 'insertClipboardShapes'; slideId: string;
+    drawings: readonly import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement[]; parents?: Readonly<Record<string, string>>}) |
+  (ClipboardDependencies & {kind: 'paintClipboardFormat'; slideId: string; shapeId: string;
+    format: Parameters<typeof import('./ast/shapeFormatPainter.js').applyPptxShapeFormat>[1]}) |
   import('./ast/chartInsertion.js').PptxChartInsertion |
   import('./ast/attachmentCreation.js').PptxAttachmentInsertion |
   import('./ast/mergeShapes.js').PptxShapeMergeWrite |
+  { kind: 'presentation.duplicateShape'; slideId: string; shapeId: string; snapshot: import('./editor/duplicateShape.js').GroupCopySnapshot;
+    identities: Readonly<Record<string, string>>; drawingCreationIds: Readonly<Record<string,string>>;
+    pairedModel?: boolean; append: boolean; pictures?: NonNullable<ReturnType<typeof import('./editor/duplicatePictures.js').copyPptxDrawingPictures>>['dependencies'];
+    bounds?: PresentationDrawing['bounds']; name: string; availableShapeIds: readonly string[]; activeShapeIds: readonly string[] } |
+  { kind: 'insertPicture' | 'replacePicture' | 'paintPicture'; slideId: string; shapeId: string;
+    sources: readonly NonNullable<PresentationSnapshot['pictureAssets']>[string][] } |
+  { kind: 'insertDiagram'; slideId: string; shapeId: string } |
   { kind: ShapeStructureKind; slideId: string }
 );
 type SourceSnapshot = Pick<ParsedSnapshot,
@@ -148,6 +187,11 @@ type DocumentState = Pick<import('./ast/model.js').PptxPresentationSnapshot, 'de
 export interface PresentationSnapshot extends ResourceSnapshot, SourceSnapshot, DocumentState {
   readonly kind: 'pptx.presentation-ast';
   readonly retiredIdentities: import('./ast/nodeIdentity.js').PptxRetiredIdentities;
+  readonly transitionSoundAssets?: Readonly<Record<string, { partPath: string; mimeType: string; dataBase64: string }>>;
+  readonly attachmentAssets?: Readonly<Record<string, import('./ast/attachmentCreation.js').PptxAttachmentAsset>>;
+  readonly pictureAssets?: Readonly<Record<string, {
+    partPath: string; relationshipId: string; dataBase64: string; byteLength: number; mimeType: string; extension: string;
+  }>>;
   readonly pictureFillAssets?: Readonly<Record<string, import('./ast/pictureFills.js').PictureFillAsset>>;
   readonly textPictureAssets?: Readonly<Record<string, import('./ast/textPictureAssets.js').PptxTextPictureAsset>>;
   readonly importedRelationships?: Readonly<Record<string, readonly import('@mokrew/document/opc/ooxml/index').OoxmlPackageRelationship[]>>;

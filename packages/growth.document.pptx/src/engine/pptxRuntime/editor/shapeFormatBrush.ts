@@ -1,5 +1,5 @@
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
-import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxDrawingMarkupProfile } from '../ast/drawingCreation.js';
@@ -14,7 +14,7 @@ import { copyNamespaces, directShapes, remapRelationshipAttributes } from './sha
 const replacements = new Set(['resetFill', 'resetLine', 'resetTheme', 'fill', 'line', 'effects', 'pictureFill', 'drawing3dMarkup']);
 const brushTargets = new Set(['shape', 'connector', 'group', 'image', 'video', 'audio']);
 
-export function paintPptxAstShapeFormat(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries, drawingFragment: any) {
+export function paintPptxAstShapeFormat(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries, drawingFragment?: import('../parser/shapeClipboard.js').DrawingFragment) {
   const slide = ast.presentation.slides.find((item: PresentationSlide) => item.id === command.slideId);
   if (!slide) throw new Error('PPTX slide was not found: ' + command.slideId);
   const target = findDrawing(slide.elements, command.shapeId);
@@ -28,7 +28,7 @@ export function paintPptxAstShapeFormat(ast: PresentationSnapshot, command: Pres
   }
   const common = firstChild(source, 'cSld'), tree = firstChild(common, 'spTree');
   const [from, ...others] = directShapes(tree, profile.presentationml);
-  if (!from || others.length) throw new Error('PPTX painting requires exactly one source object');
+  if (!tree || !common || !from || others.length) throw new Error('PPTX painting requires exactly one source object');
   copyNamespaces(from, [tree, common, source]);
   const group = target.type === 'group';
   const picture = !group && target.type !== 'shape';
@@ -42,7 +42,7 @@ export function paintPptxAstShapeFormat(ast: PresentationSnapshot, command: Pres
   const syntax = Object.freeze({ properties: Object.freeze(format.properties), style: format.style });
   const resources = new Set(ast.resourcePaths);
   const mimeTypes = { ...ast.resourceMimeTypes };
-  const node = ooxmlElement(ooxmlName('p', group ? 'grpSpPr' : 'spPr', profile.presentationml), [], syntax.properties as OoxmlXmlElement[]);
+  const node = ooxmlElement(ooxmlName('p', group ? 'grpSpPr' : 'spPr', profile.presentationml), [], [...syntax.properties]);
   const destination = graph.destinationModel;
   const projection = projectPptxDrawingFormat(node, syntax.style, {
     theme: slide.theme, relationshipMap: new Map(graph.relationships.map(item => [item.id, item])),
@@ -70,7 +70,7 @@ export function paintPptxAstShapeFormat(ast: PresentationSnapshot, command: Pres
     elements: replaceDrawing(slide.elements, target.id, effective, true),
     directElements: slide.directElements && replaceDrawing(slide.directElements, target.id, projection),
   });
-  const fields = Object.freeze((ast.dirtyFields[nodeId] ?? []).filter((field: any) => !replacements.has(field)));
+  const fields = Object.freeze((ast.dirtyFields[nodeId] ?? []).filter((field) => !replacements.has(field)));
   const nativeEdit = Object.freeze({
     kind: 'paintClipboardFormat', slideId: slide.id, shapeId: target.id, format: syntax,
     parts: Object.freeze(graph.parts), relationships: Object.freeze(graph.relationships),
@@ -96,7 +96,7 @@ export function paintPptxAstShapeFormat(ast: PresentationSnapshot, command: Pres
   });
 }
 
-function findDrawing(elements: readonly PresentationDrawing[], id: string): PresentationDrawing | undefined {
+function findDrawing(elements: readonly PresentationDrawing[], id: string | undefined): PresentationDrawing | undefined {
   for (const item of elements ?? []) {
     if (item.id === id) return item;
     const child = item.children && findDrawing(item.children, id);

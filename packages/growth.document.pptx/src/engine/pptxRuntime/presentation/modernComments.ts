@@ -732,7 +732,7 @@ function pruneUnusedModernAuthors(entries: Map<string, Uint8Array>) {
       }
       for (const comment of descendantsInNamespace(partRoot, 'cm', PPTX_MODERN_COMMENTS_NAMESPACE)) {
         for (const event of modernTaskHistory(comment)??[]) {
-          for(const id of [event.authorId,event.assigneeId]) if(id) referencedAuthorIds.add((id as { toUpperCase(...args: any[]): any }).toUpperCase());
+          for(const id of [event.authorId,event.assigneeId]) if(id) referencedAuthorIds.add(id.toUpperCase());
         }
         for (const authorId of modernAuthorIdLexicalList(attribute(comment, 'assignedTo'))) {
           referencedAuthorIds.add(standardGuid(authorId, 'modern comment assigned author id'));

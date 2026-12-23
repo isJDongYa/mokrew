@@ -69,7 +69,7 @@ export function writePptxDiagramCreation(entries: Map<string, Uint8Array>, edit:
   return retired;
 }
 
-export function writePptxDiagram(entries: Map<string, Uint8Array>, slideId: string, shapeId: string, markup: Record<string, any>, slots: any[], assets: Record<string, any>, active: Record<string, any>) {
+export function writePptxDiagram(entries: Map<string, Uint8Array>, slideId: string, shapeId: string, markup: Record<string, any>, slots: readonly string[], assets?: Readonly<Record<string, import('../ast/pictureFills.js').PictureFillAsset>>, active?: readonly string[]) {
   const context = slideEditContext(entries, slideId);
   const frame = requiredShape(context.slideRoot, shapeId);
   const parts = diagramSource(firstDescendant(frame, 'graphicData'), {
@@ -192,7 +192,7 @@ function preserveDiagramSiblings(context: SlideEditContext, frame: OoxmlXmlEleme
   return relations;
 }
 
-function preserveAppearanceSiblings(context: SlideEditContext, frame: OoxmlXmlElement, parts: Record<string, any>, slots: any[], relations: any[], markup: Record<string, any>) {
+function preserveAppearanceSiblings(context: SlideEditContext, frame: OoxmlXmlElement, parts: Record<string, any>, slots: readonly string[], relations: any[], markup: Record<string, any>) {
   const owner = context.slide.partPath;
   const profile = context.inspection.profile;
   const packageModel = context.inspection.packageModel;
@@ -203,7 +203,8 @@ function preserveAppearanceSiblings(context: SlideEditContext, frame: OoxmlXmlEl
   const overrides: Record<string, any> = {};
   for (const slot of slots.filter(slot => slot !== 'data' && slot !== 'drawing')) {
     const part = parts[slot];
-    const [key] = (partDefinition as Record<string, any>)[slot];
+    if (slot !== 'colors' && slot !== 'quickStyle' && slot !== 'layout') throw new Error('Unsupported PPTX diagram part');
+    const [key] = partDefinition[slot];
     const shared = associations.filter((relation) => relation.targetMode === 'Internal' && relation.resolvedTarget === part.partPath).length > 1
       || links.filter(link => relationshipAttribute(link, key) === part.relation.id).length > 1;
     if (!shared && markup[slot].partPath === part.partPath) continue;

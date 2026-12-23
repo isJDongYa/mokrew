@@ -170,7 +170,7 @@ function reflectDrawingOrder(direct: readonly PresentationDrawing[], effective: 
     ? direct : Object.freeze(ordered);
 }
 
-function findElement(elements: readonly PresentationDrawing[], shapeId: string): PresentationDrawing | undefined {
+function findElement(elements: readonly PresentationDrawing[], shapeId: string | undefined): PresentationDrawing | undefined {
   for (const element of elements) {
     if (element.id === shapeId) return element;
     const nested = findElement(element.children ?? [], shapeId);

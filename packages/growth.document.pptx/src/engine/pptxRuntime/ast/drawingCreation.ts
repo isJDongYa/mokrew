@@ -67,11 +67,13 @@ export function createPptxPresetShapeMarkup(profile: Pick<PresentationNamespaces
   if (!INSERTABLE_PRESET_SHAPES.has(preset)) throw new TypeError(`PPTX insertable preset shape is unsupported: ${preset}`);
   const properties = drawingProperties(profile, bounds, preset);
   // Open paths and the unfilled details of compound shapes need a visible outline.
-  const { paths } = resolveDrawingShapeGeometry({ kind: 'preset', preset, adjustments: [] }, bounds.width, bounds.height) as Record<string, any>;
-  const open = paths.every((path: Record<string, any>) => path.fill === 'none' || !path.d.includes('Z'));
+  const geometry = resolveDrawingShapeGeometry({ kind: 'preset', preset, adjustments: [] }, bounds.width, bounds.height);
+  if (!geometry || !('paths' in geometry)) throw new TypeError('Missing PPTX preset geometry: ' + preset);
+  const { paths } = geometry;
+  const open = paths.every((path) => path.fill === 'none' || !path.d.includes('Z'));
   setSolidFill(properties, command.fill ?? (open ? { kind: 'none' } : { color: '#4472C4' }), profile);
   if (command.line !== undefined) setLine(properties, command.line, profile);
-  else if (open || paths.some((path: Record<string, unknown>) => path.stroke && path.fill === 'none')) {
+  else if (open || paths.some((path) => path.stroke && path.fill === 'none')) {
     setLine(properties, { color: '#203864', width: 1.5 }, profile);
   }
   const body = createTextBody([{ runs: [{ text: command.text ?? '' }] }], profile);

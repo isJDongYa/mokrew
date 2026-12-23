@@ -174,7 +174,7 @@ export function writePptxSlideDesign(previous: Map<string, any>, ast: Presentati
     return packageModel.relationshipSets.some(set => !parts.has(set.sourcePart) && !exceptions.includes(set.sourcePart)
       && set.relationships.some(relation => relation.targetMode === 'Internal' && parts.has(relation.resolvedTarget.replace(/[?#].*$/u, ''))));
   }
-  function rename(document: OoxmlXmlDocument, name: string) {
+  function rename(document: OoxmlXmlDocument, name: string | undefined) {
     return set(child(root(document), 'cSld'), 'name', validatedName(name));
   }
 
@@ -600,7 +600,7 @@ function required<T extends { partPath: string }>(records: readonly T[], partPat
   return record;
 }
 
-function validatedName(name: string) {
+function validatedName(name: string | undefined) {
   if (typeof name !== 'string' || !name.trim() || name.trim().length > 255) throw new TypeError('PPTX master and layout names must contain 1–255 characters');
   return name.trim();
 }

@@ -273,12 +273,12 @@ function sameAuthor(left: LegacyAuthor, right: LegacyAuthor) {
     && left.userId === right.userId && left.providerId === right.providerId;
 }
 
-function nonemptyText(value: string, name: string) {
+function nonemptyText(value: string | undefined, name: string) {
   if (typeof value !== 'string' || value.length === 0) throw new TypeError(`PPTX ${name} must be non-empty text`);
   return value;
 }
 
-function string(value: string, name: string) {
+function string(value: string | undefined, name: string) {
   if (typeof value !== 'string') throw new TypeError(`PPTX ${name} must be text`);
   return value;
 }

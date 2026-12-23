@@ -1,5 +1,5 @@
 import type { PresentationDrawing, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
-import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlArchiveEntries, OoxmlPackageRelationship } from '@mokrew/document/opc/ooxml/index';
 import { posix } from 'node:path';
 import { cloneOoxmlNode } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxDrawingMarkupProfile } from '../ast/drawingCreation.js';
@@ -11,8 +11,8 @@ import { partsComparisonKey } from './shapeClipboard.js';
 // The copy may contain an edited raster, vector fallback and retained original.
 // Copy the referenced bytes as-is. Replacing the picture would lose sources,
 // crop/effects or external links that must survive a drag.
-export function copyPptxDrawingPictures(ast: PresentationSnapshot, entries: OoxmlArchiveEntries, slide: PresentationSlide, members: Record<string, any>, ids: Map<string, any>) {
-  const modelPreviews = new Set((slide.models3d ?? []).map((model: Record<string, unknown>) => model.drawingId));
+export function copyPptxDrawingPictures(ast: PresentationSnapshot, entries: OoxmlArchiveEntries, slide: PresentationSlide, members: ReadonlyMap<string, { shape: PresentationDrawing }>, ids: ReadonlyMap<string, string>) {
+  const modelPreviews = new Set((slide.models3d ?? []).map(model => model.drawingId));
   const images = [...members.values()].map(item => item.shape).filter(shape => shape.type === 'image' && shape.pictureSources &&
     !modelPreviews.has(shape.id));
   if (!images.length) return;
@@ -23,8 +23,10 @@ export function copyPptxDrawingPictures(ast: PresentationSnapshot, entries: Ooxm
   }
   for (const link of ast.importedRelationships?.[slide.partPath] ?? []) usedIds.add(link.id);
   const namespace = pptxDrawingMarkupProfile(ast.source.conformance).relationshipAttributes;
-  const byPath = new Map(), byId = new Map(), patches = new Map();
-  function copyReference(reference: Record<string, any>, image: PresentationDrawing) {
+  const byPath = new Map<string, { partPath: string; mimeType: string; dataBase64: string; relationships: OoxmlPackageRelationship[] }>();
+  const byId = new Map<string, OoxmlPackageRelationship>();
+  const patches = new Map<string, Partial<PresentationDrawing>>();
+  function copyReference<T extends {relationshipId?:string; resourceId?:string; mimeType?:string; targetMode?:string}>(reference: T, image: PresentationDrawing) {
     const { relationshipId, resourceId, mimeType } = reference;
     if (!resourceId || !relationshipId || reference.targetMode !== 'Internal') return reference;
     let part = byPath.get(resourceId);
@@ -53,16 +55,16 @@ export function copyPptxDrawingPictures(ast: PresentationSnapshot, entries: Ooxm
   }
   for (const image of images) {
     const pictureSources = { ...image.pictureSources };
-    for (const role of ['embedded', 'link', 'vector', 'vectorLink', 'original']) {
+    for (const role of ['embedded', 'link', 'vector', 'vectorLink', 'original'] as const) {
       if (pictureSources[role]) pictureSources[role] = copyReference(pictureSources[role], image);
     }
     if (pictureSources.fallbackResourceId) pictureSources.fallbackResourceId = pictureSources.embedded?.resourceId;
-    const active = byId.get(image.relationshipId);
-    const patch: Record<string, any> = { pictureSources, ...(active ? { relationshipId: active.id, resourceId: active.resolvedTarget } : {}) };
+    const active = image.relationshipId && byId.get(image.relationshipId);
+    const patch: {pictureSources: PresentationDrawing['pictureSources']; relationshipId?:string; resourceId?:string; pictureFillMarkup?:PresentationDrawing['pictureFillMarkup']} = { pictureSources, ...(active ? { relationshipId: active.id, resourceId: active.resolvedTarget } : {}) };
     if (image.pictureFillMarkup) {
       const syntax = cloneOoxmlNode(image.pictureFillMarkup.syntax);
       remapPptxCopiedImages(syntax, namespace, byId);
-      patch.pictureFillMarkup = { syntax, relationships: image.pictureFillMarkup.relationships.map((link: Record<string, unknown>) => byId.get(link.id) ?? link) };
+      patch.pictureFillMarkup = { syntax, relationships: image.pictureFillMarkup.relationships.map(link => byId.get(link.id) ?? link) };
     }
     patches.set(image.id, patch);
   }

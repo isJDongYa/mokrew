@@ -29,7 +29,7 @@ import { bindImportedPresentation } from './importBindings.js';
 export const maxPptxSlideImportBytes = 20 * 1024 * 1024;
 const MASTER_ID_START = 2_147_483_648;
 
-export function pptxSlideImportBytes(dataBase64: string) {
+export function pptxSlideImportBytes(dataBase64: string | undefined) {
   if (typeof dataBase64 !== 'string' || !dataBase64.length
       || dataBase64.length > Math.ceil(maxPptxSlideImportBytes / 3) * 4) {
     throw new TypeError('PPTX source must be a Base64 presentation of at most 20 MiB');

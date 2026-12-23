@@ -17,7 +17,7 @@ export const partDefinition = {
   layout: ['lo', 'diagramLayout', 'layoutDef'],
   quickStyle: ['qs', 'diagramQuickStyle', 'styleDef'],
   colors: ['cs', 'diagramColors', 'colorsDef'],
-};
+} as const;
 
 function readPart(context: DiagramContext, records: ReadonlyMap<string, OoxmlPackageRelationship>, id: string | undefined, kind: string | undefined, rootName: string | undefined) {
   const relation = records.get(id!);

@@ -95,7 +95,7 @@ export function validatePptxTransitionEffect(transition: Record<string, any>) {
   const type = transition?.type;
   if (typeof type !== 'string' || type.length === 0) throw new TypeError('PPTX transition.type must be a non-empty string');
   if (!STANDARD_TRANSITION_TYPES.has(type)) throw new TypeError(`PPTX transition type is unsupported: ${type}`);
-  const schema = TRANSITION_EFFECT_SCHEMAS[type as keyof typeof TRANSITION_EFFECT_SCHEMAS] as Record<string, any>;
+  const schema = TRANSITION_EFFECT_SCHEMAS[type as keyof typeof TRANSITION_EFFECT_SCHEMAS];
   validateEnumProperty(transition, type, schema, 'direction');
   validateEnumProperty(transition, type, schema, 'orientation');
   validateBooleanProperty(transition, type, schema, 'throughBlack');

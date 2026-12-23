@@ -6,7 +6,7 @@ import {
   emptyPictureFillBounds, normalizePictureFillPlacement, type PictureFillAsset,
   type ShapePictureFill, type PictureFillProjection,
 } from '../ast/pictureFills.js';
-import { IMAGE_FORMATS } from '../presentation/editorConstants.js';
+import { IMAGE_FORMATS, isPptxImageMimeType } from '../presentation/editorConstants.js';
 import { imageBytes } from '../presentation/editorSlideLifecycle.js';
 import { pptxNaturalPictureSize } from '../presentation/pictureResources.js';
 
@@ -172,7 +172,8 @@ export function stagePptxPictureFill(ast: Snapshot, slide: Pick<Slide, 'partPath
     return { fill: Object.freeze({ ...liveFill, ...options.placement }) };
   }
   const bytes = imageBytes(input);
-  const mimeType = input.mimeType as keyof typeof IMAGE_FORMATS;
+  const mimeType = input.mimeType;
+  if (!isPptxImageMimeType(mimeType)) throw new TypeError('PPTX picture MIME type is required');
   const size = pptxNaturalPictureSize(bytes, mimeType);
   if (!size) throw new TypeError('PPTX fill picture cannot be decoded');
   const dataBase64 = Buffer.from(bytes).toString('base64');

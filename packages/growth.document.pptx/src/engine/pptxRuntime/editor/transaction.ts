@@ -253,6 +253,7 @@ function applyOne(working: Record<string, any>, command: PresentationEdit, optio
     let current = working;
     const changes = [];
     const placements = pptxShapeCopyPlacements(working.ast, command as Parameters<typeof pptxShapeCopyPlacements>[1]);
+    if (!command.slideId) throw new TypeError('PPTX drawing copy requires a slide ID');
     const copyPlan = planPptxDrawingCopies(working.ast, command.slideId, placements.map(item => item.shapeId));
     for (const { shapeId, bounds } of placements) {
       current = applyOne(current, { kind: 'presentation.duplicateShape', slideId: command.slideId, shapeId },

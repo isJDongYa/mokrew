@@ -243,7 +243,7 @@ export function writePptxTableCellPaint(entries: Map<string, Uint8Array>, edit: 
       // Imported pictures can also be referenced by opaque compatibility data.
       // Retire only relationships allocated by our table editor.
       if (previous) for (const id of referencedPptxRelationshipIds(previous)) {
-        if ((id as { startsWith: any }).startsWith('rIdMokrewTable')) previousIds.add(id as string);
+        if (id.startsWith('rIdMokrewTable')) previousIds.add(id as string);
       }
       if (fill?.kind === 'image' && !picture) {
         picture = preparePptxPictureFill(context, previous, fill, asset, relationships);
@@ -259,9 +259,12 @@ export function writePptxTableCellPaint(entries: Map<string, Uint8Array>, edit: 
       if (!line) continue;
       const children = [fillElement(line)];
       const attributes = [];
-      if ((line as { kind: string }).kind === 'solid') {
-        attributes.push(prop('w', String(Math.round((line as { width: number }).width * 12700))));
-        children.push(ooxmlElement(name('prstDash'), [prop('val', (line as { dash: any }).dash)]));
+      if (typeof line === 'object' && 'kind' in line && line.kind === 'solid') {
+        if (!('width' in line) || typeof line.width !== 'number' || !('dash' in line) || typeof line.dash !== 'string') {
+          throw new Error('Invalid PPTX table border');
+        }
+        attributes.push(prop('w', String(Math.round(line.width * 12700))));
+        children.push(ooxmlElement(name('prstDash'), [prop('val', line.dash)]));
       }
       insertBeforeNamedChildren(properties, declareDrawing(ooxmlElement(name(local), attributes, children as OoxmlXmlNode[])),
         [...borderNames.slice(borderNames.indexOf(local) + 1), 'cell3D', ...PPTX_TABLE_FILLS, 'extLst']);
@@ -351,7 +354,7 @@ export function tableCellMatrix(table: OoxmlXmlElement) {
   return rows;
 }
 
-function tableCellPosition(value: any, shapeId: string, matrix: OoxmlXmlElement[][]) {
+function tableCellPosition(value: string | undefined, shapeId: string | undefined, matrix: OoxmlXmlElement[][]) {
   const id = validatedId(value, 'cellId');
   const prefix = `${shapeId}:cell:`;
   const parts = id.startsWith(prefix) ? id.slice(prefix.length).split(':') : [];

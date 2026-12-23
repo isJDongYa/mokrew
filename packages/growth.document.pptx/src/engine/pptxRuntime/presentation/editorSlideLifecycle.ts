@@ -195,11 +195,11 @@ function deleteSlide(entries: Map<string, Uint8Array>, command: PresentationEdit
   writeArchiveText(entries, inspection.parts.presentation, serializeOoxmlXml(document));
   updateOoxmlRelationships(entries, inspection.parts.presentation, { removeIds: [slide.relationshipId] });
   const owned = slide.relationships
-    .filter((relationship: Record<string, any>) => relationship.targetMode === 'Internal'
+    .filter((relationship) => relationship.targetMode === 'Internal'
       && (isPptxChartRelationship(relationship.type) || /\/(comments|notesSlide)$/u.test(relationship.type))
       && isExclusivelyReferencedBy(inspection.packageModel, relationship.resolvedTarget, slide.partPath));
-  const detachedCharts = owned.filter((rel: Record<string, any>) => isPptxChartRelationship(rel.type)).map((rel: Record<string, any>) => rel.resolvedTarget);
-  const ownedParts = [...new Set(owned.map((rel: Record<string, any>) => rel.resolvedTarget))];
+  const detachedCharts = owned.filter((rel) => isPptxChartRelationship(rel.type)).map((rel) => rel.resolvedTarget);
+  const ownedParts = [...new Set(owned.map((rel) => rel.resolvedTarget))];
   ownedParts.push(...detachedPptxChartWorkbooks(inspection.packageModel, detachedCharts, new Set([slide.partPath, ...ownedParts])));
   const retiring = new Set([slide.partPath,...ownedParts]);
   for (const data of command.retiredCustomXml ?? []) {
@@ -253,7 +253,7 @@ function relationshipAttributeValue(node: OoxmlXmlElement | undefined, localName
   return node?.attributes.find(({ name }) => name.localName === localName && name.namespaceUri.includes('/relationships'))?.value;
 }
 
-function removeDescendantsWhere(parent: OoxmlXmlElement | undefined, predicate: (...args: any[]) => any) {
+function removeDescendantsWhere(parent: OoxmlXmlElement | undefined, predicate: (element: OoxmlXmlElement) => boolean) {
   if (!parent?.children) return;
   parent.children = parent.children.filter((child) => child.kind !== 'element' || !predicate(child));
   for (const child of parent.children) {
@@ -261,8 +261,8 @@ function removeDescendantsWhere(parent: OoxmlXmlElement | undefined, predicate: 
   }
 }
 
-function imageBytes(command: PresentationEdit) {
-  if (!Object.hasOwn(IMAGE_FORMATS, command.mimeType)) throw new TypeError(`PPTX image MIME type is unsupported: ${command.mimeType}`);
+function imageBytes(command: {mimeType?: unknown; dataBase64?: unknown}) {
+  if (typeof command.mimeType !== 'string' || !Object.hasOwn(IMAGE_FORMATS, command.mimeType)) throw new TypeError(`PPTX image MIME type is unsupported: ${command.mimeType}`);
   if (typeof command.dataBase64 !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(command.dataBase64)) {
     throw new TypeError('PPTX image dataBase64 is invalid');
   }
@@ -272,7 +272,7 @@ function imageBytes(command: PresentationEdit) {
 }
 
 function videoBytes(command: PresentationEdit) {
-  if (!Object.hasOwn(VIDEO_FORMATS, command.mimeType)) throw new TypeError(`PPTX video MIME type is unsupported: ${command.mimeType}`);
+  if (typeof command.mimeType !== 'string' || !Object.hasOwn(VIDEO_FORMATS, command.mimeType)) throw new TypeError(`PPTX video MIME type is unsupported: ${command.mimeType}`);
   if (typeof command.dataBase64 !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(command.dataBase64)) {
     throw new TypeError('PPTX video dataBase64 is invalid');
   }
@@ -291,7 +291,7 @@ function videoBytes(command: PresentationEdit) {
 }
 
 function audioBytes(command: PresentationEdit) {
-  if (!Object.hasOwn(AUDIO_FORMATS, command.mimeType)) throw new TypeError(`PPTX audio MIME type is unsupported: ${command.mimeType}`);
+  if (typeof command.mimeType !== 'string' || !Object.hasOwn(AUDIO_FORMATS, command.mimeType)) throw new TypeError(`PPTX audio MIME type is unsupported: ${command.mimeType}`);
   if (typeof command.dataBase64 !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(command.dataBase64)) {
     throw new TypeError('PPTX audio dataBase64 is invalid');
   }
@@ -330,7 +330,7 @@ function addSlide(entries: Map<string, Uint8Array>, command: PresentationEdit) {
   const inspection = inspectPptxPackage(entries);
   const position = insertionPosition(command.position, inspection.parts.slides.length);
   const layout = command.layoutPartPath
-    ? inspection.parts.slideLayouts.find(({ partPath }: Record<string, any>) => partPath === command.layoutPartPath)
+    ? inspection.parts.slideLayouts.find(({ partPath }) => partPath === command.layoutPartPath)
     : inspection.parts.slideLayouts[0];
   if (!layout) throw new Error('PPTX cannot add a slide without an available slide layout');
   const sourceDirectory = path.posix.join(path.posix.dirname(inspection.parts.presentation), 'slides');
@@ -392,7 +392,7 @@ function setSlideLayout(entries: Map<string, Uint8Array>, command: PresentationE
   const inspection = inspectPptxPackage(entries);
   const slide = requiredSlide(inspection, command.slideId);
   const layoutPartPath = nonemptyString(command.layoutPartPath, 'layoutPartPath');
-  const layout = inspection.parts.slideLayouts.find(({ partPath }: Record<string, any>) => partPath === layoutPartPath);
+  const layout = inspection.parts.slideLayouts.find(({ partPath }) => partPath === layoutPartPath);
   if (!layout) throw new Error(`PPTX slide layout was not found: ${layoutPartPath}`);
   if (command.resetColorMap) {
     const document = parseOoxmlXml(readArchiveText(entries, slide.partPath),slide.partPath);

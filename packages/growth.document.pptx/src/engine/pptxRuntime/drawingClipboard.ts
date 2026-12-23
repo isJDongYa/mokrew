@@ -1,3 +1,4 @@
+import type { DrawingFragment } from './parser/shapeClipboard.js';
 import { randomBytes } from 'node:crypto';
 import { freezePptxSnapshot } from './ast/immutable.js';
 
@@ -10,7 +11,7 @@ type Purpose = keyof typeof purposes;
 type DrawingEntry = {
   owner?: string;
   kind: string;
-  fragment: object;
+  fragment: DrawingFragment;
 };
 
 // One copy per provider. Brushes belong to their editing session and do not
@@ -18,7 +19,7 @@ type DrawingEntry = {
 export class PptxDrawingClipboard {
   private readonly entries = new Map<string, DrawingEntry>();
 
-  capture(owner: string, purpose: Purpose, fragment: object) {
+  capture(owner: string, purpose: Purpose, fragment: DrawingFragment) {
     if (!Object.hasOwn(purposes, purpose)) throw new TypeError('Unknown PPTX clipboard operation');
     const kind = purposes[purpose];
     const token = randomBytes(24).toString('hex');

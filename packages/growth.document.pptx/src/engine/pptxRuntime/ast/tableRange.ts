@@ -129,7 +129,7 @@ function plainTextParagraphs(paragraphs: readonly import('../presentation/drawin
       runIndex += 1;
       return Object.freeze({ ...run, text });
     }));
-    return Object.freeze({ ...paragraph, runs, text: runs.map(({ text }: Record<string, any>) => text).join('') });
+    return Object.freeze({ ...paragraph, runs, text: runs.map(({ text }) => text).join('') });
   }));
 }
 
@@ -138,7 +138,7 @@ function paragraphsOwnRelationships(paragraphs: any[]) {
     || paragraph?.runs?.some((run: Record<string, any>) => run?.hyperlink !== undefined));
 }
 
-function findElement(elements: readonly any[], shapeId: string): any {
+function findElement(elements: readonly any[], shapeId: string | undefined): any {
   for (const element of elements) {
     if (element.id === shapeId) return element;
     const nested = findElement(element.children ?? [], shapeId);

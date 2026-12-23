@@ -12,7 +12,7 @@ export function capturePptxGroupMedia(ast: PresentationSnapshot, slide: Presenta
     ...(ast.mediaSourcesBySlide[slide.id]?.relationships ?? []).map(link => link.id),
   ]);
   const changes: Record<string, import('../ast/mediaResources.js').PptxMediaChanges> = {};
-  const patches = new Map();
+  const patches = new Map<string, Partial<PresentationDrawing>>();
   const paths = new Set<string>();
   for (const shape of active) {
     const previous = ast.mediaResourceChanges?.[slide.id]?.[shape.id];
@@ -33,11 +33,11 @@ export function capturePptxGroupMedia(ast: PresentationSnapshot, slide: Presenta
     let source;
     if (previous.source) {
       const old = previous.source;
-      paths.add(old.resourceId);
+      if (old.resourceId) paths.add(old.resourceId);
       const legacy = old.legacyRelationshipId && reserve('Source');
       const modern = old.extensionRelationshipId && (old.extensionRelationshipId === old.legacyRelationshipId
         ? legacy : reserve('SourceExtension'));
-      source = Object.freeze({ resourceId: old.resourceId, legacyRelationshipId: legacy, extensionRelationshipId: modern });
+      source = Object.freeze({ ...old, legacyRelationshipId: legacy, extensionRelationshipId: modern });
     }
     const poster = previous.poster ? relink(previous.poster, 'Poster') : previous.poster;
     const captions = previous.captions?.map((link, i) => relink(link, 'Caption' + i));
@@ -64,7 +64,11 @@ export function capturePptxGroupMedia(ast: PresentationSnapshot, slide: Presenta
       ...(extension ? { captionMediaRelationshipId: extension } : {}),
     });
   }
-  const assets = Object.freeze(Object.fromEntries([...paths].map(part => [part, ast.mediaAssets?.[part]])));
+  const assets = Object.freeze(Object.fromEntries([...paths].map(part => {
+    const asset = ast.mediaAssets?.[part];
+    if (!asset) throw new Error('PPTX copied media is missing its asset: ' + part);
+    return [part, asset] as const;
+  })));
   return { active, changes: Object.freeze(changes), patches, assets };
 }
 

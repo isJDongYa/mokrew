@@ -60,7 +60,7 @@ function mainSequence(children: OoxmlXmlElement | undefined) {
 
 export function replacePaintedTiming(slideRoot: OoxmlXmlElement, shapeId: string) {
   const timing = firstChild(slideRoot, 'timing')!;
-  const positions = new Map();
+  const positions = new Map<OoxmlXmlElement, number>();
   const effects = descendants(timing, 'cTn').filter(node => attribute(node, 'presetID')
     && attribute(firstDescendant(firstDescendant(node, 'cBhvr'), 'spTgt'), 'spid') === shapeId);
   const removed = new Set(effects.flatMap(node => [node, ...descendants(node, 'cTn')]).map(node => attribute(node, 'id')));
@@ -85,7 +85,7 @@ export function replacePaintedTiming(slideRoot: OoxmlXmlElement, shapeId: string
   return positions;
 }
 
-export function mergeSelectedTiming(source: OoxmlXmlElement, targetRoot: OoxmlXmlElement, shapeIds: Map<string, any>, copyNamespaces: (...args: any[]) => any, positions = new Map()) {
+export function mergeSelectedTiming(source: OoxmlXmlElement, targetRoot: OoxmlXmlElement, shapeIds: ReadonlyMap<string, string>, copyNamespaces: (copy: OoxmlXmlElement, ancestors: OoxmlXmlElement[]) => void, positions = new Map<OoxmlXmlElement, number>()) {
   if (!source) return;
   for (const node of allDescendants(source)) {
     const ref = shapeReference(node);
@@ -98,15 +98,17 @@ export function mergeSelectedTiming(source: OoxmlXmlElement, targetRoot: OoxmlXm
   if (!original?.children) return;
   const target = firstChild(targetRoot, 'timing');
   const current = timeline(target);
-  const remap = new Map();
+  const remap = new Map<string, string>();
   const originalRootId = attribute(original.root, 'id');
-  if (current?.root) remap.set(originalRootId, attribute(current.root, 'id'));
+  const currentRootId = attribute(current?.root, 'id');
+  if (originalRootId && currentRootId) remap.set(originalRootId, currentRootId);
   const used = new Set(descendants(target!, 'cTn').map(node => attribute(node, 'id')));
   const srcMain = mainSequence(original.children);
   const destMain = mainSequence(current?.children);
   const srcMainChildren = firstChild(srcMain, 'childTnLst');
   const destMainChildren = firstChild(destMain, 'childTnLst');
-  if (srcMainChildren && destMainChildren) remap.set(attribute(srcMain, 'id'), attribute(destMain, 'id'));
+  const sourceId = attribute(srcMain, 'id'), targetId = attribute(destMain, 'id');
+  if (srcMainChildren && destMainChildren && sourceId && targetId) remap.set(sourceId, targetId);
   let next = Math.max(0, ...[...used].map(Number).filter(Number.isSafeInteger));
   for (const node of descendants(source, 'cTn')) {
     const previous = attribute(node, 'id');
@@ -116,11 +118,13 @@ export function mergeSelectedTiming(source: OoxmlXmlElement, targetRoot: OoxmlXm
       used.add(String(next));
       remap.set(previous, String(next));
     }
-    setOoxmlAttribute(node, plainName('id'), remap.get(previous));
+    const nextId = remap.get(previous);
+    if (!nextId) throw new Error('PPTX timing identity could not be mapped');
+    setOoxmlAttribute(node, plainName('id'), nextId);
   }
   for (const reference of descendants(source, 'tn')) {
     if (reference.name.namespaceUri !== source.name.namespaceUri) continue;
-    const nextId = remap.get(attribute(reference, 'val'));
+    const nextId = remap.get(attribute(reference, 'val') ?? '');
     if (nextId) setOoxmlAttribute(reference, plainName('val'), nextId);
     else {
       const parent = findParent(source, reference);

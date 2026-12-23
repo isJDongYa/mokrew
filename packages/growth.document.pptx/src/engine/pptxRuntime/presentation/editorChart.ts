@@ -156,7 +156,7 @@ function isolateChartDataTarget(context: SlideEditContext, chartReference: Ooxml
   const chartPart = relationship.resolvedTarget;
   const referenceIsShared = allDescendants(slideRoot).some((node: OoxmlXmlElement) => node !== chartReference
     && node.attributes.some(({ name, value }) => name.namespaceUri === reference.name.namespaceUri && value === relationship.id));
-  const chartIsShared = model.relationshipSets.some(({ sourcePart, relationships }: Record<string, any>) => relationships.some((item: Record<string, any>) =>
+  const chartIsShared = model.relationshipSets.some(({ sourcePart, relationships }) => relationships.some((item: Record<string, any>) =>
     item.targetMode === 'Internal' && item.resolvedTarget === chartPart
     && (sourcePart !== slide.partPath || item.id !== relationship.id)));
 
@@ -178,7 +178,7 @@ function isolateChartDataTarget(context: SlideEditContext, chartReference: Ooxml
   return { chartPart: owned.partPath, workbookPart: workbook?.partPath && owned.workbooks.get(workbook.partPath) };
 }
 
-export function isolatedChart(entries: OoxmlArchiveEntries, command: PresentationEdit) {
+export function isolatedChart(entries: OoxmlArchiveEntries, command: Pick<PresentationEdit, 'slideId' | 'shapeId'>) {
   const context = slideEditContext(entries, command.slideId);
   const frame = requiredShape(context.slideRoot, command.shapeId);
   const relationship = frame.name.localName === 'graphicFrame'

@@ -18,6 +18,7 @@ type Command = Readonly<Record<string, unknown>> & { readonly slideId: unknown; 
 
 export function planPptxPictureBatch(ast: Snapshot, sourceEntries: ReadonlyMap<string, Uint8Array>, command: Command) {
   const { mode, slideId } = command;
+  if (typeof slideId !== 'string') throw new TypeError('PPTX picture selection requires a slide ID');
   const pictures = resolvePptxPictureSelection(ast, command, mode === 'rotate' ? 1000 : undefined);
   if (mode === 'layout') {
     const page = ast.presentation.slides.find(slide => slide.id === slideId)!;

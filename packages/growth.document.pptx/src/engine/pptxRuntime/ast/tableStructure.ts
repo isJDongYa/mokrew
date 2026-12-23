@@ -168,7 +168,7 @@ export function editPptxAstTableStructure(ast: PresentationSnapshot, command: Pr
     const donors = rows.slice(top, top + height).flatMap(row => row.cells.slice(left, left + width));
     const content = donors.filter(cell => {
       const body = cell.textBody?.paragraphs ?? [];
-      return body.some((paragraph: Record<string, any>) => paragraph.text || paragraph.runs?.some((run: Record<string, any>) => run.field || run.fieldType || run.break || run.math));
+      return body.some((paragraph) => paragraph.text || paragraph.runs?.some((run: Record<string, any>) => run.field || run.fieldType || run.break || run.math));
     });
     const paragraphs = content.flatMap(cell => cell.textBody?.paragraphs ?? []).map(mergedParagraph);
     if (paragraphs.length) {
@@ -509,7 +509,7 @@ function continuingCell(cell: Record<string, any>) {
   return cell.horizontalMerge === true || cell.verticalMerge === true;
 }
 
-function tableContext(ast: PresentationSnapshot, slideId: string, shapeId: string) {
+function tableContext(ast: PresentationSnapshot, slideId: string | undefined, shapeId: string | undefined) {
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${slideId}`);
   const slide = ast.presentation.slides[slideIndex];
@@ -553,7 +553,7 @@ function positiveSafeInteger(value: number, name: string) {
   return value;
 }
 
-function findElement(elements: readonly PresentationDrawing[], shapeId: string): PresentationDrawing | undefined {
+function findElement(elements: readonly PresentationDrawing[], shapeId: string | undefined): PresentationDrawing | undefined {
   for (const element of elements) {
     if (element.id === shapeId) return element;
     const nested = findElement(element.children ?? [], shapeId);

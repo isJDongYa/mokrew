@@ -1,3 +1,4 @@
+import { isPptxImageMimeType } from '../presentation/editorConstants.js';
 import type { PresentationDrawing, PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { pptxCropPercentage } from '../presentation/coordinates.js';
@@ -14,6 +15,7 @@ const plain = (name: string) => ooxmlName('', name, '');
 
 export function preparePptxPictureInput(command: PresentationEdit) {
   const bytes = imageBytes(command);
+  if (!isPptxImageMimeType(command.mimeType)) throw new TypeError('PPTX picture MIME type is required');
   const raster = pptxPictureMeasurements(bytes, command.mimeType);
   if (!raster) throw new Error('PPTX picture data does not match a supported image');
   if (command.svgBase64 === undefined) return { bytes, mimeType: command.mimeType, dimensions: raster };
@@ -26,7 +28,9 @@ export function preparePptxPictureInput(command: PresentationEdit) {
   return { bytes, svg, mimeType: command.mimeType, dimensions: pptxPictureMeasurements(svg, PPTX_SVG_MIME) ?? raster };
 }
 
-export function createPptxPictureMarkup(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, shape: Pick<PresentationDrawing, "id"> & Record<string, any>, blip: OoxmlXmlElement) {
+export function createPptxPictureMarkup(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, shape: Pick<PresentationDrawing, "id" | "bounds"> & {
+  name: string; description?: string; crop?: Readonly<Record<string, number>>;
+}, blip: OoxmlXmlElement) {
   const { id, name, bounds, description, crop } = shape;
   const p = profile.presentationml;
   const a = profile.drawingml;
@@ -45,7 +49,7 @@ export function createPptxPictureMarkup(profile: Pick<PresentationNamespaces, 'd
     ooxmlElement(ooxmlName('p', 'blipFill', p), [], [
       blip,
       ...(crop ? [ooxmlElement(ooxmlName('a', 'srcRect', a), Object.entries(crop).map(([key, value]) =>
-        ({ name: plain(key), value: pptxCropPercentage((value as number) / 1000, a) })))] : []),
+        ({ name: plain(key), value: pptxCropPercentage(value / 1000, a) })))] : []),
       ooxmlElement(ooxmlName('a', 'stretch', a), [], [ooxmlElement(ooxmlName('a', 'fillRect', a))]),
     ]),
     ooxmlElement(ooxmlName('p', 'spPr', p), [], [

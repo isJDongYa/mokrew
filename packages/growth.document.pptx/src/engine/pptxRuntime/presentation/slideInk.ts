@@ -41,7 +41,7 @@ export function applyPptxEraseInkEdit(entries: Map<string, Uint8Array>, command:
   const context = slideEditContext(entries, command.slideId);
   const target = requiredShape(context.slideRoot, command.shapeId);
   if (target.name.localName !== 'contentPart') throw new TypeError('PPTX eraser target is not ink');
-  const relationship = context.slide.relationships.find((item: Record<string, any>) => relationshipReferences(target).includes(item.id));
+  const relationship = context.slide.relationships.find((item) => relationshipReferences(target).includes(item.id));
   if (!relationship || relationship.targetMode !== 'Internal'
     || ooxmlContentTypeForPart(context.inspection.packageModel.contentTypes, relationship.resolvedTarget) !== PPTX_INK_MIME) {
     throw new TypeError('PPTX eraser target has no InkML part');

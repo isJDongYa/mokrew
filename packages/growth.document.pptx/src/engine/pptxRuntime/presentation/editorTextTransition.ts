@@ -262,17 +262,17 @@ export function reconcilePptxTextRelationships(context: SlideEditContext, previo
   ]);
   const referencedIds = referencedPptxRelationshipIds(context.slideRoot);
   const removeIds = context.slide.relationships
-    .filter(({ id, type }: Record<string, any>) => previousRelationshipIds.has(id) && managedRelationshipTypes.has(type) && !referencedIds.has(id))
+    .filter(({ id, type }) => previousRelationshipIds.has(id) && managedRelationshipTypes.has(type) && !referencedIds.has(id))
     .map(({ id }: { id: string }) => id);
   const upsert = newRelationships
     .filter(({ id }) => referencedIds.has(id))
     .map(({ id, type, target, targetMode }) => ({ id, type, target, targetMode }));
   updateOoxmlRelationships(context.entries, context.slide.partPath, { upsert, removeIds });
   const removedImageParts = context.slide.relationships
-    .filter(({ id, type, targetMode }: Record<string, any>) => removeIds.includes(id)
+    .filter(({ id, type, targetMode }) => removeIds.includes(id)
       && type === `${context.inspection.profile.documentRelationships}/image`
       && targetMode === 'Internal')
-    .map(({ resolvedTarget }: Record<string, any>) => resolvedTarget)
+    .map(({ resolvedTarget }) => resolvedTarget)
     .filter(Boolean)
     .filter((partPath: string) => !pptxPartReferencedAfterRelationshipRemoval(
       context.inspection.packageModel, partPath, context.slide.partPath, new Set(removeIds),

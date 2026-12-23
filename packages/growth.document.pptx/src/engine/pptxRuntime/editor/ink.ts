@@ -17,12 +17,12 @@ export function addPptxAstInk(ast: PresentationSnapshot, command: PresentationEd
   const folder = posix.dirname(ast.presentation.partPath);
   const key = `${slide.id}-${id}`;
   const assetIds = new Set([
-    ...ast.source.relationshipSets.flatMap(({ relationships }: Record<string, any>) => relationships.map((relation: Record<string, unknown>) => relation.id)),
+    ...ast.source.relationshipSets.flatMap(({ relationships }) => relationships.map(relation => relation.id)),
     ...(ast.shapeStructureEdits ?? []).filter((edit: Record<string, unknown>) => edit.kind === 'insertInk')
-      .flatMap((edit: Record<string, any>) => [edit.source.relationshipId, edit.thumbnail.relationshipId]),
+      .flatMap((edit) => [edit.source.relationshipId, edit.thumbnail.relationshipId]),
   ]);
   const assets = new Set([
-    ...ast.source.parts.map(({ partPath }: Record<string, any>) => partPath), ...ast.resourcePaths, ...Object.keys(ast.importedSlideAssets ?? {}),
+    ...ast.source.parts.map(({ partPath }) => partPath), ...ast.resourcePaths, ...Object.keys(ast.importedSlideAssets ?? {}),
   ]);
   for (const edit of ast.shapeStructureEdits) {
     if (edit.kind !== 'insertInk') continue;

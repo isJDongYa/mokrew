@@ -528,9 +528,9 @@ function insertBetweenEquations(body: OoxmlXmlElement, element: PresentationDraw
       typeof text !== 'string' || !text.length || text.length > 4096 || /[\p{Cc}\p{Cs}]/u.test(text))
     throw new TypeError('PPTX text between equations is invalid');
   assertPptxUnicode(text);
-  const runs = (element.textBody!?.paragraphs![paragraph] as Record<string, any>)?.runs ?? [];
+  const runs = (element.textBody!?.paragraphs![paragraph])?.runs ?? [];
   const index = runs.findIndex((r: Record<string, any>) => r.math?.ordinal === equation);
-  if (index < 0 || !runs[index+1]?.math || runs[index].text !== left || runs[index+1].text !== right)
+  if (index < 0 || !runs[index+1]?.math || runs[index]?.text !== left || runs[index+1]?.text !== right)
     throw new Error('PPTX adjacent equations have changed');
   const parent = elementChildren(body,'p')[paragraph]!;
   const children = elementChildren(parent);
@@ -653,7 +653,7 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
     slideNumber:String((ast.presentation.properties.firstSlideNumber ?? 1)+slideIndex) };
   let links;
   if (command.kind === 'presentation.setTextHyperlink') {
-    if (element.textBody!?.paragraphs!.some((p: Record<string, any>) => p.runs.some((run: Record<string, any>) => run.math || run.fieldType || run.fieldId))) {
+    if (element.textBody!?.paragraphs!.some((p) => p.runs.some((run: Record<string, any>) => run.math || run.fieldType || run.fieldId))) {
       throw new Error('Select ordinary text without equations or fields to change a hyperlink');
     }
     const plan = pptxTextLinks(ast, slide, nativeSlide?.sourcePart ?? slide.partPath, profile);
@@ -678,7 +678,7 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
   } else if (inlineMath) {
     if (!command.range || command.bounds || typeof command.text !== 'string' || !command.text.trim())
       throw new TypeError('Inline Office Math requires a text range and a formula, without drawing bounds');
-    if (element.textBody!?.paragraphs!.some((p: Record<string, any>)=>p.runs.some((run: Record<string, any>)=>run.math))
+    if (element.textBody!?.paragraphs!.some((p)=>p.runs.some((run: Record<string, any>)=>run.math))
         || elementChildren(body,'p').some(p=>firstChild(p,'AlternateContent')))
       throw new Error('Use the native equation editor for a text range containing formulas or alternate runs');
     const mapping = textMap(body,profile);
@@ -713,7 +713,7 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
   const textBody = Object.freeze({
     ...direct,
     ...(boxChange ? { paragraphs: element.textBody!.paragraphs } : {}),
-    properties: Object.freeze({ ...native?.inheritedBoxProperties, ...(direct as Record<string, any>).properties }),
+    properties: Object.freeze({ ...native?.inheritedBoxProperties, ...('properties' in direct ? direct.properties : undefined) }),
   });
   const fields = new Set(pending);
   fields.delete('textBody');
@@ -757,7 +757,7 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
         textPictureAssets: assets,
         resourcePaths: Object.freeze([...new Set([...ast.resourcePaths, ...Object.keys(assets!)])].sort()),
         resourceMimeTypes: Object.freeze({ ...ast.resourceMimeTypes,
-          ...Object.fromEntries(Object.entries(assets!).map(([id, asset]) => [id, (asset as Record<string, any>).mimeType])) }),
+          ...Object.fromEntries(Object.entries(assets!).map(([id, asset]) => [id, asset.mimeType])) }),
       } : {}),
     }),
     changed: true,
@@ -862,7 +862,7 @@ export function replaceEditableCharacters(body: OoxmlXmlElement, nativeSlide: an
   return paragraphEdits.size > 0;
 }
 
-function findTextShape(elements: readonly PresentationDrawing[], id: string): PresentationDrawing | undefined {
+function findTextShape(elements: readonly PresentationDrawing[], id: string | undefined): PresentationDrawing | undefined {
   for (const element of elements ?? []) {
     if (element.id === id) return element;
     const nested = findTextShape(element.children!, id);

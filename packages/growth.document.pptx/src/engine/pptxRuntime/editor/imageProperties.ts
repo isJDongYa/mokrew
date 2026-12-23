@@ -38,7 +38,7 @@ export function editPptxAstImageProperties(ast: PresentationSnapshot, command: P
     const before = {fillMode:image.fillMode,tile:image.tile};
     if (command.fillMode === image.fillMode && command.tile === undefined) return noChange(ast);
     const placement=normalizePictureFillPlacement({mode:command.fillMode,tile:{...image.tile,...command.tile}});
-    const after={fillMode:placement.mode,tile:(placement as typeof placement & { tile: any }).tile};
+    const after={fillMode:placement.mode,tile:placement.mode === 'tile' ? placement.tile : undefined};
     if (JSON.stringify(before)===JSON.stringify(after)) return noChange(ast);
     return updateImage(ast,slide!,slideIndex,image,'fillMode',after,
       {property:'fillMode',before,after},
@@ -91,7 +91,7 @@ function updateImage(ast: PresentationSnapshot, slide: PresentationSlide, slideI
   });
 }
 
-function findElement(elements: readonly PresentationDrawing[], shapeId: string): PresentationDrawing | undefined {
+function findElement(elements: readonly PresentationDrawing[], shapeId: string | undefined): PresentationDrawing | undefined {
   for (const element of elements) {
     if ((element as typeof element & { id: string }).id === shapeId) return element;
     const nested = findElement(element.children ?? [], shapeId);

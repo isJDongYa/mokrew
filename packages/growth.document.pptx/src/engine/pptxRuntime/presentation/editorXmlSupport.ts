@@ -24,7 +24,7 @@ import { SAFE_PPTX_TEXT_ACTIONS } from './editorConstants.js';
 // Only the final compiler supplies this map. Its full package validator checks
 // each recorded slide ID, relationship ID and resolved path before the archive
 // can be emitted. Other callers still resolve their targets by inspecting OPC.
-export function boundSlideContext(entries: OoxmlArchiveEntries, slide: PresentationSlide, bindings: Map<string, {partPath: string; relationshipId: string}> | undefined, textShapeId?: string, nextText?: OoxmlXmlElement) {
+export function boundSlideContext(entries: OoxmlArchiveEntries, slide: Pick<PresentationSlide, 'id'> & Partial<Pick<PresentationSlide, 'partPath' | 'relationshipId'>>, bindings: Map<string, {partPath: string; relationshipId: string}> | undefined, textShapeId?: string, nextText?: OoxmlXmlElement) {
   if (!bindings) return;
   if (!slide.id || !slide.partPath || !slide.relationshipId) throw new Error('Missing PPTX slide binding: ' + slide.id);
   const earlier = bindings.get(slide.id);
@@ -39,26 +39,26 @@ export function boundSlideContext(entries: OoxmlArchiveEntries, slide: Presentat
       || hasPptxCompatibilityMarkup(slideDocument)) return;
   if (textShapeId !== undefined && (referencedPptxRelationshipIds(requiredShape(slideRoot, textShapeId)).size
       || nextText && referencedPptxRelationshipIds(nextText).size)) return;
-  return { entries, slide, slideDocument, slideRoot };
+  return { entries, slide: { ...slide, partPath: slide.partPath, relationshipId: slide.relationshipId }, slideDocument, slideRoot };
 }
 
 export type SlideEditContext = ReturnType<typeof slideEditContext<Map<string, Uint8Array>>>;
 
-function slideEditContext<Entries extends OoxmlArchiveEntries>(entries: Entries, slideId: string) {
+function slideEditContext<Entries extends OoxmlArchiveEntries>(entries: Entries, slideId: string | undefined) {
   const inspection = inspectPptxPackage(entries);
   const slide = requiredSlide(inspection, slideId);
   const slideDocument = parseOoxmlXml(readArchiveText(entries, slide.partPath), slide.partPath);
   return { entries, inspection, slide, slideDocument, slideRoot: root(slideDocument) };
 }
 
-function requiredSlide(inspection: ReturnType<typeof inspectPptxPackage>, slideId: string) {
+function requiredSlide(inspection: ReturnType<typeof inspectPptxPackage>, slideId: string | undefined) {
   const id = validatedId(slideId, 'slideId');
   const slide = inspection.parts.slides.find(({ id: candidate }: { id: string }) => candidate === id);
   if (!slide) throw new Error(`PPTX slide was not found: ${id}`);
   return slide;
 }
 
-function requiredShape(slideRoot: OoxmlXmlElement, shapeId: string) {
+function requiredShape(slideRoot: OoxmlXmlElement, shapeId: string | undefined) {
   const id = validatedId(shapeId, 'shapeId');
   const matches: OoxmlXmlElement[] = [];
   processMarkupCompatibility({ kind: 'document', children: [slideRoot] }, SUPPORTED_PPTX_NAMESPACES, {
@@ -183,7 +183,7 @@ function assertShapeTransformUnlocked(shape: OoxmlXmlElement, bounds: Record<str
   }
 }
 
-function selectedTopLevelShapes(shapes: any[], values: any[]) {
+function selectedTopLevelShapes(shapes: readonly OoxmlXmlElement[], values: readonly string[] | undefined) {
   if (!Array.isArray(values)) throw new TypeError('PPTX shapeIds must be an array');
   return values.map((value) => {
     const id = validatedId(value, 'shapeId');
@@ -193,8 +193,8 @@ function selectedTopLevelShapes(shapes: any[], values: any[]) {
   });
 }
 
-function assertShapeArrangementUnlocked(shapes: unknown, command: PresentationEdit) {
-  const selected = selectedTopLevelShapes(shapes as unknown[], command.shapeIds);
+function assertShapeArrangementUnlocked(shapes: readonly OoxmlXmlElement[], command: PresentationEdit) {
+  const selected = selectedTopLevelShapes(shapes, command.shapeIds);
   if (command.kind === 'presentation.scaleShapes') {
     const sources = selected.map((shape) => ({ shape, bounds: explicitShapeTransform(shape) }));
     const left = Math.min(...sources.map(({ bounds }) => bounds.x));
@@ -1080,7 +1080,7 @@ function nonemptyString(value: string | undefined, name: string) {
   return result;
 }
 
-function string(value: string, name: string | undefined) {
+function string(value: string | undefined, name: string | undefined) {
   if (typeof value !== 'string') throw new TypeError(`PPTX ${name} must be a string`);
   return value;
 }

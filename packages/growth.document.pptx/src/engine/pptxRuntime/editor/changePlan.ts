@@ -148,12 +148,12 @@ function designParts(before: Record<string, any>, after: Record<string, any>, co
 // actual bytes and OPC closure when an archive is requested.
 export function planPptxEdit(before: Record<string, any>, after: PresentationSnapshot, command: PresentationEdit, change: Record<string, any>, collectAffectedSlides = false) {
   assertPptxPresentationAst(after);
-  const old = before.presentation, next = after.presentation as Record<string, any>;
+  const old = before.presentation, next = after.presentation;
   if (after.source !== before.source || next.conformance !== old.conformance) {
     throw new Error('PPTX edit replaced the source or changed conformance');
   }
   const dirty = new Set(change.changedParts ?? []);
-  const add = (...parts: string[]) => { for (const part of parts) if (typeof part === 'string' && part) dirty.add(part); };
+  const add = (...parts: (string | undefined)[]) => { for (const part of parts) if (typeof part === 'string' && part) dirty.add(part); };
   const rel = (part: unknown) => add(relationships(part as string));
   // Only use positional lookup when both frozen lists still describe
   // exactly the same pages. The uniqueness check below runs in both paths.
@@ -161,7 +161,7 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
   const inPlace = old.slides.length === next.slides.length && isSealedPptxSnapshot(old.slides) &&
     Object.isFrozen(next.slides) && old.slides.every((slide: PresentationSlide, index: number) => {
       const page = next.slides[index];
-      return page === slide || (Object.isFrozen(page) && slide.id === page.id && slide.partPath === page.partPath);
+      return page === slide || (!!page && Object.isFrozen(page) && slide.id === page.id && slide.partPath === page.partPath);
     });
   // A single top-level edit needs the same page identity comparison for
   // its receipt. The lists must be frozen, in order, and pass the complete
@@ -178,7 +178,7 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
   if (design) designParts(before, after, command, change, add, rel);
   for (let index = 0; index < next.slides.length; index++) {
     const page = next.slides[index];
-    if (!page.id || ids.has(page.id) || paths.has(page.partPath)) throw new Error('Duplicate PPTX slide identity or path');
+    if (!page || !page.id || ids.has(page.id) || paths.has(page.partPath)) throw new Error('Duplicate PPTX slide identity or path');
     ids.add(page.id);
     paths.add(page.partPath);
     const original = inPlace ? old.slides[index] : previous!.get(page.id);
@@ -195,7 +195,7 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
       const prior = drawings(original.elements);
       if (kind === 'presentation.reorderShape') {
         for (const members of after.drawingWrappers?.[page.id] ?? []) {
-          const check = (siblings: any[]) => {
+          const check = (siblings: PresentationSlide['elements']) => {
             const selected = siblings.flatMap((s, i) => members.includes(s.id) ? [i] : []);
             if (selected.length > 1 && selected.at(-1)! - selected[0]! + 1 !== selected.length) {
               throw new Error('PPTX drawing order cannot split the objects of a compatibility wrapper');
@@ -284,11 +284,13 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
   if (!inPlace && old.slides.some((s: PresentationSlide, i: number) => s.id !== next.slides[i]?.id)) add(next.partPath);
   if (old.declaredConformance !== next.declaredConformance) add(next.partPath);
   if (kind === 'presentation.setDocumentDefaults' && old.tableStyles !== next.tableStyles) {
-    add(next.tableStyles.source.partPath);
+    add(next.tableStyles.source?.partPath);
     if (!old.tableStyles.source) { add(manifest); rel(next.partPath); }
   }
   if (old.viewProperties !== next.viewProperties) {
-    const changed = (field: string) => JSON.stringify(old.viewProperties[field]) !== JSON.stringify(next.viewProperties[field]);
+    const priorSettings = new Map(Object.entries(old.viewProperties));
+    const settings = new Map(Object.entries(next.viewProperties));
+    const changed = (field: string) => JSON.stringify(priorSettings.get(field)) !== JSON.stringify(settings.get(field));
     if (Object.keys(next.viewProperties).some(field => field !== 'readOnlyRecommended' && changed(field))) {
       const part = before.source.viewPropertiesPart;
       if (!part) { add(manifest); rel(next.partPath); }
@@ -333,11 +335,15 @@ export function planPptxEdit(before: Record<string, any>, after: PresentationSna
   if (kind === 'presentation.addInk') {
     const ink = after.shapeStructureEdits.at(-1);
     if (ink?.kind === 'insertInk') add(ink.source.partPath, ink.thumbnail.partPath, manifest);
-    rel(next.slides.find((slide: PresentationSlide) => slide.id === command.slideId).partPath);
+    const slide = next.slides.find(slide => slide.id === command.slideId);
+    if (!slide) throw new Error('Missing PPTX slide: ' + command.slideId);
+    rel(slide.partPath);
   }
   if (kind === 'presentation.duplicateShape' && after.shapeStructureEdits.at(-1)?.pictures) {
     add(manifest);
-    rel(next.slides.find((slide: PresentationSlide) => slide.id === command.slideId).partPath);
+    const slide = next.slides.find(slide => slide.id === command.slideId);
+    if (!slide) throw new Error('Missing PPTX slide: ' + command.slideId);
+    rel(slide.partPath);
   }
   if (before.attachmentAssets !== after.attachmentAssets) {
     const assets = new Set([...Object.keys(before.attachmentAssets ?? {}), ...Object.keys(after.attachmentAssets ?? {})]);

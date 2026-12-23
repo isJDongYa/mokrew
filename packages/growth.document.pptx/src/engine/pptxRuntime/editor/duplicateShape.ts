@@ -1,3 +1,4 @@
+import { isPresentationTable, type PresentationTable } from '../presentationTypes.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { newPptxDrawingId, allocatePptxNativeId, PPTX_MAX_SHAPE_ID, pptxNativeId } from '../ast/nodeIdentity.js';
@@ -12,16 +13,16 @@ import { duplicatePptxDrawingTiming } from './clipboardPaste.js';
 // on this slide. Undo and redo change that history together with the drawing.
 export function retainedDrawingOwner(ast: PresentationSnapshot, slide: PresentationSlide, ids: Iterable<string>, previewOnly = false) {
   const part = ast.textBodiesBySlide?.[slide.id]?.sourcePart ?? slide.partPath;
-  const records = ast.source.opaqueMarkup?.filter((item: Record<string, unknown>) => item.partPath === part && !item.nativeWriter);
+  const records = ast.source.opaqueMarkup?.filter(item => item.partPath === part && !item.nativeWriter);
   if (!records?.length) return;
   const owners = new Set(ids);
   const edits = ast.shapeStructureEdits;
   for (let i = edits.length - 1; i >= 0; i--) {
     const edit = edits[i];
     if (edit?.kind !== 'presentation.duplicateShape' || edit.slideId !== slide.id) continue;
-    for (const [original, copy] of Object.entries(edit.identities as Record<string, string>)) if (owners.has(copy)) owners.add(original);
+    for (const [original, copy] of Object.entries(edit.identities)) if (owners.has(copy)) owners.add(original);
   }
-  return records.find((item: Record<string, any>) => owners.has(item.previewShapeId) || !previewOnly && item.shapeIds.some((id: string) => owners.has(id)));
+  return records.find((item) => item.previewShapeId !== undefined && owners.has(item.previewShapeId) || !previewOnly && item.shapeIds.some((id: string) => owners.has(id)));
 }
 
 // Reserve the entire selection before inserting any siblings. A connector
@@ -33,8 +34,8 @@ export function planPptxDrawingCopies(ast: PresentationSnapshot, slideId: string
   const authored = ast.authoredShapeIdsBySlide?.[slide.id] ?? [];
   const groups = ast.authoredGroupShapeIdsBySlide?.[slide.id] ?? {};
   const used = new Set(['1', ...nodes.keys(), ...authored, ...(ast.retiredIdentities.shapes[slide.id] ?? [])]);
-  const ids = new Map();
-  const selections = new Map();
+  const ids = new Map<string, string>();
+  const selections = new Map<string, { members: ReturnType<typeof indexShapes>; ids: Map<string, string> }>();
   for (const root of roots) {
     const source = nodes.get(root);
     if (!source) throw new Error('PPTX shape was not found: ' + root);
@@ -42,13 +43,13 @@ export function planPptxDrawingCopies(ast: PresentationSnapshot, slideId: string
     const sourceIds = new Set(members.keys());
     for (const id of members.keys()) for (const child of groups[id] ?? []) sourceIds.add(child);
     for (const model of slide.models3d ?? []) {
-      if (!members.has(model.drawingId)) continue;
+      if (!model.drawingId || !members.has(model.drawingId)) continue;
       if (!model.pairedDrawing || !model.primaryDrawingId || (model.primaryDrawingId !== model.drawingId && nodes.has(model.primaryDrawingId))) {
         throw new Error('Cannot duplicate an ambiguous 3D model branch');
       }
       sourceIds.add(model.primaryDrawingId);
     }
-    const local = new Map();
+    const local = new Map<string, string>();
     for (const id of sourceIds) {
       if (ids.has(id) || pptxNativeId(id, 1, PPTX_MAX_SHAPE_ID) === undefined) {
         throw new Error(`PPTX drawing has no copyable native identity: ${id}`);
@@ -63,13 +64,25 @@ export function planPptxDrawingCopies(ast: PresentationSnapshot, slideId: string
   return { selections, ids, identities: Object.freeze(Object.fromEntries(ids)), last: roots.at(-1) };
 }
 
-export function duplicatePptxAstDrawing(ast: PresentationSnapshot, command: PresentationEdit, { copyBounds, copyPlan: plan, sourceEntries }: Record<string, any>) {
+export function duplicatePptxAstDrawing(ast: PresentationSnapshot, command: PresentationEdit, { copyBounds, copyPlan: plan, sourceEntries }: {
+  copyBounds?: PresentationDrawing['bounds']; copyPlan?: ReturnType<typeof planPptxDrawingCopies>;
+  sourceEntries?: import('@mokrew/document/opc/ooxml/index').OoxmlArchiveEntries;
+}) {
+  if (!command.slideId || !command.shapeId) throw new TypeError('PPTX drawing copy requires slide and shape IDs');
   const append = !!plan;
   plan ??= planPptxDrawingCopies(ast, command.slideId, [command.shapeId]);
-  const slide = ast.presentation.slides.find((item: PresentationSlide) => item.id === command.slideId)!;
+  const slide = ast.presentation.slides.find((item: PresentationSlide) => item.id === command.slideId);
+  if (!slide) throw new Error('PPTX slide was not found: ' + command.slideId);
   const nodes = indexShapes(slide.elements);
   const source = nodes.get(command.shapeId);
-  const { members, ids } = plan.selections.get(command.shapeId);
+  const selection = plan.selections.get(command.shapeId);
+  if (!source || !selection) throw new Error('Missing PPTX drawing copy source: ' + command.shapeId);
+  const { members, ids } = selection;
+  const copyIdentity = (id: string) => {
+    const result = ids.get(id);
+    if (!result) throw new Error('Missing PPTX drawing copy identity: ' + id);
+    return result;
+  };
   const authoredIds = ast.authoredShapeIdsBySlide?.[slide.id] ?? [];
   const authoredGroups = ast.authoredGroupShapeIdsBySlide?.[slide.id] ?? {};
   const { offsetX = 0, offsetY = 0 } = command;
@@ -77,16 +90,16 @@ export function duplicatePptxAstDrawing(ast: PresentationSnapshot, command: Pres
   if ((offsetX || offsetY) && !source.shape.transformExplicit) throw new Error('PPTX duplicated group requires an explicit transform');
   const name = command.name ?? (append ? source.shape.name || 'Object' : (source.shape.name || 'Object') + ' (Copy)');
   if (typeof name !== 'string' || name.length === 0) throw new TypeError('PPTX copy name must be non-empty text');
-  const copyId = ids.get(source.shape.id);
+  const copyId = copyIdentity(source.shape.id);
   const bounds = copyBounds ?? (offsetX || offsetY ? offsetBounds(source.shape.bounds, offsetX, offsetY) : undefined);
-  const pictures = append ? copyPptxDrawingPictures(ast, sourceEntries, slide, members, ids) : undefined;
+  const pictures = append && sourceEntries ? copyPptxDrawingPictures(ast, sourceEntries, slide, members, ids) : undefined;
   const media = capturePptxGroupMedia(ast, slide, members, ids);
   const nodeKey = (id: string) => `pptx:shape:${slide.id}:${id}`;
   const slideKey = `pptx:slide:${slide.id}`;
   const drawingCreationIds = Object.freeze(Object.fromEntries([...members.values()]
     .filter(({ shape }) => shape.drawingCreationId).map(({ shape }) => [shape.id, newPptxDrawingId()])));
   const patch = (shape: PresentationDrawing, includeMeta: boolean) : PresentationDrawing => {
-    const id = ids.get(shape.id);
+    const id = copyIdentity(shape.id);
     const position = shape.id === source.shape.id
       ? { name, ...(bounds ? { bounds, transformExplicit: true } : {}) } : {};
     const endpoint = (value: PresentationDrawing['startConnection']) => {
@@ -99,7 +112,7 @@ export function duplicatePptxAstDrawing(ast: PresentationSnapshot, command: Pres
     const fill = shape.fill?.kind === 'image' && shape.fill.partPath && ast.pictureFillAssets?.[shape.fill.partPath]
       && ast.dirtyFields[nodeKey(shape.id)]?.includes('pictureFill')
       ? Object.freeze({ ...shape.fill, relationshipId: copyPictureRelationship(ast, slide, id) }) : shape.fill;
-    const table = shape.type === 'table' ? remapTable(shape, id) : undefined;
+    const table = isPresentationTable(shape) ? remapTable(shape, id) : undefined;
     return Object.freeze({
       ...shape, id, ...position, ...connections, ...media?.patches.get(shape.id), ...pictures?.patches.get(shape.id),
       ...(drawingCreationIds[shape.id] ? { drawingCreationId: drawingCreationIds[shape.id] } : {}),
@@ -121,17 +134,16 @@ export function duplicatePptxAstDrawing(ast: PresentationSnapshot, command: Pres
   const snapshot = captureShapeCopy(ast, slide, copy, directCopy, ids, nodeKey, boxes);
   const mediaSources = media && registerPptxGroupMedia(ast, slide, copy, media);
   const timeline = plan.last === command.shapeId ? duplicatePptxDrawingTiming(slide, plan.ids, ast.source.conformance) : undefined;
-  const copies = (slide.models3d ?? []).filter(model => members.has(model.drawingId)).map(model => Object.freeze({
-    ...model, drawingId: ids.get(model.drawingId), primaryDrawingId: ids.get(model.primaryDrawingId),
-  }));
+  const copies = (slide.models3d ?? []).flatMap(model => model.drawingId && members.has(model.drawingId) && model.primaryDrawingId
+    ? [Object.freeze({ ...model, drawingId: copyIdentity(model.drawingId), primaryDrawingId: copyIdentity(model.primaryDrawingId) })] : []);
   const models = copies.length ? { models3d: orderPptxModels(elements, [...slide.models3d ?? [], ...copies]) } : {};
   const changedSlide = Object.freeze({ ...slide, elements, directElements, ...models, ...timeline, meta: modified(slide.meta) });
   const activeIds = Object.freeze([...members.keys()]);
-  const changedNodeIds = Object.freeze([source.parentId ? nodeKey(source.parentId) : slideKey, ...activeIds.map(id => nodeKey(ids.get(id))),
+  const changedNodeIds = Object.freeze([source.parentId ? nodeKey(source.parentId) : slideKey, ...activeIds.map(id => nodeKey(copyIdentity(id))),
     ...(timeline && source.parentId ? [slideKey] : [])]);
   const copyIds = Object.freeze([...ids.values()]);
   const copiedGroups = Object.fromEntries([...ids].flatMap(([from, to]) => authoredGroups[from]
-    ? [[to, Object.freeze(authoredGroups[from].flatMap((child: unknown) => ids.has(child) ? [ids.get(child)] : []))]] : []));
+    ? [[to, Object.freeze(authoredGroups[from].flatMap(child => ids.has(child) ? [copyIdentity(child)] : []))]] : []));
   const meta = modified(ast.meta);
   return Object.freeze({
     ast: Object.freeze({
@@ -184,30 +196,40 @@ export function duplicatePptxAstDrawing(ast: PresentationSnapshot, command: Pres
   });
 }
 
-function captureShapeCopy(ast: PresentationSnapshot, slide: PresentationSlide, copy: any, directCopy: any, ids: Map<string, any>, nodeKey: (...args: any[]) => any, boxes: any[]) {
-  const dirtyFields = Object.freeze(Object.fromEntries([...ids].flatMap(([previous, next]) =>
-    ast.dirtyFields[nodeKey(previous)]?.length ? [[next, ast.dirtyFields[nodeKey(previous)]]] : [])));
+function captureShapeCopy(ast: PresentationSnapshot, slide: PresentationSlide, copy: PresentationDrawing, directCopy: PresentationDrawing,
+  ids: ReadonlyMap<string, string>, nodeKey: (id: string) => string, boxes: import('../presentation/presentationModel.js').SlideTextSource['boxes']) {
+  const dirtyFields = Object.freeze(Object.fromEntries([...ids].flatMap(([previous, next]) => {
+    const fields = ast.dirtyFields[nodeKey(previous)];
+    return fields?.length ? [[next, fields] as const] : [];
+  })));
   const retarget = (edits: readonly PresentationEdit[] | undefined) => Object.freeze((edits ?? []).flatMap(edit => {
-    const shapeId = edit.slideId === slide.id ? ids.get(edit.shapeId) : undefined;
+    if (!edit.shapeId || edit.slideId !== slide.id) return [];
+    const sourceId = edit.shapeId;
+    const shapeId = ids.get(sourceId);
     if (shapeId === undefined) return [];
     const cells = Object.fromEntries(['cellId', 'startCellId'].flatMap(field => edit[field] === undefined
-      ? [] : [[field, remapTableId(edit[field], edit.shapeId, shapeId)]]));
+      ? [] : [[field, remapTableId(edit[field], sourceId, shapeId)]]));
     return [Object.freeze({
       ...edit, shapeId, ...cells,
       ...(edit.table ? { table: Object.freeze({ ...edit.table, id: shapeId, ...remapTable(edit.table, shapeId) }) } : {}),
     })];
   }));
-  const fills = new Set([...indexShapes([copy]).values()].map(({ shape }) => shape.fill?.partPath));
+  const fills = new Set([...indexShapes([copy]).values()].map(({ shape }) => shape.fill?.kind === 'image' ? shape.fill.partPath : undefined));
   return Object.freeze({
     copy, directCopy, dirtyFields, boxes, textLinks: ast.textLinks?.[slide.id],
     textPictureAssets: Object.freeze(Object.fromEntries(Object.entries(ast.textPictureAssets ?? {})
-      .filter(([, asset]) => (asset as Record<string, any>).slideIds.includes(slide.id)))),
+      .filter(([, asset]) => asset.slideIds.includes(slide.id)))),
     pictureFillAssets: Object.freeze(Object.fromEntries(Object.entries(ast.pictureFillAssets ?? {}).filter(([part]) => fills.has(part)))),
     tableEdits: retarget(ast.tableEdits),
     chartDataEdits: retarget(ast.chartDataEdits),
     drawingEffectEdits: retarget(ast.drawingEffectEdits),
   });
 }
+
+export type GroupCopySnapshot = ReturnType<typeof captureShapeCopy> & {
+  mediaChanges?: Readonly<Record<string, import('../ast/mediaResources.js').PptxMediaChanges>>;
+  mediaAssets?: PresentationSnapshot['mediaAssets'];
+};
 
 function copyPictureRelationship(ast: PresentationSnapshot, slide: PresentationSlide, shapeId: string) {
   const authoredPart = ast.textBodiesBySlide[slide.id]?.sourcePart ?? slide.partPath;
@@ -219,11 +241,11 @@ function copyPictureRelationship(ast: PresentationSnapshot, slide: PresentationS
   return candidate;
 }
 
-function remapTable(table: Record<string, any>, id: string) {
-  const remap = (node: Record<string, any>) => Object.freeze({ ...node, id: remapTableId(node.id, table.id, id) });
+function remapTable(table: PresentationTable, id: string) {
+  const remap = <T extends { id: string }>(node: T) => Object.freeze({ ...node, id: remapTableId(node.id, table.id, id) });
   return {
     columns: Object.freeze(table.columns.map(remap)),
-    rows: Object.freeze(table.rows.map((row: Record<string, any>) => Object.freeze({ ...remap(row), cells: Object.freeze(row.cells.map(remap)) }))),
+    rows: Object.freeze(table.rows.map((row) => Object.freeze({ ...remap(row), cells: Object.freeze(row.cells.map(remap)) }))),
   };
 }
 
@@ -232,13 +254,13 @@ function remapTableId(value: string, previous: string, next: string) {
   return typeof value === 'string' && value.startsWith(prefix) ? next + ':' + value.slice(prefix.length) : value;
 }
 
-function offsetBounds(bounds: Record<string, any>, x: number, y: number) {
+function offsetBounds(bounds: PresentationDrawing['bounds'], x: number, y: number) {
   const next = { ...bounds, x: bounds.x + x, y: bounds.y + y };
   if (!Number.isSafeInteger(next.x) || !Number.isSafeInteger(next.y)) throw new RangeError('PPTX group copy exceeds the coordinate range');
   return Object.freeze(next);
 }
 
-function indexShapes(elements: readonly PresentationDrawing[], output = new Map(), parentId?: string) {
+function indexShapes(elements: readonly PresentationDrawing[], output = new Map<string, { shape: PresentationDrawing; index: number; siblingCount: number; parentId?: string }>(), parentId?: string) {
   for (const [index, shape] of elements.entries()) {
     output.set(shape.id, { shape, parentId, index, siblingCount: elements.length });
     if (shape.children) indexShapes(shape.children, output, shape.id);
@@ -246,7 +268,7 @@ function indexShapes(elements: readonly PresentationDrawing[], output = new Map(
   return output;
 }
 
-function insertSibling(elements: readonly PresentationDrawing[], shapeId: string, copy: any, append: boolean): readonly PresentationDrawing[] {
+function insertSibling(elements: readonly PresentationDrawing[], shapeId: string, copy: PresentationDrawing, append: boolean): readonly PresentationDrawing[] {
   const index = elements.findIndex(shape => shape.id === shapeId);
   if (index >= 0 && append) return Object.freeze([...elements, copy]);
   if (index >= 0) return Object.freeze([...elements.slice(0, index + 1), copy, ...elements.slice(index + 1)]);

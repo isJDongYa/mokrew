@@ -8,7 +8,7 @@ import {
   insertBeforeNamedChildren, requiredShape, slideEditContext, pairedModelDrawing, synchronizeModelFrame,
 } from '../presentation/editorXmlSupport.js';
 
-export function writePptxGroupCopy(entries: Map<string, Uint8Array>, edit: Record<string, any>) {
+export function writePptxGroupCopy(entries: Map<string, Uint8Array>, edit: Extract<import('../presentationTypes.js').ShapeStructureEdit, { kind: 'presentation.duplicateShape' }>) {
   const context = slideEditContext(entries, edit.slideId);
   const source = requiredShape(context.slideRoot, edit.shapeId);
   const original = edit.pairedModel ? pairedModelDrawing(context.slideRoot, source)?.wrapper : source;
@@ -22,9 +22,9 @@ export function writePptxGroupCopy(entries: Map<string, Uint8Array>, edit: Recor
   if (!duplicate) throw new Error('PPTX model copy has no fallback');
   const pair = edit.pairedModel && pairedModelDrawing(envelope, duplicate);
   if (edit.pairedModel && !pair) throw new Error('PPTX model copy has an ambiguous fallback');
-  const shapeIds = new Map(Object.entries(edit.identities as Record<string,string>));
+  const shapeIds = new Map(Object.entries(edit.identities));
   const liveIds = new Set(edit.availableShapeIds);
-  const present = new Set();
+  const present = new Set<string>();
   for (const element of [envelope, ...allShapeNodes(envelope)]) {
     if (element.name.namespaceUri !== context.inspection.profile.presentationml) continue;
     const identity = directShapeIdentity(element);
@@ -44,9 +44,9 @@ export function writePptxGroupCopy(entries: Map<string, Uint8Array>, edit: Recor
   for (const endpoint of allDescendants(duplicate).filter(node =>
     node.name.namespaceUri === context.inspection.profile.drawingml && ['stCxn', 'endCxn'].includes(node.name.localName))) {
     const sourceId = attribute(endpoint, 'id');
-    const copyId = shapeIds.get(sourceId!);
+    const copyId = sourceId && shapeIds.get(sourceId);
     if (copyId) setOoxmlAttribute(endpoint, plain('id'), copyId);
-    else if (!liveIds.has(sourceId)) removeNode(findParent(duplicate, endpoint), endpoint);
+    else if (!sourceId || !liveIds.has(sourceId)) removeNode(findParent(duplicate, endpoint), endpoint);
   }
   setOoxmlAttribute(directShapeIdentity(duplicate)!, plain('name'), edit.name);
   if (pair) setOoxmlAttribute(directShapeIdentity(pair.frame)!, plain('name'), edit.name);
@@ -55,7 +55,7 @@ export function writePptxGroupCopy(entries: Map<string, Uint8Array>, edit: Recor
       ? firstChild(firstChild(duplicate, 'grpSpPr'), 'xfrm') : ensureTransform(duplicate, context.inspection.profile);
     const offset = firstChild(transform, 'off'), extent = firstChild(transform, 'ext');
     if (!offset || !extent) throw new Error('PPTX duplicated drawing requires an explicit transform');
-    for (const field of ['x','y']) setOoxmlAttribute(offset, plain(field), String(edit.bounds[field]));
+    for (const field of ['x','y'] as const) setOoxmlAttribute(offset, plain(field), String(edit.bounds[field]));
     setOoxmlAttribute(extent, plain('cx'), String(edit.bounds.width));
     setOoxmlAttribute(extent, plain('cy'), String(edit.bounds.height));
     if (pair) synchronizeModelFrame(pair, transform);

@@ -48,7 +48,8 @@ export function editPptxMediaResource(ast: PresentationSnapshot, command: Presen
         : editCaption(ast, slide, current, pending, command, occupied);
   if (!group) return undefined;
 
-  const { field, properties, change, asset } = group as Record<string, any>;
+  const { field, properties, change } = group;
+  const asset = 'asset' in group ? group.asset : undefined;
   const nodeId = `pptx:shape:${slide.id}:${current.id}`;
   const meta = createNodeMeta({ ...ast.meta, dirtyState: 'modified' });
   const targetMeta = createNodeMeta({
@@ -128,8 +129,9 @@ function editSource(ast: PresentationSnapshot, slide: PresentationSlide, shape: 
     };
   }
   const bytes = shape.type === 'audio' ? audioBytes(command) : videoBytes(command);
-  const extension = ((shape.type === 'audio' ? AUDIO_FORMATS : VIDEO_FORMATS) as Record<string, string>)[command.mimeType];
-  const asset = makeAsset(ast, slide.id, shape.id, shape.type, extension!, command.mimeType, bytes);
+  const extension = Object.entries(shape.type === 'audio' ? AUDIO_FORMATS : VIDEO_FORMATS).find(([mime]) => mime === command.mimeType)?.[1];
+  if (!extension || !command.mimeType) throw new TypeError('PPTX media MIME type is unsupported');
+  const asset = makeAsset(ast, slide.id, shape.id, shape.type, extension, command.mimeType, bytes);
   if (shape.resourceId === asset.path && shape.mimeType === command.mimeType) return undefined;
   const roles = pending.source ?? (inserted ? { legacyRelationshipId: reserveRelationship(occupied as Set<string>, shape.id, 'Source') }
     : replacementRoles(info, shape, occupied));
@@ -215,7 +217,7 @@ function editTrackOrder(shape: PresentationDrawing, pending: Record<string, any>
   } else {
     tracks.splice(index, 1);
   }
-  const order = Object.freeze(tracks.map(track => track.id));
+  const order = Object.freeze(tracks.flatMap(track => track.id ? [track.id] : []));
   const captions = Object.freeze((pending.captions ?? []).filter((item: Record<string, any>) => order.includes(item.id)));
   const removePendingExtension = !!pending.captionMediaRelationshipId && !captions.length;
   return {
@@ -271,10 +273,10 @@ function usedRelationshipIds(ast: PresentationSnapshot, slide: PresentationSlide
     .find((set) => set.sourcePart === slide.partPath)?.relationships ?? [];
   const occupied = new Set(authored.map((link) => link.id));
   for (const edit of Object.values(ast.mediaResourceChanges?.[slide.id] ?? {})) {
-    for (const link of [(edit as Record<string, any>).poster, ...((edit as Record<string, any>).captions ?? [])]) if (link) occupied.add(link.relationshipId);
-    if ((edit as Record<string, any>).source?.legacyRelationshipId) occupied.add((edit as Record<string, any>).source.legacyRelationshipId);
-    if ((edit as Record<string, any>).source?.extensionRelationshipId) occupied.add((edit as Record<string, any>).source.extensionRelationshipId);
-    if ((edit as Record<string, any>).captionMediaRelationshipId) occupied.add((edit as Record<string, any>).captionMediaRelationshipId);
+    for (const link of [edit.poster, ...(edit.captions ?? [])]) if (link) occupied.add(link.relationshipId);
+    if (edit.source?.legacyRelationshipId) occupied.add(edit.source.legacyRelationshipId);
+    if (edit.source?.extensionRelationshipId) occupied.add(edit.source.extensionRelationshipId);
+    if (edit.captionMediaRelationshipId) occupied.add(edit.captionMediaRelationshipId);
   }
   return occupied;
 }
@@ -305,7 +307,7 @@ function makeAsset(ast: PresentationSnapshot, slideId: string, shapeId: string, 
   }
 }
 
-function findShape(elements: readonly PresentationDrawing[], id: string): PresentationDrawing | undefined {
+function findShape(elements: readonly PresentationDrawing[], id: string | undefined): PresentationDrawing | undefined {
   for (const shape of elements) {
     if (shape.id === id) return shape;
     const found = shape.children && findShape(shape.children, id);

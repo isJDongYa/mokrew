@@ -179,10 +179,10 @@ function applyPresentationEdit(ast: PresentationSnapshot, command: PresentationE
   if (pictureSources) return pictureSources;
   const mediaProperties = editPptxAstMediaProperties(ast, command, options.sourceEntries);
   if (mediaProperties) {
-    const timing = (mediaProperties as Record<string, any>).structuralChanges?.find((change: Record<string, unknown>) => change.property === 'playback');
-    return timing
-      ? withPptxMediaTiming(mediaProperties, command.slideId, command.shapeId, timing.before)
-      : mediaProperties;
+    const timing = 'structuralChanges' in mediaProperties && mediaProperties.structuralChanges.find(change => change.property === 'playback');
+    if (!timing) return mediaProperties;
+    const { slide, element } = shapeContext(ast, command.slideId, command.shapeId);
+    return withPptxMediaTiming(mediaProperties, slide.id, element.id, element.playback);
   }
   if (command.cellId !== undefined && pptxCellTextRangeCommands.has(command.kind!)) return setTableCellTextRange(ast, command);
   const text = editPptxAstTextRange(ast, command, options.sourceEntries);
@@ -488,7 +488,7 @@ function setShapeText(ast: PresentationSnapshot, command: PresentationEdit, entr
   if (existing.locks?.noTextEdit === true) {
     throw new Error(`PPTX text editing is locked for shape ${existing.id} (noTextEdit)`);
   }
-  if (existing.textBody!?.paragraphs!.some((paragraph: Record<string, any>) => paragraph.runs.some((run: Record<string, any>) => run.math))) {
+  if (existing.textBody!?.paragraphs!.some((paragraph) => paragraph.runs.some((run: Record<string, any>) => run.math))) {
     throw new Error('Use the native equation editor to change formulas in a text box');
   }
   if (!['shape', 'connector'].includes(existing.type) && !existing.textBody) {
@@ -939,7 +939,7 @@ function setTableCellStyle(ast: PresentationSnapshot, command: PresentationEdit)
   if (changedFields.length === 0) return noChange(ast);
   const rows = Object.freeze(target.element.rows.map(row => Object.freeze({
     ...row,
-    cells: Object.freeze(row.cells.map((cell: Record<string, any>) => cell.id === command.cellId
+    cells: Object.freeze(row.cells.map((cell) => cell.id === command.cellId
       ? Object.freeze(replacement)
       : cell)),
   })));
@@ -1129,18 +1129,20 @@ function setTableTrackSizes(ast: PresentationSnapshot, command: PresentationEdit
   const source = target.element;
   if (!isPresentationTable(source)) throw new TypeError(`PPTX shape is not a table: ${command.shapeId}`);
   if (source.locks?.noResize) throw new Error('PPTX table resize is locked (noResize)');
-  const inverse = { kind: command.kind, slideId: command.slideId, shapeId: command.shapeId };
-  const fields = [];
-  const updates = {};
+  const inverse: PresentationEdit = { kind: command.kind, slideId: command.slideId, shapeId: command.shapeId };
+  const fields: string[] = [];
+  const updates: { columns?: typeof source.columns; rows?: typeof source.rows } = {};
   for (const [collection, key, property] of [['columns', 'widths', 'width'], ['rows', 'heights', 'height']] as const) {
     if (command[key] === undefined) continue;
-    const previous = source[collection].map((track: any) => track[property]);
+    const previous = collection === 'columns' ? source.columns.map(track => track.width) : source.rows.map(track => track.height);
     const next = validatePptxTableTrackSizes(command[key], previous.length);
     if (next.every((size, index) => size === previous[index])) continue;
-    (inverse as Record<string, any>)[key] = Object.freeze(previous);
+    inverse[key] = Object.freeze(previous);
     fields.push(key);
-    (updates as Record<string, any>)[collection] = Object.freeze(source[collection].map((track: any, index: number) =>
-      next[index] === previous[index] ? track : Object.freeze({ ...track, [property]: next[index] })));
+    const resize = <T extends object>(track: T, index: number) =>
+      next[index] === previous[index] ? track : Object.freeze({ ...track, [property]: next[index] });
+    if (collection === 'columns') updates.columns = Object.freeze(source.columns.map(resize));
+    else updates.rows = Object.freeze(source.rows.map(resize));
   }
   if (!fields.length) return noChange(ast);
   const table = Object.freeze({ ...source, ...updates, meta: dirtyNodeMeta(source.meta!) });
@@ -1480,7 +1482,7 @@ function editChartOwner(ast: PresentationSnapshot, target: Record<string, any>, 
 function updateChartDrawing(ast: PresentationSnapshot, target: Record<string, any>, drawing: Record<string, any>, edit: Record<string, any>, field: string, inverse: any) {
   const authored = (element: PresentationDrawing) => {
     const updated={ ...element, ...drawing, meta: dirtyNodeMeta(target.element.meta) };
-    if (field==='chartFields' && !drawing.chartFields) delete (updated as Record<string, any>).chartFields;
+    if (field==='chartFields' && !drawing.chartFields) delete updated.chartFields;
     return Object.freeze(updated);
   };
   const updated = {
@@ -2137,7 +2139,7 @@ function rootChange(ast: PresentationSnapshot, { dirtyFields = [], inverse, node
   });
 }
 
-function shapeContext(ast: PresentationSnapshot, slideId: string, shapeId: string) {
+function shapeContext(ast: PresentationSnapshot, slideId: string | undefined, shapeId: string | undefined) {
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${slideId}`);
   const slide = ast.presentation.slides[slideIndex]!;
@@ -2230,7 +2232,7 @@ function* editableTextElements(elements: readonly PresentationDrawing[]): Iterab
   }
 }
 
-function findElement(elements: readonly PresentationDrawing[], shapeId: string): PresentationDrawing | undefined {
+function findElement(elements: readonly PresentationDrawing[], shapeId: string | undefined): PresentationDrawing | undefined {
   for (const element of elements) {
     if (element.id === shapeId) return element;
     const nested = findElement(element.children ?? [], shapeId);

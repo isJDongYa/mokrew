@@ -23,8 +23,8 @@ export function editPptxAstThemeDesign(ast: PresentationSnapshot, command: Prese
     if (!changes) return unchanged(ast);
     const { command: normalized, ...updated } = changes;
     return finish(ast, updated, normalized, emptyPlan(),
-      ((normalized as Record<string, any>).changedSlides ?? [null]).map((id: string)=>({ nodeId:id ? 'pptx:slide:' + id : 'pptx:presentation',
-        property:'typefaces', before:(normalized as Record<string, any>).from, after:normalized.to })));
+      ('changedSlides' in normalized ? normalized.changedSlides : [null]).map((id)=>({ nodeId:id ? 'pptx:slide:' + id : 'pptx:presentation',
+        property:'typefaces', before:'from' in normalized ? normalized.from : undefined, after:normalized.to })));
   }
   const { presentation } = ast;
   const plan = newPptxDesignPlan(ast);
@@ -160,14 +160,14 @@ function reprojectDesign(ast: PresentationSnapshot, replacements: Map<string, an
     for (const [part, mime] of slideResources) addResource(part, mime);
     return Object.freeze({ ...nextSlide, elements: projectElements(nextSlide.elements, nextSlide.theme),
       directElements: projectElements(nextSlide.directElements, nextSlide.theme),
-      ...((nextSlide as Record<string, any>).notes?.theme?.partPath && !(nextSlide as Record<string, any>).notes.master ? { notes: Object.freeze({
-        ...(nextSlide as Record<string, any>).notes, theme: nextSlide.theme, elements: projectElements((nextSlide as Record<string, any>).notes.elements, nextSlide.theme),
+      ...(nextSlide.notes?.theme?.partPath && !nextSlide.notes.master ? { notes: Object.freeze({
+        ...(nextSlide).notes, theme: nextSlide.theme, elements: projectElements(nextSlide.notes.elements, nextSlide.theme),
       }) } : {}),
     });
   }));
   const tableThemes = new Map(themes.map(theme => [theme.partPath, theme]));
   for (const part of [...masters.values(), ...layouts.values(), ...slides]) {
-    if ((part as {partPath:string; id:string; name:string; [key:string]:any}).theme) tableThemes.set(pptxTableStyleThemeKey((part as {partPath:string; id:string; name:string; [key:string]:any}).theme), (part as {partPath:string; id:string; name:string; [key:string]:any}).theme);
+    if (part.theme) tableThemes.set(pptxTableStyleThemeKey(part.theme), part.theme);
   }
   const tableStyles = projectPptxTableStyleCatalog(presentation.tableStyles?.source, tableThemes, {
     entries: sourceEntries, packageModel: design.source, addResource,

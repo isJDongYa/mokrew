@@ -48,8 +48,8 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
     insertBeforeNamedChildren(owner!, node, before);
     return node;
   };
-  const selectedAxis = (id: string, role = 'value') => {
-    const axis = (chartAxes(plotArea, plot) as Record<string, any>)[role];
+  const selectedAxis = (id: string, role: 'value' | 'category' = 'value') => {
+    const axis = chartAxes(plotArea, plot)[role];
     if (!axis || attribute(firstChild(axis, 'axId'), 'val') !== id) throw new Error('PPTX chart axis changed before writeback');
     return axis;
   };
@@ -302,21 +302,23 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
       break;
     }
     case 'chartElementFill': {
-      const series = (edit as Record<string, any>).area==='area'?chartSpace:(edit as Record<string, any>).area==='plot'?plotArea:selectedSeries((edit as Record<string, any>).seriesIndex);
-      const point = (edit as Record<string, any>).pointIndex !== undefined;
+      const area = 'area' in edit ? edit.area : undefined;
+      const series = 'seriesIndex' in edit ? selectedSeries(edit.seriesIndex) : area === 'area' ? chartSpace : plotArea;
+      const pointIndex = 'pointIndex' in edit ? edit.pointIndex : undefined;
+      const point = pointIndex !== undefined;
       const after = ['dLbls', 'trendline', 'errBars', 'cat', 'val', 'shape', 'smooth', 'extLst'];
       let owner = series;
       if (point) {
-        owner = elementChildren(series, 'dPt').find(item => Number(attribute(firstChild(item, 'idx'), 'val')) === (edit as Record<string, any>).pointIndex);
+        owner = elementChildren(series, 'dPt').find(item => Number(attribute(firstChild(item, 'idx'), 'val')) === pointIndex);
         if (!owner) {
           if (!edit.color && !edit.scheme) break;
           owner = chartElement('dPt');
-          upsert(owner, 'idx', (edit as Record<string, any>).pointIndex, ['idx']);
+          upsert(owner, 'idx', pointIndex, ['idx']);
           insertBeforeNamedChildren(series!, owner, after);
         }
       }
-      const props = ensure(owner, 'spPr', (edit as Record<string, any>).area==='area'?['txPr','externalData','printSettings','userShapes','extLst']
-        :(edit as Record<string, any>).area==='plot'?['extLst']:point ? ['pictureOptions', 'extLst'] : ['invertIfNegative', 'marker', 'pictureOptions', 'dPt', ...after]);
+      const props = ensure(owner, 'spPr', area==='area'?['txPr','externalData','printSettings','userShapes','extLst']
+        :area==='plot'?['extLst']:point ? ['pictureOptions', 'extLst'] : ['invertIfNegative', 'marker', 'pictureOptions', 'dPt', ...after]);
       for (const child of elementChildren(props)) {
         if (['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill'].includes(child.name.localName)) removeNode(props, child);
       }
@@ -462,8 +464,8 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
       const axis = axes[0];
       const scaling = firstChild(axis, 'scaling');
       if (!scaling) throw new Error('PPTX value axis scaling was not found');
-      for (const [key,field] of [['minimum','min'],['maximum','max'],['majorUnit','majorUnit'],['minorUnit','minorUnit']]) {
-        const value = (edit.bounds as Record<string, any> | undefined)?.[key!];
+      for (const [key,field] of [['minimum','min'],['maximum','max'],['majorUnit','majorUnit'],['minorUnit','minorUnit']] as const) {
+        const value = edit.bounds?.[key];
         if (value === undefined) continue;
         const owner = key!.endsWith('Unit') ? axis : scaling;
         if (value !== null) upsert(owner,field,value,owner===axis ? GRID_BEFORE : SCALE_ORDER);

@@ -54,7 +54,7 @@ export function editPptxSlideFooter(ast: PresentationSnapshot, command: Presenta
   return Object.freeze({ ast: current, changed: Boolean(changed.length), reportChangedParts: Boolean(changed.length),
     changedNodeIds: Object.freeze([...new Set(changed.flatMap(item => item.changedNodeIds))]),
     structuralChanges: Object.freeze(changed.flatMap(item => item.structuralChanges)),
-    ...(changed.some(item => (item as Record<string, any>).textRelationshipsRemoved) ? { textRelationshipsRemoved: true } : {}),
+    ...(changed.some(item => 'textRelationshipsRemoved' in item && item.textRelationshipsRemoved) ? { textRelationshipsRemoved: true } : {}),
     inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
   });
 }

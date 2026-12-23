@@ -92,7 +92,7 @@ export function editPptxAstMediaProperties(ast: PresentationSnapshot, command: P
   });
 }
 
-function mediaContext(ast: PresentationSnapshot, slideId: string, shapeId: string) {
+function mediaContext(ast: PresentationSnapshot, slideId: string | undefined, shapeId: string | undefined) {
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${slideId}`);
   const slide = ast.presentation.slides[slideIndex];
@@ -140,8 +140,8 @@ function validatedBookmarks(value: any[], slide: PresentationSlide, mediaShapeId
   }
   const retained = new Set(bookmarks.map(({ name }) => name));
   const referenced = (slide.animations ?? [])
-    .filter(({ mediaBookmarkTrigger }: Record<string, any>) => mediaBookmarkTrigger?.mediaShapeId === mediaShapeId)
-    .map(({ mediaBookmarkTrigger }: Record<string, any>) => mediaBookmarkTrigger.bookmarkName);
+    .flatMap(({ mediaBookmarkTrigger }) => mediaBookmarkTrigger && mediaBookmarkTrigger.mediaShapeId === mediaShapeId
+      ? [mediaBookmarkTrigger.bookmarkName] : []);
   const missing = referenced.find((name: string) => !retained.has(name));
   if (missing !== undefined) {
     throw new Error(`PPTX media bookmark is still referenced by an animation: ${missing}`);
@@ -195,7 +195,7 @@ function validatedPlayback(command: PresentationEdit, media: Record<string, any>
   return Object.freeze(value);
 }
 
-function findElement(elements: readonly PresentationDrawing[], shapeId: string): PresentationDrawing | undefined {
+function findElement(elements: readonly PresentationDrawing[], shapeId: string | undefined): PresentationDrawing | undefined {
   for (const element of elements) {
     if (element.id === shapeId) return element;
     const nested = findElement(element.children ?? [], shapeId);

@@ -8,6 +8,10 @@ export const COMMENTS_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocum
 export const COMMENT_AUTHORS_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.commentAuthors+xml';
 export const LEGACY_COMMENT_PRESENCE_EXTENSION_URI = '{19B8F6BF-5375-455C-9EA6-DF929625EA0E}';
 export const CHART_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml';
+export function isPptxImageMimeType(value: unknown): value is keyof typeof IMAGE_FORMATS {
+  return typeof value === 'string' && Object.hasOwn(IMAGE_FORMATS, value);
+}
+
 export const IMAGE_FORMATS = Object.freeze({
   'image/png': 'png',
   'image/jpeg': 'jpg',

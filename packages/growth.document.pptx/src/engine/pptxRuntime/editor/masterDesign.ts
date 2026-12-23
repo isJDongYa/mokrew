@@ -279,14 +279,14 @@ export function newPptxDesignPlan(ast: PresentationSnapshot) {
   const parts: string[] = [];
   const ids: number[] = [];
   const relations: { owner: string; destination: string; id: string }[] = [];
-  const designEdits = ast.structuralEdits.filter((edit: Record<string, any>) => edit.kind === 'pptx.masterDesign' || edit.kind === 'pptx.themeDesign');
+  const designEdits = ast.structuralEdits.filter((edit) => edit.kind === 'pptx.masterDesign' || edit.kind === 'pptx.themeDesign');
   const designParts = [...ast.presentation.masters, ...ast.presentation.layouts, ...ast.presentation.themes].map(part => part.partPath);
   const key = (part: string) => decodeURIComponent(part).normalize('NFC').toLocaleLowerCase('en-US');
-  const reserved = new Set([...ast.source.parts.map((part) => part.partPath), ...designParts, ...designEdits.flatMap((edit: Record<string, any>) => edit.parts)]
+  const reserved = new Set([...ast.source.parts.map((part) => part.partPath), ...designParts, ...designEdits.flatMap((edit) => edit.parts)]
     .map(key));
   const used = new Set([
     ...ast.presentation.masters.flatMap((part) => [part.id, ...part.layoutDeclarations.map((item) => item.id)]),
-    ...designEdits.flatMap((edit: Record<string, any>) => edit.ids),
+    ...designEdits.flatMap((edit) => edit.ids),
   ].map(Number));
   return {
     parts, ids, relations,
@@ -312,7 +312,7 @@ export function newPptxDesignPlan(ast: PresentationSnapshot) {
     relation(owner: string, destination: string, stem: string) {
       const used = new Set([
         ...(ast.source.relationshipSets.find((set) => set.sourcePart === owner)?.relationships ?? []),
-        ...designEdits.flatMap((edit: Record<string, any>) => edit.relations.filter((relation: Record<string, any>) => relation.owner === owner)),
+        ...designEdits.flatMap((edit) => edit.relations.filter((relation: Record<string, any>) => relation.owner === owner)),
       ].map(relation => relation.id));
       const base = 'rIdMokrew' + stem;
       let id = base;
@@ -357,7 +357,7 @@ function requirePart<T extends DesignPart>(part: T | undefined, path: string | u
   return part;
 }
 
-function designName(value: string) {
+function designName(value: string | undefined) {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > 255 || /[\u0000-\u001f]/u.test(value)) {
     throw new TypeError('PPTX master and layout names must contain 1–255 characters');
   }
@@ -470,8 +470,8 @@ function findTheme(presentation: PresentationSnapshot['presentation'], partPath:
 export function isPptxThemeShared(ast: PresentationSnapshot, themePart: string, sourceMaster: string) {
   const all = [...ast.presentation.masters, ...ast.presentation.notesMasters, ...ast.presentation.handoutMasters];
   const current = new Set(all.map(({ partPath }) => partPath));
-  const retired = new Set(ast.structuralEdits.filter((edit: Record<string, any>) => edit.kind === 'pptx.masterDesign'
-    && edit.command.kind === 'presentation.deleteSlideMaster').map((edit: Record<string, any>) => edit.command.masterPartPath));
+  const retired = new Set(ast.structuralEdits.filter((edit) => edit.kind === 'pptx.masterDesign'
+    && edit.command.kind === 'presentation.deleteSlideMaster').map((edit) => edit.command.masterPartPath));
   if (all.some(master => master.partPath !== sourceMaster && master.theme?.partPath === themePart)) return true;
   return pptxSourceGraph(ast.source).incoming(themePart).some(({ owner, link }) => owner !== sourceMaster
     && owner !== themePart && !retired.has(owner) && !(current.has(owner) && link.type.endsWith('/theme')));
@@ -582,7 +582,7 @@ function resetSlidePlaceholders(ast: PresentationSnapshot, command: Presentation
     const projected = graph ? Object.freeze({ ...inherited, placeholderSources: undefined }) : own;
     if (graph && isDeepStrictEqual(projected.bounds, shape.bounds) && projected.rotation === shape.rotation
       && projected.flipHorizontal === shape.flipHorizontal && projected.flipVertical === shape.flipVertical) return shape;
-    const fields = (dirtyFields[nodeId] ?? []).filter((field: any) => field !== 'transform' && field !== 'resetPlaceholderTransform');
+    const fields = (dirtyFields[nodeId] ?? []).filter((field) => field !== 'transform' && field !== 'resetPlaceholderTransform');
     dirtyFields[nodeId] = Object.freeze([...fields, property]);
     changes.push({ kind: 'property', nodeId, property: 'placeholderBounds', before: shape.bounds, after: inherited!.bounds });
     return projected;

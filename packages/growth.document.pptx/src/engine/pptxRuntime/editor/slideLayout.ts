@@ -27,7 +27,7 @@ function addMissingLayoutPlaceholders(result: Record<string, any>, slideId: stri
   const slide = result.ast.presentation.slides.find((item: PresentationSlide) => item.id === slideId);
   const assigned = new Set();
   const match = (placeholder: any) => {
-    const found = matchPptxSlot(placeholder, layout?.elements ?? [], (shape: Record<string, any>) => shape.placeholder, 'layout');
+    const found = matchPptxSlot(placeholder, layout?.elements ?? [], (shape) => shape.placeholder, 'layout');
     if (found.ambiguous.length) throw new Error('Ambiguous PPTX layout placeholder: ' + found.ambiguous.map((shape: Record<string, unknown>) => shape.id).join(', '));
     return found.shape;
   };

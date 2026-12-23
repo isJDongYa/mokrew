@@ -5,7 +5,7 @@ import { requiredShape, firstChild, slideEditContext } from '../presentation/edi
 import { relationshipReferences } from '../presentation/editorSlideLifecycle.js';
 import { writePptxClipboardDependencies } from './clipboardPaste.js';
 
-export function writePptxClipboardFormat(entries: Map<string, Uint8Array>, edit: Record<string, any>) {
+export function writePptxClipboardFormat(entries: Map<string, Uint8Array>, edit: Extract<import('../presentationTypes.js').ShapeStructureEdit, {kind:'paintClipboardFormat'}>) {
   const context = slideEditContext(entries, edit.slideId);
   const shape = requiredShape(context.slideRoot, edit.shapeId);
   const removed = [...new Set([...relationshipReferences(pptxDrawingFormatProperties(shape)),

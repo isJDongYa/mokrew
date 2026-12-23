@@ -51,8 +51,9 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
     ? createPptxConnectorMarkup(profile, id, command, validateConnection(slide, id, command.startConnection, 'startConnection'),
       validateConnection(slide, id, command.endConnection, 'endConnection'))
     : makeMarkup(profile, id, drawingCommand));
+  if (!nativeDrawing && typeof drawingCommand.text !== 'string') throw new TypeError('PPTX math drawing requires text');
   const syntax = nativeDrawing ?? freezePptxTextMarkup(createPptxMathDrawingMarkup(profile, id, {
-    text: drawingCommand.text, bounds: drawingCommand.bounds, name: drawingCommand.name,
+    text: drawingCommand.text ?? '', bounds: drawingCommand.bounds, name: drawingCommand.name,
   }));
   const math = isMath ? activePptxMathDrawing(syntax) : undefined;
   const fallbacks = math ? createPptxMathFallbackIndex(syntax, profile) : undefined;
