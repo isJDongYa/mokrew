@@ -134,7 +134,7 @@ export type Worksheet = {
 type DefinedName = { id: string; name: string; type: string; hidden?: boolean; formula: string;
   scope: { kind: string; sheetId?: string } };
 type Workbook = WorkbookAccess & import('./queryRefresh.js').DataSources & {
-  partPath: string; conformance?: string; properties: { dateSystem: string }; calculationFeatures?: readonly string[]; calculation?: { mode?: string; calculationCompleted?: boolean };
+  partPath: string; conformance?: string; properties: { dateSystem: '1900' | '1904' }; calculationFeatures?: readonly string[]; calculation?: { mode?: string; calculationCompleted?: boolean };
   calculationChain?: {partPath:string; opaquePayload?:true; omissions?:readonly {sheetId:string; count:number; first:string}[]};
   sheets: readonly Sheet[]; definedNames: readonly DefinedName[]; advancedData?:XlsxPivotMetadata;
   extensions?: { features: readonly Structure[]; unknownSpreadsheetNamespaces: readonly string[];

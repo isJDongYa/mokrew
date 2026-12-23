@@ -221,7 +221,7 @@ function compactSheetNumber(value: number, width: number, style: CellTextStyle, 
   for (let digits = 6; digits >= 0; digits -= 1) {
     const rounded = String(Number(value.toPrecision(digits + 1)));
     if (rounded !== '0' && measure(rounded, style).width <= width) return rounded;
-    const scientific = value.toExponential(digits).replace(/e([+-])(\d+)$/u, (_matched, sign, exponent) => `E${sign}${exponent.padStart(2, '0')}`);
+    const scientific = value.toExponential(digits).replace(/e([+-])(\d+)$/u, (_matched, sign: string, exponent: string) => `E${sign}${exponent.padStart(2, '0')}`);
     if (measure(scientific, style).width <= width) return scientific;
   }
   return undefined;

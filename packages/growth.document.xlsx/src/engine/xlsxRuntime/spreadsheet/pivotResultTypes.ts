@@ -33,7 +33,7 @@ export type Cache = { cacheId:number; partPath:string; fields:CacheField[]; inva
   records?:{rows:readonly (readonly unknown[])[]} };
 export type Catalog = { pivotTables?: Table[]; pivotCacheDefinitions?: Cache[] };
 export type Literal = (sheetId:string,row:number,column:number)=>number|string|undefined;
-export type DataSystem = '1900' | '1904';
+export type DataSystem = import('./spreadsheetTypes.js').XlsxDateSystem;
 export type Criteria = { field: string; value: PivotValue };
 export type BoundTable = { table: Table & { location: NonNullable<Table['location']> }; sheetId: string;
   range: ReturnType<typeof parseXlsxCellRangeReference> };

@@ -1,10 +1,11 @@
 import type {
   XlsxPhoneticAlignment, XlsxPhoneticProperties, XlsxPhoneticRunModel, XlsxPhoneticType,
-  XlsxRichStringEdit, XlsxRichStringModel, XlsxRichTextColor, XlsxRichTextRunModel,
+  XlsxRichTextRunEdit, XlsxRichStringEdit, XlsxRichStringModel, XlsxRichTextColor, XlsxRichTextRunModel,
   XlsxRichTextRunProperties, XlsxRichTextUnderline, XlsxRichTextVerticalAlignment, XlsxTextDirection,
   XlsxTextScript,
 } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import { isList } from './array.js';
 import { parseXlsxStyleColor } from './styleColor.js';
 import { encodeSpreadsheetText, decodeSpreadsheetText, validateSpreadsheetText } from './spreadsheetText.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -71,10 +72,10 @@ export function parseXlsxRichString(element: OoxmlXmlElement, namespaceUri: stri
     });
 }
 
-function splitRuns(runs: any[] | undefined, offset: number) {
+function splitRuns(runs: readonly XlsxRichTextRunEdit[], offset: number): [XlsxRichTextRunEdit[], XlsxRichTextRunEdit[]] {
     const before = [], after = [];
     let cursor = 0;
-    for (const run of runs!) {
+    for (const run of runs) {
         const end = cursor + run.text.length;
         if (end <= offset) before.push(run);
         else if (cursor >= offset) after.push(run);
@@ -87,8 +88,8 @@ function splitRuns(runs: any[] | undefined, offset: number) {
     return [before,after];
 }
 
-function joinRuns(runs: any[]) {
-    const joined: Record<string, any>[] = [];
+function joinRuns(runs: XlsxRichTextRunEdit[]) {
+    const joined: XlsxRichTextRunEdit[] = [];
     for (const run of runs) {
         if (!run.text) continue;
         const previous = joined.at(-1);
@@ -99,11 +100,12 @@ function joinRuns(runs: any[]) {
     return joined;
 }
 
-export function editXlsxRichString(source: Record<string, any>, edits: any[], desired: any) {
-    if (!Array.isArray(edits) || !source || (source.kind !== 'rich' && !source.phoneticRuns?.length)) {
+export function editXlsxRichString(source: XlsxRichStringModel | undefined, edits: readonly {start: number; end: number; text: string}[], desired: string) {
+    if (!isList(edits) || !source || (source.kind !== 'rich' && !source.phoneticRuns?.length)) {
         throw new Error('找不到待编辑的富文本单元格 / The rich-text cell is unavailable');
     }
-    let { text, runs, phoneticRuns } = source;
+    let { text, phoneticRuns } = source;
+    let runs: readonly XlsxRichTextRunEdit[] = source.runs;
     for (const edit of edits) {
         const { start, end, text: inserted } = edit ?? {};
         if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || end > text.length
@@ -111,11 +113,11 @@ export function editXlsxRichString(source: Record<string, any>, edits: any[], de
         if (source.kind === 'rich') {
             const [before, rest] = splitRuns(runs,start);
             const [, after] = splitRuns(rest,end-start);
-            const style = before!.at(-1) ?? rest![0];
-            runs = joinRuns([...before!,...(inserted ? [{...style,text:inserted}] : []),...after!]);
+            const style = before.at(-1) ?? rest[0];
+            runs = joinRuns([...before,...(inserted ? [{...style,text:inserted}] : []),...after]);
         }
         const shift = inserted.length - (end-start);
-        phoneticRuns = (phoneticRuns ?? []).flatMap((run: Record<string, any>) => end <= run.start ? [{...run,start:run.start+shift,end:run.end+shift}]
+        phoneticRuns = (phoneticRuns ?? []).flatMap((run) => end <= run.start ? [{...run,start:run.start+shift,end:run.end+shift}]
             : start >= run.end ? [run] : []);
         text = text.slice(0,start)+inserted+text.slice(end);
     }
@@ -166,7 +168,7 @@ export function validateXlsxRichStringEdit(edit: XlsxRichStringEdit): void {
         text = edit.text;
     }
     else if (edit.kind === 'rich') {
-        if (!Array.isArray(edit.runs) || edit.runs.length < 1 || edit.runs.length > MAX_EXCEL_CELL_CHARACTERS) {
+        if (!isList(edit.runs) || edit.runs.length < 1 || edit.runs.length > MAX_EXCEL_CELL_CHARACTERS) {
             throw new RangeError(`XLSX rich string must contain 1 to ${MAX_EXCEL_CELL_CHARACTERS} runs`);
         }
         for (const run of edit.runs) {
@@ -184,7 +186,7 @@ export function validateXlsxRichStringEdit(edit: XlsxRichStringEdit): void {
     }
     assertTextLength(text, 'shared string');
     const phoneticRuns = edit.phoneticRuns ?? [];
-    if (!Array.isArray(phoneticRuns) || phoneticRuns.length > MAX_EXCEL_CELL_CHARACTERS) {
+    if (!isList(phoneticRuns) || phoneticRuns.length > MAX_EXCEL_CELL_CHARACTERS) {
         throw new RangeError(`XLSX shared string has too many phonetic runs: ${phoneticRuns.length}`);
     }
     const normalizedPhoneticRuns = phoneticRuns.map((run, index) => {
@@ -421,14 +423,14 @@ function createColor(prefix: string, namespaceUri: string, color: XlsxRichTextCo
     const value = color.kind === 'auto' ? '1' : color.kind === 'rgb' ? color.argb : String(color.index);
     return ooxmlElement(ooxmlName(prefix, 'color', namespaceUri), [
         { name: ooxmlName('', color.kind, ''), value },
-        ...((color as typeof color & { tint: any }).tint !== undefined ? [{ name: ooxmlName('', 'tint', ''), value: String((color as typeof color & { tint: any }).tint) }] : []),
+        ...('tint' in color && color.tint !== undefined ? [{ name: ooxmlName('', 'tint', ''), value: String(color.tint) }] : []),
     ]);
 }
 function validateColor(color: XlsxRichTextColor): void {
     if (!color || typeof color !== 'object')
         throw new TypeError('XLSX rich text color must be an object');
-    if ((color as typeof color & { tint: any }).tint !== undefined)
-        finiteNumber((color as typeof color & { tint: any }).tint, -1, 1, 'rich text color tint');
+    if ('tint' in color && color.tint !== undefined)
+        finiteNumber(color.tint, -1, 1, 'rich text color tint');
     if (color.kind === 'auto')
         return;
     if (color.kind === 'rgb') {

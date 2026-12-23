@@ -2704,7 +2704,7 @@ export interface OfficeWorkbookPreview {
 // Extension fields are supplied by the active formula provider or workbook editor.
 // Internal editing helpers also accept the payload after dispatch has consumed the command kind.
 export interface SpreadsheetReadView {
-  readonly workbook: Record<string, any>;
+  readonly workbook: Record<string, any> & {properties: {dateSystem: '1900' | '1904'}};
   readonly worksheets: ReadonlyMap<string, any>;
   readonly [field: string]: any;
 }

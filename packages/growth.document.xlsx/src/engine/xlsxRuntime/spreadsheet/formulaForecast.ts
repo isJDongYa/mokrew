@@ -5,7 +5,7 @@ import { sumNumbers } from '../ast/accumulator.js';
 
 // Local additive exponential smoothing. Missing observations are interpolated
 // only after duplicate timestamps have been collapsed.
-export type ForecastInput={dateSystem?:'1900'|'1904';values:number[];times:number[];target?:number;metric?:number;
+export type ForecastInput={dateSystem?:import('./spreadsheetTypes.js').XlsxDateSystem;values:number[];times:number[];target?:number;metric?:number;
   level?:number;period:number;fill:number;aggregation:number;signal?:AbortSignal;cache?:ForecastCache;report?:Record<string,string|number>};
 type Fit={level:number;trend:number;season:number[];errors:number[];loss:number;alpha:number;beta:number;gamma:number};
 type ForecastEntry={grid:number[];requested:number;period:number;result?:Fit;digest?:string};
@@ -91,7 +91,7 @@ function fit(values:number[],period:number,signal?:AbortSignal) {
 // Calendar axes cannot be inferred from a constant number of days. Only
 // normalize strictly monthly, quarterly or annual observations anchored
 // either to the same day of month or consistently to the last day.
-function calendarAxis(ordered:number[],target:number|undefined,dateSystem:'1900'|'1904'){
+function calendarAxis(ordered:number[],target:number|undefined,dateSystem:import('./spreadsheetTypes.js').XlsxDateSystem){
   if(ordered.length<3||ordered[1]!-ordered[0]!<28||!ordered.every(Number.isInteger))return;
   const month=(t:number)=>{
     const d=xlsxSerialToDateTime(t,dateSystem);

@@ -94,7 +94,7 @@ interface WorkbookAst {
     security?: { protection: DocumentFields };
     documentProperties?: DocumentFields;
     customWorkbookViews?: DocumentFields[];
-    properties: { dateSystem?: '1900' | '1904' };
+    properties: { dateSystem: '1900' | '1904' };
     calculation?: { mode?: string; calculationCompleted?:boolean };
     definedNames?: { name: string; scope: { sheetId?: string }; formula: string; type: string; hidden?: boolean; comment?:string }[];
   };

@@ -220,7 +220,7 @@ function nonNegativeInteger(value: number, label: string): number {
 }
 // Internal calculation key only. The workbook attribute and public AST
 // continue to report the selected '1900' or '1904' date system.
-export function xlsxCalendarSystem(workbook: Record<string, any>) {
+export function xlsxCalendarSystem(workbook: { conformance?: string; properties: { dateSystem: XlsxDateSystem } }) {
     return workbook.conformance === 'strict' && workbook.properties.dateSystem === '1900'
         ? 'strict1900' : workbook.properties.dateSystem;
 }
