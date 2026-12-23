@@ -1,3 +1,4 @@
+import type { PdfResourceScope } from '../pdfTypes.js';
 import type {
   PdfColorOperatorContext, PdfExtGStateContext, PdfGraphicsStateSnapshot, PdfMatrix,
   PdfRenderOpSnapshot, PdfTilingPatternCommandContext, PdfTilingPatternSnapshot,
@@ -31,7 +32,7 @@ function resolvePatternValue(objects: Map<string, PdfIndirectObject>, value: unk
 function uncoloredPatternBaseColor(context: PdfTilingPatternCommandContext, activeColorSpace: string, operands: PdfValue[]): [number, number, number] | null {
     return colorFromOperandsForColorSpace(createPdfColorContext(context.objects,context.environmentBonds,context.renderingIntent), context.resources, activeColorSpace, operands);
 }
-function interpretPdfTilingPatternCommands(context: PdfTilingPatternCommandContext, patternResources: PdfDictValue, stream: PdfStreamValue, reference: PdfRefValue | undefined, baseColor: [number, number, number] | null, patternScope: any): PdfRenderOpSnapshot[] {
+function interpretPdfTilingPatternCommands(context: PdfTilingPatternCommandContext, patternResources: PdfDictValue, stream: PdfStreamValue, reference: PdfRefValue | undefined, baseColor: [number, number, number] | null, patternScope: PdfResourceScope): PdfRenderOpSnapshot[] {
     const renderOps: PdfRenderOpSnapshot[] = [];
     const graphicsStack: PdfGraphicsStateSnapshot[] = [];
     const resourceStack: PdfDictValue[] = [patternResources];
@@ -46,7 +47,7 @@ function interpretPdfTilingPatternCommands(context: PdfTilingPatternCommandConte
     }
     const currentResources = () => resourceStack[resourceStack.length - 1] ?? patternResources;
     let resourceScope = [patternScope];
-    const processContent = (content: PdfStreamValue, _source: unknown, nestedScope: Record<string, any> | undefined, contentRef: PdfRefValue | undefined) => {
+    const processContent = (content: PdfStreamValue, _source: unknown, nestedScope: PdfResourceScope | undefined, contentRef: PdfRefValue | undefined) => {
         const previousScope = resourceScope;
         if (nestedScope) resourceScope = [...resourceScope, nestedScope];
         const contentAst = context.readContentAst!(content, contentRef);
@@ -73,14 +74,15 @@ function interpretPdfTilingPatternCommands(context: PdfTilingPatternCommandConte
                 }
                 continue;
             }
-            if (applyPdfMarkedContentVisibility(context.optionalContent, operation.operator, operation.operands, currentResources())) {
+            const values = [...operation.operands];
+            if (applyPdfMarkedContentVisibility(context.optionalContent, operation.operator, values, currentResources())) {
                 continue;
             }
             if (!context.optionalContent.isVisible()) {
                 continue;
             }
             if (operation.operator==='gs') {
-                const name=lastPdfNameOperand(operation.operands);
+                const name=lastPdfNameOperand(values);
                 const before=graphicsState.renderingIntent;
                 if (name) applyPdfExtGState({renderOps,state:graphicsState,textOperationState,objects:context.objects,environmentBonds:context.environmentBonds,
                     resources:currentResources()} as PdfExtGStateContext,name);
@@ -91,7 +93,7 @@ function interpretPdfTilingPatternCommands(context: PdfTilingPatternCommandConte
             if (applyPdfGraphicsStateStackOperator(renderOps, graphicsState, graphicsStack, identityCtm, operation.operator)) {
                 continue;
             }
-            if (applyPdfGraphicsStateParameterOperator(renderOps, graphicsState, operation.operator, operation.operands)) {
+            if (applyPdfGraphicsStateParameterOperator(renderOps, graphicsState, operation.operator, values)) {
                 continue;
             }
             if (applyPdfColorOperator({
@@ -100,10 +102,10 @@ function interpretPdfTilingPatternCommands(context: PdfTilingPatternCommandConte
                 objects: context.objects,
                 environmentBonds: context.environmentBonds,
                 resources: currentResources(),
-            }, operation.operator, operation.operands)) {
+            }, operation.operator, values)) {
                 continue;
             }
-            if (applyPdfPathOperator(renderOps, pathState, operation.operator, operation.operands)) {
+            if (applyPdfPathOperator(renderOps, pathState, operation.operator, values)) {
                 continue;
             }
             applyPdfXObjectOperator({
@@ -119,7 +121,7 @@ function interpretPdfTilingPatternCommands(context: PdfTilingPatternCommandConte
                 processContent,
                 optionalContent: context.optionalContent,
                 environmentBonds: context.environmentBonds,
-            }, operation.operator, operation.operands);
+            }, operation.operator, values);
         }
         resourceScope = previousScope;
     };
@@ -150,7 +152,7 @@ export function appendPdfTilingPatternCommand(context: PdfTilingPatternCommandCo
         return false;
     }
     const patternResources = metadata.resources ?? context.resources;
-    const patternScope = {
+    const patternScope: PdfResourceScope = {
         kind: 'tiling-pattern',
         name: patternName,
         ownsResources: Boolean(metadata.resources),

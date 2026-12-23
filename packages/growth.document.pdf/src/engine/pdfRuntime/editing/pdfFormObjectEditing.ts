@@ -371,7 +371,7 @@ function isolateFormBranch(model: PdfDocumentModel,context: Record<string, any>,
         entries[alias]=child;
         nodes[index]={...node!,operands:[pdfName(alias)]};
         if (last && (command.fit==='contain' || command.fit==='cover')) {
-            const local=pdfImageEditContext(ref,index,ast.nodes as Parameters<typeof pdfImageEditContext>[2],name);
+            const local=pdfImageEditContext(ref,index,ast.nodes,name);
             fitReplacement(nodes,{fit:command.fit,target:local!.target},replacement!);
         }
         const {Length,...metadata}=(form! as PdfStreamValue).dict.entries;

@@ -24,15 +24,15 @@ function appendPdfImageMask(context: PdfXObjectContext, stream: PdfStreamValue, 
     context.renderOps.push(command);
     return true;
 }
-function imageOccurrenceId(pageNumber: number, target: Record<string, any>) {
+function imageOccurrenceId(pageNumber: number, target: import('../pdfTypes.js').PdfImageEdit['target']) {
     const anchor = target.nodeId ?? [target.streamObjectNumber,target.streamGenerationNumber,target.transformOperatorIndex].join(':');
     return `pdf-image-occurrence:${pageNumber}:${anchor}`;
 }
 function appendPdfImage(context: PdfXObjectContext,name: string,stream: PdfStreamValue,ref: PdfRefValue | null,{alternate=false}={}): PdfImageResourceSnapshot {
     const edit = alternate ? undefined : context.currentImageEditContext?.(name);
-    const nested = !alternate && !edit ? context.nestedImage?.(ref,name) : undefined;
-    const occurrenceId = nested ? ['pdf-image-occurrence',context.pageNumber,nested.formPath.calls[0].streamIndex,
-        ...nested.formPath.calls.map((call: Record<string, any>)=>call.nodeId),nested.formPath.leaf.nodeId].join('/')
+    const nested = !alternate && !edit && ref ? context.nestedImage?.(ref,name) : undefined;
+    const occurrenceId = nested ? ['pdf-image-occurrence',context.pageNumber,nested.formPath.calls[0]?.streamIndex,
+        ...nested.formPath.calls.map((call)=>call.nodeId),nested.formPath.leaf.nodeId].join('/')
         : edit ? imageOccurrenceId(context.pageNumber, edit.target)
         : `pdf-image-occurrence:${context.pageNumber}:render:${context.images.size}`;
     const image = createPdfImageResourceSnapshot({
@@ -51,7 +51,7 @@ function appendPdfImage(context: PdfXObjectContext,name: string,stream: PdfStrea
     });
     if (nested) Object.assign(image,nested);
     if (!alternate && ref && context.astSelection && Number.isInteger(context.streamIndex)) {
-        const path = nested?.formPath.calls.map((edge: Record<string, any>)=>edge.nodeId) ?? [];
+        const path = nested?.formPath.calls.map((edge)=>edge.nodeId) ?? [];
         image.definition = {objectNumber:ref.objectNumber,generationNumber:ref.generationNumber};
         image.instanceKey = [context.pageNumber,context.streamIndex,...path,context.astSelection.nodeId].join('/');
     }
@@ -141,7 +141,7 @@ function selectPdfImage(context: PdfXObjectContext,base: PdfStreamValue,baseRef:
 
     // ISO 32000-2 Table 89 and the approved clause 8.9.5.4 errata
     // select the print default before alternate OC when the base has no OC.
-    const findAlternate=(select: (...args: any[]) => any)=>{
+    const findAlternate=(select: (entries:PdfDictValue['entries']) => boolean)=>{
         for (const raw of candidates) {
             const dict=dictFromValue(resolveValue(objects,raw));
             const ref=dict?.entries.Image;

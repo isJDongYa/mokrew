@@ -43,7 +43,7 @@ export function createPdfRenderDocument(ast: Record<string, any>, canonicalEditT
         astRevision: Object.freeze({ documentId, revision }),
         canonicalEditTargets,
         astPages: ast.pages,
-        readContentStreamAst: (stream: PdfStreamValue, ref: PdfRefValue, compatibilityDepth: number) =>
+        readContentStreamAst: (stream: PdfStreamValue, ref: PdfRefValue | undefined, compatibilityDepth: number) =>
             readPdfDocumentContentStreamAst(model, stream, { ref, compatibilityDepth }),
     };
 }
@@ -113,7 +113,8 @@ function createDocumentSnapshot(filePath: string, document: ParsedPdfDocument, o
         const owned=artifacts.length?readPdfPageDecorations(document.model!,page):[];
         const groups=new Map(owned.map(item=>[item.ref.join(':'),item.decoration]));
         const stationery=artifacts.flatMap(item=>{
-            const decoration=groups.get(item.contentSource?.streamReference?.join(':'));
+            const streamKey=item.contentSource?.streamReference?.join(':');
+            const decoration=streamKey ? groups.get(streamKey) : undefined;
             if(!decoration)return [];
             const {editTarget,...shown}=item;
             return [{...shown,decoration,nativeEditRestriction:'page-decoration'}];
@@ -475,8 +476,8 @@ function resolvePdfImageStream(document: ParsedPdfDocument, resourceId: string) 
         const parts = Array.isArray(resolved) ? resolved : [contents];
         const reference = parts.find(ref => isPdfRef(ref)
             && ref.objectNumber === inline.objectNumber && ref.generationNumber === inline.generationNumber);
-        const content = reference && streamFromValue(resolveValue(document.objects, reference));
-        const node = content && document.readContentStreamAst!(content, reference).nodes[inline.operatorIndex];
+        const content = isPdfRef(reference) ? streamFromValue(resolveValue(document.objects, reference)) : undefined;
+        const node = content && isPdfRef(reference) ? document.readContentStreamAst?.(content, reference, 0).nodes[inline.operatorIndex] : undefined;
         if (node?.operator === 'BI' && node.inlineImage?.spans.ei) {
             return { parsedResource:inline, stream:{ kind:'stream' as const, dict:node.inlineImage.dict, data:node.inlineImage.data }, inline:true };
         }

@@ -33,7 +33,7 @@ export function createPdfPushButtonIconAppearance(document: ParsedPdfDocument, a
 
     const { characteristics } = icon;
     const rotation = (pdfNumericValue(pdfDictValue(objects, characteristics, 'R')) ?? 0) % 360;
-    const turns = {
+    const turns:Partial<Record<number, number[]>> = {
         90: [0, 1, -1, 0, widgetWidth, 0],
         180: [-1, 0, 0, -1, widgetWidth, widgetHeight],
         270: [0, -1, 1, 0, 0, widgetHeight],
@@ -63,7 +63,8 @@ export function createPdfPushButtonIconAppearance(document: ParsedPdfDocument, a
     if (![scaleX, scaleY, x, y].every(Number.isFinite)) return null;
 
     const commands = ['q'];
-    if ((turns as Record<number, any>)[rotation]) commands.push(operands((turns as Record<number, any>)[rotation]) + ' cm');
+    const turn=turns[rotation];
+    if (turn) commands.push(operands(turn) + ' cm');
     if (fill) commands.push(fill, operands([0, 0, width, height]) + ' re f');
     commands.push('q', operands([inset, inset, availableWidth, availableHeight]) + ' re W n',
         operands([scaleX, 0, 0, scaleY, x, y]) + ' cm', '/Icon Do', 'Q');

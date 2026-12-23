@@ -1,5 +1,4 @@
-import type { PdfContentSourceSpan, PdfGraphicsState, PdfOperation, PdfRenderOpSnapshot } from '../pdfTypes.js';
-import type { PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfContentSourceSpan, PdfGraphicsState, PdfGlyphPathCommand, PdfMatrix, PdfHitClip, PdfPathHit, PdfContentOwner, PdfHitSource, PdfRenderOpSnapshot } from '../pdfTypes.js';
 import { IDENTITY_PDF_MATRIX } from '../geometry/pdfGeometry.js';
 import { appendPdfHitPath } from './pdfGlyphHitGeometry.js';
 
@@ -8,11 +7,23 @@ export const pdfVectorShapeKey = 'MokrewVectorShape';
 const pathParts=new Set(['moveTo','lineTo','curveTo','closePath','rectangle']);
 const paintOps=new Set(['fill','stroke','fillStroke']);
 export function createPdfPathHitCollector(inspectRectangles=false) {
-    const items: any[]=[];
-    let stack: any[]=[];
-    let clips: any[] | null=[];
-    let textClip: any;
-    let draft: any;
+    type Selection = Pick<PdfHitSource, 'nodeId' | 'documentId' | 'revision' | 'formPath' | 'groupId'>;
+    interface Draft {
+        reference?: PdfContentOwner;
+        first:number;
+        span:PdfContentSourceSpan;
+        matrix:PdfMatrix;
+        points:number[];
+        free:boolean;
+        vertices:boolean;
+        invalid?:boolean;
+        astSelection?:Selection;
+    }
+    const items: PdfPathHit[]=[];
+    let stack: (PdfHitClip[] | null)[]=[];
+    let clips: PdfHitClip[] | null=[];
+    let textClip: number[] | null | undefined;
+    let draft: Draft | undefined;
     let serializedPoints=0;
     const reserveHit = (pointCount: number) => {
         if (!clips) return undefined;
@@ -26,7 +37,7 @@ export function createPdfPathHitCollector(inspectRectangles=false) {
         reserveHit,
         // A form is isolated from its caller, except for inherited clips.
         // Keep one page-wide object and point budget across all invocations.
-        enterForm(box: unknown) {
+        enterForm(box?: PdfHitClip) {
             const saved={clips,draft,stack,textClip};
             clips=(clips && box && clips.length<64 ? [...clips,box] : null)!;
             stack=[];
@@ -35,7 +46,7 @@ export function createPdfPathHitCollector(inspectRectangles=false) {
             return ()=>{ ({clips,draft,stack,textClip}=saved); };
         },
         beginText() { textClip=[]; },
-        glyphClip(path: PdfOperation[],matrix: any) {
+        glyphClip(path: PdfGlyphPathCommand[],matrix: PdfMatrix) {
             if (!clips || !textClip) return;
             for (const command of path) {
                 if (textClip.length>14_000) {
@@ -55,9 +66,9 @@ export function createPdfPathHitCollector(inspectRectangles=false) {
         },
         stack(operator: string) {
             if (operator==='q') stack.push(clips);
-            else if (operator==='Q') clips=stack.length ? stack.pop() : [];
+            else if (operator==='Q') clips=stack.length ? stack.pop() ?? null : [];
         },
-        observe(commands: PdfRenderOpSnapshot[],state: PdfGraphicsState,reference: PdfRefValue,operatorIndex: number,span: PdfContentSourceSpan,vectorLayer: boolean,paintOrder: number,astSelection: Record<string, unknown>,operator: string) {
+        observe(commands: PdfRenderOpSnapshot[],state: PdfGraphicsState,reference: PdfContentOwner | undefined,operatorIndex: number,span: PdfContentSourceSpan,vectorLayer: boolean,paintOrder: number,astSelection: Selection | undefined,operator: string) {
             for (const command of commands) {
                 if (command.type==='beginPath') {
                     draft={reference,first:operatorIndex,span,matrix:[...state.ctm],points:[],free:false,astSelection,vertices:true};
@@ -65,7 +76,8 @@ export function createPdfPathHitCollector(inspectRectangles=false) {
                 }
                 if (!draft) continue;
                 if (pathParts.has(command.type)) {
-                    if (draft.points.length>14_000 || reference!==draft.reference || state.ctm.some((value,index)=>value!==draft.matrix[index])) {
+                    const matrix = draft.matrix;
+                    if (draft.points.length>14_000 || reference!==draft.reference || state.ctm.some((value,index)=>value!==matrix[index])) {
                         draft.invalid=true;
                         continue;
                     }
@@ -75,14 +87,14 @@ export function createPdfPathHitCollector(inspectRectangles=false) {
                     draft.free ||= command.type==='lineTo' || command.type==='curveTo'
                         || inspectRectangles && command.type==='rectangle';
                 }
-                if (paintOps.has(command.type)) {
+                if (command.type==='fill' || command.type==='stroke' || command.type==='fillStroke') {
                     const supported=draft.free && !draft.invalid && draft.reference && draft.reference===reference && !state.softMask && clips;
-                    const fill=command.type!=='stroke' && state.fillAlpha>0 ? (command as Record<string, any>).rule : undefined;
+                    const fill=command.type!=='stroke' && state.fillAlpha>0 ? command.rule : undefined;
                     const stroke=command.type!=='fill' && state.strokeAlpha>0 ? {
                         width:state.lineWidth,cap:state.lineCap,join:state.lineJoin,miter:state.miterLimit,
                         dash:state.dashArray,phase:state.dashPhase,
                     } : undefined;
-                    if (supported && items.length<4000 && (fill || stroke)) {
+                    if (reference && supported && items.length<4000 && (fill || stroke)) {
                         const usedClips = reserveHit(draft.points.length);
                         if (usedClips) {
                             items.push({points:draft.points,matrix:draft.matrix,fill,stroke,clips:usedClips,

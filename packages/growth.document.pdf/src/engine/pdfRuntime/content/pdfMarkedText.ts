@@ -5,16 +5,19 @@ import { pdfShapeMap } from './pdfShapedSpan.js';
 
 // ActualText by itself never grants editability. Only recognise a complete
 // native positioned span. The writer checks its raw instructions again.
-function attachShapedSpan(item: Record<string, any>,runs: any[],properties: Record<string, unknown>) {
-    if(!properties || !runs.length)return;
+type Properties = NonNullable<PdfPageOperationSnapshot['markedContent']>['properties'];
+type Bounds = [number,number,number,number];
+function attachShapedSpan(item: PdfTextItemSnapshot,runs: PdfTextItemSnapshot[],properties: Properties) {
+    if(!properties || !runs[0])return;
     const shape=pdfShapeMap(item.text,properties,runs.length);
     const anchor=runs[0],target=anchor.editTarget;
     if(!shape || !target || runs.some((run,i)=>run.nativeEditRestriction!=='shaped-cluster' ||
         !run.paintsVisibleInk || run.fontName!==anchor.fontName || run.sourceCodes?.length!==1 ||
-        run.sourceCodes[0].cid!==i+1 || run.editTarget?.operatorIndex!==target.operatorIndex+2*i ||
+        run.sourceCodes[0]?.cid!==i+1 || run.editTarget?.operatorIndex!==target.operatorIndex+2*i ||
         run.editTarget.streamObjectNumber!==target.streamObjectNumber ||
         run.editTarget.streamGenerationNumber!==target.streamGenerationNumber)) return;
-    const [a,b,c,d,x,y]=anchor.transform;
+    const [a,b,c,d,x,y]=anchor.transform ?? [];
+    if(a===undefined || b===undefined || c===undefined || d===undefined || x===undefined || y===undefined)return;
     const [u,v]=shape.first;
     item.x=x-a*u-c*v;
     item.y=y-b*u-d*v;
@@ -25,7 +28,7 @@ function attachShapedSpan(item: Record<string, any>,runs: any[],properties: Reco
     item.clusters=shape.clusters.map(cluster=>{
         const {start,end,glyphStart,glyphEnd}=cluster;
         const glyphs=runs.slice(glyphStart,glyphEnd).map(g=>({
-            origin:[g.x,g.y],width:g.width,code:g.sourceCodes[0].hex,
+            origin:[g.x,g.y],width:g.width,code:g.sourceCodes?.[0]?.hex,
         }));
         return {...cluster,text:item.text.slice(start,end),glyphs};
     });
@@ -37,26 +40,32 @@ function attachShapedSpan(item: Record<string, any>,runs: any[],properties: Reco
     if(anchor.astSelection)item.astSelection={...anchor.astSelection,start:0,end:item.text.length};
 }
 
-const points=(a: number,b: number,c: number,d: number) => [[a,b],[c,b],[a,d],[c,d]];
-const transformed=(matrix: number[],x: number,y: number)=>[matrix[0]!*x+matrix[2]!*y+matrix[4]!,matrix[1]!*x+matrix[3]!*y+matrix[5]!];
-function expand(box: number[],x: number,y: number){
-    return box ? [Math.min(box[0]!,x),Math.min(box[1]!,y),Math.max(box[2]!,x),Math.max(box[3]!,y)] : [x,y,x,y];
+type Point=[number,number];
+const points=(a:number,b:number,c:number,d:number):Point[] => [[a,b],[c,b],[a,d],[c,d]];
+const transformed=([a,b,c,d,e,f]:PdfMatrix,x:number,y:number):Point=>[a*x+c*y+e,b*x+d*y+f];
+function expand(box:Bounds | null | undefined,x:number,y:number):Bounds {
+    return box ? [Math.min(box[0],x),Math.min(box[1],y),Math.max(box[2],x),Math.max(box[3],y)] : [x,y,x,y];
 }
-function coordinatesOfPaint(operator: string, operands: any[]) {
+function coordinatesOfPaint(operator: string, operands: PdfValue[]):Point[] {
+    if(operator==='Do' || operator==='BI') return points(0,0,1,1);
     if(operator==='re'){
         const [x,y,w,h]=operands;
-        return points(x,y,x+w,y+h);
+        return typeof x==='number' && typeof y==='number' && typeof w==='number' && typeof h==='number'
+          ? points(x,y,x+w,y+h) : [];
     }
-    if(operator==='Do' || operator==='BI') return points(0,0,1,1);
+    const result:Point[]=[];
     if(['m','l','c','v','y'].includes(operator)){
-        return Array.from({length:operands.length/2},(_,i)=>operands.slice(i*2,i*2+2));
+        for(let i=0;i+1<operands.length;i+=2){
+            const x=operands[i],y=operands[i+1];
+            if(typeof x==='number' && typeof y==='number')result.push([x,y]);
+        }
     }
-    return [];
+    return result;
 }
-export function substitutePdfTextItems(items: any[], actualText: string, bounds?: any[], provenance?: any) {
+export function substitutePdfTextItems(items: PdfTextItemSnapshot[], actualText: string, bounds?: Bounds | null, provenance?: PdfTextItemSnapshot['semanticTag']): PdfTextItemSnapshot[] {
     if(actualText==='') return [];
     for(const item of items){
-        bounds=expand(bounds!,item.x,item.y);
+        bounds=expand(bounds,item.x,item.y);
         bounds=expand(bounds,item.x+item.width,item.y+item.height);
     }
     const [x,y,right,upper]=bounds ?? [0,0,1,1];
@@ -72,7 +81,7 @@ export function substitutePdfTextItems(items: any[], actualText: string, bounds?
         transform:source?.transform ?? [1,0,0,1,x,y],
         glyphOutlineStatus:source?.glyphOutlineStatus ?? 'not-painted',
         ...(source?.fontSource ? {fontSource: source.fontSource} : {}),
-        ...(provenance ?? source?.semanticTag ? {semanticTag:provenance ?? source.semanticTag} : {}),
+        ...(provenance ?? source?.semanticTag ? {semanticTag:provenance ?? source?.semanticTag} : {}),
         actualText,
         ...(source?.language !== undefined ? {language:source.language} : {}),
         ...(items.length && items.every(item=>item.paintsVisibleInk===false) ? {paintsVisibleInk:false} : {}),
@@ -80,12 +89,19 @@ export function substitutePdfTextItems(items: any[], actualText: string, bounds?
     }];
 }
 export function createPdfMarkedTextState(){
-    const stack: any[]=[];
+    type Frame={
+        items:PdfTextItemSnapshot[]; point:number; visible:boolean; actualText?:string; shape?:Properties;
+        language?:string; segments:number; artifact:boolean; editorStyle?:{underline:boolean;strike:boolean};
+        mcid?:number; streamRef?:string; local:boolean; bounds:Bounds|null; pathPaint?:boolean;
+        paintIndex?:number; paintNode?:string;
+    };
+    const stack: Frame[]=[];
     let floor=0;
     return {
         begin(record: PdfPageOperationSnapshot,items: PdfTextItemSnapshot[],visible: boolean,language: string | undefined){
             if(!record) return;
             const mark=record.markedContent;
+            const props=mark?.properties;
             const scope=record.scope;
             const source=scope?.contentReference?.join(':');
             const owner=scope?.resources?.at(-1)?.objectNumber;
@@ -97,11 +113,11 @@ export function createPdfMarkedTextState(){
                 language,
                 segments:0,
                 artifact:mark?.tag==='Artifact',
-                editorStyle:Array.isArray(privateValue(mark?.properties, 'MokrewTypography')) ? {
-                    underline:mark!.properties.Underline===true, strike:mark!.properties.Strike===true,
+                editorStyle:props && Array.isArray(privateValue(props, 'MokrewTypography')) ? {
+                    underline:props.Underline===true, strike:props.Strike===true,
                 } : undefined,
-                mcid:Number.isSafeInteger(mark?.properties?.MCID) ? mark!.properties.MCID : undefined,
-                streamRef:source ?? (owner!==undefined ? [owner,nested.generationNumber].join(':') : undefined),
+                mcid:typeof props?.MCID==='number' && Number.isSafeInteger(props.MCID) ? props.MCID : undefined,
+                streamRef:source ?? (owner!==undefined ? [owner,nested?.generationNumber].join(':') : undefined),
                 local:!scope?.resources?.length,
                 bounds:null,
             });
@@ -109,7 +125,7 @@ export function createPdfMarkedTextState(){
         end(){
             if(stack.length<=floor) return;
             const frame=stack.pop();
-            if(frame.actualText===undefined || !frame.visible || frame.artifact) return;
+            if(!frame || frame.actualText===undefined || !frame.visible || frame.artifact) return;
             const runs=frame.items.slice(frame.point);
             const tag=frame.mcid===undefined ? runs[0]?.semanticTag : {
                 mcid:frame.mcid,streamRef:frame.streamRef,local:frame.local,
@@ -120,7 +136,7 @@ export function createPdfMarkedTextState(){
                 const language=frame.language ?? stack.findLast(entry=>entry.language!==undefined)?.language;
                 if (language!==undefined) item.language=language;
                 if (!runs.length && frame.pathPaint) {
-                    (item as Record<string, any>).vectorAlternative={nodeId:frame.paintNode,streamRef:frame.streamRef,segments:frame.segments,operatorIndex:frame.paintIndex};
+                    item.vectorAlternative={nodeId:frame.paintNode,streamRef:frame.streamRef,segments:frame.segments,operatorIndex:frame.paintIndex};
                 }
             }
             frame.items.splice(frame.point,runs.length,...replacements);
@@ -135,7 +151,7 @@ export function createPdfMarkedTextState(){
                 frame.paintNode=nodeId;
             }
             for(const [x,y] of coordinatesOfPaint(operator,operands)){
-                const [u,v]=(transformed(matrix,x,y)) as [number, number];
+                const [u,v]=transformed(matrix,x,y);
                 for(const frame of active) frame.bounds=expand(frame.bounds,u,v);
             }
         },

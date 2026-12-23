@@ -118,7 +118,10 @@ export type PdfImageColorSpace =
   | { kind: 'DeviceGray' }
   | { kind: 'DeviceCMYK' }
   | { kind: 'Lab'; blackPoint?: [number, number, number]; whitePoint: [number, number, number]; range: [number, number, number, number] }
-  | { kind: 'ICCBased'; components: number; range: number[]; alternate: PdfImageColorSpace }
+  | { kind: 'ICCBased'; components: number; range: number[]; alternate: PdfImageColorSpace;
+      profile?: {version: string; colorSpace: string; connectionSpace: string; renderingIntent: number; byteLength: number};
+      transform?: (values: number[], intent: string) => number[] | null;
+      fallbackReason?: string }
   | { kind: 'Indexed'; base: Exclude<PdfImageColorSpace['kind'], 'Indexed'>; baseSpace: PdfImageColorSpace; baseComponents: number; baseRange: number[]; highValue: number; lookup: Buffer };
 
 export type PdfDeviceColorSpaceName = 'DeviceRGB' | 'DeviceGray' | 'DeviceCMYK';
@@ -180,13 +183,13 @@ export interface PdfAnnotationAppearanceCommandContext {
   pathState: PdfPathState;
   resourceStack: PdfDictValue[];
   currentResources(): PdfDictValue;
-  processContent(content: PdfStreamValue | string, source?: PdfRefValue, ...options: any[]): void;
+  processContent(content: PdfStreamValue | string, source?: PdfRefValue, scope?: PdfResourceScope, resourceRef?: PdfRefValue, invocation?: PdfFormInvocation, glyphWidth?: number): void;
   hideReview?: boolean;
   comments?: boolean;
   forms?: boolean;
   usage?: string;
   optionalContent?: PdfOptionalContentVisibilityContext;
-  annotationAppearance?: Record<string, any>;
+  annotationAppearance?: { id:string; phase:string };
   environmentBonds?: PdfEnvironment;
 }
 
@@ -205,7 +208,7 @@ export interface ParsedPdfDocument {
   inspectObjectPaths?: boolean;
   canonicalEditTargets?: boolean;
   querySignal?: Pick<AbortSignal, 'throwIfAborted'>;
-  readContentStreamAst?: (...args: any[]) => any;
+  readContentStreamAst?: (stream:PdfStreamValue, reference:PdfRefValue | undefined, depth:number) => import('./document/pdfDocumentContentAst.js').ContentAst;
   astRevision?: {readonly documentId: string; readonly revision: number};
   environmentBonds?: PdfEnvironment;
   fontDiagnostics?: boolean;
@@ -1097,27 +1100,28 @@ export type PdfDisplayDiagnosticSource =
 export interface PdfContentStreamAst {
   kind: 'content-stream';
   sourceLength: number;
-  nodes: PdfContentAstNode[];
-  diagnostics?: PdfContentStreamDiagnostic[];
+  nodes: readonly PdfContentAstNode[];
+  opaque?: boolean;
+  diagnostics?: readonly {code: string; message: string; severity: PdfDisplayDiagnosticSeverity; operator?:string; sourceSpan?: PdfContentSourceSpan}[];
   trailingOperandCount: number;
   trailingSpan?: PdfContentSourceSpan;
-  trailingOperands?: PdfValue[];
+  trailingOperands?: readonly PdfValue[];
   compatibilityDepth: number;
 }
 
 export interface PdfContentAstNode {
   kind: 'operator';
   operator: string;
-  operands: PdfValue[];
+  operands: readonly PdfValue[];
   inlineImage?: PdfInlineImageOperation;
   category: PdfContentOperatorCategory;
   supported: boolean;
   sourceSpan: PdfContentSourceSpan;
-  operandSources?: any;
-  fragments?: any;
+  operandSources?: readonly {streamIndex:number; ref?:PdfRefValue; sourceSpan:PdfContentSourceSpan; count:number}[];
+  fragments?: readonly {streamIndex:number; ref:PdfRefValue; sourceSpan:PdfContentSourceSpan}[];
   operandError?: string;
   ignoredInCompatibility?: boolean;
-  meta?: { nodeId: string; [key: string]: unknown };
+  meta?: { nodeId: string };
 }
 
 export interface PdfInlineImageOperation {
@@ -1145,15 +1149,21 @@ export interface PdfContentSourceSpan {
 
 export interface PdfPageOperationSnapshot {
   operator: string;
-  operands: unknown[];
+  operands: import('./content/pdfOperatorHelpers.js').PdfSerializedOperand[];
   category: string;
   supported: boolean;
   sourceSpan: {
     start: number;
     end: number;
   };
-  markedContent?: Record<string, any>;
-  scope?: Record<string, any>;
+  markedContent?: NonNullable<ReturnType<typeof import('./content/pdfContentOperationSnapshot.js').snapshotMarkedContent>> & {
+    initialStyle?: {fillColor?:number[]; horizontal?:number; vertical?:number};
+  };
+  scope?: {pageNumber:number; resources:PdfResourceScope[]; contentReference?:[number,number]};
+  operandSources?:PdfContentAstNode['operandSources'];
+  fragments?:PdfContentAstNode['fragments'];
+  operandError?:string;
+  inlineImage?:{dictionaryKeys:string[];dataLength:number;spans:PdfInlineImageOperation['spans']};
 }
 
 export interface PdfContentStreamDiagnostic {
@@ -1432,6 +1442,78 @@ export interface PdfImageSoftMaskResourceSnapshot {
   decode?: number[];
 }
 
+export type PdfImageEdit = NonNullable<ReturnType<typeof import('./content/pdfImageCommands.js').pdfImageEditContext>>;
+
+export interface PdfResourceScope {
+  kind: 'annotation-appearance' | 'generated-annotation-appearance' | 'soft-mask' | 'tiling-pattern' | 'form' | 'type3-glyph';
+  objectNumber?: number;
+  generationNumber?: number;
+  ownsResources?: boolean;
+  name?: string;
+}
+export type PdfContentOwner = Pick<PdfRefValue, 'objectNumber' | 'generationNumber'>;
+export interface PdfStreamLocation {
+  streamObjectNumber: number;
+  streamGenerationNumber: number;
+  operatorIndex: number;
+}
+export interface PdfFormEdge extends PdfStreamLocation, PdfAstSelection {
+  streamIndex: number;
+  start: number;
+  end: number;
+  formName: string;
+  formObjectNumber: number;
+  formGenerationNumber: number;
+  bbox: number[];
+  matrix: number[];
+}
+export interface PdfFormInvocation {
+  edge: PdfFormEdge;
+  clip: PdfHitClip;
+  safe: boolean;
+  unsafeClip?: boolean;
+  localText?: boolean;
+}
+export interface PdfNestedImagePath {
+  calls: PdfFormEdge[];
+  leaf: PdfStreamLocation & {nodeId: string; imageObjectNumber: number; imageGenerationNumber: number; imageName: string};
+}
+export interface PdfNestedImage {
+  formPath: PdfNestedImagePath;
+  replacementTarget?: PdfFormEdge & {nested: PdfNestedImagePath};
+}
+export interface PdfHitSource extends PdfStreamLocation, Partial<PdfAstSelection> {
+  start: number;
+  end: number;
+  startOperatorIndex?: number;
+  startNodeId?: string;
+  streamIndex?: number;
+  formPath?: {calls: PdfFormEdge[]};
+  paintOrder?: number;
+  vectorLayer?: boolean;
+  groupId?: number;
+  vertices?: boolean;
+  clip?: boolean;
+}
+export interface PdfHitClip {
+  points: number[];
+  matrix: number[];
+  rule: 'nonzero' | 'evenodd';
+  source?: PdfHitSource;
+}
+export interface PdfPathHit {
+  points: number[];
+  matrix: number[];
+  clips: PdfHitClip[];
+  fill?: PdfHitClip['rule'];
+  stroke?: { width:number; cap:PdfGraphicsState['lineCap']; join:PdfGraphicsState['lineJoin']; miter:number; dash:number[]; phase:number };
+  layerSources?: PdfLayerSource[];
+  source: PdfHitSource;
+}
+export interface PdfFormHit extends PdfPathHit {
+  source: PdfHitSource & {formName:string; formObjectNumber:number; formGenerationNumber:number}
+    & ReturnType<typeof import('./editing/pdfFormObjectEditing.js').pdfFormOccurrenceProperties>;
+}
 export interface PdfImageResourceSnapshotInput {
   filePath: string;
   pageNumber: number;
@@ -1441,7 +1523,7 @@ export interface PdfImageResourceSnapshotInput {
   objects: Map<string, PdfIndirectObject>;
   transform: number[];
   resources?: PdfDictValue;
-  edit?: any;
+  edit?: PdfImageEdit;
   opacity?: number;
   occurrenceId?: string;
   environmentBonds?: PdfEnvironment;
@@ -1472,16 +1554,16 @@ export interface PdfImageResourceSnapshot {
   inPageResources?: boolean;
   astSelection?: PdfAstSelection;
   paintOrder?: number;
-  hitClips?: any;
+  hitClips?: PdfHitClip[] | null;
   occurrenceId?: string;
   layerSources?: PdfLayerSource[];
-  editablePlacement?: Record<string, any>;
+  editablePlacement?: PdfImageEdit['placement'];
   renderingIntent?: string;
   jbig2Globals?: {byteLength: number; ref?: string};
-  formPath?: string;
-  replacementTarget?: any;
-  editTarget?: any;
-  editableCrop?: any;
+  formPath?: PdfNestedImagePath;
+  replacementTarget?: PdfNestedImage['replacementTarget'];
+  editTarget?: PdfImageEdit['target'];
+  editableCrop?: PdfImageEdit['crop'];
   opacity?: number;
 }
 
@@ -1536,7 +1618,7 @@ export interface PdfPageGraphicsStateStackEntry {
   textState: PdfTextOperationState['textState'];
   textMatrix?: PdfMatrix;
   textLineMatrix?: PdfMatrix;
-  opened?: any;
+  opened?: {ref?: PdfRefValue | PdfResourceScope; operation:PdfContentAstNode; index:number};
 }
 
 export interface PdfPageInterpretation {
@@ -1548,12 +1630,37 @@ export interface PdfPageInterpretation {
   renderOps: PdfRenderOpSnapshot[];
   operations: PdfPageOperationSnapshot[];
   unreadableContent?: boolean | string;
-  pathHits?: any;
-  formHits?: any;
+  pathHits?: PdfPathHit[];
+  formHits?: PdfFormHit[];
   hiddenAnnotations?: Set<string>;
 }
 
+export type PdfSemanticTag = {language?:string; artifact?:boolean; mcid?:number; streamRef?:string; local?:boolean};
+export type PdfTextAnchor = PdfStreamLocation & Partial<PdfAstSelection> & {textOperandIndex:number};
+export interface PdfTextEditTarget extends PdfTextAnchor {
+  formText?:{calls:PdfFormEdge[];leaf:PdfTextAnchor};
+}
+type PdfTextOrigin = {
+  formPath?:{calls:PdfFormEdge[]};
+  kind?: PdfResourceScope['kind'];
+  start:number; end:number; operatorIndex:number; textOperandIndex:number;
+  streamReference?:number[];
+};
+type PdfTextSelection = PdfAstSelection & {textOperandIndex:number;start:number;end:number};
+type PdfDecorations = {underline?:boolean; strike?:boolean};
 export interface PdfTextItemSnapshot {
+  language?:string;
+  astSelection?:PdfTextSelection;
+  nativeText?:string;
+  actualText?:string;
+  nativeSources?:{selection?:PdfTextSelection; origin?:PdfTextOrigin}[];
+  nativeEditRestriction?:string;
+  shaped?:boolean;
+  clusters?:{start:number; end:number; glyphStart:number; glyphEnd:number; text:string;
+    glyphs:{origin:number[]; width:number; code?:string}[]}[];
+  compoundGlyphRanges?:number[][];
+  style?:PdfDecorations & {color:number[]; strokeColor:number[]; fontSize:number; charSpacing:number; wordSpacing:number; scale:number; rise:number};
+  editorAppearance?:PdfDecorations & {fontName?:string; color:number[]; opacity:number; spacing:number; risePoints?:number; bold:boolean; italic:boolean};
   text: string;
   x: number;
   y: number;
@@ -1568,16 +1675,16 @@ export interface PdfTextItemSnapshot {
     requestedName: string;
     substituteName: string;
   };
-  vectorAlternative?: any;
-  semanticTag?: Record<string, any>;
-  contentSource?: Record<string, any>;
+  vectorAlternative?: {nodeId?:string; streamRef?:string; segments:number; operatorIndex?:number};
+  semanticTag?: PdfSemanticTag;
+  contentSource?: PdfTextOrigin;
   source?: string;
   layerSources?: PdfLayerSource[];
   paintsVisibleInk?: boolean;
-  sourceCodes?: { hex?: string; unicode?: string; mapping?: string; conflict?: boolean; glyphName?: string; outlineSource?: string; gid?: number }[];
+  sourceCodes?: { hex?: string; cid?:number; unicode?: string; mapping?: string; conflict?: boolean; glyphName?: string; outlineSource?: string; gid?: number }[];
   glyphPositions?: {origin: number[]; baseline: number[]; endPoint: number[]; widthEnd: number[]; emTop: number[]; nativeAdvance: number;
     ink?: {matrix: PdfMatrix; box: number[]}; outlineBounds?: ReturnType<typeof import('./geometry/pdfGlyphBounds.js').pdfGlyphBounds>}[];
-  editTarget?: any;
+  editTarget?: PdfTextEditTarget;
 }
 
 export interface PdfSoftMaskGroupCommandContext {
@@ -1586,7 +1693,7 @@ export interface PdfSoftMaskGroupCommandContext {
   pathState: PdfPathState;
   resourceStack: PdfDictValue[];
   currentResources(): PdfDictValue;
-  processContent(content: PdfStreamValue, source?: PdfRefValue, ...options: any[]): void;
+  processContent(content: PdfStreamValue, source?: PdfRefValue, scope?: PdfResourceScope, resourceRef?: PdfRefValue, invocation?: PdfFormInvocation, glyphWidth?: number): void;
   withRenderOps(commands: PdfRenderOpSnapshot[], run: () => void): void;
 }
 
@@ -1600,6 +1707,8 @@ export interface PdfImageEncodingContext {
   resources?: PdfDictValue;
 }
 
+export type PdfGlyphHits = ReturnType<typeof import('./content/pdfGlyphHitGeometry.js').outlinePdfGlyphHit>[];
+export type PdfObservedText = Omit<PdfTextTrace, 'outlines'>;
 export interface PdfTextTrace {
   rawText:string; font:PdfFontDefinition; decoded:PdfDecodedTextRun;
   textState:PdfTextState; textMatrix:PdfMatrix; textOperandIndex:number;
@@ -1613,24 +1722,31 @@ export interface PdfTextShowingContext {
   graphicsState: PdfGraphicsState;
   textOperationState: PdfTextOperationState;
   currentFont(): PdfFontDefinition;
-  appendType3Glyphs(font: PdfFontDefinition, decoded: PdfDecodedTextRun, options?: unknown): { handled: boolean; painted: boolean };
+  appendType3Glyphs(font: PdfFontDefinition, decoded: PdfDecodedTextRun, hits?: PdfGlyphHits): { handled: boolean; painted: boolean };
   addGlyphPathResource(params: PdfGlyphPathResourceRegistration): number;
   traceText?: (run: PdfTextTrace) => void;
-  observeText?: (...args: any[]) => any;
-  textSource: Record<string, any>;
+  observeText?: (text:PdfObservedText) => void;
+  textSource: {span:PdfContentSourceSpan; operatorIndex:number; reference?:PdfContentOwner;
+    astSelection?:PdfAstSelection; formPath?:{calls:PdfFormEdge[]}; appearance?:PdfResourceScope['kind']};
   diagnostics?: (Partial<PdfDisplayDiagnosticSnapshot> & { textOperandIndex?: number; streamReference?: number[]; fontResource?: string | null; byteOffset?: number; sourceHex?: string; glyphName?: string })[];
   pageNumber?: number;
-  currentEditTarget?: (...args: any[]) => any;
+  currentEditTarget?: (operandIndex:number) => PdfTextEditTarget | undefined;
   textRestriction?: string;
   fontDiagnostics?: boolean;
-  ocr?: PdfTextItemSnapshot;
+  ocr?: {
+    source: 'ocr';
+    confidence?: PdfValue;
+    ocrCorrected?: boolean;
+    ocrBlock?: ReturnType<typeof import('./editing/pdfOcrTextLayer.js').readPdfEditableOcrBlock>;
+    ocrRecognition?: {channel:string; revision:number; pageRevision:number; line:number; input:string; languages:string; reviewed:number; confirmed:boolean};
+  };
   glyphDetails?: boolean;
   agentReading?: boolean;
-  semanticTag?: Record<string, any>;
-  editorTextStyle?: Record<string, unknown>;
+  semanticTag?: PdfSemanticTag;
+  editorTextStyle?: PdfDecorations;
   textGeometry?: boolean | string;
   inspectGlyphs?: boolean;
-  collectTextClip?: (...args: any[]) => void;
+  collectTextClip?: (path:PdfGlyphPathCommand[], matrix:PdfMatrix) => void;
   measureInk?: boolean;
   slideObjects?: boolean;
 }
@@ -1645,9 +1761,9 @@ export interface PdfTilingPatternCommandContext {
   optionalContent: PdfOptionalContentVisibilityContext;
   environmentBonds?: PdfEnvironment;
   renderingIntent?: string;
-  readContentAst?: (...args: any[]) => any;
+  readContentAst?: (content:PdfStreamValue, reference?:PdfRefValue) => PdfContentStreamAst;
   observeContent?: (contentAst: PdfContentStreamAst) => void;
-  observeOperation?: (...args: any[]) => any;
+  observeOperation?: (node:PdfContentAstNode, resources:PdfDictValue, scope:PdfResourceScope[]) => void;
   currentCtm?: PdfMatrix;
   patternBaseCtm?: PdfMatrix;
 }
@@ -1660,7 +1776,7 @@ export interface PdfType3GlyphContext {
   resourceStack: PdfDictValue[];
   pathState: PdfPathState;
   textOperationState: PdfTextOperationState;
-  processContent(content: PdfStreamValue, source?: PdfRefValue, ...options: any[]): void;
+  processContent(content: PdfStreamValue, source?: PdfRefValue, scope?: PdfResourceScope, resourceRef?: PdfRefValue, invocation?: PdfFormInvocation, glyphWidth?: number): void;
   activeType3Glyphs?: Set<PdfStreamValue>;
 }
 
@@ -1675,17 +1791,17 @@ export interface PdfXObjectContext {
   pathState: PdfPathState;
   optionalContent: PdfOptionalContentVisibilityContext;
   currentResources(): PdfDictValue;
-  processContent(content: PdfStreamValue, source?: PdfRefValue, ...options: any[]): void;
+  processContent(content: PdfStreamValue, source?: PdfRefValue, scope?: PdfResourceScope, resourceRef?: PdfRefValue, invocation?: PdfFormInvocation, glyphWidth?: number): void;
   environmentBonds?: PdfEnvironment;
-  currentImageEditContext?: (...args: any[]) => any;
-  nestedImage?: (...args: any[]) => any;
+  currentImageEditContext?: (imageName:string) => PdfImageEdit | undefined;
+  nestedImage?: (reference:PdfRefValue, name:string) => PdfNestedImage | undefined;
   astSelection?: PdfAstSelection;
   streamIndex?: number;
   currentPaintOrder?: () => number;
-  currentImageClips?: (...args: any[]) => any;
-  formPaint?: (...args: any[]) => any;
-  formInvocation?: (...args: any[]) => any;
-  imagePaint?: (...args: any[]) => any;
+  currentImageClips?: () => PdfHitClip[] | null | undefined;
+  formPaint?: (reference:PdfRefValue, name:string, stream:PdfStreamValue, bbox:number[], matrix:PdfMatrix) => void;
+  formInvocation?: (reference:PdfRefValue, name:string, stream:PdfStreamValue, bbox:number[] | null | undefined, matrix:PdfMatrix) => PdfFormInvocation | undefined;
+  imagePaint?: (reference:PdfRefValue | null, matrix:PdfMatrix, operation:PdfRenderOpSnapshot | undefined) => void;
 }
 
 export interface Pdf2ConformanceEntry {
@@ -1827,8 +1943,8 @@ export interface PdfPageSnapshot {
   textBlocks?: any;
   readingOrder?: any;
   colorTarget?: any;
-  pathHits?: any;
-  formHits?: any;
+  pathHits?: PdfPathHit[];
+  formHits?: PdfFormHit[];
   markedContent?: any;
 }
 
@@ -1857,13 +1973,7 @@ export interface PdfPreviewPageSnapshot {
   rotation?: number;
 }
 
-export interface PdfPreviewTextItemSnapshot extends PdfTextItemSnapshot {
-  actualText?: string;
-  compoundGlyphRanges?: number[][];
-  sourceCodes?: PdfTextItemSnapshot['sourceCodes'];
-  editTarget?: any;
-  astSelection?: PdfAstSelection;
-  source?: string;}
+export type PdfPreviewTextItemSnapshot = PdfTextItemSnapshot;
 
 export interface PdfPreviewImageSnapshot {
   resourceId: string;

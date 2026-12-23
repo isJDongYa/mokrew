@@ -30,7 +30,7 @@ type NativeRun = {
   textLineMatrix: number[];
   textState: { fontName:string; fontSize:number; charSpacing:number; wordSpacing:number; horizontalScale:number; textRise:number; renderingMode:number; leading:number };
   font: Font;
-  decoded: { text:string; vertical:boolean; advance:number; glyphs:{ text:string; codeBytes:number[]; advance:number }[] };
+  decoded: { text:string; vertical?:boolean; advance:number; glyphs:{ text:string; codeBytes:number[]; advance:number }[] };
 };
 type Style = { family?:string; size?:number; color?:number[]; opacity?:number; bold?:boolean; italic?:boolean;
   underline?:boolean; strike?:boolean; rise?:'super'|'sub'|'normal'; spacing?:number; risePoints?:number; fitOriginal?:boolean };
@@ -43,7 +43,7 @@ const allowedStyles = new Set(['family','size','color','opacity','bold','italic'
 const wrapperPrefix=new Set(['rg','RG','gs']);
 const wrapperSuffix=new Set(['cm','w','m','l','S']);
 const families = ['Helvetica','Times','Courier'];
-const node = (operator:string, operands:unknown[]=[])=>({operator,operands});
+const node = (operator:string, operands:import('@mokrew/document/pdf/syntax/pdfValues').PdfValue[]=[])=>({operator,operands});
 const distinctName=(entries:Record<string,unknown>,hint:string)=>{
   let name=hint;
   for(let suffix=1;Object.hasOwn(entries,name);suffix++) name=hint+suffix;
@@ -216,8 +216,11 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
   const marker=ast.nodes[markerIndex];
   const tags=marker?.operator==='BDC' ? pdfDictFromValue(marker.operands[1])?.entries : undefined;
   const baseline=privateValue(tags, typographyKey);
-  const authored=Array.isArray(baseline) && baseline.length===7 && isPdfName(baseline[0]) &&
-    baseline.slice(1).every(value=>typeof value==='number' && Number.isFinite(value)) &&
+  function isTypography(value: PdfValue | undefined):value is [import('@mokrew/document/pdf/syntax/pdfValues').PdfNameValue,number,number,number,number,number,number] {
+    return Array.isArray(value) && value.length===7 && isPdfName(value[0]) &&
+      value.slice(1).every(n=>typeof n==='number' && Number.isFinite(n));
+  }
+  const authored=isTypography(baseline) &&
     ast.nodes[markerIndex-1]?.operator==='q' && ast.nodes[markerEnd]?.operator==='Q' && ast.nodes[markerEnd+1]?.operator==='EMC';
   if (inspect==='style') {
     const displayName=String(run.font.displayName ?? '');
@@ -261,9 +264,9 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
     if (!authored) throw new Error('请选择已单独应用格式的原生文字。');
     const [originalFont,size,charSpacing,wordSpacing,horizontalScale,rise,leading]=baseline;
     const fonts=pdfDictFromValue(model.resolve(page.resources.entries.Font));
-    const dictionary=pdfDictFromValue(model.resolve(fonts?.entries[(originalFont! as { value?: string }).value!]));
+    const dictionary=pdfDictFromValue(model.resolve(fonts?.entries[originalFont.value]));
     if (!dictionary) throw new Error('找不到文字块应用直接式样前的字体。');
-    const font=createPdfFontDefinition(model.objects,(originalFont! as { value?: string }).value!,dictionary,null,environmentBonds);
+    const font=createPdfFontDefinition(model.objects,originalFont.value,dictionary,null,environmentBonds);
     const originalText=encodePdfTextForFont(decoded.text.slice(command.start,command.end),font);
     const restored=[node('BT'),node('Tf',[originalFont,size]),node('Tc',[charSpacing]),node('Tw',[wordSpacing]),
       node('Tz',[horizontalScale]),node('Ts',[rise]),node('Tr',[0]),node('TL',[leading]),

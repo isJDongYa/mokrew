@@ -115,7 +115,9 @@ export function colorFromAlternateComponents(space: PdfImageColorSpace | null, c
     }
     if (space.kind === 'ICCBased') {
         const ranges = components.map((value,index) => clampRange(value, space.range[index*2] ?? 0, space.range[index*2+1] ?? 1));
-        return (space as typeof space & { transform: (...args: any[]) => any }).transform?.(ranges,intent) ?? colorFromAlternateComponents(space.alternate, ranges, intent);
+        const rgb=space.transform?.(ranges,intent);
+        if (rgb && rgb[0]!==undefined && rgb[1]!==undefined && rgb[2]!==undefined) return [rgb[0],rgb[1],rgb[2]];
+        return colorFromAlternateComponents(space.alternate, ranges, intent);
     }
     return indexedColorToRgb(space, components[0] ?? 0, intent);
 }

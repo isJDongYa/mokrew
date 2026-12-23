@@ -125,7 +125,7 @@ function normalizeInlineImageDict(dict: PdfDictValue): PdfDictValue {
 function contentOperatorCategory(operator: string): PdfContentOperatorCategory {
     return Object.hasOwn(PDF_CONTENT_OPERATOR_CATEGORIES, operator) ? PDF_CONTENT_OPERATOR_CATEGORIES[operator]! : 'unsupported';
 }
-export function createPdfContentOperator(operator: string, operands: any, compatibilityDepth = 0) {
+export function createPdfContentOperator(operator: string, operands: readonly PdfValue[], compatibilityDepth = 0) {
     const category = contentOperatorCategory(operator);
     const supported = category !== 'unsupported';
     const operandError = pdfContentOperandError(operator, operands);

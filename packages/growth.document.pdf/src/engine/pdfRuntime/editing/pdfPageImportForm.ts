@@ -105,7 +105,7 @@ export function prepareImportedAcroForm(destination: PdfDocumentModel, source: P
       if (node.kind !== 'operator' || node.operator !== 'Tf') continue;
       const oldFont = pdfNameValue(node.operands[0]);
       const replacement = oldFont && fontRenames.get(oldFont);
-      if (replacement) node.operands[0] = pdfName(replacement);
+      if (replacement) node.operands = [pdfName(replacement), ...node.operands.slice(1)];
     }
     return serializePdfContentStreamAst(ast);
   }

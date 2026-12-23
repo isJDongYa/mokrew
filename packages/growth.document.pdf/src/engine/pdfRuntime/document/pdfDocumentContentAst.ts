@@ -1,31 +1,19 @@
-import type { PdfContentAstNode } from '../pdfTypes.js';
+import type { PdfContentAstNode, PdfContentStreamAst } from '../pdfTypes.js';
 import { isDeepStrictEqual } from 'node:util';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { createPdfContentOperator, parsePdfContentStreamAst, serializePdfContentAstNode, validatePdfContentStreamAst } from '../content/pdfContentStream.js';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 
+import type { PdfValue, PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 type PdfRef = Readonly<{ kind: 'ref'; objectNumber: number; generationNumber: number }>;
 type PdfRefNumbers = Pick<PdfRef, 'objectNumber' | 'generationNumber'>;
 type PdfStream = { kind: 'stream'; data: Buffer; dict: { kind: string; entries: Record<string, unknown> } };
 type Span = Readonly<{ start: number; end: number }>;
 type OperandSource = Readonly<{ streamIndex:number; ref?:PdfRef; sourceSpan:Span; count:number }>;
-type Fragment = Readonly<{ streamIndex:number; ref:PdfRef; sourceSpan:Span }>;
 type NodeMeta = ReturnType<typeof createNodeMeta>;
-type Diagnostic = Readonly<{ code: string; severity: string; sourceSpan?: Span; message: string }>;
-type Operation = Readonly<{
-  kind: 'operator';
-  operator: string;
-  category: string;
-  supported: boolean;
-  operands: readonly unknown[];
-  operandSources?: readonly OperandSource[];
-  fragments?: readonly Fragment[];
-  sourceSpan: Span;
-  ignoredInCompatibility?: boolean;
-  operandError?: string | boolean;
-  inlineImage?: { spans?: unknown; dict: unknown; data: Buffer };
-}>;
+type Diagnostic = Readonly<{ code: string; severity: 'error' | 'warning'; operator?: string; sourceSpan?: Span; message: string }>;
+type Operation = Readonly<PdfContentAstNode>;
 type IdentifiedOperation = Operation & Readonly<{ nodeId: string; meta: NodeMeta }>;
 type OperationInput = Pick<Operation, 'operator' | 'operands'>
   & Partial<Omit<Operation, 'operator' | 'operands'>>
@@ -38,7 +26,7 @@ export type ContentAst = Readonly<{
   nodes: readonly IdentifiedOperation[];
   sourceLength: number;
   trailingOperandCount: number;
-  trailingOperands?: readonly unknown[];
+  trailingOperands?: readonly PdfValue[];
   trailingSpan?: Span;
   compatibilityDepth: number;
   diagnostics: readonly Diagnostic[];
@@ -199,17 +187,28 @@ export function readEditedPdfContentStreams(model: RefModel) {
   return new Map(getModelContents(model).edited);
 }
 
-function immutableOperand(value: unknown): unknown {
+function immutableDict(value: PdfDictValue): PdfDictValue {
+  const entries = Object.fromEntries(Object.entries(value.entries).map(([key, entry]) => [key, immutableOperand(entry)]));
+  return Object.freeze({...value,entries:Object.freeze(entries)});
+}
+
+function immutableOperand(value: PdfValue): PdfValue {
   if (!value || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return Object.freeze(value.map(immutableOperand));
-  if (Buffer.isBuffer(value)) return Buffer.from(value);
-  return Object.freeze(Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, immutableOperand(entry)])));
+  if (Array.isArray(value)) {
+    const values = value.map(immutableOperand);
+    Object.freeze(values);
+    return values;
+  }
+  if (value.kind === 'dict') return immutableDict(value);
+  if (value.kind === 'stream') return Object.freeze({...value,dict:immutableDict(value.dict),data:Buffer.from(value.data)});
+  return Object.freeze({...value});
 }
 
 function immutableInlineImage(image: Operation['inlineImage']): Operation['inlineImage'] {
   if (!image) return undefined;
   const data = Buffer.from(image.data);
-  return Object.freeze({ dict: immutableOperand(image.dict), spans: immutableOperand(image.spans),
+  return Object.freeze({ dict: immutableDict(image.dict),
+    spans: Object.freeze(Object.fromEntries(Object.entries(image.spans).map(([key, span]) => [key, Object.freeze({...span})]))),
     get data() { return Buffer.from(data); },
   });
 }
@@ -231,7 +230,9 @@ function freezeOperation(node: OperationInput, nodeId: string, parentId: string,
   });
 }
 
-function compatibilityView(ast: ContentAst, initialDepth: number): ContentAst {
+function compatibilityView(ast: ContentAst, initialDepth: number): ContentAst;
+function compatibilityView(ast: PdfContentStreamAst, initialDepth: number): PdfContentStreamAst;
+function compatibilityView(ast: PdfContentStreamAst, initialDepth: number): PdfContentStreamAst {
   let compatibilityDepth = initialDepth;
   let changed = false;
   const nodes = ast.nodes.map(operation => {
@@ -249,19 +250,26 @@ function compatibilityView(ast: ContentAst, initialDepth: number): ContentAst {
   });
 }
 
-function contentDiagnostics(nodes: readonly IdentifiedOperation[]) {
-  return Object.freeze(validatePdfContentStreamAst({ nodes: nodes as readonly (IdentifiedOperation & PdfContentAstNode)[] }).map((problem: Diagnostic) => Object.freeze(problem)));
+function contentDiagnostics(nodes: readonly PdfContentAstNode[]) {
+  return Object.freeze(validatePdfContentStreamAst({ nodes }).map((problem: Diagnostic) => Object.freeze(problem)));
+}
+
+function isIdentified(ast: PdfContentStreamAst): ast is ContentAst {
+  return "meta" in ast;
 }
 
 // Page content arrays are a single program. Keep each physical stream AST
 // independent so a stream reused elsewhere never inherits another call's
 // operands, and the writer never copies a prefix into a second stream.
 export function createPdfPageContentSequence(pageNumber?:number,readAhead?:(index:number)=>ContentAst|undefined) {
-  let prefix:unknown[]=[];
+  let prefix:PdfValue[]=[];
   let sources:OperandSource[]=[];
   let continuations=new Map<number,ContentAst>();
-  return function next(ast:ContentAst, streamIndex:number, depth:number, ref:PdfRef|undefined):ContentAst {
-    if (pageNumber && readAhead && ast.opaque && !continuations.has(streamIndex) && contentSources.get(ast)?.incomplete) {
+  return next;
+  function next(ast:ContentAst, streamIndex:number, depth:number, ref:PdfRef|undefined):ContentAst;
+  function next(ast:PdfContentStreamAst, streamIndex:number, depth:number, ref:PdfRef|undefined):PdfContentStreamAst;
+  function next(ast:PdfContentStreamAst, streamIndex:number, depth:number, ref:PdfRef|undefined):PdfContentStreamAst {
+    if (isIdentified(ast) && pageNumber && readAhead && ast.opaque && !continuations.has(streamIndex) && contentSources.get(ast)?.incomplete) {
       continuations=continuedPageStreams(pageNumber,streamIndex,ast,depth,readAhead);
     }
     const continued=continuations.get(streamIndex);
@@ -327,7 +335,7 @@ function continuedPageStreams(page:number,first:number,head:ContentAst,depth:num
       while(cursor<joined.nodes.length && joined.nodes[cursor]!.sourceSpan.end<=part.end) {
         const operation=joined.nodes[cursor++]!;
         const {start,end}=operation.sourceSpan;
-        let input:OperationInput=operation as OperationInput;
+        let input:OperationInput=operation;
         if ('inlineImage' in operation && operation.inlineImage) {
           const {inlineImage}=operation;
           if(start<part.start || !inlineImage.spans.ei)return new Map<number,ContentAst>();
@@ -558,14 +566,14 @@ export function encodeEditedPdfContentStream(ast: ContentAst) {
       });
     }
     if (!origin) {
-      parts.push(newline, serializePdfContentAstNode(operation as IdentifiedOperation & PdfContentAstNode), newline);
+      parts.push(newline, serializePdfContentAstNode(operation), newline);
       priorOriginal = undefined;
       continue;
     }
     const span = origin.operation.sourceSpan;
     if (parts.length && priorOriginal?.sourceSpan.end !== origin.leadingStart) parts.push(newline);
     parts.push(source.decoded.subarray(origin.leadingStart, span.start));
-    parts.push(operation === origin.operation ? source.decoded.subarray(span.start, span.end) : serializePdfContentAstNode(operation as IdentifiedOperation & PdfContentAstNode));
+    parts.push(operation === origin.operation ? source.decoded.subarray(span.start, span.end) : serializePdfContentAstNode(operation));
     priorOriginal = origin.operation;
   }
   parts.push(source.decoded.subarray(original.nodes.at(-1)?.sourceSpan.end ?? 0));

@@ -19,7 +19,7 @@ export function pdfMarkedContentLanguage(operands: PdfValue[],resourceDictionary
     return typeof value==='string' ? decodePdfTextString(value) : undefined;
 }
 
-function snapshotMarkedContent(operation: PdfContentAstNode, resourceDictionary: PdfDictValue, objects: Map<string, PdfIndirectObject>) {
+export function snapshotMarkedContent(operation: PdfContentAstNode, resourceDictionary: PdfDictValue, objects: Map<string, PdfIndirectObject>) {
     if (operation.category !== 'marked-content' || !isPdfName(operation.operands[0])) return undefined;
     const [tag, property] = operation.operands;
     const named = isPdfName(property);
@@ -37,7 +37,7 @@ function snapshotMarkedContent(operation: PdfContentAstNode, resourceDictionary:
         } : {}),
     };
 }
-export function createPdfContentOperationSnapshot(operation: PdfContentAstNode, scope: Record<string, any>, resourceDictionary: PdfDictValue, objects: Map<string, PdfIndirectObject>): PdfPageOperationSnapshot {
+export function createPdfContentOperationSnapshot(operation: PdfContentAstNode, scope: PdfPageOperationSnapshot['scope'], resourceDictionary: PdfDictValue, objects: Map<string, PdfIndirectObject>): PdfPageOperationSnapshot {
     const markedContent = snapshotMarkedContent(operation, resourceDictionary, objects);
     return {
         operator: operation.operator,

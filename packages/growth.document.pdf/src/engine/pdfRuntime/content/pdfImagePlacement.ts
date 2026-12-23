@@ -1,9 +1,12 @@
+import type { PdfContentAstNode } from '../pdfTypes.js';
+import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
+
 const MATRIX_TOLERANCE = 1e-7;
 const NUMBER_PRECISION = 1e6;
 
-export function pdfImageOpacityResource(node: Record<string, any>) {
+export function pdfImageOpacityResource(node: Pick<PdfContentAstNode,'operator'|'operands'> | undefined) {
     const name = node?.operator === 'gs' && node.operands.length === 1 ? node.operands[0] : undefined;
-    return name?.kind === 'name' && /^(?:Mokrew|EchoInk)ImageAlpha\d+$/u.test(name.value) ? name.value : undefined;
+    return isPdfName(name) && /^(?:Mokrew|EchoInk)ImageAlpha\d+$/u.test(name.value) ? name.value : undefined;
 }
 
 export function decomposePdfImagePlacement(matrix: readonly number[]) {
@@ -37,7 +40,7 @@ export function decomposePdfImagePlacement(matrix: readonly number[]) {
     });
 }
 
-export function pdfImagePlacementMatrix({ x, y, width, height, rotation = 0, flipX = false, skewX = 0 }: Record<string, any>) {
+export function pdfImagePlacementMatrix({ x, y, width, height, rotation = 0, flipX = false, skewX = 0 }: {x:number; y:number; width:number; height:number; rotation?:number; flipX?:boolean; skewX?:number}) {
     const radians = normalizePdfImageRotation(rotation) * Math.PI / 180;
     const cosine = Math.cos(radians);
     const sine = Math.sin(radians);

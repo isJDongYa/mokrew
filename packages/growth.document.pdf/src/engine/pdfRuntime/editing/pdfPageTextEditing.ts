@@ -44,7 +44,7 @@ export function validatePdfReplaceTextCommand(command: PdfEditParameters) {
 function measurableSources(model: PdfDocumentModel, page: ParsedPdfPage, environmentBonds: PdfEnvironment | undefined) {
     const runs = new Map();
     const columns = new Map();
-    const key = (object: Record<string, any>,generation: any,operator: string,operand: any)=>[object,generation,operator,operand].join('/');
+    const key = (object:number,generation:number,operator:number,operand:number)=>[object,generation,operator,operand].join('/');
     interpretPdfPage('replace-text.pdf',createParsedPdfDocumentFromModel(model),page,undefined,environmentBonds,
         undefined,undefined,undefined,run=>{
             const id=key(run.stream.objectNumber,run.stream.generationNumber,run.operatorIndex,run.textOperandIndex);

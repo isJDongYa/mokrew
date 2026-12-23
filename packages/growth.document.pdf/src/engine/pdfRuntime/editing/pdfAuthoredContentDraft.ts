@@ -20,7 +20,7 @@ export function pdfAuthoredContentDraft(program: string | Operations, entries: E
     if (typeof program === 'string') {
         const parsed = parsePdfContentStreamAst(program);
         if (parsed.trailingOperandCount) throw new Error('Generated PDF content ends with unconsumed operands');
-        program = parsed.nodes.map(({ operator, operands }: {operator:string; operands:unknown[]}) => ({ operator, operands }));
+        program = parsed.nodes.map(({ operator, operands }) => ({ operator, operands }));
     }
     const stream: StreamDraft = { kind: 'stream', dict: { kind: 'dict', entries }, data: Buffer.alloc(0) };
     authoredDrafts.set(stream, program);

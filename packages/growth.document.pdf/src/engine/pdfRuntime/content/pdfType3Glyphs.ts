@@ -17,7 +17,7 @@ function restorePathState(target: PdfPathState, source: PdfPathState): void {
     target.currentSubpathStart = source.currentSubpathStart;
     target.pendingClip = source.pendingClip;
 }
-export function appendPdfType3Glyphs(context: PdfType3GlyphContext, font: PdfFontDefinition, decoded: PdfDecodedTextRun, glyphHits: any[]) {
+export function appendPdfType3Glyphs(context: PdfType3GlyphContext, font: PdfFontDefinition, decoded: PdfDecodedTextRun, glyphHits?: import('../pdfTypes.js').PdfGlyphHits) {
     if (font.subtype !== 'Type3' || font.type3CharProcs.size === 0 || decoded.glyphs.length === 0) {
         return { handled: false, painted: false };
     }

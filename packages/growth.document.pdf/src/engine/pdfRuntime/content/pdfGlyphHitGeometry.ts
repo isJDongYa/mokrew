@@ -1,7 +1,7 @@
-import type { PdfGlyphPathCommandSnapshot, PdfMatrix, PdfOperation, PdfRenderOpSnapshot } from '../pdfTypes.js';
+import type { PdfGlyphPathCommandSnapshot, PdfMatrix, PdfRenderOpSnapshot } from '../pdfTypes.js';
 import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 
-export function appendPdfHitPath(output: any[], command: PdfOperation, [a,b,c,d,e,f]: any[]) {
+export function appendPdfHitPath(output: number[], command: PdfRenderOpSnapshot, [a,b,c,d,e,f]: PdfMatrix) {
     const point = (x: number,y: number) => [a*x+c*y+e,b*x+d*y+f];
     switch (command.type) {
         case 'moveTo': output.push(0,...point(command.x,command.y)); break;
@@ -18,7 +18,7 @@ export function appendPdfHitPath(output: any[], command: PdfOperation, [a,b,c,d,
 
 export function outlinePdfGlyphHit(path: PdfGlyphPathCommandSnapshot[], matrix: PdfMatrix) {
     if (path.length > 2000) return undefined;
-    const points: any[] = [];
+    const points: number[] = [];
     for (const command of path) appendPdfHitPath(points,command,matrix);
     return [{ points, rule:'nonzero' }];
 }
@@ -31,7 +31,7 @@ export function type3PdfGlyphHit(commands: PdfRenderOpSnapshot[], matrix: PdfMat
     if (commands.length > 2000) return undefined;
     const matrices = [];
     const fills = [];
-    let points: any[] = [];
+    let points: number[] = [];
     for (const command of commands) {
         if (complexPaintOps.has(command.type)) return undefined;
         switch (command.type) {

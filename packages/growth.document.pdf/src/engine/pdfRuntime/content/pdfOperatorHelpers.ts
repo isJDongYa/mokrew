@@ -18,7 +18,8 @@ export function pdfLineJoinStyle(value: number | null): 'miter' | 'round' | 'bev
         return 'bevel';
     return null;
 }
-export function serializePdfOperand(value: PdfValue): unknown {
+export type PdfSerializedOperand = number | boolean | string | null | PdfSerializedOperand[] | {stream:true; length:number};
+export function serializePdfOperand(value: PdfValue): PdfSerializedOperand {
     if (isPdfName(value))
         return `/${value.value}`;
     if (isPdfRef(value))

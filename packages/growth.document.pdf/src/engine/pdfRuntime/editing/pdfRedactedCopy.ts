@@ -160,7 +160,10 @@ function rewriteText(node: ContentAst['nodes'][number], replacements: TextEdits)
     const input = node.operator === 'TJ' ? node.operands[0] : [node.operands.at(-1)];
     if (!Array.isArray(input) || !['Tj','TJ',"'",'"'].includes(node.operator)) throw new Error(failure);
     let index = 0;
-    const entries = input.flatMap(value => typeof value === 'string' ? (replacements.get(index++) ?? [value]) : [value]);
+    const entries = input.flatMap<PdfValue>(value => {
+        if (value === undefined) throw new Error(failure);
+        return typeof value === 'string' ? (replacements.get(index++) ?? [value]) : [value];
+    });
     const show = { ...node, operator: 'TJ', operands: [entries] };
     if (node.operator === "'") return [operation('T*'),show];
     if (node.operator === '"') {
@@ -181,7 +184,7 @@ function rewriteStream(ast: ContentAst | undefined, text: Map<number, TextEdits>
         const replacements = text.get(index);
         const nodesToWrite = replacements ? rewriteText(node,replacements) : [];
         if (aliasIndexes.has(index)) {
-            if (node.operator !== 'BDC' || !isPdfDict(node.operands[1])) throw new Error(failure);
+            if (node.operator !== 'BDC' || node.operands[0]===undefined || !isPdfDict(node.operands[1])) throw new Error(failure);
             nodesToWrite.push({ ...node, operands: [node.operands[0], pdfDict(withoutAliases(node.operands[1].entries))] });
         }
         edits.push({ first: index, index, replacement: nodesToWrite });
@@ -333,7 +336,7 @@ function analyzePage(model: PdfDocumentModel, document: ParsedPdfDocument, page:
     };
     const analysis = {
         includeHidden:true,
-        content(ast: Record<string, unknown>) {
+        content(ast: import('../pdfTypes.js').PdfContentStreamAst) {
             if (ast.trailingOperandCount) throw new Error('The PDF has text operands split across streams. No copy was created.');
         },
         skipStream(source: PdfStreamValue, ref: PdfRefValue | undefined, state: Parameters<typeof verifyNativePdfOcrBounds>[3]) {
@@ -422,7 +425,8 @@ function analyzePage(model: PdfDocumentModel, document: ParsedPdfDocument, page:
             }
         },
         pathPaint: planner && ((operation: PdfRenderOpSnapshot) => planner.markPaint(operation)),
-        imagePaint(ref: PdfRefValue, ctm: PdfMatrix, operation: PdfRenderOpSnapshot) {
+        imagePaint(ref: PdfRefValue | null, ctm: PdfMatrix, operation: PdfRenderOpSnapshot | undefined) {
+            if (!ref || !operation) return;
             const marks = imagePlan?.matches(page,ref,ctm);
             if (!marks) return;
             verifiedPaints.add(operation);

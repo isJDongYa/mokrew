@@ -78,7 +78,7 @@ const paintSetup = new Set(['g', 'G', 'rg', 'RG', 'k', 'K', 'cs', 'CS', 'sc', 'S
 const markupOperators = new Set(['BMC', 'BDC', 'EMC']);
 const widthMarker = 'MokrewTextGeometry';
 const measureTolerance = .00001;
-const draft = (operator: string, operands: unknown[] = []): Draft => ({ operator, operands });
+const draft = (operator: string, operands: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue[] = []): Draft => ({ operator, operands });
 const close = (left: number, right: number) => Math.abs(left - right) < measureTolerance;
 const distance = (x: number, y: number, matrix: number[]): Pair => [
     matrix[0]! * x + matrix[2]! * y, matrix[1]! * x + matrix[3]! * y,
@@ -592,7 +592,12 @@ export function planPdfTextBlockGeometry(model: Model, command: PdfTextBlockGeom
             { ...draft('Tj', [codes]), ...(index === 0 ? { meta: oldFirstShow.meta } : {}) },
         ]);
         replacement = body.flatMap((operation, offset) => {
-            const spacing = operation.operator === '"' ? [draft('Tw', [operation.operands[0]]), draft('Tc', [operation.operands[1]])] : [];
+            const spacing:Draft[]=[];
+            if (operation.operator === '"') {
+                const [word,character]=operation.operands;
+                if (typeof word!=='number' || typeof character!=='number') throw new Error('无效的原生文字间距。');
+                spacing.push(draft('Tw', [word]), draft('Tc', [character]));
+            }
             if (first + 1 + offset === baseline.operatorIndex) return [...spacing, marker, ...newLines];
             if (spacing.length) return spacing;
             if (operation.operator === 'TD') return [{ ...operation, operator: 'TL', operands: [-Number(operation.operands[1])] }];

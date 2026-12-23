@@ -1,7 +1,7 @@
 import type {
   PdfImageColorSpace, PdfImageEncodingContext, PdfImageMaskResourceSnapshot, PdfImageResourceSnapshot,
   PdfImageResourceSnapshotInput, PdfImageSoftMaskResourceSnapshot, PdfRenderOpSnapshot,
-  PdfXObjectContext,
+  PdfXObjectContext, PdfAstSelection, PdfContentAstNode, PdfContentOwner,
 } from '../pdfTypes.js';
 import type { PdfDictValue, PdfIndirectObject, PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createPdfImageEncodingContext } from './pdfStreamContexts.js';
@@ -15,7 +15,7 @@ import { canonicalPdfStreamFilterName } from '../filters/pdfFilters.js';
 import { resolvePdfImageMask, } from '../image/pdfImages.js';
 import { pdfStencilSoftMask } from '../image/pdfImageAlpha.js';
 import { pdfNameValue as nameValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue as streamFromValue, resolvePdfValue as resolveValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { isPdfDict, isPdfRef, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
+import { isPdfDict, isPdfRef, isPdfName, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decomposePdfImagePlacement, pdfImageOpacityResource } from './pdfImagePlacement.js';
 export function createPdfImageMaskCommand(stream: PdfStreamValue,fillColor: [number, number, number],context: PdfImageEncodingContext,{external=false}={}): PdfRenderOpSnapshot | null {
     const mask = resolvePdfImageMask(context, stream);
@@ -124,9 +124,9 @@ export function createPdfImageResourceSnapshot({ filePath, pageNumber, name, str
         resourceId,
         ...(icc ? {iccProfile:{
             ...(profileRef ? {ref:profileRef} : {}),
-            components:icc.components,alternate:icc.alternate.kind,hasTransform:typeof (icc as typeof icc & { transform: any }).transform==='function',
-            ...((icc as typeof icc & { profile: any }).profile ? {space:(icc as typeof icc & { profile: Record<string, any> }).profile.colorSpace,version:(icc as typeof icc & { profile: Record<string, any> }).profile.version} : {}),
-            ...((icc as typeof icc & { fallbackReason: any }).fallbackReason ? {fallbackReason:(icc as typeof icc & { fallbackReason: any }).fallbackReason} : {}),
+            components:icc.components,alternate:icc.alternate.kind,hasTransform:typeof icc.transform==='function',
+            ...(icc.profile ? {space:icc.profile.colorSpace,version:icc.profile.version} : {}),
+            ...(icc.fallbackReason ? {fallbackReason:icc.fallbackReason} : {}),
         }} : {}),
         occurrenceId,
         name,
@@ -155,7 +155,7 @@ export function createPdfImageResourceSnapshot({ filePath, pageNumber, name, str
     };
 }
 
-export function pdfImageEditContext(source: PdfRefValue, operatorIndex: number, nodes: any[], imageName: string, astSelection?: any) {
+export function pdfImageEditContext(source: PdfContentOwner | undefined, operatorIndex: number, nodes: readonly PdfContentAstNode[], imageName: string, astSelection?: PdfAstSelection) {
     if (!source || !Number.isSafeInteger(operatorIndex)) return undefined;
     const propertiesIndex = operatorIndex - (pdfImageOpacityResource(nodes[operatorIndex - 1]) ? 1 : 0);
     const crop = pdfImageClipBeforeDraw(nodes, propertiesIndex);
@@ -166,10 +166,10 @@ export function pdfImageEditContext(source: PdfRefValue, operatorIndex: number, 
     const restore = nodes[operatorIndex + 1];
     if (save?.operator !== 'q' || transform?.operator !== 'cm' || restore?.operator !== 'Q') return undefined;
     const drawName = draw?.operands.at(-1);
-    const external = draw?.operator === 'Do' && drawName?.kind === 'name' && drawName.value === imageName;
+    const external = draw?.operator === 'Do' && isPdfName(drawName) && drawName.value === imageName;
     const inline = draw?.operator === 'BI' && Boolean(draw.inlineImage?.spans.ei) && imageName === pdfInlineImageEditName;
     const values = transform.operands;
-    if (!(external || inline) || values.length !== 6 || !values.every(Number.isFinite)) return undefined;
+    if (!(external || inline) || values.length !== 6 || !values.every((value): value is number => typeof value === 'number' && Number.isFinite(value))) return undefined;
     const placement = decomposePdfImagePlacement(values);
     if (!placement) return undefined;
     return Object.freeze({
@@ -186,13 +186,14 @@ export function pdfImageEditContext(source: PdfRefValue, operatorIndex: number, 
     });
 }
 
-function pdfImageClipBeforeDraw(nodes: any[], operatorIndex: number) {
+function pdfImageClipBeforeDraw(nodes: readonly PdfContentAstNode[], operatorIndex: number) {
     const rectangle = nodes[operatorIndex - 3];
     const clip = nodes[operatorIndex - 2];
     const endPath = nodes[operatorIndex - 1];
     if (rectangle?.operator !== 're' || clip?.operator !== 'W' || endPath?.operator !== 'n'
-        || rectangle.operands.length !== 4 || !rectangle.operands.every(Number.isFinite)) return undefined;
+        || rectangle.operands.length !== 4 || !rectangle.operands.every((value): value is number => typeof value === 'number' && Number.isFinite(value))) return undefined;
     const [left, bottom, width, height] = rectangle.operands;
+    if (left === undefined || bottom === undefined || width === undefined || height === undefined) return undefined;
     const right = 1 - left - width;
     const top = 1 - bottom - height;
     if ([left, top, right, bottom].some((value) => value < 0 || value >= 1)

@@ -68,7 +68,7 @@ function validateStrokeWidth(width: number | undefined) {
     }
 }
 
-const operation = (operator: string, operands: readonly unknown[] = []): Operation => ({ operator, operands });
+const operation = (operator: string, operands: readonly import('@mokrew/document/pdf/syntax/pdfValues').PdfValue[] = []): Operation => ({ operator, operands });
 const numeric = (operands: readonly number[], operator: string) => operation(operator, operands.map(value => Number(value.toFixed(6))));
 
 function shapePath({ shape, x, y, width, height }: VectorShape): Operation[] {

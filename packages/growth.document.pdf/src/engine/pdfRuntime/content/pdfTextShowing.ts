@@ -235,7 +235,7 @@ function verticalGlyphSelection([a,b,c,d,x,y]: [number, number, number, number, 
     }
     return bounds;
 }
-function glyphHitSpans(glyphs: PdfDecodedGlyph[], hits: any) {
+function glyphHitSpans(glyphs: PdfDecodedGlyph[], hits: import('../pdfTypes.js').PdfGlyphHits) {
     let offset=0;
     return glyphs.flatMap((glyph,index: number)=>{
         const start=offset;

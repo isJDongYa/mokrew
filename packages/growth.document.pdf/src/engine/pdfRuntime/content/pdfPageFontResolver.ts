@@ -7,7 +7,7 @@ export function createPdfPageFontResolver(input: {
   objects: Map<string, PdfIndirectObject>;
   resourceStack: PdfDictValue[];
   textOperationState: PdfTextOperationState;
-  currentResources(): PdfDictValue; environmentBonds?: any }): PdfPageFontResolver {
+  currentResources(): PdfDictValue; environmentBonds?: import('../pdfTypes.js').PdfEnvironment }): PdfPageFontResolver {
     const embeddedFonts = new Map<string, PdfFontSnapshot>();
     const fontDefinitions = new Map<string, PdfFontDefinition>();
     const directFonts = new WeakMap();
