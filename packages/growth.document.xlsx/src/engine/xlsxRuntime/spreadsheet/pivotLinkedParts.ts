@@ -14,12 +14,11 @@ const timelineRelation = 'http://schemas.microsoft.com/office/2010/relationships
 export const slicerDrawingNamespace = 'http://schemas.microsoft.com/office/drawing/2010/slicer';
 export const timelineDrawingNamespace = 'http://schemas.microsoft.com/office/drawing/2012/timeslicer';
 
-type PartMap = Map<string, Uint8Array>;
+type PartMap = ReadonlyMap<string, Uint8Array>;
 type PackageModel = ReturnType<typeof parseOoxmlPackageModel>;
 type Inspect = { profile: { spreadsheetml: string; documentRelationships: string; relationshipAttributes: string };
   parts: { workbook: string; sheets: readonly { partPath: string }[] } };
-type Element = { kind: 'element'; name: { namespaceUri: string; localName: string };
-  children: { kind: string; value?: string }[] };
+type Element = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 type Reference = { sheetId: number; name: string };
 type Range = { start: string; end: string };
 type View = { sheetPart: string; partPath: string; name: string; cache: string; caption?: string; style?: string };
@@ -55,10 +54,10 @@ function bool(value: string | undefined, fallback = false): boolean {
   return value === undefined ? fallback : value === 'true' || value === '1';
 }
 function children(element: Element | undefined, namespace: string, name?: string): Element[] {
-  return element ? childOoxmlElements(element, namespace, name) as Element[] : [];
+  return element ? childOoxmlElements(element, namespace, name) : [];
 }
 function child(element: Element | undefined, namespace: string, name: string): Element | undefined {
-  return element ? firstOoxmlElement(element, namespace, name) as Element | undefined : undefined;
+  return element ? firstOoxmlElement(element, namespace, name) : undefined;
 }
 function text(element?: Element): string | undefined {
   return element?.children.filter(node => node.kind === 'text' || node.kind === 'cdata').map(node => node.value).join('');
@@ -66,7 +65,7 @@ function text(element?: Element): string | undefined {
 function root(entries: PartMap, path: string): Element | undefined {
   if (!entries.has(path)) return;
   try {
-    return inspectXlsxPartTree(entries, path).children.find((node: { kind: string }) => node.kind === 'element') as Element | undefined;
+    return inspectXlsxPartTree(entries, path).children.find((node) => node.kind === 'element');
   } catch { return undefined }
 }
 function target(relations: References, part: string, id: string | undefined, kind: string): string | undefined {
@@ -151,7 +150,7 @@ export function parseXlsxPivotLinkedParts(entries: PartMap, inspect: Inspect, mo
   }) => [sourcePart, relationships]));
   const { spreadsheetml, relationshipAttributes, documentRelationships } = inspect.profile;
   const workbookPath = inspect.parts.workbook;
-  const lookup = (element: Element) => getOoxmlAttribute(element, relationshipAttributes, 'id') as string | undefined;
+  const lookup = (element: Element) => getOoxmlAttribute(element, relationshipAttributes, 'id');
   const declarations = (element: Element | undefined, namespace: string, parent: string, name: string) =>
     extChildren(element, spreadsheetml, namespace, parent).flatMap(group => children(group, namespace, name));
   const charts: XlsxPivotChartLink[] = [];
@@ -162,7 +161,7 @@ export function parseXlsxPivotLinkedParts(entries: PartMap, inspect: Inspect, mo
     const key=attr(entry,'name');
     const width=uint(/^MokrewSlicerWidth=(\d{1,8})$/u.exec(attr(entry,'comment')??'')?.[1]);
     if(width&&width<=36000000&&key&&/^MokrewFilter[1-9]\d*$/u.test(key)&&bool(attr(entry,'hidden'),false)
-      &&attr(entry,'localSheetId')===undefined&&entry.children.length===1&&entry.children[0]?.value==='#N/A')
+      &&attr(entry,'localSheetId')===undefined&&entry.children.length===1&&text(entry)==='#N/A')
       savedWidths.set(key,width);
   }
   const timelineViews: TimelineView[] = [];

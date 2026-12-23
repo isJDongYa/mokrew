@@ -9,7 +9,13 @@ import { readXlsxTableIdentity } from './objectIdentity.js';
 import { selectedFilterChild } from './filterAlternates.js';
 import { parseXlsxAutoFilter, parseXlsxSortState } from './filter.js';
 
-export function parseXlsxWorksheetTables(entries: OoxmlArchiveEntries, worksheetRoot: OoxmlXmlElement, context: Record<string, any>) {
+type WorksheetTableContext = {
+    stableSheetId: string; namespaceUri: string; worksheetPart: string;
+    relationshipAttributeNamespace: string; documentRelationshipNamespace: string;
+};
+export type WorksheetTable = ReturnType<typeof parseTablePart>;
+
+export function parseXlsxWorksheetTables(entries: OoxmlArchiveEntries, worksheetRoot: OoxmlXmlElement, context: WorksheetTableContext) {
     const containers = childOoxmlElements(worksheetRoot, context.namespaceUri, 'tableParts');
     if (containers.length > 1)
         throw new Error('Duplicate XLSX tableParts element');
@@ -23,7 +29,7 @@ export function parseXlsxWorksheetTables(entries: OoxmlArchiveEntries, worksheet
         throw new Error(`XLSX tableParts count does not match its children: ${rawCount}`);
     const relationships = readXlsxPackageGraph(entries).relationshipSets
         .find(({ sourcePart }) => sourcePart === context.worksheetPart)?.relationships ?? [];
-    const seenNames = new Set();
+    const seenNames = new Set<string>();
     return Object.freeze(elements.map((element, index) => {
         const relationshipId = getOoxmlAttribute(element, context.relationshipAttributeNamespace, 'id');
         if (!relationshipId)
@@ -41,7 +47,7 @@ export function parseXlsxWorksheetTables(entries: OoxmlArchiveEntries, worksheet
 const columnFormats = ['headerRowDxfId', 'dataDxfId', 'totalsRowDxfId'];
 const tableFormats = [...columnFormats, 'headerRowBorderDxfId', 'tableBorderDxfId', 'totalsRowBorderDxfId'];
 function differentialIds(element: OoxmlXmlElement, fields: string[]) {
-    const result: Record<string, any> = {};
+    const result: Record<string, number> = {};
     for (const key of fields) {
         const id = unsigned(element, key, false);
         if (id !== undefined) result[key] = id;
@@ -49,7 +55,7 @@ function differentialIds(element: OoxmlXmlElement, fields: string[]) {
     return result;
 }
 
-function parseTablePart(entries: OoxmlArchiveEntries, partPath: string, context: Record<string, any>) {
+function parseTablePart(entries: OoxmlArchiveEntries, partPath: string, context: WorksheetTableContext & {relationshipId:string; index:number; seenNames:Set<string>}) {
     const document = inspectXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== context.namespaceUri || root.name.localName !== 'table')
@@ -73,7 +79,7 @@ function parseTablePart(entries: OoxmlArchiveEntries, partPath: string, context:
     const width = range.end.column - range.start.column + 1;
     if (width !== columnElements.length)
         throw new Error(`XLSX table column count does not match its range: ${name}`);
-    const columnIds = new Set();
+    const columnIds = new Set<number>();
     const columns = columnElements.map((column) => {
         const id = unsigned(column, 'id', true);
         if (columnIds.has(id))
@@ -116,20 +122,20 @@ function parseTablePart(entries: OoxmlArchiveEntries, partPath: string, context:
     if (autoFilter && headerRowCount === 0)
         throw new Error(`XLSX table autoFilter requires a header row: ${name}`);
     const id = `${context.stableSheetId}:table:${readXlsxTableIdentity(root) ?? partPath}`;
-    const filter = autoFilter && parseXlsxAutoFilter(selectedFilterChild(root as Parameters<typeof selectedFilterChild>[0],autoFilter as Parameters<typeof selectedFilterChild>[1]), context.namespaceUri, `${id}:auto-filter`);
-    const sortState = parseXlsxSortState(selectedFilterChild(root as Parameters<typeof selectedFilterChild>[0],firstOoxmlElement(root,context.namespaceUri,'sortState') as Parameters<typeof selectedFilterChild>[1]),
+    const filter = autoFilter && parseXlsxAutoFilter(selectedFilterChild(root,autoFilter), context.namespaceUri, `${id}:auto-filter`);
+    const sortState = parseXlsxSortState(selectedFilterChild(root,firstOoxmlElement(root,context.namespaceUri,'sortState')),
         context.namespaceUri,id+':sort',{root,range,headerRowCount,totalsRowCount,columns});
-    const filterReference = autoFilter && range.startCell + ':' + formatXlsxCellReference({
+    const filterReference = range.startCell + ':' + formatXlsxCellReference({
         row: range.end.row - totalsRowCount, column: range.end.column,
     });
-    if (filter?.reference && filter.reference!==parseXlsxCellRangeReference(filterReference!).reference)
+    if (filter?.reference && filter.reference!==parseXlsxCellRangeReference(filterReference).reference)
         throw new Error('XLSX table autoFilter does not match its data range: '+name);
     if (filter?.columns.some(column=>column.columnId>=width))
         throw new Error('XLSX filter column outside table range: '+name);
     return Object.freeze({
         id,
         numericId,
-        ...tableAlternative(root as Parameters<typeof tableAlternative>[0],partPath),
+        ...tableAlternative(root,partPath),
         ...differentialIds(root, tableFormats),
         ...(connectionId===undefined ? {} : {connectionId}),
         ...(sortState ? {sortState} : {}),
@@ -181,6 +187,8 @@ function required(element: OoxmlXmlElement, name: string) {
         throw new Error(`XLSX table ${name} is required`);
     return value;
 }
+function unsigned(element: OoxmlXmlElement, name: string, requiredValue: true): number;
+function unsigned(element: OoxmlXmlElement, name: string, requiredValue: false): number | undefined;
 function unsigned(element: OoxmlXmlElement, name: string, requiredValue: boolean): number | undefined {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined) {

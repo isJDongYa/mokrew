@@ -222,7 +222,7 @@ function parseWorksheet(pkg: OfficePackage, worksheetPartPath: string, options: 
         ...(rule.differentialStyle !== undefined ? { differentialStyle: rule.differentialStyle } : {}),
     }));
     const sparklineColor = (color: XlsxSparklineColor) => {
-        const source = color.rgb !== undefined ? { kind: 'rgb', rgb: color.rgb }
+        const source:import('../spreadsheet/styles.js').Color|undefined = color.rgb !== undefined ? { kind: 'rgb', rgb: color.rgb }
             : color.theme !== undefined && color.theme < 12 ? { kind: 'theme', index: color.theme }
             : color.indexed !== undefined ? { kind: 'indexed', index: color.indexed } : undefined;
         return source && resolveXlsxStyleColor({ ...source, tint: color.tint },
@@ -535,7 +535,7 @@ export function tableStyleSample(table: Record<string, any>, name: string, rows:
     return {rows:sample};
 }
 
-function applyStructuredTableStyles(rows: any[], tables: any[], pivots: any[], styles: Record<string, any>) {
+function applyStructuredTableStyles(rows: any[], tables: any[], pivots: any[], styles: import('../spreadsheet/styles.js').StylesModel) {
     const areas = [...tables.map(table => ({ ...table, pivot: false })), ...pivots.filter(pivot => pivot.location).map(pivot => ({
         ...pivot, pivot: true, range: pivot.location.reference, headerRowCount: pivot.location.firstDataRow,
         totalsRowCount: Number(pivot.rowGrandTotals), totalsRowShown: pivot.rowGrandTotals,

@@ -3,7 +3,7 @@ import type {
   XlsxWorksheetCellModel, XlsxWorksheetChildKind, XlsxWorksheetChildModel,
   XlsxWorksheetColumnRangeModel, XlsxWorksheetColumnSpanModel, XlsxWorksheetDimensionModel,
   XlsxWorksheetFormatModel, XlsxWorksheetModel, XlsxWorksheetPaneModel, XlsxWorksheetPanePosition,
-  XlsxWorksheetPaneState, XlsxWorksheetPropertiesModel, XlsxWorksheetRowModel,
+  XlsxWorksheetPaneState, XlsxWorksheetPropertiesModel,
   XlsxWorksheetSelectionModel, XlsxWorksheetViewKind, XlsxWorksheetViewModel,
 } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -209,9 +209,9 @@ export function parseXlsxWorksheetModel(entries: OoxmlArchiveEntries, stableShee
     const dataValidations = parseXlsxWorksheetDataValidations(root, stableSheetId, inspection.profile.spreadsheetml, sourceRoot);
     const conditionalFormatting = parseXlsxWorksheetConditionalFormatting(root, stableSheetId, inspection.profile.spreadsheetml);
     // Keep the original source and tint available to subsequent rule edits.
-    const visualColor = (color: Record<string, any>) => color.kind === 'rgb' && !color.tint ? color
+    const visualColor = (color: import('./styles.js').Color) => color.kind === 'rgb' && !color.tint ? color
         : Object.freeze({ ...color, resolvedRgb: resolveXlsxStyleColor(color, theme, styles?.colors).rgb });
-    const visualColors = (visual: Record<string, any>) => visual.colors
+    const visualColors = (visual: NonNullable<import('./spreadsheetTypes.js').XlsxConditionalFormattingRuleModel['visual']>) => visual.colors
         ? Object.freeze({ ...visual, colors: Object.freeze(visual.colors.map(visualColor)) })
         : visual.color ? Object.freeze({ ...visual, color: visualColor(visual.color) }) : visual;
     const conditionalFormattingRules = conditionalFormatting.rules.map((rule) => Object.freeze({
@@ -289,8 +289,8 @@ export function parseXlsxWorksheetModel(entries: OoxmlArchiveEntries, stableShee
         layout,
         rows: Object.freeze(grid.rows),
         cells: Object.freeze(grid.cells),
-        ...((grid as typeof grid & { missingArrays: any }).missingArrays && {missingArrays:(grid as typeof grid & { missingArrays: any }).missingArrays}),
-        cellPresentations: (grid as typeof grid & { presentations: any }).presentations,
+        ...(grid.missingArrays && {missingArrays:grid.missingArrays}),
+        cellPresentations: grid.presentations,
         mergedRanges,
         ...(phoneticProperties ? { phoneticProperties } : {}),
         ...(printOptions ? { printOptions } : {}),
@@ -564,9 +564,9 @@ function parseColumnRange(element: OoxmlXmlElement, stableSheetId: string, index
         collapsed: booleanAttribute(element, 'collapsed', false),
     });
 }
-function parseRows(sheetData: OoxmlXmlElement, stableSheetId: string, namespaceUri: string, sharedStringCount: number, dynamicArrayMetadata: ReadonlyMap<number, XlsxDynamicArrayMetadataModel>, metadata: XlsxMetadataModel | undefined, styleContext: Record<string, any>): Readonly<{ rows: readonly XlsxWorksheetRowModel[]; cells: readonly XlsxWorksheetCellModel[] }> {
+function parseRows(sheetData: OoxmlXmlElement, stableSheetId: string, namespaceUri: string, sharedStringCount: number, dynamicArrayMetadata: ReadonlyMap<number, XlsxDynamicArrayMetadataModel>, metadata: XlsxMetadataModel | undefined, styleContext: Record<string, any>) {
     const cells: XlsxWorksheetCellModel[] = [], missingArrays: string[] = [];
-    const presentations = new Map();
+    const presentations = new Map<string, import('./spreadsheetTypes.js').XlsxCellPresentation>();
     const rows = resolveXlsxRows(sheetData, namespaceUri).map(({ element, index }) => {
         const styleCount = styleContext.styles.cellFormats.length;
         const rowStyle = worksheetStyleReference(element, 's', styleCount);

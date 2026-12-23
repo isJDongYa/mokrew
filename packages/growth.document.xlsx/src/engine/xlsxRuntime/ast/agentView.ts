@@ -161,7 +161,7 @@ export type XlsxReadAst = {
     {cells:readonly (Cell & import('../spreadsheet/calculationTypes.js').CalculationCell)[]}>;
   sharedStrings: readonly { text?: string; referenceCount?: number }[];
   numberFormatRanges?:readonly {sheetId:string;range:Range;format:{source:string}}[];
-  textResources?: {styles:unknown; theme?:unknown};
+  textResources?: import('../spreadsheet/styles.js').StyleResources;
   metadataCatalog?: {richValues?:{richStyles?:import('../spreadsheet/richStyles.js').XlsxRichStyles}};
   source?: XlsxPackageSource;
   linkIndex?: Pick<XlsxPackageSource,'parts'|'relationships'>;
@@ -919,7 +919,7 @@ function cellDetails(ast:XlsxReadAst,sheet:Worksheet,point:CellAddress,cell:Cell
   const columnStyle=sheet.columnRanges?.findLast(span=>span.min<=point.column&&span.max>=point.column)?.styleIndex;
   const presentation=sheet.cellPresentations?.get(point.reference);
   const index=cell?.styleIndex??rowStyle??columnStyle??0;
-  const style=presentation?.resolvedStyle??resolveXlsxStyle(ast.textResources?.styles as Record<string, unknown>,ast.textResources?.theme as Parameters<typeof resolveXlsxStyle>[1],index);
+  const style=presentation?.resolvedStyle??resolveXlsxStyle(ast.textResources?.styles,ast.textResources?.theme,index);
   const access=cellAccess(ast,sheet,point,style?.protection?.locked!==false);
   const value=cell?scalarValue(cell,ast.sharedStrings):null;
   const matches=conditionalMatches(ast,sheet,cell??point,value);

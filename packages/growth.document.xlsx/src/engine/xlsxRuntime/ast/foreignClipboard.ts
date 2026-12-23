@@ -21,10 +21,10 @@ type ValidationRule = DocumentFields & { id?:string; ranges:readonly string[]; f
 type Rectangle = {start:Address;end:Address};
 type Worksheet = { name?:string; opaqueSource?: boolean; cells: SemanticCell[]; cellPresentations: ReadonlyMap<string,Presentation>;
   rows: { index: number; styleIndex?: number; customFormat?: boolean }[]; columnRanges: { min:number; max:number; styleIndex?:number }[];
-  dataValidations?: readonly ValidationRule[]; tables?:readonly {range:string;style?:{name:string}}[] };
+  dataValidations?: readonly ValidationRule[]; tables?:readonly import('../spreadsheet/table.js').WorksheetTable[] };
 type Workbook = { worksheets: ReadonlyMap<string,Worksheet & import('../spreadsheet/calculationTypes.js').CalculationSheet>;
   workbook: import('../spreadsheet/calculationTypes.js').CalendarWorkbook & { calculation?:{mode?:string;calculationCompleted?:boolean}; properties: { dateSystem: DateSystem } };
-  textResources?: { styles?: unknown; theme?: unknown }; sharedStrings: import('../spreadsheet/calculationTypes.js').StringTable;
+  textResources?: import('../spreadsheet/styles.js').StyleResources; sharedStrings: import('../spreadsheet/calculationTypes.js').StringTable;
   numberFormatRanges?: readonly {sheetId:string; range:{start:Address;end:Address};format:{source:string}}[] };
 type TransferCell = Address & { tableStyle?:DocumentFields; unavailable?:string;content: Content; formula?: string; style: DocumentFields; date?: DocumentFields; display?: string };
 type Transfer = { start: Address; height: number; width: number; dateSystem: DateSystem; cells: TransferCell[]; validations?:readonly ValidationRule[] };
@@ -154,9 +154,9 @@ export function readForeignClipboardSource(ast: Workbook, request: DocumentField
     const area=sheetRange(table.range);
     if (!area || !table.style || !intersection(area,range)) return [];
     const {styles,theme}=ast.textResources!;
-    const resolved=resolveXlsxTableStyle(styles as Record<string, unknown>,theme as Parameters<typeof resolveXlsxTableStyle>[1],table.style.name,false);
+    const resolved=resolveXlsxTableStyle(styles,theme,table.style.name,false);
     if (!resolved) return [];
-    const at=tableStyleCascade(styles as Record<string, unknown>,table,{startRow:area.start.row,startColumn:area.start.column,
+    const at=tableStyleCascade(styles,table,{startRow:area.start.row,startColumn:area.start.column,
       endRow:area.end.row,endColumn:area.end.column},resolved.regions);
     return [{area,at}];
   }) : [];
@@ -166,7 +166,7 @@ export function readForeignClipboardSource(ast: Workbook, request: DocumentField
     const sourceCell=cellAt(sheet.cells,{row,column});
     const unavailable=sourceCell && pasteIssue(ast,String(request.sheet),sourceCell,environment);
     const paint=sheet.cellPresentations.get(id);
-    const defaultStyle=()=>resolveXlsxStyle(ast.textResources?.styles as Record<string, unknown>,ast.textResources?.theme as Parameters<typeof resolveXlsxStyle>[1],rowFormats.get(row)
+    const defaultStyle=()=>resolveXlsxStyle(ast.textResources?.styles,ast.textResources?.theme,rowFormats.get(row)
       ?? sheet.columnRanges.find(group=>column>=group.min && column<=group.max)?.styleIndex ?? 0);
     const native=sourceCell?.content;
     let content: Content = native ?? {kind:'blank'};

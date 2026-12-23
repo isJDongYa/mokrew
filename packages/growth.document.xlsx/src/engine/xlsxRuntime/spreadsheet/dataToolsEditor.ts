@@ -90,7 +90,7 @@ export function applyXlsxSortRangeEdit(entries: Map<string, Uint8Array>, edit: S
         } else if (by!=='value') {
             if (typeof key.color!=='string' || !/^#[0-9a-f]{6}$/iu.test(key.color))
                 throw new TypeError('请选择填充或字体颜色');
-            const color={kind:'rgb',rgb:'FF'+key.color.slice(1).toUpperCase()};
+            const color={kind:'rgb',rgb:'FF'+key.color.slice(1).toUpperCase()} as const;
             const fill=key.sortBy==='cellColor';
             const formats=parseXlsxStylesModel(entries)?.differentialFormats??[];
             let id=formats.findIndex(style=>xlsxFilterRgb(style,fill)===color.rgb.slice(-6));
@@ -201,7 +201,10 @@ export function applyXlsxSortRangeEdit(entries: Map<string, Uint8Array>, edit: S
     };
     const changed = new Set(table ? applyXlsxTableSortState(entries,sheet.id,table.id,sortState)
         : applyXlsxSetSortStateEdit(entries,{sheetId:sheet.id,sortState}));
-    if (keys.some(key=>key.differentialFormatId!==undefined))changed.add(inspectXlsxPackage(entries).parts.styles);
+    if (keys.some(key=>key.differentialFormatId!==undefined)) {
+        const styles=inspectXlsxPackage(entries).parts.styles;
+        if (styles) changed.add(styles);
+    }
     if (reordered) changed.add(sheet.partPath);
     return Object.freeze([...changed].sort());
 }
@@ -267,18 +270,18 @@ export function applyXlsxRemoveDuplicatesEdit(entries: Map<string, Uint8Array>, 
     return Object.freeze([...changed].sort());
 }
 
-export function applyXlsxTextToColumnsEdit(entries: OoxmlArchiveEntries, edit: Record<string, any>) {
+export function applyXlsxTextToColumnsEdit(entries: Map<string,Uint8Array>, edit: Record<string, any>) {
     const plan=planTextToColumns(dataToolAst(entries,edit),edit);
     checkDelimitedTarget(plan,edit,'split');
     const {sheet,dateRanges,textRanges}=plan;
     const writes=plan.rows.flatMap(row=>row.fields);
-    const strings=applyXlsxNativeReportCellWrites(entries as Map<string, Uint8Array<ArrayBufferLike>>,{sheetId:sheet.id,writes});
+    const strings=applyXlsxNativeReportCellWrites(entries,{sheetId:sheet.id,writes});
     const changed=new Set([sheet.partPath]);
     if(strings)changed.add(strings);
-    for(const [ranges,numberFormat] of [[dateRanges,'yyyy-mm-dd'],[textRanges,'@']]){
+    for(const [ranges,numberFormat] of [[dateRanges,'yyyy-mm-dd'],[textRanges,'@']] as const){
         if(!ranges!.length)continue;
         const [range,...additionalRanges]=ranges!;
-        for(const part of applyXlsxRangeStyleEdit(entries as Map<string, Uint8Array<ArrayBufferLike>>,{sheetId:sheet.id,range,additionalRanges,style:{numberFormat}}))
+        for(const part of applyXlsxRangeStyleEdit(entries,{sheetId:sheet.id,range,additionalRanges,style:{numberFormat}}))
             changed.add(part);
     }
     return Object.freeze([...changed].sort());
@@ -287,7 +290,7 @@ export function applyXlsxTextToColumnsEdit(entries: OoxmlArchiveEntries, edit: R
 function dataContext(entries: OoxmlArchiveEntries, edit: SpreadsheetEdit, allowFormulas = false) {
     if (!edit.sheetId)
         throw new TypeError('XLSX data tool sheetId must not be empty');
-    const workbook = parseXlsxWorkbookModel(entries as Map<string, Uint8Array<ArrayBufferLike>>);
+    const workbook = parseXlsxWorkbookModel(entries);
     const sheet = workbook.sheets.find(({ id }: { id: string }) => id === edit.sheetId);
     if (!sheet || sheet.kind !== 'worksheet')
         throw new Error(`XLSX editable worksheet was not found: ${edit.sheetId}`);

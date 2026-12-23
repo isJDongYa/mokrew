@@ -4,7 +4,7 @@ import { drawingThemeColor } from './theme.js';
 
 type Element = { kind:'element'; name:{namespaceUri:string;localName:string}; children:{kind:string;value?:string}[] };
 type Typeface = {latin:string;eastAsian:string;complexScript:string;scripts:Record<string,string>};
-export type DrawingTheme = {model: {fonts: {major:Typeface;minor:Typeface};partPath:string};
+export type DrawingTheme = {model: {colors:Readonly<Record<string,{rgb:string}>>;fonts: {major:Typeface;minor:Typeface};partPath:string};
   matrix?:Element; fontScheme?:boolean};
 const namespaces=new Set(['http://schemas.openxmlformats.org/drawingml/2006/main','http://purl.oclc.org/ooxml/drawingml/main']);
 const elements=(owner?:Element):Element[]=>owner?(childOoxmlElements(owner,undefined,undefined) as Element[]).filter(c=>namespaces.has(c.name.namespaceUri)):[];

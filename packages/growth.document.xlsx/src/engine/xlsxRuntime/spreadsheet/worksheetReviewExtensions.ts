@@ -3,7 +3,7 @@ import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseXlsxCellRangeReference } from './cellReference.js';
 import { decodeSpreadsheetText, encodeSpreadsheetText } from './spreadsheetText.js';
 import { ensureExtensionNamespace, layoutBoolean } from './layoutAttributes.js';
-import { XLSX_IGNORED_ERROR_BOOLEAN_FIELDS } from './worksheetReview.js';
+import { XLSX_IGNORED_ERROR_BOOLEAN_FIELDS, ignoredErrorFlags } from './worksheetReview.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 import type { XmlElement as Element } from './xmlMappedFields.js';
 
@@ -88,8 +88,8 @@ function verifierOf(item:Element) {
     hash:binary(hash),salt:binary(salt),spinCount:Number(spin)});
 }
 
-type Protected={name:string; ranges:readonly string[]};
-type Ignored={ranges:readonly string[]};
+type Protected=import('./spreadsheetTypes.js').XlsxProtectedRangeModel;
+type Ignored=import('./spreadsheetTypes.js').XlsxIgnoredErrorModel;
 export function x14ReviewData(root:Element,sheetId:string,baseRanges:readonly Protected[],baseErrors:readonly Ignored[]) {
   const protectedGroup=locate(root,'protectedRanges').container;
   const ignoredGroup=locate(root,'ignoredErrors').container;
@@ -133,7 +133,7 @@ export function x14ReviewData(root:Element,sheetId:string,baseRanges:readonly Pr
     // MS-XLSX 2.6.54 counts ST_Ref items in each CT_Sqref list (2.7.2).
     if(range.ranges.length<minimumRefs)invalid('ignoredError requires at least 8192 references per xm:sqref');
     return Object.freeze({id:sheetId+':x14:ignored-error:'+i,index:baseErrors.length+i,...range,
-      ...layoutBoolean(item,'misleadingFormat'),...Object.fromEntries(errorFlags.map(key=>[key,bool(item,key)]))});
+      ...layoutBoolean(item,'misleadingFormat'),...ignoredErrorFlags(key=>bool(item,key))});
   });
   return {protectedRanges:Object.freeze([...baseRanges,...added]),ignoredErrors:Object.freeze([...baseErrors,...more])};
 }

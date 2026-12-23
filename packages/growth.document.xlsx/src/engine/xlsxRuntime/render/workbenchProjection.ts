@@ -82,8 +82,7 @@ interface WorkbookAst {
   columnDigitWidth: number;
   conditionalStyles: readonly unknown[];
   sharedStrings?: { text?: string; kind?: string; phoneticRuns?: readonly {text:string}[] }[];
-  textResources?: { styles: { namedStyles: { name: string; hidden: boolean }[] };
-    theme?: { fontSchemeName:string; formatScheme:{name:string}; fonts:{major:{latin:string};minor:{latin:string}}; colorSchemeName: string; colors: Record<string, { rgb: string }> } };
+  textResources?: import('../spreadsheet/styles.js').StyleResources;
   workbook: import('../spreadsheet/calculationTypes.js').CalendarWorkbook & {
     sheets: Sheet[];
     views?: { activeTab?: number }[];

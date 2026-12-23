@@ -24,13 +24,13 @@ export function parseXlsxArgb(value: string | undefined, label: string) {
 // CT_Color is shared by cell styles, rich runs, tabs, and conditional rules.
 // An explicitly false auto flag has the same semantics as an omitted flag.
 export function parseXlsxStyleColor(element: Pick<XmlElement, 'attributes'> & { children: { kind: string }[] }, label: string) {
-    const attr = (key: string) => (getOoxmlAttribute(element, undefined, key) as string | undefined)?.trim();
+    const attr = (key: string) => getOoxmlAttribute(element, undefined, key)?.trim();
     if (element.children.some(child => child.kind === 'element'))
         throw new Error(`XLSX ${label} cannot contain child elements`);
     const auto = attr('auto') ?? 'false';
     if (!['0', '1', 'false', 'true'].includes(auto))
         throw new Error(`XLSX ${label} auto must be a boolean`);
-    const sources = ['rgb', 'indexed', 'theme'].filter(key => attr(key) !== undefined);
+    const sources: ('rgb'|'indexed'|'theme'|'auto')[] = (['rgb','indexed','theme'] as const).filter(key => attr(key)!==undefined);
     if (auto === 'true' || auto === '1') sources.push('auto');
     if (sources.length !== 1)
         throw new Error(`XLSX ${label} must specify exactly one color source`);

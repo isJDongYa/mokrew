@@ -1,5 +1,5 @@
 import type { XlsxPackageInspection } from './spreadsheetTypes.js';
-import type { OoxmlArchiveEntries, OoxmlXmlAttribute, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlArchiveEntries, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import { posix } from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
@@ -8,6 +8,11 @@ import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement,
     setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 
+type ColorTransform = {kind:string;value?:number};
+type ThemeColor = {kind:string;rgb:string;sourceRgb?:string;transforms?:readonly ColorTransform[];value?:string;unresolved?:boolean};
+export type Theme = ReturnType<typeof parseXlsxThemeModel>;
+type ThemeEdit = {kind?:string;name?:string;themeName?:string;effect?:string;
+    colors?:Readonly<Record<string,string>>;fonts?:{name:string;major:string;minor:string;eastAsian:string}};
 const COLOR_ROLES = Object.freeze([
     'dk1', 'lt1', 'dk2', 'lt2', 'accent1', 'accent2', 'accent3', 'accent4',
     'accent5', 'accent6', 'hlink', 'folHlink',
@@ -45,7 +50,7 @@ export function parseXlsxThemeModel(entries: OoxmlArchiveEntries) {
     const colorScheme = optionalSingleChild(themeElements, namespaceUri, 'clrScheme', 'themeElements');
     const fontScheme = optionalSingleChild(themeElements, namespaceUri, 'fontScheme', 'themeElements');
     const formatScheme = optionalSingleChild(themeElements, namespaceUri, 'fmtScheme', 'themeElements');
-    const colors: Record<string, any> = colorScheme ? {} : { ...DEFAULT_THEME_COLORS };
+    const colors: Record<string, ThemeColor> = colorScheme ? {} : { ...DEFAULT_THEME_COLORS };
     if (colorScheme) {
         for (const role of COLOR_ROLES) {
             const element = requiredSingleChild(colorScheme, namespaceUri, role, 'theme color scheme');
@@ -72,7 +77,8 @@ export function parseXlsxThemeModel(entries: OoxmlArchiveEntries) {
     });
 }
 
-export function resolveXlsxThemeColor(theme: Record<string, any>, index: number, tint = 0) {
+type Palette = {colors:Readonly<Record<string,{rgb:string;kind?:string}>>};
+export function resolveXlsxThemeColor(theme: Palette|undefined, index: number, tint = 0) {
     if (!Number.isSafeInteger(index) || index < 0 || index >= THEME_INDEX_ROLES.length)
         throw new RangeError(`XLSX theme color index is outside 0:${THEME_INDEX_ROLES.length - 1}: ${index}`);
     if (!Number.isFinite(tint) || tint < -1 || tint > 1)
@@ -84,7 +90,7 @@ export function resolveXlsxThemeColor(theme: Record<string, any>, index: number,
     return Object.freeze({ ...color, role, rgb: applyTint(color.rgb, tint), ...(tint ? { tint } : {}) });
 }
 
-export function xlsxThemePalette(theme: Record<string, any>) {
+export function xlsxThemePalette(theme: Palette|undefined) {
     return THEME_INDEX_ROLES.map((role,index)=>{
         const rgb=resolveXlsxThemeColor(theme,index).rgb;
         const shades=index===0?[-.05,-.15,-.25,-.35,-.5]:index===1?[.5,.35,.25,.15,.05]:
@@ -94,7 +100,7 @@ export function xlsxThemePalette(theme: Record<string, any>) {
     });
 }
 
-export function applyXlsxThemeColors(entries: Map<string, Uint8Array>, command: Record<string, any>) {
+export function applyXlsxThemeColors(entries: Map<string, Uint8Array>, command: ThemeEdit) {
     if (command.name !== undefined && (typeof command.name !== 'string' || !command.name.trim() || command.name.length > 64)) {
         throw new TypeError('Enter a workbook color scheme name of 1 to 64 characters');
     }
@@ -106,7 +112,7 @@ export function applyXlsxThemeColors(entries: Map<string, Uint8Array>, command: 
         if (!COLOR_ROLES.includes(role) || typeof color !== 'string' || !/^#?[0-9a-f]{6}$/iu.test(color)) {
             throw new TypeError(`Invalid workbook theme color: ${role}`);
         }
-        return [role, color.slice(-6).toUpperCase()];
+        return [role, color.slice(-6).toUpperCase()] as const;
     });
     if (!updates.length && command.name === undefined && !command.fonts && !command.effect) return;
     const inspection = inspectXlsxPackage(entries);
@@ -120,7 +126,7 @@ export function applyXlsxThemeColors(entries: Map<string, Uint8Array>, command: 
     const current = parseXlsxThemeModel(entries)!;
     let changed = false;
     for (const [role, rgb] of updates) {
-        if (current.colors[role!].rgb === `FF${rgb}`) continue;
+        if (current.colors[role]?.rgb === `FF${rgb}`) continue;
         const slot = requiredSingleChild(scheme, ns, role, 'theme color scheme')!;
         const existing = childOoxmlElements(slot, ns)[0]!;
         const replacement = ooxmlElement(ooxmlName(slot.name.prefix, 'srgbClr', ns), [
@@ -146,7 +152,7 @@ export function applyXlsxThemeColors(entries: Map<string, Uint8Array>, command: 
     if (command.fonts) {
         const fonts = requiredSingleChild(elements, ns, 'fontScheme', 'themeElements');
         attr(fonts, 'name', label(command.fonts.name));
-        for (const role of ['major', 'minor']) {
+        for (const role of ['major', 'minor'] as const) {
             const font = requiredSingleChild(fonts, ns, role + 'Font', 'fontScheme');
             attr(requiredSingleChild(font, ns, 'latin', role), 'typeface', label(command.fonts[role]));
             const east = label(command.fonts.eastAsian);
@@ -165,8 +171,8 @@ export function applyXlsxThemeColors(entries: Map<string, Uint8Array>, command: 
         for (const style of childOoxmlElements(styles!, ns, 'effectStyle')) {
             const list = optionalSingleChild(style, ns, 'effectLst', 'effectStyle');
             if (!list) continue;
-            const node = (name: string, attrs: any, children: OoxmlXmlNode[] = []) => ooxmlElement(ooxmlName(style.name.prefix, name, ns),
-                Object.entries(attrs).map(([k, value]) => ({ name: ooxmlName('', k, ''), value })) as OoxmlXmlAttribute[], children);
+            const node = (name: string, attrs: Record<string,string>, children: OoxmlXmlNode[] = []) => ooxmlElement(ooxmlName(style.name.prefix, name, ns),
+                Object.entries(attrs).map(([k, value]) => ({ name: ooxmlName('', k, ''), value })), children);
             const old = optionalSingleChild(list, ns, 'outerShdw', 'effectLst');
             if (old) {list.children.splice(list.children.indexOf(old), 1); changed = true;}
             if (effect === 'Plain') continue;
@@ -188,7 +194,7 @@ function createThemePart(entries: Map<string, Uint8Array>, inspection: XlsxPacka
     let suffix = 1;
     let path;
     do path = posix.join(directory, 'theme', `theme${suffix++}.xml`); while (entries.has(path));
-    const colors = COLOR_ROLES.map(role => `<a:${role}><a:srgbClr val="${DEFAULT_THEME_COLORS[role as keyof typeof DEFAULT_THEME_COLORS].rgb.slice(-6)}"/></a:${role}>`).join('');
+    const colors = COLOR_ROLES.map(role => `<a:${role}><a:srgbClr val="${DEFAULT_THEME_COLORS[role]!.rgb.slice(-6)}"/></a:${role}>`).join('');
     const fonts = ['major', 'minor'].map(role => `<a:${role}Font><a:latin typeface="${DEFAULT_THEME_FONTS[role as keyof typeof DEFAULT_THEME_FONTS].latin}"/><a:ea typeface=""/><a:cs typeface=""/></a:${role}Font>`).join('');
     const fill = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
     const lines = [6350, 12700, 19050].map(width => `<a:ln w="${width}">${fill}</a:ln>`).join('');
@@ -215,7 +221,7 @@ export function applyXlsxColorTint(argb: string, tint: number) {
 
 // DrawingML style matrix references carry their own placeholder colour. Keep
 // matrix nodes local to the parser; the public AST contains only resolved data.
-export function worksheetDrawingTheme(entries: OoxmlArchiveEntries, model: Record<string, any>) {
+export function worksheetDrawingTheme(entries: OoxmlArchiveEntries, model: Theme) {
     if (!model) return;
     const root = readXlsxPartTree(entries, model.partPath).children.find(node=>node.kind==='element')!;
     const ns = root.name.namespaceUri;
@@ -226,7 +232,7 @@ export function worksheetDrawingTheme(entries: OoxmlArchiveEntries, model: Recor
 
 type DrawingColor = {kind:string;value?:string;unresolved?:string;rgb?:string;opacity?:number;
     transforms?:readonly {kind:string;value?:number}[]};
-export function drawingThemeColor(parent: OoxmlXmlElement | undefined,theme: Record<string, any> | undefined,placeholder?:DrawingColor):DrawingColor|undefined {
+export function drawingThemeColor(parent: OoxmlXmlElement | undefined,theme: Palette|undefined,placeholder?:DrawingColor):DrawingColor|undefined {
     if (!parent) return;
     const ns=parent.name.namespaceUri;
     const color=childOoxmlElements(parent,ns).find(n=>
@@ -236,19 +242,20 @@ export function drawingThemeColor(parent: OoxmlXmlElement | undefined,theme: Rec
     const value=getOoxmlAttribute(color,'','val');
     try{
         const transforms=parseThemeColorTransforms(color,ns,'shape');
-        const aliases={bg1:'lt1',bg2:'lt2',tx1:'dk1',tx2:'dk2'};
-        const role=aliases[value! as keyof typeof aliases]??value;
+        const aliases:Record<string,string>={bg1:'lt1',bg2:'lt2',tx1:'dk1',tx2:'dk2'};
+        const role=value===undefined?undefined:aliases[value]??value;
         const base=kind==='schemeClr' ?
-            role==='phClr'?placeholder?.rgb&&'FF'+placeholder.rgb.slice(1):theme?.colors[role]?.rgb :
+            role==='phClr'?placeholder?.rgb&&'FF'+placeholder.rgb.slice(1):role===undefined?undefined:theme?.colors[role]?.rgb :
             parseThemeColor(parent,ns,'shape').sourceRgb;
         if(!base)return {kind,value,transforms,unresolved:!theme&&kind==='schemeClr'?'theme':'color'};
         const rgb=applyThemeColorTransforms(base,transforms);
         // Keep alpha in its native 1/1000 percent units until rasterization.
         let opacity=role==='phClr'?placeholder?.opacity??100000:Number.parseInt(base.slice(0,2),16)/255*100000;
         for(const transform of transforms){
-            if(transform.kind==='alpha')opacity=(transform as typeof transform & { value: any }).value;
-            if(transform.kind==='alphaMod')opacity*=(transform as typeof transform & { value: any }).value/100000;
-            if(transform.kind==='alphaOff')opacity+=(transform as typeof transform & { value: any }).value;
+            if (transform.value===undefined)continue;
+            if(transform.kind==='alpha')opacity=transform.value;
+            if(transform.kind==='alphaMod')opacity*=transform.value/100000;
+            if(transform.kind==='alphaOff')opacity+=transform.value;
             opacity=Math.max(0,Math.min(100000,opacity));
         }
         return {kind,value,rgb:'#'+rgb.slice(2),opacity:Math.round(opacity),transforms};
@@ -257,7 +264,7 @@ export function drawingThemeColor(parent: OoxmlXmlElement | undefined,theme: Rec
     }
 }
 
-function parseThemeColor(element: OoxmlXmlElement | undefined, namespaceUri: string, role: string): Record<string, any> {
+function parseThemeColor(element: OoxmlXmlElement | undefined, namespaceUri: string, role: string) {
     const children = childOoxmlElements(element!, namespaceUri);
     if (children.length !== 1)
         throw new Error(`XLSX theme color ${role} must contain exactly one color declaration`);
@@ -301,7 +308,7 @@ function parseThemeColor(element: OoxmlXmlElement | undefined, namespaceUri: str
 }
 
 function parseThemeColorTransforms(color: OoxmlXmlElement | undefined, namespaceUri: string, role: string) {
-    const transforms = [];
+    const transforms: ColorTransform[] = [];
     for (const element of childOoxmlElements(color!)) {
         if (element.name.namespaceUri !== namespaceUri)
             throw new Error(`Unsupported XLSX theme color transform namespace for ${role}: ${element.name.namespaceUri}`);
@@ -327,7 +334,7 @@ function parseThemeColorTransforms(color: OoxmlXmlElement | undefined, namespace
     return Object.freeze(transforms);
 }
 
-function transformedThemeColor(base: Record<string, any>, transforms: any) {
+function transformedThemeColor(base: {kind:string;sourceRgb:string;value?:string;lastColor?:string;unresolved?:boolean}, transforms: readonly ColorTransform[]) {
     return Object.freeze({
         ...base,
         transforms,
@@ -335,7 +342,7 @@ function transformedThemeColor(base: Record<string, any>, transforms: any) {
     });
 }
 
-function applyThemeColorTransforms(argb: string, transforms: readonly any[]) {
+function applyThemeColorTransforms(argb: string, transforms: readonly ColorTransform[]) {
     let alpha = Number.parseInt(argb.slice(0, 2), 16) / 255;
     let red = Number.parseInt(argb.slice(2, 4), 16) / 255;
     let green = Number.parseInt(argb.slice(4, 6), 16) / 255;
@@ -355,9 +362,9 @@ function applyThemeColorTransforms(argb: string, transforms: readonly any[]) {
             case 'blue': blue = amount!; break;
             case 'blueMod': blue *= amount!; break;
             case 'blueOff': blue += amount!; break;
-            case 'hue': [red, green, blue] = transformHsl(red, green, blue, ([, saturation, lightness]) => [angleToHue(transform.value), saturation, lightness]); break;
+            case 'hue': [red, green, blue] = transformHsl(red, green, blue, ([, saturation, lightness]) => [angleToHue(transform.value!), saturation, lightness]); break;
             case 'hueMod': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation, lightness]) => [hue * amount!, saturation, lightness]); break;
-            case 'hueOff': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation, lightness]) => [hue + angleToHue(transform.value), saturation, lightness]); break;
+            case 'hueOff': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation, lightness]) => [hue + angleToHue(transform.value!), saturation, lightness]); break;
             case 'sat': [red, green, blue] = transformHsl(red, green, blue, ([hue, , lightness]) => [hue, amount!, lightness]); break;
             case 'satMod': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation, lightness]) => [hue, saturation * amount!, lightness]); break;
             case 'satOff': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation, lightness]) => [hue, saturation + amount!, lightness]); break;
@@ -410,7 +417,7 @@ function parseThemeFontCollection(element: OoxmlXmlElement | undefined, namespac
     const latin = requiredTypeface(element!, namespaceUri, 'latin');
     const eastAsian = requiredTypeface(element!, namespaceUri, 'ea');
     const complexScript = requiredTypeface(element!, namespaceUri, 'cs');
-    const scripts: Record<string, any> = {};
+    const scripts: Record<string, string> = {};
     for (const font of childOoxmlElements(element!, namespaceUri, 'font')) {
         const script = getOoxmlAttribute(font, undefined, 'script');
         const typeface = getOoxmlAttribute(font, undefined, 'typeface');
@@ -503,7 +510,7 @@ const PRESET_COLORS = Object.freeze({
     blue: 'FF0000FF', yellow: 'FFFFFF00', gray: 'FF808080', grey: 'FF808080',
 });
 
-const DEFAULT_THEME_COLORS = Object.freeze({
+const DEFAULT_THEME_COLORS:Readonly<Record<string,ThemeColor>> = Object.freeze({
     dk1: Object.freeze({ kind: 'rgb', rgb: 'FF000000' }), lt1: Object.freeze({ kind: 'rgb', rgb: 'FFFFFFFF' }),
     dk2: Object.freeze({ kind: 'rgb', rgb: 'FF44546A' }), lt2: Object.freeze({ kind: 'rgb', rgb: 'FFE7E6E6' }),
     accent1: Object.freeze({ kind: 'rgb', rgb: 'FF4472C4' }), accent2: Object.freeze({ kind: 'rgb', rgb: 'FFED7D31' }),
@@ -511,7 +518,7 @@ const DEFAULT_THEME_COLORS = Object.freeze({
     accent5: Object.freeze({ kind: 'rgb', rgb: 'FF5B9BD5' }), accent6: Object.freeze({ kind: 'rgb', rgb: 'FF70AD47' }),
     hlink: Object.freeze({ kind: 'rgb', rgb: 'FF0563C1' }), folHlink: Object.freeze({ kind: 'rgb', rgb: 'FF954F72' }),
 });
-const DEFAULT_THEME_FONTS = Object.freeze({
+const DEFAULT_THEME_FONTS:Readonly<Record<'major'|'minor',ReturnType<typeof parseThemeFontCollection>>> = Object.freeze({
     major: Object.freeze({ latin: 'Aptos Display', eastAsian: '', complexScript: '', scripts: Object.freeze({}) }),
     minor: Object.freeze({ latin: 'Aptos', eastAsian: '', complexScript: '', scripts: Object.freeze({}) }),
 });

@@ -32,7 +32,7 @@ type SourceWorkbook = { worksheets:ReadonlyMap<string,{opaqueSource?:boolean;tab
   workbook:{ properties:{dateSystem:DateSystem}; sheets:readonly {id:string;name:string;kind:string;partPath:string}[];
   security?:{ protection?:{lockStructure?:boolean} };
   definedNames:readonly {name:string;formula:string;scope:{kind:string;sheetId?:string};hidden?:boolean}[] };
-  textResources?:{styles?:unknown;theme?:unknown} };
+  textResources?:import('./styles.js').StyleResources };
 type Relationship={id:string;type:string;target:string;targetMode:'Internal'|'External'};
 export type WorksheetTransfer={ name:string; namespace:string; root:string; parts:TransferPart[];
   styles:Record<string,DocumentFields>; differentials:Record<string,string>; calendar:Record<string,DocumentFields>;
@@ -168,7 +168,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
             }
             const ref=getOoxmlAttribute(element,undefined,'r');
             const temporal=ref && worksheet.cellPresentations.get(ref)?.temporal;
-            if (ref && temporal && ['calendar','excel1900LeapDay'].includes(temporal.kind)) calendar[ref]=temporal.value;
+            if (ref && temporal && (temporal.kind==='calendar'||temporal.kind==='excel1900LeapDay')) calendar[ref]={...temporal.value};
           }
           const attr=cellStyleAttributes[element.name.localName];
           let key=attr && getOoxmlAttribute(element,undefined,attr);
@@ -181,7 +181,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
             }
           }
           if (key!==undefined && styles[key]===undefined) {
-            const resolved=resolveXlsxStyle(sourceStyle!,theme as Record<string, unknown>,Number(key));
+            const resolved=resolveXlsxStyle(sourceStyle!,theme,Number(key));
             if(resolved.cellControl)throw new Error('工作表 '+sheet.name+' 含单元格复选框，无法完整复制其控件属性。');
             styles[key]=xlsxPortableCellStyle(resolved);
           }
@@ -194,7 +194,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
           visitOoxmlElements(copy,(color:Tree)=>{
             if (!['color','fgColor','bgColor'].includes(color.name.localName)) return;
             const parsed=parseXlsxStyleColor(color,'worksheet copy');
-            const resolved=parsed && resolveXlsxStyleColor(parsed,theme as Record<string, unknown>,(sourceStyle as {colors?:unknown})?.colors as Parameters<typeof resolveXlsxStyleColor>[2]);
+            const resolved=parsed && resolveXlsxStyleColor(parsed,theme,sourceStyle?.colors);
             if (!resolved?.rgb) return;
             for (const attr of ['theme','tint','indexed','auto']) setOoxmlAttribute(color,rawAttr(attr),undefined);
             setOoxmlAttribute(color,rawAttr('rgb'),resolved.rgb);

@@ -348,8 +348,9 @@ export function xlsxFilterChoices(worksheet: XlsxWorksheetModel, columnId: numbe
     throw new RangeError('Invalid worksheet filter column');
   }
   const column = range.start.column + columnId;
-  const active = filter.columns.find((item: Record<string, unknown>) => item.columnId === columnId);
-  const otherColumns = filter.columns.filter((item: Record<string, unknown>) => item.columnId !== columnId);
+  const active = filter.columns.find((item) => item.columnId === columnId);
+  const valuesFilter = active?.criteria?.kind === 'values' ? active.criteria : undefined;
+  const otherColumns = filter.columns.filter((item) => item.columnId !== columnId);
   const other = prepareFilter(worksheet,{ ...filter,columns:otherColumns },sharedStrings,styles,dateSystem!,ast?.metadataCatalog?.richValues?.values,ast);
   const selected = active?.criteria && prepareFilter(worksheet,{ ...filter,columns:[active] },sharedStrings,styles,dateSystem!,ast?.metadataCatalog?.richValues?.values,ast);
   let blanks = range.end.row-range.start.row;
@@ -361,7 +362,7 @@ export function xlsxFilterChoices(worksheet: XlsxWorksheetModel, columnId: numbe
   const colors = {fill:new Set(),font:new Set()};
   let numbers=0,texts=0;
   const monthGroups = new Map();
-  const monthKey = (date: Record<string, unknown>) => String(date.year).padStart(4,'0')+'-'+String(date.month).padStart(2,'0');
+  const monthKey = (date: {year?:number;month?:number}) => String(date.year).padStart(4,'0')+'-'+String(date.month).padStart(2,'0');
   for (const cell of worksheet.cells) {
     if (cell.column !== column || cell.row <= range.start.row || cell.row > range.end.row || other?.matches(cell.row) === false) continue;
     for (const source of ['fill','font']) {
@@ -378,7 +379,7 @@ export function xlsxFilterChoices(worksheet: XlsxWorksheetModel, columnId: numbe
     const entry = choices.get(folded);
     const checked = selected?.matches(cell.row) !== false;
     const projected = display(cell.row,column);
-    const date = filterCalendar(worksheet,cell,dateSystem!,Boolean(active?.criteria?.dateGroups?.length),projected?.style?.numberFormat);
+    const date = filterCalendar(worksheet,cell,dateSystem!,Boolean(valuesFilter?.dateGroups?.length),projected?.style?.numberFormat);
     if (date) {
       const key = monthKey(date);
       const month = monthGroups.get(key);
@@ -394,13 +395,13 @@ export function xlsxFilterChoices(worksheet: XlsxWorksheetModel, columnId: numbe
     const folded = key.toLocaleLowerCase('und');
     if (key && !choices.has(folded)) choices.set(folded,{ key,label:key,count:0,selected:true });
   }
-  for (const group of active?.criteria?.dateGroups ?? []) {
+  for (const group of valuesFilter?.dateGroups ?? []) {
     if (group.grouping!=='month') continue;
     const key = monthKey(group);
     if (!monthGroups.has(key)) monthGroups.set(key,{key,year:group.year,month:group.month,count:0,selected:true});
   }
   const result = [...choices.values()].sort((a,b) => comparison.compare(a.label,b.label));
-  if (blanks > 0 || active?.criteria?.blank === true) result.push({
+  if (blanks > 0 || valuesFilter?.blank === true) result.push({
     key:'',label:'',count:blanks,selected:!selected || active.criteria.kind === 'values' && active.criteria.blank === true,
   });
   const title=worksheet.cells.find((c: XlsxWorksheetCellModel)=>c.row===range.start.row&&c.column===column);
@@ -451,7 +452,7 @@ export function xlsxSortPalette(worksheet: Record<string, any>, ast: Spreadsheet
   return {fill:[...colors.fill],font:[...colors.font],icons:[...icons]};
 }
 
-export function xlsxFilterRgb(style: Record<string, any>, cellColor: boolean) {
+export function xlsxFilterRgb(style: Record<string, any> | undefined, cellColor: boolean) {
   const fill = style?.fill;
   const color = cellColor
     ? (fill?.pattern === 'solid' ? fill.foreground ?? fill.background : fill?.background)

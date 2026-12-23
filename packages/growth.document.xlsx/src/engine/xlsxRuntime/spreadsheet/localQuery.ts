@@ -1,10 +1,14 @@
-import type { OoxmlElementSource } from '@mokrew/document/opc/ooxml/index';
+import {isList} from './array.js';
+import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import {isDeepStrictEqual} from 'node:util';
 import {childOoxmlElements,firstOoxmlElement,getOoxmlAttribute,ooxmlElement,ooxmlName} from '@mokrew/document/opc/ooxml/xmlAst';
 
 export const localQueryNamespace='urn:mokrew:xlsx:local-query:1';
 export type LocalSourceKind='workbook'|'range'|'folder'|'text';
-const kinds=new Set(['workbook','range','folder','text']);
+const sourceKind=(value:unknown):value is LocalSourceKind =>
+  value==='workbook'||value==='range'||value==='folder'||value==='text';
+const record=(value:unknown):value is Record<string,unknown> =>
+  !!value && typeof value==='object' && !isList(value);
 
 function safeName(value:unknown):value is string {
   return typeof value==='string' && !!value.trim() && value.length<=255
@@ -15,8 +19,8 @@ function safeName(value:unknown):value is string {
 // to its data are separate, explicit operations performed by the caller.
 function safeOptions(value:unknown,depth=0):boolean {
   if(depth>12)return false;
-  if(Array.isArray(value))return value.every(v=>safeOptions(v,depth+1));
-  if(value && typeof value==='object')return Object.entries(value).every(([k,v])=>
+  if(isList(value))return value.every(v=>safeOptions(v,depth+1));
+  if(record(value))return Object.entries(value).every(([k,v])=>
     !/^(?:__proto__|prototype|constructor|path|sourcePath|sourceFile|url|token|credentials|password|connectionString)$/iu.test(k)
     && safeOptions(v,depth+1));
   if(typeof value==='string')return !/[\u0000\ufffe\uffff]|(?:^|\s)(?:file:|[a-z]+:\/\/|[a-z]:[\\/]|[/\\]{2}|\.\.[/\\]|\/[^/])/iu.test(value);
@@ -26,8 +30,8 @@ function safeOptions(value:unknown,depth=0):boolean {
 export function localSourceKind(spec:unknown):LocalSourceKind|undefined {
   if(typeof spec!=='string'||spec.length>65536||new TextEncoder().encode(spec).length>65536)return;
   try{
-    const source=JSON.parse(spec);
-    if(source?.version===1 && kinds.has(source.kind) && safeName(source.name) && safeOptions(source))return source.kind;
+    const source:unknown=JSON.parse(spec);
+    if(record(source) && source.version===1 && sourceKind(source.kind) && safeName(source.name) && safeOptions(source))return source.kind;
   }catch{
     // Unknown extension contents remain in the package, never as a runnable source.
   }
@@ -54,20 +58,27 @@ type TextSettings = {
   fixed:boolean; trailingMinus:boolean; types:string[];
 };
 
+function isTextSettings(v:unknown):v is TextSettings {
+  return record(v)&&typeof v.quote==='string'&&['','"',"'"].includes(v.quote)
+    &&typeof v.fixed==='boolean'&&typeof v.collapse==='boolean'&&typeof v.trailingMinus==='boolean'
+    &&isList(v.delimiters)&&v.delimiters.every(ch=>typeof ch==='string')
+    &&isList(v.breaks)&&v.breaks.every(pos=>typeof pos==='number')
+    &&isList(v.types)&&v.types.every(t=>typeof t==='string');
+}
+
 // Keep textPr usable as metadata without resolving a path or delegating
 // to a provider. The full wizard recipe is retained in the owned extension.
 export function localTextProperties(prefix:string,ns:string,spec:string) {
-  const source=JSON.parse(spec);
-  if(source.kind!=='text'||!/\.(?:csv|txt|tsv)$/iu.test(source.name))
+  const source:unknown=JSON.parse(spec);
+  if(!record(source)||source.kind!=='text'||typeof source.name!=='string'||!/\.(?:csv|txt|tsv)$/iu.test(source.name))
     throw new TypeError('本地文本连接只支持 CSV、TSV 和 TXT 文件。');
-  const delimiter=source.delimiter && source.delimiter!=='auto'?source.delimiter:
+  const delimiter=typeof source.delimiter==='string' && source.delimiter && source.delimiter!=='auto'?source.delimiter:
     /\.tsv$/iu.test(source.name)?'\t':',';
-  const options:TextSettings=source.textOptions===undefined?
+  const options:unknown=source.textOptions===undefined?
     {fixed:false,delimiters:[delimiter],collapse:false,quote:'"',trailingMinus:true,breaks:[],types:[]}:source.textOptions;
+  if(!isTextSettings(options))throw new TypeError('本地文本连接的分隔符或列格式无效。');
   const o=options;
-  if(!o||!['','"',"'"].includes(o.quote)||typeof o.fixed!=='boolean'||typeof o.collapse!=='boolean'
-    ||typeof o.trailingMinus!=='boolean'||!Array.isArray(o.delimiters)||!Array.isArray(o.breaks)||!Array.isArray(o.types)
-    ||!o.fixed&&!o.delimiters.length||o.delimiters.length>5||o.breaks.length>=16384||o.types.length>16384
+  if(!o.fixed&&!o.delimiters.length||o.delimiters.length>5||o.breaks.length>=16384||o.types.length>16384
     ||o.delimiters.some(v=>typeof v!=='string'||v.length!==1||/[\r\n\u0000]/u.test(v)||v===o.quote)
     ||o.breaks.some((v,i)=>!Number.isSafeInteger(v)||v<1||v>32767||i>0&&v<=o.breaks[i-1]!)
     ||o.types.some(v=>!textFieldTypes.has(v)))
@@ -83,10 +94,10 @@ export function localTextProperties(prefix:string,ns:string,spec:string) {
   }
   if(o.collapse)settings.consecutive=1;
   if(o.quote!=='"')settings.qualifier=o.quote?"singleQuote":"none";
-  if(source.header!==undefined&&(!Number.isSafeInteger(source.header)||source.header<0||source.header>50000))
+  if(source.header!==undefined&&(typeof source.header!=='number'||!Number.isSafeInteger(source.header)||source.header<0||source.header>50000))
     throw new TypeError('本地文本连接的起始行无效。');
-  if(source.header>1)settings.firstRow=source.header;
-  const element=(key:string,attributes:Record<string,string|number>={},children:unknown[]=[])=>({
+  if(source.header!==undefined&&source.header>1)settings.firstRow=source.header;
+  const element=(key:string,attributes:Record<string,string|number>={},children:OoxmlXmlNode[]=[])=>({
     ...ooxmlElement(ooxmlName(prefix,key,ns)),
     attributes:Object.entries(attributes).map(([k,v])=>({name:ooxmlName('',k,''),value:String(v)})),children,
   });
@@ -105,7 +116,7 @@ export function localQueryNode(node:{name:{namespaceUri:string}}) {
   const ns=node.name.namespaceUri;
   const list=firstOoxmlElement(node,ns,'extLst');
   if(!list)return;
-  const owned=childOoxmlElements(list,ns,'ext').filter((e:unknown)=>getOoxmlAttribute(e as OoxmlElementSource,'','uri')===localQueryNamespace);
+  const owned=childOoxmlElements(list,ns,'ext').filter(e=>getOoxmlAttribute(e,'','uri')===localQueryNamespace);
   if(owned.length!==1)return;
   const recipes=childOoxmlElements(owned[0]!,localQueryNamespace,'source');
   return recipes.length===1 ? recipes[0] : undefined;
@@ -114,7 +125,7 @@ export function localQueryNode(node:{name:{namespaceUri:string}}) {
 export function readLocalQuery(node:{name:{namespaceUri:string}}) {
   const recipe=localQueryNode(node);
   const spec=getOoxmlAttribute(recipe,'','spec');
-  return localSourceKind(spec)?{localSpec:spec as string}:{};
+  return spec!==undefined&&localSourceKind(spec)?{localSpec:spec}:{};
 }
 
 export function localQueryTitle(node:{name:{namespaceUri:string}}) {
@@ -134,14 +145,14 @@ const choices:Record<string,string[]>={
   test:['contains','equals','different','empty','nonempty','above','below'],
   action:['keepTop','keepBottom','removeTop','removeBottom'],style:['trim','lower','upper'],direction:['up','down'],
 };
-function validStep(step:Record<string,unknown>) {
-  if (!step||typeof step.kind!=='string'||!Object.hasOwn(recipes,step.kind))return false;
+function validStep(step:unknown) {
+  if (!record(step)||typeof step.kind!=='string'||!Object.hasOwn(recipes,step.kind))return false;
   const keys=recipes[step.kind]!.split(' ').filter(Boolean);
   return Object.keys(step).length===keys.length+1 && keys.every(key=>{
     const value=step[key];
     if(key==='descending')return typeof value==='boolean';
     if(key==='count')return Number.isSafeInteger(value)&&Number(value)>=0;
-    if(key==='columns')return Array.isArray(value)&&value.length>0&&value.every(s=>typeof s==='string'&&s.trim());
+    if(key==='columns')return isList(value)&&value.length>0&&value.every(s=>typeof s==='string'&&s.trim());
     if(typeof value!=='string')return false;
     if(key==='op')return (step.kind==='group'?['count','sum','average','max','min']:['+','-','*','/']).includes(value);
     if(choices[key])return choices[key].includes(value);
@@ -152,9 +163,10 @@ function validStep(step:Record<string,unknown>) {
 export function validateLocalQueryUpdate(previous:string|undefined,next:string) {
   if(!previous||!localSourceKind(previous)||!localSourceKind(next))
     throw new TypeError('只能修改已保存的本地查询步骤。');
-  const original=JSON.parse(previous),updated=JSON.parse(next);
+  const original:unknown=JSON.parse(previous),updated:unknown=JSON.parse(next);
+  if(!record(original)||!record(updated))throw new TypeError('只能修改已保存的本地查询步骤。');
   const steps=updated.steps;
-  if(!Array.isArray(steps)||steps.length>256||!steps.every(validStep))
+  if(!isList(steps)||steps.length>256||!steps.every(validStep))
     throw new TypeError('本地查询步骤无效。');
   delete original.steps;
   delete updated.steps;

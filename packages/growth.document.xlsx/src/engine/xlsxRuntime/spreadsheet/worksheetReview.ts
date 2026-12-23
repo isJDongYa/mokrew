@@ -11,6 +11,14 @@ export const XLSX_IGNORED_ERROR_BOOLEAN_FIELDS = Object.freeze([
     'evalError', 'twoDigitTextYear', 'numberStoredAsText', 'formula', 'formulaRange',
     'unlockedFormula', 'emptyCellReference', 'listDataValidation', 'calculatedColumn',
 ] as const);
+export function ignoredErrorFlags(read:(key:typeof XLSX_IGNORED_ERROR_BOOLEAN_FIELDS[number])=>boolean) {
+    return {
+        evalError:read('evalError'), twoDigitTextYear:read('twoDigitTextYear'),
+        numberStoredAsText:read('numberStoredAsText'), formula:read('formula'), formulaRange:read('formulaRange'),
+        unlockedFormula:read('unlockedFormula'), emptyCellReference:read('emptyCellReference'),
+        listDataValidation:read('listDataValidation'), calculatedColumn:read('calculatedColumn'),
+    };
+}
 export function parseXlsxWorksheetProtection(element: OoxmlXmlElement | undefined): XlsxWorksheetProtectionModel | undefined {
     if (!element)
         return undefined;
@@ -201,12 +209,10 @@ export function parseXlsxIgnoredErrors(container: OoxmlXmlElement | undefined, n
             throw new Error('XLSX ignoredError sqref is required');
         return Object.freeze({
             id: `${stableSheetId}:ignored-error:${index}`,
-            ...layoutBoolean(element as Parameters<typeof layoutBoolean>[0], 'misleadingFormat'),
+            ...layoutBoolean(element, 'misleadingFormat'),
             index,
             ranges: Object.freeze(parseXlsxSequenceOfReferences(rawRanges)),
-            ...Object.fromEntries(XLSX_IGNORED_ERROR_BOOLEAN_FIELDS.map((field) => [
-                field, booleanAttribute(element, field, false, 'ignoredError'),
-            ])) as Pick<XlsxIgnoredErrorModel, typeof XLSX_IGNORED_ERROR_BOOLEAN_FIELDS[number]>,
+            ...ignoredErrorFlags(field=>booleanAttribute(element, field, false, 'ignoredError')),
         });
     }));
 }

@@ -64,7 +64,7 @@ export function cellAccess(ast:XlsxReadAst,sheet:Worksheet,point:{row:number;col
     const row=sheet.rows[rowOffset(sheet.rows,point.row)];
     const inherited=row?.index===point.row&&row.customFormat ? row.styleIndex : undefined;
     const column=sheet.columnRanges?.findLast(item=>item.min<=point.column&&item.max>=point.column);
-    locked=resolveXlsxCellFormat(ast.textResources?.styles as Record<string, unknown>,inherited??column?.styleIndex??0).protection?.locked!==false;
+    locked=resolveXlsxCellFormat(ast.textResources?.styles,inherited??column?.styleIndex??0).protection?.locked!==false;
   }
   const protectedCell=!sheetCellWritable(active,sheet.protectedRanges??[],point.row,point.column,locked);
   const final=workbookIsFinal(ast.workbook);

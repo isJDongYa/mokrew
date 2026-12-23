@@ -386,6 +386,13 @@ export interface XlsxWebPublishItemModel {
 
 export type XlsxWebSourceType = typeof XLSX_WEB_SOURCE_TYPES[number];
 
+export type XlsxCellPresentation = ReturnType<typeof import('./worksheetModel.js').xlsxCellDisplayPresentation> & {
+  readonly effectiveStyleIndex:number;
+  readonly styleSource:{kind:string;cell?:number;row?:number;column?:number};
+  readonly resolvedStyle: ReturnType<typeof import('./styles.js').resolveXlsxStyle>;
+  readonly styleDiagnostic?: {code:string;value?:string;styleCount?:number;fallback?:number};
+};
+
 export interface XlsxWorksheetModel {
   readonly id: string;
   readonly sheetId: number;
@@ -434,13 +441,13 @@ export interface XlsxWorksheetModel {
   readonly sparklines: readonly XlsxSparklineModel[];
   readonly children: readonly XlsxWorksheetChildModel[];
   layout: Record<string, any> & { rows: Map<number, { row: number; height?: number; hidden?: boolean }> };
-  tables: any[];
-  reviewConversations: any[];
-  cellPresentations: ReadonlyMap<string, any>;
+  readonly tables: readonly import('./table.js').WorksheetTable[];
+  reviewConversations: readonly any[];
+  cellPresentations: ReadonlyMap<string, XlsxCellPresentation>;
   conditionalFormattingExtensionPriorities?: readonly number[];
-  threadedComments: any[];
-  drawings: any[];
-  embeddedObjects?: any[];
+  threadedComments: readonly any[];
+  drawings: readonly any[];
+  embeddedObjects?: readonly any[];
 }
 
 export interface XlsxWorksheetPropertiesModel {

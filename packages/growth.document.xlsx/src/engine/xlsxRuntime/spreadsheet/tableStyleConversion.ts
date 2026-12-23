@@ -10,21 +10,22 @@ import { resolveXlsxCells, resolveXlsxRows, selectedSheetData, updateXlsxWorkshe
 
 // Merge only the missing, newly styled cells and rows into the selected source
 // grid. Do not repeatedly enumerate the worksheet for each blank in a band.
-function insertMissing(parent: OoxmlXmlElement, existing: readonly any[], missing: any) {
+type IndexedElement = {element: OoxmlXmlElement;index:number};
+function insertMissing(parent: OoxmlXmlElement, existing: readonly IndexedElement[], missing: readonly IndexedElement[]) {
     if (!missing.length) return;
     const indices = new Map(existing.map(({element,index}) => [element,index]));
     const children = [];
     let next = 0;
     for (const child of parent.children) {
-        const index = indices.get(child) ?? (child.kind === 'element' ? Infinity : -1);
-        while (next < missing.length && missing[next].index < index) children.push(missing[next++].element);
+        const index = child.kind === 'element' ? indices.get(child) ?? Infinity : -1;
+        while (next < missing.length && missing[next]!.index < index) children.push(missing[next++]!.element);
         children.push(child);
     }
-    while (next < missing.length) children.push(missing[next++].element);
+    while (next < missing.length) children.push(missing[next++]!.element);
     parent.children = children;
 }
 
-export function preserveTableAppearance(entries: Map<string, Uint8Array>, sheet: XlsxWorkbookSheetModel, worksheet: XlsxWorksheetModel, table: Record<string, any>, range: XlsxCellRangeReference) {
+export function preserveTableAppearance(entries: Map<string, Uint8Array>, sheet: XlsxWorkbookSheetModel, worksheet: XlsxWorksheetModel, table: import('./table.js').WorksheetTable, range: XlsxCellRangeReference) {
     if (!table.style) return;
     const parsed = parseXlsxStylesModel(entries);
     const styles = parsed?.cellFormats.length ? parsed : defaultXlsxStylesModel();
@@ -41,12 +42,12 @@ export function preserveTableAppearance(entries: Map<string, Uint8Array>, sheet:
     const rows = resolveXlsxRows(data,ns);
     const rowMap = new Map(rows.map(({index,element}) => [index,element]));
     const rowStyle = new Map(worksheet.rows.filter(r=>r.customFormat).map(r=>[r.index,r.styleIndex]));
-    const colStyle = new Map();
+    const colStyle = new Map<number,number>();
     for (const span of worksheet.columnRanges) {
         if (span.styleIndex === undefined) continue;
         for (let c=Math.max(start.column,span.min);c<=Math.min(end.column,span.max);c++) colStyle.set(c,span.styleIndex);
     }
-    const formats = new Map();
+    const formats = new Map<string,number>();
     const newRows = [];
     let changed = false, expanded = false;
     const create = (parent: OoxmlXmlElement,tag: string,r: string) => ooxmlElement(ooxmlName(parent.name.prefix,tag,ns),
