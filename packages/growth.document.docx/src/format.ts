@@ -16,7 +16,7 @@ import { readDocxAgentOverview, readDocxAgentView } from './engine/docxRuntime/a
 import type { DocxReadAst } from './engine/docxRuntime/ast/agentView.js';
 
 type Word = Parameters<typeof compareWordDocuments>[0];
-type WordSession = Omit<NativeSession, 'ast'> & {
+type WordSession = Omit<NativeSession, 'ast'|'readPreviewResource'> & {
   ast(): DocxReadAst;
   inspectionScope():object;
   publishInspectionCopy(mode:unknown,publish:unknown,signal?:AbortSignal):void;
@@ -31,7 +31,7 @@ type WordSession = Omit<NativeSession, 'ast'> & {
   previewMailMerge(request: Record<string, unknown>, resources: typeof resourceUrl): unknown;
   exportMailMerge(request: Record<string, unknown>, resources: typeof resourceUrl, signal?: AbortSignal): unknown;
   previewReferencedWord(request: Record<string, unknown>): unknown;
-  readPreviewResource(resourceId:string): {bytes:Uint8Array};
+  readPreviewResource(resourceId:string): import('@mokrew/contracts/document-engine').DocumentAsset;
   closeLayoutView(viewId?:string):void;
   scheduleWordFieldLayout(command: unknown, resources: typeof resourceUrl, signal?: AbortSignal, viewId?: unknown): Promise<unknown>;
 };

@@ -49,11 +49,7 @@ export function extractPdfStreamFilters(document: PdfDocumentModel): PdfStreamFi
     return Array.from(document.objects.values())
         .filter((object) => isPdfStream(object.value))
         .map((object) => ({
-        ref: pdfStructureRefKey({
-            kind: 'ref' as const,
-            objectNumber: object.objectNumber,
-            generationNumber: object.generationNumber,
-        }) ?? `${object.objectNumber}:${object.generationNumber}`,
+        ref: pdfStructureRefKey(object) ?? `${object.objectNumber}:${object.generationNumber}`,
         filters: streamFilterSteps(document, object.value),
     }))
         .sort((a, b) => {

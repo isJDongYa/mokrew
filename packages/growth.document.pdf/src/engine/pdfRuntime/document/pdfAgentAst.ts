@@ -108,7 +108,7 @@ function expand(value:unknown, request:Record<string,unknown>, changed?:boolean)
 // Raw inspection can locate any instruction. Only an actual, unique editable
 // text run can confer a writable target, including when looking up by node ID.
 function textTargets(ast:PdfAst,ref:PdfRef,options:Options) {
-  let allowed:Map<string,Record<string,unknown>>|undefined;
+  let allowed:Map<string,import('../pdfTypes.js').PdfTextEditTarget>|undefined;
   return (nodeId:string,operand:number)=>{
     if (!allowed) {
       allowed=new Map();

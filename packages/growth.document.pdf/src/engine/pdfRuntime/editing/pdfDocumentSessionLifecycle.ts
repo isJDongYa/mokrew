@@ -162,9 +162,11 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
 
     // A stored command already owns its original timestamps, including the
     // absence of a timestamp on older commands. Never consult today's clock.
-    replay(command: PdfEditParameters) { return this.apply(command, true); }
+    replay(command: PdfEditParameters) { return this.#apply(command, true); }
 
-    apply(command: PdfEditParameters, replay = false) {
+    apply(command: PdfEditParameters) { return this.#apply(command, false); }
+
+    #apply(command: PdfEditParameters, replay: boolean) {
       const before = this.requireAst();
       const {ast:after,replayCommand,structuralChanges,affectedPages,changes,pageRelations}=this.stage(command, replay);
       if (before === after) return Object.freeze({ changed: false, revision: before.revision });

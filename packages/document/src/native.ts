@@ -30,10 +30,10 @@ export type NativeSession = {
   readWorkbookPage?(request: DocumentFields): unknown;
   readWorkbookView?(request: DocumentFields): unknown;
   readWorkbookWindow?(request: DocumentFields, signal?: AbortSignal): Promise<unknown>;
-  readPreviewResource?(id: string): DocumentAsset;
+  readPreviewResource?(id: string): DocumentAsset | undefined;
   preview?(options?: DocumentFields): unknown;
   projectionGuard?(request: DocumentFields): ((result: unknown) => void) | undefined;
-  ast?(): { model?: unknown };
+  ast?(): { model?: unknown } | undefined;
   // Recovery marks the history position reached by replay. Publication
   // consumes the format's receipt for a particular ordinary compilation.
   restoreCleanCursor(): void;

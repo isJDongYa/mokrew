@@ -70,7 +70,7 @@ function appendPdfTextItem(context: PdfTextShowingContext, rawText: string, text
     const paintMode = textState.renderingMode;
     const restriction = pdfNativeTextEditRestriction(font, decoded, paintMode) ?? context.textRestriction;
     let offset=0;
-    const compound=decoded.glyphs.some(glyph=>glyph.text.length>1) ? decoded.glyphs.flatMap(glyph=>{
+    const compound=decoded.glyphs.some(glyph=>glyph.text.length>1) ? decoded.glyphs.flatMap<[number,number]>(glyph=>{
         const first=offset;
         offset+=glyph.text.length;
         return offset>first+1 ? [[first,offset]] : [];

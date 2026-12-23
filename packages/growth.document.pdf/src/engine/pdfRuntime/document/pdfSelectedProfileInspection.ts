@@ -72,10 +72,10 @@ export async function inspectSelectedPdfProfile(document: PdfDocumentModel, labe
     let checks;
     if (label === 'PDF/UA-2') checks = pdfDeclaredProfileChecks(document,[{label}],logical,new Map());
     else {
-        const invalid = elements.filter(tag => tag.effectiveRole!.cycle
-            || !isStandardPdfStructureRole(tag.effectiveRole!.role,'PDF1.7') || tag.namespace && (tag.namespace as Record<string, any>).standard !== 'PDF1.7');
-        const rankedHeadings = elements.filter(tag=>/^H[1-6]$/u.test(tag.effectiveRole!.role));
-        const genericHeadings = elements.filter(tag=>tag.effectiveRole!.role==='H');
+        const invalid = elements.filter(tag => tag.effectiveRole?.cycle
+            || !isStandardPdfStructureRole(tag.effectiveRole?.role ?? '','PDF1.7') || tag.namespace && tag.namespace.standard !== 'PDF1.7');
+        const rankedHeadings = elements.filter(tag=>/^H[1-6]$/u.test(tag.effectiveRole?.role ?? ''));
+        const genericHeadings = elements.filter(tag=>tag.effectiveRole?.role==='H');
         checks = [
             { label, code:'pdfua2-structure-tree', passed:elements.length > 0 },
             { label, code:'pdfua2-structure-types', passed:elements.length > 0 && !invalid.length, objects:invalid.map(tag=>tag.id) },
@@ -89,6 +89,6 @@ export async function inspectSelectedPdfProfile(document: PdfDocumentModel, labe
     checks.push({ label, code:'pdfua-structure-links', passed:elements.length > 0 && !broken.length, objects:broken.map(tag=>tag.id) });
     if (hierarchy) checks.push({ label, code:'pdfua2-structure-hierarchy', passed:hierarchy.passed! });
     return { label, checks, elements:elements.map(tag=>({
-        id:tag.id, ref:tag.ref, role:tag.effectiveRole!.role, title:tag.title, description:tag.alternateDescription,
+        id:tag.id, ref:tag.ref, role:tag.effectiveRole?.role, title:tag.title, description:tag.alternateDescription,
     })), ...(hierarchy ? { hierarchy } : {}) };
 }

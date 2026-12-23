@@ -216,7 +216,7 @@ export interface ParsedPdfDocument {
   inspectGlyphs?: boolean;
   slideObjects?: boolean;
   measureInk?: boolean;
-  astPages?: Record<string, any>;
+  astPages?: import('./document/pdfDocumentAst.js').PdfDocumentAst['pages'];
   model?: import('./document/pdfDocumentModel.js').PdfDocumentModel;
 }
 
@@ -774,16 +774,21 @@ export interface PdfStructureClassMapEntrySnapshot {
   attributes?: PdfStructureAttributeSnapshot[];
 }
 
+export type PdfStructureValue = PdfValue | undefined | {ref?:string} | PdfStructureValue[] | { [name:string]:PdfStructureValue };
+
 export interface PdfStructureAttributeSnapshot {
   ref?: string;
   owner?: string;
   revision?: number;
   keys: string[];
   valueTypes: Record<string, string>;
-  values?: any;
+  values: Record<string,PdfStructureValue>;
+  resolvedValues?:Record<string,PdfStructureValue>;
+  namespace?:PdfStructureNamespaceSnapshot;
 }
 
 export interface PdfStructureElementSnapshot {
+  treeParentId?:string;
   mismatchedParent?: boolean;
   effectiveLanguage?: string;
   id: string;
@@ -801,11 +806,13 @@ export interface PdfStructureElementSnapshot {
   attributes?: PdfStructureAttributeSnapshot[];
   namespace?: PdfStructureNamespaceSnapshot;
   kids: PdfStructureKidSnapshot[];
-  effectiveRole?: Record<string, any>;
+  effectiveRole?:ReturnType<typeof import('./document/pdfLogicalStructure.js').effectiveRole>;
+  effectiveAttributes?:import('./document/pdfEffectiveAttributes.js').Effective[];
   noteType?: string;
 }
 
 export interface PdfStructureNamespaceSnapshot {
+  standard?:string;
   ref?: string;
   name?: string;
 }
@@ -813,8 +820,8 @@ export interface PdfStructureNamespaceSnapshot {
 export type PdfStructureKidSnapshot =
   | { kind: "unresolved"; ref?: string }
   | { kind: 'element'; ref?: string; type?: string }
-  | { kind: 'marked-content'; mcid: number; pageRef?: string }
-  | { kind: 'mcid'; mcid: number }
+  | { kind: 'marked-content'; mcid: number; pageRef?: string; streamRef?:string }
+  | { kind: 'mcid'; mcid: number; pageRef?:string; streamRef?:string }
   | { kind: 'object'; ref?: string; pageRef?: string };
 
 export interface PdfParentTreeSnapshot {
@@ -822,6 +829,7 @@ export interface PdfParentTreeSnapshot {
 }
 
 export interface PdfParentTreeEntrySnapshot {
+  slots?:(string|null)[];
   key: number;
   valueType: string;
   elementRefs: string[];
@@ -1629,7 +1637,7 @@ export interface PdfPageInterpretation {
   renderResources: PdfRenderResourcesSnapshot;
   renderOps: PdfRenderOpSnapshot[];
   operations: PdfPageOperationSnapshot[];
-  unreadableContent?: boolean | string;
+  unreadableContent?: string;
   pathHits?: PdfPathHit[];
   formHits?: PdfFormHit[];
   hiddenAnnotations?: Set<string>;
@@ -1649,7 +1657,14 @@ type PdfTextOrigin = {
 };
 type PdfTextSelection = PdfAstSelection & {textOperandIndex:number;start:number;end:number};
 type PdfDecorations = {underline?:boolean; strike?:boolean};
-export interface PdfTextItemSnapshot {
+export interface PdfTextItemSnapshot extends PdfPageTextItemLike {
+  writingMode?:number;
+  readingBaseline?:number[];
+  readingRegion?:'side-column'|'vertical';
+  readingColumn?:number;
+  groupingConflict?:'overlap';
+  structureElementId?:string;
+  alternateDescription?:string;
   language?:string;
   astSelection?:PdfTextSelection;
   nativeText?:string;
@@ -1659,7 +1674,7 @@ export interface PdfTextItemSnapshot {
   shaped?:boolean;
   clusters?:{start:number; end:number; glyphStart:number; glyphEnd:number; text:string;
     glyphs:{origin:number[]; width:number; code?:string}[]}[];
-  compoundGlyphRanges?:number[][];
+  compoundGlyphRanges?:[number,number][];
   style?:PdfDecorations & {color:number[]; strokeColor:number[]; fontSize:number; charSpacing:number; wordSpacing:number; scale:number; rise:number};
   editorAppearance?:PdfDecorations & {fontName?:string; color:number[]; opacity:number; spacing:number; risePoints?:number; bold:boolean; italic:boolean};
   text: string;
@@ -2091,7 +2106,8 @@ export interface PdfPageTextItemLike {
   text: string;
   y: number;
   height: number;
-  layoutBreak?: any;
+  source?:string;
+  layoutBreak?:import('./document/pdfReadingEvidence.js').TextLayoutBreak;
   readingLine?: number;
   spaceBefore?: boolean;
 }

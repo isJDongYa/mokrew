@@ -23,14 +23,14 @@ type Run = {
   glyphs?:{start:number;end:number}[];
   compoundGlyphRanges?:[number,number][];
   glyphPositions?:Request[]; verticalGlyphs?:{start:number;end:number;points:number[]}[];
-  source?:string; style?:Request; ocrBlock?:unknown; astSelection?:Request; contentSource?:Request; editTarget?:Request;
+  source?:string; style?:Request; ocrBlock?:unknown; astSelection?:Request; contentSource?:Request; editTarget?:import('../pdfTypes.js').PdfTextEditTarget;
   nativeSources?:{selection?:Request;origin?:Request}[];
   shaped?:boolean;clusters?:Request[];split?:{basis:string;operand:Request;start:number;end:number};
   structureElementId?:string; readingColumn?:number; spaceBefore?:boolean; transform?:number[]; paintsVisibleInk?:boolean;
   readingBaseline?:number[];groupingConflict?:string;readingRegion?:string;
-  layoutBreak?:{group:string;index:number;before:string;after?:string;params?:Request[]};
+  layoutBreak?:import('./pdfReadingEvidence.js').TextLayoutBreak;
   language?:string; vectorAlternative?:{nodeId?:string;streamRef?:string;operatorIndex?:number;segments:number};
-  nativeEditRestriction?:string; advances?:[string,number,number][]; sourceCodes?:{hex:string;unicodeMapped:boolean}[];
+  nativeEditRestriction?:string; advances?:[string,number,number][]; sourceCodes?:import('../pdfTypes.js').PdfTextItemSnapshot['sourceCodes'];
 };
 type Element = {id:string; type:string; treeParentId?:string; effectiveRole?:{role:string}};
 
@@ -658,7 +658,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
         : contents!==null && typeof contents==='object';
       if (!result.textItems.length && !result.images?.length && !result.operations?.length && !annotations.length
         && !hasContents) emptyPages.push(page);
-      const ordered=orderPdfPageText(selected,result.textItems,structure.logicalStructure,result.operations as Parameters<typeof orderPdfPageText>[3],request.order==='geometry');
+      const ordered=orderPdfPageText(selected,result.textItems,structure.logicalStructure,result.operations,request.order==='geometry');
       const textItem=(run:Run)=>{
         const box=bounds(run);
         const language=run.language ?? (run.structureElementId?languages.get(run.structureElementId):undefined) ?? structure.documentLanguage;

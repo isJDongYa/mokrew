@@ -8,7 +8,7 @@ export function classifyPdfPage(hasText: boolean, imageCount: number): PdfPageKi
         return 'image-heavy';
     return 'empty';
 }
-export function composePdfPageText(textItems: PdfPageTextItemLike[], visit?: (...args: any[]) => any): string {
+export function composePdfPageText<T extends PdfPageTextItemLike>(textItems: T[], visit?: (item:T,index:number,start:number)=>void): string {
     let output = '';
     let previous: PdfPageTextItemLike | null = null;
     for (const [index, item] of textItems.entries()) {
@@ -16,7 +16,7 @@ export function composePdfPageText(textItems: PdfPageTextItemLike[], visit?: (..
             continue;
         }
         const layout=item.layoutBreak;
-        const continuous=layout && previous?.layoutBreak?.group===layout.group && previous!.layoutBreak.index+1===layout.index;
+        const continuous=layout && previous?.layoutBreak?.group===layout.group && previous.layoutBreak.index+1===layout.index;
         if (continuous) output+=layout.before;
         else if (previous) {
             const lineThreshold = Math.max(2, Math.min(previous.height || 0, item.height || 0) * 0.6);
@@ -36,16 +36,16 @@ export function composePdfPageText(textItems: PdfPageTextItemLike[], visit?: (..
 }
 
 export function searchPdfPageText(textItems: PdfPageTextItemLike[], pattern: RegExp, limit: number) {
-    const segments: Record<string, any>[] = [];
+    const segments: {index:number;start:number;end:number;source:"ocr"|"native"}[] = [];
     const text = composePdfPageText(textItems,(item,index: number,start)=>{
         segments.push({ index,start,end:start+item.text.length,source:item.source==='ocr' ? 'ocr' : 'native' });
     });
-    const hits = [];
+    const hits:{range:[number,number,number,number];source:'native'|'ocr'|'mixed';excerpt:string}[] = [];
     let first = 0;
     for (const match of text.matchAll(pattern)) {
         if (hits.length>=limit) return { hits,truncated:true };
         const start = match.index, end = start+match[0].length;
-        while ((segments[first] as { end: number })?.end<=start) first++;
+        while ((segments[first]?.end ?? Infinity)<=start) first++;
         const from = segments[first];
         if (!from || from.start>start) continue;
         let last = first;

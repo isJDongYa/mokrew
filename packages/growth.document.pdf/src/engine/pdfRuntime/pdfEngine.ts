@@ -1,3 +1,4 @@
+import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfEnvironment } from './pdfTypes.js';
 import type {
   ParsedPdfDocument, ParsedPdfPage, PdfDocumentSnapshot, PdfFontResourceBuffer,
@@ -13,7 +14,7 @@ import { readPdfPageMeasurements } from './document/pdfAnnotationMeasurement.js'
 import { createPdfGlyphResourceRegistry } from './content/pdfGlyphResourceRegistry.js';
 import { createPdfImageEncodingContext, decodePdfStream, } from './content/pdfStreamContexts.js';
 import { createParsedPdfDocumentFromModel } from './document/pdfParsedDocument.js';
-import { assertPdfDocumentAst, createPdfDocumentAst, parsePdfDocumentAst, readPdfDocumentContentStreamAst } from './document/pdfDocumentAst.js';
+import { type PdfDocumentAst, assertPdfDocumentAst, createPdfDocumentAst, parsePdfDocumentAst, readPdfDocumentContentStreamAst } from './document/pdfDocumentAst.js';
 import { normalizePdfPageLimit, normalizePdfPageOffset, selectPdfPageWindow, } from './document/pdfPageSelection.js';
 import { classifyPdfPage, composePdfPageText, searchPdfPageText } from './document/pdfPageSnapshot.js';
 import { mergePdfPreviewTextItems } from './display/pdfPreviewTextLayer.js';
@@ -34,7 +35,7 @@ import { canonicalPdfStreamFilterName } from './filters/pdfFilters.js';
 import { summarizePdfAccess } from './document/pdfDocumentAccess.js';
 import { resolvePdfStreamStorage } from './filters/pdfEmbeddedStreamData.js';
 import { projectPdfTextBlocks } from './editing/pdfTextBlockGeometry.js';
-export function createPdfRenderDocument(ast: Record<string, any>, canonicalEditTargets = false) {
+export function createPdfRenderDocument(ast: PdfDocumentAst, canonicalEditTargets = false) {
     assertPdfDocumentAst(ast);
     const { model, documentId, revision } = ast;
     return {
@@ -48,11 +49,13 @@ export function createPdfRenderDocument(ast: Record<string, any>, canonicalEditT
     };
 }
 
-function createDocumentSnapshot(filePath: string, document: ParsedPdfDocument, options: ReadPdfOptions = {}, glyphResources: PdfGlyphResourceRegistry = createPdfGlyphResourceRegistry()): PdfDocumentSnapshot {
+type RenderDocument=ReturnType<typeof createPdfRenderDocument>;
+
+function createDocumentSnapshot(filePath: string, document: RenderDocument, options: ReadPdfOptions = {}, glyphResources: PdfGlyphResourceRegistry = createPdfGlyphResourceRegistry()): PdfDocumentSnapshot {
     const pageOffset = normalizePdfPageOffset(options.pageOffset);
     const pageLimit = normalizePdfPageLimit(options.pageLimit);
     const pageSelection = (page: PdfPageModel) => {
-        const nodeId = document.astPages![page.pageNumber - 1]?.meta?.nodeId;
+        const nodeId = document.astPages[page.pageNumber - 1]?.meta?.nodeId;
         return nodeId ? { ...document.astRevision, nodeId } : undefined;
     };
     // A print viewport is a projection. The original AST, including an
@@ -71,7 +74,7 @@ function createDocumentSnapshot(filePath: string, document: ParsedPdfDocument, o
         const page=project(original);
         const astSelection = pageSelection(page);
         const size = pageSize(page);
-        const presentation = extractPdfPagePresentation(document as typeof document & PdfDocumentModel, page.dict, document.structure.namedDestinations,
+        const presentation = extractPdfPagePresentation(document.model, page.dict, document.structure.namedDestinations,
             page.inheritance.ancestors, document.version!);
         return {
             pageNumber: page.pageNumber,
@@ -99,18 +102,18 @@ function createDocumentSnapshot(filePath: string, document: ParsedPdfDocument, o
             glyphResources,
             options.environmentBonds,
             options.layers,
-            options.textHitGeometry ? 'hit' : options.textGeometry as string | undefined,
+            options.textHitGeometry ? 'hit' : options.textGeometry,
             undefined,
             blockRuns && (run => blockRuns.push(run)),
         );
-        if (interpretation.unreadableContent) throw new Error(interpretation.unreadableContent as string);
+        if (interpretation.unreadableContent) throw new Error(interpretation.unreadableContent);
         const size = pageSize(page);
-        const reading=orderPdfPageText(page,interpretation.textItems,document.structure.logicalStructure,interpretation.operations as Parameters<typeof orderPdfPageText>[3]);
+        const reading=orderPdfPageText(page,interpretation.textItems,document.structure.logicalStructure,interpretation.operations);
         const text = composePdfPageText(reading.items);
         // Logical reading excludes pagination artifacts. Keep an independent
         // display projection for selecting the authored stationery on paper.
         const artifacts=interpretation.textItems.filter(item=>item.semanticTag?.artifact);
-        const owned=artifacts.length?readPdfPageDecorations(document.model!,page):[];
+        const owned=artifacts.length?readPdfPageDecorations(document.model,page):[];
         const groups=new Map(owned.map(item=>[item.ref.join(':'),item.decoration]));
         const stationery=artifacts.flatMap(item=>{
             const streamKey=item.contentSource?.streamReference?.join(':');
@@ -120,13 +123,13 @@ function createDocumentSnapshot(filePath: string, document: ParsedPdfDocument, o
             return [{...shown,decoration,nativeEditRestriction:'page-decoration'}];
         });
         const measurements=readPdfPageMeasurements(document,page.dict);
-        const records = blockRuns ? projectPdfTextBlocks(document.model as PdfDocumentModel,page,blockRuns,document.astRevision!) : [];
+        const records = blockRuns ? projectPdfTextBlocks(document.model,page,blockRuns,document.astRevision) : [];
         const textBlockKey = (nodeId: string, operand: number) => nodeId + ':' + operand;
         const textBlockIds = new Map(records.flatMap(block => block.members.map(member =>
             [textBlockKey(member.nodeId,member.operand), { id:block.id,start:(member as typeof member & { start: number }).start,end:(member as typeof member & { end: number }).end }])));
-        const textItems = records.length ? reading.items.map((item: Record<string, any>) => {
+        const textItems = records.length ? reading.items.map((item) => {
             const target = item.editTarget;
-            const member = target && textBlockIds.get(textBlockKey(target.nodeId,target.textOperandIndex));
+            const member = target?.nodeId && textBlockIds.get(textBlockKey(target.nodeId,target.textOperandIndex));
             return member ? { ...item, textBlockId:member.id, textBlockStart:member.start, textBlockEnd:member.end } : item;
         }) : reading.items;
         return {
@@ -162,7 +165,7 @@ function createDocumentSnapshot(filePath: string, document: ParsedPdfDocument, o
             operations: interpretation.operations,
             ...(interpretation.pathHits ? {pathHits:interpretation.pathHits} : {}),
             ...(interpretation.formHits ? {formHits:interpretation.formHits} : {}),
-            markedContent: pdfPageMarkedContent(page, interpretation.operations, document.structure.logicalStructure,document.model as PdfDocumentModel),
+            markedContent: pdfPageMarkedContent(page, interpretation.operations, document.structure.logicalStructure,document.model),
         };
     });
     return {
@@ -235,16 +238,17 @@ export async function readPdfDocumentBuffer(filePath: string, buffer: Buffer, op
     const ast = parsePdfDocumentAst(buffer, { ...options, repairPageTree: false });
     return createDocumentSnapshot(filePath, createPdfRenderDocument(ast), options);
 }
-export async function readPdfDocumentModel(filePath: string, model: PdfDocumentModel, options: Record<string, any> = {}) {
+export async function readPdfDocumentModel(filePath: string, model: PdfDocumentModel, options: ReadPdfOptions & {documentId?:string} = {}) {
     const ast = createPdfDocumentAst(model, { documentId:options.documentId, repairPageTree:false });
     return createDocumentSnapshot(filePath, createPdfRenderDocument(ast), options);
 }
 // Only completed buffers count towards the byte limit. A pending request is
 // shared, and discarding its cache entry never invalidates the caller's result.
-class PdfResourceCache {
+type ImageCache=WeakMap<PdfStreamValue, WeakRef<Buffer>>;
+class PdfResourceCache<T extends PdfFontResourceBuffer | PdfImageResourceBuffer> {
     declare readonly capacity: number;
     declare readonly byteLimit: number;
-    entries = new Map();
+    readonly entries = new Map<string,{bytes:number;pending:Promise<T>}>();
     bytes = 0;
     evictions = 0;
     constructor(capacity: number,byteLimit: number) {
@@ -253,30 +257,34 @@ class PdfResourceCache {
     }
     trim() {
         while (this.entries.size>this.capacity || this.bytes>this.byteLimit) {
-            const key=this.entries.keys().next().value;
-            this.bytes-=this.entries.get(key).bytes;
+            const oldest=this.entries.entries().next();
+            if(oldest.done)break;
+            const [key,entry]=oldest.value;
+            this.bytes-=entry.bytes;
             this.entries.delete(key);
             this.evictions++;
         }
     }
-    read(key: string,load: any,stage: string) {
+    read(key: string,load: ()=>T,stage: 'font'|'image') {
         const prior=this.entries.get(key);
         if (prior) {
             this.entries.delete(key);
             this.entries.set(key,prior);
             return prior.pending;
         }
-        const entry={bytes:0,pending:Promise.resolve().then(load).catch(cause=>{
-            if(cause?.name==='AbortError' || cause?.code==='PDF_PARSE_LIMIT') throw cause;
+        const entry={bytes:0,pending:Promise.resolve().then(load).catch((cause:unknown)=>{
+            if(cause && typeof cause==='object' && (
+                ('name' in cause && cause.name==='AbortError') || ('code' in cause && cause.code==='PDF_PARSE_LIMIT'))) throw cause;
+            const message=cause && typeof cause==='object' && 'message' in cause ? String(cause.message ?? '') : '';
             const label=stage==='font'?'字体':'图像';
-            throw Object.assign(new Error('PDF '+label+'资源 '+key+' 读取失败。其他资源可继续读取。'+(cause?.message??''),{cause}),
+            throw Object.assign(new Error('PDF '+label+'资源 '+key+' 读取失败。其他资源可继续读取。'+message,{cause}),
                 {code:'PDF_RESOURCE_DECODE',stage,resourceId:key,recovery:'retry-resource'});
         })};
         this.entries.set(key,entry);
         this.trim();
         void entry.pending.then(result=>{
             if (this.entries.get(key)!==entry) return;
-            entry.bytes=(result as typeof result & { buffer: Record<string, any> }).buffer?.byteLength ?? (result as typeof result & { bytes: Record<string, any> }).bytes?.byteLength ?? 0;
+            entry.bytes=result.buffer.byteLength;
             this.bytes+=entry.bytes;
             this.trim();
         },()=>{
@@ -295,12 +303,12 @@ class PdfResourceCache {
 }
 class ParsedPdfPreviewDocumentSource {
     filePath: string;
-    document: ParsedPdfDocument;
-    options;
+    document: RenderDocument;
+    options:ReadPdfOptions;
     glyphResources = createPdfGlyphResourceRegistry();
-    fontResources = new PdfResourceCache(32,32*1024*1024);
-    imageResources = new PdfResourceCache(8,64*1024*1024);
-    sharedImages = new WeakMap();
+    fontResources = new PdfResourceCache<PdfFontResourceBuffer>(32,32*1024*1024);
+    imageResources = new PdfResourceCache<PdfImageResourceBuffer>(8,64*1024*1024);
+    sharedImages:ImageCache = new WeakMap();
     resourceUsage() {
         return {fonts:this.fontResources.usage(),images:this.imageResources.usage(),glyphs:this.glyphResources.version};
     }
@@ -310,7 +318,7 @@ class ParsedPdfPreviewDocumentSource {
         this.sharedImages = new WeakMap();
         this.glyphResources=createPdfGlyphResourceRegistry();
     }
-    constructor(filePath: string, document: ParsedPdfDocument, options: ReadPdfOptions) {
+    constructor(filePath: string, document: RenderDocument, options: ReadPdfOptions) {
         this.filePath = filePath;
         this.document = document;
         this.options = options;
@@ -322,18 +330,20 @@ class ParsedPdfPreviewDocumentSource {
     }
     comparisonSnapshot(page: number, imageUrlBuilder: (_path: string, id: string) => string) {
         const options = { ...this.options, pageOffset: page - 1, pageLimit: 1, textGeometry: true };
-        const snapshot = createDocumentSnapshot(this.filePath, this.document, options as ReadPdfOptions, this.glyphResources);
+        const snapshot = createDocumentSnapshot(this.filePath, this.document, options, this.glyphResources);
         return {
             preview: createPdfPreviewSnapshotFromDocumentSnapshot(snapshot, this.filePath, imageUrlBuilder, this.glyphResources.snapshotSince(0), options),
             runs: snapshot.pages[0]?.textItems ?? [],
         };
     }
     readTextPages(query?: string, pageNumbers?: unknown, unreadable?: number[], search?: { truncated:boolean; signal?:AbortSignal; remaining?:number; matchCase?:boolean; wholeWord?:boolean }) {
-        if (pageNumbers !== undefined && (!Array.isArray(pageNumbers) || !pageNumbers.length
-            || pageNumbers.some(page => !Number.isSafeInteger(page) || page < 1 || page > this.document.pages.length))) {
+        const validSelection=(input:unknown):input is number[]=>Array.isArray(input) && input.length>0
+            && input.every(page=>typeof page==='number' && Number.isSafeInteger(page) && page>=1 && page<=this.document.pages.length);
+        if (pageNumbers !== undefined && !validSelection(pageNumbers)) {
             throw new RangeError('PDF text export requires a valid page selection');
         }
-        const selected = pageNumbers === undefined ? this.document.pages : [...new Set<number>(pageNumbers as number[])].sort((a,b)=>a-b).map(n=>this.document.pages[n-1]);
+        const selected = pageNumbers === undefined ? this.document.pages :
+            [...new Set(pageNumbers)].sort((a,b)=>a-b).map(n=>pdfPageAt(this.document.pages,n));
         const terms = typeof query === 'string' ? query.toLocaleLowerCase() : undefined;
         const source = search && query?.trim() ? query.trim().split(/\s+/u)
             .map(term=>term.replace(/[.*+?^${}()|[\]\\]/gu,'\\$&')).join('\\s+') : undefined;
@@ -344,33 +354,33 @@ class ParsedPdfPreviewDocumentSource {
             search?.signal?.throwIfAborted();
             let interpreted;
             try {
-                interpreted = interpretPdfPage(this.filePath, this.document, page!, this.glyphResources, this.options.environmentBonds, this.options.layers);
-                if (interpreted.unreadableContent) throw new Error(interpreted.unreadableContent as string);
+                interpreted = interpretPdfPage(this.filePath, this.document, page, this.glyphResources, this.options.environmentBonds, this.options.layers);
+                if (interpreted.unreadableContent) throw new Error(interpreted.unreadableContent);
             } catch (error) {
                 if (!unreadable) throw error;
-                unreadable.push(page!.pageNumber);
+                unreadable.push(page.pageNumber);
                 continue;
             }
-            const reading=orderPdfPageText(page,interpreted.textItems,this.document.structure.logicalStructure,interpreted.operations as Parameters<typeof orderPdfPageText>[3]);
+            const reading=orderPdfPageText(page,interpreted.textItems,this.document.structure.logicalStructure,interpreted.operations);
             if (pattern && search) {
                 const {hits,truncated}=searchPdfPageText(mergePdfPreviewTextItems(reading.items),pattern,(search.remaining??10000)-text.length);
-                text.push(...hits.map(hit=>({page:page!.pageNumber,...hit})));
+                text.push(...hits.map(hit=>({page:page.pageNumber,...hit})));
                 search.truncated=truncated;
                 if (truncated) break;
                 continue;
             }
             const value = composePdfPageText(reading.items);
-            if (terms === undefined) { text.push({ page: page!.pageNumber, text: value }); continue; }
+            if (terms === undefined) { text.push({ page: page.pageNumber, text: value }); continue; }
             if (!value.toLocaleLowerCase().includes(terms)) continue;
             const ocr = interpreted.textItems.filter(item => item.source === 'ocr');
             const fromOcr = ocr.length && composePdfPageText(ocr).toLocaleLowerCase().includes(terms);
-            const fromNative = !fromOcr || composePdfPageText(reading.items.filter((item: Record<string, any>) => item.source !== 'ocr')).toLocaleLowerCase().includes(terms);
-            text.push({ page: page!.pageNumber, text: value, ...(fromOcr ? { source: fromNative ? 'mixed' : 'ocr' } : {}) });
+            const fromNative = !fromOcr || composePdfPageText(reading.items.filter((item) => item.source !== 'ocr')).toLocaleLowerCase().includes(terms);
+            text.push({ page: page.pageNumber, text: value, ...(fromOcr ? { source: fromNative ? 'mixed' : 'ocr' } : {}) });
         }
         return text;
     }
     readFormData() {
-        return serializePdfXfdfFields(this.document.structure.formFields,this.document.model as PdfDocumentModel | undefined);
+        return serializePdfXfdfFields(this.document.structure.formFields,this.document.model);
     }
     readAnnotationData(selection: import('./editing/pdfAnnotationInterchange.js').AnnotationExport) {
         return exportPdfAnnotations(this.document, selection, this.filePath.split(/[\\/]/u).at(-1) || 'Document.pdf');
@@ -384,7 +394,7 @@ class ParsedPdfPreviewDocumentSource {
     readEncodedImageResourceBuffer(resourceId: string) {
         const { stream, parsedResource, inline } = resolvePdfImageStream(this.document, resourceId);
         if (stream.dict.entries.F !== undefined) throw new Error('外部图像流不可直接提取');
-        if (this.document.model!.security.encrypted && summarizePdfAccess(this.document.model as PdfDocumentModel)?.copy!==true) {
+        if (this.document.model.security.encrypted && summarizePdfAccess(this.document.model)?.copy!==true) {
             throw new Error('PDF 不允许复制图片');
         }
         return { buffer:Buffer.from(stream.data), ref:parsedResource, inline:!!inline,
@@ -421,11 +431,11 @@ export function createPdfPreviewDocumentSource(filePath: string, buffer: Uint8Ar
     const ast = parsePdfDocumentAst(buffer, { ...options, repairPageTree: false });
     return new ParsedPdfPreviewDocumentSource(filePath, createPdfRenderDocument(ast), options);
 }
-export function createPdfPreviewDocumentSourceFromModel(filePath: string, model: PdfDocumentModel, options: Record<string, any> = {}) {
+export function createPdfPreviewDocumentSourceFromModel(filePath: string, model: PdfDocumentModel, options: ReadPdfOptions & {documentId?:string} = {}) {
     const ast = createPdfDocumentAst(model, { documentId:options.documentId, repairPageTree:false });
     return new ParsedPdfPreviewDocumentSource(filePath, createPdfRenderDocument(ast), options);
 }
-export function createPdfPreviewDocumentSourceFromAst(filePath: string, ast: Record<string, any>, options: Record<string, any> = {}, editable = true) {
+export function createPdfPreviewDocumentSourceFromAst(filePath: string, ast: PdfDocumentAst, options: ReadPdfOptions & {documentId?:string} = {}, editable = true) {
     return new ParsedPdfPreviewDocumentSource(filePath, createPdfRenderDocument(ast, editable), options);
 }
 function readPdfFontResourceFromDocument(filePath: string, document: ParsedPdfDocument, resourceId: string): PdfFontResourceBuffer {
@@ -494,7 +504,7 @@ function resolvePdfImageStream(document: ParsedPdfDocument, resourceId: string) 
     }
     return { parsedResource, stream };
 }
-function readPdfImageResourceFromDocument(filePath: string, document: ParsedPdfDocument, resourceId: string, environmentBonds: PdfEnvironment | undefined, sharedImages: WeakMap<object, any>): PdfImageResourceBuffer {
+function readPdfImageResourceFromDocument(filePath: string, document: ParsedPdfDocument, resourceId: string, environmentBonds: PdfEnvironment | undefined, sharedImages: ImageCache): PdfImageResourceBuffer {
     const { parsedResource, stream, inline } = resolvePdfImageStream(document, resourceId);
     const resources = document.pages[parsedResource.pageNumber - 1]?.resources;
     const imageEncodingContext = createPdfImageEncodingContext(document.objects, environmentBonds, resources);

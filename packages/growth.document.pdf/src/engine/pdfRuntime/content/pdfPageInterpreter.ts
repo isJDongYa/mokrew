@@ -69,11 +69,11 @@ type InterpretationInput = [
 ];
 type AnalysisResult=Pick<PdfPageInterpretation,'diagnostics'|'renderOps'>;
 
-export function interpretPdfPage(...args:[...InterpretationInput, geometry:string|undefined, analysis:PageAnalysis, observer?:Observer]):AnalysisResult;
-export function interpretPdfPage(...args:[...InterpretationInput, geometry?:string, analysis?:undefined, observer?:Observer]):PdfPageInterpretation;
+export function interpretPdfPage(...args:[...InterpretationInput, geometry:string|boolean|undefined, analysis:PageAnalysis, observer?:Observer]):AnalysisResult;
+export function interpretPdfPage(...args:[...InterpretationInput, geometry?:string|boolean, analysis?:undefined, observer?:Observer]):PdfPageInterpretation;
 export function interpretPdfPage(...[filePath, document, page, glyphResources=createPdfGlyphResourceRegistry(),
     environmentBonds, layerOptions, textGeometry, analysis, textBlockObserver]:
-    [...InterpretationInput, geometry?:string, analysis?:PageAnalysis, observer?:Observer]):PdfPageInterpretation | AnalysisResult {
+    [...InterpretationInput, geometry?:string|boolean, analysis?:PageAnalysis, observer?:Observer]):PdfPageInterpretation | AnalysisResult {
     const pageTextItems: PdfTextItemSnapshot[] = [];
     let remainingOperations = 1_000_000;
     let textItems = pageTextItems;

@@ -4,18 +4,26 @@ import { assignedBreaks, verifyReadingTags } from './pdfReadingEvidence.js';
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { substitutePdfTextItems } from '../content/pdfMarkedText.js';
 
-function ocrWordSpacing(items: any[]) {
+type OrderedItem=PdfTextItemSnapshot & {readingLine:number};
+interface PageOrder {
+    items:OrderedItem[];
+    confidence:'low'|'inferred'|'high';
+    mixedWriting?:boolean;
+    columns?:2|3;
+}
+
+function ocrWordSpacing(items: OrderedItem[]) {
     return items.map((item,index)=>{
         const prior=items[index-1];
         if (!prior || prior.readingLine!==item.readingLine || prior.source!=='ocr' && item.source!=='ocr'
             || !/[\p{L}\p{N}\p{M}]$/u.test(prior.text) || !/^[\p{L}\p{N}]/u.test(item.text)) return item;
         const unspaced=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
-        if (unspaced.test([...prior.text].at(-1)) && unspaced.test([...item.text][0])) return item;
+        if (unspaced.test([...prior.text].at(-1) ?? '') && unspaced.test([...item.text][0] ?? '')) return item;
         return {...item,spaceBefore:true};
     });
 }
 
-function inferLineOrder(items: any[]): any {
+function inferLineOrder(items: PdfTextItemSnapshot[]): PageOrder {
     // Keep vertical runs in their own writing direction. A narrow secondary
     // strip does not interrupt the sequence of horizontal text columns.
     const vertical=items.filter(item=>item.writingMode===1);
@@ -23,16 +31,16 @@ function inferLineOrder(items: any[]): any {
         const horizontal=items.filter(item=>item.writingMode!==1);
         const main=inferLineOrder(horizontal);
         const low=vertical.reduce((bottom,item)=>Math.min(bottom,item.y-item.height),Infinity);
-        const body=main.items.filter((item: Record<string, any>)=>item.y>=low);
-        const tail=main.items.filter((item: Record<string, any>)=>item.y<low);
-        let next=body.reduce((line: any,item: Record<string, any>)=>Math.max(line,item.readingLine+1),0);
+        const body=main.items.filter((item)=>item.y>=low);
+        const tail=main.items.filter((item)=>item.y<low);
+        let next=body.reduce((line,item)=>Math.max(line,item.readingLine+1),0);
         const columns=vertical.slice().sort((a,b)=>b.x-a.x || b.y-a.y).map(item=>({...item,
-            readingLine:next++,readingRegion:'vertical'}));
-        return {...main,items:[...body,...columns,...tail.map((item: Record<string, unknown>)=>({...item,readingLine:next+item.readingLine}))],
+            readingLine:next++,readingRegion:'vertical' as const}));
+        return {...main,items:[...body,...columns,...tail.map((item)=>({...item,readingLine:next+item.readingLine}))],
             confidence:horizontal.length?'low':'inferred',mixedWriting:!!horizontal.length};
     }
     if(items.length<2) return { items:items.map(item=>({...item,readingLine:0})), confidence:'high' };
-    const dirs=new Map();
+    const dirs=new Map<number,number>();
     for(const item of items){
         const [a=1,b=0]=item.transform ?? [];
         const quadrant = (Math.round(Math.atan2(b,a)*2/Math.PI)+4)%4;
@@ -46,7 +54,7 @@ function inferLineOrder(items: any[]): any {
         item,index,x:(item.readingBaseline?.[0]??item.x)*along+(item.readingBaseline?.[1]??item.y)*across,
         y:(item.readingBaseline?.[1]??item.y)*along-(item.readingBaseline?.[0]??item.x)*across,
     })).sort((a,b)=>b.y-a.y || a.index-b.index);
-    const lines: { y: number; size: number; entries: any[] }[]=[];
+    const lines: { y: number; size: number; entries: typeof entries }[]=[];
     for(const entry of entries){
         const prior=lines.at(-1);
         const size=Math.abs(entry.item.fontSize ?? 0);
@@ -59,10 +67,11 @@ function inferLineOrder(items: any[]): any {
     }
     let ambiguous=dirs.size>1;
     const ordered=lines.flatMap((line,index)=>{
-        line.entries.sort((a: Record<string, any>,b: Record<string, any>)=>a.x-b.x || a.index-b.index);
+        line.entries.sort((a,b)=>a.x-b.x || a.index-b.index);
         for(let i=1;i<line.entries.length;i++){
             const previous=line.entries[i-1];
             const current=line.entries[i];
+            if (!previous || !current) continue;
             const gap=current.x-previous.x-previous.item.width;
             if(gap>Math.max(30,line.size*5)) ambiguous=true;
             if(gap < -Math.max(2,Math.min(previous.item.width,current.item.width)*.4)) {
@@ -71,7 +80,7 @@ function inferLineOrder(items: any[]): any {
                 ambiguous=true;
             }
         }
-        return line.entries.map((entry: Record<string, any>)=>({...entry.item,readingLine:index}));
+        return line.entries.map((entry)=>({...entry.item,readingLine:index}));
     });
     // A common vertical gutter needs evidence across at least three baselines.
     // Isolated prices, forms and numeric tables retain their individual rows.
@@ -80,22 +89,26 @@ function inferLineOrder(items: any[]): any {
             const cells=line.entries;
             const gutters=[];
             for (let i=1;i<cells.length;i++) {
-                const left=cells[i-1].x+cells[i-1].item.width;
-                if (cells[i].x-left>Math.max(40,line.size*5)) gutters.push({left,right:cells[i].x,index:i});
+                const prior=cells[i-1],cell=cells[i];
+                if (!prior || !cell) continue;
+                const left=prior.x+prior.item.width;
+                if (cell.x-left>Math.max(40,line.size*5)) gutters.push({left,right:cell.x,index:i});
             }
             if (gutters.length<1 || gutters.length>2) return;
             if (gutters.length===2) {
                 const [one,two]=gutters;
                 const a=cells.slice(0,one!.index),b=cells.slice(one!.index,two!.index),side=cells.slice(two!.index);
-                if (![a,b,side].every(column=>column.some((entry: Record<string, any>)=>/\p{L}/u.test(entry.item.text))))return;
+                if (![a,b,side].every(column=>column.some((entry)=>/\p{L}/u.test(entry.item.text))))return;
                 return {left:one!.left,right:one!.right,a,b,side,sideLeft:two!.left,sideRight:two!.right};
             }
-            const {left,right,index}=gutters[0] as Record<string, any>;
+            const gap=gutters[0];
+            if(!gap) return;
+            const {left,right,index}=gap;
             const a=cells.slice(0,index),b=cells.slice(index);
-            if (![a,b].every(column=>column.some((entry: Record<string, any>)=>/\p{L}/u.test(entry.item.text)))) return;
+            if (![a,b].every(column=>column.some((entry)=>/\p{L}/u.test(entry.item.text)))) return;
             return {left,right,a,b};
         });
-        const cols=[];
+        const cols:OrderedItem[]=[];
         let row=0;
         for(let i=0;i<lines.length;) {
             let stop=i,min=Infinity,max=-Infinity,sideMin=Infinity,sideMax=-Infinity;
@@ -115,10 +128,11 @@ function inferLineOrder(items: any[]): any {
                 row++;
                 continue;
             }
-            for (const [column,key] of ['a','b','side'].entries()) {
+            for (const [column,key] of (['a','b','side'] as const).entries()) {
                 for(let k=i;k<stop;k++) {
-                    if(!(splits[k]! as Record<string, any>)[key])continue;
-                    for(const entry of (splits[k]! as Record<string, any>)[key]) cols.push({...entry.item,readingLine:row,readingColumn:column+1,
+                    const columnEntries=splits[k]?.[key];
+                    if(!columnEntries)continue;
+                    for(const entry of columnEntries) cols.push({...entry.item,readingLine:row,readingColumn:column+1,
                         ...(key==='side'?{readingRegion:'side-column'}:{})});
                     row++;
                 }
@@ -130,10 +144,22 @@ function inferLineOrder(items: any[]): any {
     return { items:ordered, confidence:ambiguous ? 'low' : 'high' };
 }
 
-export function orderPdfPageText(page: PdfPageModel | undefined, source: PdfTextItemSnapshot[], structure: PdfLogicalStructureSnapshot | undefined, operations:Parameters<typeof verifyReadingTags>[3]=[],geometryOnly=false) {
+interface ReadingResult {
+    items:OrderedItem[];
+    readingOrder:{
+        source:'geometry'|'structure';
+        confidence:PageOrder['confidence']|'partial'|'authored';
+        reason?:'conflicting-tags'|'requested-geometry'|'unresolved-tags'|'repeated-gutter';
+        mixedWriting?:boolean;
+        columns?:number;
+        issues?:ReturnType<typeof verifyReadingTags>;
+    };
+}
+
+export function orderPdfPageText(page: PdfPageModel, source: PdfTextItemSnapshot[], structure: PdfLogicalStructureSnapshot | undefined, operations:Parameters<typeof verifyReadingTags>[3]=[],geometryOnly=false):ReadingResult {
     const text=assignedBreaks(source,operations).filter(item=>item.text && !item.semanticTag?.artifact);
-    const pageRef=isPdfRef(page!.pageRef) ? [page!.pageRef.objectNumber,page!.pageRef.generationNumber].join(':') : undefined;
-    const issues=operations.length ? verifyReadingTags(pageRef,page!.dict?.entries?.StructParents,structure as Parameters<typeof verifyReadingTags>[2],operations):[];
+    const pageRef=isPdfRef(page.pageRef) ? [page.pageRef.objectNumber,page.pageRef.generationNumber].join(':') : undefined;
+    const issues=operations.length ? verifyReadingTags(pageRef,page.dict?.entries?.StructParents,structure,operations):[];
     if (issues.some(i=>['duplicate-mcid','multiple-owners','parent-mismatch','duplicate-parent'].includes(i.code))) {
         const inferred=inferLineOrder(text);
         return {items:ocrWordSpacing(inferred.items),readingOrder:{source:'geometry',confidence:'low',reason:'conflicting-tags',
@@ -146,29 +172,30 @@ export function orderPdfPageText(page: PdfPageModel | undefined, source: PdfText
     }
     const elements=structure?.elements ?? [];
     const byRef=new Map(elements.filter(item=>item.ref).map(item=>[item.ref,item]));
-    const inlineChildren=new Map();
+    const inlineChildren=new Map<string,PdfStructureElementSnapshot[]>();
     for(const item of elements){
-        if(item.ref || !(item as PdfStructureElementSnapshot & Record<string, any>).treeParentId) continue;
-        const siblings=inlineChildren.get((item as PdfStructureElementSnapshot & Record<string, any>).treeParentId) ?? [];
+        if(item.ref || !item.treeParentId) continue;
+        const siblings=inlineChildren.get(item.treeParentId) ?? [];
         siblings.push(item);
-        inlineChildren.set((item as PdfStructureElementSnapshot & Record<string, any>).treeParentId,siblings);
+        inlineChildren.set(item.treeParentId,siblings);
     }
-    const tags=new Map();
+    const tags=new Map<string,PdfTextItemSnapshot[]>();
     for(const item of text){
         const {mcid,streamRef,local}=item.semanticTag ?? {};
         if(mcid===undefined) continue;
         const keys=[...(local ? [':'+mcid] : []),...(streamRef ? [streamRef+':'+mcid] : [])];
         for(const key of keys){
-            if(!tags.has(key)) tags.set(key,[]);
-            tags.get(key).push(item);
+            const tagged=tags.get(key) ?? [];
+            tagged.push(item);
+            tags.set(key,tagged);
         }
     }
-    const selected=new Set();
-    const visited=new Set();
-    function visit(node: Record<string, any>,depth: number): any{
+    const selected=new Set<PdfTextItemSnapshot>();
+    const visited=new Set<string>();
+    function visit(node:PdfStructureElementSnapshot | undefined,depth: number): PdfTextItemSnapshot[]{
         if(!node || depth>80 || visited.has(node.id)) return [];
         visited.add(node.id);
-        const items=[];
+        const items:PdfTextItemSnapshot[]=[];
         let inlineIndex=0;
         for(const kid of node.kids){
             if(kid.kind==='element'){
@@ -176,7 +203,7 @@ export function orderPdfPageText(page: PdfPageModel | undefined, source: PdfText
                 items.push(...visit(child,depth+1));
                 continue;
             }
-            if(kid.mcid===undefined || kid.pageRef && kid.pageRef!==pageRef) continue;
+            if(!("mcid" in kid) || kid.mcid===undefined || kid.pageRef && kid.pageRef!==pageRef) continue;
             for(const item of tags.get((kid.streamRef ?? '')+':'+kid.mcid) ?? []){
                 if(!selected.has(item)){
                     items.push({...item,structureElementId:node.id,
@@ -189,11 +216,11 @@ export function orderPdfPageText(page: PdfPageModel | undefined, source: PdfText
             ? substitutePdfTextItems(items,node.actualText).map(item=>({...item,structureElementId:node.id,
                 ...(node.alternateDescription?{alternateDescription:node.alternateDescription}:{})})) : items;
     }
-    const ordered=elements.filter(item=>!(item as PdfStructureElementSnapshot & Record<string, any>).treeParentId).flatMap(item=>visit(item,0));
+    const ordered=elements.filter(item=>!item.treeParentId).flatMap(item=>visit(item,0));
     const unmatched=text.filter(item=>!selected.has(item));
     if(selected.size){
         let line=-1;
-        let priorTag: any;
+        let priorTag:string|undefined;
         const tagged=ordered.map((item,index)=>{
             const tag=item.semanticTag;
             const key=tag?.mcid===undefined ? undefined : (tag.streamRef??'')+':'+tag.mcid;
@@ -203,7 +230,7 @@ export function orderPdfPageText(page: PdfPageModel | undefined, source: PdfText
             priorTag=key;
             return {...item,readingLine:line};
         });
-        const leftovers=inferLineOrder(unmatched).items.map((item: Record<string, any>)=>({...item,readingLine:item.readingLine+line+1}));
+        const leftovers=inferLineOrder(unmatched).items.map((item)=>({...item,readingLine:item.readingLine+line+1}));
         return {
             items:ocrWordSpacing(tagged.concat(leftovers)),
             readingOrder:{source:'structure',confidence:unmatched.length || issues.length ? 'partial' : 'authored',...(issues.length?{issues}:{})},

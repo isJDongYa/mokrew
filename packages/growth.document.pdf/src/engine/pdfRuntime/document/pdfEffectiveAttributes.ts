@@ -2,10 +2,10 @@
 // separately. Class membership is local even when a property is inherited.
 type Attr={owner?:string;values:Record<string,unknown>;resolvedValues?:Record<string,unknown>;revision?:number;ref?:string};
 type Origin={element:string;source:'A'|'C';className?:string;revision?:number;ref?:string};
-type Effective={owner:string;values:Record<string,unknown>;origins:Record<string,Origin>};
+export type Effective={owner:string;values:Record<string,unknown>;origins:Record<string,Origin>};
 type Element={
-    id:string;treeParentId?:string;mismatchedParent?:boolean;type:string;
-    effectiveRole?:{role:string};attributes?:Attr[];classes?:string[];effectiveAttributes?:Effective[];
+    id:string;treeParentId?:string;mismatchedParent?:boolean;type?:string;
+    effectiveRole?:{role?:string};attributes?:Attr[];classes?:string[];effectiveAttributes?:Effective[];
 };
 type ClassEntry={className:string;attributes?:Attr[]};
 const inherited=new Set(('WritingMode BorderThickness Color StartIndent EndIndent TextIndent TextAlign BlockAlign InlineAlign '+
@@ -18,8 +18,8 @@ function inherits(owner:string,key:string,parent:Element,child:Element,version:n
     if(owner!=='Layout') return false;
     if(key==='BorderColor') return version<2;
     if(key==='BorderStyle') return version>=2;
-    if(key==='TextDecorationType') return version>=2 && inline.has(parent.effectiveRole?.role??parent.type)
-        && inline.has(child.effectiveRole?.role??child.type);
+    if(key==='TextDecorationType') return version>=2 && inline.has(parent.effectiveRole?.role??parent.type??'')
+        && inline.has(child.effectiveRole?.role??child.type??'');
     return inherited.has(key);
 }
 

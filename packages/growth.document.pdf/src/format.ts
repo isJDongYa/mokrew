@@ -8,7 +8,7 @@ import { DocumentDevice, NativeFormat, resourceUrl } from '@mokrew/document/nati
 import { protectPdfPassword, removePdfPassword } from './engine/pdfRuntime/document/pdfPasswordProtection.js';
 import { protectPdfCertificates } from './engine/pdfRuntime/document/pdfPublicKeyProtection.js';
 import type { PdfProtectionSettings } from '@mokrew/contracts/document-engine';
-import type { NativeSession, FormatDriver } from '@mokrew/document/native';
+import type { FormatDriver } from '@mokrew/document/native';
 import { release as osRelease } from 'node:os';
 import { imagePlacements } from './engine/pdfRuntime/document/pdfOcrGeometry.js';
 import { attachOcrCandidates,batchOcrPages,dropOcrCandidate } from './engine/pdfRuntime/document/pdfOcrCandidates.js';
@@ -34,7 +34,7 @@ import { pdfExternalXrefRequiredCode, pdfPasswordRequiredCode } from '@mokrew/co
 import type { OpenDocument } from '@mokrew/contracts/document-engine';
 import { loadProtectedPdfForReading, pdfActionPolicy, pdfProtectionDetails, summarizePdfAccess } from './engine/pdfRuntime/document/pdfDocumentAccess.js';
 import type { PdfDocumentModel } from './engine/pdfRuntime/document/pdfDocumentModel.js';
-import type { createPdfDocumentAst } from './engine/pdfRuntime/document/pdfDocumentAst.js';
+import { assertPdfDocumentAst, type PdfDocumentAst } from './engine/pdfRuntime/document/pdfDocumentAst.js';
 import { inspectSelectedPdfProfile } from './engine/pdfRuntime/document/pdfSelectedProfileInspection.js';
 import { selectPdfProofProfile } from './engine/pdfRuntime/document/pdfProofProfile.js';
 import { pdfOverprintProof,plateCommands } from './overprint-proof.js';
@@ -47,7 +47,12 @@ import type { pdfFastWebCopy } from './fast-web-copy.js';
 import type { pdfConformanceCopy } from './pdf-conformance-copy.js';
 import { pdfEditorIntent } from './engine/pdfRuntime/editing/pdfDocumentEditor.js';
 
-type PdfAst = ReturnType<typeof createPdfDocumentAst>;
+type PdfAst = PdfDocumentAst;
+function sessionAst(ast:unknown) {
+  if (ast===undefined) return;
+  assertPdfDocumentAst(ast);
+  return ast;
+}
 
 // These views would republish PDF object bytes outside the signed byte ranges.
 // Keep signature inspection, the compatible incremental save and read-only proofs available.
@@ -72,7 +77,7 @@ class PdfFormat extends NativeFormat {
   }
   async protectPdf(id:string,plan:PdfProtectionSettings) {
     const {source,native}=this.get(id);
-    const ast=native ? native.ast?.() as PdfAst|undefined : await this.readTree(source);
+    const ast=native ? sessionAst(native.ast?.()) : await this.readTree(source);
     if (!ast) throw new Error('当前 PDF AST 不可用，请重新打开');
     if (this.get(id).source!==source) throw new Error('PDF 已更换，请重新选择保护设置');
     if (plan.method==='remove-password') return removePdfPassword(ast,plan.currentPassword);
@@ -157,14 +162,14 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       if (pdfRecipient) {
         if (pdfExternalXrefFiles?.size) throw new Error('带外部交叉引用流的 PDF 暂不支持证书解锁。');
         const { model, native, signed } = await engine.openPdf2CertificateProtectedSession(name, bytes, pdfRecipient, { ...engineOptions, documentId:source.pdfInstance ?? source.id });
-        if (native) return native as unknown as NativeSession;
+        if (native) return native;
         protectedModels.set(source, model);
         if (signed) signedModels.set(source, model);
         return;
       }
       try {
         return engine.createPdf2DocumentSession(name, bytes, {...engineOptions, documentId:source.pdfInstance ?? source.id, password,
-          externalXrefFiles: pdfExternalXrefFiles}) as unknown as NativeSession;
+          externalXrefFiles: pdfExternalXrefFiles});
       }
       catch (error) {
         if (!Buffer.from(bytes).includes(Buffer.from('%PDF-'))) throw error;
@@ -172,7 +177,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           && (error.code === pdfPasswordRequiredCode || error.code === pdfExternalXrefRequiredCode)) throw error;
         if (error instanceof Error && 'code' in error && error.code === 'PDF_SIGNED_EDITING_BLOCKED') {
           const certified = await engine.openPdf2CertifiedSession(name,bytes,{ ...engineOptions, documentId:source.pdfInstance ?? source.id }).catch(()=>undefined);
-          if (certified) return certified as unknown as NativeSession;
+          if (certified) return certified;
           const { parsePdfDocumentModel } = await import('./engine/pdfRuntime/document/pdfDocumentModel.js');
           const model = loadProtectedPdfForReading(bytes, password) ?? parsePdfDocumentModel(Buffer.from(bytes));
           signedModels.set(source,model);
@@ -186,14 +191,14 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
     async projection({ source, native }, request, signal) {
       if (request.view === 'ocr-languages') return ocr.languages(signal);
       // Bind the cleanup source before any asynchronous rendering preparation.
-      const cleanup = request.view==='clean-copy' ? native?.ast?.() as PdfAst | undefined : undefined;
+      const cleanup = request.view==='clean-copy' ? sessionAst(native?.ast?.()) : undefined;
       const pdf = await import('./engine/pdfRuntime/pdfEngine.js');
       const signedPdf = signedModels.get(source);
       const certification = native && 'certificationPolicy' in native && native.certificationPolicy
         ? record(native.certificationPolicy,'PDF 认证权限') : undefined;
       const legacyPageReorderOnly = native && 'legacyPageReorderOnly' in native && native.legacyPageReorderOnly === true;
-      const ast = cleanup ?? native?.ast?.() as PdfAst | undefined;
-      const model = ast?.model as PdfDocumentModel | undefined;
+      const ast = cleanup ?? sessionAst(native?.ast?.());
+      const model = ast?.model;
       const protectedPdf = model?.security.encrypted ? model : protectedModels.get(source);
       const access = protectedPdf ? summarizePdfAccess(protectedPdf) : undefined;
       const policy=pdfActionPolicy(access,{writable:Boolean(ast),annotationsOnly:certification?.permission===3,formsOnly:certification?.permission===2,
@@ -438,16 +443,18 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       }
       const compare = request.view === 'compare-pdf' || request.view === 'compare-pdf-page';
       const visibility = !compare && request.layerVisibility && typeof request.layerVisibility === 'object' && !Array.isArray(request.layerVisibility)
-        ? request.layerVisibility : undefined;
+        ? Object.fromEntries(Object.entries(record(request.layerVisibility,'PDF 图层'))
+            .filter((entry):entry is [string,boolean]=>typeof entry[1]==='boolean')) : undefined;
       const usage = !compare && request.print === true ? 'Print' : !compare && request.baseLayerConfig === true ? 'Default' : 'View';
       const declaredAppearance=request.annotationAppearance===undefined ? undefined : record(request.annotationAppearance,'PDF 批注外观');
       const annotationAppearance=declaredAppearance && typeof declaredAppearance.id==='string' && /^annot:\d+(?::\d+)?$/u.test(declaredAppearance.id)
-        && (declaredAppearance.phase==='N' || declaredAppearance.phase==='R' || declaredAppearance.phase==='D') ? declaredAppearance : undefined;
+        && (declaredAppearance.phase==='N' || declaredAppearance.phase==='R' || declaredAppearance.phase==='D') ? {id:declaredAppearance.id,phase:declaredAppearance.phase} : undefined;
       if (declaredAppearance && !annotationAppearance) throw new TypeError('请选择 PDF 批注及外观状态。');
-      if(request.printBox!==undefined && (request.print!==true || typeof request.printBox!=='string' ||
-          !['cropBox','mediaBox','bleedBox','trimBox','artBox'].includes(request.printBox)))
+      const printBox=request.printBox;
+      if(printBox!==undefined && (request.print!==true ||
+          (printBox!=='cropBox' && printBox!=='mediaBox' && printBox!=='bleedBox' && printBox!=='trimBox' && printBox!=='artBox')))
         throw new TypeError('请选择有效的 PDF 打印页面框。');
-      const optionsForRead = { ...engineOptions, ...(request.printBox?{printBox:request.printBox}:{}),
+      const optionsForRead = { ...engineOptions, ...(printBox?{printBox} satisfies Pick<import('./engine/pdfRuntime/pdfTypes.js').ReadPdfOptions,'printBox'>:{}),
         documentId:source.pdfInstance ?? source.id, layers: { usage, visibility,
         ...(annotationAppearance ? {annotationAppearance} : {}),
         ...(!request.print && (!request.view || request.view === 'workbench') && request.hideReview === true
@@ -456,7 +463,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         ...((request.print === true || request.view==='scan-export') && request.printForms === false ? { forms:false } : {}) } };
       if (native && !ast) throw new Error('当前 PDF AST 不可用，请重新打开');
       const readingTree=ast ?? await readOnlyTree(source);
-      const readingModel=readingTree.model as PdfDocumentModel;
+      const readingModel=readingTree.model;
       if(request.view==='finalization-review'||request.view==='finalized-copy'){
         if(protectedPdf||legacyPageReorderOnly||access?.copy===false)
           throw new Error('受保护的 PDF 不可生成定稿副本。');
@@ -737,7 +744,8 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const result=request.slideObjects===true
           ?await document.createPreviewSnapshot(resourceUrl,{pageOffset:page-1,pageLimit:1,slideObjects:true},0)
           :await snapshot({pageOffset:page-1,pageLimit:1});
-        if (!result.pages.length || (result.pages[0]! as { unreadableContent?: any }).unreadableContent) throw new Error('无法完整读取所选 PDF 页面。');
+        const outputPage=result.pages[0];
+        if (!outputPage || 'unreadableContent' in outputPage && outputPage.unreadableContent) throw new Error('无法完整读取所选 PDF 页面。');
         if(request.slideObjects===true){
           const {slideObjects}=await import('./slide-objects.js');
           const cancel=signal??new AbortController().signal;
@@ -794,7 +802,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           const structure=extractPdfDocumentStructure(imported);
           const count=imported.getPages().length;
           const numbers=Array.isArray(edit.pageNumbers) ? edit.pageNumbers as number[] : Array.from({length:count},(_,index)=>index+1);
-          const at=Number(edit.replacePage ?? edit.position ?? (candidate.model as PdfDocumentModel).getPages().length+1);
+          const at=Number(edit.replacePage ?? edit.position ?? candidate.model.getPages().length+1);
           const replacement=edit.replacePage===undefined?undefined:pdfReplacementImpact(candidate.model,at,edit.replacementPolicy).impact;
           const renamed=edit.replacePage===undefined && (numbers.length===count ||
             structure.formFields.some(f=>f.widgets?.some(w=>numbers.includes(w.pageNumber!))))
@@ -923,7 +931,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if (!original) throw new Error('Open an unencrypted PDF to inspect cleanup');
         if (request.view === 'clean-copy-options') return pdfCleanCopyOptions(original);
         signal?.throwIfAborted();
-        const { bytes, ...report } = createPdfCleanCopy(original as PdfDocumentModel, request);
+        const { bytes, ...report } = createPdfCleanCopy(original, request);
         const origin=ast && {documentId:ast.documentId,revision:ast.revision,pageCount:ast.pages.length};
         return { ...report, origin, digest:createHash('sha256').update(bytes).digest('hex'),
           size: bytes.length, base64: bytes.toString('base64') };
@@ -1477,8 +1485,8 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       }
     },
     async asset({ source, native }, resource) {
-      const ast = native?.ast?.() as PdfAst | undefined;
-      const model = ast?.model as PdfDocumentModel | undefined;
+      const ast = sessionAst(native?.ast?.());
+      const model = ast?.model;
       const display=resource.startsWith('pdf-revision:');
       if (display) {
         const prefix=assetPrefix(ast ?? await readOnlyTree(source));

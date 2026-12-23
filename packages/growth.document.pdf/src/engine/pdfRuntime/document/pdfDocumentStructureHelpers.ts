@@ -13,7 +13,7 @@ export function pdfStructureResolvedDict(document: Pick<PdfDocumentModel, 'objec
 export function pdfStructureStringValue(value: unknown): string | undefined {
     return typeof value === 'string' ? decodePdfTextString(value) : undefined;
 }
-export function pdfStructureRefKey(value: PdfRefValue | null): string | null {
+export function pdfStructureRefKey(value: Pick<PdfRefValue,'objectNumber'|'generationNumber'> | null): string | null {
     return value ? objectKey(value.objectNumber, value.generationNumber).replace(' ', ':') : null;
 }
 type SnapshotValue = string | number | boolean | SnapshotValue[];
@@ -35,7 +35,7 @@ export function pdfStructureNormalizedRect(value: PdfValue | undefined): [number
 export function pdfStructureResolvedArray(document: Pick<PdfDocumentModel, 'objects'>, value: unknown): PdfValue[] {
     return pdfArrayValue(pdfStructureResolvedValue(document, value));
 }
-export function pdfStructureRefSnapshot(value: PdfRefValue | null): string | undefined {
+export function pdfStructureRefSnapshot(value: Pick<PdfRefValue,'objectNumber'|'generationNumber'> | null): string | undefined {
     return pdfStructureRefKey(value) ?? undefined;
 }
 export function pdfStructureValueType(value: PdfValue | undefined): string {

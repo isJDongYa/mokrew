@@ -112,7 +112,7 @@ function tableHeaderAttributes(model: PdfDocumentModel, current: PdfValue, keys:
 function editTableCellHeaders(model: PdfDocumentModel, command: PdfOperation, structure: PdfLogicalStructureSnapshot) {
     const { ref:cellRef, item:cell } = referenceForElement(structure,command.elementId);
     const tableRef = ancestorTable(structure,cell);
-    if (!tableRef || !cell.effectiveRole || !['TD','TH'].includes(cell.effectiveRole.role)) throw new Error('PDF header links require a table cell');
+    if (!tableRef || !cell.effectiveRole || !['TD','TH'].includes(cell.effectiveRole.role ?? '')) throw new Error('PDF header links require a table cell');
     if (!Array.isArray(command.headerIds) || command.headerIds.length > 128 || new Set(command.headerIds).size !== command.headerIds.length) {
         throw new TypeError('PDF table header links require distinct structure element IDs');
     }
