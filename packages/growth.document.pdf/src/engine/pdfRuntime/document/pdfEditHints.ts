@@ -3,7 +3,7 @@ import { nonNativeChoices } from './pdfTextSource.js';
 import type { createPdfDocumentAst } from './pdfDocumentAst.js';
 import { inspectPdfVectorTarget } from '../editing/pdfPageVectorEditing.js';
 import { validatePdfFormInstanceTarget } from '../editing/pdfFormObjectEditing.js';
-import { validatePdfImageOccurrenceCommand } from '../editing/pdfImagePlacementEditing.js';
+import { isImageTarget, validatePdfImageOccurrenceCommand } from '../editing/pdfImagePlacementEditing.js';
 
 type Tree=ReturnType<typeof createPdfDocumentAst>;
 type Fields=Record<string,unknown>;
@@ -69,7 +69,8 @@ export function pdfEditHints(ast:Tree,scope:string,readOnly:boolean,fields:reado
         const anchor={imageName:item.name,target};
         const actions=[choice('replaceImageOccurrence',anchor,['mimeType','dataBase64'])];
         if (item.editTarget) {
-          validatePdfImageOccurrenceCommand(ast.model,pdfPageAt(ast.pages,pageNumber),{kind:'pdf.deleteImage',...anchor});
+          if (typeof item.name!=='string' || !isImageTarget(target)) return denied('no-image-instance');
+          validatePdfImageOccurrenceCommand(ast.model,pdfPageAt(ast.pages,pageNumber),{kind:'pdf.deleteImage',pageNumber,imageName:item.name,target});
           actions.push(choice('deleteImage',anchor),choice('setImageCrop',anchor,['left','right','top','bottom']),
             choice('setImageOpacity',anchor,['opacity']));
           if (item.editablePlacement) actions.push(choice('setImagePlacement',anchor,['x','y','width','height']),transform(target));

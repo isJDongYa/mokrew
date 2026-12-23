@@ -1,5 +1,5 @@
-import type { PdfOperation } from '../pdfTypes.js';
-import type { PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfPageModel } from '../pdfTypes.js';
+import type { PdfStreamValue, PdfValue, PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { privateValue } from '../privateEntries.js';
 import { isPdfName, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { validateRgb } from './pdfEditingValidation.js';
@@ -7,14 +7,22 @@ import { addPdfImageObjects, pdfImportedImage } from './pdfImageReplacement.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
-export function isPdfPageBackground(stream: PdfStreamValue) {
+export function isPdfPageBackground(stream: PdfValue | undefined): stream is PdfStreamValue {
     return isPdfStream(stream) && privateValue(stream.dict.entries, 'MokrewPageBackground') === true;
 }
 
 const backgroundKey = 'MokrewBackground';
 const watermarkKey = 'MokrewWatermark';
 
-export function validatePdfPageSurfaceCommand(command: PdfOperation) {
+type PageRange={pageNumber:number;lastPage?:number};
+type Picture={mimeType:string;dataBase64:string};
+export type Watermark=PageRange & Picture & {kind:'pdf.addImageWatermark';opacity:number;layer?:'front'|'back';positionX?:number;positionY?:number;rotationDegrees?:number};
+export type Background=PageRange & {kind:'pdf.setPageBackground';offsetX?:number;offsetY?:number;scale?:number} & (
+    {color:number[] | null; mimeType?:never; dataBase64?:never} | (Picture & {color?:never})
+);
+export type Surfaces={background?:Background;watermarks:Watermark[]};
+export type SurfaceImages=Map<Background|Watermark,{width:number;height:number;ref:PdfRefValue}>;
+export function validatePdfPageSurfaceCommand(command: Background | Watermark) {
     if (command.kind === 'pdf.setPageBackground' && Object.hasOwn(command, 'color')) {
         if (command.color !== null) validateRgb(command.color);
         if (command.mimeType !== undefined || command.dataBase64 !== undefined) throw new TypeError('PDF background requires one source');
@@ -52,14 +60,21 @@ function reserveName(entries: Record<string, PdfValue>, prefix: string) {
     return `${prefix}${index}`;
 }
 
-export function writePdfPageSurfaces({ page, entries, background, watermarks, imageCache, nextRef, addObject, resolveValue, resolveDictionary }: Record<string, any>) {
+export function writePdfPageSurfaces({ page, entries, background, watermarks, imageCache, nextRef, addObject, resolveValue, resolveDictionary }:
+    import('./pdfImageReplacement.js').ImageWriter & Surfaces & {
+        page:PdfPageModel; entries:Record<string,PdfValue>; imageCache:SurfaceImages;
+        resolveValue(value:PdfValue | undefined):PdfValue | undefined;
+    }) {
     if (!background && !watermarks.length) return;
     const source = resolveValue(entries.Contents);
     const contents = Array.isArray(source) ? [...source] : entries.Contents ? [entries.Contents] : [];
     const box = resolveValue(entries.CropBox) ?? page.cropBox;
-    const [left, bottom, right, top] = box;
+    if (!Array.isArray(box)) throw new Error('Invalid PDF background box');
+    const [left,bottom,right,top]=box;
+    if(typeof left!=='number' || typeof bottom!=='number' || typeof right!=='number' || typeof top!=='number') throw new Error('Invalid PDF background box');
     const width = right - left, height = top - bottom;
     const rotation=resolveValue(entries.Rotate) ?? page.rotation;
+    if(typeof rotation!=='number') throw new Error('Invalid PDF page rotation');
     const resourceEntries = resolveDictionary(entries.Resources)?.entries ?? page.resources.entries;
     const xObjects = { ...resolveDictionary(resourceEntries.XObject)?.entries };
     const makeStream = (program: string, metadata?: Record<string, PdfValue>) => {
@@ -67,7 +82,7 @@ export function writePdfPageSurfaces({ page, entries, background, watermarks, im
         addObject(reference, pdfAuthoredContentDraft(program, metadata));
         return reference;
     };
-    const imageFrom = (command: PdfOperation) => {
+    const imageFrom = (command: Background|Watermark) => {
         const cached = imageCache.get(command);
         if (cached) return cached;
         const image = pdfImportedImage(command);
@@ -94,6 +109,7 @@ export function writePdfPageSurfaces({ page, entries, background, watermarks, im
                 resource = reserveName(xObjects, backgroundKey);
                 xObjects[resource] = imageFrom(background).ref;
                 const unit=resolveValue(entries.UserUnit) ?? page.userUnit ?? 1;
+                if(typeof unit!=='number') throw new Error('Invalid PDF page unit');
                 const dx=(background.offsetX??0)/unit,dy=(background.offsetY??0)/unit;
                 const [ox,oy]=rotation===90?[dy,dx]:rotation===180?[-dx,dy]:rotation===270?[-dy,-dx]:[dx,-dy];
                 const w=width*(background.scale??1),h=height*(background.scale??1);
@@ -107,7 +123,7 @@ export function writePdfPageSurfaces({ page, entries, background, watermarks, im
         }
     }
     if (watermarks.length) {
-        const behind: any[]=[],above: any[]=[];
+        const behind: string[]=[],above: string[]=[];
         for (const command of watermarks) {
             const image = imageFrom(command);
             const scale = Math.min(width * .58 / image.width, height * .58 / image.height);
@@ -139,7 +155,7 @@ export function writePdfPageSurfaces({ page, entries, background, watermarks, im
         if(behind.length)contents.splice(index,0,makeStream(behind.join('\n')));
         if(above.length)contents.push(makeStream(above.join('\n')));
     }
-    if (contents.length) entries.Contents = contents.length === 1 ? contents[0] : contents;
+    if (contents.length) entries.Contents = contents.length === 1 && contents[0]!==undefined ? contents[0] : contents;
     else delete entries.Contents;
     entries.Resources = pdfDict({ ...resourceEntries, XObject: pdfDict(xObjects) });
 }

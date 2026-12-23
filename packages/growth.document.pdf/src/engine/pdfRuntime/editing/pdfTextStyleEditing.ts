@@ -438,7 +438,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
   if (selectedShowing) Object.assign(selectedShowing,{meta:ast.nodes[operation]!.meta});
   const replacement=[...(parts[0]!.codes.length ? block(0,bytes(0)) : []),...graphics,...selectedBlock];
   if (underline || strike) {
-    const width=decodeAndMeasurePdfText(selected,font,{...textState,fontSize:size,charSpacing:spacing,textRise:rise,horizontalScale:scale}).advance;
+    const width=decodeAndMeasurePdfText(selected,font,{...textState,fontSize:size,charSpacing:spacing,horizontalScale:scale}).advance;
     replacement.push(...decoration(before,width,size,rise,underline,strike));
   }
   replacement.push(node('Q'),...(recordStyle ? [node('EMC')] : []));

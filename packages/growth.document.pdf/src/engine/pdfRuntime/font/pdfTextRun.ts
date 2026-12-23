@@ -94,7 +94,7 @@ function cffGlyphIndexCandidatesForText(font: PdfFontDefinition, glyphName: stri
     }
     return null;
 }
-export function decodeAndMeasurePdfText(value: string, font: PdfFontDefinition, state: PdfTextState): PdfDecodedTextRun {
+export function decodeAndMeasurePdfText(value: string, font: PdfFontDefinition, state: Pick<PdfTextState,'fontSize'|'horizontalScale'|'charSpacing'|'wordSpacing'>): PdfDecodedTextRun {
     const bytes = decodePdfTextBytes(value);
     let text = '';
     let advance = 0;

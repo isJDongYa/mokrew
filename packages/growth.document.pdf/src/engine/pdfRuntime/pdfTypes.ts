@@ -1268,7 +1268,7 @@ export interface PdfFontDefinition {
   descent?: number;
   markupBounds?: number[];
   writingMode?: number;
-  verticalCodes?: Map<string, string>;
+  verticalCodes?: Map<string, number[] | null>;
   shaped?: boolean;
   verticalDefault: [number,number];
   cidVerticalMetrics: Map<number, [number, number, number]>;
@@ -1637,9 +1637,10 @@ export interface PdfPageInterpretation {
 
 export type PdfSemanticTag = {language?:string; artifact?:boolean; mcid?:number; streamRef?:string; local?:boolean};
 export type PdfTextAnchor = PdfStreamLocation & Partial<PdfAstSelection> & {textOperandIndex:number};
-export interface PdfTextEditTarget extends PdfTextAnchor {
-  formText?:{calls:PdfFormEdge[];leaf:PdfTextAnchor};
-}
+export type PdfTextEditTarget = PdfTextAnchor & (
+  | { formText?:undefined }
+  | (PdfFormEdge & { formText:{calls:PdfFormEdge[]; leaf:PdfTextAnchor} })
+);
 type PdfTextOrigin = {
   formPath?:{calls:PdfFormEdge[]};
   kind?: PdfResourceScope['kind'];
@@ -2199,6 +2200,22 @@ interface PdfEditorInputs extends PdfAnnotationInputs {
   'pdf.setLegacyProcessCurve': Parameters<typeof import('./editing/pdfProcessScreenEditing.js').planPdfLegacyProcessCurve>[1];
   'pdf.writeContentsPage': Parameters<typeof import('./editing/pdfContentsPages.js').buildPdfContentsPage>[1];
   'pdf.setTextStyle': Parameters<typeof import('./editing/pdfTextStyleEditing.js').planPdfTextStyle>[1];
+  'pdf.addReusableForm': Parameters<typeof import('./editing/pdfFormObjectEditing.js').planPdfAddReusableForm>[1];
+  'pdf.placeReusableForm': Parameters<typeof import('./editing/pdfFormObjectEditing.js').planPdfPlaceReusableForm>[1];
+  'pdf.detachFormInstance': Parameters<typeof import('./editing/pdfFormObjectEditing.js').planPdfDetachFormInstance>[1];
+  'pdf.deleteFormInstance': Parameters<typeof import('./editing/pdfFormObjectEditing.js').planPdfDeleteFormInstance>[1];
+  'pdf.transformFormInstance': Parameters<typeof import('./editing/pdfFormObjectEditing.js').planPdfTransformFormInstance>[1];
+  'pdf.setFormInstanceFill': Parameters<typeof import('./editing/pdfFormObjectEditing.js').planPdfSetFormInstanceFill>[1];
+  'pdf.addImage': import('./editing/pdfImageReplacement.js').AddImage;
+  'pdf.replaceImage': import('./editing/pdfImageReplacement.js').ReplaceImage;
+  'pdf.setImageOpacity': import('./editing/pdfImagePlacementEditing.js').Occurrence & {opacity:number};
+  'pdf.setImageCrop': import('./editing/pdfImagePlacementEditing.js').Occurrence & import('./editing/pdfImagePlacementEditing.js').Crop;
+  'pdf.setImagePlacement': import('./editing/pdfImagePlacementEditing.js').Occurrence & import('./editing/pdfImagePlacementEditing.js').Placement;
+  'pdf.deleteImage': import('./editing/pdfImagePlacementEditing.js').Occurrence;
+  'pdf.setPageBackground': import('./editing/pdfPageSurfaceEditing.js').Background;
+  'pdf.addImageWatermark': import('./editing/pdfPageSurfaceEditing.js').Watermark;
+  'pdf.replaceImageOccurrence': import('./editing/pdfFormObjectEditing.js').ImageReplacement;
+  'pdf.replaceText': import('./editing/pdfPageTextEditing.js').TextReplacement;
   'pdf.replaceTextWithFont': Parameters<typeof import('./editing/pdfTextStyleEditing.js').planPdfTextStyle>[1];
   'pdf.reflowTextBlock': Parameters<typeof import('./editing/pdfTextStyleEditing.js').planPdfTextStyle>[1];
   'pdf.clearTextStyle': Parameters<typeof import('./editing/pdfTextStyleEditing.js').planPdfTextStyle>[1];

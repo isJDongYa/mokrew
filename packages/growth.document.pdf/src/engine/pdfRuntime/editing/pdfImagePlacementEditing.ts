@@ -1,5 +1,5 @@
-import type { PdfEditParameters, PdfPageModel } from '../pdfTypes.js';
-import type { PdfRefValue, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfImageEdit, PdfPageModel, Pdf2DocumentEditCommand } from '../pdfTypes.js';
+import type { PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { decomposePdfImagePlacement, pdfImageOpacityResource, pdfImagePlacementMatrix } from '../content/pdfImagePlacement.js';
 import { createPdfAuthoredContentStreamAst, readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from '../document/pdfDocumentAst.js';
@@ -8,20 +8,53 @@ import { isPdfName, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pd
 import { pdfDict, pdfName, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { addPdfImageObjects, pdfAddedImagePlan, pdfImageReplacementContext, pdfImportedImage } from './pdfImageReplacement.js';
 
+import type { AddImage, ReplaceImage, ImageWriter, ContentWriter } from './pdfImageReplacement.js';
+import type { ImageReplacement } from './pdfFormObjectEditing.js';
+type Target=PdfImageEdit['target'];
+export type Occurrence={pageNumber:number;imageName:string;target:Target};
+export type Crop={left:number;right:number;top:number;bottom:number};
+export type Placement=Parameters<typeof pdfImagePlacementMatrix>[0];
+export type ImageCommand=Occurrence & (
+    {kind:'pdf.deleteImage'}
+    | {kind:'pdf.setImageOpacity';opacity:number}
+    | ({kind:'pdf.setImagePlacement'} & Placement)
+    | ({kind:'pdf.setImageCrop'} & Crop)
+    | ({kind:'pdf.replaceImageOccurrence'} & Omit<ImageReplacement,'target'>)
+);
+type ResolveValue=(value:PdfValue | undefined)=>PdfValue | undefined;
+type Program=ReturnType<typeof readPdfDocumentContentStreamAst>;
+type Draft=Parameters<typeof replacePdfContentStreamAstNodes>[1][number];
+
+export function isImageCommand(command:Pdf2DocumentEditCommand):command is Extract<Pdf2DocumentEditCommand,ImageCommand> |
+    (Extract<Pdf2DocumentEditCommand,{kind:'pdf.replaceImageOccurrence'}> & ImageCommand) {
+    return command.kind==='pdf.setImagePlacement' || command.kind==='pdf.setImageCrop'
+        || command.kind==='pdf.setImageOpacity' || command.kind==='pdf.deleteImage'
+        || command.kind==='pdf.replaceImageOccurrence' && !command.target?.nested;
+}
+
 const TARGET_FIELDS = [
     'streamObjectNumber',
     'streamGenerationNumber',
     'transformOperatorIndex',
     'operatorIndex',
-];
+] as const;
 
-export function validatePdfImageEditCommand(model: PdfDocumentModel, page: unknown, command: PdfEditParameters) {
+export function validatePdfImageEditCommand(model: PdfDocumentModel, page: PdfPageModel, command: AddImage | ReplaceImage | ImageCommand) {
     if (command.kind === 'pdf.addImage') return pdfAddedImagePlan(command);
-    if (command.kind === 'pdf.replaceImage') return pdfImageReplacementContext(model, page as PdfPageModel, command);
-    return validatePdfImageOccurrenceCommand(model, page as PdfPageModel, command);
+    if (command.kind === 'pdf.replaceImage') return pdfImageReplacementContext(model, page, command);
+    return validatePdfImageOccurrenceCommand(model, page, command);
 }
 
-export function validatePdfImageOccurrenceCommand(model: PdfDocumentModel, page: PdfPageModel, command: PdfEditParameters) {
+export function isImageTarget(value:unknown): value is Pick<Target, typeof TARGET_FIELDS[number]> {
+    if (!value || typeof value!=='object' || Array.isArray(value)) return false;
+    const index=(entry:unknown)=>typeof entry==='number' && entry>=0 && Number.isSafeInteger(entry);
+    return 'streamObjectNumber' in value && index(value.streamObjectNumber) && value.streamObjectNumber!==0
+        && 'streamGenerationNumber' in value && index(value.streamGenerationNumber)
+        && 'transformOperatorIndex' in value && index(value.transformOperatorIndex)
+        && 'operatorIndex' in value && index(value.operatorIndex);
+}
+
+export function validatePdfImageOccurrenceCommand(model: PdfDocumentModel, page: PdfPageModel, command: ImageCommand) {
     validateImageName(command.imageName);
     validateTarget(command.target);
     if (command.kind === 'pdf.setImagePlacement') validatePlacement(command);
@@ -51,7 +84,9 @@ export function writePdfImageOccurrenceCommands({
     addContentStream,
     resolveValue,
     resolveDictionary,
-}: Record<string, any>) {
+}: ContentWriter & ImageWriter & {
+    page:PdfPageModel; commands:ImageCommand[]; resolveValue:ResolveValue
+}) {
     if (commands.length === 0) return;
     const rawContents = entries.Contents;
     const resolvedContents = resolveValue(rawContents);
@@ -66,11 +101,11 @@ export function writePdfImageOccurrenceCommands({
             throw new RangeError('PDF image edit target is stale or is not uniquely owned by the selected page content sequence');
         }
         assertEditableOccurrence(source.ast, command);
-        const nodes: (Partial<typeof source.ast.nodes[number]> & { operator:string; operands: readonly unknown[] })[] = [...source.ast.nodes];
+        const nodes: Draft[] = [...source.ast.nodes];
         if (command.kind === 'pdf.setImagePlacement') {
             const index = command.target.transformOperatorIndex;
             const transform = nodes[index]!;
-            const existing = decomposePdfImagePlacement(transform.operands as number[]);
+            const existing = transform.operands.every((v):v is number=>typeof v==='number') ? decomposePdfImagePlacement(transform.operands) : undefined;
             nodes[index] = { ...transform, operands: pdfImagePlacementMatrix({
                 ...command,
                 rotation: command.rotation ?? existing?.rotation ?? 0,
@@ -124,7 +159,7 @@ export function writePdfImageOccurrenceCommands({
             const start = command.target.transformOperatorIndex - 1;
             nodes.splice(start, command.target.operatorIndex + 2 - start);
         }
-        const isOwned = isPageOwnedStream(model, page.pageRef, rawContents, resolvedContents, key);
+        const isOwned = isPdfRef(page.pageRef) && isPageOwnedStream(model, page.pageRef, rawContents, resolvedContents, key);
         const replacementRef = isOwned ? source.ref : nextRef();
         const replacement = isOwned ? source.stream : editableContentStream(source.stream);
         if (!isOwned) addObject(replacementRef, replacement);
@@ -142,19 +177,24 @@ export function writePdfImageOccurrenceCommands({
     }
     const oldContents = contentEntries(rawContents, resolvedContents);
     if (contents.some((reference, index) => reference !== oldContents[index])) {
-        entries.Contents = Array.isArray(resolvedContents) ? contents : contents[0];
+        if (Array.isArray(resolvedContents)) entries.Contents = contents;
+        else if(contents[0]!==undefined)entries.Contents = contents[0];
+        else delete entries.Contents;
     }
 }
 
-export function fitReplacement(nodes: any[], {target,fit}: Record<string, any>, image: Record<string, any>) {
+export function fitReplacement(nodes: Draft[], {target,fit}: {target:Target; fit?:'contain'|'cover'|'preserve'}, image: {width:number;height:number}) {
     const transformIndex = target.transformOperatorIndex;
     const transform = nodes[transformIndex];
+    if (!transform) throw new Error('PDF image transform is missing');
     const [a,b,c,d,e,f] = transform.operands;
+    if (typeof a!=='number'||typeof b!=='number'||typeof c!=='number'||typeof d!=='number'||typeof e!=='number'||typeof f!=='number')
+        throw new RangeError('Invalid PDF image transform');
     const width = Math.hypot(a,b), height = Math.hypot(c,d);
     if (!(width > 0 && height > 0)) throw new RangeError('PDF image has no visible dimensions');
     const first = nodes[transformIndex+1];
     const [left,bottom,visibleWidth,visibleHeight] = first?.operator === 're' ? first.operands : [0,0,1,1];
-    if (!(visibleWidth > 0 && visibleHeight > 0)) throw new RangeError('PDF image crop has no visible dimensions');
+    if (typeof left!=='number'||typeof bottom!=='number'||typeof visibleWidth!=='number'||typeof visibleHeight!=='number'||!(visibleWidth > 0 && visibleHeight > 0)) throw new RangeError('PDF image crop has no visible dimensions');
     const widthRatio = width * visibleWidth / image.width;
     const heightRatio = height * visibleHeight / image.height;
     const scale = fit === 'contain' ? Math.min(widthRatio,heightRatio) : Math.max(widthRatio,heightRatio);
@@ -167,7 +207,7 @@ export function fitReplacement(nodes: any[], {target,fit}: Record<string, any>, 
     nodes.splice(transformIndex+1,cropEnd-transformIndex-1,...crop);
 }
 
-function isPageOwnedStream(model: PdfDocumentModel, pageRef: PdfRefValue, contents: Record<string, any>, resolved: unknown, key: string) {
+function isPageOwnedStream(model: PdfDocumentModel, pageRef: PdfRefValue, contents: PdfValue|undefined, resolved: PdfValue|undefined, key: string) {
     const pageKey = objectKey(pageRef.objectNumber, pageRef.generationNumber);
     const incoming = model.objectReferences.incoming;
     const owners = new Set([pageKey]);
@@ -178,7 +218,7 @@ function isPageOwnedStream(model: PdfDocumentModel, pageRef: PdfRefValue, conten
     return (incoming.get(key) ?? []).every(owner => owners.has(owner.fromKey!));
 }
 
-function pageContentSources(model: PdfDocumentModel, rawContents: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, resolveValue: (...args: any[]) => any) {
+function pageContentSources(model: PdfDocumentModel, rawContents: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, resolveValue: ResolveValue) {
     return contentEntries(rawContents, resolveValue(rawContents)).flatMap((entry) => {
         if (!isPdfRef(entry)) return [];
         const value = resolveValue(entry);
@@ -195,7 +235,7 @@ function pageContentSources(model: PdfDocumentModel, rawContents: import('@mokre
     });
 }
 
-function assertEditableOccurrence(ast: Record<string, any>, command: PdfEditParameters) {
+function assertEditableOccurrence(ast: Program, command: ImageCommand) {
     const target = command.target;
     const save = ast.nodes[target.transformOperatorIndex - 1];
     const transform = ast.nodes[target.transformOperatorIndex];
@@ -225,7 +265,7 @@ function editableContentStream(source: PdfStreamValue) {
     return pdfStream(Buffer.alloc(0), entries);
 }
 
-function validateTarget(target: Record<string, any>) {
+function validateTarget(target: Target) {
     if (!target || typeof target !== 'object' || Array.isArray(target)) {
         throw new TypeError('PDF image edit target must be an object');
     }
@@ -243,13 +283,13 @@ function validateImageName(value: string) {
     }
 }
 
-function validatePlacement(command: PdfEditParameters) {
-    for (const property of ['x', 'y']) {
+function validatePlacement(command: Placement) {
+    for (const property of ['x', 'y'] as const) {
         if (!Number.isFinite(command[property]) || Math.abs(command[property]) > 10_000_000) {
             throw new TypeError(`PDF image placement ${property} must be finite and within page-coordinate limits`);
         }
     }
-    for (const property of ['width', 'height']) {
+    for (const property of ['width', 'height'] as const) {
         if (!Number.isFinite(command[property]) || command[property] <= 0 || command[property] > 10_000_000) {
             throw new RangeError(`PDF image placement ${property} must be positive and at most 10000000`);
         }
@@ -263,8 +303,8 @@ function validatePlacement(command: PdfEditParameters) {
     if (command.flipX !== undefined && typeof command.flipX !== 'boolean') throw new TypeError('PDF image horizontal flip must be boolean');
 }
 
-function validateCrop(command: PdfEditParameters) {
-    for (const property of ['left', 'top', 'right', 'bottom']) {
+function validateCrop(command: Crop) {
+    for (const property of ['left', 'top', 'right', 'bottom'] as const) {
         if (!Number.isFinite(command[property]) || command[property] < 0 || command[property] >= 1) {
             throw new RangeError(`PDF image crop ${property} must be finite and in the range [0, 1)`);
         }
@@ -274,7 +314,7 @@ function validateCrop(command: PdfEditParameters) {
     }
 }
 
-function pdfImageCropNodes(command: PdfEditParameters) {
+function pdfImageCropNodes(command: Crop) {
     if (command.left === 0 && command.top === 0 && command.right === 0 && command.bottom === 0) return [];
     return [
         { operator: 're', operands: [command.left, command.bottom, 1 - command.left - command.right, 1 - command.top - command.bottom] },
@@ -283,15 +323,15 @@ function pdfImageCropNodes(command: PdfEditParameters) {
     ];
 }
 
-function targetKey(target: Record<string, any>) {
+function targetKey(target: Target) {
     return objectKey(target.streamObjectNumber, target.streamGenerationNumber);
 }
 
-function contentEntries(value: any, resolved: any[]) {
+function contentEntries(value: PdfValue|undefined, resolved: PdfValue|undefined) {
     return value === undefined ? [] : Array.isArray(resolved) ? [...resolved] : [value];
 }
 
-function sameTargetRef(value: Record<string, any>, target: Record<string, any>) {
+function sameTargetRef(value: PdfValue, target: Target) {
     return isPdfRef(value)
         && value.objectNumber === target.streamObjectNumber
         && value.generationNumber === target.streamGenerationNumber;

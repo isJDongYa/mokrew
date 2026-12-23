@@ -50,7 +50,7 @@ import { planPdfDeleteVectorPath, planPdfVectorGroup, planPdfVectorMove, planPdf
 import { planPdfImageDefinition } from './pdfImageDefinition.js';
 import { planPdfFormTextReplacement, planPdfNestedImageReplacement, planPdfAddReusableForm, planPdfDeleteFormInstance, planPdfTransformFormInstance, planPdfDetachFormInstance, planPdfPlaceReusableForm, planPdfSetFormInstanceFill } from './pdfFormObjectEditing.js';
 import { pdfSignatureAppearancePlan, writePdfSignatureAppearance } from './pdfSignatureAppearance.js';
-import { validatePdfImageEditCommand, writePdfImageOccurrenceCommands } from './pdfImagePlacementEditing.js';
+import { isImageCommand, validatePdfImageEditCommand, writePdfImageOccurrenceCommands } from './pdfImagePlacementEditing.js';
 import { pdfViewerPreferencesValues, validatePdfViewerPreferencesCommand, writePdfViewerPreferences } from './pdfViewerPreferencesEditing.js';
 import { pdfOpenViewDestination, pdfOpenViewZoom, pdfPagePresentationValues, writePdfPagePresentation } from './pdfPresentationEditing.js';
 import { planPdfContentTag } from './pdfPageTagEditing.js';
@@ -474,7 +474,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         validatePdfReplaceTextCommand(command);
         return;
     }
-    if (['pdf.replaceImage', 'pdf.addImage', 'pdf.replaceImageOccurrence', 'pdf.setImagePlacement', 'pdf.setImageCrop', 'pdf.setImageOpacity', 'pdf.deleteImage'].includes(command.kind)) {
+    if (command.kind==='pdf.replaceImage' || command.kind==='pdf.addImage' || isImageCommand(command)) {
         const currentModel = model;
         const page = pdfPageAt(currentModel.getPages(), command.pageNumber);
         validatePdfImageEditCommand(currentModel, page, command);
@@ -788,7 +788,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
     const optionalContentMutation = createPdfOptionalContentMutation();
     const annotations = new Map<string, Edit<`pdf.add${string}Annotation` | 'pdf.addEmbeddedMedia'>[]>();
     const pageGeometry = new Map<string, Edit<'pdf.setPageGeometry'>>();
-    const pageSurfaces = new Map();
+    const pageSurfaces = new Map<string,import('./pdfPageSurfaceEditing.js').Surfaces>();
     const pagePresentation = new Map<string, ReturnType<typeof pdfPagePresentationValues>>();
     let openView;
     const pageText = new Map<string, import('./pdfPageDecorations.js').AppendedText[]>();
@@ -796,9 +796,9 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
     const pageVectors = new Map<string, Edit<'pdf.addVectorShape'>[]>();
     const pageTextReplacements = new Map<string, Edit<'pdf.replaceText'>[]>();
     const contentStreams = [];
-    const pageImageReplacements = new Set();
-    const pageImageAdditions = new Map();
-    const pageImageOccurrenceEdits = new Map();
+    const pageImageReplacements = new Set<string>();
+    const pageImageAdditions = new Map<string,import('./pdfImageReplacement.js').ImageAddition[]>();
+    const pageImageOccurrenceEdits = new Map<string,import('./pdfImagePlacementEditing.js').ImageCommand[]>();
     const pageTabOrders = new Map();
     const formValues = new Map();
     const formIndexes = new Map();
@@ -989,7 +989,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             const last = command.lastPage ?? command.pageNumber;
             for (const page of virtualPages.slice(command.pageNumber - 1, last)) {
                 const key = pageObjectKey(page);
-                const surface = pageSurfaces.get(key) ?? { watermarks: [] };
+                const surface:import('./pdfPageSurfaceEditing.js').Surfaces = pageSurfaces.get(key) ?? { watermarks: [] };
                 if (command.kind === 'pdf.setPageBackground') surface.background = command;
                 else surface.watermarks.push(command);
                 pageSurfaces.set(key, surface);
@@ -1038,7 +1038,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             }
             else pageImageReplacements.add(pageKey);
         }
-        else if (['pdf.replaceImageOccurrence', 'pdf.setImagePlacement', 'pdf.setImageCrop', 'pdf.setImageOpacity', 'pdf.deleteImage'].includes(command.kind)) {
+        else if (isImageCommand(command)) {
             const key = pageObjectKey(virtualPages[command.pageNumber - 1]);
             const edits = pageImageOccurrenceEdits.get(key) ?? [];
             edits.push(command);
@@ -1123,7 +1123,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
         ? pdfSiblingPageOrder(model,pageTree!,originalPages,virtualPages) : undefined;
     const rebuildPageTree = pageTreeChanged && !siblingOrder;
     let appendedTextFontRef = null;
-    const pageSurfaceImages = new Map();
+    const pageSurfaceImages:import('./pdfPageSurfaceEditing.js').SurfaceImages = new Map();
     const touchedPages = new Set([...annotations.keys(), ...annotationDeletes.keys(), ...pageGeometry.keys(), ...pagePresentation.keys(), ...pageTabOrders.keys(),
         ...pageText.keys(), ...decorationDeletes.keys(), ...pageImageReplacements, ...pageImageAdditions.keys(), ...pageImageOccurrenceEdits.keys(), ...pageSurfaces.keys(), ...pageVectors.keys()]);
     for (const page of virtualPages) {
@@ -1362,10 +1362,10 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             addContentStream,
         });
         writePdfImageOccurrenceCommands({ model, page, entries, commands: pageImageOccurrenceEdits.get(pageKey) ?? [], nextRef: () => ref(nextObjectNumber++), addObject, addContentStream,
-            resolveValue: (value: unknown) => isPdfRef(value) ? pendingValue(value) : value, resolveDictionary: pendingResolvedDict });
+            resolveValue: value => isPdfRef(value) ? pendingValue(value) : value, resolveDictionary: pendingResolvedDict });
         const surfaces = pageSurfaces.get(pageKey);
         if (surfaces) writePdfPageSurfaces({ page, entries, ...surfaces, imageCache: pageSurfaceImages, nextRef: () => ref(nextObjectNumber++), addObject,
-            resolveValue: (value: unknown) => isPdfRef(value) ? pendingValue(value) : value, resolveDictionary: pendingResolvedDict });
+            resolveValue: value => isPdfRef(value) ? pendingValue(value) : value, resolveDictionary: pendingResolvedDict });
         const vectors = pageVectors.get(pageKey);
         if (vectors) writePdfPageVectors({ model, entries, commands: vectors, nextRef: () => ref(nextObjectNumber++), addObject, addContentStream,
             resolveValue: (value: unknown) => isPdfRef(value) ? pendingValue(value) : value });

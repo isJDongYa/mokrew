@@ -53,9 +53,13 @@ interface PageAnalysis {
     skipStream?(stream:PdfStreamValue, source:PdfRefValue | undefined, state:{ctm:PdfMatrix; text:PdfTextState; pathOpen:boolean}):boolean | undefined;
 }
 
+function hasOwner(scope?:PdfResourceScope):scope is PdfResourceScope & PdfContentOwner {
+    return typeof scope?.objectNumber==='number' && typeof scope.generationNumber==='number';
+}
+
 function ownerOf(scope?:PdfResourceScope):PdfContentOwner | undefined {
-    return scope && typeof scope.objectNumber === 'number' && typeof scope.generationNumber === 'number'
-        ? {objectNumber:scope.objectNumber,generationNumber:scope.generationNumber} : undefined;
+    // Path construction and painting must see the same scope object for an entire invocation.
+    return hasOwner(scope) ? scope : undefined;
 }
 
 type Observer = (run: PdfObservedText & {stream:PdfRefValue; operatorIndex:number; ctm:PdfMatrix}) => void;

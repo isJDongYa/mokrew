@@ -7,10 +7,14 @@ type Model=ReturnType<typeof parsePdfDocumentModel>;
 type Page=ReturnType<Model['getPages']>[number];
 export type PlacementTarget={streamObjectNumber:number;streamGenerationNumber:number;streamIndex?:number};
 
-export function objectMatrix(value:unknown) {
-    if (!Array.isArray(value) || value.length!==6 || !Array.from(value).every(n=>Number.isFinite(n)&&Math.abs(n)<=1e9)
-        || Math.abs(value[0]*value[3]-value[1]*value[2])<1e-10) throw new RangeError('PDF 对象变换矩阵无效或不可逆。');
-    return value as [number,number,number,number,number,number];
+export function objectMatrix(value:unknown):import('../pdfTypes.js').PdfMatrix {
+    if (Array.isArray(value) && value.length===6) {
+        const [a,b,c,d,e,f]:readonly unknown[]=value;
+        const valid=(n:unknown):n is number=>typeof n==='number' && Number.isFinite(n) && Math.abs(n)<=1e9;
+        if(valid(a) && valid(b) && valid(c) && valid(d) && valid(e) && valid(f) && Math.abs(a*d-b*c)>=1e-10)
+            return [a,b,c,d,e,f];
+    }
+    throw new RangeError('PDF 对象变换矩阵无效或不可逆。');
 }
 
 type Content=ReturnType<typeof readPdfDocumentContentStreamAst>;
