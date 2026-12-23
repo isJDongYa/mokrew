@@ -17,7 +17,7 @@ const ROUND = Object.freeze([
   0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]);
 
-export function sha256Hex(value: any) {
+export function sha256Hex(value: string | ArrayBuffer | ArrayBufferView) {
   const bytes = inputBytes(value);
   const paddedLength = Math.ceil((bytes.byteLength + 9) / 64) * 64;
   const padded = new Uint8Array(paddedLength);
@@ -70,7 +70,7 @@ export function sha256Hex(value: any) {
   return [...hash].map((word) => word.toString(16).padStart(8, '0')).join('');
 }
 
-function inputBytes(value: Uint8Array) {
+function inputBytes(value: string | ArrayBuffer | ArrayBufferView) {
   if (typeof value === 'string') return new TextEncoder().encode(value);
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
   if (ArrayBuffer.isView(value)) {

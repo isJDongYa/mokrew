@@ -30,6 +30,7 @@ function overlayBounds(model: PdfDocumentModel, appearance: PdfStreamValue, nomi
 
 export function planPdfRedactionAppearancePreview(model: PdfDocumentModel, pageNumber: number, annotationId: string) {
     const page = Number.isSafeInteger(pageNumber) ? model.getPages()[pageNumber - 1] : undefined;
+    if (!page) throw new RangeError('Choose an existing PDF page');
     const { ref: target, object } = existingPdfAnnotationContext(model, page, annotationId);
     const entries = (object.value! as PdfDictValue).entries;
     const read = (key: string) => model.resolve(entries[key]);

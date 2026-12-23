@@ -10,7 +10,7 @@ const q = (node: OoxmlXmlElement | undefined, attr: string, value: string | numb
 const modelId = (node: OoxmlXmlElement | undefined) => get(node, 'modelId');
 const defaultId = () => '{' + randomUUID().toUpperCase() + '}';
 const integer = (node: OoxmlXmlElement | undefined, attr: string) => Number(get(node, attr));
-const revise = (source: OoxmlXmlElement | undefined, attributes: Record<string, any>) => {
+const revise = (source: OoxmlXmlElement | undefined, attributes: Record<string, string | number | undefined>) => {
     const clone = structuredClone(source!);
     for (const [name, value] of Object.entries(attributes)) q(clone, name, value);
     return clone;
@@ -155,7 +155,7 @@ export function insertProcessNode(root: OoxmlXmlElement | undefined, cache: Ooxm
     drawing.tree.children.splice(before, 0, clone);
 }
 
-function sizeProcessCache(drawing: Record<string, any>, all: OoxmlXmlElement[]) {
+function sizeProcessCache(drawing: NonNullable<ReturnType<typeof processCache>>, all: OoxmlXmlElement[]) {
     const scale = (drawing.stride * (drawing.geometry.length - 1) + drawing.width)
         / (drawing.stride * (all.length - 1) + drawing.width);
     for (const [index, shape] of all.entries()) {

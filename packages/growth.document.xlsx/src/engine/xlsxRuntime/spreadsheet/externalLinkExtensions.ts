@@ -10,7 +10,7 @@ import {alternateNs,child,one,string,uint,x14,type SourceFeature} from './source
 export const missingWorkbookPath='http://schemas.microsoft.com/office/2006/relationships/xlExternalLinkPath/xlPathMissing';
 
 type Path={id:string;type:string;target:string;targetMode:string};
-type Choice={selected:number|'fallback'|null;choices:{requires:{namespace:string}[]}[]};
+type Choice={selected:number|'fallback'|null;choices:{requires:{namespace:string | undefined}[]}[]};
 const supported=new Set([...SUPPORTED_XLSX_NAMESPACES,alternateNs]);
 
 // §2.4.25 and §2.6.46. Cached values are serialized spreadsheet values,

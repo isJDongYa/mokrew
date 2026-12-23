@@ -18,6 +18,13 @@ export function recognitionPng(raw:unknown):Buffer {
   return png;
 }
 
+function isRecognitionRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+function isRecognitionList(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
 export function imageRecognition(spawn: ProcessEnvironment['spawn'], exists: (path: string) => boolean) {
   if (process.platform !== 'darwin') return {
     async languages() { return { available: false, languages: [] as string[] } },
@@ -44,7 +51,10 @@ export function imageRecognition(spawn: ProcessEnvironment['spawn'], exists: (pa
       child.once('error', reject);
       child.once('close', status => {
         if (status !== 0) { reject(new Error(errors.trim() || 'The local text recognition service could not process the image')); return }
-        try { resolve(JSON.parse(Buffer.concat(output).toString('utf8'))) }
+        try {
+          const result: unknown = JSON.parse(Buffer.concat(output).toString('utf8'));
+          resolve(result);
+        }
         catch (error) { reject(error) }
       });
       child.stdin.end(bytes);
@@ -54,7 +64,7 @@ export function imageRecognition(spawn: ProcessEnvironment['spawn'], exists: (pa
     async languages(signal?: AbortSignal) {
       if (!available) return { available, languages: [] };
       const values = await run(['languages'], undefined, signal);
-      return { available, languages: Array.isArray(values) ? values.filter((value): value is string => typeof value === 'string') : [] };
+      return { available, languages: isRecognitionList(values) ? values.filter((value): value is string => typeof value === 'string') : [] };
     },
     async recognize(bytes: Uint8Array, languages: unknown, region: Box, signal?: AbortSignal,
       wordGeometry = false, report?:(info:OcrDescriptor)=>void): Promise<OcrLine[]> {
@@ -62,14 +72,14 @@ export function imageRecognition(spawn: ProcessEnvironment['spawn'], exists: (pa
         throw new TypeError('Select valid OCR recognition languages');
       }
       const response = await run(['recognize', ...(wordGeometry ? ['--word-geometry'] : []), ...languages], bytes, signal);
-      const info=response as OcrDescriptor & {lines:unknown};
+      const info=isRecognitionRecord(response) ? response : undefined;
       if(wordGeometry) {
-        if(!info || !Number.isSafeInteger(info.revision) || info.revision<1 || typeof info.system!=='string')
+        if(!info || typeof info.revision !== 'number' || !Number.isSafeInteger(info.revision) || info.revision<1 || typeof info.system!=='string')
           throw new Error('The local OCR component did not identify its revision');
         report?.({revision:info.revision,system:info.system});
       }
-      const values=wordGeometry ? info.lines : response;
-      if (!Array.isArray(values)) throw new TypeError('The recognition service returned invalid OCR geometry');
+      const values=wordGeometry ? info?.lines : response;
+      if (!isRecognitionList(values)) throw new TypeError('The recognition service returned invalid OCR geometry');
       const [x0, y0, x1, y1] = region;
       const clamp = (n: number) => Math.max(0, Math.min(1, n));
       function mapBox(value: unknown): Box | undefined {
@@ -80,23 +90,24 @@ export function imageRecognition(spawn: ProcessEnvironment['spawn'], exists: (pa
       }
       const lines: OcrLine[] = [];
       for (const item of values) {
-        if (!item || typeof item.text!=='string' || !Number.isFinite(item.confidence)) continue;
+        if (!isRecognitionRecord(item) || typeof item.confidence !== "number" || typeof item.text!=='string' || !Number.isFinite(item.confidence)) continue;
         const rect=mapBox(item.rect);
         const value=item.text.replace(/[\x00-\x1f\x7f]/gu,' ');
         const text=value.trim(), offset=value.length-value.trimStart().length;
         if (!rect || !text) continue;
         const words:OcrWord[]=[];
-        if (wordGeometry && Array.isArray(item.words)) for (const word of item.words) {
-          if (!word || !Number.isSafeInteger(word.start) || !Number.isSafeInteger(word.end)) continue;
+        if (wordGeometry && isRecognitionList(item.words)) for (const word of item.words) {
+          if (!isRecognitionRecord(word) || typeof word.start !== 'number' || typeof word.end !== 'number'
+              || !Number.isSafeInteger(word.start) || !Number.isSafeInteger(word.end)) continue;
           const start=word.start-offset,end=word.end-offset;
           if (start<(words.at(-1)?.end ?? 0) || end<=start || end>text.length) continue;
           const bounds=mapBox(word.rect);
           if (bounds) words.push({start,end,rect:bounds});
         }
-        const alternatives=wordGeometry && Array.isArray(item.alternatives) ?
+        const alternatives=wordGeometry && isRecognitionList(item.alternatives) ?
           item.alternatives.slice(0,2).filter((alternative:unknown):alternative is {text:string;confidence:number}=>{
-            const v=alternative as {text?:unknown;confidence?:number};
-            return !!v && typeof v.text==='string' && v.text.length<=4096 && Number.isFinite(v.confidence);
+            const v=alternative;
+            return isRecognitionRecord(v) && typeof v.text==='string' && v.text.length<=4096 && Number.isFinite(v.confidence);
           }):[];
         lines.push({text,confidence:clamp(item.confidence),rect,...(words.length ? {words} : {}),
           ...(alternatives.length ? {alternatives}: {})});

@@ -6,7 +6,7 @@ import { readPdfAnnotationPath, supportsPdfAnnotationPath } from '../document/pd
 import { writablePdfAnnotationContext } from './pdfAnnotationEditingContext.js';
 import { pdfFixedPrintWatermark } from '../geometry/pdfAnnotationGeometry.js';
 
-export function planPdfAnnotationMove(model: PdfDocumentModel, page: Record<string, unknown>, command: PdfOperation) {
+export function planPdfAnnotationMove(model: PdfDocumentModel, page: ReturnType<PdfDocumentModel['getPages']>[number], command: PdfOperation) {
     const annotation = writablePdfAnnotationContext(model, page, command);
     if (!Number.isFinite(command.x) || !Number.isFinite(command.y)) throw new TypeError('PDF annotation position must contain two finite coordinates');
     const entries = { ...(annotation.object.value! as PdfDictValue).entries };

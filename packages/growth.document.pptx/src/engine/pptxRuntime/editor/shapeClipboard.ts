@@ -144,7 +144,7 @@ export function capturePptxShapes(entries: OoxmlArchiveEntries, ast: Presentatio
   // Keep the native drawing for the branch that owns the selected AST node.
   const active = new WeakSet();
   processMarkupCompatibility({ kind: 'document', children: [slideRoot] }, SUPPORTED_PPTX_NAMESPACES, {
-    ignorePreservation: true, onElement(source: Record<string, unknown>) { active.add(source); },
+    ignorePreservation: true, onElement(source) { active.add(source); },
   });
   const available = allShapeNodes(slideRoot).filter(shape => active.has(shape));
   if (shapeIds.some(id => !available.some(shape => shapeIdentity(shape) === id))) {

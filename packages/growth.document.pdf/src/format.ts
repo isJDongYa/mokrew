@@ -118,7 +118,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
     signal: AbortSignal, maxDimension: number, maxScale: number, whitePaper = false, rasterTile?:Tile) {
     const page = Array.isArray(content.pages) ? record(content.pages[0], 'PDF 页面') : {};
     if (typeof page.width !== 'number' || typeof page.height !== 'number') throw new Error('PDF 页面不可用');
-    const [{ createCanvas, Image, DOMMatrix }, { renderPdfPageToCanvas }] = await Promise.all([
+    const [{ createCanvas, Image }, { renderPdfPageToCanvas }] = await Promise.all([
       drawing.context(), import('@mokrew/document/canvas/pdfCanvasDevice'),
     ]);
     const canvas = createCanvas(1, 1);
@@ -130,10 +130,10 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
     signal.throwIfAborted();
     const scale = Math.min(maxScale, maxDimension / Math.max(page.width, page.height));
     await renderPdfPageToCanvas({
-      canvas: canvas as typeof canvas & HTMLCanvasElement,
+      canvas,
         page: prepared as typeof prepared & Parameters<typeof renderPdfPageToCanvas>[0]["page"],
         renderResources: content.renderResources as Parameters<typeof renderPdfPageToCanvas>[0]["renderResources"], scale, signal, rasterTile,
-      browserRuntime: { window: { Image, DOMMatrix, DOMException }, document: { createElement: () => createCanvas(1, 1) } },
+      browserRuntime: { window: { Image, DOMException }, document: { createElement: () => createCanvas(1, 1) } },
     });
     if (whitePaper) {
       const context = canvas.getContext('2d');

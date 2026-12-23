@@ -337,7 +337,9 @@ function horizontalBars(context: CanvasRenderingContext2D, width: number, height
     item.values.forEach((value, index) => {
       const box = { x: Math.min(x(0), x(value)), y: top + band * (index + .5) + (number - series.length / 2) * bar,
         width: Math.abs(x(value) - x(0)), height: bar };
-      const pointIndex = Array.isArray(model?.indices) ? model.indices[index] ?? index : index;
+      const indices: readonly unknown[] | undefined = Array.isArray(model?.indices) ? model.indices : undefined;
+      const original = indices?.[index];
+      const pointIndex = typeof original === "number" ? original : index;
       context.fillStyle = solidColor(object(model?.pointColors)[pointIndex] ?? object(model?.pointPaints)[pointIndex]) || base;
       context.fillRect(box.x, box.y, box.width, box.height);
       if (scene) {

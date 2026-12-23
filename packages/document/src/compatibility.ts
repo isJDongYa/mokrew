@@ -100,7 +100,7 @@ export class CompatibilitySession {
       if (!['allowed','blocked','unknown'].includes(result.local) ||
           !['unknown','supported','risk'].includes(result.recipient) || !Array.isArray(result.issues) || result.issues.length>4096)
         fail('无效的文档检查结果');
-      const issues=result.issues.map(({code,object,effect})=>{
+      const issues: ReviewFindings["issues"][number][]=result.issues.map(({code,object,effect})=>{
         if(!['blocked','unknown','change','loss','preserve'].includes(effect)) fail('无效的文档差异类型');
         return {code:field(code,'code'),object:field(object,'object'),effect};
       });

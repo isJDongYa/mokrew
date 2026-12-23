@@ -1,3 +1,6 @@
+import type { PdfCanvasImage, PdfPaintContext, PdfPattern, PdfCanvasRuntime } from './canvasSurface.js';
+interface PatternState { flatness: number; strokeAlpha: number }
+interface PatternGraphics extends PatternState { saved: PatternState[] }
 import type { PdfRenderOp, PdfTilingPattern } from './renderTypes.js';
 import { clampPdfAlpha, pdfBlendModeToCanvasOperation } from './canvasBasics.js';
 import { unsupportedRenderOpError } from './canvasGlyphs.js';
@@ -5,7 +8,7 @@ import { drawImageMaskData, drawPdfImageUnitSquare, drawRgbaImageData } from './
 import { averagePdfMeshColor, createPdfCanvasGradient, isPdfCanvasGradientShading, paintPdfCanvasShading, pdfColorToCss, setPdfCanvasQuartzShadow } from './canvasShading.js';
 import { applyPdfMatrixToContext } from './canvasMatrix.js';
 import { appendPdfCanvasCubic } from './pdfCanvasPath.js';
-export const patternTileSize = (pattern: PdfTilingPattern, ctm: Record<string, any> | undefined=undefined) => {
+export const patternTileSize = (pattern: PdfTilingPattern, ctm?: Pick<DOMMatrix, 'a' | 'b' | 'c' | 'd'>) => {
     const [a,b,c,d]=pattern.matrix;
     const {a:u,b:v,c:w,d:z}=ctm ?? {a:1,b:0,c:0,d:1};
     const dx=Math.max(Math.abs(pattern.xStep),Math.abs(pattern.bbox[2]-pattern.bbox[0]));
@@ -19,19 +22,19 @@ export const patternTileSize = (pattern: PdfTilingPattern, ctm: Record<string, a
     const height=size(dy,Math.hypot(c*u+d*w,c*v+d*z));
     return {width,height,sx:width/dx,sy:height/dy};
 };
-export const applyPdfPatternMatrix = (canvasPattern: CanvasPattern, matrix: PdfTilingPattern['matrix'], bbox: number[], sx=1, sy=1) => {
+export const applyPdfPatternMatrix = (canvasPattern: PdfPattern, matrix: PdfTilingPattern['matrix'], bbox: number[], sx=1, sy=1) => {
     if (typeof canvasPattern.setTransform !== 'function') return;
     const [a,b,c,d,e,f] = matrix;
     const [x,y] = (bbox) as [number, number];
     canvasPattern.setTransform({a:a/sx,b:b/sx,c:c/sy,d:d/sy,e:e+a*x+c*y,f:f+b*x+d*y});
 };
-function strokeTilePath(context: CanvasRenderingContext2D, graphics: Record<string, any>) {
+function strokeTilePath(context: PdfPaintContext, graphics: PatternGraphics) {
     const fillAlpha=context.globalAlpha;
     context.globalAlpha=graphics.strokeAlpha;
     context.stroke();
     context.globalAlpha=fillAlpha;
 }
-export const paintPdfTilingPatternCommand = (context: CanvasRenderingContext2D, command: PdfRenderOp, browserRuntime: Pick<Window, 'document' | 'window'>, graphics: Record<string, any>) => {
+export const paintPdfTilingPatternCommand = (context: PdfPaintContext, command: PdfRenderOp, browserRuntime: PdfCanvasRuntime, graphics: PatternGraphics) => {
     switch (command.type) {
         case 'save':
             graphics.saved.push({flatness:graphics.flatness,strokeAlpha:graphics.strokeAlpha});
@@ -155,7 +158,7 @@ export const paintPdfTilingPatternCommand = (context: CanvasRenderingContext2D, 
             throw unsupportedRenderOpError(command);
     }
 };
-export const createPdfCanvasTilingPattern = async (context: CanvasRenderingContext2D, pattern: PdfTilingPattern, browserRuntime: Pick<Window, 'document' | 'window'> | undefined, loadImageResource: (...args: any[]) => any, signal: AbortSignal | undefined) => {
+export const createPdfCanvasTilingPattern = async (context: PdfPaintContext, pattern: PdfTilingPattern, browserRuntime: PdfCanvasRuntime | undefined, loadImageResource: (resourceId: string) => Promise<PdfCanvasImage>, signal: AbortSignal | undefined) => {
     if (!browserRuntime?.document) {
         return null;
     }

@@ -109,7 +109,7 @@ function selectedForm(model: PdfDocumentModel, command: PdfOperation) {
     const source = context.contents[position];
     const pageStream = model.resolve(source);
     if (!isPdfStream(pageStream) || pageStream.dict.entries.F !== undefined) throw new Error('PDF Form edit needs a local page content stream');
-    const ast = readPdfDocumentContentStreamAst(model, pageStream, { ref: source });
+    const ast = readPdfDocumentContentStreamAst(model, pageStream, isPdfRef(source) ? { ref: source } : {});
     const operation = ast.nodes[target.operatorIndex];
     const name = pdfNameValue(operation?.operands[0]);
     const reference = name && context.xObjectEntries[name];
@@ -251,10 +251,10 @@ export function planPdfSetFormInstanceFill(model: PdfDocumentModel, command: Pdf
     if ((model.objectReferences.incoming.get(objectKey(reference.objectNumber, reference.generationNumber)) ?? []).length !== 1) {
         throw new Error('PDF Form fill requires independent resources');
     }
-    const occurrences = context.contents.reduce((count, source) => {
+    const occurrences = context.contents.reduce<number>((count, source) => {
         const stream = model.resolve(source);
         if (!isPdfStream(stream) || stream.dict.entries.F !== undefined) throw new Error('PDF Form fill requires local content streams');
-        return count + readPdfDocumentContentStreamAst(model, stream, { ref: source }).nodes.filter(node =>
+        return count + readPdfDocumentContentStreamAst(model, stream, isPdfRef(source) ? { ref: source } : {}).nodes.filter(node =>
             node.operator === 'Do' && pdfNameValue(node.operands[0]) === context.name).length;
     }, 0);
     if (occurrences !== 1) throw new Error('PDF Form resource is shared by multiple placements');

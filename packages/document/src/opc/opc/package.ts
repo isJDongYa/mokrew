@@ -13,7 +13,8 @@ import { zipCompressedPayload, zipDirectory } from './zipCentralDirectory.js';
 // Only verified, whole ZIP members from this process are eligible. Weak keys
 // let the original archive go with its session. Check both digests again at
 // output because callers can hold mutable views of either byte sequence.
-const payloadCache = new WeakMap();
+interface CachedMember {part: string; original: string; packed: string; member: CompressedPart}
+const payloadCache = new WeakMap<Uint8Array, CachedMember>();
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const largePart = 16 * 1024 * 1024;
 const DEFAULT_ARCHIVE_LIMITS: Readonly<ResolvedOoxmlArchiveReadLimits> = Object.freeze({
@@ -31,7 +32,7 @@ export function hasOoxmlZipSignature(input: Uint8Array): boolean {
     return input[2] === 3 && input[3] === 4 || input[2] === 5 && input[3] === 6;
 }
 
-function checkCompressedSize(input: Uint8Array, budget: Record<string, any>) {
+function checkCompressedSize(input: Uint8Array, budget: ResolvedOoxmlArchiveReadLimits) {
     if (input.byteLength > budget.maxCompressedBytes) {
         throw new Error(`OOXML compressed package size limit exceeded: ${input.byteLength} > ${budget.maxCompressedBytes}`);
     }
@@ -80,6 +81,21 @@ function storedDigest(item: DeferredResource | undefined, digest=true) {
     return hash?.digest('hex')??true;
 }
 
+type CompressedPart = { payload: Uint8Array; size: number; compression: number; crc: number };
+type ArchivePiece = { name: string; index: number; last: boolean; bytes: Uint8Array };
+type ArchivePartInfo = Parameters<import('fflate').UnzipFileFilter>[0];
+interface PhysicalEntry {
+    name: string;
+    part: string;
+    compression: number;
+    compressedBytes: number;
+    bytes: number;
+    crc32: number;
+    piece?: number;
+    last?: boolean;
+}
+type EntryListener = (entry: PhysicalEntry) => void;
+
 interface DeferredResource {
     name: string;
     payload: Uint8Array;
@@ -91,11 +107,12 @@ interface DeferredResource {
 }
 
 // A deferred ZIP member reserves its place in key order until get() inflates it.
-class ResourceMap extends Map<string, Uint8Array | undefined> {
+const deferredSlot = new Uint8Array(0);
+class ResourceMap extends Map<string, Uint8Array> {
     #pending = new Map<string, DeferredResource>();
     defer(name: string, payload: Uint8Array, length: number, compression: number, checksum: number) {
         this.#pending.set(name, {name,payload,length,compression,checksum});
-        super.set(name, undefined);
+        super.set(name, deferredSlot);
     }
     get(name: string) {
         const item=this.#pending.get(name);
@@ -117,30 +134,31 @@ class ResourceMap extends Map<string, Uint8Array | undefined> {
             throw item.failure;
         }
     }
-    status(name: string,digest: (...args: any[]) => any) {
+    status(name: string,digest?: (payload: Uint8Array) => string) {
         const item=this.#pending.get(name);
         if (!item) return;
         return {state:item.failure?'failed':item.bytes?'loaded':'unloaded',size:item.length,
             ...(digest && {compressedSha256:digest(item.payload)})};
     }
-    set(name: string,bytes: Uint8Array | undefined){this.#pending.delete(name);return super.set(name,bytes);}
+    set(name: string,bytes: Uint8Array){this.#pending.delete(name);return super.set(name,bytes);}
     delete(name: string){this.#pending.delete(name);return super.delete(name);}
     clear(){this.#pending.clear();super.clear();}
     *values(): MapIterator<Uint8Array> {for(const name of this.keys()) yield this.get(name)!;}
     *entries(): MapIterator<[string, Uint8Array]> {for(const name of this.keys()) yield [name,this.get(name)!];}
     [Symbol.iterator](){return this.entries();}
-    forEach(cb: (...args: any[]) => any,context: Record<string, any>){for(const name of this.keys())cb.call(context,this.get(name),name,this);}
-    copy(names=this.keys()){
+    forEach(cb: (bytes: Uint8Array, name: string, map: Map<string, Uint8Array>) => void, context?: unknown){for(const [name, bytes] of this)cb.call(context,bytes,name,this);}
+    copy(names: Iterable<string> = this.keys()){
         const target=new ResourceMap();
         for(const name of names){
-            if(!this.has(name))continue;
-            target.set(name,super.get(name));
+            const bytes=super.get(name);
+            if (!bytes) continue;
+            target.set(name,bytes);
             const part=this.#pending.get(name);
             if(part)target.#pending.set(name,part);
         }
         return target;
     }
-    sameMember(other: Record<string, any>,name: string){
+    sameMember(other: object,name: string){
         return other instanceof ResourceMap && this.#pending.has(name) && this.#pending.get(name)===other.#pending.get(name);
     }
     sharedDigest(other: ReadonlyMap<string, Uint8Array>,name: string){
@@ -156,39 +174,39 @@ class ResourceMap extends Map<string, Uint8Array | undefined> {
     }
 }
 export function cloneOoxmlResources(entries:ReadonlyMap<string,Uint8Array>,names?:Iterable<string>): Map<string,Uint8Array> {
-    if (entries instanceof ResourceMap)return entries.copy(names as Parameters<typeof entries.copy>[0]);
+    if (entries instanceof ResourceMap)return entries.copy(names);
     if (!names)return new Map(entries);
     const selected=new Map<string,Uint8Array>();
     for(const name of names)if(entries.has(name))selected.set(name,entries.get(name)!);
     return selected;
 }
-export function sharesDeferredOoxmlResource(original: Record<string, any>,output: any,name: string){
+export function sharesDeferredOoxmlResource(original: object,output: object,name: string){
     return original instanceof ResourceMap && original.sameMember(output,name);
 }
 export function unchangedOoxmlResource(original: ReadonlyMap<string, Uint8Array>,output: ReadonlyMap<string, Uint8Array>,name: string){
     return original instanceof ResourceMap ? original.sharedDigest(output,name) : undefined;
 }
-export function ooxmlResourceStatus(entries: OoxmlEntrySource,name: string,digest?: any) {
+export function ooxmlResourceStatus(entries: OoxmlEntrySource,name: string,digest?: (payload: Uint8Array) => string) {
     return entries instanceof ResourceMap ? entries.status(name,digest) : undefined;
 }
 
-export function readOoxmlArchive(input: Uint8Array, limits: OoxmlArchiveReadLimits = {}, onPhysicalEntry?: (...args: any[]) => any, onCompressedPart?: 'reuse-large' | ((name: string, part: { payload: Uint8Array; size: number; compression: number; crc: number }) => void),
+export function readOoxmlArchive(input: Uint8Array, limits: OoxmlArchiveReadLimits = {}, onPhysicalEntry?: EntryListener, onCompressedPart?: 'reuse-large' | ((name: string, part: CompressedPart) => void),
     resources?: ((part:string, size:number)=>boolean) | Map<string,Uint8Array> & { accepts(path:string):boolean; defer(path:string,payload:Uint8Array,length:number,checksum:number):void },
     beforeExtract?: (part:string, size:number, logicalKey:string) => void): Map<string,Uint8Array> {
     // The synchronous path still lets fflate extract the entire archive in one call.
-    const result = readArchive(input, limits, onPhysicalEntry!, onCompressedPart, false, resources, beforeExtract).next();
+    const result = readArchive(input, limits, onPhysicalEntry, onCompressedPart, false, resources, beforeExtract).next();
     if (!result.done) throw new Error('Unexpected pause in synchronous OOXML archive extraction');
     return result.value;
 }
 
 // Yield points do not schedule work. The caller decides when to return control
 // to the event loop, or can close the iterator without decoding the next part.
-export function readOoxmlArchiveSteps(input: Uint8Array, limits = {}, onPhysicalEntry?: (...args: any[]) => any, onCompressedPart?: 'reuse-large' | ((name: string, part: { payload: Uint8Array; size: number; compression: number; crc: number }) => void))
+export function readOoxmlArchiveSteps(input: Uint8Array, limits = {}, onPhysicalEntry?: EntryListener, onCompressedPart?: 'reuse-large' | ((name: string, part: CompressedPart) => void))
     : Generator<void, Map<string, Uint8Array>, void> {
-    return readArchive(input, limits, onPhysicalEntry!, onCompressedPart, true);
+    return readArchive(input, limits, onPhysicalEntry, onCompressedPart, true);
 }
 
-function* readArchive(input: Uint8Array, limits: OoxmlArchiveReadLimits, onPhysicalEntry: (...args: any[]) => any, onCompressedPart: 'reuse-large' | ((name: string, part: { payload: Uint8Array; size: number; compression: number; crc: number }) => void) | undefined, stepped: boolean, resources?: any, beforeExtract?: (...args: any[]) => any) {
+function* readArchive(input: Uint8Array, limits: OoxmlArchiveReadLimits, onPhysicalEntry: EntryListener | undefined, onCompressedPart: 'reuse-large' | ((name: string, part: CompressedPart) => void) | undefined, stepped: boolean, resources?: Parameters<typeof readOoxmlArchive>[4], beforeExtract?: Parameters<typeof readOoxmlArchive>[5]) {
     const keyFor = limits.packIri === true ? packItemKey : opcPartComparisonKey;
     const request = activeOoxmlBudget();
     request?.archive();
@@ -207,8 +225,12 @@ function* readArchive(input: Uint8Array, limits: OoxmlArchiveReadLimits, onPhysi
     }
     const budget = archiveBudget(limits);
     checkCompressedSize(input, budget);
-    const canonicalParts = new Map();
-    const delayed = new Map();
+    const canonicalParts = new Map<string, {
+        entryPath: string; normalized: string; checksum: number;
+        physical: ReturnType<typeof zipDirectory>[number]; deferred?: Uint8Array;
+        piece: RegExpExecArray | null; length: number; compression: number; compressedBytes: number;
+    }>();
+    const delayed = new Map<string, Uint8Array>();
     const verifyHeaders = limits.verifyZipHeaders === true;
     const directory = zipDirectory(input, verifyHeaders ? budget : undefined);
     if (stepped) {
@@ -218,8 +240,8 @@ function* readArchive(input: Uint8Array, limits: OoxmlArchiveReadLimits, onPhysi
     let physicalIndex = 0;
     let entryCount = 0;
     let totalUncompressedBytes = 0;
-    const large=new Map();
-    function filter(info: Record<string, any>) {
+    const large=new Map<string, Uint8Array>();
+    function filter(info: ArchivePartInfo) {
         const physical = directory[physicalIndex++]!;
         const checksum = physical?.checksum;
         if (info.name.endsWith('/')) {
@@ -253,7 +275,7 @@ function* readArchive(input: Uint8Array, limits: OoxmlArchiveReadLimits, onPhysi
             throw new Error(`Duplicate OPC part after URI normalization: ${previous.entryPath} and ${info.name}`);
         }
         const piece = (limits.packIri === true ? packPiece : /^(.*)\/\[(0|[1-9]\d*)\]\.(last\.)?piece$/u).exec(normalized);
-        beforeExtract?.(piece ? piece[1] : normalized, info.originalSize, piece ? keyFor(piece[1]!) : comparisonKey);
+        beforeExtract?.(piece?.[1] ?? normalized, info.originalSize, piece?.[1] ? keyFor(piece[1]) : comparisonKey);
         const deferred = lazy && !piece && info.originalSize > 0 && info.compression === 8
             && physical?.compression === 8 && physical.compressedSize === info.size && lazy.accepts(normalized)
             ? zipCompressedPayload(input, physical) : undefined;
@@ -282,7 +304,7 @@ function* readArchive(input: Uint8Array, limits: OoxmlArchiveReadLimits, onPhysi
     }
     // For verified archives the resolved offsets are authoritative. Re-parsing
     // the directory with a second decoder would lose partial ZIP64 fields.
-    const unzipped = verifyHeaders ? Object.create(null) : stepped
+    const unzipped = verifyHeaders ? emptyArchive() : stepped
         ? yield* unzipSteps(input, directory, { filter }, request, budget.maxEntries)
         : unzipSync(input, { filter });
     if (verifyHeaders) {
@@ -295,22 +317,23 @@ function* readArchive(input: Uint8Array, limits: OoxmlArchiveReadLimits, onPhysi
                 : inflateRawSync(payload!, { maxOutputLength: Math.max(1, originalSize) });
         }
     }
-    const entries = lazy ?? (delayed.size ? new ResourceMap() : new Map());
+    const entries = lazy ?? (delayed.size ? new ResourceMap() : new Map<string, Uint8Array>());
     if (physicalIndex !== directory.length) throw new Error('OOXML ZIP entry count does not match the central directory');
-    const interleaved = new Map();
-    const wholeParts = new Set();
+    const interleaved = new Map<string, ArchivePiece[]>();
+    const wholeParts = new Set<string>();
     for (const { entryPath, normalized, checksum, physical, deferred, piece, length, compression, compressedBytes } of canonicalParts.values()) {
         if (stepped) { yield; request?.checkpoint() }
-        if (deferred) {
+        if (deferred && lazy) {
             wholeParts.add(keyFor(normalized));
             onPhysicalEntry?.({name:entryPath,part:normalized,compression,compressedBytes,bytes:length,crc32:checksum});
             lazy.defer(normalized,deferred,length,checksum);
             (onCompressedPart as Exclude<typeof onCompressedPart, string>)?.(normalized,{payload:deferred,size:length,compression,crc:checksum});
             continue;
         }
-        if (delayed.has(normalized)) {
+        const pending = delayed.get(normalized);
+        if (pending && entries instanceof ResourceMap) {
             wholeParts.add(keyFor(normalized));
-            entries.defer(normalized,delayed.get(normalized),length,compression,checksum);
+            entries.defer(normalized,pending,length,compression,checksum);
             onPhysicalEntry?.({name:entryPath,part:normalized,compression,compressedBytes,bytes:length,crc32:checksum});
             continue;
         }
@@ -320,14 +343,16 @@ function* readArchive(input: Uint8Array, limits: OoxmlArchiveReadLimits, onPhysi
             throw new Error(`OOXML ZIP extractor omitted validated part: ${entryPath}`);
         if (bytes.length !== length || crc32(bytes) !== checksum)
             throw new Error(`OOXML ZIP checksum or length does not match for part ${entryPath}`);
-        if (onPhysicalEntry) onPhysicalEntry({ name: entryPath, part: piece ? piece[1] : normalized, compression, compressedBytes,
+        if (onPhysicalEntry) onPhysicalEntry({ name: entryPath, part: piece?.[1] ?? normalized, compression, compressedBytes,
             bytes: length, crc32: checksum, ...(piece ? { piece: Number(piece[2]), last: Boolean(piece[3]) } : {}) });
         if (piece) {
+            if (!piece[1]) throw new Error("Missing interleaved ZIP part name");
             const key = keyFor(piece[1]);
             const index = Number(piece[2]);
             if (!Number.isSafeInteger(index) || index >= budget.maxEntries) throw new Error(`Invalid OOXML package piece index: ${entryPath}`);
-            if (!interleaved.has(key)) interleaved.set(key, []);
-            interleaved.get(key).push({ name: piece[1], index, last: Boolean(piece[3]), bytes });
+            const pieces = interleaved.get(key) ?? [];
+            interleaved.set(key, pieces);
+            pieces.push({ name: piece[1], index, last: Boolean(piece[3]), bytes });
         } else {
             wholeParts.add(keyFor(normalized));
             entries.set(normalized, bytes);
@@ -344,8 +369,10 @@ function* readArchive(input: Uint8Array, limits: OoxmlArchiveReadLimits, onPhysi
     }
     for (const [key, pieces] of interleaved) {
         if (stepped) { yield; request?.checkpoint() }
-        pieces.sort((left: Record<string, any>, right: Record<string, any>) => left.index - right.index);
-        const name = pieces[0].name;
+        pieces.sort((left, right) => left.index - right.index);
+        const first = pieces[0];
+        if (!first) continue;
+        const name = first.name;
         if (wholeParts.has(key)) throw new Error(`OOXML package mixes whole and interleaved values for part ${name}`);
         for (const [index, piece] of pieces.entries()) {
             if (piece.index !== index || piece.last && index !== pieces.length - 1) {
@@ -355,8 +382,8 @@ function* readArchive(input: Uint8Array, limits: OoxmlArchiveReadLimits, onPhysi
                 throw new Error(`OOXML interleaved sequence${qualifier} for ${name}: ${reason}`);
             }
         }
-        if (!pieces.at(-1).last) throw new Error(`OOXML interleaved sequence is incomplete for ${name}: missing last piece after index ${pieces.length - 1}`);
-        const length = pieces.reduce((sum: any, piece: Record<string, any>) => sum + piece.bytes.length, 0);
+        if (!pieces.at(-1)?.last) throw new Error(`OOXML interleaved sequence is incomplete for ${name}: missing last piece after index ${pieces.length - 1}`);
+        const length = pieces.reduce((sum, piece) => sum + piece.bytes.length, 0);
         if (length > budget.maxPartUncompressedBytes) throw new Error(`OOXML interleaved part size limit exceeded for ${name}: ${length}`);
         const complete = new Uint8Array(length);
         let offset = 0;
@@ -383,12 +410,12 @@ function* readArchive(input: Uint8Array, limits: OoxmlArchiveReadLimits, onPhysi
     return entries;
 }
 
-function* unzipSteps(input: Uint8Array, directory: any, extract: { filter: import('fflate').UnzipFileFilter }, request: Record<string, any> | undefined, maxEntries: number) {
+function* unzipSteps(input: Uint8Array, directory: ReturnType<typeof zipDirectory>, extract: { filter: import('fflate').UnzipFileFilter }, request: ReturnType<typeof activeOoxmlBudget>, maxEntries: number) {
     // Gather only fflate's metadata. Each part must pass the original filter
     // immediately before inflation, so a bad DEFLATE block still precedes a
     // later URI or budget error. Do not materialize an unbounded second index.
     if (directory.length > maxEntries) return unzipSync(input, extract);
-    const parts: any[] = [];
+    const parts: ArchivePartInfo[] = [];
     let files;
     try {
         files = unzipSync(input, { filter(info) {
@@ -400,10 +427,9 @@ function* unzipSteps(input: Uint8Array, directory: any, extract: { filter: impor
         // The native pass preserves diagnostic order for an unreadable header.
         return unzipSync(input, extract);
     }
-    for (let index = 0; index < parts.length; index++) {
+    for (const [index, info] of parts.entries()) {
         yield;
         request?.checkpoint();
-        const info = parts[index];
         const physical = directory[index];
         const payload = physical?.compressedSize === info.size && physical.compression === info.compression
             ? zipCompressedPayload(input, physical) : undefined;
@@ -500,7 +526,7 @@ export function opcPartComparisonKey(partPath: string | undefined) {
     return decodedSegments.join('/');
 }
 export function createOoxmlPartLookup(entries: { has(path: string): boolean; keys(): Iterable<string> }, keyFor: (path: string) => string = opcPartComparisonKey) {
-    let byName;
+    let byName: Map<string, string> | undefined;
     return function resolve(partPath: string | undefined) {
         const normalized = normalizePartPath(partPath!);
         if (!normalized) return undefined;
@@ -514,6 +540,12 @@ export function createOoxmlPartLookup(entries: { has(path: string): boolean; key
 // Sampling bounds the extra work independently of the part's size. Only
 // skip match search for near-incompressible data. On text with very little
 // repetition allow a bounded size tradeoff, otherwise keep normal DEFLATE.
+function emptyArchive() {
+    const entries: Record<string, Uint8Array> = {};
+    Reflect.setPrototypeOf(entries, null);
+    return entries;
+}
+
 function fastArchivePart(bytes: Uint8Array, filename: string, buffers:Set<ArrayBufferLike>) {
     if (bytes.length < largePart) return;
     const prior = payloadCache.get(bytes);
@@ -544,7 +576,7 @@ function fastArchivePart(bytes: Uint8Array, filename: string, buffers:Set<ArrayB
 
 export function writeOoxmlArchive(entries: OoxmlEntrySource, {adaptive=false,level=6}: { adaptive?: boolean; level?: 0|1|2|3|4|5|6|7|8|9 }={}): Buffer {
     if (adaptive) {
-        const prepared = new Map();
+        const prepared = new Map<string, CompressedPart>();
         const buffers=new Set<ArrayBufferLike>();
         for (const filename of entries.keys()) {
             const direct=entries instanceof ResourceMap && entries.storedMember(filename);
@@ -553,7 +585,7 @@ export function writeOoxmlArchive(entries: OoxmlEntrySource, {adaptive=false,lev
         }
         if (prepared.size) return writeArchiveWithPayloads(entries,prepared,buffers);
     }
-    const archive = Object.create(null);
+    const archive = emptyArchive();
     for (const [entryPath, bytes] of entries) {
         archive[entryPath] = bytes;
     }
@@ -561,14 +593,14 @@ export function writeOoxmlArchive(entries: OoxmlEntrySource, {adaptive=false,lev
     return Buffer.from(zipped.buffer,zipped.byteOffset,zipped.byteLength);
 }
 export function writeOoxmlArchiveReusingParts(entries: ReadonlyMap<string, Uint8Array>, previous: Uint8Array, options: {packIri?: boolean} = {}) {
-    const reusable = new Map();
-    const prior = readOoxmlArchive(previous, {packIri:options.packIri}, undefined, (part: any, record: any) => reusable.set(part, record));
+    const reusable = new Map<string, CompressedPart>();
+    const prior = readOoxmlArchive(previous, {packIri:options.packIri}, undefined, (part, record) => reusable.set(part, record));
     return writeOoxmlArchiveFromParts(entries, prior, reusable);
 }
 
 // Callers retaining a validated opened archive can reuse compressed payloads
 // without a second inflate pass. Never mutate the caller's inventory on save.
-export type OoxmlCompressedPart = { payload: Uint8Array; size: number; compression: number; crc: number };
+export type OoxmlCompressedPart = CompressedPart;
 export function writeOoxmlArchiveFromParts(entries: ReadonlyMap<string, Uint8Array>,
     prior: ReadonlyMap<string, Uint8Array>, original: ReadonlyMap<string, OoxmlCompressedPart>,
     verifiedPayload?: (path:string,source:OoxmlCompressedPart)=>boolean) {
@@ -586,7 +618,7 @@ export function writeOoxmlArchiveFromParts(entries: ReadonlyMap<string, Uint8Arr
     const bytes = reusedParts.length ? writeArchiveWithPayloads(entries,reusable) : writeOoxmlArchive(entries);
     return { bytes, reusedParts: reusedParts.sort() };
 }
-function writeArchiveWithPayloads(entries: OoxmlEntrySource, reusable: Map<string, any>, buffers?:Set<ArrayBufferLike>) {
+function writeArchiveWithPayloads(entries: OoxmlEntrySource, reusable: Map<string, CompressedPart>, buffers?:Set<ArrayBufferLike>) {
     const chunks: Buffer[] = [];
     const archive = new Zip((error, chunk) => {
         if (error) throw error;
@@ -596,8 +628,9 @@ function writeArchiveWithPayloads(entries: OoxmlEntrySource, reusable: Map<strin
         const existing = reusable.get(filename);
         if (existing) {
             const { payload, ...entry } = existing;
-            const stream = { ...entry, filename, mtime: DETERMINISTIC_ARCHIVE_MTIME, ondata: undefined };
+            const stream: import('fflate').ZipInputFile = { ...entry, filename, mtime: DETERMINISTIC_ARCHIVE_MTIME };
             archive.add(stream);
+            if (!stream.ondata) throw new Error('ZIP stream is not attached');
             stream.ondata(null, payload, true);
         } else {
             const stream = new ZipDeflate(filename, { level: 6 });
@@ -662,7 +695,7 @@ export function officePackageFromArchive(entries: OoxmlEntrySource): OfficePacka
         readText(partPath) {
             const normalized = resolvePartPath(partPath);
             const bytes = normalized ? entries.get(normalized) : undefined;
-            return bytes ? partText(bytes, normalized) : null;
+            return bytes && normalized ? partText(bytes, normalized) : null;
         },
         hasPart(partPath) {
             return resolvePartPath(partPath) !== undefined;

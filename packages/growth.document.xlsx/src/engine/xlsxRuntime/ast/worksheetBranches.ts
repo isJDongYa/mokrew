@@ -12,8 +12,8 @@ const mc=(e:Element,key:string)=>e.name.namespaceUri===ns.markupCompatibility &&
 const elements=(e:Element)=>e.children.filter((n):n is Element=>n.kind==='element');
 const xmlns=(a:Element['attributes'][number])=>a.name.namespaceUri===ns.xmlns;
 const whitespace=(e:Element)=>e.children.every(n=>n.kind==='element'||n.kind==='text'&&!n.value.trim());
-type Pick={selected:number|'fallback'|null; choices:{requires:{prefix:string;namespace:string}[]}[]};
-type Selection={container:number;branch:number;selected:Pick['selected'];requires:string[];safe:boolean;
+type Pick={selected:number|'fallback'|null; choices:{requires:{prefix:string;namespace:string | undefined}[]}[]};
+type Selection={container:number;branch:number;selected:Pick['selected'];requires:(string | undefined)[];safe:boolean;
   choices?:Pick['choices'];mirrors?:number[];competing?:boolean;unavailable?:boolean;unsafeObjects?:string[]};
 // Preserve unrelated sibling payloads. A foreign reference in a branch
 // requires a format-aware mover before the grid can be relocated.
@@ -260,7 +260,7 @@ export function branchSummary(part:XlsxXmlPart|undefined) {
     }
     const namespaces=choices?.[i]?.requires.map(r=>r.namespace)??[];
     return {cells,info:{branch:fallback?'fallback' as const:i,active:branch===i,requires:namespaces,
-      supported:fallback||namespaces.length>0&&namespaces.every(uri=>(SUPPORTED_XLSX_NAMESPACES as ReadonlySet<string>).has(uri)),
+      supported:fallback||namespaces.length>0&&namespaces.every(uri=>uri !== undefined && SUPPORTED_XLSX_NAMESPACES.has(uri)),
       rows,count:cells.size,complete,mirrored:mirrors?.includes(i)??false}};
   });
   const active=maps[branch]?.cells;

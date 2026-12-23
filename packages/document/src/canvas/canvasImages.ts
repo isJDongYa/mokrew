@@ -1,3 +1,4 @@
+import type { PdfCanvasImage, PdfPaintContext, PdfImage, PdfCanvasRuntime } from './canvasSurface.js';
 import type { PdfRenderOp } from './renderTypes.js';
 import { clampPdfAlpha, PdfCanvasRenderError } from './canvasBasics.js';
 export const decodeBase64Bytes = (value: string) => {
@@ -20,7 +21,7 @@ export const decodeBase64Bytes = (value: string) => {
     }
     return output === bytes.length ? bytes : bytes.subarray(0, output);
 };
-export const createPdfImageDataCanvas = (width: number, height: number, rgba: Uint8Array | Uint8ClampedArray, browserRuntime: Pick<Window, 'document' | 'window'>) => {
+export const createPdfImageDataCanvas = (width: number, height: number, rgba: Uint8Array | Uint8ClampedArray, browserRuntime: PdfCanvasRuntime | undefined) => {
     if (!browserRuntime?.document) {
         throw new PdfCanvasRenderError('pdf-render-canvas.image-surface-unavailable', 'PDF image rendering requires a document canvas surface.');
     }
@@ -36,7 +37,7 @@ export const createPdfImageDataCanvas = (width: number, height: number, rgba: Ui
     imageContext.putImageData(imageData, 0, 0);
     return imageCanvas;
 };
-export const drawPdfImageUnitSquare = (context: CanvasRenderingContext2D, image: CanvasImageSource, interpolate: boolean, alpha?: number) => {
+export const drawPdfImageUnitSquare = (context: PdfPaintContext, image: PdfCanvasImage, interpolate: boolean, alpha?: number) => {
     const previousSmoothing = context.imageSmoothingEnabled;
     const previousAlpha = context.globalAlpha;
     context.save();
@@ -52,7 +53,7 @@ export const drawPdfImageUnitSquare = (context: CanvasRenderingContext2D, image:
         context.globalAlpha = previousAlpha;
     }
 };
-export const loadPdfImageResource = (imageUrl: string, signal: AbortSignal, browserRuntime: Pick<Window, 'document' | 'window'>) => {
+export const loadPdfImageResource = (imageUrl: string, signal: AbortSignal | undefined, browserRuntime?: PdfCanvasRuntime) => {
     const ImageConstructor = browserRuntime?.window?.Image;
     const DomException = browserRuntime?.window?.DOMException ?? Error;
     if (!ImageConstructor) {
@@ -61,7 +62,7 @@ export const loadPdfImageResource = (imageUrl: string, signal: AbortSignal, brow
     if (!imageUrl) {
         return Promise.reject(new PdfCanvasRenderError('pdf-render-canvas.image-resource-missing', 'PDF image rendering requires an image resource URL.'));
     }
-    return new Promise((resolve, reject) => {
+    return new Promise<PdfImage>((resolve, reject) => {
         const image = new ImageConstructor();
         image.onload = () => {
             if (signal?.aborted) {
@@ -80,12 +81,12 @@ export const loadPdfImageResource = (imageUrl: string, signal: AbortSignal, brow
         image.src = imageUrl;
     });
 };
-export const drawRgbaImageData = (context: CanvasRenderingContext2D, image: {
+export const drawRgbaImageData = (context: PdfPaintContext, image: {
     width: number;
     height: number;
     interpolate: boolean;
     rgba: string;
-  }, alpha: number | undefined, browserRuntime: Pick<Window, 'document' | 'window'>) => {
+  }, alpha: number | undefined, browserRuntime: PdfCanvasRuntime | undefined) => {
     if (image.width <= 0 || image.height <= 0) {
         return;
     }
@@ -98,7 +99,7 @@ export const drawRgbaImageData = (context: CanvasRenderingContext2D, image: {
     }
     drawPdfImageUnitSquare(context, createPdfImageDataCanvas(image.width, image.height, bytes, browserRuntime), image.interpolate, alpha);
 };
-export const drawImageMaskData = (context: CanvasRenderingContext2D, command: Extract<PdfRenderOp, { type: 'drawImageMask' }>, alpha: number | undefined, browserRuntime: Pick<Window, 'document' | 'window'>) => {
+export const drawImageMaskData = (context: PdfPaintContext, command: Extract<PdfRenderOp, { type: 'drawImageMask' }>, alpha: number | undefined, browserRuntime: PdfCanvasRuntime | undefined) => {
     if (command.width <= 0 || command.height <= 0) {
         return;
     }
@@ -131,6 +132,7 @@ export const drawImageMaskData = (context: CanvasRenderingContext2D, command: Ex
     const width=Math.min(16_384,Math.max(command.width,mask.width,Math.ceil(Math.hypot(matrix.a,matrix.b))));
     const height=Math.min(16_384,Math.max(command.height,mask.height,Math.ceil(Math.hypot(matrix.c,matrix.d))));
     const scale=Math.min(1,Math.sqrt(16_777_216/(width*height)));
+    if (!browserRuntime) throw new PdfCanvasRenderError('pdf-render-canvas.image-surface-unavailable','PDF masks require a canvas surface.');
     const combined=browserRuntime.document.createElement('canvas');
     combined.width=Math.max(1,Math.floor(width*scale));
     combined.height=Math.max(1,Math.min(Math.floor(height*scale),Math.floor(16_777_216/combined.width)));

@@ -131,7 +131,16 @@ export function projectInkMl(root: OoxmlXmlElement, partPath: string) {
     };
 }
 
-export function parseInkElement(element: OoxmlXmlElement): any {
+interface InkElement {
+    kind: 'element';
+    name: string;
+    namespaceUri: string;
+    attributes: { name: string; namespaceUri: string; value: string }[];
+    children: (InkElement | { kind: 'text'; text: string })[];
+}
+
+type InkEncoding = 'explicit' | 'single-difference' | 'second-difference';
+export function parseInkElement(element: OoxmlXmlElement): InkElement {
     return {
         kind: 'element',
         name: element.name.localName,
@@ -141,7 +150,7 @@ export function parseInkElement(element: OoxmlXmlElement): any {
             namespaceUri: attribute.name.namespaceUri,
             value: attribute.value,
         })),
-        children: element.children.flatMap((child) => {
+        children: element.children.flatMap<InkElement['children'][number]>((child) => {
             if (child.kind === 'element')
                 return [parseInkElement(child)];
             if (child.kind === 'text' || child.kind === 'cdata')
@@ -152,10 +161,10 @@ export function parseInkElement(element: OoxmlXmlElement): any {
 }
 
 export function parseInkTraceSamples(raw: string) {
-    const previous: any[] = [];
-    const beforePrevious: any[] = [];
-    const previousMode: any[] = [];
-    const previousEncoded: any[] = [];
+    const previous: (number | null)[] = [];
+    const beforePrevious: (number | null)[] = [];
+    const previousMode: InkEncoding[] = [];
+    const previousEncoded: number[] = [];
     return raw.split(/\s*,\s*/u).filter(Boolean).map((point) => {
         const tokens = [...point.matchAll(/([!'"]?)([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[?*TF])/gu)];
         const values = [];
@@ -188,7 +197,7 @@ export function parseInkTraceSamples(raw: string) {
     });
 }
 
-export function inkTracePoints(samples: any[], channels: any[]) {
+export function inkTracePoints(samples: readonly { values: readonly (number | null)[] }[], channels: readonly { name: string }[]) {
     const names = channels.length > 0 ? channels.map(({ name }) => name.toUpperCase()) : ['X', 'Y', 'F', 'T'];
     const xIndex = Math.max(0, names.indexOf('X'));
     const yIndex = names.indexOf('Y') >= 0 ? names.indexOf('Y') : 1;

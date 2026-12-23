@@ -61,7 +61,7 @@ export function writeDrawingExtensions(entries: Map<string,Uint8Array>, slideId:
       // animPr is mandatory in CT_EmbeddedAnimation. Remove the binding,
       // retaining the poster selector, raster, model and other extensions.
       removeNode(matches[0]!.ext as OoxmlXmlElement,matches[0]!.marker as OoxmlXmlNode);
-      if (!matches[0]!.ext.children.some((node:DrawingNode)=>node.kind==='element')) removeNode(list,matches[0]!.ext as OoxmlXmlNode);
+      if (!matches[0]!.ext.children.some((node)=>node.kind==='element')) removeNode(list,matches[0]!.ext as OoxmlXmlNode);
       continue;
     }
     const matches=extensionSites(drawing as DrawingNode).filter(({host,kind,uri})=>summary.host===host && summary.kind===kind && summary.uri===uri);

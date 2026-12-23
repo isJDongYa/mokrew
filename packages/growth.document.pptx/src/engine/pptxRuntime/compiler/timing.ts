@@ -62,7 +62,7 @@ export function writePptxTiming(entries: Map<string, Uint8Array>, slide: Present
   if (!previous) {
     const effectiveSources = new WeakMap();
     const projected = root(processMarkupCompatibility(document, SUPPORTED_PPTX_NAMESPACES, {
-      onElement(source: Record<string, unknown>, effective: OoxmlXmlElement) {
+      onElement(source, effective: OoxmlXmlElement) {
         if (effective.name.localName === 'timing' && effective.name.namespaceUri === target.name.namespaceUri) {
           effectiveSources.set(effective, source);
         }

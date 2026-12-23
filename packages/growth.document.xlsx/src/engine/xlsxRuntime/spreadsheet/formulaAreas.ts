@@ -163,14 +163,15 @@ export function collectXlsxReferenceAreas(ast: FormulaExpression, current: Recor
                 if (last < 0) return false;
                 if (node.name === 'LET') {
                     for (let index = 0; index + 1 < last; index += 2) {
-                        const [name,value] = node.arguments.slice(index,index+2);
+                        const name = node.arguments[index]!;
+                        const value = node.arguments[index+1]!;
                         collect(value,sheet,bindings);
                         if (name.kind === 'name') bindings.add(lexicalXlsxName(name.name));
                     }
                 } else {
                     for (const param of node.arguments.slice(0,last)) if (param.kind === 'name') bindings.add(lexicalXlsxName(param.name));
                 }
-                collect(node.arguments[last],sheet,bindings);
+                collect(node.arguments[last]!,sheet,bindings);
                 return false;
             }
             if (node.kind === 'call' && (['OFFSET', 'INDIRECT', 'INFO', 'GETPIVOTDATA'].includes(node.name)
@@ -179,14 +180,14 @@ export function collectXlsxReferenceAreas(ast: FormulaExpression, current: Recor
             // with the criteria rectangle, just as SUMIF does.
             const sumifs = node.kind === 'call' && node.name === 'SUMIFS' && node.arguments.length >= 3;
             if (sumifs || node.kind === 'call' && ['SUMIF', 'AVERAGEIF'].includes(node.name) && node.arguments.length === 3) {
-                const filters = resolveXlsxReference(node.arguments[sumifs ? 1 : 0], sheet, cell!, context);
-                const results = resolveXlsxReference(node.arguments[sumifs ? 0 : 2], sheet, cell!, context);
+                const filters = resolveXlsxReference(node.arguments[sumifs ? 1 : 0]!, sheet, cell!, context);
+                const results = resolveXlsxReference(node.arguments[sumifs ? 0 : 2]!, sheet, cell!, context);
                 if (Array.isArray(filters) && filters.length === 1 && Array.isArray(results) && results.length === 1) {
                     const aligned = alignXlsxCriteriaArea(results[0], filters[0]);
                     if (aligned) {
                         areas.push(filters[0], aligned);
                         if (sumifs) for (const arg of node.arguments.slice(2)) collect(arg, sheet, locals);
-                        else collect(node.arguments[1], sheet, locals);
+                        else collect(node.arguments[1]!, sheet, locals);
                         return false;
                     }
                 }

@@ -8,10 +8,7 @@ import type { DrawingNode } from '../ast/drawingExtensions.js';
 import { nativeMarkupSites } from './nativeMarkupSites.js';
 import { pptxParseFailure } from './diagnostics.js';
 
-type MarkupName = { qualifiedName: string; namespaceUri: string; localName: string };
-type MarkupNode = {
-  kind: string; name: MarkupName; attributes: { name: MarkupName }[]; children: MarkupNode[];
-};
+type MarkupNode = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 type Location = { start: number; end: number };
 const nativeTimelines = new WeakMap<MarkupNode, MarkupNode>();
 const nativeTextBodies = new WeakMap<MarkupNode, MarkupNode>();
@@ -47,7 +44,7 @@ export function sourcePptxTimingMarkup(projected: MarkupNode): MarkupNode {
 // compatibility directive exists at any depth. Check expanded names, including
 // attributes and default-namespace elements. For directive-free parts the
 // semantic tree is the source tree, so the source accessors above need no map.
-export function hasPptxCompatibilityMarkup(parent: { children: MarkupNode[] }): boolean {
+export function hasPptxCompatibilityMarkup(parent: { children: import('@mokrew/document/opc/ooxml/index').OoxmlXmlNode[] }): boolean {
   const namespace = OOXML_NAMESPACE.markupCompatibility;
   for (const child of parent.children) {
     if (child.kind !== 'element') continue;

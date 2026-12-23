@@ -1,6 +1,6 @@
 import type {
   PdfCrossReference, PdfDictValue, PdfIndirectObject, PdfObjectReference, PdfObjectReferenceIndex,
-  PdfRefValue, PdfValue, PdfXrefEntry,
+  PdfRefValue, PdfValue, PdfXrefEntry, PdfRawXrefEntry,
 } from '../syntax/valueTypes.js';
 import { createPdfIndirectObjectReader } from '../syntax/objectParser/pdfIndirectObjectParser.js';
 import { pdfDictFromValue, pdfNameValue, resolvePdfValue } from '../syntax/pdfValueAccessors.js';
@@ -20,9 +20,9 @@ export function findPdfCatalog(objects: Map<string, PdfIndirectObject>, trailer:
     }
     throw new Error('PDF catalog was not found');
 }
-function createPdfStreamLengthResolver(readObject: (...args: any[]) => any, xref: Pick<PdfCrossReference, 'entries'>) {
-    const resolving = new Set();
-    const cache = new Map();
+function createPdfStreamLengthResolver(readObject: ReturnType<typeof createPdfIndirectObjectReader>, xref: { entries: ReadonlyMap<string, PdfRawXrefEntry> }) {
+    const resolving = new Set<string>();
+    const cache = new Map<string, number>();
     const resolveLength = (value: PdfValue, streamOffset: number) => {
         if (typeof value === 'number') {
             return Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -65,7 +65,7 @@ function createPdfStreamLengthResolver(readObject: (...args: any[]) => any, xref
 }
 function objectSourceFromParsedObject(parsed: NonNullable<ReturnType<ReturnType<typeof createPdfIndirectObjectReader>>>, entry: Extract<PdfXrefEntry, {kind: 'in-use'}>) {
     return {
-        kind: 'in-use',
+        kind: 'in-use' as const,
         objectNumber: parsed.objectNumber,
         generationNumber: parsed.generationNumber,
         revisionIndex: entry.source.revisionIndex,
@@ -83,7 +83,7 @@ function objectSourceFromParsedObject(parsed: NonNullable<ReturnType<ReturnType<
         syntaxSpan: parsed.syntaxSpan,
     };
 }
-function xrefObjectError(entry: Extract<PdfXrefEntry, {kind: 'in-use'}>, parsed?: Pick<PdfRefValue, 'objectNumber' | 'generationNumber'> | null) {
+function xrefObjectError(entry: Extract<PdfRawXrefEntry, {kind: 'in-use'}> & Partial<Pick<PdfXrefEntry, 'source'>>, parsed?: Pick<PdfRefValue, 'objectNumber' | 'generationNumber'> | null) {
     const {objectNumber, generationNumber, offset} = entry;
     const failure = offset === 0 ? 'zero-offset' : parsed ? 'identity-mismatch' : 'missing-object';
     const actual = parsed ? {objectNumber: parsed.objectNumber, generationNumber: parsed.generationNumber} : undefined;
@@ -92,12 +92,12 @@ function xrefObjectError(entry: Extract<PdfXrefEntry, {kind: 'in-use'}>, parsed?
     const message = 'PDF xref entry ' + objectNumber + ' ' + generationNumber + ' ' + detail
         + ' (declared offset ' + offset + ', ' + failure + ')';
     return Object.assign(new Error(message), {code:'pdf-xref-object', failure, objectNumber,
-        generationNumber, offset, revision:entry.source.revisionIndex, section:entry.source.sectionIndex,
+        generationNumber, offset, revision:entry.source?.revisionIndex, section:entry.source?.sectionIndex,
         ...(actual ? {actual} : {})});
 }
 export function parsePdfObjectGraphFromXref(buffer: Buffer, xref: Pick<PdfCrossReference, 'entries'>, budget?: import('./pdfParseBudget.js').PdfParseBudget) {
-    const objects = new Map();
-    const objectSources = new Map();
+    const objects = new Map<string, PdfIndirectObject>();
+    const objectSources = new Map<string, ReturnType<typeof objectSourceFromParsedObject>>();
     const readObject=createPdfIndirectObjectReader(buffer);
     const resolveStreamLength = createPdfStreamLengthResolver(readObject, xref);
     for (const entry of xref.entries.values()) {
@@ -125,11 +125,11 @@ export function parsePdfObjectGraphFromXref(buffer: Buffer, xref: Pick<PdfCrossR
 /** Walk in-use objects replaced or retired by a later revision using their own Length references. */
 export function visitSupersededPdfObjects(buffer: Buffer, xref: PdfCrossReference, visitor: (value: PdfValue) => void) {
     const readObject=createPdfIndirectObjectReader(buffer);
-    const live = new Map();
-    const keyByNumber = new Map();
+    const live = new Map<string, PdfRawXrefEntry>();
+    const keyByNumber = new Map<number, string>();
     const seen = new Set([...xref.entries.values()].filter(({ kind }) => kind === 'in-use').map(({ offset }: {offset?: number} & {kind: string}) => offset));
     for (const revision of [...xref.revisions].reverse()) {
-        const changes = new Map();
+        const changes = new Map<number, PdfRawXrefEntry>();
         for (const section of revision.sections) {
             for (const [key,entry] of section.entries) {
                 const previousKey = keyByNumber.get(entry.objectNumber);
@@ -241,10 +241,10 @@ export function indexPdfObjectReferences(objects: Map<string, PdfIndirectObject>
 }
 
 export function inspectPdfReferenceCycles(index: PdfObjectReferenceIndex, limit = 256) {
-    const finished = new Set();
-    const active = new Map();
+    const finished = new Set<string>();
+    const active = new Map<string, number>();
     const cycles = [];
-    const stack: any[] = [];
+    const stack: {key: string; edges: IterableIterator<PdfObjectReference>}[] = [];
     const push = (key: string) => {
         active.set(key, stack.length);
         stack.push({ key, edges: (index.outgoing.get(key) ?? []).values() });
@@ -254,13 +254,15 @@ export function inspectPdfReferenceCycles(index: PdfObjectReferenceIndex, limit 
         push(key);
         while (stack.length) {
             const current = stack[stack.length - 1];
-            const edge = current.edges.next().value;
-            if (!edge) {
+            if (!current) break;
+            const next = current.edges.next();
+            if (next.done) {
                 stack.pop();
                 active.delete(current.key);
                 finished.add(current.key);
                 continue;
             }
+            const edge = next.value;
             if (!edge.resolved || finished.has(edge.toKey)) continue;
             const start = active.get(edge.toKey);
             if (start === undefined) {

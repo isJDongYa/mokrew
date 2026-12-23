@@ -141,8 +141,8 @@ export interface OoxmlPackageModel {
 export interface OoxmlContentTypesModel {
   readonly defaults: Readonly<Record<string, string>>;
   readonly overrides: Readonly<Record<string, string>>;
-  packIri?: any;
-  overrideKeys?: Map<string, any>;
+  packIri?: boolean;
+  overrideKeys?: Map<string, string>;
 }
 
 export interface OoxmlPackageRelationshipSet {
@@ -247,8 +247,8 @@ export interface OoxmlXmlParseLimits {
   readonly maxTotalTextCharacters?: number;
   readonly maxNameCharacters?: number;
   locations?: WeakMap<object, { start: number; end: number }>;
-  attributeLocations?: any;
-  attributeLocationsForElement?: (...args: any[]) => any;
+  attributeLocations?: WeakMap<OoxmlXmlAttribute, { start: number; valueStart: number; valueEnd: number }>;
+  attributeLocationsForElement?: (element: OoxmlXmlElement) => boolean;
 }
 
 export type ResolvedOoxmlXmlParseLimits = Required<Pick<OoxmlXmlParseLimits, `max${string}` & keyof OoxmlXmlParseLimits>>;

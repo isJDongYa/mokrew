@@ -331,7 +331,9 @@ export function paintPptxChart(
       const y = mapY(value);
       const zero = mapY(logarithmic ? min : Math.max(0,min));
       const x = mapX(index) + (linePlot ? 0 : (i - (series.length-1)/2) * barWidth);
-      const pointIndex = !item.blanks.size && Array.isArray(dominant?.indices) ? dominant.indices[index] ?? index : index;
+      const indices: readonly unknown[] | undefined = !item.blanks.size && Array.isArray(dominant?.indices) ? dominant.indices : undefined;
+      const original = indices?.[index];
+      const pointIndex = typeof original === "number" ? original : index;
       const override = object(dominant?.pointColors)[pointIndex] ?? object(dominant?.pointPaints)[pointIndex]
         ?? (value < 0 ? dominant?.negativePaint : undefined);
       const paint = object(override ?? dominant?.fillPaint);

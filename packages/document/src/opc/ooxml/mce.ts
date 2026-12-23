@@ -1,6 +1,25 @@
 import type { MceContext, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from './types.js';
 import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from './namespaces.js';
 import { cloneOoxmlNode, getOoxmlAttribute, isXmlNcName } from './xmlAst.js';
+type ChoiceRequirement = { prefix: string; namespace: string | undefined };
+type Attribute = OoxmlXmlElement['attributes'][number];
+interface CompatibilityOptions {
+    validateDirectives?: boolean;
+    opaqueSpreadsheetExtensions?: boolean;
+    ignorePreservation?: boolean;
+    validateOrder?: boolean;
+    onElement?: (source: OoxmlXmlElement, copy: OoxmlXmlElement, namespaces: MceContext['namespaces']) => void;
+    onScope?: (node: OoxmlXmlElement, namespaces: MceContext['namespaces']) => void;
+    onPreserve?: (node: OoxmlXmlElement, attribute?: Attribute) => void;
+    onUnknown?: (kind: 'element' | 'attribute', name: OoxmlXmlElement['name'], node: OoxmlXmlElement, attribute?: Attribute) => void;
+    onExtensionAttribute?: (node: OoxmlXmlElement, attribute: Attribute, ignorable: MceContext['ignorable']) => void;
+    supportsChoice?: (node: OoxmlXmlElement, requires: ChoiceRequirement[]) => boolean;
+    onAlternate?: (selection: {
+        choices: { requires: ChoiceRequirement[]; supported: boolean }[];
+        selected: number | 'fallback' | null;
+    }, node: OoxmlXmlElement) => void;
+}
+
 const emptyContext: MceContext = {
     namespaces: new Map(),
     ignorable: new Set(),
@@ -8,7 +27,7 @@ const emptyContext: MceContext = {
     preserveElements: new Set(),
     preserveAttributes: new Set(),
 };
-export function processMarkupCompatibility(source: OoxmlXmlDocument, supportedNamespaces: ReadonlySet<string>, options: Record<string, any> = {}): OoxmlXmlDocument {
+export function processMarkupCompatibility(source: OoxmlXmlDocument, supportedNamespaces: ReadonlySet<string>, options: CompatibilityOptions = {}): OoxmlXmlDocument {
     const output: OoxmlXmlDocument = {
         kind: 'document',
         ...(source.declaration ? { declaration: { ...source.declaration } } : {}),
@@ -19,7 +38,7 @@ export function processMarkupCompatibility(source: OoxmlXmlDocument, supportedNa
     output.children = processNodes(source.children, initial, supportedNamespaces, options);
     return output;
 }
-function processNodes(nodes: readonly OoxmlXmlNode[], inherited: MceContext, supportedNamespaces: ReadonlySet<string>, options: Record<string, any>): OoxmlXmlNode[] {
+function processNodes(nodes: readonly OoxmlXmlNode[], inherited: MceContext, supportedNamespaces: ReadonlySet<string>, options: CompatibilityOptions): OoxmlXmlNode[] {
     const output: OoxmlXmlNode[] = [];
     for (const node of nodes) {
         if (node.kind !== 'element') {
@@ -74,7 +93,7 @@ function processNodes(nodes: readonly OoxmlXmlNode[], inherited: MceContext, sup
     }
     return output;
 }
-function compatibleElement(node: OoxmlXmlElement, context: MceContext, supportedNamespaces: ReadonlySet<string>, options: Record<string, any>) {
+function compatibleElement(node: OoxmlXmlElement, context: MceContext, supportedNamespaces: ReadonlySet<string>, options: CompatibilityOptions) {
     const attributes = filterIgnorableAttributes(node.attributes, context, supportedNamespaces, options.ignorePreservation);
     for (const attribute of attributes) {
         const { name } = attribute;
@@ -91,21 +110,21 @@ function compatibleElement(node: OoxmlXmlElement, context: MceContext, supported
     options.onElement?.(node, projected, context.namespaces);
     return projected;
 }
-function selectAlternateContent(alternateContent: OoxmlXmlElement, context: MceContext, supportedNamespaces: ReadonlySet<string>, options: Record<string, any>): OoxmlXmlNode[] {
-    const strict = options.validateDirectives;
-    const elements = alternateContent.children.filter(node => {
+function selectAlternateContent(alternateContent: OoxmlXmlElement, context: MceContext, supportedNamespaces: ReadonlySet<string>, options: CompatibilityOptions): OoxmlXmlNode[] {
+    const strict = options.validateDirectives ?? false;
+    const elements = alternateContent.children.filter((node): node is OoxmlXmlElement => {
         if (node.kind !== 'element') return false;
         if (!strict || node.name.namespaceUri === OOXML_NAMESPACE.markupCompatibility) return true;
         // ECMA-376-3 §7.5 permits ignorable extension elements before,
         // between and after branches. They do not affect the choice index.
         return !contextFor(node, context, strict).ignorable.has(node.name.namespaceUri);
     });
-    const choices = elements.filter(element => isMce(element as OoxmlXmlElement, 'Choice'));
-    const fallback = elements.find(element => isMce(element as OoxmlXmlElement, 'Fallback'));
+    const choices = elements.filter(element => isMce(element, 'Choice'));
+    const fallback = elements.find(element => isMce(element, 'Fallback'));
     if ((options.validateOrder || strict) && (!choices.length || elements.length !== choices.length + Number(Boolean(fallback))
         || fallback && fallback !== elements.at(-1))) throw new Error('MCE AlternateContent must have Choice elements followed by at most one Fallback');
     const branches = choices.map((element) => {
-        const branch = contextFor(element as OoxmlXmlElement, context, strict);
+        const branch = contextFor(element, context, strict);
         // An ignorable extension attribute can share this local name.
         // Preserve legacy fallback for older callers on malformed inputs.
         const value = getOoxmlAttribute(element, '', 'Requires')
@@ -124,11 +143,11 @@ function selectAlternateContent(alternateContent: OoxmlXmlElement, context: MceC
     options.onAlternate?.({ choices: branches.map(({ requires, supported }) => ({ requires, supported })),
         selected: chosen >= 0 ? chosen : fallback ? 'fallback' : null }, alternateContent);
     const fallbackBranch = fallback && (strict || chosen < 0)
-        ? { element: fallback, context: contextFor(fallback as OoxmlXmlElement, context, strict) } : undefined;
+        ? { element: fallback, context: contextFor(fallback, context, strict) } : undefined;
     const selected = chosen >= 0 ? branches[chosen] : fallbackBranch;
     if (!selected) return [];
-    assertMustUnderstand(selected.element as OoxmlXmlElement, selected.context, supportedNamespaces, strict);
-    return processNodes((selected.element as OoxmlXmlElement).children, selected.context, supportedNamespaces, options);
+    assertMustUnderstand(selected.element, selected.context, supportedNamespaces, strict);
+    return processNodes((selected.element).children, selected.context, supportedNamespaces, options);
 }
 function contextFor(element: OoxmlXmlElement, inherited: MceContext, strict = false): MceContext {
     const namespaces = new Map(inherited.namespaces);
@@ -175,7 +194,7 @@ function contextFor(element: OoxmlXmlElement, inherited: MceContext, strict = fa
     }
     return { namespaces, ignorable, processContent, preserveElements, preserveAttributes };
 }
-function filterIgnorableAttributes(attributes: OoxmlXmlElement['attributes'], context: MceContext, supportedNamespaces: ReadonlySet<string>, ignorePreservation: boolean): OoxmlXmlElement['attributes'] {
+function filterIgnorableAttributes(attributes: OoxmlXmlElement['attributes'], context: MceContext, supportedNamespaces: ReadonlySet<string>, ignorePreservation = false): OoxmlXmlElement['attributes'] {
     return attributes.filter((attribute) => {
         if (supportedNamespaces === SUPPORTED_XLSX_NAMESPACES
             && attribute.name.namespaceUri === OOXML_NAMESPACE.markupCompatibility) return false;

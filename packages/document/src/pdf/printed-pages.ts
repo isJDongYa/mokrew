@@ -1,3 +1,4 @@
+import { pdfBoxCoordinates, pdfPageAt } from './document/pdfPageTree.js';
 import { parsePrintedPages, compilePrintedPages } from './document/printLayout.js';
 import { pdfPageLabelNumberTree } from './document/pdfPageLabelNumberTree.js';
 import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef } from './syntax/pdfObjectValues.js';
@@ -10,7 +11,7 @@ export function labelPrintedPdf(bytes: Uint8Array, plan: readonly PrintedPage[])
   const pages = pdf.pages;
   if (pages.length !== plan.length) throw new Error('The PDF does not match the print preview page count.');
   for (const [index, { label, width, height }] of plan.entries()) {
-    const [left, bottom, right, top] = pages[index].mediaBox;
+    const [left, bottom, right, top] = pdfBoxCoordinates(pdfPageAt(pages,index+1).mediaBox);
     // Chromium rounds a requested CSS paper size when converting it to PDF points.
     if (Math.abs(right - left - width * .75) > 1 || Math.abs(top - bottom - height * .75) > 1) {
       throw new Error('The PDF does not match the print preview paper size for page ' + (label || index + 1) + '.');
@@ -48,8 +49,8 @@ export function labelPrintedPdf(bytes: Uint8Array, plan: readonly PrintedPage[])
     const tree:Node={ref:pdfRef(next++),level:0,entries:{Type:pdfName('Outlines')},children:[]};
     const stack:Node[]=[tree];
     for(const [i,page] of plan.entries()){
-      const target=pages[i];
-      const [,bottom,,top]=target.mediaBox;
+      const target=pdfPageAt(pages,i+1);
+      const [,bottom,,top]=pdfBoxCoordinates(target.mediaBox);
       for(const {title,level,top:offset} of page.wordOutline??[]){
         // A skipped heading level attaches to its nearest preceding ancestor.
         while(stack.length>1&&stack.at(-1)!.level>=level)stack.pop();

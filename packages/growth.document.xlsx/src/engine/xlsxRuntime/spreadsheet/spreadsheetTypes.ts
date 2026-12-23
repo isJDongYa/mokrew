@@ -2748,7 +2748,4 @@ export interface CalculationContext {
   readonly [field: string]: any;
 }
 
-export interface FormulaExpression {
-  readonly kind: string;
-  readonly [property: string]: any;
-}
+export type { FormulaExpression } from './formulaLanguage.js';

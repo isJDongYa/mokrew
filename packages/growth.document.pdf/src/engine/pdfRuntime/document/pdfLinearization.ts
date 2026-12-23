@@ -201,8 +201,8 @@ export function inspectPdfLinearization(document: PdfDocumentModel) {
     const pages = document.getPages();
     if (N !== pages.length || N === 0) return fail('invalid', 'N', 'Linearized page count differs from the current page tree');
     if ((P! as number) >= N) return fail('invalid', 'P', 'Linearized first page index is outside the page tree');
-    const firstPage = pages[P! as number].pageRef;
-    if (firstPage.objectNumber !== O) return fail('invalid', 'O', 'Linearized first-page object differs from the current page tree');
+    const firstPage = pages[P! as number]?.pageRef;
+    if (!firstPage || firstPage.objectNumber !== O) return fail('invalid', 'O', 'Linearized first-page object differs from the current page tree');
     if (!Array.isArray(H) || (H.length !== 2 && H.length !== 4) || !H.every(byteCount)) {
         return fail('invalid', 'H', 'Linearization requires one or two hint stream byte ranges');
     }

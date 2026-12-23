@@ -1,3 +1,4 @@
+import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfOperation } from '../pdfTypes.js';
 import type { PdfNameValue, PdfPageModel, PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -38,7 +39,7 @@ export function planPdfOcrLayers(model: PdfDocumentModel, command: PdfOperation)
             throw new RangeError('Invalid or repeated PDF OCR page');
         }
         seen.add(pageNumber);
-        const page = pages[pageNumber-1];
+        const page = pdfPageAt(pages, pageNumber);
         const { width, height } = pdfPageViewportSize(page);
         const fits = (box: number[]) => validBox(box) && box[0]! >= -.001 && box[1]! >= -.001 && box[2]! <= width+.001 && box[3]! <= height+.001;
         if (region !== undefined && !fits(region)) throw new RangeError('PDF OCR selection is outside the page');
@@ -81,7 +82,7 @@ export function planPdfOcrBlockEdit(model: PdfDocumentModel, command: PdfOperati
     const page = Number.isSafeInteger(pageNumber) && model.getPages()[pageNumber!-1];
     const targets = page && typeof blockRef === 'string' && contentsOf(model, page)
         .filter(value => isPdfRef(value) && value.objectNumber + ':' + value.generationNumber === blockRef);
-    const target = targets?.length === 1 ? targets[0] : undefined;
+    const target = targets && targets.length === 1 ? targets[0] : undefined;
     const source = target && model.resolve(target);
     if (!isPdfStream(source) || !editableBlock(source.dict.entries)) throw new Error('Choose an editable OCR block on this page');
     if (!validText(text)) throw new RangeError('An editable OCR line must contain 1–1024 characters without line breaks');

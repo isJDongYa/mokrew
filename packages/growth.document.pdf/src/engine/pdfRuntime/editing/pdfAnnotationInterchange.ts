@@ -1,3 +1,4 @@
+import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { ParsedPdfDocument, PdfOperation } from '../pdfTypes.js';
 import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -304,7 +305,7 @@ export function buildPdfAnnotationImport(model: PdfDocumentModel, command: PdfOp
     add(target, dict(entries));
   }
   for (const [pageNumber, refs] of additions) {
-    const page = pages[pageNumber - 1];
+    const page = pdfPageAt(pages, pageNumber);
     const previous = resolve(model, page.dict.entries.Annots);
     add(page.pageRef, dict({ ...page.dict.entries, Annots: [...(Array.isArray(previous) ? previous : []), ...refs] }));
   }

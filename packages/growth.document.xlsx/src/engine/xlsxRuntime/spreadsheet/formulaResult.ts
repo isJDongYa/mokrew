@@ -11,8 +11,8 @@ export const aggregateFunctions = new Set(['SUM', 'AVERAGE', 'MIN', 'MAX', 'COUN
 // Shape analysis for newly entered formulas. Never evaluate a cell, call a
 // provider or infer ownership from cached values in the surrounding grid.
 type Expression = {
-  kind:string; value?:unknown; name?:string; namespace?:string; member?:unknown; sheet?:string; workbook?:number;
-  callee?:Expression; expression?:Expression; arguments?:Expression[];
+  kind:string; value?:unknown; name?:string; namespace?:string; member?:unknown; sheet?:string; workbook?:number | string;
+  callee?:Expression; expression?:Expression; arguments?:readonly Expression[];
   left?:Expression; right?:Expression; operator?:string; operand?:Expression;
 };
 // The same syntax may be a stored scalar expression or an array entry.

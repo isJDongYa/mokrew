@@ -59,7 +59,7 @@ export function parseOoxmlPackageModel(entries: OoxmlEntrySource, limits: OoxmlP
 
 // A relationship part is an independent XML document. Allow a cancellable
 // reader to return to its event loop without exposing a partial graph.
-export function* parseOoxmlPackageModelSteps(entries: OoxmlEntrySource, limits: Record<string, any> = {}) {
+export function* parseOoxmlPackageModelSteps(entries: OoxmlEntrySource, limits: OoxmlPackageModelLimits = {}) {
     const budget = packageModelBudget(limits);
     const packIri = limits.packIri === true;
     const resolvePart = createOoxmlPartLookup(entries, packIri ? packItemKey : opcPartComparisonKey);
@@ -276,11 +276,11 @@ function parseContentTypes(document: OoxmlXmlDocument, allowEquivalentDefaults: 
         ...(diagnostics.length ? { diagnostics: Object.freeze(diagnostics) } : {}) });
 }
 function isRelationshipPart(partPath: string) { return partPath.toLowerCase().endsWith('.rels'); }
-function parseRelationshipSet(entries: OoxmlEntrySource, relationshipPart: string, resolvePart: (...args: any[]) => any, readXmlPart: ((...args: any[]) => any) | undefined | undefined, packIri = false): OoxmlPackageRelationshipSet {
+function parseRelationshipSet(entries: OoxmlEntrySource, relationshipPart: string, resolvePart: ReturnType<typeof createOoxmlPartLookup>, readXmlPart: ((path: string) => OoxmlXmlDocument) | undefined | undefined, packIri = false): OoxmlPackageRelationshipSet {
     const logicalSource = sourcePartForRelationships(relationshipPart);
     const sourcePart = logicalSource && (resolvePart(logicalSource) ?? logicalSource);
     const document = readXmlPart ? readXmlPart(relationshipPart) : parseOoxmlXml(readArchiveText(entries, relationshipPart), relationshipPart);
-    const root = document.children.find((node: OoxmlXmlElement) => node.kind === 'element'
+    const root = document.children.find((node): node is OoxmlXmlElement => node.kind === 'element'
         && node.name.namespaceUri === OOXML_NAMESPACE.relationships
         && node.name.localName === 'Relationships');
     if (!root)
@@ -350,11 +350,11 @@ function validExternalRelationshipTarget(target: string, packIri: boolean) {
     }
     return true;
 }
-function parseSimpleProperties(entries: OoxmlEntrySource, partPath: string | undefined, readXmlPart: (...args: any[]) => any, coerce?: boolean): Record<string, OoxmlPropertyValue> {
+function parseSimpleProperties(entries: OoxmlEntrySource, partPath: string | undefined, readXmlPart: (path: string) => OoxmlXmlDocument, coerce?: boolean): Record<string, OoxmlPropertyValue> {
     if (!partPath || !entries.has(partPath))
         return {};
     const document = readXmlPart(partPath);
-    const root = document.children.find((node: OoxmlXmlElement) => node.kind === 'element');
+    const root = document.children.find((node): node is OoxmlXmlElement => node.kind === 'element');
     if (!root)
         return {};
     const namespaces = coerce ? extendedPropertyNamespaces : corePropertyNamespaces;
@@ -367,11 +367,11 @@ function parseSimpleProperties(entries: OoxmlEntrySource, partPath: string | und
 const corePropertiesNamespace = 'http://schemas.openxmlformats.org/package/2006/metadata/core-properties';
 const corePropertyNamespaces = new Set([corePropertiesNamespace, 'http://purl.org/dc/elements/1.1/', 'http://purl.org/dc/terms/']);
 const extendedPropertyNamespaces = new Set(['http://schemas.openxmlformats.org/officeDocument/2006/extended-properties', 'http://purl.oclc.org/ooxml/officeDocument/extendedProperties']);
-function parseCustomProperties(entries: OoxmlEntrySource, partPath: string | undefined, readXmlPart: (...args: any[]) => any, allowUnnamed: boolean): OoxmlCustomProperty[] {
+function parseCustomProperties(entries: OoxmlEntrySource, partPath: string | undefined, readXmlPart: (path: string) => OoxmlXmlDocument, allowUnnamed: boolean): OoxmlCustomProperty[] {
     if (!partPath || !entries.has(partPath))
         return [];
     const document = readXmlPart(partPath);
-    const root = document.children.find((node: OoxmlXmlElement) => node.kind === 'element');
+    const root = document.children.find((node): node is OoxmlXmlElement => node.kind === 'element');
     if (!root)
         return [];
     return childOoxmlElements(root)

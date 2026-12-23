@@ -1,5 +1,5 @@
 import type {
-  DecoratedA1Reference, FormulaExpression, XlsxDirectFormulaReference, XlsxFormulaGridMutation,
+  DecoratedA1Reference, SpreadsheetSnapshot, XlsxDirectFormulaReference, XlsxFormulaGridMutation,
   XlsxFormulaGridRewriteOptions,
 } from './spreadsheetTypes.js';
 import type { OoxmlXmlDocument, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
@@ -443,7 +443,7 @@ function bracketEnd(formula: string, start: number): number {
 // the sheet-order fast path, while moving an endpoint across the other
 // endpoint also changes OOXML formula hosts.
 const sheetSpanWorkbooks = new WeakMap();
-export function hasXlsxSheetSpans(ast: FormulaExpression) {
+export function hasXlsxSheetSpans(ast: SpreadsheetSnapshot) {
     if (sheetSpanWorkbooks.has(ast)) return sheetSpanWorkbooks.get(ast);
     const span = (value: string) => typeof value === 'string' && value.includes('!') && value.includes(':')
         && /(?:'(?:[^']|'')+:(?:[^']|'')+'|[\p{L}\p{N}_.]+:[\p{L}\p{N}_.]+)!/u.test(value);

@@ -58,13 +58,13 @@ function readPart(entries:Archive,part:Part):RecordPart {
   return {...part,sha256:sha256Hex(entries.get(part.partPath)!),scripts,environment,formulas:[]};
 }
 
-type Node={kind:string;name?:string;namespace?:string;lexical?:string;arguments?:Node[]};
-const isPython=(node:Node)=>node.kind==='call'&&node.name==='PY'&&node.namespace?.toLowerCase()==='_xlfn._xlws.';
+type Node = ReturnType<typeof parseXlsxFormula>;
+const isPython=(node:Node): node is Extract<Node,{kind:'call'}> =>node.kind==='call'&&node.name==='PY'&&node.namespace?.toLowerCase()==='_xlfn._xlws.';
 // §2.2.2 solo-function and py-params. A quoted string, a name "PY", or a
 // PYTHON_* helper is not a reference to the Python script collection.
 function binding(source:string){
   let root:Node;
-  try{((root=parseXlsxFormula(source) as Node))}
+  try{root=parseXlsxFormula(source)}
   catch{if(/^\s*_xlfn\._xlws\.PY\s*\(/iu.test(source))throw new Error('malformed PY formula');return}
   if(!isPython(root)){
     visitXlsxFormula(root,(node:Node)=>{if(isPython(node))throw new Error('PY must be a solo function');return true});

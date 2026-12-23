@@ -27,7 +27,7 @@ export function currentPptxDiagramPicture(ast: PresentationSnapshot, slide: Pres
   bindMovedNamespaces(picture);
   const raw = new WeakMap();
   const projected = root(processMarkupCompatibility({ kind:'document',children:[picture] }, SUPPORTED_PPTX_NAMESPACES,
-    { ignorePreservation:true, onElement(source: Record<string, unknown>, active: object) { raw.set(active,source); } }));
+    { ignorePreservation:true, onElement(source, active: object) { raw.set(active,source); } }));
   const blip = raw.get(firstChild(projected,'blip')!);
   if (!blip) throw new Error('Selected picture has no native blip');
   const projectedSvg = allDescendants(firstChild(projected,'blip')).find(node =>

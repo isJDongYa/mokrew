@@ -148,12 +148,13 @@ export function reviewWorkbook(ast:Root,request:ReviewContext,context:Context):R
         issue(risk.risk,position,risk.severity==='info'?'preserve':'loss');
       if(!/(?:TEXTBEFORE|LEFT|BETAINV|BETA\.INV|AGGREGATE|_xludf\.)/iu.test(source))continue;
       try{
-        visitXlsxFormula(parseXlsxFormula(source),(call:Parameters<typeof observedCall>[0]&{kind:string})=>{
+        visitXlsxFormula(parseXlsxFormula(source),call=>{
           if(call.kind!=='call')return true;
           const info=observedCall(call,target);
+          const first = call.arguments[0];
           const {name,namespace}=functionIdentity(call);
           if(info){
-            decision('function:'+namespace+name+':'+info.evidence+(name.includes('BETA')?':'+String(call.arguments?.[0]?.value):''),info.behavior,'observed',info.evidence);
+            decision('function:'+namespace+name+':'+info.evidence+(name.includes('BETA')?':'+String(first && 'value' in first ? first.value : undefined):''),info.behavior,'observed',info.evidence);
             if(info.behavior==='unknown-name')issue('unrecognized-name',position,'loss');
             else if(info.behavior!=='evaluate')issue(info.behavior,position,'loss');
           }else if(namespace==='_xludf.')issue('unverified-user-function',position,'unknown');

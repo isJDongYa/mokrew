@@ -1,4 +1,5 @@
-import type { PdfCanvasGraphicsSnapshot, PdfCanvasMatrix, PdfCanvasRenderRequest, PdfSoftMaskSurface } from './canvasTypes.js';
+import type { PdfCanvasImage, PdfPaintContext } from './canvasSurface.js';
+import type { PdfCanvasCommandEnvironment, PdfCanvasGraphicsStackEntry, PdfTransparencyGroupSurface, PdfCanvasGraphicsSnapshot, PdfCanvasMatrix, PdfCanvasRenderRequest, PdfSoftMaskSurface } from './canvasTypes.js';
 import type { PdfRenderOp, PdfShading, PdfSoftMask } from './renderTypes.js';
 import { composePdfSoftMaskSurface, copyPdfCanvasState, createPdfSoftMaskSurface, initialPdfCanvasMatrix, normalizeSoftMaskAlpha, paintPdfKnockoutObject, } from './pdfCanvasTransparencyGroups.js';
 import { clampPdfAlpha, PdfCanvasRenderError, resolvePdfCanvasBitmapSize } from './canvasBasics.js';
@@ -12,8 +13,8 @@ import { pdfTileReplayBounds } from './pdfTileReplay.js';
 export { pdfTileReplayBounds };
 export { PdfCanvasRenderError, pdfBlendModeToCanvasOperation, resolvePdfCanvasBitmapSize } from './canvasBasics.js';
 export async function renderPdfPageToCanvas({ canvas, page, renderResources, scale, devicePixelRatio = 1, signal, browserRuntime,
-    rasterTile = undefined as { x:number; y:number; width:number; height:number } | undefined,
-    sharedImageCache = new Map(), }: PdfCanvasRenderRequest): Promise<void> {
+    rasterTile,
+    sharedImageCache = new Map<string, Promise<PdfCanvasImage>>(), }: PdfCanvasRenderRequest): Promise<void> {
     const rootContext = canvas.getContext('2d');
     if (!rootContext) {
         throw new PdfCanvasRenderError('pdf-render-canvas.context-unavailable', 'PDF canvas rendering requires a 2D canvas context.');
@@ -27,12 +28,14 @@ export async function renderPdfPageToCanvas({ canvas, page, renderResources, sca
     if (rasterTile) {
         const clip = pdfTileReplayBounds(page.renderOps, pageBitmap, rasterTile);
         if (clip !== rasterTile) {
-            (signal as typeof signal & { throwIfAborted: (...args: any[]) => any })?.throwIfAborted();
-            const scratch = browserRuntime.document.createElement('canvas');
+            signal?.throwIfAborted?.();
+            const scratch = browserRuntime?.document.createElement('canvas');
+            const scratchContext = scratch?.getContext('2d');
+            if (!scratch || !scratchContext) throw new PdfCanvasRenderError('pdf-render-canvas.invalid-tile','Missing tile canvas context');
             try {
                 await paintPdfRegion({canvas:scratch,page,renderResources,scale,devicePixelRatio,signal,
-                    browserRuntime,rasterTile:clip,sharedImageCache},scratch.getContext('2d'),pageBitmap);
-                (signal as typeof signal & { throwIfAborted: (...args: any[]) => any })?.throwIfAborted();
+                    browserRuntime,rasterTile:clip,sharedImageCache},scratchContext,pageBitmap);
+                signal?.throwIfAborted?.();
                 canvas.width=rasterTile.width;
                 canvas.height=rasterTile.height;
                 rootContext.drawImage(scratch, clip.x-rasterTile.x, clip.y-rasterTile.y);
@@ -47,7 +50,7 @@ export async function renderPdfPageToCanvas({ canvas, page, renderResources, sca
 }
 
 async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRatio,signal,browserRuntime,rasterTile,
-    sharedImageCache}: Record<string, any>,rootContext: CanvasRenderingContext2D,pageBitmap: any) {
+    sharedImageCache}: PdfCanvasRenderRequest & Required<Pick<PdfCanvasRenderRequest,'sharedImageCache'|'devicePixelRatio'>>,rootContext: PdfPaintContext,pageBitmap: ReturnType<typeof resolvePdfCanvasBitmapSize>) {
     const bitmapSize = rasterTile ? {width:rasterTile.width,height:rasterTile.height} : pageBitmap;
     canvas.width = bitmapSize.width;
     canvas.height = bitmapSize.height;
@@ -57,7 +60,7 @@ async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRati
     let context = rootContext;
     try {
         const glyphPaths = renderResources.glyphPaths;
-        const imageResourceUrls = new Map(page.images.map((image: Record<string, any>) => [image.resourceId, image.imageUrl]));
+        const imageResourceUrls = new Map(page.images.map((image) => [image.resourceId, image.imageUrl]));
         const loadImage = (resourceId: string) => {
             const current = sharedImageCache.get(resourceId);
             if (current) {
@@ -67,7 +70,7 @@ async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRati
             if (!imageUrl) {
                 return Promise.reject(new PdfCanvasRenderError('pdf-render-canvas.image-resource-missing', `PDF image resource is unavailable: ${resourceId}`));
             }
-            const pending = loadPdfImageResource(imageUrl as string, signal, browserRuntime);
+            const pending = loadPdfImageResource(imageUrl, signal, browserRuntime);
             sharedImageCache.set(resourceId, pending);
             return pending;
         };
@@ -79,22 +82,22 @@ async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRati
             initialMatrix[5]! -= rasterTile.y;
         }
         let activeMatrix = initialMatrix;
-        context.setTransform(...initialMatrix as PdfCanvasMatrix);
+        context.setTransform(...initialMatrix);
         let fillAlpha = 1;
         let strokeAlpha = 1;
         let alphaIsShape = false;
         let flatnessTolerance=0;
-        let fillMeshShading: any = null;
-        let strokeMeshShading: any = null;
-        let transparencyGroups: any[] = [];
-        let graphicsStateStack: any[] = [];
-        let activeSoftMask: any = null;
-        let activeSoftMaskSurface: any = null;
-        let activeSoftMaskGraphics: any = null;
-        let textClipStack: any[] = [];
+        let fillMeshShading: PdfShading | null = null;
+        let strokeMeshShading: PdfShading | null = null;
+        let transparencyGroups: PdfTransparencyGroupSurface[] = [];
+        let graphicsStateStack: PdfCanvasGraphicsStackEntry[] = [];
+        let activeSoftMask: PdfSoftMask | null = null;
+        let activeSoftMaskSurface: PdfSoftMaskSurface | null = null;
+        let activeSoftMaskGraphics: PdfCanvasGraphicsSnapshot | null = null;
+        let textClipStack: {matrix: PdfCanvasMatrix; path: number[]}[][] = [];
         const shadingPatternCache = {};
-        let environment: any;
-        const currentGraphicsSnapshot = () => ({
+        let environment: PdfCanvasCommandEnvironment;
+        const currentGraphicsSnapshot = (): PdfCanvasGraphicsSnapshot => ({
             fillAlpha,
             strokeAlpha,
             alphaIsShape,
@@ -118,10 +121,10 @@ async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRati
             if (group) paintPdfKnockoutObject(group, alpha, alphaIsShape, paint);
             else withAlpha(alpha, paint);
         };
-        const paintWithShadingPattern=(shading: Record<string, any>,stroke: boolean,paint: () => void)=>{
-            const canvasPattern=makePdfCanvasShadingPattern(context,shading as PdfShading,initialMatrix,browserRuntime,shadingPatternCache);
+        const paintWithShadingPattern=(shading: PdfShading,stroke: boolean,paint: () => void)=>{
+            const canvasPattern=makePdfCanvasShadingPattern(context,shading,initialMatrix,browserRuntime,shadingPatternCache);
             if (!canvasPattern) return;
-            const {alpha=1}=shading.patternPaint;
+            const {alpha=1}=shading.patternPaint ?? {};
             context.save();
             try {
                 context[stroke ? 'strokeStyle' : 'fillStyle']=canvasPattern;
@@ -145,9 +148,9 @@ async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRati
         };
         const strokeCurrentPath = () => {
             if (strokeMeshShading?.patternPaint) return paintWithShadingPattern(strokeMeshShading,true,()=>context.stroke());
-            if (strokeMeshShading) {
+            if (strokeMeshShading?.kind === 'function' || strokeMeshShading?.kind === 'mesh') {
                 const previousStrokeStyle = context.strokeStyle;
-                context.strokeStyle = pdfColorToCss(averagePdfMeshColor(strokeMeshShading) as [number, number, number]);
+                context.strokeStyle = pdfColorToCss(averagePdfMeshColor(strokeMeshShading));
                 paintElement(strokeAlpha, () => context.stroke());
                 context.strokeStyle = previousStrokeStyle;
                 return;
@@ -167,7 +170,7 @@ async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRati
                 strokeCurrentPath();
             }
         };
-        const matrixSnapshot = () => {
+        const matrixSnapshot = (): PdfCanvasMatrix => {
             const { a, b, c, d, e, f } = context.getTransform();
             return [a, b, c, d, e, f];
         };
@@ -181,11 +184,14 @@ async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRati
                 context.setTransform(...matrix);
                 appendPdfGlyphPathToContext(context, path);
             }
-            context.setTransform(...restoreTransform as PdfCanvasMatrix);
+            context.setTransform(...restoreTransform);
             context.clip('nonzero');
             context.beginPath();
         };
-        const paintStandard = standardGlyphPainter(() => browserRuntime.document.createElement('canvas'));
+        const paintStandard = standardGlyphPainter(() => {
+                if (!browserRuntime) throw new PdfCanvasRenderError('pdf-render-canvas.image-surface-unavailable', 'PDF glyphs require a canvas surface');
+                return browserRuntime.document.createElement('canvas');
+            });
         const paintGlyphRun = (command: Extract<PdfRenderOp, { type: 'showGlyphRun' }> & Partial<{ standardEm: number }>) => {
             if (command.renderingMode === 3) {
                 return;
@@ -215,7 +221,7 @@ async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRati
                     context.beginPath();
                     appendPdfGlyphPathToContext(context, path);
                     // Glyph outlines use the font matrix, while line width and paint use page user space.
-                    context.setTransform(...textSpace as PdfCanvasMatrix);
+                    context.setTransform(...textSpace);
                     paintGlyphPath(command.renderingMode);
                 }
                 context.restore();
@@ -230,7 +236,7 @@ async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRati
             strokeMeshShading = snapshot.strokeMeshShading;
             activeMatrix = [...snapshot.activeMatrix];
         };
-        const defaultGraphicsSnapshot = () => ({
+        const defaultGraphicsSnapshot = (): PdfCanvasGraphicsSnapshot => ({
             fillAlpha: 1,
             strokeAlpha: 1,
             alphaIsShape: false,
@@ -288,7 +294,7 @@ async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRati
             activeSoftMaskGraphics=null;
             return snapshot;
         };
-        const resumeSoftMask = (snapshot: Record<string, any>) => {
+        const resumeSoftMask = (snapshot: ReturnType<typeof suspendSoftMask>) => {
             activeSoftMask=snapshot.definition;
             activeSoftMaskSurface=snapshot.surface;
             activeSoftMaskGraphics=snapshot.graphics;
@@ -300,7 +306,7 @@ async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRati
                 context=surface.parentContext;
                 if (keepGraphics) {
                     copyPdfCanvasState(surface.context,context);
-                    context.setTransform(...activeMatrix as PdfCanvasMatrix);
+                    context.setTransform(...activeMatrix);
                 }
             }
             activeSoftMask = null;
@@ -310,7 +316,7 @@ async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRati
         const startActiveSoftMask = (softMask: PdfSoftMask) => {
             activeSoftMask = softMask;
             activeSoftMaskGraphics = currentGraphicsSnapshot();
-            activeSoftMaskSurface = createPdfSoftMaskSurface(context, bitmapSize, activeMatrix as PdfCanvasMatrix, softMask, browserRuntime);
+            activeSoftMaskSurface = createPdfSoftMaskSurface(context, bitmapSize, activeMatrix, softMask, browserRuntime);
             context = activeSoftMaskSurface.context;
         };
         const setActiveSoftMask = async (softMask: PdfSoftMask | null, graphicsWereRestored = false) => {

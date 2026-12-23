@@ -1,4 +1,4 @@
-import type { CalculationContext, SpreadsheetReadView, SpreadsheetSnapshot, XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
+import type { CalculationContext, SpreadsheetReadView, XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
 import { formulaRestricted } from './protectionView.js';
 import { calculateXlsxModel, formulaText } from '../spreadsheet/formulaCalculation.js';
 import { collectXlsxReferenceAreas, createXlsxReferenceContext, resolveXlsxName } from '../spreadsheet/formulaAreas.js';
@@ -85,9 +85,9 @@ function readDefinedNameAudit(ast: SpreadsheetReadView, request: Record<string, 
     const source = { kind: 'defined-name', id, name: definition.name, scope, partPath: ast.workbook.partPath };
     let syntax;
     try { syntax = inspectXlsxFormula(formula); } catch (error) {
-        return { source, formula, diagnostic: { kind: 'parse-error', ...xlsxFormulaDiagnostic(formula,error as Record<string, any>) }, targets: [] };
+        return { source, formula, diagnostic: { kind: 'parse-error', ...xlsxFormulaDiagnostic(formula,error) }, targets: [] };
     }
     const cell = request.cell ? parseXlsxCellReference(String(request.cell).replaceAll('$', '')) : undefined;
-    const targets = collectXlsxReferenceAreas(syntax.expression as SpreadsheetSnapshot, current, cell, context).map(area => describe(area));
+    const targets = collectXlsxReferenceAreas(syntax.expression, current, cell, context).map(area => describe(area));
     return { source, formula, syntax, targets };
 }

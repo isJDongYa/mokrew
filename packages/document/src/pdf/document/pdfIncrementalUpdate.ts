@@ -140,7 +140,7 @@ export function createPdfIncrementalUpdate(document: IncrementalDocument, mutati
     if (!document.originalBytes.subarray(-1).equals(Buffer.from('\n', 'latin1'))) {
         chunks.push(Buffer.from('\n', 'latin1'));
     }
-    const xrefEntries = [];
+    const xrefEntries: {ref: Pick<PdfRefValue,'objectNumber' | 'generationNumber'>; offset: number; flag: 'n' | 'f'}[] = [];
     let xrefOffset = chunks.reduce((length, chunk) => length + chunk.byteLength, 0);
     for (const object of mutation.objects) {
         const value = protection ? protection.protectObject(currentModel,object.ref,object.value) : object.value;
@@ -153,9 +153,9 @@ export function createPdfIncrementalUpdate(document: IncrementalDocument, mutati
     let freeHead = first?.kind === 'free' ? first.nextFreeObjectNumber : 0;
     // A reused number leaves the free list at its current generation. Never
     // leave an in-use object reachable through the free list's head or links.
-    const free=new Map();
-    const revived=new Set();
-    const written=new Set();
+    const free=new Map<number, Extract<import('../syntax/valueTypes.js').PdfXrefEntry, {kind:'free'}>>();
+    const revived=new Set<number>();
+    const written=new Set<number>();
     for (const entry of document.xref.entries.values()) if (entry.kind==='free') free.set(entry.objectNumber,entry);
     for (const {ref} of mutation.objects) {
         if (ref.objectNumber<1 || written.has(ref.objectNumber)) throw new Error('Duplicate or invalid PDF object in update');
@@ -167,11 +167,13 @@ export function createPdfIncrementalUpdate(document: IncrementalDocument, mutati
         revived.add(ref.objectNumber);
     }
     const nextFree=(number: number)=>{
-        const visited=new Set();
+        const visited=new Set<number>();
         while (revived.has(number)) {
             if (visited.has(number)) throw new Error('PDF free object list contains a cycle');
             visited.add(number);
-            number=free.get(number).nextFreeObjectNumber;
+            const entry=free.get(number);
+            if (!entry) throw new Error('Missing PDF free object entry');
+            number=entry.nextFreeObjectNumber;
         }
         return number;
     };

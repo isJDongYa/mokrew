@@ -20,7 +20,9 @@ export function createOfficeFileAttachment(name: string, data: Uint8Array): Uint
     CFB.utils.cfb_add(container, '\x01Ole', oleMarker);
     CFB.utils.cfb_add(container, '\x01Ole10Native', Buffer.concat([uint32(nativeData.byteLength), nativeData]));
     CFB.utils.cfb_del(container, '\x01Sh33tJ5');
-    return Buffer.from(CFB.write(container, { type: 'buffer' }));
+    const output: unknown = CFB.write(container, { type: 'buffer' });
+    if (!(output instanceof Uint8Array)) throw new TypeError('Compound file writer did not return bytes');
+    return Buffer.from(output);
 }
 
 function uint32(value: number): Buffer {

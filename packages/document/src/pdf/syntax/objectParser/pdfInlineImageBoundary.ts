@@ -9,7 +9,8 @@ function rawInlineImageLength(entries: Record<string, unknown>): number | undefi
     const mask = (entries.ImageMask ?? entries.IM) === true;
     const bits = mask ? 1 : entries.BitsPerComponent ?? entries.BPC;
     const color = entries.ColorSpace ?? entries.CS;
-    const descriptor = Array.isArray(color) ? color[0] : color;
+    const components: readonly unknown[] | undefined = Array.isArray(color) ? color : undefined;
+    const descriptor = components ? components[0] : color;
     const colorName = isPdfName(descriptor) ? descriptor.value : '';
     const channels = mask || ['DeviceGray', 'G', 'Indexed', 'I'].includes(colorName) ? 1
         : ['DeviceRGB', 'RGB'].includes(colorName) ? 3 : ['DeviceCMYK', 'CMYK'].includes(colorName) ? 4 : 0;
@@ -27,9 +28,12 @@ function flateEnd(text:string,start:number) {
     const remaining=text.length-start;
     for (let length=Math.min(4096,remaining);length>0;length=Math.min(remaining,length*2)) {
         try {
-            const result=inflateSync(Buffer.from(text.slice(start,start+length),'latin1'), {
+            const result: object = inflateSync(Buffer.from(text.slice(start,start+length),'latin1'), {
                 info:true,maxOutputLength:pdfStreamOutputLimit(length).maximum,
-            }) as unknown as {engine:{bytesWritten:number};buffer:Buffer};
+            });
+            if (!('engine' in result) || !result.engine || typeof result.engine !== 'object'
+                || !('bytesWritten' in result.engine) || typeof result.engine.bytesWritten !== 'number'
+                || !('buffer' in result) || !Buffer.isBuffer(result.buffer)) return;
             const used=result.engine.bytesWritten;
             if (result.buffer.length>pdfStreamOutputLimit(used).maximum) return;
             return start+used;
@@ -71,7 +75,8 @@ export function findPdfInlineImageBoundary(text: string, start: number, entries:
         return hasEndOperatorAt(endOperator) ? { dataEnd, endOperator } : undefined;
     };
     const filters = entries.Filter ?? entries.F;
-    const first = Array.isArray(filters) ? filters[0] : filters;
+    const chain: readonly unknown[] | undefined = Array.isArray(filters) ? filters : undefined;
+    const first = chain ? chain[0] : filters;
     const filter = isPdfName(first) ? first.value : undefined;
     if (!filter) {
         const length = rawInlineImageLength(entries);

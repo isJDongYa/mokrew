@@ -15,7 +15,7 @@ const marker = /AlternateContent|PreserveElements|PreserveAttributes/u;
 
 function sourceSlots(text: string, part: string): Slot[] {
   const locations = new WeakMap<Element, Range>();
-  const attributeLocations = new WeakMap<Attribute, { start: number; valueEnd: number }>();
+  const attributeLocations = new WeakMap<Attribute, { start: number; valueStart: number; valueEnd: number }>();
   const ast = parseOoxmlXml(text, part, { locations, attributeLocations });
   const elements = new Set<Element>();
   const opaqueAttributes = new Map<Attribute, Element>();

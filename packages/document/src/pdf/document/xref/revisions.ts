@@ -3,7 +3,7 @@ import { parsePdfIndirectObjectAt } from '../../syntax/objectParser/pdfIndirectO
 import { isPdfDict } from '../../syntax/pdfValues.js';
 import { pdfOffsetFromValue } from './classic.js';
 function entryKeysForRevision(sections: PdfXrefSection[]) {
-    const entries = new Map();
+    const entries = new Map<number, { key: string; entry: PdfRawXrefEntry }>();
     for (const section of sections) {
         for (const [key, entry] of section.entries) {
             entries.set(entry.objectNumber, { key, entry });
@@ -16,9 +16,9 @@ function entryKeysForRevision(sections: PdfXrefSection[]) {
 // Linearized PDFs link the first-page section forward to a main xref.
 // Verify the *original* length and closing startxref, including for files
 // later updated incrementally. A forward /Prev alone is not evidence.
-function linearizedBase(buffer: Buffer | undefined,sections: any[]) {
+function linearizedBase(buffer: Buffer | undefined,sections: readonly PdfXrefSection[]) {
     if (!buffer || sections.length<2) return;
-    const front=sections.at(-2), main=sections.at(-1);
+    const front=sections.at(-2)!, main=sections.at(-1)!;
     if (main.source.kind!=='previous' || main.source.fromOffset!==front.startOffset ||
         front.startOffset>=main.startOffset || front.startOffset>1024 ||
         main.trailer.entries.Prev!==undefined || front.trailer.entries.Prev!==main.startOffset)return;
@@ -85,13 +85,13 @@ function sourcedXrefEntry(entry: PdfRawXrefEntry, revisionIndex: number, section
         },
     };
 }
-export function mergePdfXrefEntries(sections: PdfXrefSection[], revisions: PdfXrefRevision[]) {
-    const entries = new Map();
-    const selectedNumbers = new Set();
-    const sectionIndexes = new Map();
+export function mergePdfXrefEntries(sections: PdfXrefSection[], revisions: Pick<PdfXrefRevision, 'index' | 'sections' | 'linearized'>[]) {
+    const entries = new Map<string, ReturnType<typeof sourcedXrefEntry>>();
+    const selectedNumbers = new Set<number>();
+    const sectionIndexes = new Map<PdfXrefSection, number>();
     sections.forEach((section, sectionIndex) => sectionIndexes.set(section, sectionIndex));
     for (const revision of revisions) {
-        const revisionEntries = new Map();
+        const revisionEntries = new Map<number, {key: string; entry: PdfRawXrefEntry; section: PdfXrefSection; sectionIndex: number}>();
         for (const section of (revision.linearized ? revision.sections.slice().reverse() : revision.sections)) {
             const sectionIndex = sectionIndexes.get(section);
             if (typeof sectionIndex !== 'number') {

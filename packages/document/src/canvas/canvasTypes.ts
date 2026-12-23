@@ -1,11 +1,12 @@
+import type { PdfCanvas, PdfCanvasImage, PdfPaintContext, PdfPixelBuffer, PdfCanvasRuntime } from './canvasSurface.js';
 import type { PdfPreviewPage, PdfRenderOp, PdfRenderResources, PdfShading, PdfSoftMask, PdfTransparencyGroup } from './renderTypes.js';
 export type PdfCanvasGradientShading = Extract<PdfShading, { kind: 'axial' }> | Extract<PdfShading, { kind: 'radial' }>;
 
 export interface PdfCanvasCommandEnvironment {
-  context: CanvasRenderingContext2D;
+  context: PdfPaintContext;
   readonly page: PdfPreviewPage;
   readonly bitmapSize: { readonly width: number; readonly height: number };
-  readonly signal?: { aborted: boolean };
+  readonly signal?: AbortSignal;
   fillAlpha: number;
   strokeAlpha: number;
   fillMeshShading: PdfShading | null;
@@ -21,7 +22,8 @@ export interface PdfCanvasCommandEnvironment {
   readonly defaultGraphicsSnapshot: () => PdfCanvasGraphicsSnapshot;
   readonly setActiveSoftMask: (
     softMask: PdfSoftMask | null,
-  graphics?: unknown,) => Promise<void>;
+    graphicsWereRestored?: boolean,
+  ) => Promise<void>;
   readonly fillCurrentPath: (rule: CanvasFillRule) => void;
   readonly strokeCurrentPath: () => void;
   readonly paintGlyphRun: (
@@ -29,31 +31,36 @@ export interface PdfCanvasCommandEnvironment {
   ) => void;
   readonly loadImageResource: (
     resourceId: string,
-  ) => Promise<CanvasImageSource>;
-  readonly eraseKnockoutElement: (alpha: number, paint: () => void) => void;
-  readonly withAlpha: (alpha: number, paint: () => void) => void;
-  alphaIsShape?: boolean;
-  flatnessTolerance?: number;
-  browserRuntime?: Pick<Window, 'document' | 'window'>;
-  paintElement?: (...args: any[]) => any;
-  initialMatrix?: Record<string, any>;
-  suspendSoftMask?: (...args: any[]) => any;
-  resumeSoftMask?: (...args: any[]) => any;
-  beginText?: (...args: any[]) => any;
-  endText?: (...args: any[]) => any;
-  commitMaskedPaint?: (...args: any[]) => any;
+  ) => Promise<PdfCanvasImage>;
+  alphaIsShape: boolean;
+  flatnessTolerance: number;
+  browserRuntime?: PdfCanvasRuntime;
+  paintElement: (alpha: number, paint: () => void) => void;
+  initialMatrix: PdfCanvasMatrix;
+  suspendSoftMask: () => SoftMaskSnapshot;
+  resumeSoftMask: (snapshot: SoftMaskSnapshot) => void;
+  beginText: () => void;
+  endText: () => void;
+  commitMaskedPaint: (apply: boolean) => Promise<void>;
+}
+
+interface SoftMaskSnapshot {
+  definition: PdfSoftMask | null;
+  surface: PdfSoftMaskSurface | null;
+  graphics: PdfCanvasGraphicsSnapshot | null;
 }
 
 export type PdfCanvasMatrix = [number, number, number, number, number, number];
 
 export interface PdfSoftMaskSurface {
-  canvas: HTMLCanvasElement;
-  context: CanvasRenderingContext2D;
-  maskCanvas: HTMLCanvasElement;
-  maskContext: CanvasRenderingContext2D;
-  parentContext: CanvasRenderingContext2D;
+  canvas: PdfCanvas;
+  context: PdfPaintContext;
+  maskCanvas: PdfCanvas;
+  maskContext: PdfPaintContext;
+  parentContext: PdfPaintContext;
   activeMatrix: PdfCanvasMatrix;
   softMask: PdfSoftMask;
+  maskReady?: boolean;
 }
 
 export interface PdfCanvasGraphicsStackEntry
@@ -73,27 +80,27 @@ export interface PdfCanvasGraphicsSnapshot {
 }
 
 export interface PdfTransparencyGroupSurface {
-  canvas: HTMLCanvasElement;
-  context: CanvasRenderingContext2D;
-  parentContext: CanvasRenderingContext2D;
+  canvas: PdfCanvas;
+  context: PdfPaintContext;
+  parentContext: PdfPaintContext;
   group: PdfTransparencyGroup;
   outerAlpha?: number;
   outerStrokeAlpha?: number;
   outerAlphaIsShape?: boolean;
-  outerSoftMask?: PdfSoftMask | null;
-  rasterBounds?: number[] | null;
-  backdrop?: ImageData | null;
-  empty?: ImageData | null;
+  outerSoftMask?: SoftMaskSnapshot;
+  rasterBounds?: [number, number, number, number] | null;
+  backdrop?: PdfPixelBuffer | null;
+  empty?: PdfPixelBuffer | null;
 }
 
 export interface PdfCanvasRenderRequest {
-  canvas: HTMLCanvasElement;
+  canvas: PdfCanvas;
   page: PdfPreviewPage;
   renderResources: PdfRenderResources;
   scale: number;
   devicePixelRatio?: number;
-  signal?: { aborted: boolean };
-  browserRuntime?: any;
+  signal?: AbortSignal;
+  browserRuntime?: PdfCanvasRuntime;
   rasterTile?: {x: number; y: number; width: number; height: number};
-  sharedImageCache?: any;
+  sharedImageCache?: Map<string, Promise<PdfCanvasImage>>;
 }

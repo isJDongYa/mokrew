@@ -52,7 +52,7 @@ export function parsePptxClipboardDrawings(drawings: OoxmlXmlElement[], { entrie
   const raw = new WeakMap();
   const tree = ooxmlElement(ooxmlName('p', 'spTree', presentationml), [], drawings);
   const [shapeTree] = processMarkupCompatibility({ kind: 'document', children: [tree] }, SUPPORTED_PPTX_NAMESPACES, {
-    ignorePreservation: true, onElement(source: Record<string, unknown>, node: OoxmlXmlElement) { raw.set(node, source); },
+    ignorePreservation: true, onElement(source, node: OoxmlXmlElement) { raw.set(node, source); },
   }).children;
   const resources = new Map();
   const boxes: Record<string, any> = {};

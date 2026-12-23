@@ -175,7 +175,8 @@ export function parseChartWorkbookAst(bytes: Uint8Array,
     if (remaining < 0) throw new RangeError('The embedded chart worksheet exceeds the editable cell limit');
     const lookup = workbookSourceSheet(source, loaded)(name);
     const guard = firstOoxmlElement(loaded.sheetRoot!, namespace, 'sheetProtection');
-    const cells = Object.create(null);
+    const cells: Record<string, Readonly<{ value?: number | string; formula: boolean }>> = {};
+    Reflect.setPrototypeOf(cells, null);
     for (const [address, cell] of loaded.cells) {
       const range = sheetRange(address);
       if (!range) continue;
@@ -235,7 +236,8 @@ export function editChartWorkbookAst(book: ChartWorkbookAst, values: ChartWorkbo
   const sheets = book.sheets.map(sheet => {
     const updated = pending.get(sheet.name.toLowerCase());
     if (!updated) return sheet;
-    const cells = Object.assign(Object.create(null), sheet.cells);
+    const cells = { ...sheet.cells };
+    Reflect.setPrototypeOf(cells, null);
     for (const { cell, value, clear } of updated) cells[cell] = Object.freeze({ formula: false, ...(!clear && { value }) });
     return Object.freeze({ ...sheet, cells: Object.freeze(cells) });
   });

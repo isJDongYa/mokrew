@@ -88,17 +88,17 @@ export async function extractPdfImage(ast:Tree, filename:string, options:Options
     height:Math.min(bitmap.height,Math.ceil((height-area[1])*scale))-y};
   if (tile.width<=0 || tile.height<=0 || tile.width>16384 || tile.height>16384 || tile.width*tile.height>32_000_000)
     throw new Error('PDF 图像区域不可见或超过输出预算');
-  const {createCanvas,Image,DOMMatrix}=await drawing.context();
+  const {createCanvas, Image}=await drawing.context();
   const canvas=createCanvas(1,1);
   const prepared=await replacePdfImageUrls(sheet,async id=>{
     signal.throwIfAborted();
     const image=await reader.readImageResourceBuffer(id);
     return 'data:'+image.mimeType+';base64,'+image.buffer.toString('base64');
   });
-  await renderPdfPageToCanvas({canvas: canvas as typeof canvas & HTMLCanvasElement,
+  await renderPdfPageToCanvas({canvas,
   page: prepared as typeof prepared & Parameters<typeof renderPdfPageToCanvas>[0]["page"],
   renderResources: preview.renderResources as Parameters<typeof renderPdfPageToCanvas>[0]["renderResources"],scale,signal,rasterTile:tile,
-    browserRuntime:{window:{Image,DOMMatrix,DOMException},document:{createElement:()=>createCanvas(1,1)}}});
+    browserRuntime:{window:{Image, DOMException},document:{createElement:()=>createCanvas(1,1)}}});
   signal.throwIfAborted();
   if (background==='white') {
     const ctx=canvas.getContext('2d');

@@ -40,13 +40,13 @@ export interface PdfConformanceDiagnostic {
   standardClauses?: string[];
   pageNumber?: number;
   objectNumber?: number;
-  sourceSpan?: any;
+  sourceSpan?: { start: number; end: number };
 }
 
 export type PdfConformanceDiagnosticSeverity = 'warning' | 'error';
 
 export type PdfRenderOp =
-  | { type: 'setQuartzShadow'; shadow: Record<string, any> }
+  | { type: 'setQuartzShadow'; shadow: { offset: number[]; radius: number; color: number[]; alpha: number } | null }
   | { type: 'beginText' | 'endText' }
   | { type: 'save' }
   | { type: 'restore' }
@@ -98,11 +98,11 @@ export type PdfRenderOp =
   | { type: 'clip'; rule: 'nonzero' | 'evenodd' }
   | { type: 'endPath' }
   | { type: 'drawImage'; resourceId: string; name: string; width: number; height: number; interpolate: boolean }
-  | { type: 'drawImageMask'; softMask?: any; width: number; height: number; interpolate: boolean; color: [number, number, number]; opaqueBit: 0 | 1; data: string }
+  | { type: 'drawImageMask'; softMask?: { width: number; height: number; interpolate: boolean; alpha: string }; width: number; height: number; interpolate: boolean; color: [number, number, number]; opaqueBit: 0 | 1; data: string }
   | { type: 'drawInlineImage'; width: number; height: number; interpolate: boolean; rgba: string };
 
 export type PdfShading = {
-    patternPaint?: { background?: [number, number, number]; matrix?: [number, number, number, number, number, number] };
+    patternPaint?: { ctm?: number[]; alpha?: number; background?: [number, number, number]; matrix?: [number, number, number, number, number, number] };
     bbox?: [number, number, number, number];
   } & (
   | { kind: 'function'; rgba: string; interpolate: boolean; domain: [number, number, number, number]; matrix: [number, number, number, number, number, number]; width: number; height: number; data: string }

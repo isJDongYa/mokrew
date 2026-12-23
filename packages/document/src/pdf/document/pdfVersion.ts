@@ -20,7 +20,7 @@ export function versionIsHigher(candidate: string | null, current: string) {
 type VersionSource = {
     header: { version: string };
     catalog: PdfDictValue;
-    resolve(value: PdfValue | undefined): unknown;
+    resolve(value: PdfValue | undefined): PdfValue | undefined;
 };
 
 export function pdfVersionDeclarations(document: VersionSource) {

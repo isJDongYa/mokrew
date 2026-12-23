@@ -1,3 +1,4 @@
+import type { PdfCanvas, PdfPaintContext } from './canvasSurface.js';
 // Rasterize small, axis-aligned Standard 14 substitute outlines. The PDF
 // text matrix stays at full precision for selection, editing and writing.
 type Mask = { left:number; top:number; width:number; height:number; data:Uint8ClampedArray };
@@ -75,11 +76,11 @@ function glyphCoverage(path:ArrayLike<number>,a:number,b:number,c:number,d:numbe
     return {left,top,width,height,data};
 }
 
-type Glyph={canvas:HTMLCanvasElement; left:number; top:number};
-export function standardGlyphPainter(createCanvas:()=>HTMLCanvasElement) {
+type Glyph={canvas:PdfCanvas; left:number; top:number};
+export function standardGlyphPainter(createCanvas:()=>PdfCanvas) {
     const cache=new Map<string,Glyph>();
     let pixels=0;
-    return (context:CanvasRenderingContext2D, path:ArrayLike<number>, id:number, em:number, alpha:number) => {
+    return (context:PdfPaintContext, path:ArrayLike<number>, id:number, em:number, alpha:number) => {
         if(typeof context.fillStyle!=='string' || context.globalCompositeOperation!=='source-over')return false;
         const {a,b,c,d,e,f}=context.getTransform();
         const vertical=a===0 && d===0;

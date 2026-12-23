@@ -29,7 +29,7 @@ export function writePptxDeletedShape(entries: Map<string, Uint8Array>, deletion
   const detachedEndpoints: any[] = [];
   processMarkupCompatibility({ kind:'document', children:[context.slideRoot] }, SUPPORTED_PPTX_NAMESPACES, {
     ignorePreservation:true,
-    onElement(source: Record<string, unknown>, node: OoxmlXmlElement) {
+    onElement(source, node: OoxmlXmlElement) {
       if (node.name.namespaceUri === context.inspection.profile.drawingml
         && ['stCxn', 'endCxn'].includes(node.name.localName)
         && removed.has(pptxLocalReferenceId(attribute(node, 'id')))) detachedEndpoints.push(source);

@@ -1,3 +1,4 @@
+import { pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { readEditedPdfContentStreams } from '../document/pdfDocumentContentAst.js';
@@ -129,7 +130,8 @@ function processScreenState(model: PdfDocumentModel, pageNumber: number, resourc
 function readPlate(model: PdfDocumentModel, pageNumber: number, channel: ProcessColorant, signal?: AbortSignal) {
   const page = model.getPages()[pageNumber - 1];
   if (!page || !Number.isSafeInteger(pageNumber)) throw new RangeError('请选择有效的 PDF 页码。');
-  const { cropBox: [left, bottom, right, top], contents, dict, resources } = page;
+  const [left,bottom,right,top] = pdfBoxCoordinates(page.cropBox);
+  const { contents, dict, resources } = page;
   const width = Math.ceil((right - left) * pixelsPerPoint);
   const height = Math.ceil((top - bottom) * pixelsPerPoint);
   const spaces = model.resolve(resources?.entries.ColorSpace);

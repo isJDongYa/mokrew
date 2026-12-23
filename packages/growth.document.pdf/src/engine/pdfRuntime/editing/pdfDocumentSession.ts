@@ -1,3 +1,4 @@
+import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { Pdf2DocumentEditCommand, PdfDocumentMutation, PdfEditParameters, PdfPageModel } from '../pdfTypes.js';
 import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -400,7 +401,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         const currentModel = model;
         const currentPages = currentModel.getPages();
         editablePageTreeContext(currentModel, currentPages);
-        validateDuplicatablePdfPage(currentModel, currentPages[command.pageNumber - 1]);
+        validateDuplicatablePdfPage(currentModel, pdfPageAt(currentPages, command.pageNumber));
         return;
     }
     if (command.kind === 'pdf.keepPages') {
@@ -416,7 +417,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
     }
     validateCurrentPageNumber(command.pageNumber, pageCount);
     if (command.kind==='pdf.removePageWatermark'||command.kind==='pdf.removePageDecoration') {
-        selectedPdfDecoration(model,model.getPages()[command.pageNumber-1],command as Parameters<typeof selectedPdfDecoration>[2]);
+        selectedPdfDecoration(model,pdfPageAt(model.getPages(), command.pageNumber),command as Parameters<typeof selectedPdfDecoration>[2]);
         return;
     }
     if (command.kind === 'pdf.transformPageContent') return validatePdfContentTransform(command as Parameters<typeof validatePdfContentTransform>[0]);
@@ -432,19 +433,19 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         return;
     }
     if (command.kind === 'pdf.moveAnnotation') {
-        planPdfAnnotationMove(model, originalPages[command.pageNumber - 1], command);
+        planPdfAnnotationMove(model, pdfPageAt(originalPages, command.pageNumber), command);
         return;
     }
     if (command.kind === 'pdf.addFormField') {
-        validatePdfFormFieldCreation(model, originalPages[command.pageNumber - 1], command);
+        validatePdfFormFieldCreation(model, pdfPageAt(originalPages, command.pageNumber), command);
         return;
     }
     if (command.kind === 'pdf.duplicateFormField') {
-        validatePdfFormFieldDuplicate(model,originalPages[command.pageNumber - 1],command);
+        validatePdfFormFieldDuplicate(model,pdfPageAt(originalPages, command.pageNumber),command);
         return;
     }
     if (command.kind === 'pdf.setPageTabOrder') {
-        validatePdfTabOrder(model, originalPages[command.pageNumber - 1], command);
+        validatePdfTabOrder(model, pdfPageAt(originalPages, command.pageNumber), command);
         return;
     }
     if (command.kind === 'pdf.setPagePresentation') {
@@ -465,7 +466,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
     }
     if (['pdf.replaceImage', 'pdf.addImage', 'pdf.replaceImageOccurrence', 'pdf.setImagePlacement', 'pdf.setImageCrop', 'pdf.setImageOpacity', 'pdf.deleteImage'].includes(command.kind)) {
         const currentModel = model;
-        const page = currentModel.getPages()[command.pageNumber - 1];
+        const page = pdfPageAt(currentModel.getPages(), command.pageNumber);
         validatePdfImageEditCommand(currentModel, page, command);
         return;
     }
@@ -474,7 +475,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         const currentModel = model;
         const currentPages = currentModel.getPages();
         const pageTree = editablePageTreeContext(currentModel, currentPages);
-        assertPageCanBeDetached(currentModel, pageTree, currentPages[command.pageNumber - 1]);
+        assertPageCanBeDetached(currentModel, pageTree, pdfPageAt(currentPages, command.pageNumber));
         return;
     }
     if (command.kind === 'pdf.movePage') {
@@ -486,7 +487,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
     if (command.kind === 'pdf.updateLinkAnnotation') {
         const currentModel = model;
         const currentPages = originalPages;
-        const page = currentPages[command.pageNumber - 1];
+        const page = pdfPageAt(currentPages, command.pageNumber);
         const annotation = writablePdfAnnotationContext(model, page, command);
         if (!isPdfName((annotation.object.value! as PdfDictValue).entries.Subtype)
             || ((annotation.object.value! as PdfDictValue).entries.Subtype as { value?: string }).value !== 'Link') {
@@ -500,24 +501,24 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         return;
     }
     if (command.kind === 'pdf.updateStampAnnotation') {
-        const page = originalPages[command.pageNumber - 1];
+        const page = pdfPageAt(originalPages, command.pageNumber);
         validateExistingPdfAnnotationUpdate(model, page, command, 'Stamp', validatePdfStampAnnotationCommand); return;
     }
     if (command.kind === 'pdf.updateCaretAnnotation') {
-        const page = originalPages[command.pageNumber - 1];
+        const page = pdfPageAt(originalPages, command.pageNumber);
         validateExistingPdfAnnotationUpdate(model, page, command, 'Caret', validatePdfCaretAnnotationCommand); return;
     }
     if (command.kind === 'pdf.updateRedactAnnotation') {
-        const page = originalPages[command.pageNumber - 1];
+        const page = pdfPageAt(originalPages, command.pageNumber);
         validateExistingPdfAnnotationUpdate(model, page, command, 'Redact', validatePdfRedactAnnotationCommand); return;
     }
     if (command.kind === 'pdf.updatePopupAnnotation') {
-        const page = originalPages[command.pageNumber - 1];
+        const page = pdfPageAt(originalPages, command.pageNumber);
         validateExistingPdfAnnotationUpdate(model, page, command, 'Popup', validatePdfPopupAnnotationCommand); return;
     }
     if (command.kind === 'pdf.updateFileAttachmentAnnotation') {
         const currentModel = model;
-        const page = currentModel.getPages()[command.pageNumber - 1];
+        const page = pdfPageAt(currentModel.getPages(), command.pageNumber);
         const annotation = writablePdfAnnotationContext(currentModel, page, command);
         if (!isPdfName((annotation.object.value! as PdfDictValue).entries.Subtype)
             || ((annotation.object.value! as PdfDictValue).entries.Subtype as { value?: string }).value !== 'FileAttachment') {
@@ -530,19 +531,19 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         return;
     }
     if (command.kind === 'pdf.setAnnotationState') {
-        const page = originalPages[command.pageNumber - 1];
+        const page = pdfPageAt(originalPages, command.pageNumber);
         const annotation = writablePdfAnnotationContext(model, page, command);
         validatePdfAnnotationStateCommand(command, (annotation.object.value! as PdfDictValue).entries);
         return;
     }
     if (command.kind === 'pdf.updateAnnotationReviewMetadata') {
-        const page = originalPages[command.pageNumber - 1];
+        const page = pdfPageAt(originalPages, command.pageNumber);
         const annotation = writablePdfAnnotationContext(model, page, command);
         validatePdfAnnotationReviewMetadataCommand(command, (annotation.object.value! as PdfDictValue).entries);
         return;
     }
     if (command.kind === 'pdf.setAnnotationFlags') {
-        const page = originalPages[command.pageNumber - 1];
+        const page = pdfPageAt(originalPages, command.pageNumber);
         writablePdfAnnotationContext(model, page, command);
         if (!Number.isSafeInteger(command.flags) || command.flags < 0 || command.flags > 1023) {
             throw new RangeError('PDF annotation flags must be an integer bit mask from 0 through 1023');
@@ -551,7 +552,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
     }
     if (command.kind === 'pdf.updateTextAnnotation' || command.kind === 'pdf.deleteAnnotation') {
         const currentPages = originalPages;
-        const page = currentPages[command.pageNumber - 1];
+        const page = pdfPageAt(currentPages, command.pageNumber);
         const annotation = writablePdfAnnotationContext(model, page, command);
         if (command.kind === 'pdf.deleteAnnotation') {
             deletionGroup(model, page, annotation);
@@ -566,7 +567,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
     }
     if (command.kind === 'pdf.updateTextMarkupAnnotation') {
         const currentPages = model.getPages();
-        const page = currentPages[command.pageNumber - 1];
+        const page = pdfPageAt(currentPages, command.pageNumber);
         const annotation = writablePdfAnnotationContext(model, page, command);
         if (!isPdfName((annotation.object.value! as PdfDictValue).entries.Subtype)
             || !['Highlight', 'Underline', 'StrikeOut', 'Squiggly'].includes(((annotation.object.value! as PdfDictValue).entries.Subtype as { value?: string }).value!)) {
@@ -586,14 +587,14 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         return;
     }
     if (command.kind === 'pdf.updateFreeTextAnnotation') {
-        const page = model.getPages()[command.pageNumber - 1];
+        const page = pdfPageAt(model.getPages(), command.pageNumber);
         const annotation = writablePdfAnnotationContext(model, page, command);
         if (!isPdfName((annotation.object.value! as PdfDictValue).entries.Subtype) || ((annotation.object.value! as PdfDictValue).entries.Subtype as { value?: string }).value !== 'FreeText') throw new Error('PDF FreeText update requires a FreeText annotation');
         validatePdfFreeTextCommand(command, { update: true });
         return;
     }
     if (command.kind === 'pdf.updateInkAnnotation') {
-        const page = model.getPages()[command.pageNumber - 1];
+        const page = pdfPageAt(model.getPages(), command.pageNumber);
         const annotation = writablePdfAnnotationContext(model, page, command);
         if (!isPdfName((annotation.object.value! as PdfDictValue).entries.Subtype) || ((annotation.object.value! as PdfDictValue).entries.Subtype as { value?: string }).value !== 'Ink') throw new Error('PDF Ink update requires an Ink annotation');
         validatePdfInkCommand(command, { update: true });
@@ -601,7 +602,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         return;
     }
     if (command.kind === 'pdf.updateShapeAnnotation') {
-        const page = model.getPages()[command.pageNumber - 1];
+        const page = pdfPageAt(model.getPages(), command.pageNumber);
         const annotation = writablePdfAnnotationContext(model, page, command);
         const subtype = isPdfName((annotation.object.value! as PdfDictValue).entries.Subtype) ? ((annotation.object.value! as PdfDictValue).entries.Subtype as { value?: string }).value : undefined;
         if (!PDF_SHAPE_ANNOTATION_TYPES.includes(subtype!)) throw new Error(`PDF shape update requires a ${PDF_SHAPE_ANNOTATION_TYPES.join(', ')}, annotation`);
@@ -664,7 +665,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
     if (command.kind === 'pdf.addReplyAnnotation') {
         validatePdfReplyAnnotationCommand(command);
         const currentModel = model;
-        const page = currentModel.getPages()[command.pageNumber - 1];
+        const page = pdfPageAt(currentModel.getPages(), command.pageNumber);
         validatePdfReplyParent((existingAnnotationContext(currentModel, page, command.parentAnnotationId).object.value! as PdfDictValue).entries);
         return;
     }
@@ -692,7 +693,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
     if (command.kind === 'pdf.addPopupAnnotation') {
         validatePdfPopupAnnotationCommand(command);
         const currentModel = model;
-        const page = currentModel.getPages()[command.pageNumber - 1];
+        const page = pdfPageAt(currentModel.getPages(), command.pageNumber);
         validatePdfPopupParent((existingAnnotationContext(currentModel, page, command.parentAnnotationId).object.value! as PdfDictValue).entries);
         return;
     }

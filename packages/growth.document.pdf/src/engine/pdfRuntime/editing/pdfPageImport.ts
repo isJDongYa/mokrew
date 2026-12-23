@@ -65,7 +65,7 @@ export function pdfReplacementImpact(model:ReturnType<typeof parsePdfDocumentMod
   }
   const fields=extractPdfAcroFormFields(model).filter((f)=>
     f.widgets?.some(w=>w.pageNumber===number)).map((f)=>f.name);
-  const retained=raw.filter(r=>!remove.includes(r));
+  const retained=raw.filter(r=>!isPdfRef(r) || !remove.includes(r));
   const blocked:string[]=[];
   if(old.dict.entries.StructParents!==undefined)blocked.push('旧页标签仍关联原始 MCID');
   if(old.dict.entries.DPart!==undefined)blocked.push('旧页含印刷分段');

@@ -71,8 +71,7 @@ function bindingIndex({entries,inspection}:Context) {
   return bindings;
 }
 
-type Formula={kind:string;sheet?:string;sheetEnd?:string;name?:string;code?:string;expression?:Formula;
-  start?:Formula;end?:Formula;left?:Formula;right?:Formula};
+type Formula = ReturnType<typeof parseXlsxFormula>;
 const refCalls=new Set(['CHOOSE','IF','INDEX','INDIRECT','OFFSET']);
 function reference(node:Formula):boolean{
   if(node.kind==='group')return reference(node.expression!);
@@ -83,7 +82,7 @@ function reference(node:Formula):boolean{
 }
 function checkFormula(formula:string){
   if(!formula||formula.startsWith('='))invalid('expected a reference formula');
-  const value=parseXlsxFormula(formula) as Formula;
+  const value=parseXlsxFormula(formula);
   if(!reference(value))invalid('expected a reference expression');
   visitXlsxFormula(value,(node:Formula)=>{
     if(node.sheetEnd!==undefined)invalid('sheet range is not allowed');

@@ -37,7 +37,7 @@ export function verifyOfficeCompilation(source: Uint8Array, output: Uint8Array, 
     // A pre-existing unresolved reference does not invalidate an unrelated edit.
     const lost = new Set<string>();
     for (const path of before.parts.keys()) {
-        if (!after.size(after.resolve(path)) && before.size(path)) lost.add(path);
+        if (!after.size(after.resolve(path) ?? path) && before.size(path)) lost.add(path);
     }
     if (!lost.size) return;
     for (const path of after.parts.keys()) {

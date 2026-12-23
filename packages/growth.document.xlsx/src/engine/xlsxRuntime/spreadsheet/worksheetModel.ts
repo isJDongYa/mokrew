@@ -711,20 +711,20 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
                 let node = parseXlsxFormula(source);
                 while (node.kind === 'group') node = node.expression;
                 if (node.kind !== 'call' || !['FORMATNUMBER','SETNUMBERFORMAT'].includes(node.name) || node.arguments.length !== 2) continue;
-                const format = node.arguments[1];
+                const format = node.arguments[1]!;
                 if (format.workbook) continue;
-                const sheet = format.sheet ? workbook.sheets.find((s: Record<string, any>) => s.name.toLowerCase() === format.sheet.toLowerCase())?.id : id;
-                const validated = (code: string) => {
+                const sheet = format.sheet ? workbook.sheets.find((s: Record<string, any>) => s.name.toLowerCase() === format.sheet?.toLowerCase())?.id : id;
+                const validated = (code: string | number | boolean | undefined) => {
                     if (typeof code !== 'string') return;
                     try { parseXlsxNumberFormat(code); return code; } catch { return; }
                 };
                 if (format.kind === 'array') {
-                    const rows = format.rows.map((row: any[]) => row.map((arg: Record<string, any>) => arg.kind === 'text' ? validated(arg.value) : undefined));
+                    const rows = format.rows.map(row => row.map(arg => arg.kind === 'text' ? validated(arg.value) : undefined));
                     codes.set(cell.reference,(point: Record<string, any>) => {
                         const line = rows[rows.length === 1 ? 0 : point.row-cell.row];
                         return line?.[line.length === 1 ? 0 : point.column-cell.column];
                     });
-                } else if (format.kind === 'range' && !format.start.workbook && !format.end.workbook) {
+                } else if (format.kind === 'range' && format.start.kind === 'reference' && format.end.kind === 'reference' && !format.start.workbook && !format.end.workbook) {
                     const a = parseXlsxCellReference(format.start.reference.replaceAll('$',''));
                     const b = parseXlsxCellReference(format.end.reference.replaceAll('$',''));
                     codes.set(cell.reference,(point: Record<string, any>) => {
@@ -733,7 +733,7 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
                         if (row <= b.row && column <= b.column) return validated(textAt(sheet!,formatXlsxCellReference({row,column})));
                     });
                 } else {
-                    const code = validated(format.kind === 'reference' ? textAt(sheet!,format.reference) : format.value);
+                    const code = validated(format.kind === 'reference' ? textAt(sheet!,format.reference) : 'value' in format ? format.value : undefined);
                     codes.set(cell.reference,() => code);
                 }
             } catch { /* Keep the original numeric cache until explicit recalculation. */ }
@@ -759,7 +759,7 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
             try {
                 const node = parseXlsxFormula(source);
                 if (node.kind !== 'reference' || node.workbook) continue;
-                const owner = node.sheet ? workbook.sheets.find((s: Record<string, any>) => s.name.toLowerCase() === node.sheet.toLowerCase())?.id : id;
+                const owner = node.sheet ? workbook.sheets.find((s: Record<string, any>) => s.name.toLowerCase() === node.sheet?.toLowerCase())?.id : id;
                 const key = owner+'!'+node.reference.replaceAll('$','').toUpperCase();
                 if (!subscribers.has(key)) subscribers.set(key,[]);
                 subscribers.get(key).push([id,cell.reference]);

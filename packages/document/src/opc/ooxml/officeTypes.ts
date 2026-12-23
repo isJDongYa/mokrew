@@ -39,7 +39,10 @@ export type OfficeAltChunkSourceNode = OfficeAltChunkSourceElement | OfficeAltCh
 
 export interface OfficeAltChunkSourceText { kind: 'text'; text: string }
 
+interface ChartColors { fillColor?: string; lineColor?: string; shadow?: boolean }
+
 export interface OfficeWordChartContent {
+  elementAppearance?: { chart: ChartColors; plot: ChartColors; title: ChartColors; legend: ChartColors };
   format: 'classic' | 'chartex';
   title?: string;
   plots: OfficeWordChartPlot[];
@@ -50,8 +53,12 @@ export interface OfficeWordChartContent {
   };
   plotVisibleOnly?: boolean;
   displayBlanksAs?: 'gap' | 'span' | 'zero';
-  userShapes?: Record<string, any>;
-  elementAppearance?: any;
+  userShapes?: {
+    relationshipId: string;
+    partPath?: string;
+    issue?: 'chart-drawing-relationship' | 'chart-drawing-structure';
+    members?: { id: string; name: string; kind: string }[];
+  };
 }
 
 export interface OfficeWordChartPlot {
@@ -181,7 +188,14 @@ export interface OfficeWordDiagramContent {
   colorName?: string;
   nodes: OfficeWordDiagramNode[];
   connections: OfficeWordDiagramConnection[];
-  definitions?: any;
+  definitions?: {
+    part: string;
+    issue?: string;
+    options: {
+      key: string; type: string; value?: string; unit?: string; defaulted?: boolean;
+      issue?: string; readOnly?: boolean; alternatives?: string[];
+    }[];
+  }[];
 }
 
 export interface OfficeWordDiagramNode {
@@ -247,8 +261,21 @@ export interface OfficeWordDocumentSettings {
   documentVariables: Array<{ name: string; value: string }>;
   compatibility: Array<{ name: string; uri: string; value: string }>;
   mailMerge?: OfficeWordMailMerge;
-  legacyCompatibility?: Record<string, any>;
-  officeSettings?: any;
+  legacyCompatibility?: Record<string, boolean>;
+  officeSettings?: {
+    docId2010?: string;
+    docId2012?: string;
+    chartTrackingRefBased?: boolean;
+    defaultImageDpi?: number;
+    conflictMode?: boolean;
+    discardImageEditingData?: boolean;
+    enableOpenTypeFeatures?: boolean;
+    overrideTableStyleFontSizeAndJustification?: boolean;
+    differentiateMultirowTableHeaders?: boolean;
+    doNotFlipMirrorIndents?: boolean;
+    allowTextAfterFloatingTableBreak?: boolean;
+    trackBottomHyphenation?: 'allow' | 'moveWord' | 'moveLine';
+  };
 }
 
 export interface OfficeWordMailMerge {

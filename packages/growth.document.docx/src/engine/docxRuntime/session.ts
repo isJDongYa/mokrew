@@ -972,7 +972,8 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
       const child = documentAst.embeddedWorkbooks.find((item: Record<string, any>) => item.path === normalized);
       if (child) return Buffer.from(compileDocxWorkbook(child, sourceEntries));
       const entries = docxArchiveView(sourceEntries, new Map(documentAst.xmlParts.map((part: Record<string, any>) => [part.path, part])));
-      const bytes = entries.get(createOoxmlPartLookup(entries)(normalized));
+      const part = createOoxmlPartLookup(entries)(normalized);
+      const bytes = part && entries.get(part);
       if (!bytes) throw new Error(`OOXML part is missing: ${partPath}`);
       return Buffer.from(bytes);
     },
@@ -989,7 +990,8 @@ function sessionFromAst(filePath: string, documentAst: Record<string, any>, sour
         if (!resource) throw new Error(`OOXML preview resource was not found: ${resourceId}`);
         docxStage('read-resource');
         requireOpen();
-        const binary = sourceEntries.get(createOoxmlPartLookup(sourceEntries)(normalized));
+        const part = createOoxmlPartLookup(sourceEntries)(normalized);
+      const binary = part && sourceEntries.get(part);
         if (!binary) throw new Error('Missing DOCX resource: ' + resourceId);
         // The caller owns its copy. In particular a font decoder must not mutate a snapshot.
         const bytes = Buffer.from(binary);

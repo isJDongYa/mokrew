@@ -1,3 +1,4 @@
+import type { PdfPaintContext } from './canvasSurface.js';
 type Point = readonly [number, number];
 type Cubic = readonly [Point, Point, Point, Point];
 
@@ -40,7 +41,7 @@ interface CubicCommand {
     x2: number; y2: number;
     x3: number; y3: number;
 }
-export function appendPdfCanvasCubic(context: CanvasRenderingContext2D, command: CubicCommand, flatness?: number): void {
+export function appendPdfCanvasCubic(context: PdfPaintContext, command: CubicCommand, flatness?: number): void {
     const {start,x1,y1,x2,y2,x3,y3}=command;
     if (start && flatness && flatness>0) {
         // A finer approximation than the requested maximum keeps high tolerances from degrading reader graphics.

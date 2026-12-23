@@ -3,10 +3,7 @@ import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxm
 
 const layoutId = 'urn:microsoft.com/office/officeart/2005/8/layout/hierarchy1';
 const maxDepth = 8;
-type Name = { prefix: string; localName: string; namespaceUri: string; qualifiedName: string };
-type Attribute = { name: Name; value: string };
-type XmlNode = Element | { kind: 'text' | 'cdata'; value: string };
-type Element = { kind: 'element'; name: Name; children: XmlNode[]; attributes: Attribute[] };
+import type { OoxmlXmlNode as XmlNode, OoxmlXmlElement as Element } from '../opc/ooxml/types.js';
 type HierarchyNode = {
     id: string;
     title: string;
@@ -28,8 +25,8 @@ type Direction = 'promote' | 'demote';
 type Size = { width: number; height: number; pptxBranchLayout?: boolean };
 type Box = Size & { x: number; y: number };
 
-const element = ooxmlElement as unknown as (name: Name, attrs?: Attribute[], children?: Element[]) => Element;
-const children = (node?: Element): Element[] => node ? childOoxmlElements(node, undefined, undefined) as Element[] : [];
+const element = ooxmlElement;
+const children = (node?: Element): Element[] => node ? childOoxmlElements(node, undefined, undefined) : [];
 const child = (node: Element | undefined, name: string) => children(node).find(item => item.name.localName === name);
 const attr = (node: Element | undefined, key: string): string | undefined => getOoxmlAttribute(node, '', key);
 const id = (node: Element) => attr(node, 'modelId') ?? '';
@@ -37,7 +34,7 @@ const set = (node: Element, key: string, value: string | number) => setOoxmlAttr
 const prop = (node: Element) => child(node, 'prSet');
 const frameOf = (shape: Element) => child(child(shape, 'spPr'), 'xfrm');
 const textFrame = (shape: Element) => child(shape, 'txXfrm');
-const text = (item: XmlNode): string => item.kind === 'element' ? item.children.map(text).join('') : item.value ?? '';
+const text = (item: XmlNode): string => item.kind === 'element' ? item.children.map(text).join('') : 'value' in item ? item.value ?? '' : '';
 const titleOf = (node: Element): string => children(child(node, 't')).filter(item => item.name.localName === 'p').map(text).join(' ').trim();
 const indexBy = (items: Element[], key: (item: Element) => string) => new Map(items.map(item => [key(item), item]));
 const propertiesMatch = (node: Element | undefined, key: string, pattern: RegExp) => pattern.test(attr(node, key) ?? '');

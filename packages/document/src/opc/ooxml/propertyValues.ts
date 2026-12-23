@@ -1,11 +1,7 @@
 import { childOoxmlElements, getOoxmlAttribute } from './xmlAst.js';
 import { OOXML_NAMESPACE } from './namespaces.js';
 
-type Element = {
-    name: { localName: string; namespaceUri: string };
-    attributes: { name: { localName: string; namespaceUri: string }; value: string }[];
-    children: { kind: string; value?: string }[];
-};
+import type { OoxmlXmlElement as Element } from './types.js';
 type Variant = { valueType: string; value: unknown };
 type Diagnostic = { partPath: string; field: string; message: string };
 const dc = 'http://purl.org/dc/elements/1.1/';
@@ -81,7 +77,7 @@ export function checkPropertyScalar(kind: 'core' | 'extended', name: string, raw
 function readValue(element: Element, namespace: string, depth = 0): Variant {
     const type = element.name.localName;
     if (element.name.namespaceUri !== namespace || depth > 64) fail('variant namespace or depth');
-    const nodes = childOoxmlElements(element, undefined, undefined) as Element[];
+    const nodes = childOoxmlElements(element, undefined, undefined);
     const raw = text(element);
     let value: unknown = raw;
     if (type === 'variant') {
@@ -127,12 +123,12 @@ function coreValue(root: Element, element: Element) {
         if (type !== 'dcterms:W3CDTF' || uri !== terms) fail('xsi:type for ' + field);
     } else if (type !== undefined) fail('xsi:type for ' + field);
     const lang = getOoxmlAttribute(element, xml, 'lang');
-    const children = childOoxmlElements(element, undefined, undefined) as Element[];
+    const children = childOoxmlElements(element, undefined, undefined);
     if (field === 'keywords' && (children.length || lang !== undefined)) {
         const items = element.children.flatMap(node => {
             if (node.kind === 'text' || node.kind === 'cdata') return [{ value: node.value, language: lang }];
             if (node.kind !== 'element') return [];
-            const child = node as unknown as Element;
+            const child = node;
             if (child.name.localName !== 'value' || child.name.namespaceUri !== OOXML_NAMESPACE.coreProperties
                 || childOoxmlElements(child, undefined, undefined).length) fail('keyword');
             return [{ value: text(child), language: getOoxmlAttribute(child, xml, 'lang') ?? lang }];
@@ -145,7 +141,7 @@ function coreValue(root: Element, element: Element) {
 
 function extendedValue(element: Element) {
     const field = element.name.localName;
-    const children = childOoxmlElements(element, undefined, undefined) as Element[];
+    const children = childOoxmlElements(element, undefined, undefined);
     if (field === 'HeadingPairs' || field === 'TitlesOfParts' || field === 'HLinks') {
         const vector = children[0]!;
         const baseType = field === 'TitlesOfParts' ? 'lpstr' : 'variant';
@@ -160,7 +156,7 @@ function extendedValue(element: Element) {
 
 // Malformed metadata must not prevent recovery of the workbook. Exclude invalid
 // values from the typed view, report the precise field and keep the source XML.
-export function readOoxmlPackageProperties(parts: Record<string, string>, readPart: (path: string) => { children: { kind: string }[] }, projectCustom?: (document: any) => readonly Record<string, unknown>[]) {
+export function readOoxmlPackageProperties(parts: Record<string, string>, readPart: (path: string) => import('./types.js').OoxmlXmlDocument, projectCustom?: import('./types.js').OoxmlPackageModelLimits['projectCustomProperties']) {
     const diagnostics: Diagnostic[] = [];
     const core = new Map<string, unknown>(), extended = new Map<string, unknown>();
     const custom: Record<string, unknown>[] = [];
@@ -173,15 +169,15 @@ export function readOoxmlPackageProperties(parts: Record<string, string>, readPa
             for (const property of projectCustom(document)) custom.push(property);
             continue;
         }
-        const root = document.children.find(node => node.kind === 'element') as unknown as Element;
+        const root = document.children.find(node => node.kind === 'element');
         const ns = root?.name.namespaceUri;
         const allowed = kind === 'core' ? [OOXML_NAMESPACE.coreProperties] : kind === 'extended'
             ? [OOXML_NAMESPACE.extendedProperties, strict + 'extendedProperties'] : [OOXML_NAMESPACE.customProperties, strict + 'customProperties'];
-        if (!allowed.includes(ns) || root.name.localName !== (kind === 'core' ? 'coreProperties' : 'Properties')) {
+        if (!root || !ns || !allowed.includes(ns) || root.name.localName !== (kind === 'core' ? 'coreProperties' : 'Properties')) {
             diagnostics.push({ partPath, field: kind, message: 'Invalid property root' });
             continue;
         }
-        for (const element of childOoxmlElements(root, undefined, undefined) as Element[]) {
+        for (const element of childOoxmlElements(root, undefined, undefined)) {
             const field = element.name.localName;
             try {
                 if (kind === 'core' || kind === 'extended') {
@@ -202,7 +198,7 @@ export function readOoxmlPackageProperties(parts: Record<string, string>, readPa
                 if (name && names.has(name)) fail('duplicate name ' + name);
                 ids.add(id);
                 if (name) names.add(name);
-                const values = childOoxmlElements(element, undefined, undefined) as Element[];
+                const values = childOoxmlElements(element, undefined, undefined);
                 if (values.length !== 1 || !valueNamespaces.has(values[0]!.name.namespaceUri)) fail('value of ' + name);
                 const linkTarget = getOoxmlAttribute(element, '', 'linkTarget');
                 custom.push(Object.freeze({

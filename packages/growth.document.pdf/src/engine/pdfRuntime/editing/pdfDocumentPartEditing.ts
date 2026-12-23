@@ -1,3 +1,4 @@
+import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { pdfDocumentPartIndex } from '../document/pdfDocumentPartStructure.js';
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -30,7 +31,7 @@ export function planPdfDocumentPartRanges(model: PdfDocumentModel, changes: any[
     const last = pages[end - 1]?.pageRef;
     if (![leafRef,first,last].every(isPdfRef)) throw new Error('PDF document part range requires indirect page and part objects');
     intervals.push({ leafRef, first, last });
-    for (let page = start; page <= end; page++) assignments.set(pages[page - 1].pageRef, leafRef);
+    for (let page = start; page <= end; page++) assignments.set(pdfPageAt(pages,page).pageRef, leafRef);
   }
   if (next !== pages.length + 1) throw new RangeError('PDF document parts must cover every page once in tree order');
   return { assignments, intervals };

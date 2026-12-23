@@ -51,7 +51,7 @@ export function localObjectMatrix(model:Model,page:Page,target:PlacementTarget,i
     for (const [at,ref] of streams.entries()) {
         const stream=model.resolve(ref);
         if (!isPdfStream(stream)) throw new Error('无法验证对象所在内容流。');
-        const ast=readPdfDocumentContentStreamAst(model,stream,{ref});
+        const ast=readPdfDocumentContentStreamAst(model,stream,isPdfRef(ref) ? {ref} : {});
         const match=isPdfRef(ref) && ref.objectNumber===target.streamObjectNumber && ref.generationNumber===target.streamGenerationNumber &&
             (target.streamIndex===undefined || target.streamIndex===at);
         if(match && Number.isSafeInteger(index) && index>=0 && index<ast.nodes.length)

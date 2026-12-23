@@ -248,7 +248,7 @@ export function extractPdfCatalogResources(document: PdfDocumentModel, rasterDec
         return [{ pageNumber:page.pageNumber, ref:reference(value), width:pdfIntegerValue(get('Width')) ?? undefined,
             height:pdfIntegerValue(get('Height')) ?? undefined, byteLength:thumb.data.byteLength }];
     });
-    const pieceInfo = [{ dict:document.catalog }, ...pages].flatMap(owner => {
+    const pieceInfo = [{ dict:document.catalog, pageNumber: undefined }, ...pages].flatMap(owner => {
         const pieces = pdfStructureResolvedDict(document,owner.dict.entries.PieceInfo);
         return Object.entries(pieces?.entries ?? {}).flatMap(([application,value]) => {
             const entry = pdfStructureResolvedDict(document,value);

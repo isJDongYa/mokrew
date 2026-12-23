@@ -128,6 +128,7 @@ export interface PdfObjectReference {
 }
 
 export interface ParsedPdfPage extends PdfPageModel {
+  pageRef: PdfRefValue;
   bleedBox: number[];
   trimBox: number[];
   artBox: number[];
@@ -163,7 +164,7 @@ export interface PdfPageModel {
 
 export interface PdfDocumentHeader {
   version: string;
-  span?: Record<string, any>;
+  span?: PdfSourceSpan;
 }
 
 export interface PdfCrossReference {
@@ -171,8 +172,11 @@ export interface PdfCrossReference {
   sections: PdfXrefSection[];
   revisions: PdfXrefRevision[];
   entries: Map<string, PdfXrefEntry>;
-  repairs?: any[];
-  ending?: Record<string, any>;
+  repairs?: { kind: string; declaredOffset: number; recoveredOffset: number; span: PdfSourceSpan }[];
+  ending?: {
+    keywordOffset: number; endOffset: number; declaredOffset: number;
+    selectedOffset?: number; tailBytes: number; incompleteAt?: number;
+  };
 }
 
 export interface PdfXrefSection {
@@ -181,7 +185,7 @@ export interface PdfXrefSection {
   startOffset: number;
   trailer: PdfDictValue;
   entries: Map<string, PdfRawXrefEntry>;
-  duplicateKeys?: any;
+  duplicateKeys?: readonly {key:string; firstOffset:number; offset:number}[];
   externalFile?: string;
 }
 

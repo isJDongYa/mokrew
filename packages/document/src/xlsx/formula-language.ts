@@ -98,7 +98,7 @@ export function tokenizeXlsxFormula(source: string) {
         throw Object.assign(new RangeError(`XLSX formula must contain 1 to ${MAX_FORMULA_LENGTH} characters`), { offset });
     }
     const formula = source;
-    const tokens = [];
+    const tokens: FormulaToken[] = [];
     while (index < formula.length) {
         const character = formula[index]!;
         if (/\s/u.test(character)) {
@@ -135,7 +135,7 @@ export function tokenizeXlsxFormula(source: string) {
             const member = /^\.(\[(?:[^\]\r\n]|\]\])+\]|[\p{L}_][\p{L}\p{M}\p{N}_]*)/u.exec(rest);
             if (member) {
                 index += member[0].length;
-                tokens.push(token('member',member[1],start,index));
+                tokens.push(token('member',member[1]!,start,index));
                 continue;
             }
         }
@@ -250,10 +250,10 @@ function validCell(value: string) {
 function axisRange(source: string) {
     const column = /^(\$?[A-Z]{1,3})\s*:\s*(\$?[A-Z]{1,3})(?![\p{L}\p{N}_.!?\[])/iu.exec(source);
     if (column && [column[1], column[2]].every(value => validCell(value + '1')))
-        return { kind: 'column', length: column[0].length, start: column[1]!.toUpperCase(), end: column[2]!.toUpperCase() };
+        return { kind: 'column' as const, length: column[0].length, start: column[1]!.toUpperCase(), end: column[2]!.toUpperCase() };
     const row = /^(\$?[1-9]\d*)\s*:\s*(\$?[1-9]\d*)(?![\d.Ee!])/u.exec(source);
     if (row && [row[1], row[2]].every(value => Number(value!.replace('$', '')) <= MAX_XLSX_ROW))
-        return { kind: 'row', length: row[0].length, start: row[1], end: row[2] };
+        return { kind: 'row' as const, length: row[0].length, start: row[1]!, end: row[2]! };
 }
 
 function bracketEnd(source: string, start: number): number {
@@ -308,7 +308,7 @@ function tableSelector(raw: string, offset: number) {
 
 // Keep lexical spelling outside the semantic node shape: it must not affect
 // structural comparisons or leak into a formula rewritten by a visitor.
-const formulaSources = new WeakMap();
+const formulaSources = new WeakMap<FormulaExpression, string>();
 
 export function parseXlsxFormula(source: string) {
     return inspectXlsxFormula(source).expression;
@@ -316,7 +316,7 @@ export function parseXlsxFormula(source: string) {
 
 export function inspectXlsxFormula(source: string, rangeStarts?: WeakMap<object, number>) {
     const tokens = tokenizeXlsxFormula(source);
-    const parser = new FormulaParser(source, tokens as FormulaToken[]);
+    const parser = new FormulaParser(source, tokens);
     parser.rangeStarts = rangeStarts;
     const ast = parser.expression(0);
     parser.expect('eof');
@@ -330,16 +330,16 @@ const storedNamespaces=new Map([
 ]);
 export function xlsxStoredFormulaText(source: string, functionNamespaces?: ReadonlyMap<string, string>) {
     if (!/[#@(]/u.test(source)) return source;
-    const edits: any[] = [];
+    const edits: StorageEdit[] = [];
     try {
         const tokens = tokenizeXlsxFormula(source);
-        const parser = new FormulaParser(source, tokens as FormulaToken[], edits, functionNamespaces);
+        const parser = new FormulaParser(source, tokens, edits, functionNamespaces);
         parser.expression(0);
         parser.expect('eof');
         // MS-OI29500 §3.2.3.1.1. The entry shorthand is a row selector,
         // not the implicit-intersection operator or part of a column name.
         for (const token of tokens) {
-            if (token.type!=='structured' || (token as typeof token & { selector: Record<string, any> }).selector.sections[0]!=='thisRow') continue;
+            if (token.type!=='structured' || token.selector?.sections[0]!=='thisRow') continue;
             const inner = token.value!.slice(1,-1).trim();
             if (!inner.startsWith('@')) continue;
             const column = inner.slice(1).trimStart();
@@ -379,8 +379,8 @@ const localNameKey = (value: string) => value.replace(/^_xlpm\./iu, '').toLocale
 // reference used in its own initializer still resolves in the outer scope.
 export function rewriteXlsxFormulaNames(source: string, rewrite: (name: string, sheet: string | undefined, call: boolean) => string | undefined) {
     const tokens = tokenizeXlsxFormula(source);
-    const parser = new FormulaParser(source, tokens as FormulaToken[]);
-    const edits: any[] = [];
+    const parser = new FormulaParser(source, tokens);
+    const edits: StorageEdit[] = [];
     parser.nameVisitor = (token, scope, call, bindings) => {
         if (scope.workbook || scope.sheetEnd || !scope.sheet && bindings?.has(localNameKey(token.value))) return;
         const next = rewrite(token.value, scope.sheet, call);
@@ -407,10 +407,11 @@ export function diagnoseXlsxFormula(source: string) {
 
 // Positions are UTF-16 code units, relative to exactly the supplied text.
 // EOF has an empty selection. Never split a surrogate pair in a diagnostic.
-export function xlsxFormulaDiagnostic(source: string, reason: Record<string, any>) {
+export function xlsxFormulaDiagnostic(source: string, reason: unknown) {
     const message = reason instanceof Error ? reason.message : String(reason);
     const text = typeof source === 'string' ? source : '';
-    const at = Number.isSafeInteger(reason?.offset) ? reason.offset : 0;
+    const at = reason && typeof reason === 'object' && 'offset' in reason &&
+        typeof reason.offset === 'number' && Number.isSafeInteger(reason.offset) ? reason.offset : 0;
     const offset = Math.min(text.length, Math.max(0, at));
     const width = text.codePointAt(offset)! > 0xFFFF ? 2 : 1;
     const endOffset = Math.min(text.length, offset + width);
@@ -424,8 +425,35 @@ interface FormulaScope {
     workbookPath?: string;
 }
 
+export type FormulaExpression = Readonly<FormulaScope & (
+    | { kind: 'number'; value: number; lexical?: string }
+    | { kind: 'text'; value: string; guid?: boolean }
+    | { kind: 'cubeMember'; value: string }
+    | { kind: 'boolean'; value: boolean }
+    | { kind: 'error'; code: string }
+    | { kind: 'missing' }
+    | { kind: 'name'; name: string }
+    | { kind: 'reference'; reference: string }
+    | { kind: 'axisRange'; axis: 'row' | 'column'; first: string; last: string }
+    | { kind: 'structured'; table?: string; selector: ReturnType<typeof tableSelector>; raw: string }
+    | { kind: 'range'; start: FormulaExpression; end: FormulaExpression }
+    | { kind: 'union' | 'intersection'; left: FormulaExpression; right: FormulaExpression }
+    | { kind: 'binary'; left: FormulaExpression; operator: string; right: FormulaExpression }
+    | { kind: 'unary'; operator: string; operand: FormulaExpression }
+    | { kind: 'spill'; operand: FormulaExpression }
+    | { kind: 'percent'; operand: FormulaExpression }
+    | { kind: 'group'; expression: FormulaExpression }
+    | { kind: 'array'; rows: readonly (readonly FormulaExpression[])[] }
+    | { kind: 'call'; name: string; namespace?: string; arguments: readonly FormulaExpression[];
+        member?: 'method' | 'field'; spelling?: string }
+    | { kind: 'invoke'; callee: FormulaExpression; arguments: readonly FormulaExpression[] }
+)>;
+
 interface FormulaToken {
-    [key: string]: any;
+    selector?: ReturnType<typeof tableSelector>;
+    axis?: 'row' | 'column';
+    first?: string;
+    last?: string;
     type: string;
     value: string;
     start: number;
@@ -472,8 +500,8 @@ class FormulaParser {
             formulaSyntax(`Expected ${value ?? type}, found ${current.value || current.type}`, current.start);
         return this.take();
     }
-    arguments(functionName?: string): readonly any[] {
-        const args = [];
+    arguments(functionName?: string): readonly FormulaExpression[] {
+        const args: FormulaExpression[] = [];
         const outerBindings = this.localBindings;
         const bind = (this.functionNamespaces || this.nameVisitor) && (functionName === 'LET' || functionName === 'LAMBDA');
         if (bind) this.localBindings = new Set(outerBindings);
@@ -497,7 +525,7 @@ class FormulaParser {
                 // LET binds a name only after its value expression. LAMBDA binds
                 // each parameter for the body. Local calls are never future functions.
                 if (bind && (functionName === 'LAMBDA' || args.length % 2 === 0)) {
-                    const param = args[args.length - (functionName === 'LAMBDA' ? 1 : 2)];
+                    const param = args[args.length - (functionName === 'LAMBDA' ? 1 : 2)]!;
                     if (param.kind === 'name' && !param.sheet) this.localBindings!.add(localNameKey(param.name));
                 }
                 this.expect('operator', ',');
@@ -508,7 +536,7 @@ class FormulaParser {
             if (args.length > 253 || !args.length || functionName === 'LET' && (args.length < 3 || args.length%2 !== 1) ||
                 params.some(p => p.kind !== 'name' || p.sheet || p.workbook))
                 formulaSyntax('Invalid local binding', this.current().start);
-            const keys = params.map(p => localNameKey(p.name));
+            const keys = params.map(p => localNameKey(p.kind === 'name' ? p.name : ''));
             if (new Set(keys).size !== keys.length ||
                 keys.some(key => key === 'r' || key === 'c' || key.includes('.') || !key || key.length > 255))
                 formulaSyntax('Unsupported local binding', this.current().start);
@@ -516,7 +544,7 @@ class FormulaParser {
         if (bind) this.localBindings = outerBindings;
         return Object.freeze(args);
     }
-    expression(minimum: number, allowUnion = true, cubeMemberArray = false): Record<string, any> {
+    expression(minimum: number, allowUnion = true, cubeMemberArray = false): FormulaExpression {
         const start = this.current().start;
         let left = this.prefix(allowUnion, cubeMemberArray);
         if (left.kind === 'axisRange') this.rangeStarts?.set(left, start);
@@ -588,7 +616,7 @@ class FormulaParser {
         }
         return left;
     }
-    prefix(allowUnion: boolean, cubeMemberArray: boolean): Record<string, any> {
+    prefix(allowUnion: boolean, cubeMemberArray: boolean): FormulaExpression {
         let current = this.take();
         let scope = {};
         if (current.type === 'sheet') { scope = current.scope!; current = this.take(); }
@@ -606,15 +634,15 @@ class FormulaParser {
         if (current.type === 'reference')
             return node('reference', { reference: current.value, ...scope });
         if (current.type === 'axisRange')
-            return node('axisRange', { axis: current.axis, first: current.first, last: current.last, ...scope });
+            return node('axisRange', { axis: current.axis!, first: current.first!, last: current.last!, ...scope });
         if (current.type === 'structured')
-            return node('structured', { selector: current.selector, raw: current.value, ...scope });
+            return node('structured', { selector: current.selector!, raw: current.value, ...scope });
         if (current.type === 'identifier') {
             const upper = current.value.toUpperCase();
             const following = this.current();
             if (following.type === 'structured' && current.end === following.start) {
                 this.take();
-                return node('structured', { table: current.value, selector: following.selector, raw: following.value, ...scope });
+                return node('structured', { table: current.value, selector: following.selector!, raw: following.value, ...scope });
             }
             // With a space, a name followed by a parenthesized reference
             // is an intersection, not a function invocation (P1 §18.17.2).
@@ -676,8 +704,8 @@ class FormulaParser {
             return expression;
         }
         if (current.value === '{') {
-            const rows = [];
-            let row = [];
+            const rows: (readonly FormulaExpression[])[] = [];
+            let row: FormulaExpression[] = [];
             while (true) {
                 if (rows.length && row.length === rows[0]!.length)
                     formulaSyntax('XLSX array constant rows must have equal width', this.current().start);
@@ -707,24 +735,24 @@ class FormulaParser {
     }
 }
 
-function arrayConstantItem(value: Record<string, any>) {
+function arrayConstantItem(value: FormulaExpression) {
     return ['number', 'text', 'boolean'].includes(value.kind)
         || value.kind === 'error' && value.sheet === undefined && value.workbook === undefined
         || value.kind === 'unary' && value.operator === '-' && value.operand.kind === 'number';
 }
 
-function referenceOperand(value: Record<string, any>) {
+function referenceOperand(value: FormulaExpression) {
     while (value.kind === 'group') value = value.expression;
     if (REFERENCE_KINDS.has(value.kind) || value.kind === 'error' && value.code === '#REF!') return true;
     return value.kind === 'call' && ['ANCHORARRAY', 'CHOOSE', 'IF', 'INDEX', 'INDIRECT', 'OFFSET', 'XLOOKUP'].includes(value.name);
 }
 
-export function serializeXlsxFormula(ast: Record<string, any>, { preserveSource = false } = {}) {
-    if (preserveSource && formulaSources.has(ast)) return formulaSources.get(ast);
+export function serializeXlsxFormula(ast: FormulaExpression, { preserveSource = false } = {}) {
+    if (preserveSource && formulaSources.has(ast)) return formulaSources.get(ast)!;
     return serialize(ast, 0);
 }
 
-function serialize(ast: Record<string, any>, parentPrecedence: number | undefined): string {
+function serialize(ast: FormulaExpression, parentPrecedence: number | undefined): string {
     if (ast.kind === 'number') return ast.lexical ?? String(ast.value);
     if (ast.kind === 'text') return ast.guid ? ast.value : `"${ast.value.replaceAll('"', '""')}"`;
     if (ast.kind === 'cubeMember') return ast.value;
@@ -738,7 +766,8 @@ function serialize(ast: Record<string, any>, parentPrecedence: number | undefine
     if (ast.kind === 'range' || ast.kind === 'union' || ast.kind === 'intersection') {
         const op = ast.kind === 'range' ? ':' : ast.kind === 'union' ? ',' : ' ';
         const precedence = REFERENCE_PRECEDENCE.get(op)!;
-        const result = serialize(ast.start ?? ast.left, precedence) + op + serialize(ast.end ?? ast.right, precedence + 1);
+        const result = serialize(ast.kind === 'range' ? ast.start : ast.left, precedence)
+            + op + serialize(ast.kind === 'range' ? ast.end : ast.right, precedence + 1);
         return precedence < parentPrecedence! ? '(' + result + ')' : result;
     }
     if (ast.kind === 'group' || ast.kind === 'unary' || ast.kind === 'percent') {
@@ -748,19 +777,19 @@ function serialize(ast: Record<string, any>, parentPrecedence: number | undefine
             if (ast.kind === 'group') { before.push('('); after.push(')'); precedence = 0; }
             else if (ast.kind === 'unary') { before.push(ast.operator); precedence = 75; }
             else { after.push('%'); precedence = 70; }
-            ast = ast.expression ?? ast.operand;
+            ast = ast.kind === 'group' ? ast.expression : ast.operand;
         }
         return before.join('') + serialize(ast, precedence) + after.reverse().join('');
     }
-    if (ast.kind === 'array') return `{${ast.rows.map((row: any[]) => row.map((value: any) => serialize(value, 0)).join(',')).join(';')}}`;
+    if (ast.kind === 'array') return `{${ast.rows.map(row => row.map(value => serialize(value, 0)).join(',')).join(';')}}`;
     if (ast.kind === 'call' || ast.kind === 'invoke') {
-        if (ast.member) {
-            const access = serialize(ast.arguments[0], SPILL_PRECEDENCE) + '.' + ast.spelling;
+        if (ast.kind === 'call' && ast.member) {
+            const access = serialize(ast.arguments[0]!, SPILL_PRECEDENCE) + '.' + ast.spelling;
             if (ast.member === 'field') return access;
-            return access + '(' + ast.arguments.slice(1).map((arg: any)=>serialize(arg,0)).join(',') + ')';
+            return access + '(' + ast.arguments.slice(1).map(arg=>serialize(arg,0)).join(',') + ')';
         }
         const name = ast.kind === 'call' ? (ast.namespace ?? '') + ast.name : serialize(ast.callee, SPILL_PRECEDENCE);
-        return `${name}(${ast.arguments.map((argument: any) => serialize(argument, 0)).join(',')})`;
+        return `${name}(${ast.arguments.map(argument => serialize(argument, 0)).join(',')})`;
     }
     if (ast.kind === 'spill') return serialize(ast.operand, SPILL_PRECEDENCE) + '#';
     if (ast.kind === 'binary') {
@@ -768,19 +797,23 @@ function serialize(ast: Record<string, any>, parentPrecedence: number | undefine
         const result = `${serialize(ast.left, precedence)}${ast.operator}${serialize(ast.right, precedence + 1)}`;
         return precedence < parentPrecedence! ? `(${result})` : result;
     }
-    throw new TypeError(`Unsupported XLSX formula AST node: ${ast.kind}`);
+    throw unsupportedExpression(ast);
 }
 
-export function visitXlsxFormula(value: any, callback: (...args: any[]) => any) {
+function unsupportedExpression(ast: { kind: string }) {
+    return new TypeError('Unsupported XLSX formula AST node: ' + ast.kind);
+}
+
+export function visitXlsxFormula(value: FormulaExpression, callback: (node: FormulaExpression) => boolean | void) {
     const stack = [value];
     while (stack.length) {
-        const item = stack.pop();
+        const item = stack.pop()!;
         if (!callback(item)) continue;
         const children = childNodes(item);
-        for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+        for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]!);
     }
 }
-function childNodes(value: Record<string, any>) {
+function childNodes(value: FormulaExpression) {
     if (value.kind === 'binary' || value.kind === 'union' || value.kind === 'intersection') return [value.left, value.right];
     if (value.kind === 'unary' || value.kind === 'percent' || value.kind === 'spill') return [value.operand];
     if (value.kind === 'group') return [value.expression];
@@ -806,10 +839,10 @@ function parseFunctionName(value: string): { name: string; namespace?: string } 
     }
     return Object.freeze({ name: value.toUpperCase() });
 }
-function token(type: string, value: string | undefined, start: number, end: number, properties = {}) {
+function token(type: string, value: string, start: number, end: number, properties: Partial<FormulaToken> = {}): FormulaToken {
     return Object.freeze({ type, value, start, end, ...properties });
 }
-function node(kind: string, value: any) {
+function node<K extends FormulaExpression['kind'], const V extends object>(kind: K, value: V) {
     return Object.freeze({ kind, ...value });
 }
 function formulaSyntax(message: string, offset: number): never {

@@ -2,15 +2,35 @@ import { basename } from 'node:path';
 import { officePackageFromArchive } from '../opc/package.js';
 import { getMimeTypeByPartPath, normalizePartPath } from './pathUtils.js';
 
-export function createOpcDocumentPreview({
+interface PreviewResource {
+  id: string;
+  path: string;
+  mimeType: string;
+  url: string;
+}
+
+interface PreviewInput<T extends object> {
+  entries: Parameters<typeof officePackageFromArchive>[0];
+  filePath: string;
+  format: string;
+  officeKind: string;
+  parseContent: (context: {
+    addResource: (partPath: string) => string;
+    entries: Parameters<typeof officePackageFromArchive>[0];
+    package: ReturnType<typeof officePackageFromArchive>;
+  }) => T;
+  resourceUrlBuilder?: typeof defaultResourceUrl;
+}
+
+export function createOpcDocumentPreview<T extends object>({
   entries,
   filePath,
   format,
   officeKind,
   parseContent,
   resourceUrlBuilder = defaultResourceUrl,
-}: Record<string, any>) {
-  const resources: Record<string, any> = {};
+}: PreviewInput<T>) {
+  const resources: Record<string, PreviewResource> = {};
   const addResource = (partPath: string) => {
     const normalizedPartPath = normalizePartPath(partPath);
     if (!normalizedPartPath) return '';

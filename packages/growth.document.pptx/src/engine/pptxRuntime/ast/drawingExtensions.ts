@@ -2,9 +2,7 @@ import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 import { freezePptxTextMarkup } from './textBody.js';
 
-type Name = ReturnType<typeof ooxmlName>;
-type Attribute = { name: Name; value: string };
-export type DrawingNode = { kind: string; value?:string; name: Name; attributes: Attribute[]; children: DrawingNode[] };
+export type DrawingNode = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 type Fields = Readonly<Record<string, any>>;
 type Host = 'gvml' | 'chartDrawing' | 'traceGroup' | 'inkAlternative' | 'cNvCxnSpPr' | 'spPr' | 'cNvPr' | 'cNvPicPr' | 'cNvGrpSpPr' | 'hlinkClick' | 'hlinkHover' | 'blip';
 type Rule = { hosts: Host[]; ns: string; uri?: string; attrs: string[]; removable?: boolean; active?: string[]; field?: string };

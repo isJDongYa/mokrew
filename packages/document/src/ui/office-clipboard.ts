@@ -57,10 +57,11 @@ function directClipboardFormat(node: HTMLElement): Fields {
 function namedStyle(value: string | undefined): ClipboardRun['named'] {
   if (!value || value.length > 2048) return undefined;
   try {
-    const source = JSON.parse(value) as { name: unknown; format: Fields; direct?: Fields };
+    const parsed: unknown = JSON.parse(value);
+    const source = object(parsed);
     if (typeof source.name === 'string' && source.name.trim() && source.name.length <= 224
       && !/[\u0000-\u001f\u007f]/u.test(source.name) && source.format && typeof source.format === 'object') {
-      return { name: source.name.trim(), format: allowedFormat(source.format),
+      return { name: source.name.trim(), format: allowedFormat(object(source.format)),
         direct: allowedFormat(object(source.direct)) };
     }
   } catch { /* Clipboard markup may come from another application. */ }

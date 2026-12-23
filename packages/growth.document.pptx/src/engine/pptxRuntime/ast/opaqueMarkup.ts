@@ -14,7 +14,7 @@ import { serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
 type Name = { qualifiedName: string; localName: string; namespaceUri: string };
 type Attribute = { name: Name; value?: string };
-type Node = { kind: string; name: Name; attributes: Attribute[]; children: Node[] };
+type Node = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 type Range = { start: number; end: number };
 type AttributeRange = { start: number; valueStart: number; valueEnd: number };
 export type PptxMarkupSite = Readonly<{ nativeWriter?: true; previewShapeId?: string }>;
@@ -44,8 +44,8 @@ const digest = (value: string) => createHash('sha256').update(value).digest('hex
 
 function nativeId(node: Node) {
   if (!drawing.has(node.name.localName) || !presentation.has(node.name.namespaceUri)) return;
-  const nv = node.children.find(n => n.kind === 'element' && n.name.localName.startsWith('nv') && presentation.has(n.name.namespaceUri));
-  return nv?.children.find(n => n.kind === 'element' && n.name.localName === 'cNvPr' && presentation.has(n.name.namespaceUri))
+  const nv = node.children.find((n): n is Node => n.kind === 'element' && n.name.localName.startsWith('nv') && presentation.has(n.name.namespaceUri));
+  return nv?.children.find((n): n is Node => n.kind === 'element' && n.name.localName === 'cNvPr' && presentation.has(n.name.namespaceUri))
     ?.attributes.find(a => a.name.qualifiedName === 'id')?.value;
 }
 
@@ -59,11 +59,12 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
   const transitionPath = root && wrappedPptxTransition(root)?.ancestors;
   const unregistered = new WeakSet<object>();
   let total = 0;
-  function walk(nodes: Node[], parent: string, inherited: Readonly<Record<string, string>>, owners: string[], owner?: Node, drawing?: Node) {
+  function walk(nodes: import('@mokrew/document/opc/ooxml/index').OoxmlXmlNode[], parent: string, inherited: Readonly<Record<string, string>>, owners: string[], owner?: Node, drawing?: Node) {
     const ordinals = new Map<string, number>();
     let index = -1;
-    for (const node of nodes) {
-      if (node.kind !== 'element') continue;
+    for (const childNode of nodes) {
+      if (childNode.kind !== 'element') continue;
+      const node = childNode;
       index++;
       const name = node.name.qualifiedName;
       const drawingId = nativeId(node);
@@ -162,8 +163,8 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
   walk(document.children, '', scopes, []);
 }
 
-export function inactivePptxBranches(inactive: WeakSet<Node>) {
-  return (branches: { selected: number | 'fallback' | null }, node: Node) => {
+export function inactivePptxBranches(inactive: WeakSet<object>) {
+  return (branches: { selected: number | 'fallback' | null }, node: import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement) => {
     let choice = 0;
     for (const child of node.children) {
       if (child.kind !== 'element' || child.name.namespaceUri !== ns.markupCompatibility) continue;

@@ -239,7 +239,7 @@ function referenceTransforms(node: OoxmlXmlElement) {
     return transforms ? childOoxmlElements(transforms, XML_SIGNATURE, 'Transform') : [];
 }
 
-function inspectPartReference(entries: OoxmlEntrySource, model: OoxmlPackageModel, node: OoxmlXmlElement, lookup: (...args: any[]) => any, transformed: Set<string>) {
+function inspectPartReference(entries: OoxmlEntrySource, model: OoxmlPackageModel, node: OoxmlXmlElement, lookup: ReturnType<typeof createOoxmlPartLookup>, transformed: Set<string>) {
     const uri = attribute(node, 'URI');
     const match = /^\/([^?#]+)\?ContentType=([^#]+)$/u.exec(uri ?? '');
     const transforms = referenceTransforms(node);
@@ -308,7 +308,7 @@ function canonicalText(value: string) {
     return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('\r', '&#xD;');
 }
 
-function namespaceMap(node: OoxmlXmlElement, previous: any) {
+function namespaceMap(node: OoxmlXmlElement, previous: ReadonlyMap<string, string>) {
     const namespaces = new Map(previous);
     for (const item of node.attributes) {
         if (item.name.namespaceUri === XMLNS) {
@@ -319,7 +319,7 @@ function namespaceMap(node: OoxmlXmlElement, previous: any) {
     return namespaces;
 }
 
-function canonicalXml(node: OoxmlXmlElement, ancestors: any[], comments: boolean) {
+function canonicalXml(node: OoxmlXmlElement, ancestors: readonly OoxmlXmlElement[], comments: boolean) {
     const base = new Map([['', '']]);
     const inherited = ancestors.reduce((previous, ancestor) => namespaceMap(ancestor, previous), base);
     const xmlAttributes = new Map();
@@ -344,7 +344,7 @@ function canonicalDocument(document: OoxmlXmlDocument, comments: boolean) {
     }).join('');
 }
 
-function canonicalNode(node: OoxmlXmlNode, inherited: any, parent: Map<any, any>, comments: boolean, inheritedXml: any[] = []): string {
+function canonicalNode(node: OoxmlXmlNode, inherited: ReadonlyMap<string, string>, parent: ReadonlyMap<string,string>, comments: boolean, inheritedXml: OoxmlXmlElement['attributes'] = []): string {
     if (node.kind === 'text' || node.kind === 'cdata') return canonicalText(node.value);
     if (node.kind === 'comment') return comments ? '<!--' + node.value + '-->' : '';
     if (node.kind === 'processing-instruction') return '<?' + node.target + (node.value ? ' ' + node.value : '') + '?>';

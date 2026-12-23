@@ -1,5 +1,6 @@
+import { pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfFormFieldSnapshot, PdfOperation } from '../pdfTypes.js';
-import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { pdfStructureStringValue } from '../document/pdfDocumentStructureHelpers.js';
@@ -99,9 +100,9 @@ function definitionChanges(model: PdfDocumentModel, command: PdfOperation, nextR
                 throw new RangeError('控件目标页不存在。');
             if (field.type==='Sig'||widget.entries.StructParent!==undefined||widget.entries.Popup!==undefined)
                 throw new Error('不能跨页移动带标签、弹窗或签名的控件。');
-            const [l,b,r,t]=target.cropBox;
+            const [l,b,r,t]=pdfBoxCoordinates(target.cropBox);
             if (x<l || y<b || x+command.width>r || y+command.height>t) throw new Error('控件超出了目标页的可见范围。');
-            const owner=(ref: PdfRefValue)=>isPdfRef(ref)&&ref.objectNumber===widget.ref.objectNumber&&ref.generationNumber===widget.ref.generationNumber;
+            const owner=(ref: PdfValue)=>isPdfRef(ref)&&ref.objectNumber===widget.ref.objectNumber&&ref.generationNumber===widget.ref.generationNumber;
             for(const page of [source,target]){
                 const entries={...page.dict.entries};
                 const annots=model.resolve(entries.Annots)??[];

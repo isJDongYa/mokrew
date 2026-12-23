@@ -5,9 +5,9 @@ import { validateOoxmlSchema, type OoxmlSchemaFamily } from '@mokrew/document/op
 import {
   childOoxmlElements, cloneOoxmlNode, findOoxmlElements, getOoxmlAttribute,
 } from '@mokrew/document/opc/ooxml/xmlAst';
-import { standalone, type Node } from './schemaMarkup.js';
+import { standalone } from './schemaMarkup.js';
 
-type Element = Node & { kind: string; children: Element[] };
+type Element = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 type Branch = { selected: number | string | null; choices: { requires: { namespace?: string }[] }[] };
 type MathHost = {
   part: string; xpath: string; host: 'paragraph' | 'properties' | 'unsupported';

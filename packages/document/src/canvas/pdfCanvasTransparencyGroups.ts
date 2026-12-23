@@ -1,6 +1,7 @@
+import type { PdfCanvas, PdfPaintContext, PdfCanvasRuntime } from './canvasSurface.js';
 import type { PdfCanvasMatrix, PdfSoftMaskSurface, PdfTransparencyGroupSurface } from './canvasTypes.js';
 import type { PdfPreviewPage, PdfSoftMask, PdfTransparencyGroup } from './renderTypes.js';
-export const initialPdfCanvasMatrix = (bitmapHeight: number, scale: number, devicePixelRatio: number) => [
+export const initialPdfCanvasMatrix = (bitmapHeight: number, scale: number, devicePixelRatio: number): PdfCanvasMatrix => [
     scale * devicePixelRatio,
     0,
     0,
@@ -20,7 +21,8 @@ export function multiplyPdfCanvasMatrix(left: PdfCanvasMatrix, right: number[]):
         b1 * e2 + d1 * f2 + f1,
     ];
 }
-export function copyPdfCanvasState(source: CanvasRenderingContext2D, target: CanvasRenderingContext2D) {
+export function copyPdfCanvasState(source: PdfPaintContext, target: PdfPaintContext) {
+    const copy = <Key extends keyof PdfPaintContext>(key: Key) => { target[key] = source[key]; };
     for (const property of [
         'fillStyle',
         'strokeStyle',
@@ -36,14 +38,14 @@ export function copyPdfCanvasState(source: CanvasRenderingContext2D, target: Can
         'textAlign',
         'textBaseline',
         'direction',
-    ]) {
-        (target as Record<string, any>)[property] = source[property as keyof typeof source];
+    ] as const) {
+        copy(property);
     }
     if (typeof source.getLineDash === 'function' && typeof target.setLineDash === 'function') {
         target.setLineDash(source.getLineDash());
     }
 }
-function createCanvasContext(bitmapSize: { width: number; height: number }, errorMessage: string, browserRuntime: Pick<Window, 'document' | 'window'>): { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D } {
+function createCanvasContext(bitmapSize: { width: number; height: number }, errorMessage: string, browserRuntime: PdfCanvasRuntime | undefined): { canvas: PdfCanvas; context: PdfPaintContext } {
     if (!browserRuntime?.document) {
         throw new Error(errorMessage);
     }
@@ -62,7 +64,7 @@ function transparencyGroupBounds(group: PdfTransparencyGroup, page: Pick<PdfPrev
     const y = Math.min(y1, y2);
     return [x, y, Math.abs(x2 - x1), Math.abs(y2 - y1)];
 }
-export function createPdfTransparencyGroupSurface(parentContext: CanvasRenderingContext2D, page: Pick<PdfPreviewPage, 'width' | 'height'>, bitmapSize: { width: number; height: number }, activeMatrix: PdfCanvasMatrix, group: PdfTransparencyGroup, browserRuntime: Pick<Window, 'document' | 'window'>): PdfTransparencyGroupSurface {
+export function createPdfTransparencyGroupSurface(parentContext: PdfPaintContext, page: Pick<PdfPreviewPage, 'width' | 'height'>, bitmapSize: { width: number; height: number }, activeMatrix: PdfCanvasMatrix, group: PdfTransparencyGroup, browserRuntime: PdfCanvasRuntime | undefined): PdfTransparencyGroupSurface {
     const { canvas, context } = createCanvasContext(bitmapSize, 'PDF transparency group rendering requires a 2D canvas surface.', browserRuntime);
     copyPdfCanvasState(parentContext, context);
     context.globalAlpha = 1;
@@ -90,9 +92,9 @@ export function createPdfTransparencyGroupSurface(parentContext: CanvasRendering
     const empty=backdrop ? context.createImageData(backdrop.width,backdrop.height) : null;
     return { canvas, context, parentContext, group, rasterBounds, backdrop, empty };
 }
-export function paintPdfKnockoutObject(surface: any, alpha: number, alphaIsShape: boolean, paint: (...args: any[]) => any) {
+export function paintPdfKnockoutObject(surface: PdfTransparencyGroupSurface, alpha: number, alphaIsShape: boolean, paint: () => void) {
     const {context,backdrop,rasterBounds,empty}=surface;
-    if (!backdrop || !rasterBounds) return;
+    if (!backdrop || !rasterBounds || !empty) return;
     const [x,y]=rasterBounds;
     const previous=context.getImageData(...rasterBounds);
     context.save();
@@ -109,15 +111,15 @@ export function paintPdfKnockoutObject(surface: any, alpha: number, alphaIsShape
     context.restore();
 
     for (let pixel=0;pixel<previous.data.length;pixel+=4) {
-        const remainder=1-shape.data[pixel+3]/255;
-        const oldAlpha=previous.data[pixel+3]/255;
-        const newAlpha=painted.data[pixel+3]/255;
-        const backdropAlpha=backdrop.data[pixel+3]/255;
+        const remainder=1-(shape.data[pixel+3] ?? 0)/255;
+        const oldAlpha=(previous.data[pixel+3] ?? 0)/255;
+        const newAlpha=(painted.data[pixel+3] ?? 0)/255;
+        const backdropAlpha=(backdrop.data[pixel+3] ?? 0)/255;
         const outputAlpha=Math.max(0,Math.min(1,newAlpha+remainder*(oldAlpha-backdropAlpha)));
         for(let channel=0;channel<3;channel++) {
             const offset=pixel+channel;
-            const premultiplied=painted.data[offset]*newAlpha
-                + remainder*(previous.data[offset]*oldAlpha-backdrop.data[offset]*backdropAlpha);
+            const premultiplied=(painted.data[offset] ?? 0)*newAlpha
+                + remainder*((previous.data[offset] ?? 0)*oldAlpha-(backdrop.data[offset] ?? 0)*backdropAlpha);
             previous.data[offset]=outputAlpha>0 ? premultiplied/outputAlpha : 0;
         }
         previous.data[pixel+3]=255*outputAlpha;
@@ -139,7 +141,7 @@ export function composePdfTransparencyGroupSurfaceWithAlpha(surface: PdfTranspar
     surface.parentContext.restore();
     surface.parentContext.globalAlpha = previousAlpha;
 }
-export function createPdfSoftMaskSurface(parentContext: CanvasRenderingContext2D, bitmapSize: { width: number; height: number }, activeMatrix: PdfCanvasMatrix, softMask: PdfSoftMask, browserRuntime: Pick<Window, 'document' | 'window'>): PdfSoftMaskSurface {
+export function createPdfSoftMaskSurface(parentContext: PdfPaintContext, bitmapSize: { width: number; height: number }, activeMatrix: PdfCanvasMatrix, softMask: PdfSoftMask, browserRuntime: PdfCanvasRuntime | undefined): PdfSoftMaskSurface {
     const contentSurface = createCanvasContext(bitmapSize, 'PDF soft-mask rendering requires a 2D content canvas surface.', browserRuntime);
     const maskSurface = createCanvasContext(bitmapSize, 'PDF soft-mask rendering requires a 2D mask canvas surface.', browserRuntime);
     copyPdfCanvasState(parentContext, contentSurface.context);

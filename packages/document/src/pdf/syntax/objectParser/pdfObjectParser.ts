@@ -167,7 +167,7 @@ export class PdfObjectParser {
     readDict(): PdfDictValue {
         this.index += 2;
         const entries: Record<string, PdfValue> = {};
-        const positions = new Map();
+        const positions = new Map<string, number>();
         while (this.index < this.text.length) {
             this.skipTrivia();
             if (this.text[this.index] === '>' && this.text[this.index + 1] === '>') {

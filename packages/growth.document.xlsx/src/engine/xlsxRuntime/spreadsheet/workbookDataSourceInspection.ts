@@ -106,11 +106,11 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
         if (!/\bSUBTOTAL\s*\(/iu.test(formula)) return;
         let expression: ReturnType<typeof parseXlsxFormula>;
         try { expression = parseXlsxFormula(formula) } catch { return }
-        visitXlsxFormula(expression,(item: { kind: string; name?: string; arguments?: readonly unknown[] }) => {
+        visitXlsxFormula(expression,item => {
           if (item.kind !== 'call' || item.name !== 'SUBTOTAL' || !item.arguments?.length) return;
           const [method,...input] = item.arguments;
           rows.push({ kind:'subtotal',part,title:'SUBTOTAL',sheet:sheet.name,reference:destination,
-            dataType:serializeXlsxFormula(method as Record<string, unknown>),detail:input.map(argument => serializeXlsxFormula(argument as Record<string, unknown>)) });
+            dataType:serializeXlsxFormula(method!),detail:input.map(argument => serializeXlsxFormula(argument)) });
         });
       };
       for (const row of kids(child(contents,'sheetData'),'row')) {

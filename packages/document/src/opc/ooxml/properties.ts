@@ -29,7 +29,7 @@ const customTextTypes = new Set(['lpwstr', 'lpstr', 'bstr']);
 type PropertyDraftOptions = { model?: ReturnType<typeof parseOoxmlPackageModel>; xmlParts?: OoxmlPartDrafts;
     preserveUnnamedProperties?: boolean;
     allowUnnamedCustomProperties?: boolean;
-    customValue?: (name: string, namespace: string, prefix: string) => {kind:'element';name:ReturnType<typeof ooxmlName>} | undefined;
+    customValue?: (name: string, namespace: string, prefix: string) => OoxmlXmlElement | undefined;
 };
 
 export function applyOoxmlCustomPropertyCommand(entries: OoxmlDraftEntries, command: Record<string, unknown>, options?: PropertyDraftOptions) {
@@ -74,7 +74,7 @@ export function updateOoxmlPackageProperties(entries: OoxmlDraftEntries, update:
     const usedRelationshipIds = new Set(model.relationshipSets.find(({ sourcePart }) => sourcePart === '')?.relationships.map(({ id }) => id) ?? []);
     const relationshipBase = officeDocumentRelationshipBase(model);
     for (const kind of requestedKinds) {
-        if (paths[kind as keyof typeof paths] || propertyEntries[kind as keyof typeof propertyEntries].every(([, value]: any[]) => value === null))
+        if (paths[kind as keyof typeof paths] || propertyEntries[kind as keyof typeof propertyEntries].every(([, value]) => value === null))
             continue;
         const partPath = uniquePropertyPartPath(xmlParts ?? entries, kind);
         paths[kind as keyof typeof paths] = partPath;
@@ -179,7 +179,7 @@ function editSimpleProperties(entries: OoxmlDraftEntries, partPath: string, root
     if (changed) writePropertyPart(entries, partPath, document, xmlParts);
     return changed;
 }
-function editCustomProperties(entries: OoxmlDraftEntries, partPath: string, update: [string, OoxmlCustomPropertyMutation | null][], xmlParts: OoxmlPartDrafts | undefined, customValue: ((...args: any[]) => any) | undefined, preserveUnnamedProperties = false): boolean {
+function editCustomProperties(entries: OoxmlDraftEntries, partPath: string, update: [string, OoxmlCustomPropertyMutation | null][], xmlParts: OoxmlPartDrafts | undefined, customValue: PropertyDraftOptions['customValue'], preserveUnnamedProperties = false): boolean {
     const document = xmlParts ? xmlParts.read(partPath) : parseOoxmlXml(readArchiveText(entries, partPath), partPath);
     const root = document.children.find(node => node.kind === 'element');
     const namespace = root?.name.namespaceUri;

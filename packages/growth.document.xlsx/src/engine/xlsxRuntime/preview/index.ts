@@ -4,7 +4,7 @@ import { freezeXlsxTree } from '../ast/workbookAst.js';
 import { parseWorkbookPreview } from './spreadsheet.js';
 import { xlsxImageIssue } from '../spreadsheet/mediaResources.js';
 
-export function parseXlsxPreviewArchive(filePath: unknown, entries: OoxmlArchiveEntries, options: Record<string, any>) {
+export function parseXlsxPreviewArchive(filePath: string, entries: OoxmlArchiveEntries, options: Record<string, any>) {
   const { contentType } = options.source;
   const resourcesSeen=new Map();
   const preview = createOpcDocumentPreview({
@@ -13,7 +13,7 @@ export function parseXlsxPreviewArchive(filePath: unknown, entries: OoxmlArchive
     format: 'xlsx',
     officeKind: 'spreadsheet',
     resourceUrlBuilder: options.resourceUrlBuilder,
-    parseContent: ({ addResource }: Record<string, any>) => ({
+    parseContent: ({ addResource }) => ({
       workbook: parseWorkbookPreview(entries, (path: string) => {
         // Header/footer VML and in-cell images also use the preview registry.
         // Never make a resource addressable based on its filename alone.
@@ -29,8 +29,8 @@ export function parseXlsxPreviewArchive(filePath: unknown, entries: OoxmlArchive
   const resources = Object.values(preview.resources);
   if (resources.length) {
     for (const resource of resources) {
-      const mime = contentType((resource as { path: any }).path)?.toLowerCase();
-      if(mime)(resource as { mimeType: string }).mimeType=mime;
+      const mime = contentType(resource.path)?.toLowerCase();
+      if(mime)resource.mimeType=mime;
     }
   }
   return preview;

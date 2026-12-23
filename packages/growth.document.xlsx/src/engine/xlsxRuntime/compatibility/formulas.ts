@@ -23,7 +23,7 @@ export function formulaPolicy(name:string){
   return {profile:formulaProfile,risk,defaultAction:'preserve'};
 }
 
-type Node={kind:string;name?:string;operand?:Node;operator?:string;code?:string;namespace?:string;arguments?:Node[]};
+type Node = ReturnType<typeof parseXlsxFormula>;
 type Finding={name:string;risk:string;argumentKinds:string[];prefix:string;severity:string};
 type Analysis={issues:Finding[];unparsed?:boolean};
 
@@ -36,12 +36,12 @@ export function arrayFormulaDisplay(source:string){
 export function analyzeFormulaCompatibility(text:string):Analysis {
   const issues:Finding[]=[];
   let ast:Node;
-  try { ast=parseXlsxFormula(text) as Node; }
+  try { ast=parseXlsxFormula(text); }
   catch { return {issues,unparsed:true}; }
   const range=ast.kind==='unary' && ast.operator==='@' ? ast.operand :
     ast.kind==='call' && ast.name==='SINGLE' && ast.arguments?.length===1 ? ast.arguments[0] : undefined;
   if(range?.kind==='range')return {issues:[{name:'SINGLE',risk:'implicit-intersection',severity:'critical',
-    prefix:ast.namespace??ast.operator??'',argumentKinds:['range']}]};
+    prefix:ast.kind==='call' ? ast.namespace??'' : ast.kind==='unary' ? ast.operator : '',argumentKinds:['range']}]};
   if(ast.kind==='range')return {issues:[{name:'SINGLE',risk:'bare-range',severity:'warning',
     prefix:'',argumentKinds:['range']}]};
   visitXlsxFormula(ast,(node:Node)=>{

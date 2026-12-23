@@ -6,7 +6,7 @@ import { wordPartNamespaces } from './wordMarkup.js';
 import type { NativeElement as Element } from './wordNodes.js';
 import type { DocxXmlPart } from './xmlPart.js';
 
-type Decision = {selected:number|'fallback'|null; choices:readonly {requires:readonly {namespace:string}[]}[]};
+type Decision = {selected:number|'fallback'|null; choices:readonly {requires:readonly {namespace:string | undefined}[]}[]};
 const elements:(node:Element, uri?:string, local?:string)=>Element[] = childOoxmlElements;
 function only(node:Element|undefined, uri:string, local?:string) {
   if (!node) return;

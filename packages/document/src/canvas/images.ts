@@ -8,7 +8,7 @@ export async function replacePdfImageUrls<T>(value: T, resolve: (resource: strin
     }
     if (Array.isArray(item)) return Promise.all(item.map(visit));
     if (item && typeof item === 'object') return Object.fromEntries(await Promise.all(
-      Object.entries(item).map(async ([key, entry]) => [key, await visit(entry)]),
+      Object.entries(item).map(async ([key, entry]: [string, unknown]) => [key, await visit(entry)] as const),
     ));
     return item;
   }

@@ -150,6 +150,7 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
         const stack: any[] = [];
         for (const stream of page.contents) scan(stream,page.resources,state,stack);
         const fields = value(document.catalog,'AcroForm');
+        const defaults = isPdfDict(fields) ? value(fields,'DR') : undefined;
         const annots = value(page.dict,'Annots');
         for (const raw of Array.isArray(annots) ? annots : []) {
             const annotations = value(object(raw) as PdfDictValue,'AP');
@@ -157,7 +158,7 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
                 const entry = value(annotations as PdfDictValue,key);
                 const sources = isPdfDict(entry) ? Object.values(entry.entries).map(object) : [entry];
                 for (const stream of sources) if (isPdfStream(stream)) {
-                    scan(stream,formResources(stream,value(fields as PdfDictValue,'DR') ?? page.resources) as PdfDictValue,{ ...initial });
+                    scan(stream,formResources(stream,isPdfDict(defaults) ? defaults : page.resources) as PdfDictValue,{ ...initial });
                 }
             }
         }

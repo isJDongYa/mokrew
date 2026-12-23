@@ -107,12 +107,13 @@ function xyPlot(ctx: CanvasRenderingContext2D, chart: Fields, rows: ChartSeries[
   for (const row of source) if (Array.isArray(row.bubbleSizes)) for (const amount of row.bubbleSizes) largest = Math.max(largest, numeric(amount));
   for (const [i, row] of rows.entries()) {
     const boxes: ChartBox[] = [];
-    const sizes = source.find(item => item.index === row.index)?.bubbleSizes;
+    const bubbleSizes = source.find(item => item.index === row.index)?.bubbleSizes;
+    const sizes: readonly unknown[] | undefined = Array.isArray(bubbleSizes) ? bubbleSizes : undefined;
     for (const [index, value] of row.values.entries()) {
       const coordinate = row.coordinates[index];
       if (row.missing?.has(index) || coordinate === '' || !Number.isFinite(Number(coordinate))) continue;
       const center = { x: x.x(Number(coordinate)), y: y.y(value) };
-      const radius = chart.chartType === 'bubble' && Array.isArray(sizes)
+      const radius = chart.chartType === 'bubble' && sizes
         ? 23 * factor * Math.sqrt(Math.max(0, numeric(sizes[index])) / largest) : 4;
       if (!radius || center.x < frame.x || center.x > frame.x + frame.width || center.y < frame.y || center.y > frame.y + frame.height) continue;
       ctx.beginPath(); ctx.arc(center.x, center.y, radius, 0, tau);
