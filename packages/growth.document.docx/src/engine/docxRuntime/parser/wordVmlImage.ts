@@ -4,7 +4,7 @@ import { internalDocxTarget } from '../opc/internalTarget.js';
 type Link = {type: string; target: string; targetMode?: string};
 type Context = {
   pkg: {hasPart(path:string):boolean; partTypes?:ReadonlyMap<string,string>};
-  partDiagnostics?: {code:string; part:string; id:string; role:string}[];
+  partDiagnostics?: import('./model.js').WordDiagnostic[];
 };
 
 type Element = Parameters<typeof getOoxmlAttribute>[0];

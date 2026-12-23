@@ -50,7 +50,7 @@ function selections(context: Context, table: Element) {
     if (!parents.length) return result;
     const style = parents.reduceRight<ReturnType<typeof mergeTableStyle> | undefined>(
         (base,node) => mergeTableStyle(base!,parseTableStyle(node)),undefined);
-    const resolved = mergeTableStyle(style!,style?.conditions.get('wholeTable') as Record<string, unknown>);
+    const resolved = mergeTableStyle(style!,style?.conditions.get('wholeTable'));
     const props = child(table,'tblPr');
     const surface = mergeTableSurface(resolved.table,parseTableSurface(props!));
     const multi = context.partChanges.tableSettings?.officeSettings?.differentiateMultirowTableHeaders;

@@ -1,3 +1,4 @@
+import type { ListContext, TableLook, TableProperties, TableStyle } from './model.js';
 import type { OfficePackage, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent, Relationship } from '@mokrew/document/opc/ooxml/index';
 import {readModel} from '../wordModel3d.js';
 import {inkRecognitions} from '../wordInkRecognition.js';
@@ -151,7 +152,7 @@ function resolveRunFormat(properties: OoxmlXmlElement | undefined, paragraphRun:
         ? resolveLinkedStyle(context.styles, characterStyleId, 'character')
         : undefined;
     const characterStyle = characterStyleDefinition?.run;
-    const format = {
+    const format: import('./model.js').RunProperties & { openTypeEnabled?: boolean; styleId?: string; directFormat: typeof direct; reviewMarkers?: typeof reviewMarkers } = {
         ...paragraphRun,
         ...(characterStyle ?? {}),
         ...direct,
@@ -171,7 +172,7 @@ function resolveRunFormat(properties: OoxmlXmlElement | undefined, paragraphRun:
     // w:color replaces the entire inherited color. A fixed RGB has no theme
     // reference, and explicit auto has no resolved RGB to inherit either.
     if (properties && (format.color || format.themeColor) && directWordChild(properties, 'color')) {
-        for (const key of ['color','themeColor','themeTint','themeShade']) {
+        for (const key of ['color','themeColor','themeTint','themeShade'] as const) {
             if (!Object.hasOwn(direct, key)) delete format[key];
         }
     }
@@ -984,7 +985,7 @@ export function tableRegionGrid(table: Record<string, any>, grid: OoxmlXmlElemen
     return { rows, rowGrids, styledHeaders, authored, columnCount, look };
 }
 
-function parseTable(table: OoxmlXmlElement, relationships: unknown, context: Record<string, any>, sourcePartPath = context.documentPart, location: Record<string, any> = {}) {
+function parseTable(table: OoxmlXmlElement, relationships: unknown, context: Record<string, any> & ListContext, sourcePartPath = context.documentPart, location: Record<string, any> = {}) {
     const tableIndex = context.tableIndex++;
     const tableAnchor = context.sourceNodes.get(table);
     const persistedTableId = getOoxmlAttribute(table, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id');
@@ -997,8 +998,8 @@ function parseTable(table: OoxmlXmlElement, relationships: unknown, context: Rec
     const style = styleId ? context.styles.get(styleId)?.table : undefined;
     const wholeTable = style?.conditions.get('wholeTable');
     const resolvedStyle = mergeTableStyle(style, wholeTable);
-    const directTableProperties = parseTableSurface(properties!) as ReturnType<typeof parseTableSurface> & Partial<{ look: any }>;
-    const inheritedTableProperties: Record<string, any> = { layout: 'autofit', ...resolvedStyle.table };
+    const directTableProperties = parseTableSurface(properties!);
+    const inheritedTableProperties: TableProperties = { layout: 'autofit', ...resolvedStyle.table };
     const theme = context.themeFonts?.themePalette;
     const tableSurface = themedWordSurface(theme, mergeTableSurface(inheritedTableProperties, directTableProperties));
     const wrappers = new Map();
@@ -1043,8 +1044,8 @@ function parseTable(table: OoxmlXmlElement, relationships: unknown, context: Rec
             const rowProperties = directWordChild(row, 'trPr');
             const exceptions = directWordChild(row, 'tblPrEx');
             const reviewMarkers = [...wordRevisionMarkers(rowProperties), ...wordRevisionMarkers(exceptions)];
-            const rowExceptionProperties = themedWordSurface(theme, parseTableSurface(exceptions!) as Parameters<typeof themedWordSurface>[1]);
-            const rowLook = (rowExceptionProperties as typeof rowExceptionProperties & { look: any }).look ?? look;
+            const rowExceptionProperties = themedWordSurface(theme, parseTableSurface(exceptions!));
+            const rowLook = rowExceptionProperties.look ?? look;
             const rowConditions = tableConditionalStyles(resolvedStyle, rowLook, rowIndex, rows.length, styledHeaders, undefined, undefined, tableSurface);
             const rowSurface = rowConditions.reduce((current, condition) => ({ ...current, ...condition.row }), { ...resolvedStyle.row });
             const shape = rowGrids[rowIndex];
@@ -1082,10 +1083,10 @@ function parseTable(table: OoxmlXmlElement, relationships: unknown, context: Rec
                     const mergeValue = merge
                         ? wordAttribute(merge, 'val') === 'restart' ? 'restart' : 'continue'
                         : undefined;
-                    const regions: any[] = [];
+                    const regions: string[] = [];
                     const cellConditions = tableConditionalStyles(resolvedStyle, rowLook, rowIndex, rows.length, styledHeaders, gridColumnIndex, columnCount, tableSurface, colSpan, regions);
                     const conditionalCell = cellConditions.reduce((current, condition) => mergeTableCellSurface(current, condition.cell), resolvedStyle.cell);
-                    const margins = { ...conditionalCell?.margins, ...tableSurface.cellMargins, ...(rowExceptionProperties as typeof rowExceptionProperties & { cellMargins: any }).cellMargins };
+                    const margins = { ...conditionalCell?.margins, ...tableSurface.cellMargins, ...rowExceptionProperties.cellMargins };
                     const styledCell = Object.keys(margins).length ? mergeTableCellSurface(conditionalCell, { margins }) : conditionalCell;
                     const styledText = cellConditions.reduce((current, condition) => ({
                         paragraph: { ...current.paragraph, ...condition.paragraph },
@@ -1111,10 +1112,10 @@ function parseTable(table: OoxmlXmlElement, relationships: unknown, context: Rec
                         inheritedCellProperties: styledCell,
                         styleTrace: {
                             regions,
-                            lookSource: (rowExceptionProperties as typeof rowExceptionProperties & { look: any }).look ? 'row' : directTableProperties.look ? 'table'
+                            lookSource: rowExceptionProperties.look ? 'row' : directTableProperties.look ? 'table'
                                 : inheritedTableProperties.look ? 'style' : 'absent',
-                            shadingSource: (directCellProperties as typeof directCellProperties & { shading: any }).shading ? 'direct'
-                                : regions.findLast(region=>(resolvedStyle.conditions.get(region) as { cell: any })?.cell.shading)
+                            shadingSource: directCellProperties.shading ? 'direct'
+                                : regions.findLast(region=>resolvedStyle.conditions.get(region)?.cell?.shading)
                                 ?? (wholeTable?.cell.shading ? 'wholeTable' : style?.cell.shading ? 'style' : 'absent'),
                         },
                         gridColumnIndex,
@@ -1207,8 +1208,8 @@ function parseTableCellSurface(properties: OoxmlXmlElement | undefined) {
 }
 
 function tableLookDeclaration(element: OoxmlXmlElement | undefined) {
-    if (!element) return {};
-    const switches: Record<string, any> = {};
+    if (!element) return;
+    const switches: Record<string, {authored?:string; mask?:boolean; named?:boolean; source:string; conflict:boolean}> = {};
     const raw = wordAttribute(element, 'val');
     const value = wordHex(wordAttribute(element, 'val'), 2);
     // Only Transitional admits the legacy short hex mask. 0000 is a valid
@@ -1241,7 +1242,7 @@ function tableLookDeclaration(element: OoxmlXmlElement | undefined) {
 }
 
 function parseTableLook(element: OoxmlXmlElement | undefined) {
-    return (tableLookDeclaration(element) as { look: any }).look;
+    return tableLookDeclaration(element)?.look;
 }
 
 export function tableBandSize(properties: OoxmlXmlElement, field: string) {
@@ -1263,12 +1264,12 @@ export function tableConditionalRegion(element: OoxmlXmlElement | undefined) {
     const flags = Object.fromEntries(tableSelectors.flatMap(([flag], index) => {
         const value = wordBoolean(wordAttribute(element, flag), element.name.namespaceUri) ??
             (mask === undefined ? undefined : mask[index] === '1');
-        return value === undefined ? [] : [[flag, value]];
+        return value === undefined ? [] : [[flag,value] as const];
     }));
     return { ...optional('mask', mask), flags };
 }
 
-export function tableRegionTypes(look: Record<string, any>, rowIndex: number, rowCount: number, styledHeaders: number, cellIndex: number | undefined, cellCount: number | undefined, surface: Record<string, any>, span = 1, types: string[] = []) {
+export function tableRegionTypes(look: TableLook, rowIndex: number, rowCount: number, styledHeaders: number, cellIndex: number | undefined, cellCount: number | undefined, surface: TableProperties, span = 1, types: string[] = []) {
     const bandRowIndex = rowIndex - (look.firstRow ? styledHeaders : 0);
     if (look.horizontalBanding && bandRowIndex >= 0)
         types.push(Math.floor(bandRowIndex / (surface.rowBandSize ?? 1)) % 2 === 0 ? 'band1Horz' : 'band2Horz');
@@ -1296,7 +1297,7 @@ export function tableRegionTypes(look: Record<string, any>, rowIndex: number, ro
     return types;
 }
 
-function tableConditionalStyles(style: Record<string, any>, look: Record<string, any>, rowIndex: number, rowCount: number, styledHeaders: number, cellIndex: number | undefined, cellCount: number | undefined, surface = style.table, span = 1, types: any[] = []) {
+function tableConditionalStyles(style: TableStyle, look: TableLook, rowIndex: number, rowCount: number, styledHeaders: number, cellIndex: number | undefined, cellCount: number | undefined, surface = style.table, span = 1, types: string[] = []) {
     tableRegionTypes(look, rowIndex, rowCount, styledHeaders, cellIndex, cellCount, surface, span, types);
     return types.flatMap((type) => {
         const condition = style.conditions.get(type);

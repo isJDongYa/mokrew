@@ -1,3 +1,4 @@
+import type { ListContext, SourceNodes, WordTheme } from './model.js';
 import type { OfficePackage, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlParent, Relationship } from '@mokrew/document/opc/ooxml/index';
 import { formatListCounter } from '@mokrew/docx-shared/list-numbering';
 import { officeChild, wordOpenType } from './wordOfficeFeatures.js';
@@ -22,7 +23,7 @@ import { parseShading } from './word.part03.js';
 
 import { docxXmlPartLocations } from '../ast/xmlPart.js';
 
-function parseRunProperties(node: OoxmlXmlElement | undefined, themeFonts?: Record<string, any>): Record<string, any> {
+function parseRunProperties(node: OoxmlXmlElement | undefined, themeFonts?: WordTheme) {
     if (!node)
         return {};
     const font = directWordChild(node, 'rFonts');
@@ -127,7 +128,7 @@ function parseRunProperties(node: OoxmlXmlElement | undefined, themeFonts?: Reco
 function wordFormattingAttributes(node: OoxmlXmlElement | undefined, names: string[]) {
     const attributes = Object.fromEntries(names.flatMap((name: string) => {
         const value = wordAttribute(node, name);
-        return value === undefined ? [] : [[name, value]];
+        return value === undefined ? [] : [[name, value] as const];
     }));
     return Object.keys(attributes).length ? attributes : undefined;
 }
@@ -202,7 +203,7 @@ function parseEastAsianLayout(element: OoxmlXmlElement | undefined) {
 
 function parseThemeFonts(document: OoxmlXmlDocument | undefined) {
     if (!document)
-        return { major: { scripts: new Map() }, minor: { scripts: new Map() } };
+        return { major: { scripts: new Map<string,string>() }, minor: { scripts: new Map<string,string>() } };
     const fontScheme = findOoxmlElements(document, OOXML_NAMESPACE.drawingml, 'fontScheme')[0]
         ?? findOoxmlElements(document, OOXML_NAMESPACE.strictDrawingml, 'fontScheme')[0];
     const namespaceUri = fontScheme?.name.namespaceUri ?? OOXML_NAMESPACE.drawingml;
@@ -213,7 +214,7 @@ function parseThemeFonts(document: OoxmlXmlDocument | undefined) {
 }
 
 function parseThemeFontCollection(element: OoxmlXmlElement | undefined) {
-    const scripts = new Map();
+    const scripts = new Map<string,string>();
     if (!element)
         return { scripts };
     const namespaceUri = element.name.namespaceUri;
@@ -231,7 +232,7 @@ function parseThemeFontCollection(element: OoxmlXmlElement | undefined) {
     };
 }
 
-function resolveThemeTypeface(value: string | undefined, theme: Record<string, any>, category: string) {
+function resolveThemeTypeface(value: string | undefined, theme: WordTheme, category: string) {
     if (!value)
         return undefined;
     const collection = value.toLowerCase().startsWith('major') ? theme.major : theme.minor;
@@ -367,7 +368,7 @@ function wordPageBorderImages(edge: OoxmlXmlElement | undefined, side: string, r
     }));
 }
 
-function nextListMarker(context: Record<string, any>, numberingId: any, level: number, heading?: boolean) {
+function nextListMarker(context: ListContext, numberingId: string, level: number, heading?: boolean) {
     const definition = context.numbering.get(numberingId)?.get(level);
     if (!definition)
         return undefined;
@@ -386,7 +387,7 @@ function nextListMarker(context: Record<string, any>, numberingId: any, level: n
     }
     if (definition.format === 'none') return undefined;
     let chapterNumber;
-    const text = definition.format === 'bullet' ? definition.levelText : definition.levelText.replace(/%([1-9])/gu, (_match: unknown, number: any) => {
+    const text = definition.format === 'bullet' ? definition.levelText : definition.levelText.replace(/%([1-9])/gu, (_match: unknown, number: string) => {
         const referencedLevel = Number(number) - 1;
         if (referencedLevel > level) return '';
         const referencedDefinition = context.numbering.get(numberingId)?.get(referencedLevel);
@@ -405,7 +406,7 @@ function nextListMarker(context: Record<string, any>, numberingId: any, level: n
     // omitted by a level's display pattern. Keep punctuation and numeral styles.
     const referenceNumbers = [];
     if (definition.format !== 'bullet') {
-        const parts: Record<string, any>[] = [];
+        const parts: {text:string;index:number}[] = [];
         for (let index = 0; index <= level; index++) {
             const style = context.numbering.get(numberingId)?.get(index);
             if (!style || style.format === 'none' || style.format === 'bullet') continue;
@@ -441,17 +442,18 @@ function nextListMarker(context: Record<string, any>, numberingId: any, level: n
     };
 }
 
-function parsePart(pkg: OfficePackage, partPath: string, families: Record<string, any>, compatibility: Record<string, any> = {}) {
+function parsePart(pkg: OfficePackage, partPath: string, families: Record<string, number>,
+    compatibility: Parameters<typeof processMarkupCompatibility>[2] & { sourceNodes?: SourceNodes; partNamespaces?: string[] } = {}) {
     const { sourceNodes, partNamespaces = [], ...callbacks } = compatibility;
     const part = pkg.readXmlPart?.(partPath);
-    const locations = part ? docxXmlPartLocations(part as Parameters<typeof docxXmlPartLocations>[0]) : sourceNodes && new WeakMap();
+    const locations = part ? docxXmlPartLocations(part as Parameters<typeof docxXmlPartLocations>[0]) : sourceNodes && new WeakMap<object,{start:number;end:number}>();
     const document = part?.tree ?? readPartXml();
     function readPartXml() {
         const source = pkg.readText(partPath);
         if (!source) throw new Error(`DOCX XML part is missing: ${partPath}`);
         return parseOoxmlXml(source, partPath, { locations });
     }
-    const ordinals = sourceNodes && new WeakMap();
+    const ordinals = sourceNodes && new WeakMap<OoxmlXmlElement,number>();
     const indices = { p: 0, tbl: 0, tr: 0, tc: 0 };
     for (const element of allElements(document)) {
         const family = classifyOoxmlName(element.name).family;
@@ -463,18 +465,18 @@ function parsePart(pkg: OfficePackage, partPath: string, families: Record<string
         const visit = pkg.namespaceAudit?.visitPart(partPath);
         return processMarkupCompatibility(document, wordPartNamespaces(partNamespaces), { ...callbacks, validateOrder: true,
             supportsChoice: chartExChoiceSupport(pkg, partPath),
-            onAlternate(decision: any, node: OoxmlXmlElement) {
+            onAlternate(decision, node) {
                 if (node.children.some(child => (child.kind === 'text' || child.kind === 'cdata') && child.value.trim()))
                     throw new Error('MCE AlternateContent cannot contain text outside a Choice or Fallback');
                 callbacks.onAlternate?.(decision, node);
             },
-            onElement(source: OoxmlXmlElement, projected: any) {
+            onElement(source, projected) {
                 // Valid Choice and Fallback wrappers are consumed by the selector.
                 if (source.name.namespaceUri === OOXML_NAMESPACE.markupCompatibility
                     && (source.name.localName === 'Choice' || source.name.localName === 'Fallback'))
                     throw new Error('MCE ' + source.name.localName + ' must be a direct child of AlternateContent');
                 visit?.(projected);
-                sourceNodes?.set(projected, { span: locations?.get(source), index: ordinals.get(source), source });
+                sourceNodes?.set(projected, { span: locations?.get(source), index: ordinals?.get(source), source });
             },
         });
     } catch (error) {
@@ -588,7 +590,7 @@ function revisionKind(element: OoxmlXmlElement) {
     return undefined;
 }
 
-function mergeInline(runs: any[], images: any[], value: Record<string, any>) {
+function mergeInline<R, I>(runs: R[], images: I[], value: { runs: R[]; images: I[] }) {
     runs.push(...value.runs);
     images.push(...value.images);
 }
@@ -646,7 +648,7 @@ function directVmlChildren(parent: OoxmlXmlElement, localName?: string) {
         && (localName === undefined || node.name.localName === localName));
 }
 
-function topLevelVmlDrawables(parent: OoxmlXmlElement): any {
+function topLevelVmlDrawables(parent: OoxmlXmlElement): OoxmlXmlElement[] {
     const output = [];
     for (const child of parent.children) {
         if (child.kind !== 'element')
@@ -660,7 +662,20 @@ function topLevelVmlDrawables(parent: OoxmlXmlElement): any {
     return output;
 }
 
-function parseVmlDrawingSurface(shape: OoxmlXmlElement, coordinateSpace?: any, parentDrawingId?: string): any {
+type VmlDrawing = ReturnType<typeof vmlSurface> & { children?: VmlDrawing[] };
+
+function parseVmlDrawingSurface(shape: OoxmlXmlElement, coordinateSpace?: ReturnType<typeof vmlCoordinateSpace>, parentDrawingId?: string): VmlDrawing {
+    const surface: VmlDrawing = vmlSurface(shape, coordinateSpace, parentDrawingId);
+    if (shape.name.localName === 'group') {
+        const space = surface.width !== undefined && surface.height !== undefined
+            ? vmlCoordinateSpace(shape, surface.width, surface.height) : undefined;
+        surface.children = directVmlChildren(shape).filter(isVmlDrawable)
+            .map(child => parseVmlDrawingSurface(child, space, surface.shapeId));
+    }
+    return surface;
+}
+
+function vmlSurface(shape: OoxmlXmlElement, coordinateSpace?: ReturnType<typeof vmlCoordinateSpace>, parentDrawingId?: string) {
     const style = parseVmlStyle(getOoxmlAttribute(shape, undefined, 'style'));
     const placement = vmlPlacement(style);
     const shapeId = getOoxmlAttribute(shape, undefined, 'id');
@@ -697,15 +712,8 @@ function parseVmlDrawingSurface(shape: OoxmlXmlElement, coordinateSpace?: any, p
     const height = vmlLayoutLength(style.get('height'), 'vertical', coordinateSpace);
     const curve = shape.name.localName === 'curve' ? vmlCurve(shape) : undefined;
     const flip = new Set((style.get('flip') ?? '').toLowerCase().split(/[\s,]+/u));
-    const ownCoordinateSpace = group && width !== undefined && height !== undefined
-        ? vmlCoordinateSpace(shape, width, height)
-        : undefined;
-    const children = group
-        ? directVmlChildren(shape).filter(isVmlDrawable)
-            .map((child) => parseVmlDrawingSurface(child, ownCoordinateSpace, shapeId))
-        : undefined;
     return {
-        type: 'drawing',
+        type: 'drawing' as const,
         id: '',
         drawingKind: group ? 'canvas' : textBox ? 'text-box' : 'shape',
         compatibilityMode: 'vml',
@@ -754,7 +762,6 @@ function parseVmlDrawingSurface(shape: OoxmlXmlElement, coordinateSpace?: any, p
         ...optional('verticalTextAlignment', vmlVerticalTextAlignment(style.get('v-text-anchor'))),
         ...optional('textDirection', vmlTextDirection(textBox)),
         ...optional('textInsets', vmlTextInsets(textBox)),
-        ...(children ? { children } : {}),
     };
 }
 
@@ -804,12 +811,12 @@ function vmlCoordinateSpace(shape: OoxmlXmlElement, width: number, height: numbe
     return {
         width,
         height,
-        coordinateWidth: Number.isFinite(values[0]) && values[0]! > 0 ? values[0] : 21600,
-        coordinateHeight: Number.isFinite(values[1]) && values[1]! > 0 ? values[1] : 21600,
+        coordinateWidth: Number.isFinite(values[0]) && values[0]! > 0 ? values[0]! : 21600,
+        coordinateHeight: Number.isFinite(values[1]) && values[1]! > 0 ? values[1]! : 21600,
     };
 }
 
-function vmlLayoutLength(value: string, axis: string, coordinateSpace: Record<string, any>) {
+function vmlLayoutLength(value: string | undefined, axis: string, coordinateSpace: ReturnType<typeof vmlCoordinateSpace> | undefined) {
     if (coordinateSpace && /^-?(?:\d+(?:\.\d*)?|\.\d+)$/u.test(value?.trim() ?? '')) {
         const coordinate = Number(value);
         const total = axis === 'horizontal' ? coordinateSpace.width : coordinateSpace.height;
@@ -837,12 +844,12 @@ function vmlOpacity(value: string | undefined) {
     return Number.isFinite(parsed) ? Math.min(1, Math.max(0, parsed)) : undefined;
 }
 
-function integerStyleValue(value: any) {
+function integerStyleValue(value: string | undefined) {
     const parsed = Number(value);
     return Number.isSafeInteger(parsed) ? parsed : undefined;
 }
 
-function vmlHorizontalRelative(value: string) {
+function vmlHorizontalRelative(value: string | undefined) {
     const normalized = value?.toLowerCase();
     return normalized === 'char' || normalized === 'character' ? 'character'
         : normalized === 'column' ? 'column'
@@ -852,7 +859,7 @@ function vmlHorizontalRelative(value: string) {
                         : undefined;
 }
 
-function vmlVerticalRelative(value: string) {
+function vmlVerticalRelative(value: string | undefined) {
     const normalized = value?.toLowerCase();
     return normalized === 'line' ? 'line'
         : normalized === 'margin' ? 'margin'
@@ -862,7 +869,7 @@ function vmlVerticalRelative(value: string) {
                         : undefined;
 }
 
-function vmlVerticalTextAlignment(value: string) {
+function vmlVerticalTextAlignment(value: string | undefined) {
     const normalized = value?.toLowerCase();
     return normalized === 'bottom' || normalized === 'middle' || normalized === 'top'
         ? normalized
@@ -893,7 +900,7 @@ function vmlTextInsets(textBox: OoxmlXmlElement) {
 }
 
 function parseVmlStyle(value: string | undefined) {
-    const output = new Map();
+    const output = new Map<string,string>();
     for (const declaration of value?.split(';') ?? []) {
         const separator = declaration.indexOf(':');
         if (separator < 1)
@@ -906,12 +913,12 @@ function parseVmlStyle(value: string | undefined) {
     return output;
 }
 
-function vmlPlacement(style: Map<string, any>) {
+function vmlPlacement(style: Map<string, string>) {
     const position = style.get('position')?.toLowerCase();
     return position === 'absolute' || position === 'fixed' ? 'floating' : 'inline';
 }
 
-function vmlStyleLength(style: Map<string, any>, ...names: string[]) {
+function vmlStyleLength(style: Map<string, string>, ...names: string[]) {
     for (const name of names) {
         const value = vmlLengthPoints(style.get(name));
         if (value !== undefined)
@@ -940,7 +947,7 @@ function vmlLengthPoints(value: string | undefined) {
     return roundPoint(amount * (factors[unit as keyof typeof factors] ?? 1));
 }
 
-function numericStyleValue(value: string) {
+function numericStyleValue(value: string | undefined) {
     if (value === undefined)
         return undefined;
     const parsed = Number(value.trim().replace(/deg$/iu, ''));
@@ -983,7 +990,7 @@ function onOffValue(element: OoxmlXmlElement | undefined) {
     return value === undefined ? true : wordBoolean(value, element.name.namespaceUri);
 }
 
-function onOffProperty(element: OoxmlXmlElement | undefined, key: string) {
+function onOffProperty<K extends string>(element: OoxmlXmlElement | undefined, key: K) {
     return optional(key, onOffValue(element));
 }
 
@@ -995,9 +1002,9 @@ function underlineProperty(element: OoxmlXmlElement | undefined) {
     return { underline, underlineStyle: underline ? style : 'none', ...optional('underlineColor', hexColor(wordAttribute(element, 'color'))) };
 }
 
-function pointProperty(node: OoxmlXmlElement | undefined, attribute: string, output: string) {
+function pointProperty<K extends string>(node: OoxmlXmlElement | undefined, attribute: string, output: K) {
     const value = points(wordAttribute(node, attribute));
-    return value === undefined ? {} : { [output]: value };
+    return optional(output,value);
 }
 
 function points(value: string | undefined) {

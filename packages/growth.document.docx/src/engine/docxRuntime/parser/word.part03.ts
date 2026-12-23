@@ -1,3 +1,4 @@
+import type { ListContext, ParagraphProperties } from './model.js';
 import type { OfficePackage, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent, Relationship } from '@mokrew/document/opc/ooxml/index';
 import { bindingChecksumNamespace } from '../wordBindingChecksum.js';
 import { officeChild, wordControlFeatures, wordRepeatedSection } from './wordOfficeFeatures.js';
@@ -66,7 +67,7 @@ function parseTableBorders(element: OoxmlXmlElement | undefined) {
         ['insideV', 'insideVertical'],
         ['tl2br','diagonalDown'], ['tr2bl','diagonalUp'],
     ];
-    const output: Record<string, any> = {};
+    const output: Record<string, import('../wordTypes.js').WordTableBorderEdit> = {};
     for (const [xmlName, propertyName] of entries) {
         const logical = xmlName === 'left' ? 'start' : xmlName === 'right' ? 'end' : undefined;
         const border = (logical && directWordChild(element, logical)) || directWordChild(element, xmlName!);
@@ -109,7 +110,7 @@ function parseShading(element: OoxmlXmlElement | undefined) {
 function parseCellMargins(element: OoxmlXmlElement | undefined) {
     if (!element)
         return undefined;
-    const output: Record<string, any> = {};
+    const output: Record<string, number> = {};
     for (const side of ['top', 'right', 'bottom', 'left']) {
         const logical = side === 'left' ? 'start' : side === 'right' ? 'end' : undefined;
         const value = tableMeasurePoints((logical && directWordChild(element, logical)) || directWordChild(element, side));
@@ -136,7 +137,7 @@ function onOffElement(element: OoxmlXmlElement | undefined) {
     return value === undefined || wordBoolean(value, element.name.namespaceUri) === true;
 }
 
-function parseWordBody(body: OoxmlXmlNode | undefined, relationships: ReadonlyMap<string, Relationship>, context: Record<string, any>) {
+function parseWordBody(body: OoxmlXmlNode | undefined, relationships: ReadonlyMap<string, Relationship>, context: Record<string, any> & ListContext) {
     const blocks = [];
     const ranges = [];
     let startBlockIndex = 0;
@@ -198,7 +199,7 @@ function mergeInheritedStoryReferences(inherited: any[], explicit: any[]) {
     });
 }
 
-function parseStoryReferences(section: OoxmlXmlElement, localName: string, relationships: ReadonlyMap<string, Relationship>, context: Record<string, any>, index: number) {
+function parseStoryReferences(section: OoxmlXmlElement, localName: string, relationships: ReadonlyMap<string, Relationship>, context: Record<string, any> & ListContext, index: number) {
     if (!section) return [];
     const ns = section.name.namespaceUri;
     const rel = ns === OOXML_NAMESPACE.strictWordprocessingml
@@ -279,7 +280,7 @@ function editableWordStoryText(node: OoxmlXmlElement): string {
     return (node.children as OoxmlXmlElement[]).map(editableWordStoryText).join('');
 }
 
-function parseComments(pkg: OfficePackage, relationships: ReadonlyMap<string, Relationship>, context: Record<string, any>, story: Record<string, any>) {
+function parseComments(pkg: OfficePackage, relationships: ReadonlyMap<string, Relationship>, context: Record<string, any> & ListContext, story: Record<string, any>) {
     if (!story) return [];
     const { part, items, links: partRelationships } = story;
     const companion = (role: string, fallback: string) => {
@@ -616,7 +617,7 @@ function boundedInteger(value: string | undefined, minimum: number, maximum: num
     return (Number.isSafeInteger(parsed) && parsed >= minimum && parsed <= maximum ? parsed : undefined)!;
 }
 
-function parseNotes(story: Record<string, any>, context: Record<string, any>, elementName: string) {
+function parseNotes(story: Record<string, any>, context: Record<string, any> & ListContext, elementName: string) {
     if (!story) return [];
     const { part, items, links: partRelationships } = story;
     return items.flatMap((note: OoxmlXmlElement) => {
@@ -635,7 +636,7 @@ function parseNotes(story: Record<string, any>, context: Record<string, any>, el
     });
 }
 
-function parseNoteSpecialStories(story: Record<string, any>, context: Record<string, any>, noteType: string) {
+function parseNoteSpecialStories(story: Record<string, any>, context: Record<string, any> & ListContext, noteType: string) {
     if (!story) return [];
     const { part, items, links: partRelationships } = story;
     return items.flatMap((note: OoxmlXmlElement) => {
@@ -1041,7 +1042,7 @@ function parseLegacyFieldForm(data: OoxmlXmlElement | undefined, instruction: st
     return undefined;
 }
 
-function walkComplexFieldNodes(nodes: any[], visitor: (...args: any[]) => any) {
+function walkComplexFieldNodes(nodes: OoxmlXmlNode[], visitor: (element: OoxmlXmlElement) => 'skip' | void) {
     for (const node of nodes) {
         if (node.kind !== 'element')
             continue;
@@ -1072,7 +1073,7 @@ function onOffAttribute(element: OoxmlXmlElement, localName: string) {
     return wordBoolean(value, element?.name.namespaceUri) === true;
 }
 
-function parseParagraphProperties(node: OoxmlXmlElement | undefined): Record<string, any> {
+function parseParagraphProperties(node: OoxmlXmlElement | undefined) {
     if (!node)
         return {};
     const styleId = wordAttribute(directWordChild(node, 'pStyle'), 'val');
@@ -1095,9 +1096,9 @@ function parseParagraphProperties(node: OoxmlXmlElement | undefined): Record<str
         ? lineRuleValue
         : undefined;
     const pointsSpacing = lineRule === 'exact' || lineRule === 'atLeast';
-    const relative=(element: OoxmlXmlElement | undefined,key: string,name: string)=>{
+    const relative=<K extends string>(element: OoxmlXmlElement | undefined,key: string,name: K)=>{
         const value=wordDecimal(wordAttribute(element,key));
-        return value===undefined?{}:{[name]:value/100};
+        return optional(name,value===undefined?undefined:value/100);
     };
     const lineUnits = pointsSpacing ? undefined : wordDecimal(line);
     const lineSpacing = pointsSpacing ? points(line) : lineUnits === undefined ? undefined : lineUnits / 240;
@@ -1171,7 +1172,7 @@ function parseParagraphProperties(node: OoxmlXmlElement | undefined): Record<str
 
 function parseParagraphBorders(element: OoxmlXmlElement | undefined) {
     if (!element) return undefined;
-    const output: Record<string, any> = {};
+    const output: Record<string, import('../wordTypes.js').WordTableBorderEdit> = {};
     for (const side of ['top', 'left', 'bottom', 'right', 'between', 'bar']) {
         const child = directWordChild(element, side);
         const style = wordAttribute(child, 'val');
@@ -1190,7 +1191,7 @@ function parseParagraphBorders(element: OoxmlXmlElement | undefined) {
 }
 
 function wordSurfaceTheme(element: OoxmlXmlElement | undefined, names: string[]) {
-    return Object.fromEntries(names.map((name: string) => [name, wordAttribute(element, name)]).filter(([, value]) => value !== undefined));
+    return Object.fromEntries(names.map((name: string) => [name, wordAttribute(element, name)] as const).filter(([, value]) => value !== undefined));
 }
 
 function parseTabStops(tabs: OoxmlXmlElement | undefined) {
@@ -1214,16 +1215,16 @@ function parseTabStops(tabs: OoxmlXmlElement | undefined) {
     });
 }
 
-function mergeParagraphFormats(...formats: any[]) {
-    let merged: Record<string, unknown[]> = {};
+function mergeParagraphFormats(...formats: (ParagraphProperties | undefined)[]) {
+    let merged: ParagraphProperties = {};
     for (const format of formats) {
         if (!format)
             continue;
         const previousStops = merged.tabStops;
         const previousBorders = merged.borders;
         merged = { ...merged, ...format };
-        for (const property of ['spaceBefore','spaceAfter']) {
-            if (format[property]!==undefined&&format[property+'Lines']===undefined) delete merged[property+'Lines'];
+        for (const property of ['spaceBefore','spaceAfter'] as const) {
+            if (format[property]!==undefined&&format[`${property}Lines`]===undefined) delete merged[`${property}Lines`];
         }
         if (format.hangingIndent!==undefined||format.hangingChars!==undefined) {
             delete merged.firstLineIndent;delete merged.firstLineChars;
@@ -1232,8 +1233,8 @@ function mergeParagraphFormats(...formats: any[]) {
             delete merged.hangingIndent;delete merged.hangingChars;
             if (format.firstLineChars===undefined) delete merged.firstLineChars;
         }
-        for(const side of ['left','right','start','end']){
-            if(format[side+'Indent']!==undefined && format[side+'Chars']===undefined)delete merged[side+'Chars'];
+        for(const side of ['left','right','start','end'] as const){
+            if(format[`${side}Indent`]!==undefined && format[`${side}Chars`]===undefined)delete merged[`${side}Chars`];
         }
         if (format.tabStops)
             merged.tabStops = mergeTabStops(previousStops, format.tabStops);
@@ -1242,14 +1243,14 @@ function mergeParagraphFormats(...formats: any[]) {
     return merged;
 }
 
-function mergeTabStops(inherited: any[] | undefined, own: any[] | undefined) {
-    const byPosition = new Map((inherited ?? []).filter(({ alignment }: Record<string, any>) => alignment !== 'clear').map((stop: Record<string, any>) => [stop.position, stop]));
-    for (const stop of own!) {
+function mergeTabStops(inherited: ReturnType<typeof parseTabStops> | undefined, own: ReturnType<typeof parseTabStops>) {
+    const byPosition = new Map((inherited ?? []).filter(({ alignment }) => alignment !== 'clear').map((stop) => [stop.position, stop]));
+    for (const stop of own) {
         if (stop.alignment === 'clear')
             byPosition.delete(stop.position);
         else
             byPosition.set(stop.position, stop);
     }
-    return [...byPosition.values()].sort((left, right) => (left as { position: any }).position - (right as { position: any }).position);
+    return [...byPosition.values()].sort((left, right) => left.position - right.position);
 }
 export { parseTableWidth, tableMeasurePoints, parseTableBorders, parseShading, parseCellMargins, twipPoints, ooxmlColor, onOffElement, parseWordBody, mergeInheritedStoryReferences, parseStoryReferences, editableWordStoryPrefix, editableWordStoryText, parseComments, parseCommentTasks, parseCommentTaskEvent, TASK_EVENT_TYPE_BY_ELEMENT, resolveUndoneTaskEventIds, parseTaskUser, taskUserKey, taskCommentDurableId, normalizeCommentDurableId, signedDecimalCommentIdToHex, boundedInteger, parseNotes, parseNoteSpecialStories, registerNoteReferences, noteBodyText, registerContentControl, contentControlType, directChildByLocalName, onOffAnyAttribute, registerBookmarks, bookmarkOffsetsInParagraph, registerCommentRanges, registerFields, walkComplexFieldNodes, classifyFieldInstruction, onOffAttribute, parseParagraphProperties, parseTabStops, mergeParagraphFormats, mergeTabStops };

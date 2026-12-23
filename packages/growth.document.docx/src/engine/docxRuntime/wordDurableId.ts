@@ -16,7 +16,7 @@ type NumberingInstance = {
 };
 type Issue = {part: string; code: string; id?: string; durableId: string; otherId?: string};
 
-export function numberingIdentityIndex(part: string, issues: Issue[]) {
+export function numberingIdentityIndex(part: string, issues: Pick<Issue[], 'push'>) {
   const owners = new Map<number, NumberingInstance>();
   return (raw: string | undefined, id: string | undefined, instance?: NumberingInstance) => {
     if (raw === undefined) return;

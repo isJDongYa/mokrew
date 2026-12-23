@@ -126,8 +126,9 @@ function editTextBox(context: WordAstContext, command: WordDocumentEditCommand, 
                 const paragraph = findOoxmlElements(shapeChild(box,'txbx')!,context.wordNamespace,'p')[0]!;
                 const properties=findOoxmlElements(paragraph,context.wordNamespace,'rPr')[0];
                 const current=properties ? parseRunProperties(properties) : {};
-                const hollow=current.glyphFill==='none' && current.glyphOutline?.width>0;
-                const format=hollow ? {color,glyphFill:'none',glyphOutline:{...current.glyphOutline,color}} : {color};
+                const outline=current.glyphOutline;
+                const hollow=current.glyphFill==='none' && typeof outline==='object' && outline.width>0;
+                const format=hollow ? {color,glyphFill:'none',glyphOutline:{...outline,color}} : {color};
                 formatWordRunRange(context,paragraph,{startOffset:0,endOffset:text.length,format},false);
             }
             return;
