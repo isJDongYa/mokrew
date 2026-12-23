@@ -175,9 +175,9 @@ export function createPdfAnnotationSnapshot(document: PdfDocumentModel, annotati
         annotationSnapshot.invalidVertices=true;
     const endings = subtype === 'Polygon' ? undefined : get('LE');
     const lineEndings = Array.isArray(endings) ? endings.map(item => pdfNameValue(pdfStructureResolvedValue(document, item))) : undefined;
-    const resolveMeasure=(value: PdfValue)=>pdfStructureResolvedValue(document,value);
-    const measurementScale=readPdfMeasurementDefinition(annotation.entries.Measure,resolveMeasure as Parameters<typeof readPdfMeasurementDefinition>[1]);
-    const measurement = readPdfAnnotationMeasurement(get('Measure'), subtype, linePoints ?? vertices,resolveMeasure,measurementScale!);
+    const resolveMeasure=(value: PdfValue | undefined)=>pdfStructureResolvedValue(document,value);
+    const measurementScale=readPdfMeasurementDefinition(annotation.entries.Measure,resolveMeasure);
+    const measurement = readPdfAnnotationMeasurement(get('Measure'), subtype, linePoints ?? vertices,resolveMeasure,measurementScale);
     const interiorColor = pdfNumberArray(get('IC'));
     const action = popup ? undefined : pdfStructureActionSnapshot(document, annotation.entries.A, namedDestinations);
     const destination = popup ? undefined : extractPdfDestinationSnapshot(document, annotation.entries.Dest, namedDestinations)

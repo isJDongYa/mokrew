@@ -426,11 +426,11 @@ export interface PdfAnnotationSnapshot {
   caption?: {position: string; offset: number[]};
   vertices?: number[];
   lineEndings?: (string)[];
-  measurement?: Record<string, any>;
+  measurement?: ReturnType<typeof import('./document/pdfAnnotationMeasurement.js').readPdfAnnotationMeasurement>;
   interiorColor?: number[];
   state?: string;
   stateModel?: string;
-  fileAttachment?: Record<string, any>;
+  fileAttachment?: ReturnType<typeof import('./document/pdfAttachmentStructure.js').extractPdfFileAttachmentAnnotation>;
 }
 
 export interface PdfAnnotationBorderStyleSnapshot {

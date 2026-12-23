@@ -57,6 +57,12 @@ def annotations(reader, refs):
               data(content["/Assets"]["/Names"][1].get_object())]
     assert models[0].startswith(b"U3D\0") and models[1].startswith(b"PRC") and models[2].startswith(b"ISO-10303-21;")
     assert json.loads(models[3])["accessors"][0]["count"] == 3
+    # Inspect the original and reopened dictionaries independently of the effective preview.
+    for container in (u3d["/3DD"]["/3DD"], prc["/3DD"], step["/3DD"]):
+        view = container["/VA"][1].get_object()
+        camera = view["/P"]
+        assert view["/XN"] == "Harbor oblique" and "/CS" not in camera
+        assert (camera["/N"], camera["/F"], camera["/FOV"]) == (2, 90, 35)
     poster = movie["/Movie"]["/Poster"].get_data()
     snapshot = content["/Views"][0].get_object()["/Snapshot"].get_data()
     form = trap["/AP"]["/N"]["/Active"]

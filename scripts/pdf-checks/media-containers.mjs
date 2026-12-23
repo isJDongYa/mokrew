@@ -132,7 +132,8 @@ function details(items) {
   assert.deepEqual(models[0].displayBox, [28, 225, 139, 279]);
   assert.deepEqual(models[1].displayBox, [160, 222, 280, 282]);
   assert.deepEqual(models[0].initial.cameraToWorld, [1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 4, 40]);
-  assert.deepEqual(models[0].initial.projection, { type: 'P', near: 2, far: 90, fieldOfView: 35 });
+  // CS defaults to ANF. The stored N and F only take effect with explicit XNF clipping.
+  for (const model of models) assert.deepEqual(model.initial.projection, { type: 'P', fieldOfView: 35 });
   assert.equal(models[0].controls.toolbar, true);
   assert.equal(get('PrinterMark').markName, 'RegistrationTarget');
   assert.deepEqual(get('Watermark'), { matrix: [1, 0, 0, 1, 4, 5], horizontal: .03, vertical: .08 });

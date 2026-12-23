@@ -7,21 +7,34 @@ import { pdfPageToUserTransform } from '../geometry/pdfPageGeometry.js';
 import { pdfNameValue,pdfNumberArray } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 
+type Pair = [number,number];
+type Resolve = (value: PdfValue | undefined) => PdfValue | undefined;
+
+function point(values: number[], offset: number): Pair {
+    const x = values[offset], y = values[offset+1];
+    if (x===undefined || y===undefined) throw new RangeError('PDF 测量坐标超出范围');
+    return [x,y];
+}
+
 export function pdfPolygonArea(vertices: number[]) {
-    const [x, y] = (vertices) as [number, number];
+    if(vertices.length<6)return 0;
+    const [x,y] = point(vertices,0);
     let sum = 0;
     for (let index = 2; index + 3 < vertices.length; index += 2) {
-        sum += (vertices[index]! - x) * (vertices[index + 3]! - y) - (vertices[index + 2]! - x) * (vertices[index + 1]! - y);
+        const [x1,y1] = point(vertices,index), [x2,y2] = point(vertices,index+2);
+        sum += (x1-x)*(y2-y) - (x2-x)*(y1-y);
     }
     return Math.abs(sum / 2);
 }
 
-const unitCollections={X:'horizontal',Y:'vertical',D:'distance',A:'area',T:'angle',S:'slope'};
+const unitCollections={X:'horizontal',Y:'vertical',D:'distance',A:'area',T:'angle',S:'slope'} as const;
+type UnitGroup = NonNullable<ReturnType<typeof formatUnits>>;
+type CalibrationUnits = Partial<Record<typeof unitCollections[keyof typeof unitCollections], UnitGroup>>;
 const fractionModes=new Set(['D','F','R','T']);
-const positive=(value: number)=>typeof value==='number' && Number.isFinite(value) && value>0 ? value : undefined;
+const positive=(value: unknown)=>typeof value==='number' && Number.isFinite(value) && value>0 ? value : undefined;
 const stringValue=(value: PdfValue | undefined)=>typeof value==='string' ? pdfStructureStringValue(value) : undefined;
 
-function formatUnits(value: PdfValue | undefined,resolve: (...args: any[]) => any) {
+function formatUnits(value: PdfValue | undefined,resolve: Resolve) {
     const values=resolve(value);
     if (!Array.isArray(values) || values.length<1 || values.length>256) return undefined;
     const formats=[];
@@ -34,8 +47,8 @@ function formatUnits(value: PdfValue | undefined,resolve: (...args: any[]) => an
         if (!unit || factor===undefined) return undefined;
         const last: boolean=formats.length===values.length-1;
         const mode: string | undefined=last?pdfNameValue(get('F'))??'D':'T';
-        const precision: number | undefined=last?get('D'):undefined;
-        if (precision!=null && (!Number.isSafeInteger(precision) || precision<=0 || mode==='D' && precision%10!==0)) return;
+        const precision: PdfValue | undefined=last?get('D'):undefined;
+        if (precision!=null && (typeof precision!=='number' || !Number.isSafeInteger(precision) || precision<=0 || mode==='D' && precision%10!==0)) return;
         const positioning=pdfNameValue(get('O'));
         const group=stringValue(get('RT'));
         const separator=stringValue(get('RD'));
@@ -56,22 +69,27 @@ function formatUnits(value: PdfValue | undefined,resolve: (...args: any[]) => an
     return formats;
 }
 
-export function readPdfMeasurementDefinition(measure: PdfValue | undefined,resolve=(value: PdfValue | undefined)=>value) {
+type Calibration =
+    | {subtype:string; units?:never}
+    | {subtype:'RL'; units:CalibrationUnits; ratio?:string; origin?:Pair; verticalToHorizontal?:number; hasVerticalCalibration?:boolean};
+
+export function readPdfMeasurementDefinition(measure: PdfValue | undefined,resolve:Resolve=value=>value): Calibration|undefined {
     const dictionary=resolve(measure);
     if (!isPdfDict(dictionary)) return;
     const {entries}=dictionary;
     const subtype=pdfNameValue(resolve(entries.Subtype)) ?? 'RL';
     if (subtype!=='RL') return {subtype};
-    const groups=Object.fromEntries(Object.entries(unitCollections).flatMap(([key,label])=>{
+    const groups: CalibrationUnits = {};
+    for(const [key,label] of Object.entries(unitCollections)){
         const row=formatUnits(entries[key],resolve);
-        return row ? [[label,row]] : [];
-    }));
+        if(row)groups[label]=row;
+    }
     const origin=pdfNumberArray(resolve(entries.O));
-    const verticalToHorizontal=positive(pdfActiveMember('calibration','CYX',key=>resolve(entries[key])) as number);
+    const verticalToHorizontal=positive(pdfActiveMember('calibration','CYX',key=>resolve(entries[key])));
     const ratio=stringValue(resolve(entries.R));
     return {
         subtype, ...(ratio===undefined ? {} : {ratio}), units:groups,
-        ...(origin?.length===2 ? {origin} : {}),
+        ...(origin?.length===2 ? {origin:point(origin,0)} : {}),
         ...(verticalToHorizontal===undefined ? {} : {verticalToHorizontal}),
         ...(resolve(entries.Y)!=null ? {hasVerticalCalibration:true} : {}),
     };
@@ -87,8 +105,8 @@ export function readPdfPageMeasurements(document: Pick<PdfDocumentModel, 'object
         const raw=resolve(viewport.entries.BBox);
         const bounds=Array.isArray(raw)&&raw.length===4?pdfNumberArray(raw.map(resolve)):null;
         if(!bounds)return [];
-        const [l,b,r,t]=(bounds) as [number, number, number, number];
-        const box=[Math.min(l,r),Math.min(b,t),Math.max(l,r),Math.max(b,t)];
+        const [l,b]=point(bounds,0), [r,t]=point(bounds,2);
+        const box:[number,number,number,number]=[Math.min(l,r),Math.min(b,t),Math.max(l,r),Math.max(b,t)];
         const calibration=readPdfMeasurementDefinition(viewport.entries.Measure,resolve);
         if (!calibration) return [];
         const label=stringValue(resolve(viewport.entries.Name));
@@ -96,7 +114,7 @@ export function readPdfPageMeasurements(document: Pick<PdfDocumentModel, 'object
     });
 }
 
-function formatMeasuredValue(value: number,formats: Record<string, any>[]) {
+function formatMeasuredValue(value: number,formats: UnitGroup) {
     const parts=[];
     let amount=value;
     for (const [index,format] of formats.entries()) {
@@ -126,7 +144,7 @@ function formatMeasuredValue(value: number,formats: Record<string, any>[]) {
                 display=(integer ? display+' ' : '')+numerator+'/'+denominator;
             }
         }
-        const [whole,fraction]=(display.split('.')) as [string, string];
+        const [whole='',fraction]=display.split('.');
         display=whole.replace(/\B(?=(\d{3})+(?!\d))/du,()=>format.groupingSeparator)
             +(fraction===undefined ? '' : format.decimalSeparator+fraction);
         const label=format.prefix+format.unit+format.suffix;
@@ -137,26 +155,28 @@ function formatMeasuredValue(value: number,formats: Record<string, any>[]) {
     return parts.join(' ');
 }
 
-export function readPdfAnnotationMeasurement(measure: PdfValue | undefined, shapeType: string, geometry: (number)[] | undefined, resolve=(value: any)=>value, definition?: Record<string, any>) {
-    const scale: Record<string, any>=(definition ?? readPdfMeasurementDefinition(measure,resolve))!;
-    if (scale?.subtype!=='RL' || !Array.isArray(geometry) || !['Line','Polygon','PolyLine'].includes(shapeType)
+export function readPdfAnnotationMeasurement(measure: PdfValue | undefined, shapeType: string, geometry: number[] | undefined, resolve: Resolve=value=>value, definition?: ReturnType<typeof readPdfMeasurementDefinition>) {
+    const scale=definition ?? readPdfMeasurementDefinition(measure,resolve);
+    if (scale?.subtype!=='RL' || !scale.units || !Array.isArray(geometry) || !['Line','Polygon','PolyLine'].includes(shapeType)
         || geometry.length<4 || geometry.length%2 || !geometry.every(Number.isFinite)) return;
     const area=shapeType==='Polygon';
     const axis=scale.units.horizontal?.[0];
     const formats=area ? scale.units.area : scale.units.distance;
     const format=formats?.[0];
-    if (!axis || !format) return;
+    if (!axis || !formats || !format) return;
     const xScale=axis.factor;
     const vertical=scale.hasVerticalCalibration ? scale.units.vertical?.[0] : undefined;
-    const yScale=scale.hasVerticalCalibration ? vertical?.factor * scale.verticalToHorizontal : xScale;
+    if (scale.hasVerticalCalibration && (!vertical || scale.verticalToHorizontal===undefined)) return;
+    const yScale=vertical && scale.verticalToHorizontal!==undefined ? vertical.factor * scale.verticalToHorizontal : xScale;
     if (!Number.isFinite(yScale) || yScale<=0) return;
     let amount=0;
     if (area) {
         if (geometry.length<6) return;
         amount=pdfPolygonArea(geometry)*xScale*yScale;
     } else for (let next=2; next<geometry.length; next+=2) {
-        const dx=(geometry[next]!-geometry[next-2]!)*xScale;
-        const dy=(geometry[next+1]!-geometry[next-1]!)*yScale;
+        const [x,y]=point(geometry,next),[lastX,lastY]=point(geometry,next-2);
+        const dx=(x-lastX)*xScale;
+        const dy=(y-lastY)*yScale;
         amount+=Math.hypot(dx,dy);
     }
     const result=amount*format.factor;
@@ -173,53 +193,60 @@ export function readPdfAnnotationMeasurement(measure: PdfValue | undefined, shap
 // converts the physical sheet measurement, never the viewport's declared units.
 export function measurePdfPagePath(document: PdfDocumentModel, page: PdfPageModel, request: Record<string, unknown>) {
     const { measurePath: points, measureKind: kind = 'distance', space = 'page' } = request;
-    if (!['distance','perimeter','area'].includes(kind as string) || !['user','page'].includes(space as string)
+    if ((kind!=='distance' && kind!=='perimeter' && kind!=='area') || (space!=='user' && space!=='page')
         || !Array.isArray(points) || points.length % 2 || points.length > 2048
         || (kind === 'distance' ? points.length !== 4 : points.length < 6)
-        || !points.every(Number.isFinite)) throw new Error('PDF 测量需要有效的坐标和测量类型');
-    const [a,b,c,d,e,f] = space === 'page' ? pdfPageToUserTransform(page) : [1,0,0,1,0,0];
-    const geometry: any[] = [];
+        || !points.every((v:unknown):v is number=>typeof v==='number' && Number.isFinite(v))) throw new Error('PDF 测量需要有效的坐标和测量类型');
+    const [a,b,c,d,e,f]: import('../pdfTypes.js').PdfMatrix = space === 'page' ? pdfPageToUserTransform(page) : [1,0,0,1,0,0];
+    const geometry: number[] = [];
     for (let i = 0; i < points.length; i += 2) {
-        const x = points[i], y = points[i+1];
+        const [x,y] = point(points,i);
         geometry.push(a*x+c*y+e,b*x+d*y+f);
     }
     if (!geometry.every(Number.isFinite)) throw new RangeError('PDF 测量坐标超出范围');
     const unit = page.userUnit || 1;
-    const closed = kind === 'perimeter' ? [...geometry,geometry[0],geometry[1]] : geometry;
+    const closed = kind === 'perimeter' ? [...geometry,...point(geometry,0)] : geometry;
     let distance = 0;
-    for (let i=2;i<closed.length;i+=2) distance+=Math.hypot(closed[i]-closed[i-2],closed[i+1]-closed[i-1]);
+    for (let i=2;i<closed.length;i+=2) {
+        const [x,y]=point(closed,i),[previousX,previousY]=point(closed,i-2);
+        distance+=Math.hypot(x-previousX,y-previousY);
+    }
     const value = kind === 'area' ? pdfPolygonArea(geometry)*unit*unit : distance*unit;
     if (!Number.isFinite(value)) throw new RangeError('PDF 测量值超出范围');
     const result = {kind,userPath:geometry,paper:{value,unit:kind==='area'?'pt^2':'pt'}};
     const frames = readPdfPageMeasurements(document,page.dict,true);
-    const matching = frames.flatMap(({box,calibration,measure},index)=>{
+    const matching = frames.flatMap(({box,label,calibration,measure},index)=>{
         for (let i=0;i<geometry.length;i+=2) {
-            if (geometry[i]<box[0]! || geometry[i]>box[2]! || geometry[i+1]<box[1]! || geometry[i+1]>box[3]!) return [];
+            const [x,y]=point(geometry,i);
+            if (x<box[0] || x>box[2] || y<box[1] || y>box[3]) return [];
         }
         const geospatial=calibration.subtype==='GEO'?
             projectPdfViewport(document,measure,box,geometry,kind!=='distance'):undefined;
-        return geospatial?.outside?[]:[{index,geospatial}];
+        return geospatial?.outside?[]:[{index,geospatial,box,label,calibration}];
     });
-    if (matching.length!==1) return {...result,reason:matching.length?'ambiguous-viewport':'no-single-viewport'};
-    const {index:viewport,geospatial}=matching[0] as Record<string, any>, {calibration,label,box} = frames[viewport] as Record<string, any>;
+    if (matching.length!==1 || !matching[0]) return {...result,reason:matching.length?'ambiguous-viewport':'no-single-viewport'};
+    const {index:viewport,geospatial,calibration,label,box}=matching[0];
     if(geospatial)return {...result,viewport,label,box,geospatial};
     const shape = kind==='area' ? 'Polygon' : kind==='distance' ? 'Line' : 'PolyLine';
     const measured = readPdfAnnotationMeasurement(undefined,shape,closed,undefined,calibration);
-    if (!measured) return {...result,viewport,label,reason:'unsupported-calibration'};
-    const {units,origin=[box[0],box[1]]} = calibration;
+    if (!measured || !calibration.units) return {...result,viewport,label,reason:'unsupported-calibration'};
+    const {units} = calibration;
+    const origin:Pair = calibration.origin ?? [box[0],box[1]];
     const formats = kind==='area' ? units.area : units.distance;
+    if (!formats || !units.horizontal) return {...result,viewport,label,reason:'unsupported-calibration'};
     const formatted = formatMeasuredValue(measured.value,formats);
     const coordinates = [];
-    const coordinate = (v: number,group: Record<string, any>[])=> {
-        const value = v*group[0]!.factor;
+    const coordinate = (v: number,group: UnitGroup)=> {
+        if(!group[0])throw new RangeError("PDF 测量单位缺失");
+        const value = v*group[0].factor;
         const display = formatMeasuredValue(Math.abs(value),group);
         if (!Number.isFinite(value)) throw new RangeError('PDF 测量坐标超出范围');
-        return {value,unit:group[0]!.unit,...(display?{formatted:(value<0?'-':'')+display}:{})};
+        return {value,unit:group[0].unit,...(display?{formatted:(value<0?'-':'')+display}:{})};
     };
-    for (let i=0;i<geometry.length;i+=2) coordinates.push({
-        x:coordinate(geometry[i]-origin[0],units.horizontal),
-        y:coordinate(geometry[i+1]-origin[1],units.vertical??units.horizontal),
-    });
+    for (let i=0;i<geometry.length;i+=2) {
+        const [x,y]=point(geometry,i);
+        coordinates.push({x:coordinate(x-origin[0],units.horizontal),y:coordinate(y-origin[1],units.vertical??units.horizontal)});
+    }
     return {...result,viewport,label,box,origin,coordinates,
         calibrated:{value:measured.value,unit:measured.unit,formatted,ratio:calibration.ratio}};
 }
