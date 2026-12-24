@@ -43,7 +43,7 @@ function buildReport(entries: Entries, physical: readonly WorkbookZipEntry[], as
   const { identity, contentType, profile, parts: layout } = inspectXlsxPackage(entries, model);
   const relationships: WorkbookPackageRelationship[] = [];
   const incoming = new Map<string, number>();
-  for (const set of model.relationshipSets as RelationshipSet[]) {
+  for (const set of model.relationshipSets) {
     const source = set.sourcePart;
     for (const row of set.relationships) {
       let issue: WorkbookPackageRelationship['issue'];
@@ -59,7 +59,7 @@ function buildReport(entries: Entries, physical: readonly WorkbookZipEntry[], as
   }
   const parts: WorkbookPackagePart[] = [];
   for (const [path, bytes] of entries) {
-    const type = ooxmlContentTypeForPart(model.contentTypes, path) as string | undefined;
+    const type = ooxmlContentTypeForPart(model.contentTypes, path);
     const declaration = path === '[Content_Types].xml' ? 'container' : model.contentTypes.overrideKeys?.has(opcPartComparisonKey(path))
       ? 'Override' : type ? 'Default' : 'missing';
     parts.push({ path, ...(type ? { contentType: type } : {}), bytes: bytes.length, declaration, incoming: incoming.get(path) ?? 0 });

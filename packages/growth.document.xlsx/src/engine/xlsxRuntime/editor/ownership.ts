@@ -18,7 +18,7 @@ function foreignBindings(tree:object) {
   visitOoxmlElements(tree,(node:{name:Attribute['name'];attributes:Attribute[]})=>{
     for(const attr of node.attributes){
       const namespace=attr.name.namespaceUri || node.name.namespaceUri;
-      if(!namespace || (SUPPORTED_XLSX_NAMESPACES as ReadonlySet<string>).has(namespace) ||
+      if(!namespace || (SUPPORTED_XLSX_NAMESPACES).has(namespace) ||
           !/^(?:ref|range|cell|sqref|address|targetCell)$/iu.test(attr.name.localName)) continue;
       const owned = !attr.name.namespaceUri && attr.name.localName==='ref' && richSort.has(node);
       for(const range of attr.value.split(/\s+/u)) {

@@ -126,7 +126,7 @@ class XlsxMutableArchive extends Map<string, Uint8Array> {
   }
 
   result() {
-    return { parts: new Map(this.parts) as SourceParts, resources: cloneOoxmlResources(this.resources) as SourceEntries };
+    return { parts: new Map(this.parts), resources: cloneOoxmlResources(this.resources) };
   }
 
   private paths() { return new Set([...this.resources.keys(), ...this.parts.keys()]); }

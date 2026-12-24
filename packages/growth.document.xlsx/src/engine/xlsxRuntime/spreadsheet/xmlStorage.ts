@@ -43,7 +43,7 @@ function drawingContentIds(entries:Entries,part:string,profile:Profile,links:rea
   const result=new Map<string,ReturnType<typeof drawingContentDetails>[]>();
   const valid=new Set(links.filter(link=>link.type===profile.documentRelationships+'/customXml').map(link=>link.id));
   const visit=(parent:XmlElement,anchor=false)=>{
-    for(const node of childOoxmlElements(parent,undefined,undefined) as XmlElement[]) {
+    for(const node of childOoxmlElements(parent,undefined,undefined)) {
       const {namespaceUri,localName}=node.name;
       if(namespaceUri===OOXML_NAMESPACE.markupCompatibility&&['AlternateContent','Choice','Fallback'].includes(localName))
         visit(node,anchor);
@@ -67,7 +67,7 @@ function drawingContentIds(entries:Entries,part:string,profile:Profile,links:rea
       }
     }
   };
-  if(root)visit(root as XmlElement);
+  if(root)visit(root);
   return result;
 }
 
@@ -107,7 +107,7 @@ export function inspectXlsxXmlStores(entries:Entries,model:Model,workbook:string
     const document=inspectXlsxPartTree(entries,path);
     const element=childOoxmlElements(document,undefined,undefined)[0];
     if(!element)issue(path,r,'Missing XML root');
-    return element as XmlElement;
+    return element;
   };
   for(const {sourcePart,relationships} of model.relationshipSets)for(const link of relationships){
     if(!isStore(link))continue;
@@ -223,7 +223,7 @@ export function validateXlsxXmlStores(entries:Entries,stores:XmlStores|undefined
       // property part must remain unchanged in full and incremental exports.
       tree=structuredClone(tree);
       const ns=trans+'/customXml';
-      const item:XmlElement|undefined=firstOoxmlElement(tree,ns,'datastoreItem') as XmlElement;
+      const item:XmlElement|undefined=firstOoxmlElement(tree,ns,'datastoreItem');
       const id=item?.attributes.find(a=>a.name.namespaceUri===ns && a.name.localName==='itemID');
       if(id)id.value=id.value.toUpperCase();
     }

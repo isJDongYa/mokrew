@@ -9,7 +9,7 @@ type Reference = FormulaSpan & { operands: readonly [Token,...Token[]]; scope?: 
 
 function tokensOf(formula: string): readonly Token[] | undefined {
   if (formula === '=') return [];
-  try { return tokenizeXlsxFormula(formula).filter(token => token.type !== 'eof') as Token[] }
+  try { return tokenizeXlsxFormula(formula).filter(token => token.type !== 'eof') }
   catch { return undefined }
 }
 

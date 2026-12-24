@@ -12,7 +12,7 @@ const supported = new Set([...SUPPORTED_XLSX_NAMESPACES, slicerDrawingNamespace,
   'http://schemas.microsoft.com/office/drawingml/2010/slicer',
 ]);
 const anchors = new Set(['oneCellAnchor','twoCellAnchor','absoluteAnchor']);
-const children=(element:Element)=>childOoxmlElements(element,undefined,undefined) as Element[];
+const children=(element:Element)=>childOoxmlElements(element,undefined,undefined);
 const named=(node:Element|undefined,uri:string,name:string)=>node?.name.namespaceUri===uri && node.name.localName===name;
 const kind=(node:Element)=>named(node,slicerDrawingNamespace,'slicer')?'slicer':
   named(node,timelineDrawingNamespace,'timeslicer')?'timeline':undefined;

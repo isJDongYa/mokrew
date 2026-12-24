@@ -1,3 +1,4 @@
+import { xlsxInlineText } from './richText.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPackageGraph, inspectXlsxPartTree } from '../opc/partTrees.js';
@@ -19,7 +20,7 @@ type Binding = { name: string; part: string; sheet: string; sheetId: string; typ
 type XmlMap = { id: string; name: string; part: string; schemaId: string; rootName: string; namespace: string;
   bindings: Binding[]; error?: string; schema?: XmlElement; namespaces: Map<string,string> };
 type Value = string | number | boolean | null;
-type LocalCell = { reference: string; content?: { kind: string; value?: unknown; index?: number; iso?: string }; formula?: unknown };
+type LocalCell = { reference: string; content?: import('./calculationTypes.js').CellContent; formula?: unknown };
 type Workbook = { worksheets: ReadonlyMap<string,{name: string; partPath: string; cells: readonly LocalCell[]}>;
   sharedStrings: readonly { text?: string }[] };
 const xsdNamespace = 'http://www.w3.org/2001/XMLSchema';
@@ -29,9 +30,9 @@ const qNamePattern = '(?:'+localNamePattern+':)?'+localNamePattern;
 const qName = new RegExp('^'+qNamePattern+'$','u');
 const where = new RegExp('\\[\\s*@\\s*('+qNamePattern+')\\s*=\\s*([\'"])(.*?)\\2\\s*\\]$','u');
 
-const attr = (node: XmlElement | undefined, name: string) => getOoxmlAttribute(node,'',name) as string | undefined;
+const attr = (node: XmlElement | undefined, name: string) => getOoxmlAttribute(node,'',name);
 const children = (node: XmlElement | undefined, ns?: string, local?: string): XmlElement[] =>
-  node ? childOoxmlElements(node,ns,local) as XmlElement[] : [];
+  node ? childOoxmlElements(node,ns,local) : [];
 const first = (node: XmlElement | undefined, ns: string, local: string) => children(node,ns,local)[0];
 const documentRoot = (source: ReturnType<typeof parseOoxmlXml>): XmlElement | undefined =>
   (source.children as XmlElement[]).find((node: XmlElement) => node.kind === 'element');
@@ -233,9 +234,9 @@ export function inspectXmlMapBindings(entries:Entries,model:MapGraph,inspection:
 }
 function discover(entries:Entries,sheets:Iterable<readonly [string,{name:string;partPath:string}]>,
   model:MapGraph=readXlsxPackageGraph(entries),{parts,profile}:MapInspection=inspectXlsxPackage(entries,model)):XmlMap[] {
-  const ns = profile.spreadsheetml as string;
+  const ns = profile.spreadsheetml;
   const links = (owner: string, role: string): string[] =>
-    ((model.relationshipSets.find(set=>set.sourcePart===owner)?.relationships ?? []) as readonly XmlLink[])
+    ((model.relationshipSets.find(set=>set.sourcePart===owner)?.relationships ?? []))
       .filter(link=>link.type===profile.documentRelationships+'/'+role&&link.targetMode==='Internal'&&entries.has(link.resolvedTarget))
       .map(link=>link.resolvedTarget);
   const read = (part: string) => documentRoot(processMarkupCompatibility(
@@ -307,7 +308,7 @@ function valueAt(parent: XmlElement, path: PathPart[], xpath: string) {
   let element: XmlElement | undefined = parent;
   for (const step of path) {
     if (!element) return undefined;
-    if (step.attribute) return getOoxmlAttribute(element,step.name.namespaceUri,step.name.localName) as string | undefined;
+    if (step.attribute) return getOoxmlAttribute(element,step.name.namespaceUri,step.name.localName);
     element = atMostOne(matchElements(element,step),xpath);
   }
   if (!element) return undefined;
@@ -391,9 +392,9 @@ function lexicalValue(cell: LocalCell | undefined, workbook: Workbook, binding: 
   }
   if (content.kind==='error') throw new Error('The mapped cell contains an error: '+cell.reference);
   if (content.kind==='sharedString' && content.index!==undefined) return workbook.sharedStrings[content.index]?.text;
-  if (content.kind==='inlineString') return (content.value as {text:string}).text;
+  if (content.kind==='inlineString') return xlsxInlineText(content.value);
   if (content.kind==='date') return content.iso;
-  const raw = content.value;
+  const raw = 'value' in content ? content.value : undefined;
   if (typeof raw!=='boolean'&&typeof raw!=='number'&&typeof raw!=='string') return undefined;
   return String(typedValue(String(raw),binding.type,binding.xpath));
 }
@@ -401,7 +402,7 @@ function lexicalValue(cell: LocalCell | undefined, workbook: Workbook, binding: 
 function makeExport(map: XmlMap, workbook: Workbook) {
   const origin = map.bindings[0]?.path?.[0]?.name;
   if (!origin) throw new Error('Missing XLSX XML map origin');
-  const root = ooxmlElement(origin) as XmlElement;
+  const root = ooxmlElement(origin);
   const doc = { kind:'document', declaration:{version:'1.0',encoding:'UTF-8'}, children:[root] };
   const declare = (name: XmlName) => {
     if (name.prefix && name.prefix!=='xml') setOoxmlAttribute(root,ooxmlName('xmlns',name.prefix,OOXML_NAMESPACE.xmlns),name.namespaceUri);
@@ -426,12 +427,12 @@ function makeExport(map: XmlMap, workbook: Workbook) {
       repeatNodes.set(parent,items);
       known = items.get(key);
       if (known) return known;
-      known = ooxmlElement(step.name) as XmlElement;
+      known = ooxmlElement(step.name);
       items.set(key,known);
     } else {
       known = matchElements(parent,step)[0];
       if (known) return known;
-      known = ooxmlElement(step.name) as XmlElement;
+      known = ooxmlElement(step.name);
     }
     declare(step.name);
     if (step.filter) {
@@ -511,7 +512,8 @@ export async function readXlsxXmlMap(entries: Entries, workbook: Workbook, reque
   const { validateEmbeddedXmlSchema } = await import('@mokrew/document/opc/ooxml/schemaValidation');
   if (request.action==='import') {
     const planned = prepareImport(selected,request.base64);
-    validateEmbeddedXmlSchema(schema,decodeOoxmlXmlSource(Buffer.from(request.base64 as string,'base64')));
+    if(typeof request.base64!=='string') throw new TypeError('Expected base64 XML data');
+    validateEmbeddedXmlSchema(schema,decodeOoxmlXmlSource(Buffer.from(request.base64,'base64')));
     return planned;
   }
   if (request.action==='export') {

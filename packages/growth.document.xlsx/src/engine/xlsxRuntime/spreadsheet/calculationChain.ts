@@ -75,7 +75,7 @@ function deleteCalculationChainPart(entries: Map<string, Uint8Array>): readonly 
     if (relationships.length > 1)
         throw new Error('XLSX workbook has multiple calculation chain relationships');
     const path = inspection.parts.calcChain;
-    if (path && hasChainPayload(inspectXlsxPartTree(entries,path) as Parameters<typeof hasChainPayload>[0])) refuseChainRewrite(path);
+    if (path && hasChainPayload(inspectXlsxPartTree(entries,path))) refuseChainRewrite(path);
     const changed = new Set<string>();
     const relationship = relationships[0];
     if (relationship) {

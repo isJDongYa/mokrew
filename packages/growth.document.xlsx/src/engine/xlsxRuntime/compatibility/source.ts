@@ -62,14 +62,14 @@ export function tableHeaderSortKey(table: TableSort, body: Range, key: Range) {
       key.start.column < range.start.column || key.start.column > range.end.column ||
       body.start.row !== range.start.row + 1 || body.start.column !== range.start.column ||
       body.endCell !== range.endCell) return;
-  const filters = childOoxmlElements(root,main,'autoFilter') as Element[];
-  const states = childOoxmlElements(root,main,'sortState') as Element[];
+  const filters = childOoxmlElements(root,main,'autoFilter');
+  const states = childOoxmlElements(root,main,'sortState');
   if (filters.length !== 1 || states.length !== 1 || !nonIgnorableFilter(filters[0]) ||
       getOoxmlAttribute(filters[0],'','ref') !== range.reference ||
       childOoxmlElements(itemAt(filters, 0),main,'sortState').length ||
       new Set(columns.map(c=>c.name.toLowerCase())).size !== columns.length) return;
   const state = itemAt(states, 0);
-  const conditions = childOoxmlElements(state) as Element[];
+  const conditions = childOoxmlElements(state);
   const condition = conditions[0];
   if (state.attributes.some(({name})=>name.namespaceUri !== OOXML_NAMESPACE.xmlns &&
         (name.namespaceUri || !['ref','columnSort','caseSensitive','sortMethod'].includes(name.localName))) ||
@@ -95,7 +95,7 @@ export function connectionOnlyMap(entries: ReadonlyMap<string,Uint8Array>, origi
   const attr=(el:Element,name:string)=>getOoxmlAttribute(el,'',name);
   let projected=false;
   for(const map of childOoxmlElements(info,info.name.namespaceUri,'Map') as Element[]){
-    const binding=firstOoxmlElement(map,map.name.namespaceUri,'DataBinding') as Element|undefined;
+    const binding=firstOoxmlElement(map,map.name.namespaceUri,'DataBinding');
     if(!binding || binding.children.length || attr(binding,'FileBinding')!=='true' ||
       attr(binding,'DataBindingLoadMode')!=='1'||!attr(binding,'ConnectionID')||binding.attributes.length!==3)continue;
     const schema=(childOoxmlElements(info,info.name.namespaceUri,'Schema') as Element[]).find(s=>attr(s,'ID')===attr(map,'SchemaID'));

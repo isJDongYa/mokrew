@@ -144,7 +144,7 @@ function buildCustomView(entries: Map<string, Uint8Array>, edit: XlsxCustomSheet
     if (context.extension)
         element.children.push(context.extension);
     if (edit.showDataTypeIcons !== undefined)
-        setDataTypeIcons(element as Parameters<typeof setDataTypeIcons>[0], edit.showDataTypeIcons);
+        setDataTypeIcons(element, edit.showDataTypeIcons);
     return element;
 }
 function setValue(element: OoxmlXmlElement, name: string, value: string | number | boolean | undefined): void {

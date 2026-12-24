@@ -48,7 +48,7 @@ export function formulaSnapshot(ast:SnapshotSource, formulaEnvironment?:XlsxForm
 }
 
 export function formulaIssue(snapshot:Result, key:string, sheets:ReadonlyMap<string,{name?:string}>):FormulaIssue|undefined {
-  const detail = snapshot.unavailableDetails.get(key) as Reason|undefined;
+  const detail = snapshot.unavailableDetails.get(key);
   if (!detail) return;
   function label(address:string) {
     const split=address.lastIndexOf('!');

@@ -106,7 +106,7 @@ function* sheetFormulas(entries:Archive,sml:string,sheets:readonly Sheet[],candi
     if(!data)continue;
     for(const row of resolveXlsxRows(data,sml)){
       for(const {element,address} of resolveXlsxCells(row.element,row.index,sml)){
-        const formula=children(element as Element,sml,'f')[0];
+        const formula=children(element,sml,'f')[0];
         if(formula&&pythonCandidate(formula))yield {sheet,address,source:text(formula)};
       }
     }

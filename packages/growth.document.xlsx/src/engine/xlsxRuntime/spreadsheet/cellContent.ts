@@ -60,7 +60,7 @@ export function parseXlsxCellContent(cell: OoxmlXmlElement, namespaceUri: string
         return Object.freeze({
             storageType: rawType,
             content: Object.freeze({ kind: 'inlineString', value: Object.freeze({ kind: 'plain', text: decodeSpreadsheetText(lexical) }) }),
-        }) as ParsedXlsxCellContent;
+        });
     }
     if (rawType === 's' && formula)
         throw new Error('XLSX shared string cell must not contain a formula');
@@ -231,7 +231,7 @@ export function convertXlsxIsoCell(cell: OoxmlXmlElement, dateSystem: string) {
 }
 
 export function writeXlsxTypedCellContent(cell: OoxmlXmlElement, namespaceUri: string, content: XlsxTypedCellContentEdit, formula: XlsxFormulaEdit | undefined, dateSystem: XlsxDateSystem, cellReference: string): void {
-    if (hasOpaqueValue(cell as Parameters<typeof hasOpaqueValue>[0])) refuseOpaqueValue(cellReference);
+    if (hasOpaqueValue(cell)) refuseOpaqueValue(cellReference);
     const serialDate = content.kind === 'date' && namespaceUri === OOXML_NAMESPACE.spreadsheetml;
     if (serialDate || cell.children.some(node => node.kind === 'element' && node.name.localName === 'extLst'))
         writeDateExtension(cell, namespaceUri, serialDate ? content.iso : undefined);

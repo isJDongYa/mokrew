@@ -125,9 +125,9 @@ export function applyXlsxWorksheetRichValueEdit(entries: Map<string, Uint8Array>
         throw new Error(`XLSX worksheet was not found: ${edit.sheetId}`);
     if (sheet.kind !== 'worksheet')
         throw new Error(`XLSX ${sheet.kind} does not expose rich-value cells`);
-    if (edit.richValue===null && (inspection.displayImages as { partPath: string })?.partPath) {
+    if (edit.richValue===null && (inspection.displayImages)?.partPath) {
         const prior = parseXlsxWorksheetModel(entries,edit.sheetId,undefined,{workbook}).cells.find(item=>item.reference===edit.cell);
-        if (!prior?.metadata?.richValue && clearDisplayImage(entries,edit.sheetId,edit.cell,inspection as Parameters<typeof clearDisplayImage>[3],workbook.sheets,prior?.displayImage))
+        if (!prior?.metadata?.richValue && clearDisplayImage(entries,edit.sheetId,edit.cell,inspection,workbook.sheets,prior?.displayImage))
             return Object.freeze(diffXlsxPartState(before,entries));
     }
     let metadata = parseXlsxMetadataModel(entries);

@@ -400,8 +400,8 @@ function filterCalendar(worksheet: FilterSheet,cell: CalculationCell,dateSystem:
   }
 }
 
-export function xlsxFilterChoices(worksheet: XlsxWorksheetModel, columnId: number, sharedStrings: StringTable, styles: Styles, display: (row:number,column:number)=>{value?:string|number|boolean;style?:{numberFormat?:string}}|undefined, dateSystem: XlsxDateSystem, tableId: string, ast: FilterReader) {
-  const filter = tableId ? worksheet?.tables.find((table)=>table.id===tableId)?.filter : worksheet?.autoFilter;
+export function xlsxFilterChoices(worksheet: FilterSheet, columnId: number, sharedStrings: StringTable, styles: Styles, display: (row:number,column:number)=>{value?:string|number|boolean;style?:{numberFormat?:string}}|undefined, dateSystem: XlsxDateSystem, tableId: string, ast: FilterReader) {
+  const filter = tableId ? worksheet?.tables?.find((table)=>table.id===tableId)?.filter : worksheet?.autoFilter;
   if (!filter?.reference) return { choices: [] };
   const range = parseXlsxCellRangeReference(filter.reference);
   if (!Number.isSafeInteger(columnId) || columnId < 0 || columnId > range.end.column-range.start.column) {

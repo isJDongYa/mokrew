@@ -1,3 +1,4 @@
+import { xlsxInlineText } from '../spreadsheet/richText.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import {parseXlsxCellRangeReference,formatXlsxCellReference} from '../spreadsheet/cellReference.js';
 import {localRangeSource,localSourceKind,queryColumnWidths,validateLocalQueryUpdate} from '../spreadsheet/localQuery.js';
@@ -5,7 +6,7 @@ import {applyXlsxWorksheetColumnPropertiesEdits,applyXlsxWorksheetFormatProperti
 import {ensureLocalQueryTableStyle} from '../spreadsheet/styleEditor.js';
 
 type Cell={row:number;column:number;formula?:unknown;formulaMembership?:unknown;metadata?:unknown;
-  content?:{kind:string;value?:unknown;index?:number}};
+  content?: import('../spreadsheet/calculationTypes.js').CellContent};
 type Sheet={id:string;name:string;opaqueSource?:boolean;cells:readonly Cell[];
   columnRanges?:readonly {min:number;max:number}[];protection?:{sheet?:boolean};
   tables?:readonly {partPath:string;name:string;connectionId?:number;range:string;headerRowCount:number;totalsRowCount:number;
@@ -26,8 +27,8 @@ function dimensions({start,end}:Area){
 }
 function scalar(ast:Source,{content}:Cell){
   if(content?.kind==='sharedString' && content.index!==undefined)return ast.sharedStrings[content.index]?.text;
-  if(content?.kind==='inlineString')return (content.value as {text:string}).text;
-  return content?.value;
+  if(content?.kind==='inlineString')return xlsxInlineText(content.value);
+  return content && 'value' in content ? content.value : undefined;
 }
 
 // A release removes a query *output*. The recipe and the connection identity

@@ -1,3 +1,4 @@
+import { xlsxInlineText } from '../spreadsheet/richText.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import { sheetColumn } from '@mokrew/document/sheet-layout';
@@ -12,7 +13,7 @@ type Table = {partPath:string;displayName:string;range:string;columns:readonly {
 type Binding = {id:string;part:string;title:string;sheet:string;sheetId:string;table:Table;fields:SurveyField[]};
 type SurveySheet = {name:string;tables?:readonly Table[];opaqueSource?:boolean;id:string};
 type Workbook = {workbook?:{extensions?:{surveys?:SurveyBindings}};worksheets: ReadonlyMap<string,SurveySheet>};
-type SourceCell = {row:number;column:number;content?:{kind:string;value?:unknown;index?:number;iso?:string}};
+type SourceCell = {row:number;column:number;content?: import('../spreadsheet/calculationTypes.js').CellContent};
 type Response = {id:string;answers:string[];missing:string[]};
 
 function knownSurveys(workbook:Workbook,sheetId:unknown) {
@@ -49,12 +50,12 @@ function sourceRecords(base64:unknown, source:Binding): Response[] {
     const value=cell?.content;
     if(value?.kind==='date') return value.iso??'';
     if(value?.kind==='sharedString' && value.index!==undefined) return incoming.sharedStrings[value.index]?.text??'';
-    if(value?.kind==='inlineString') return (value.value as {text?:string})?.text??'';
+    if(value?.kind==='inlineString') return xlsxInlineText(value.value)??'';
     if(value?.kind==='formulaString'||value?.kind==='number'||value?.kind==='boolean') return String(value.value??'');
     return '';
   };
   const normalize = (text:string) => text.trim().normalize('NFKC').toLocaleLowerCase('en-US');
-  const worksheets = incoming.worksheets as ReadonlyMap<string,{opaqueSource?:boolean;cells:readonly SourceCell[]}>;
+  const worksheets = incoming.worksheets;
   for(const sheet of worksheets.values()) {
     if(sheet.opaqueSource) continue;
     const rows = byRow(sheet.cells);

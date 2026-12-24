@@ -1,3 +1,4 @@
+import { object } from '@mokrew/contracts/field-values';
 import { availableWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetColumn, sheetRange, type SheetLayout, type SheetMerge } from '@mokrew/document/sheet-layout';
@@ -105,7 +106,7 @@ export function planXlsxWorksheetSplit(sheets: readonly Sheet[], sheet: Sheet,
               {kind:'rgb',rgb:'FF'+value.slice(1).toUpperCase()}:undefined;
             const fill=color(paint.backgroundColor),ink=color(paint.color);
             if(fill)cell.style.fill={pattern:'solid',foreground:fill};
-            cell.style.font={...(cell.style.font as DocumentFields),...(ink&&{color:ink}),...(paint.fontWeight!==undefined?{bold:Number(paint.fontWeight)>=600}:{})};
+            cell.style.font={...object(cell.style.font),...(ink&&{color:ink}),...(paint.fontWeight!==undefined?{bold:Number(paint.fontWeight)>=600}:{})};
           }
           edits.push(...planForeignClipboardPaste('1900',{mode:'all',source:copy,sheet:target,cell:'A'+(destination+offset-run.first)}).commands);
         }

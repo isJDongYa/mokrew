@@ -24,7 +24,7 @@ function unsigned(value: string | undefined): number | undefined {
   if (value !== undefined && /^\d+$/u.test(value) && Number(value) <= 0xffffffff) return Number(value);
 }
 function direct(element: Element, namespace?: string, name?: string): Element[] {
-  return childOoxmlElements(element, namespace, name) as Element[];
+  return childOoxmlElements(element, namespace, name);
 }
 
 // MS-ODRAWXML 2.2.1 and 2.7.4.1. These are built-in style numbers,
@@ -72,7 +72,7 @@ export function readXlsxChartStyles(entries: import('@mokrew/document/opc/ooxml/
   const style = resolve('chartStyle', 'chartStyle'), colors = resolve('chartColorStyle', 'colorStyle');
   if (!style && !colors && !diagnostics.length) return;
   const chartStyle = style && { part: style.part, relationshipId:style.relationshipId, relationshipType:style.relationshipType, id: unsigned(attr(style.content, 'id')), components: direct(style.content, styleNamespace).map(item => {
-    const ref = (name: string) => firstOoxmlElement(item, styleNamespace, name) as Element | undefined;
+    const ref = (name: string) => firstOoxmlElement(item, styleNamespace, name);
     return { name: item.name.localName, fillIndex: unsigned(attr(ref('fillRef'), 'idx')), lineIndex: unsigned(attr(ref('lnRef'), 'idx')),
       fontIndex: attr(ref('fontRef'), 'idx') };
   }) };

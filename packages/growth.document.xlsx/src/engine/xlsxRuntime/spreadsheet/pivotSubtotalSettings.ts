@@ -125,10 +125,11 @@ function *rows(source:Source,location:object={}) {
     for(const [ordinal,item] of subtotals.entries())yield {...common,ordinal,...item};
   }
 }
-export function *pivotSubtotalRows(catalog:unknown,sheets:Iterable<unknown>) {
-  const data=catalog as {pivotTables?:Source[];pivotCacheDefinitions?:Source[]}|undefined;
+export function *pivotSubtotalRows(data:{pivotTables?:readonly Source[];pivotCacheDefinitions?:readonly Source[]}|undefined,
+  sheets:Iterable<{id:string;views?:readonly Source[]}>) {
+
   for(const part of [...data?.pivotCacheDefinitions??[],...data?.pivotTables??[]])
     yield* rows(part,{partPath:part.partPath,cacheId:part.cacheId});
-  for(const sheet of sheets as Iterable<{id:string;views?:readonly Source[]}>)
+  for(const sheet of sheets)
     for(const [view,entry] of (sheet.views??[]).entries())yield* rows(entry,{sheetId:sheet.id,view});
 }

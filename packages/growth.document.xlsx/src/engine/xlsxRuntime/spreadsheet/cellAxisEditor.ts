@@ -117,8 +117,8 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   const root = firstOoxmlElement(xml,ns,'worksheet');
   const grid = root && selectedSheetData(root, ns);
   if (!grid) throw new Error('工作表缺少单元格网格。');
-  retainXlsxRuleIdentities(root as Parameters<typeof retainXlsxRuleIdentities>[0], remaining);
-  rebaseDeletedRuleOrigins(root as Parameters<typeof rebaseDeletedRuleOrigins>[0],shift);
+  retainXlsxRuleIdentities(root, remaining);
+  rebaseDeletedRuleOrigins(root,shift);
   const moving: { element: OoxmlXmlElement; row: OoxmlXmlElement; after: Point; }[] = [];
   for (const row of resolveXlsxRows(grid,ns)) {
     if (getOoxmlAttribute(row.element,undefined,'r')===undefined) setOoxmlAttribute(row.element,key('r'),String(row.index));
@@ -145,8 +145,8 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
     grid.children.splice(grid.children.indexOf(element),1);
   }
   updateXlsxWorksheetDimension(root,grid,ns,undefined);
-  shiftXlsxRuleScopes(root as Parameters<typeof shiftXlsxRuleScopes>[0],shift);
-  rebaseReviewScopes(root as Parameters<typeof rebaseReviewScopes>[0],refs=>refs.flatMap(ref=>shiftXlsxScopeRectangles(parseXlsxCellRangeReference(ref),shift).map(address)));
+  shiftXlsxRuleScopes(root,shift);
+  rebaseReviewScopes(root,refs=>refs.flatMap(ref=>shiftXlsxScopeRectangles(parseXlsxCellRangeReference(ref),shift).map(address)));
   for (const group of childOoxmlElements(root,ns,'hyperlinks')) for (const link of childOoxmlElements(group,ns,'hyperlink')) {
     const raw=getOoxmlAttribute(link,undefined,'ref');
     if (!raw) throw new Error('Missing XLSX range reference');

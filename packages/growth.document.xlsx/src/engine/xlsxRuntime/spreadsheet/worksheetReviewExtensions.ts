@@ -12,10 +12,10 @@ export const ids={protectedRanges:'{FC87AEE6-9EDD-4A0A-B7FB-166176984837}',ignor
 type Kind=keyof typeof ids;
 const minimumRefs=8192;
 const errorFlags:readonly string[]=XLSX_IGNORED_ERROR_BOOLEAN_FIELDS;
-const make=(prefix:string,key:string,uri:string)=>ooxmlElement(ooxmlName(prefix,key,uri)) as Element;
+const make=(prefix:string,key:string,uri:string)=>ooxmlElement(ooxmlName(prefix,key,uri));
 const plain=(key:string)=>ooxmlName('',key,'');
 const attr=(item:Element,key:string):string|undefined=>getOoxmlAttribute(item,'',key);
-const nodes=(item:Element|undefined,uri?:string,key?:string):Element[]=>item?childOoxmlElements(item,uri,key) as Element[]:[];
+const nodes=(item:Element|undefined,uri?:string,key?:string):Element[]=>item?childOoxmlElements(item,uri,key):[];
 const text=(item:Element)=>item.children.flatMap(node=>node.kind==='text'||node.kind==='cdata'?[node.value]:[]).join('').trim();
 const remove=(parent:Element,item:Element)=>parent.children.splice(parent.children.indexOf(item),1);
 const invalid=(message:string):never=>{throw new Error('XLSX x14 '+message)};

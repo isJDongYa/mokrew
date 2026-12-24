@@ -319,8 +319,8 @@ function setNamespacedNumber(root: OoxmlXmlElement, element: OoxmlXmlElement, lo
             element.attributes.splice(element.attributes.indexOf(existing), 1);
         return;
     }
-    const prefix = existing?.name.prefix ?? ensureExtensionNamespace(root as Parameters<typeof ensureExtensionNamespace>[0], ADDITIONAL_CHARACTERISTICS_NAMESPACE,
-        'x14ac', (parent ? [parent, element] : [element]) as Parameters<typeof ensureExtensionNamespace>[3]);
+    const prefix = existing?.name.prefix ?? ensureExtensionNamespace(root, ADDITIONAL_CHARACTERISTICS_NAMESPACE,
+        'x14ac', (parent ? [parent, element] : [element]));
     setOoxmlAttribute(element, ooxmlName(prefix, localName, ADDITIONAL_CHARACTERISTICS_NAMESPACE), String(value));
 }
 function setOutlineManualHidden(root: OoxmlXmlElement, dimension: OoxmlXmlElement, edit: XlsxWorksheetColumnPropertiesEdit | XlsxWorksheetRowPropertiesEdit) {
@@ -333,7 +333,7 @@ function setOutlineManualHidden(root: OoxmlXmlElement, dimension: OoxmlXmlElemen
             dimension.attributes.splice(dimension.attributes.indexOf(existing), 1);
         return;
     }
-    const prefix = existing?.name.prefix ?? ensureExtensionNamespace(root as Parameters<typeof ensureExtensionNamespace>[0], xlsxOutlineVisibilityNamespace, 'mkOutline');
+    const prefix = existing?.name.prefix ?? ensureExtensionNamespace(root, xlsxOutlineVisibilityNamespace, 'mkOutline');
     setOoxmlAttribute(dimension, ooxmlName(prefix, 'manualHidden', xlsxOutlineVisibilityNamespace), '1');
 }
 function setNullableAttribute(element: OoxmlXmlElement, name: string, value: string | number | null | undefined): void {

@@ -40,7 +40,7 @@ export function applyXlsxWorkbookStructureEdit(entries: Map<string, Uint8Array>,
         deleteSheet(entries, context, edit);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-export function applyXlsxWorksheetTransferParts(entries: Map<string, Uint8Array>, source: import("./worksheetTransfer.js").WorksheetTransfer, preferred: string, position: number) {
+export function applyXlsxWorksheetTransferParts(entries: Map<string, Uint8Array>, source: import("./worksheetTransfer.js").WorksheetTransfer, preferred: string, position: number | undefined) {
     const before = workbookEditContext(entries);
     validateXlsxSheetName(preferred);
     const names = new Set<string>(before.model.sheets.map((sheet)=>sheet.name.toLocaleLowerCase('und')));

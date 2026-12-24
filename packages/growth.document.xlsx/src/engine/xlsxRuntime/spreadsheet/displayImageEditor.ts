@@ -45,12 +45,12 @@ function ensureCatalog(entries:Entries, inspection:Inspection):string {
 function exclusive(entries:Entries, inspection:Inspection, sheets:readonly Sheet[], name:string) {
     const namespace = inspection.profile.spreadsheetml;
     const mentions = (node:XmlElement) => node.children.map(n=>n.kind==='element'?'':n.value).join('').includes(name);
-    if ((findOoxmlElements(inspectXlsxPartTree(entries,inspection.parts.workbook),namespace,'definedName') as XmlElement[]).some(mentions)) return false;
+    if ((findOoxmlElements(inspectXlsxPartTree(entries,inspection.parts.workbook),namespace,'definedName')).some(mentions)) return false;
     let count = 0;
     for (const sheet of sheets) {
         if (sheet.kind!=='worksheet') continue;
         const formulas = findOoxmlElements(inspectXlsxPartTree(entries,sheet.partPath),namespace,'f');
-        for (const formula of formulas) if (mentions(formula as XmlElement) && ++count>1) return false;
+        for (const formula of formulas) if (mentions(formula) && ++count>1) return false;
     }
     return count===1;
 }
@@ -107,7 +107,7 @@ export function writeDisplayImage(entries:Entries, edit:Edit, inspection:Inspect
     const path = ensureCatalog(entries,inspection);
     const tree = readXlsxPartTree(entries,path);
     const root:XmlElement = childOoxmlElements(tree,cellImageNamespace,'cellImages')[0] as XmlElement;
-    const records:XmlElement[] = childOoxmlElements(root,cellImageNamespace,'cellImage') as XmlElement[];
+    const records:XmlElement[] = childOoxmlElements(root,cellImageNamespace,'cellImage');
     const nodes = records.map(record=>displayImageNodes(record,profile));
     const original = old && records[nodes.findIndex(node=>node.name===old.imageId)];
     if (old && !original) throw new Error('Missing cell image record');
@@ -141,7 +141,7 @@ export function writeDisplayImage(entries:Entries, edit:Edit, inspection:Inspect
     embed.value = linkWorksheetImage(entries,path,media,profile);
     for (const transform of findOoxmlElements(record,profile.drawingml,'xfrm')) {
         const ext = childOoxmlElements(transform,profile.drawingml,'ext')[0];
-        if (ext) { attr(ext as XmlElement,'cx',String(width*9525)); attr(ext as XmlElement,'cy',String(height*9525)); }
+        if (ext) { attr(ext,'cx',String(width*9525)); attr(ext,'cy',String(height*9525)); }
     }
     writeXlsxPartTree(entries,path,tree);
     if (old && reuse) unlinkUnused(entries,root,inspection,old);
@@ -163,7 +163,7 @@ export function clearDisplayImage(entries:Entries, sheetId:string, cell:string, 
     if (exclusive(entries,inspection,sheets,old.imageId)) {
         const tree = readXlsxPartTree(entries,old.catalogPart);
         const root:XmlElement = childOoxmlElements(tree,cellImageNamespace,'cellImages')[0] as XmlElement;
-        const record = (childOoxmlElements(root,cellImageNamespace,'cellImage') as XmlElement[])
+        const record = (childOoxmlElements(root,cellImageNamespace,'cellImage'))
             .find((node:XmlElement)=>displayImageNodes(node,inspection.profile).name===old.imageId);
         if (!record) throw new Error('Missing cell image record');
         root.children.splice(root.children.indexOf(record),1);

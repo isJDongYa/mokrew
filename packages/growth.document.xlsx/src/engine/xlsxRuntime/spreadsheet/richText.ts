@@ -416,7 +416,7 @@ function validatePhoneticRuns(runs: readonly Pick<XlsxPhoneticRunModel, 'start' 
     }
 }
 function parseColor(element: OoxmlXmlElement): XlsxRichTextColor {
-    const color = parseXlsxStyleColor(element, 'rich text color') as Exclude<XlsxRichTextColor,{kind:'rgb'}> | {kind:'rgb'; rgb:string; tint?:number};
+    const color = parseXlsxStyleColor(element, 'rich text color');
     if (color.kind !== 'rgb') return color;
     const { rgb, ...source } = color;
     return Object.freeze({ ...source, argb: rgb });
@@ -598,4 +598,8 @@ function isPhoneticType(value: string): value is XlsxPhoneticType {
 }
 function isPhoneticAlignment(value: string): value is XlsxPhoneticAlignment {
     return value === 'noControl' || value === 'left' || value === 'center' || value === 'distributed';
+}
+
+export function xlsxInlineText(value: XlsxRichStringModel | XlsxRichStringEdit): string {
+    return 'text' in value ? value.text : value.runs.map(run=>run.text).join('');
 }

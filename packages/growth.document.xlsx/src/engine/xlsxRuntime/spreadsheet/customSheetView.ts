@@ -98,7 +98,7 @@ function parseCustomSheetView(entries: OoxmlArchiveEntries, element: OoxmlXmlEle
     return Object.freeze({
         id: `${context.stableSheetId}:custom-view:${encodeURIComponent(normalizedGuid)}`,
         index, guid, scale, colorId,
-        showDataTypeIcons: readDataTypeIcons(element as Parameters<typeof readDataTypeIcons>[0]),
+        showDataTypeIcons: readDataTypeIcons(element),
         showPageBreaks: bool(element, 'showPageBreaks', false),
         showFormulas: bool(element, 'showFormulas', false),
         showGridLines: bool(element, 'showGridLines', true),

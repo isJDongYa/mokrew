@@ -31,7 +31,7 @@ const roots = new Map([
 const officeRole = /^(?:http:\/\/purl\.oclc\.org\/ooxml\/officeDocument|http:\/\/schemas\.openxmlformats\.org\/officeDocument\/2006)\/relationships\/(.+)$/u;
 const attr = (node: Element | undefined, name: string): string | undefined => getOoxmlAttribute(node,'',name);
 const children = (node: Element | undefined, name: string): Element[] =>
-  node ? childOoxmlElements(node,node.name.namespaceUri,name) as Element[] : [];
+  node ? childOoxmlElements(node,node.name.namespaceUri,name) : [];
 const child = (node: Element | undefined, name: string) => children(node,name)[0];
 
 function unique<T>(seen: Set<T>, key: T, label: string, path: string) {

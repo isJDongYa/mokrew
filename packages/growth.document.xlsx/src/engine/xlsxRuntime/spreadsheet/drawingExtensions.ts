@@ -9,9 +9,9 @@ const chartExRel='http://schemas.microsoft.com/office/2014/relationships/chartEx
 const chartExType='application/vnd.ms-office.chartex+xml';
 const standardChartType='application/vnd.openxmlformats-officedocument.drawingml.chart+xml';
 const mc=ns.markupCompatibility;
-const child=(e:Element|undefined,uri:string,key:string)=>e&&firstOoxmlElement(e,uri,key) as Element|undefined;
-const list=(e:Element|undefined,uri?:string,key?:string)=>e?childOoxmlElements(e,uri,key) as Element[]:[];
-const attribute=(e:Element|undefined,name:string,uri='')=>getOoxmlAttribute(e,uri,name) as string|undefined;
+const child=(e:Element|undefined,uri:string,key:string)=>e&&firstOoxmlElement(e,uri,key);
+const list=(e:Element|undefined,uri?:string,key?:string)=>e?childOoxmlElements(e,uri,key):[];
+const attribute=(e:Element|undefined,name:string,uri='')=>getOoxmlAttribute(e,uri,name);
 const alternate=(e:Element|undefined)=>e?.name.namespaceUri===mc&&e.name.localName==='AlternateContent';
 const payload=(frame:Element|undefined,art:string)=>child(child(frame,art,'graphic'),art,'graphicData');
 const isDiagram=(e:Element,dgm:string)=>attribute(e,'uri')===dgm||Boolean(child(e,dgm,'relIds'));

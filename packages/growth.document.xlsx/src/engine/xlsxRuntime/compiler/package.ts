@@ -38,7 +38,7 @@ export function compileXlsxArchive(ast: WorkbookSnapshot, sourceEntries: Readonl
   // A caller may supply only the opaque resources. Reinsert reconstructed
   // XML in source order without forcing deferred binary members to load.
   const indexed=detached ? cloneOoxmlResources(resources,paths) : resources;
-  const entries = materializeXlsxWorkbookAst(ast, indexed, options) as Map<string, Uint8Array>;
+  const entries = materializeXlsxWorkbookAst(ast, indexed, options);
   if (mode === 'full') {
     for (const part of ast.source.xmlParts.values()) {
       // A semantic edit can already have emitted a different version of the part.
@@ -55,7 +55,7 @@ export function compileXlsxArchive(ast: WorkbookSnapshot, sourceEntries: Readonl
   }
   inspect?.(output);
   const started=archiveMetrics.hasSubscribers ? performance.now() : undefined;
-  const bytes=writeOoxmlArchive(output,{adaptive:true}) as Buffer;
+  const bytes=writeOoxmlArchive(output,{adaptive:true});
   if(started!==undefined)archiveMetrics.publish({ms:performance.now()-started,bytes:bytes.length});
   return bytes;
 }

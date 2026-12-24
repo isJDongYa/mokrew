@@ -22,7 +22,7 @@ type Catalog={partPath?:string;byName:ReadonlyMap<string,Picture|Problem>};
 export type DisplayImageBinding={imageId?:string;mode?:number;derived?:boolean;picture?:Picture;issue?:Problem};
 
 const nodes=(parent:Tree|undefined,uri:string,name:string):XmlElement[]=>
-  parent ? childOoxmlElements(parent,uri,name) as XmlElement[] : [];
+  parent ? childOoxmlElements(parent,uri,name) : [];
 function one(parent:Tree|undefined,uri:string,name:string){
   const children=nodes(parent,uri,name);
   return children.length===1 ? children[0] : undefined;
@@ -32,7 +32,7 @@ export function displayImageNodes(record:XmlElement,profile:Profile){
   const pic=one(record,xdr,'pic');
   const info=one(one(pic,xdr,'nvPicPr'),xdr,'cNvPr');
   const blip=one(one(pic,xdr,'blipFill'),profile.drawingml,'blip');
-  return {info,blip,name:getOoxmlAttribute(info,'','name') as string|undefined};
+  return {info,blip,name:getOoxmlAttribute(info,'','name')};
 }
 
 export function readDisplayImages(entries:Pick<ReadonlyMap<string,Uint8Array>,'has'>, graph:Graph,

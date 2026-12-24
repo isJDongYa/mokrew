@@ -42,7 +42,7 @@ function readCompatibility(bytes: Uint8Array, part: string) {
   const lines = [0, ...Array.from(text.matchAll(/\r\n|[\r\n]/gu), match => match.index + match[0].length)];
   const locations = new WeakMap<Element, Range>();
   const attributeLocations = new WeakMap<Attribute, AttributeRange>();
-  const ast = parseOoxmlXml(text, part, { locations, attributeLocations }) as { children: Node[] };
+  const ast = parseOoxmlXml(text, part, { locations, attributeLocations });
   const traces: RecordRow[] = [];
   const preserved = new WeakSet<Attribute>();
   let diagnostic: string | undefined;
@@ -96,7 +96,7 @@ function readCompatibility(bytes: Uint8Array, part: string) {
     }
   }
   try {
-    processMarkupCompatibility(ast as Parameters<typeof processMarkupCompatibility>[0], SUPPORTED_XLSX_NAMESPACES, {
+    processMarkupCompatibility(ast, SUPPORTED_XLSX_NAMESPACES, {
       validateOrder: true, validateDirectives: true,
       onPreserve(_element: Element, attribute?: Attribute) {
         if (attribute) preserved.add(attribute);

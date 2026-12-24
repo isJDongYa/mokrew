@@ -47,7 +47,7 @@ import { withoutExcelRevisionPointer } from './compiler/revisionPointer.js';
 import { materializeXlsxWorkbookAst } from './compiler/workbook.js';
 import { compileXlsxArchive, recompressXlsxArchive, xlsxCompileReport } from './compiler/package.js';
 import { projectXlsxWorkbookAst, readXlsxWorkbookAstPage } from './render/workbookProjection.js';
-import { exposeXlsxSnapshot } from './ast/workbookAst.js';
+import { exposeXlsxSnapshot, exposeXlsxChange } from './ast/workbookAst.js';
 import { readWorkbookView } from './render/workbenchProjection.js';
 import { readXlsxAgentSelection, readXlsxAgentView } from './ast/agentView.js';
 import { readXlsxRangeSharing } from './ast/shareRange.js';
@@ -676,7 +676,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
       const objectSeed = objectIdentities.usedSeed();
       const replayCommand = baseAst !== before.ast || objectSeed
         ? { kind: replayWithIdentities, command:stored, ceiling, ...(objectSeed ? { objectSeed } : {}) } : replacement ? stored : undefined;
-      return exposeXlsxSnapshot({ ...result, summary, revision: historyOffset+cursor,generation:validationGeneration,
+      return exposeXlsxChange({ ...result, summary, revision: historyOffset+cursor,generation:validationGeneration,
         status:book.current.workbook.calculation?.calculationCompleted===false ? 'calculation-pending':'success',
         ...(replacement ? {replacedLast:true} : {}),
         ...(replayCommand ? { replayCommand } : {}) });

@@ -75,15 +75,15 @@ export function xlsxPainterTargets(rows:readonly Row[],request:DocumentFields):{
 }
 
 /** Distinct existing text for the cell menu. This is independent of a validation rule. */
-export function xlsxColumnEntries(rows:readonly Row[], request:DocumentFields, tables:readonly unknown[]) {
+export function xlsxColumnEntries(rows:readonly Row[], request:DocumentFields, tables:readonly {range?:string;headerRowCount?:number;totalsRowCount?:number;totalsRowShown?:boolean}[]) {
   const cell=typeof request.cell==='string'?sheetAddress(request.cell):undefined;
   if(!cell)throw new RangeError('Invalid cell address');
   const {row,column}=cell;
   const entries=new Map<number,string>();
   let first=1,last:number=sheetLimits.rows;
   let contained=false;
-  for(const item of tables){
-    const table=item as {range?:string;headerRowCount?:number;totalsRowCount?:number;totalsRowShown?:boolean};
+  for(const table of tables){
+
     const area=table.range&&sheetRange(table.range);
     if(!area || row<area.start.row || row>area.end.row || column<area.start.column || column>area.end.column)continue;
     first=area.start.row+(table.headerRowCount??1);

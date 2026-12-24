@@ -532,7 +532,7 @@ function serializeXlsxHeaderFooterContent(edit: XlsxHeaderFooterContentEdit): st
     if (!isList(sections))
         throw new TypeError('XLSX header/footer sections must be an array');
     return sections.map((section) => {
-        const prefix = HEADER_FOOTER_CODE_BY_POSITION[section.position as keyof typeof HEADER_FOOTER_CODE_BY_POSITION];
+        const prefix = HEADER_FOOTER_CODE_BY_POSITION[section.position];
         if (!prefix || !isList(section.tokens))
             throw new TypeError('XLSX header/footer section is invalid');
         return `&${prefix}${section.tokens.map(serializeHeaderFooterToken).join('')}`;

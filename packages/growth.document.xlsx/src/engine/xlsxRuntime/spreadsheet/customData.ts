@@ -27,8 +27,8 @@ export const customDataPropsType='application/vnd.openxmlformats-officedocument.
 const dataType='application/binary';
 const x14=ns.spreadsheet2010DataValidation;
 const connectionExtensions=new Set(['{D79990A0-CA42-45E3-83F4-45C500A0EAA5}','{DE250136-89BD-433C-8126-D09CA5730AF9}']);
-const child=(node:XmlElement,uri:string,key?:string)=>childOoxmlElements(node,uri,key) as XmlElement[];
-const attr=(node:XmlElement,key:string)=>getOoxmlAttribute(node,'',key) as string|undefined;
+const child=(node:XmlElement,uri:string,key?:string)=>childOoxmlElements(node,uri,key);
+const attr=(node:XmlElement,key:string)=>getOoxmlAttribute(node,'',key);
 const extraAttr=(node:XmlElement,allowed?:string)=>node.attributes.some(({name})=>
   name.namespaceUri!==ns.xmlns&&(!!name.namespaceUri||name.localName!==allowed));
 const nonblank=(node:XmlElement)=>node.children.some(n=>(n.kind==='text'||n.kind==='cdata')&&n.value.trim());
@@ -38,7 +38,7 @@ export const isMsXlsxPartType=(mime:string)=>mime===modelType||mime===customData
 const target=(link:Link)=>itemAt(link.resolvedTarget.split(/[?#]/u,1), 0);
 function xmlRoot(entries:Entries,path:string) {
   const tree=processMarkupCompatibility(inspectXlsxPartTree(entries,path),SUPPORTED_XLSX_NAMESPACES);
-  return childOoxmlElements(tree,undefined,undefined)[0] as XmlElement|undefined;
+  return childOoxmlElements(tree,undefined,undefined)[0];
 }
 
 // §2.6.66 and §2.6.34 require Xstrings, not GUIDs. Decode once before
@@ -57,11 +57,11 @@ function properties(entries:Entries,path:string) {
   if(!root||root.name.namespaceUri!==x14||root.name.localName!=='datastoreItem')throw new Error('expected x14:datastoreItem');
   const storageId=identifier(attr(root,'id'));
   if(extraAttr(root,'id'))throw new Error('unexpected datastoreItem attribute');
-  const children=childOoxmlElements(root,undefined,undefined) as XmlElement[];
+  const children=childOoxmlElements(root,undefined,undefined);
   const list=children[0];
   if(nonblank(root)||children.length>1||list&&(list.name.namespaceUri!==x14||list.name.localName!=='extLst'||nonblank(list)||extraAttr(list)))
     throw new Error('expected at most one x14:extLst');
-  const exts=list?childOoxmlElements(list,undefined,undefined) as XmlElement[]:[];
+  const exts=list?childOoxmlElements(list,undefined,undefined):[];
   // x14:extLst is typed as x:CT_ExtensionList in §5.4. Keep its extension
   // payload opaque instead of walking it for additional storage identifiers.
   if(exts.some(ext=>ext.name.namespaceUri!==ns.spreadsheetml||ext.name.localName!=='ext'||

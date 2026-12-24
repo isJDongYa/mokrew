@@ -259,7 +259,7 @@ export function branchSummary(part:XlsxXmlPart|undefined) {
           rows++;
           for(const cell of resolveXlsxCells(row.element,row.index,root.name.namespaceUri)){
             if(cells.has(cell.address))complete=false;
-            cells.set(cell.address,cell.element as Element);
+            cells.set(cell.address,cell.element);
           }
         }
       }catch{complete=false}

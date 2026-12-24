@@ -19,7 +19,7 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
   const { ns, prefix, root, area } = chart;
   const child = (parent: Element | undefined, local: string) => parent && firstOoxmlElement(parent, ns, local);
   const children = (parent: Element, local?: string) => childOoxmlElements(parent, ns, local);
-  const attr = (element: Element | undefined, name = 'val') => getOoxmlAttribute(element, '', name) as string | undefined;
+  const attr = (element: Element | undefined, name = 'val') => getOoxmlAttribute(element, '', name);
   const value = (element: Element | undefined, name: string) => attr(child(element, name));
   const set = (element: Element, value: string | number) => setOoxmlAttribute(element, ooxmlName('', 'val', ''), String(value));
   const node = (local: string, val?: string | number, parts: Element[] = []): Element => {

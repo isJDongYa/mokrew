@@ -17,7 +17,7 @@ export function openXlsxPackage(input: Uint8Array, limits = {}, signal?:AbortSig
     signal?.throwIfAborted();
     physicalEntries.push(Object.freeze(entry));
   },'reuse-large',deferResources ? (name:string,size:number)=>size>=128*1024 &&
-    /\.(?:png|jpe?g|gif|bmp|webp|emf|wmf|tiff?|mp[34]|wav|bin)$/iu.test(name) : undefined) as Map<string, Uint8Array>;
+    /\.(?:png|jpe?g|gif|bmp|webp|emf|wmf|tiff?|mp[34]|wav|bin)$/iu.test(name) : undefined);
   return { entries, physicalEntries: Object.freeze(physicalEntries) };
 }
 
@@ -38,7 +38,7 @@ export function readXlsxPackageSource(entries: ReadonlyMap<string, Uint8Array>, 
   const relationships: XlsxSourceRelationship[] = [];
   const incoming = new Map<string, number>();
   for (const set of model.relationshipSets) {
-    const path = set.relationshipPart as string;
+    const path = set.relationshipPart;
     const part = read(path);
     const spans = relationshipSpans(part);
     for (const row of set.relationships) {
@@ -58,7 +58,7 @@ export function readXlsxPackageSource(entries: ReadonlyMap<string, Uint8Array>, 
     }
   }
   const parts = [...entries.keys()].sort().map(path => {
-    const contentType = ooxmlContentTypeForPart(model.contentTypes, path) as string | undefined;
+    const contentType = ooxmlContentTypeForPart(model.contentTypes, path);
     const declaration = path === '[Content_Types].xml' ? 'container' : model.contentTypes.overrideKeys?.has(opcPartComparisonKey(path))
       ? 'Override' : contentType ? 'Default' : 'missing';
     const compressedSha256 = prior ? baseline.get(path)?.compressedSha256 :
@@ -98,7 +98,7 @@ export function readXlsxPackageSource(entries: ReadonlyMap<string, Uint8Array>, 
     parts: Object.freeze(parts),
     relationships: Object.freeze(relationships),
     diagnostics: Object.freeze(relationships.filter(({ issue }) => issue !== undefined)),
-    signatureParts: Object.freeze(model.specialParts.signatures as string[]),
+    signatureParts: Object.freeze(model.specialParts.signatures),
     xmlParts: readonlyXlsxXmlParts(xmlParts),
   });
 }

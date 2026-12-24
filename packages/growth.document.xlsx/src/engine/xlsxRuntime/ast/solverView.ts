@@ -34,7 +34,7 @@ const isReferenceExpression = new Set(['reference', 'range', 'union', 'intersect
 const formulaKinds = new Set(['normal', 'shared']);
 const relations = new Set<Relation>(['le', 'eq', 'ge', 'integer', 'binary', 'different']);
 const membership = new Set<Relation>(['integer', 'binary', 'different']);
-const numeric = (value: unknown) => typeof value === 'number' && Number.isFinite(value);
+const numeric = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const closeEnough = (left: number, right: number) => Math.abs(left - right) <= 1e-6 * Math.max(1, Math.abs(left), Math.abs(right));
 
 export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEnvironment?: XlsxFormulaEnvironment) {
@@ -239,7 +239,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
       } else if (!cell?.formula && !cell?.formulaMembership && !cell?.metadata) {
         const content=cell?.content;
         if (!content || content.kind==='blank') value={...zero(),blank:true};
-        else if (content.kind==='number' && numeric(content.value)) value=zero(content.value as number);
+        else if (content.kind==='number' && numeric(content.value)) value=zero(content.value);
         else throw new Error(`Solver formula references a non-numeric cell: ${ref.cell}`);
       } else throw new Error(`Solver cannot vary a data table or array formula: ${ref.cell}`);
       cache.set(key,value);

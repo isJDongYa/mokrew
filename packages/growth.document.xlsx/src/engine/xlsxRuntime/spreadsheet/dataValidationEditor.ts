@@ -65,7 +65,7 @@ export function applyXlsxSetDataValidationEdit(entries: Map<string, Uint8Array>,
     if (edit.validationId !== undefined && !existing) {
         throw new Error(`XLSX data validation was not found: ${edit.validationId}`);
     }
-    edit = validationTarget(context.model, edit, existing) as XlsxSetDataValidationEdit;
+    edit = validationTarget(context.model, edit, existing);
     const worksheet = openWorksheet(entries, context.sheet.partPath, context.spreadsheetNamespace);
     retainXlsxValidationIdentities(worksheet.root, context.spreadsheetNamespace, context.model.dataValidations);
     const replace = existing?.source === edit.source;

@@ -105,7 +105,7 @@ export function applyXlsxWorksheetViewStateEdit(entries: Map<string, Uint8Array>
     if (edit.selections !== undefined)
         setSelections(view, target.namespaceUri, edit.selections);
     if (edit.showDataTypeIcons !== undefined) {
-        setDataTypeIcons(view as Parameters<typeof setDataTypeIcons>[0], edit.showDataTypeIcons);
+        setDataTypeIcons(view, edit.showDataTypeIcons);
     }
     return Object.freeze(writeXlsxPartTree(entries, target.partPath, document) ? [target.partPath] : []);
 }

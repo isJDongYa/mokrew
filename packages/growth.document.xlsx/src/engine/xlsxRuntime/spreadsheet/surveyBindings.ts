@@ -30,8 +30,8 @@ const x15='http://schemas.microsoft.com/office/spreadsheetml/2010/11/main';
 const types=new Set(['checkBox','choice','date','time','multipleLinesOfText','number','singleLineOfText']);
 const formats=new Set(['generalDate','longDate','shortDate','longTime','shortTime','generalNumber','standard','fixed','percent','currency']);
 const positions=new Set(['absolute','fixed','relative','static','inherit']);
-const attr=(e:Element,name:string)=>getOoxmlAttribute(e,'',name) as string|undefined;
-const children=(e:Element,uri?:string,key?:string)=>childOoxmlElements(e,uri,key) as Element[];
+const attr=(e:Element,name:string)=>getOoxmlAttribute(e,'',name);
+const children=(e:Element,uri?:string,key?:string)=>childOoxmlElements(e,uri,key);
 const named=(e:Element,name:string)=>children(e,x15,name)[0];
 const unsigned=(raw:string|undefined)=>integer(raw,false);
 function integer(raw:string|undefined,signed:boolean){
@@ -117,7 +117,7 @@ function question(e:Element,columns:Map<number,Column>):Question {
 }
 function surveyRoot(entries:Entries,part:string,uri:string,name:string):Element {
   const tree=processMarkupCompatibility(inspectXlsxPartTree(entries,part),SUPPORTED_XLSX_NAMESPACES);
-  const root=childOoxmlElements(tree,uri,name)[0] as Element|undefined;
+  const root=childOoxmlElements(tree,uri,name)[0];
   if(!root)throw new Error('expected '+name+' root');
   return root;
 }

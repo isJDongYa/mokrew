@@ -68,7 +68,7 @@ export function convertSpreadsheetAliases(element:Element, sourceNamespace:strin
   }
   if (element.name.localName!=='border') return;
   for (const [oldName,newName] of [['left','start'],['right','end']] as const) {
-    const side = childOoxmlElements(element,sourceNamespace,oldName)[0] as Element | undefined;
+    const side = childOoxmlElements(element,sourceNamespace,oldName)[0];
     if (!side) continue;
     if (childOoxmlElements(element,sourceNamespace,newName).length) {
       throw new Error('border has both '+oldName+' and '+newName);
@@ -92,7 +92,7 @@ function isoBound(serial:number, dateSystem:string) {
 // counterpart. Monthly/quarterly categories have no stored range. The
 // above/below-average threshold is a number, never a serial calendar day.
 export function convertDynamicFilter(element:Element, dateSystem:string) {
-  const read = (key:string) => getOoxmlAttribute(element,'',key) as string|undefined;
+  const read = (key:string) => getOoxmlAttribute(element,'',key);
   const type = read('type');
   if (!type || !XLSX_DYNAMIC_FILTER_TYPES.includes(type)) throw new Error('invalid dynamicFilter type '+(type ?? '<missing>'));
   if (type==='null') {

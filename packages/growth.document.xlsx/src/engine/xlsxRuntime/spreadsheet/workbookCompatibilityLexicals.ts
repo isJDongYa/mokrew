@@ -34,8 +34,8 @@ export type WorkbookCompatibilityAst = {
   }>;
 };
 
-const read = (node: unknown,key:string) => getOoxmlAttribute(node as OoxmlElementSource,'',key);
-const authored = (node: unknown,keys:readonly string[]) => keys.map(key=>[key,read(node,key)] as const);
+const read = (node: OoxmlElementSource | undefined,key:string) => getOoxmlAttribute(node,'',key);
+const authored = (node: OoxmlElementSource | undefined,keys:readonly string[]) => keys.map(key=>[key,read(node,key)] as const);
 
 export function inspectWorkbookCompatibilityLexicals(entries:Entries, relationships:readonly WorkbookPackageRelationship[],
   layout:Layout,profile:Profile,ast:WorkbookCompatibilityAst,signal?:AbortSignal):WorkbookCompatibilityLexical[] {
@@ -144,7 +144,7 @@ export function inspectWorkbookCompatibilityLexicals(entries:Entries, relationsh
         add('text-source',link.resolved,read(connection,'name')??'textPr',[
           ...authored(text,['sourceFile','fileType','characterSet','codePage','firstRow','prompt','delimited','decimal','thousands',
             'tab','space','comma','semicolon','consecutive','qualifier','delimiter']),
-          ...((fields&&childOoxmlElements(fields,ns,'textField'))??[]).map((field:unknown,index:number)=>
+          ...((fields&&childOoxmlElements(fields,ns,'textField'))??[]).map((field,index:number)=>
             ['textField '+(index+1),[read(field,'type'),read(field,'position')].filter(Boolean).join(' · ')] as const),
         ]);
       }

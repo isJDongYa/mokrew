@@ -50,7 +50,7 @@ function capability(token:string) {
 }
 function authoredFunctions(formula: string,issue?:{name:string;dependency?:string}): string[] {
   try {
-    const tokens = tokenizeXlsxFormula(formula) as readonly { type: string; value: string }[];
+    const tokens = tokenizeXlsxFormula(formula);
     const calls=tokens.filter((token,index)=>token.type==='identifier' && tokens[index+1]?.value==='(');
     const titles=calls.map(token=>token.value).filter(name=>prefixedFunction.test(name) || capability(name)
       || !issue?.dependency && name.toUpperCase()===issue?.name.toUpperCase());

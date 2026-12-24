@@ -12,14 +12,14 @@ export type Sheet={id:string;name:string;kind:string;partPath:string};
 export type Profile={spreadsheetml:string;documentRelationships:string};
 export type Part={sourcePart:string;partPath:string;relationshipId:string};
 export type Issue={partPath:string;relationshipId:string;reason:string;severity:'error'|'ignored';cell?:string;scriptIndex?:number};
-export const attr=(e:Element,key:string,uri='')=>getOoxmlAttribute(e,uri,key) as string|undefined;
-export const children=(e:Element,uri?:string,key?:string)=>childOoxmlElements(e,uri,key) as Element[];
+export const attr=(e:Element,key:string,uri='')=>getOoxmlAttribute(e,uri,key);
+export const children=(e:Element,uri?:string,key?:string)=>childOoxmlElements(e,uri,key);
 export const text=(e:Element)=>e.children.map(n=>n.kind==='text'||n.kind==='cdata'?n.value:'').join('');
 
 export function xmlRoot(entries:Archive,path:string,namespace:string,key:string,extraNamespace?:string):Element {
   const supported=extraNamespace?new Set([...SUPPORTED_XLSX_NAMESPACES,extraNamespace]):SUPPORTED_XLSX_NAMESPACES;
   const tree=processMarkupCompatibility(inspectXlsxPartTree(entries,path),supported);
-  const root=childOoxmlElements(tree,namespace,key)[0] as Element|undefined;
+  const root=childOoxmlElements(tree,namespace,key)[0];
   if(!root)throw new Error('expected '+key+' root');
   return root;
 }

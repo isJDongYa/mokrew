@@ -25,7 +25,7 @@ export function sortPagedRecords(pages:XlsxRowPages,edit:Sort,signal?:AbortSigna
     const values=edit.keys.map(key=>{
       const cell=itemAt(cells, key.column-1);
       if(cell.formula || cell.content?.kind!=='number') throw new Error('Paged sort requires numeric input keys');
-      return cell.content.value as number;
+      return cell.content.value;
     });
     records.push({row,values});
   }

@@ -236,7 +236,7 @@ export function richSortAnchors(tree:object) {
   if(!root || (root.name.namespaceUri!==OOXML_NAMESPACE.spreadsheetml &&
       root.name.namespaceUri!==OOXML_NAMESPACE.strictSpreadsheetml))return owned;
   const first=(parent:Element|undefined,label:string):Element|undefined=>
-    (parent && childOoxmlElements(parent,root.name.namespaceUri,label)[0]) as Element;
+    (parent && childOoxmlElements(parent,root.name.namespaceUri,label)[0]);
   const group=first(root,'customSheetViews');
   const views:Element[]=group ? childOoxmlElements(group,root.name.namespaceUri,'customSheetView') : [];
   for(const host of [root,...views]){

@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -15,7 +16,7 @@ const x = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 
 const supported = new Set([...SUPPORTED_XLSX_NAMESPACES, ns]);
 
-type Graph = {contentTypes: unknown; relationshipSets: readonly {sourcePart: string; relationships: readonly {
+type Graph = {contentTypes: OoxmlContentTypesModel; relationshipSets: readonly {sourcePart: string; relationships: readonly {
   id:string; type:string; targetMode:string; resolvedTarget:string;
 }[]}[]};
 type RecordFields = {index:number; entries:readonly {key:string; valueType:string; value:unknown}[]};
@@ -94,7 +95,8 @@ function bind(value:RecordFields, bags:readonly RecordFields[], styles:readonly 
   if (!format) return undefined;
   if (format.valueType !== 'supportingPropertyBagReference')
     throw new Error('XLSX rich style _Format must refer to a supporting property bag');
-  const bagIndex = (format.value as {index:number}).index;
+  if(!isObject(format.value)||typeof format.value.index!=='number') throw new Error('Invalid XLSX style bag index');
+  const bagIndex = format.value.index;
   const bag = bags[bagIndex];
   if (!bag) throw new Error('XLSX rich style missing _Format bag '+bagIndex);
   const fields = new Set(value.entries.map(field => field.key));
@@ -120,7 +122,7 @@ export function parseXlsxRichStyles(entries:ReadonlyMap<string,Uint8Array>, mode
   const partPath = link.resolvedTarget;
   if (links.length !== 1 || !bagsPart || !context.bagStructuresPart || !context.dataPart || !context.structurePart
     || link.targetMode !== 'Internal' || !partPath || !entries.has(partPath)
-    || ooxmlContentTypeForPart(model.contentTypes as OoxmlContentTypesModel,partPath)?.toLowerCase() !== XLSX_RICH_STYLES_CONTENT_TYPE.toLowerCase())
+    || ooxmlContentTypeForPart(model.contentTypes,partPath)?.toLowerCase() !== XLSX_RICH_STYLES_CONTENT_TYPE.toLowerCase())
     throw new Error('XLSX rich style relationship or content type is invalid: '+partPath);
   const tree = processMarkupCompatibility(inspectXlsxPartTree(entries, partPath), supported);
   const root = tree.children.find((child:{kind:string}) => child.kind === 'element') as Element|undefined;

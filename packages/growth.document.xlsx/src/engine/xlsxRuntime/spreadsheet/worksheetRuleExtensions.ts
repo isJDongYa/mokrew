@@ -12,8 +12,8 @@ const known=new Map([
   ['dataValidations','{CCE6A557-97BC-4B89-ADB6-D9C93CAAB3DF}'],
   ['sparklineGroups','{05C60535-1F16-4FD2-B633-F4F36F0B64E0}'],
 ]);
-const children=(e:Element|undefined,ns?:string,key?:string)=>e?childOoxmlElements(e,ns,key) as Element[]:[];
-const attr=(e:Element,key:string)=>getOoxmlAttribute(e,'',key) as string|undefined;
+const children=(e:Element|undefined,ns?:string,key?:string)=>e?childOoxmlElements(e,ns,key):[];
+const attr=(e:Element,key:string)=>getOoxmlAttribute(e,'',key);
 const text=(e:Element)=>e.children.map(c=>c.kind==='text'||c.kind==='cdata'?c.value:'').join('').trim();
 function invalid(message:string):never{throw new Error('XLSX worksheet extension: '+message)}
 function flag(e:Element,key:string){

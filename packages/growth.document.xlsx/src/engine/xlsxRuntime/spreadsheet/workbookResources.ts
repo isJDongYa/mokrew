@@ -27,7 +27,7 @@ export function parseXlsxWorkbookResourceCatalog(entries: OoxmlArchiveEntries, i
     if (volatileLinks.length>1) throw new Error('XLSX workbook has multiple volatileDependencies parts');
     const volatilePath = volatileLinks.length && requiredInternalTarget(entries,itemAt(volatileLinks, 0),'volatileDependencies');
     const volatileDependencies = volatilePath && parseVolatileDependencies(
-        semanticPartRoot(entries,volatilePath,inspection,'volTypes') as Parameters<typeof parseVolatileDependencies>[0],volatilePath,itemAt(volatileLinks, 0).id,sheets);
+        semanticPartRoot(entries,volatilePath,inspection,'volTypes'),volatilePath,itemAt(volatileLinks, 0).id,sheets);
     const pivotCachesElement = firstOoxmlElement(workbookRoot, inspection.profile.spreadsheetml, 'pivotCaches');
     const pivotCaches = childOoxmlElements(pivotCachesElement ?? workbookRoot, inspection.profile.spreadsheetml, 'pivotCache').map((element) => parsePivotCache(entries, inspection, relationships, element));
     const webPublishObjects = parseXlsxWebPublishItems(
@@ -190,7 +190,7 @@ function parseConnections(entries: OoxmlArchiveEntries, inspection: XlsxPackageI
             refreshOnLoad: parseBoolean(element, 'refreshOnLoad', false),
             saveData: parseBoolean(element, 'saveData', false),
             keepAlive: parseBoolean(element, 'keepAlive', false),
-            ...(text && {textImport:readTextSettings(text as Parameters<typeof readTextSettings>[0])}),
+            ...(text && {textImport:readTextSettings(text)}),
             ...(encodings.length > 1 ? { conflictingTextEncodings: Object.freeze(encodings) } : {}),
             ...(database ? {
                 source: Object.freeze({

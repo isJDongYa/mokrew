@@ -17,7 +17,7 @@ const DEFAULT_AUDIT_BUDGETS = Object.freeze({
 export function auditXlsxWorkbook(entries: OoxmlArchiveEntries, options: {budgets?: Record<string, number>} = {}) {
     const limits = auditBudgets(options.budgets);
     const packageModel = readXlsxPackageGraph(entries);
-    const workbook = parseXlsxWorkbookModel(entries as Map<string, Uint8Array<ArrayBufferLike>>);
+    const workbook = parseXlsxWorkbookModel(entries);
     const worksheets = workbook.sheets.filter(({ kind }: { kind: string }) => kind === 'worksheet').map(({ id }: { id: string }) => parseXlsxWorksheetModel(entries, id));
     const styles = parseXlsxStylesModel(entries);
     const allCells = worksheets.flatMap(({ cells }) => cells);

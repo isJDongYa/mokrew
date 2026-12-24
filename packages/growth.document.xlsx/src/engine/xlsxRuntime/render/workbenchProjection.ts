@@ -1,3 +1,4 @@
+import { shape, finite, optional, flag } from '@mokrew/contracts/response-checks';
 import { itemAt, strings, isObject } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import type { WorkbookDisplayWindow } from './workbookTarget.js';
@@ -66,6 +67,11 @@ function localScope(scope: {kind:'workbook'}|{kind:'sheet';sheetId:string}) {
   return scope.kind === 'sheet' ? scope.sheetId : undefined;
 }
 type WorkbookAst = import('../spreadsheet/spreadsheetTypes.js').SpreadsheetSnapshot;
+const viewportInput=shape<Parameters<typeof sheetDrawingHit>[3]>({
+  zoom:finite,width:finite,height:finite,scrollX:finite,scrollY:finite,rightToLeft:optional(flag),
+  frozen:shape({row:finite,column:finite}),
+});
+const pointInput=shape<Parameters<typeof sheetDrawingHit>[4]>({x:finite,y:finite});
 const cached = new WeakMap<WorkbookAst, Map<string, ReturnType<typeof sheetView>>>();
 
 function addressRange(sheets: readonly Sheet[], source: Sheet | undefined, address: unknown) {
@@ -128,8 +134,8 @@ function sheetDrawings(ast: WorkbookAst, sheet: Sheet, drawings: NonNullable<Wor
       const table=source?.tables?.find(item=>item.numericId===link?.tableId);
       const columnId=table?.columns.findIndex(item=>item.id===link?.tableColumn)??-1;
       if (link && view && table?.filter && source && columnId>=0) {
-        const choices=(worksheet:unknown)=>xlsxFilterChoices(worksheet as Parameters<typeof xlsxFilterChoices>[0],columnId,ast.sharedStrings??[],ast.conditionalStyles,
-          ()=>undefined,ast.workbook.properties.dateSystem,table.id,ast as typeof ast & Parameters<typeof xlsxFilterChoices>[7]).choices as {key:string;label:string;selected:boolean;count:number}[];
+        const choices=(worksheet:Parameters<typeof xlsxFilterChoices>[0])=>xlsxFilterChoices(worksheet,columnId,ast.sharedStrings??[],ast.conditionalStyles,
+          ()=>undefined,ast.workbook.properties.dateSystem,table.id,ast).choices;
         const visible=new Set(choices(source).filter(item=>item.count>0).map(item=>item.key.toLocaleLowerCase('und')));
         const all=choices({...source,tables:[{...table,filter:{...table.filter,columns:table.filter.columns.filter(col=>col.columnId===columnId)}}]});
         const items=all.map((item,index)=>({...item,index,value:item.label||null,noData:!visible.has(item.key.toLocaleLowerCase('und'))}));
@@ -325,7 +331,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: import('../spreadshe
   const byIndex = pages ? new IndexedViewRows(pages,rows) : new Map(rows.map(row => [row.index, row]));
   // Table filter edits can invalidate the criteria without rebuilding the styled preview.
   const tables=(preview?.tables ?? []).map(value=>{
-    const previewTable=value as DocumentFields;
+    const previewTable=value;
     const live=model?.tables?.find(table=>table.id===previewTable.id);
     return live ? {...previewTable,filter:live.filter} : previewTable;
   });
@@ -340,7 +346,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: import('../spreadshe
     hiddenDrawings:model?.drawings?.filter(d=>d.hidden).map(d=>({id:d.id,name:d.name,hidden:true}))??[],
     drawings: sheetDrawings(ast, sheet, preview?.drawings ?? [], visibleIndices), sparklines, review: preview?.review,
     spills: pages ? [] : model?.cells.flatMap(cell => {
-      const formula = cell.formula as { kind: string; range?: { reference: string } } | undefined;
+      const formula = cell.formula;
       if (formula?.kind !== 'dynamicArray' || !formula.range) return [];
       const anchor = byIndex.get(cell.row)?.cells.find(item => item.ref === cell.reference);
       return [{ anchor: cell.reference, range: formula.range.reference, blocked: anchor?.textKind === 'error' && anchor.value === '#SPILL!' }];
@@ -447,14 +453,14 @@ function workbookFormulaProjection(ast: WorkbookAst, formulaEnvironment?: XlsxFo
     const issue = formulaIssue(result,String(key),ast.worksheets);
     if (issue) issues.set(String(key),issue);
   }
-  const diagnostics = result.diagnostics as readonly {kind:string;sheetId:string;cell:string}[];
+  const diagnostics = result.diagnostics;
   for(const item of diagnostics){
     if(!['iteration-limit','circular-reference'].includes(item.kind)||typeof item.cell!=='string')continue;
     const split=item.cell.lastIndexOf('!');
     const sheet=ast.worksheets.get(item.cell.slice(0,split));
     if(!sheet)continue;
     const limit=item.kind==='iteration-limit';
-    const count=(item as {iterations?:number}).iterations;
+    const count=(item).iterations;
     issues.set(item.cell,{state:'cached',code:limit?'ITERATION_LIMIT':'CIRCULAR',source:sheet.name+item.cell.slice(split),
       name:limit?'迭代未收敛'+(count===undefined?'':' ('+count+')'):'循环引用'});
   }
@@ -604,17 +610,17 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const printView = readWorkbookView(ast,{view:'print',sheet:capture.sheet.id,page:1,range:capture.coordinates,image:true},metrics,formulaEnvironment) as Record<string,unknown>;
     const width = Number(printView.width), height = Number(printView.height);
     if (width>4096 || height>4096) throw new RangeError('The camera rectangle exceeds 4,096 pixels');
-    const point = (value: unknown) => {
-      const raw = value as {row?:number;column?:number;rowOffset?:number;columnOffset?:number} | undefined;
+    const point = (raw: {row?:number;column?:number;rowOffset?:number;columnOffset?:number} | undefined) => {
+
       return {x:view.axes.columns.offset(raw?.column ?? 1)+(raw?.columnOffset ?? 0),
         y:view.axes.rows.offset(raw?.row ?? 1)+(raw?.rowOffset ?? 0)};
     };
     const origin = point(capture.range.start);
     const cameraDrawings = view.outline.drawings.flatMap(drawing => {
       if (drawing.id===request.drawingId || drawing.control || drawing.emptyGeometry) return [];
-      const anchor = drawing.anchor as {kind:string; x?:number; y?:number; from?:unknown;to?:unknown;width?:number;height?:number};
+      const anchor = drawing.anchor;
       const start = anchor.kind==='absolute' ? {x:anchor.x ?? 0,y:anchor.y ?? 0} : point(anchor.from);
-      const end = point(anchor.to);
+      const end = anchor.kind==='twoCell' ? point(anchor.to) : start;
       const position = {x:start.x-origin.x,y:start.y-origin.y,width:anchor.kind==='twoCell' ? end.x-start.x : anchor.width ?? 0,
         height:anchor.kind==='twoCell' ? end.y-start.y : anchor.height ?? 0};
       if (position.width<=0 || position.height<=0 || position.x>=width || position.y>=height
@@ -648,15 +654,15 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     return tableStyleSample(table,request.style,view.byIndex,ast.textResources);
   }
   if (request.view==='drawing-hit') {
-    const viewport=request.viewport as Parameters<typeof sheetDrawingHit>[3];
-    const point=request.point as Parameters<typeof sheetDrawingHit>[4];
-    if (!viewport?.frozen || !point) throw new RangeError('Missing drawing viewport');
+    const {viewport,point}=request;
+
+    if (!viewportInput(viewport) || !pointInput(point)) throw new RangeError('Invalid drawing viewport');
     const drawings=view.outline.drawings;
     for(let i=drawings.length-1;i>=0;i--) {
       const drawing=itemAt(drawings, i);
       if (!drawing.anchor || drawing.hidden || drawing.emptyGeometry) continue;
-      const tree=drawing.tree as {transform?:{rotation?:number}}|undefined;
-      const hit=sheetDrawingHit(view.axes,drawing.anchor as Parameters<typeof sheetDrawingHit>[1],
+      const tree=drawing.tree;
+      const hit=sheetDrawingHit(view.axes,drawing.anchor,
         Number(drawing.rotation??tree?.transform?.rotation??0),viewport,point);
       if(hit) return {hit:{...hit,id:drawing.id,kind:drawing.kind,index:i,resourceDiagnostic:drawing.resourceDiagnostic}};
     }
@@ -677,13 +683,18 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
       parseXlsxHeaderFooterContent(raw),number,count,name,images,kind,variant);
     return {number,count,header:sections(header,'header'),footer:sections(footer,'footer')};
   }
-  if (request.view === 'filter-values') return xlsxFilterChoices(ast.worksheets.get(String(request.sheet)) as NonNullable<ReturnType<typeof ast.worksheets.get>> & Parameters<typeof xlsxFilterChoices>[0],request.columnId as number,
+  if (request.view === 'filter-values') {
+    const sheet=ast.worksheets.get(String(request.sheet));
+    if(!sheet)return {choices:[]};
+    if(typeof request.columnId!=='number')throw new RangeError('Invalid worksheet filter column');
+    return xlsxFilterChoices(sheet,request.columnId,
     ast.sharedStrings ?? [],ast.conditionalStyles,(row, column) => {
       const cell = view.byIndex.get(row)?.cells.find(cell=>cell.column===column);
       const format = cell?.style?.numberFormat;
       return cell && {value:String(cell.value ?? ''),style:{numberFormat:typeof format === 'string' ? format : undefined}};
     },
-    ast.workbook.properties.dateSystem, request.tableId as string,ast as typeof ast & Parameters<typeof xlsxFilterChoices>[7]);
+    ast.workbook.properties.dateSystem, typeof request.tableId==='string'?request.tableId:'',ast);
+  }
   if (request.view === 'selection-summary') {
     const manual=manualCalculationPending(ast,ast.workbook.calculation,view.outline.id);
     const model = ast.worksheets.get(view.outline.id);
@@ -726,12 +737,12 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const model = ast.worksheets.get(view.outline.id);
     if (!model || model.opaqueSource) throw new Error('XLSX worksheet is unavailable');
     if (view.outline.protection?.sheet === true) throw new Error('工作表受保护，无法合并单元格。');
-    const {range,destructive:covered}=describeXlsxMergeRange(model,request.range as string);
+    const {range,destructive:covered}=describeXlsxMergeRange(model,typeof request.range==='string'?request.range:'');
     if(request.variant==='join'||request.variant==='equal'){
       const vertical=range.start.row!==range.end.row;
       const cells=model.cells.filter(cell=>cell.row>=range.start.row&&cell.row<=range.end.row&&
         cell.column>=range.start.column&&cell.column<=range.end.column&&
-        (cell.content!==undefined||cell.formula!==undefined||('metadata' in cell&&!!(cell.metadata as DocumentFields|undefined)?.richValue)));
+        (cell.content!==undefined||cell.formula!==undefined||('metadata' in cell&&!!(cell.metadata)?.richValue)));
       const source=cells.map(cell=>{
         const preview=view.byIndex.get(cell.row)?.cells.find(c=>c.column===cell.column);
         if(!preview)throw new Error('不能读取选区内的源单元格。');
@@ -786,7 +797,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const destructive=request.variant==='rows'?covered.filter((cell:{column:number})=>cell.column!==range.start.column):covered;
     const hidden = sheetHiddenDimensions(view.outline.layout,range.start,range.end);
     return { range:range.reference, anchor:range.startCell, count:destructive.length, hiddenRows:hidden.rows, hiddenColumns:hidden.columns,
-      contents:(destructive as {reference:string; row:number}[]).slice(0,6).map(cell => {
+      contents:(destructive).slice(0,6).map(cell => {
         const preview = view.byIndex.get(cell.row)?.cells.find(value => value.ref === cell.reference);
         return { cell:cell.reference, value:String((preview?.formula ? preview.formulaBarValue ?? '='+preview.formula : preview?.value) ?? '').slice(0,48) };
       }) };
@@ -794,10 +805,10 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
   if (request.view === 'selection-sort' || request.view === 'selection-region') {
     const model = ast.worksheets.get(view.outline.id);
     if (request.view==='selection-region' && request.columnEntries===true) return xlsxColumnEntries(view.rows,request,view.outline.tables);
-    const authored: unknown[] = [...view.outline.tables.map(table => (table as { range?: string }).range), model?.autoFilter?.reference];
+    const authored: unknown[] = [...view.outline.tables.map(table => (table).range), model?.autoFilter?.reference];
     if (request.view === 'selection-sort') {
       if(model && request.palette===true && typeof request.range==='string')
-        return xlsxSortPalette(model,ast,request.range,request.column as number,request.hasHeader===true);
+        return xlsxSortPalette(model,ast,request.range,typeof request.column==='number'?request.column:NaN,request.hasHeader===true);
       if(!request.sortDialog)authored.push(model?.sortState?.reference);
     }
     // A partial selection inside a structured table sorts all its records.
@@ -808,7 +819,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     if(selected.length===1) {
       const {start,end}=itemAt(selected, 0);
       for(const entry of view.outline.tables) {
-        const reference=(entry as {range?:string}).range;
+        const reference=(entry).range;
         const bounds=reference&&sheetRange(reference);
         if(!bounds||start.row>bounds.end.row||end.row<bounds.start.row||
           start.column>bounds.end.column||end.column<bounds.start.column)continue;
@@ -825,10 +836,11 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const hasHeader=authored.includes(proposal.expanded||proposal.range)||firstValues.length>0&&
       (!request.sortDialog||!!area&&firstValues.length===area.end.column-area.start.column+1)&&firstValues.every(c=>
       !c.formula&&c.textKind!=='number'&&c.textKind!=='date'&&c.textKind!=='boolean');
-    const owner=tableRange ? model?.tables?.find(table=>(table as DocumentFields).range===tableRange) as DocumentFields|undefined : undefined;
+    const owner=tableRange ? model?.tables?.find(table=>table.range===tableRange) : undefined;
     const state=request.sortDialog ? (owner
-      ? owner.sortState??(owner.filter as DocumentFields|undefined)?.sortState
-      : model?.sortState??model?.autoFilter?.sortState) as DocumentFields|undefined : undefined;
+      ? owner.sortState??owner.filter?.sortState
+      : model?.sortState??model?.autoFilter?.sortState) : undefined;
+
     const saved=state&&isList(state.conditions)?{
       ...state,conditions:state.conditions.map(key=>{
         if (!isObject(key)) throw new Error('Invalid XLSX sort condition');

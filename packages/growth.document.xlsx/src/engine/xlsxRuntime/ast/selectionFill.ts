@@ -1,3 +1,4 @@
+import { xlsxInlineText } from '../spreadsheet/richText.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetAxes, sheetColumn, sheetLimits, sheetRange, type SheetLayout } from '@mokrew/document/sheet-layout';
@@ -17,7 +18,7 @@ type FillSheet = {
   opaqueSource?:boolean; format?:SheetLayout; columnRanges?:SheetLayout['columns'];
   rows:readonly {index:number;hidden?:boolean;height?:number}[];
   cells:readonly (Address & {reference:string; formula?:{text?:string;kind:string}; formulaMembership?:unknown;
-    metadata?:unknown; content?:{kind:string;value?:unknown;iso?:string;index?:number;code?:string}})[];
+    metadata?:unknown; content?: import('../spreadsheet/calculationTypes.js').CellContent})[];
   cellPresentations?:ReadonlyMap<string,{effectiveStyleIndex:number;resolvedStyle?:{numberFormat?:{code?:string}}}>;
 };
 type FillWorkbook = {
@@ -400,8 +401,8 @@ export function planXlsxAstFill(ast:FillWorkbook, request:DocumentFields) {
       const code=override?.format.source ?? sheet.cellPresentations?.get(cell.reference)?.resolvedStyle?.numberFormat?.code;
       const date=content?.kind==='date' && content.iso;
       const rawValue=content?.kind==='sharedString' ? ast.sharedStrings?.[content.index ?? -1]?.text :
-        content?.kind==='inlineString' ? (content.value as {text:string}).text :
-        content?.kind==='error' ? content.code : date ? xlsxIsoDateSerial(date,dateSystem) : content?.value;
+        content?.kind==='inlineString' ? xlsxInlineText(content.value) :
+        content?.kind==='error' ? content.code : date ? xlsxIsoDateSerial(date,dateSystem) : content && 'value' in content ? content.value : undefined;
       const textKind=date ? 'number' : ['inlineString','formulaString','sharedString'].includes(content?.kind ?? '') ? 'text' : content?.kind;
       const temporal=content?.kind==='number' && code ? xlsxCellDisplayPresentation(content,code,dateSystem).temporal : undefined;
       row.cells.push({row:index,column:cell.column,rawValue,textKind,temporal,

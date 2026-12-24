@@ -356,7 +356,7 @@ function openWorksheet(entries: Map<string, Uint8Array>, sheetId: string) {
 function finishWorksheet(entries: Map<string, Uint8Array>, context: ReturnType<typeof openWorksheet>): readonly string[] {
     if (!writeXlsxPartTree(entries, context.partPath, context.document))
         return Object.freeze([]);
-    return Object.freeze([context.partPath]) as string[];
+    return Object.freeze([context.partPath]);
 }
 function insertWorksheetElement(root: OoxmlXmlElement, namespaceUri: string, element: OoxmlXmlElement): void {
     const order = requireWorksheetChildOrder(element.name.localName);

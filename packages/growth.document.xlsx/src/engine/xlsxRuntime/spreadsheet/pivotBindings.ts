@@ -43,8 +43,8 @@ type Entries = ReadonlyMap<string,Uint8Array>;
 const officeRole = /^(?:http:\/\/purl\.oclc\.org\/ooxml\/officeDocument|http:\/\/schemas\.openxmlformats\.org\/officeDocument\/2006)\/relationships\/(.+)$/u;
 const roles = ['pivotTable','pivotCacheDefinition','pivotCacheRecords'];
 const content = new Map(roles.map(role=>['application/vnd.openxmlformats-officedocument.spreadsheetml.'+role+'+xml',role]));
-const kids = (node:Element,key:string) => childOoxmlElements(node,node.name.namespaceUri,key) as Element[];
-const attr = (node:Element,key:string,ns='') => getOoxmlAttribute(node,ns,key) as string|undefined;
+const kids = (node:Element,key:string) => childOoxmlElements(node,node.name.namespaceUri,key);
+const attr = (node:Element,key:string,ns='') => getOoxmlAttribute(node,ns,key);
 function root(entries:Entries,path:string):Element {
     const node=inspectXlsxPartTree(entries,path).children.find((item:{kind:string})=>item.kind==='element') as Element|undefined;
     return node ?? invalid(path,'missing root');
@@ -105,7 +105,7 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
         invalid(parts.workbook,'expected one nonempty pivotCaches group');
     const extended=workbookPivotGroups(main,profile,parts.workbook);
     const declarations=[...groups.flatMap(group=>kids(group,'pivotCache')),...extended.olap,...extended.external];
-    const timeline=xlsxTimelineCacheDeclarations(main,profile.spreadsheetml) as Element[];
+    const timeline=xlsxTimelineCacheDeclarations(main,profile.spreadsheetml);
     const ids=new Map<number,Cache>(), byRel=new Map(caches.map(cache=>[cache.relationshipId,cache]));
     const claimed=new Set<string>(), timelineOnly=new Set<string>();
     for (const node of [...declarations,...timeline]) {

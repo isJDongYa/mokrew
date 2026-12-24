@@ -1,3 +1,4 @@
+import { shape, text as stringField, list, choice, valuesOf, isObject, optional, flag } from '@mokrew/contracts/response-checks';
 import { itemAt } from '@mokrew/contracts/field-values';
 import {isList} from './array.js';
 import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
@@ -233,10 +234,18 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
     localNames:[...localNames.values()].map(({name,formula,hidden})=>({name,formula:remap(formula),hidden}))};
 }
 
+const relationship=shape<Relationship>({id:stringField,type:stringField,target:stringField,targetMode:choice('Internal','External')});
+const transferPart=shape<TransferPart>({name:stringField,contentType:stringField,base64:stringField,relationships:list(relationship)});
+const localName=shape<WorksheetTransfer['localNames'][number]>({name:stringField,formula:stringField,hidden:optional(flag)});
+const worksheetTransfer=shape<WorksheetTransfer>({
+  name:stringField,namespace:stringField,root:stringField,parts:list(transferPart),sourceDateSystem:choice('1900','1904'),
+  styles:valuesOf(isObject),differentials:valuesOf(stringField),calendar:valuesOf(isObject),localNames:list(localName),
+});
+
 export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:DocumentFields):readonly string[] {
-  const transfer=command.transfer as WorksheetTransfer | undefined;
-  if (!transfer || !isList(transfer.parts) || !transfer.parts.length || transfer.parts.length>limits.parts
-      || typeof transfer.name!=='string' || !['1900','1904'].includes(transfer.sourceDateSystem)) throw new Error('缺少有效的原生工作表复制内容。');
+  const transfer=command.transfer;
+  if (!worksheetTransfer(transfer) || !transfer.parts.length || transfer.parts.length>limits.parts)
+        throw new Error('缺少有效的原生工作表复制内容。');
   const before = snapshotXlsxPartState(entries);
   const workbook=inspectXlsxPackage(entries);
   if (workbook.profile.spreadsheetml!==transfer.namespace) throw new Error('请将两个工作簿另存为相同的 OOXML 一致性格式后再复制工作表。');
@@ -253,8 +262,9 @@ export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:D
   const viewCount=Math.max(1,parseXlsxWorkbookModel(entries).views.length);
   const preferred=typeof command.name==='string' ? command.name : transfer.name;
   if (command.state!==undefined && command.state!=='visible' && command.state!=='hidden') throw new Error('无效的工作表可见状态。');
-  const created=applyXlsxWorksheetTransferParts(entries,transfer,preferred,command.position as number);
-  for (const name of created.parts as Set<string>) {
+  if(command.position!==undefined && typeof command.position!=='number')throw new Error('无效的工作表位置。');
+  const created=applyXlsxWorksheetTransferParts(entries,transfer,preferred,command.position);
+  for (const name of created.parts) {
     if (!name.endsWith('.xml')) continue;
     const document=readXlsxPartTree(entries, name);
     visitOoxmlElements(document,(element:Tree)=>{

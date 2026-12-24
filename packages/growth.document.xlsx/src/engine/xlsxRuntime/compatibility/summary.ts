@@ -1,3 +1,4 @@
+import { xlsxInlineText } from '../spreadsheet/richText.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import {formulaProfile} from './profiles.js';
 import {worksheetBranchRisk} from '../ast/worksheetBranches.js';
@@ -8,7 +9,7 @@ import {formulaText} from '../spreadsheet/formulaCalculation.js';
 
 type FormulaCell={reference:string;row:number;column:number;formula?:{kind:string;text:string;role?:string};formulaMembership?:unknown;
   metadata?:{richValue?:{type?:string;localImage?:{partPath:string;contentType:string;alt?:string}}};
-  content?:{kind:string;code?:string;value?:unknown;index?:number}};
+  content?: import('../spreadsheet/calculationTypes.js').CellContent};
 type Workbook={source?:XlsxPackageSource;workbook:PivotWorkbook;
   sharedStrings:readonly {text?:string}[];worksheets:ReadonlyMap<string,{partPath?:string;cells:readonly FormulaCell[];opaqueSource?:unknown;
     reviewConversations?:readonly {reference?:string;messages:readonly {personId?:string}[]}[];
@@ -43,7 +44,7 @@ export function compatibilityPage(ast:Workbook,query:Query,signal?:AbortSignal){
       if(!f){
         const content=cell.content;
         const text=content?.kind==='sharedString'&&content.index!==undefined?ast.sharedStrings[content.index]?.text:
-          (content?.value as {text?:string}|undefined)?.text;
+          content?.kind==='inlineString'? xlsxInlineText(content.value) : undefined;
         if(typeof text==='string'&&/^=(?:_xlfn\.)?RANK\.(?:AVG|EQ)\(/iu.test(text))
           items.push({sheetId:id,cell:cell.reference,issues:[{name:'RANK',risk:'formula-like-text',severity:'critical'}]});
         continue;

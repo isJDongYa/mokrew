@@ -26,7 +26,7 @@ export type RichWebImage = WebSlot & {
 // suffix or the order of entries in a .rels file, is the value's identifier.
 function records(root:Element,name:string) {
   let ended=false;
-  return (childOoxmlElements(root, undefined, undefined) as Element[]).filter((element:Element)=>{
+  return (childOoxmlElements(root, undefined, undefined)).filter((element:Element)=>{
     if(element.name.namespaceUri!==root.name.namespaceUri)return false;
     if(!ended && element.name.localName==='extLst'){ended=true;return false}
     if(ended || element.name.localName!==name)
@@ -81,7 +81,7 @@ export function richImageReader(entries:ReadonlyMap<string,Uint8Array>,model:Mod
         const current=order.indexOf(key);
         if(current<=prior)throw new Error('XLSX unexpected web image field '+key);
         prior=current;
-        const relation=resolve(child as Element);
+        const relation=resolve(child);
         const link=Object.freeze({relationshipId:relation.id,target:relation.target});
         if(key==='blip'){
           if(relation.type!==profile.documentRelationships+'/image')
@@ -107,20 +107,29 @@ export function richImageReader(entries:ReadonlyMap<string,Uint8Array>,model:Mod
 
   function bind<T extends RecordValue>(value:T,local:ImageSlot[],web:WebSlot[]) {
     for(const entry of value.entries){
-      if(entry.key.startsWith('_rvRel') && (entry.valueType!=='integer'||!local[entry.value as number]))
+      if(entry.key.startsWith('_rvRel') && (entry.valueType!=='integer'||typeof entry.value!=='number'||!local[entry.value]))
         throw new Error('XLSX rich value relationship index is invalid: '+entry.key);
     }
     if(value.type!=='_localImage' && value.type!=='_webimage')return value;
     const fields=new Map(value.entries.map(field=>[field.key,field]));
-    function read<T>(key:string,kind:string) {
+    function read(key:string,kind:'string'):string|undefined;
+    function read(key:string,kind:'integer'|'number'):number|undefined;
+    function read(key:string,kind:'boolean'):boolean|undefined;
+    function read(key:string,kind:'integer'|'number'|'boolean'|'string') {
       const field=fields.get(key);
-      if(field && field.valueType!==kind)throw new Error('XLSX invalid rich image field type '+key);
-      return field?.value as T|undefined;
+      if(!field)return;
+      const value=field.value;
+      if(field.valueType===kind){
+        if(kind==='boolean' && typeof value==='boolean')return value;
+        if(kind==='string' && typeof value==='string')return value;
+        if((kind==='integer'||kind==='number') && typeof value==='number')return value;
+      }
+      throw new Error('XLSX invalid rich image field type '+key);
     }
-    const alt=read<string>('Text','string');
-    const origin=read<number>('CalcOrigin','integer');
+    const alt=read('Text','string');
+    const origin=read('CalcOrigin','integer');
     if(value.type==='_localImage'){
-      const index=read<number>('_rvRel:LocalImageIdentifier','integer');
+      const index=read('_rvRel:LocalImageIdentifier','integer');
       if(index===undefined)throw new Error('XLSX missing rich local image identifier');
       const picture=local[index]?.picture;
       if(!picture){
@@ -130,15 +139,17 @@ export function richImageReader(entries:ReadonlyMap<string,Uint8Array>,model:Mod
       }
       return Object.freeze({...value,localImage:Object.freeze({...picture,...(alt?{alt}:{})})});
     }
-    const id=read<number>('WebImageIdentifier','integer');
+    const id=read('WebImageIdentifier','integer');
     const slot=id===undefined?undefined:web[id];
     if(!slot)throw new Error('XLSX invalid web image identifier');
-    const sizing=read<number>('ImageSizing','integer');
+    const sizing=read('ImageSizing','integer');
     if(sizing!==undefined && (sizing<0||sizing>3))throw new Error('XLSX invalid web image sizing mode');
-    read('Attribution','supportingPropertyBagReference');
+    const attribution=fields.get('Attribution');
+    if(attribution && attribution.valueType!=='supportingPropertyBagReference')
+      throw new Error('XLSX invalid rich image field type Attribution');
     const webImage:RichWebImage=Object.freeze({...slot,alt,sizing,origin,
-      computed:read<boolean>('ComputedImage','boolean'),
-      height:read<number>('ImageHeight','number'),width:read<number>('ImageWidth','number')});
+      computed:read('ComputedImage','boolean'),
+      height:read('ImageHeight','number'),width:read('ImageWidth','number')});
     return Object.freeze({...value,webImage});
   }
   return {slots,webSlots,bind,issues};

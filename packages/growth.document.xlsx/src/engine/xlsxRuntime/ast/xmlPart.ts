@@ -30,7 +30,7 @@ export function createXlsxXmlPartDraft(part: XlsxXmlPart) {
   const source = sources.get(part.tree);
   if (source) {
     const locations = new WeakMap<object, XlsxSourceSpan>();
-    copyLocations(part.tree as XmlNode, tree, source.locations, locations);
+    copyLocations(part.tree, tree, source.locations, locations);
     sources.set(tree, { bytes: source.bytes, locations });
   }
   return { tree, commit: () => changedXlsxXmlPart(part.path, tree) };

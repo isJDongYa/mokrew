@@ -4,10 +4,10 @@ type Line={index:number;size:number};
 type Page={rows:Line[];columns:Line[];scale:number;rightToLeft:boolean};
 type Point={column:number;row:number;columnOffset?:number;rowOffset?:number};
 type Anchor={from?:Point;to?:Point;x?:number;y?:number;width?:number;height?:number};
-type Drawing={emptyGeometry?:boolean;tree?:unknown;chart?:unknown;id?:unknown;kind?:unknown;name?:unknown;anchor?:unknown;resourceId?:unknown;crop?:unknown;printObject?:unknown};
+type Drawing={emptyGeometry?:boolean;tree?:unknown;chart?:unknown;id?:unknown;kind?:unknown;name?:unknown;anchor?:Anchor;anchorSource?:{printsWithSheet?:boolean};resourceId?:unknown;crop?:unknown;printObject?:unknown};
 
 function printable(drawing:Drawing){
-  const flags=(drawing as {anchorSource?:{printsWithSheet?:boolean}}).anchorSource;
+  const flags=drawing.anchorSource;
   return !drawing.emptyGeometry&&drawing.printObject!==false&&flags?.printsWithSheet!==false;
 }
 
@@ -17,7 +17,7 @@ export function printExtent(axes:Axes,sheet:{drawings:readonly Drawing[];maxRow:
   let {maxRow,maxColumn}=sheet;
   for(const drawing of sheet.drawings){
     if(!drawing.anchor||!printable(drawing))continue;
-    const {start,width,height}=sheetDrawingBox(axes,drawing.anchor as Anchor);
+    const {start,width,height}=sheetDrawingBox(axes,drawing.anchor);
     if(!(width>0&&height>0))continue;
     maxColumn=Math.max(maxColumn,axes.columns.at(Math.max(0,start.x+width-1e-6)));
     maxRow=Math.max(maxRow,axes.rows.at(Math.max(0,start.y+height-1e-6)));
@@ -50,7 +50,7 @@ export function pageObjects(page:Page,axes:Axes,drawings:readonly Drawing[]){
   const top=(point:Point)=>axes.rows.offset(point.row)+(point.rowOffset??0);
   const result: Array<Pick<Drawing,'tree'|'chart'|'id'|'name'|'kind'|'resourceId'|'crop'> & {left:number;top:number;width:number;height:number;sourceWidth:number;sourceHeight:number;clipX:number;clipY:number}>=[];
   for(const drawing of drawings){
-    const anchor=drawing.anchor as Anchor|undefined;
+    const anchor=drawing.anchor;
     if(!anchor || !printable(drawing)) continue;
     const x=anchor.from?left(anchor.from):anchor.x??0;
     const y=anchor.from?top(anchor.from):anchor.y??0;

@@ -43,7 +43,7 @@ export function parseXlsxWorksheetDataValidations(root: OoxmlXmlElement, stableS
     const baseContainers = childOoxmlElements(root, spreadsheetNamespace, 'dataValidations');
     if (baseContainers.length > 1)
         throw new Error('Duplicate XLSX dataValidations element');
-    const x14Containers = worksheetRulePayloads(root as Parameters<typeof worksheetRulePayloads>[0], 'dataValidations');
+    const x14Containers = worksheetRulePayloads(root, 'dataValidations');
     if (x14Containers.length > 1)
         throw new Error('Duplicate XLSX x14 dataValidations extension');
     const validations: XlsxDataValidationModel[] = [];

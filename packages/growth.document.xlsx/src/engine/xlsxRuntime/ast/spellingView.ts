@@ -5,7 +5,7 @@ import { selectionRanges } from './selectionView.js';
 
 type SpellingRun={text:string;preserveSpace?:boolean;properties?:import('../spreadsheet/spreadsheetTypes.js').XlsxRichTextRunProperties};
 type CellText = { kind?: string; text?: string; runs?:readonly SpellingRun[]; phoneticRuns?: readonly unknown[]; phoneticProperties?: unknown };
-type Cell = { reference:string; row:number; column:number; content?: { kind:string; index?:number; value?:unknown };
+type Cell = { reference:string; row:number; column:number; content?: import('../spreadsheet/calculationTypes.js').CellContent;
   formula?: unknown; formulaMembership?:unknown; metadata?:unknown };
 type Annotation={cell:string;text:string;writable:boolean;runs?:SpellingRun[];noteId?:string;author?:string;commentId?:string};
 type Model = {
@@ -70,8 +70,8 @@ export function readXlsxSpelling(ast: Workbook, request: DocumentFields) {
     if (cursor<=after || cell.formula || cell.formulaMembership || cell.metadata || !covers(cell)) continue;
     const content=cell.content;
     const source=content?.kind==='sharedString' && content.index!==undefined ? ast.sharedStrings?.[content.index]
-      : content?.kind==='inlineString' ? content.value as CellText : undefined;
-    if (!source?.text || source.phoneticRuns?.length || source.phoneticProperties) continue;
+      : content?.kind==='inlineString' ? content.value : undefined;
+    if (!source || !('text' in source) || !source.text || source.phoneticRuns?.length || source.phoneticProperties) continue;
     const runs=request.richText===true&&source.kind==='rich'?spellingRuns(source):undefined;
     if (source.kind!=='plain'&&!runs) continue;
     if (mergeBounds.some(range=>range.topLeftCell!==cell.reference && intersectsSheetMerge(range,cell.row,cell.column,cell.row,cell.column))) continue;

@@ -1189,7 +1189,7 @@ export function applyXlsxGroupDrawings(entries: Map<string, Uint8Array>, edit: {
         const group=xdr('grpSp',[],[
             xdr('nvGrpSpPr',[],[xdr('cNvPr',[unqualified('id',id),unqualified('name','组合 '+id)]),xdr('cNvGrpSpPr')]),
             xdr('grpSpPr',[],[a('xfrm',[],[offset('off',0,0),extent('ext',width,height),offset('chOff',0,0),extent('chExt',width,height)])]),
-            ...nodes as OoxmlXmlElement[]
+            ...nodes
         ]);
         for(const anchor of anchors) root.splice(root.indexOf(anchor),1);
         root.splice(pos,0,makeAnchor({x,y,width,height},group));
@@ -2134,7 +2134,7 @@ function writeChartPart(entries: Map<string, Uint8Array>,part: string,document: 
             if(n.kind!=='element'||!replaced.has(n))return [n];
             const id=Number(getOoxmlAttribute(firstOoxmlElement(n,ns,'idx'),'','val'));
             const series=structuredClone(n);
-            if(excluded.size)projectSelectedPoints(series as OoxmlXmlElement,ns,excluded,c15);
+            if(excluded.size)projectSelectedPoints(series,ns,excluded,c15);
             if(hidden.has(id)){filtered.push(series);return []}
             return [series];
         });

@@ -108,7 +108,7 @@ export type Worksheet = {
   ignoredErrors?: readonly {id:string;index:number;ranges:readonly string[];misleadingFormat?:boolean}[];
   protection?: {sheet?:boolean};protectedRanges?:ProtectedRanges;
   opaqueSource?: boolean; dimension?: { reference: string };
-  views?: readonly { id?:string; showDataTypeIcons?:boolean; pane?: import('../spreadsheet/spreadsheetTypes.js').XlsxWorksheetPaneModel; selections?:readonly ViewSelection[] }[];
+  views?: readonly { subtotalExtensions?:ReturnType<typeof import('../spreadsheet/pivotSubtotalSettings.js').pivotSubtotalSettings>['subtotalExtensions']; id?:string; showDataTypeIcons?:boolean; pane?: import('../spreadsheet/spreadsheetTypes.js').XlsxWorksheetPaneModel; selections?:readonly ViewSelection[] }[];
   customViews?: readonly {id?:string;guid?:string;showDataTypeIcons?:boolean;selection?:ViewSelection;autoFilter?:FilterInfo}[]; autoFilter?:FilterInfo; sortState?:FilterSort;
   mergedRanges?: readonly { id: string; reference: string; topLeftCell: string }[];
   tables?: readonly (Structure & { partPath?:string; range?:string|{reference:string};
@@ -355,10 +355,10 @@ function insideRange(item: Coordinates, range: Pick<Range,"start"|"end">) {
 
 function queryRange(reference:string): Range {
   const columns = /^([a-z]{1,3}):([a-z]{1,3})$/iu.exec(reference);
-  if (columns) return parseXlsxCellRangeReference(columns[1]+'1:'+columns[2]+sheetLimits.rows) as Range;
+  if (columns) return parseXlsxCellRangeReference(columns[1]+'1:'+columns[2]+sheetLimits.rows);
   const rows = /^([1-9]\d*):([1-9]\d*)$/u.exec(reference);
-  if (rows) return parseXlsxCellRangeReference('A'+rows[1]+':XFD'+rows[2]) as Range;
-  return parseXlsxCellRangeReference(reference) as Range;
+  if (rows) return parseXlsxCellRangeReference('A'+rows[1]+':XFD'+rows[2]);
+  return parseXlsxCellRangeReference(reference);
 }
 
 function *cellsInRange(worksheet: Worksheet, range: Range) {
@@ -445,13 +445,14 @@ function descriptor(item: object) {
         truncated = true;
         break;
       }
-      const child = visit((v as Fields)[key],depth+1);
+      const child = visit(fieldOf(v,key) ? v[key] : undefined,depth+1);
       if (array) values.push(child);
       else fields.push([key,child]);
     }
     return array ? values : Object.fromEntries(fields);
   };
-  const result = visit(item,0) as Fields;
+  const value = visit(item,0);
+  const result = isObject(value) ? value : {};
   if (truncated) result.truncated=true;
   return result;
 }
@@ -489,7 +490,7 @@ function *sheetObjects(worksheet: Worksheet,workbook:Workbook) {
     yield { kind: 'drawing', drawingKind: drawing.kind, ...drawingFields(drawing) };
   }
   for (const control of worksheet.standaloneControls??[]) yield {kind:'control',...drawingFields(control)};
-  const bound = new Set(worksheet.drawings?.map(d=>(d.attachment as Structure|undefined)?.id));
+  const bound = new Set(worksheet.drawings?.map(d=>(d.attachment)?.id));
   for (const item of worksheet.embeddedObjects ?? []) {
     if (!bound.has(item.id)) yield { ...item, kind:'embeddedObject', objectKind:item.kind };
   }
@@ -567,7 +568,8 @@ function *diagnostics(ast:XlsxReadAst, selected:Sheet|undefined, environment?:Xl
         cell:entry.first,count:entry.count,message:`计算链未列出本表的 ${entry.count} 个公式单元格${chain?.opaquePayload ? "。" : "，可重建计算链。"}`};
   }
   for (const entry of ast.parseDiagnostics ?? []) {
-    const detail = entry as Fields;
+    if (!isObject(entry)) continue;
+    const detail=entry;
     if (!selected || detail.partPath === selected.partPath) {
       yield { kind:'parse', ...pick(detail,['partPath','sourceNodeId','relationshipId','message','code','sheetId','cell']) };
     }
@@ -616,13 +618,13 @@ function *diagnostics(ast:XlsxReadAst, selected:Sheet|undefined, environment?:Xl
     if ([...ast.worksheets.values()].every(s=>s.pages)) return;
   }
   const snapshot=formulaSnapshot(ast,environment);
-  for (const entry of snapshot.diagnostics as readonly Fields[]) {
+  for (const entry of snapshot.diagnostics) {
     const address=String(entry.cell??'').split('!');
     if(formulaRestricted(ast.worksheets.get(String(entry.sheetId??address[0])),address.at(-1)??''))continue;
     const detail=pick(entry,['kind','sheetId','cell','message','code','iterations','delta','tolerance','members']);
     if (!selected || entry.sheetId===selected.id || String(entry.cell).startsWith(selected.id+'!')) yield detail;
   }
-  for (const key of snapshot.unavailable as readonly string[]) {
+  for (const key of snapshot.unavailable) {
     const split=key.lastIndexOf('!');
     const sheetId=key.slice(0,split);
     if (selected && sheetId!==selected.id) continue;
@@ -631,7 +633,7 @@ function *diagnostics(ast:XlsxReadAst, selected:Sheet|undefined, environment?:Xl
   }
 }
 
-function *workbookExtensions(workbook: Workbook, styles:unknown,sheets:Iterable<Worksheet>) {
+function *workbookExtensions(workbook: Workbook, styles:Parameters<typeof controlStyleRows>[0],sheets:Iterable<Worksheet>) {
   yield* controlStyleRows(styles);
   yield* pivotFieldRows(workbook.advancedData);
   yield* pivotCalculationRows(workbook.advancedData);
@@ -800,26 +802,29 @@ function pivotDetails(ast:XlsxReadAst,sheet:Worksheet,id:string,offset:number,li
 
 function readDrawing(drawing:Structure,offset:number,limit:number) {
   if(drawing.diagram){
-    const {nodes,connections,...metadata}=drawing.diagram as Fields&{nodes:Fields[];connections:Fields[]};
+    if (!isObject(drawing.diagram) || !isList(drawing.diagram.nodes) || !isList(drawing.diagram.connections))
+      throw new Error('Invalid XLSX diagram');
+    const {nodes,connections,...metadata}=drawing.diagram;
     function* items(){
-      for(const point of nodes)yield {kind:'point',...point};
-      for(const edge of connections)yield {kind:'connection',...edge};
+      for(const point of nodes)if(isObject(point))yield {kind:'point',...point};
+      for(const edge of connections)if(isObject(edge))yield {kind:'connection',...edge};
     }
     return {kind:'diagram',...descriptor(drawingFields(drawing)),
       diagram:descriptor({nodeCount:nodes.length,connectionCount:connections.length,...metadata}),
       ...scanPage(items(),offset,limit,descriptor)};
   }
-  const chart=drawing.chart as (Fields&{plots?:(Fields&{series?:Fields[]})[]})|undefined;
-  const plots=chart?.plots??[];
+  const chart=isObject(drawing.chart)?drawing.chart:undefined;
+  const plots=isList(chart?.plots)?chart.plots.filter(isObject):[];
   function* seriesRows(){
-    for(const [plot,entry] of plots.entries())for(const [index,s] of (entry.series??[]).entries()){
+    for(const [plot,entry] of plots.entries()) for (const [index,s] of (isList(entry.series) ? entry.series : []).entries()){
+      if (!isObject(s)) continue;
       const formulas=Object.fromEntries(Object.entries(s).filter(([k,v])=>k.endsWith('Formula')&&typeof v==='string'));
       yield {plot,index,...pick(s,['name','order','index','dataId','ownerIndex']),...formulas,
         ...pick(s,['numberFormat','dataLabels','sparsePoints','categories','values','xValues','yValues','bubbleSizes',
           'fillColor','lineColor','shadow','pointColors','trendlines','errorBars'])};
     }
   }
-  const glyph=drawing.tree as Fields|undefined;
+  const glyph=isObject(drawing.tree)?drawing.tree:undefined;
   return {kind:drawing.kind,...descriptor(drawingFields(drawing)),
     ...(drawing.lockedCanvas?{lockedCanvas:true}:{}),
     ...(glyph&&{shape:descriptor(pick(glyph,['storage','shape','adjustments','transform','matrix','appearance','body','text']))}),
@@ -890,8 +895,8 @@ function objectDetails(ast:XlsxReadAst,worksheet:Worksheet,id:string,offset:numb
           ...scanPage(dates(),offset,limit,descriptor)};
       }
     }
-    const camera=drawing.camera as {source:string;broken?:boolean}|undefined;
-    if(camera && !camera.broken){
+    const camera=isObject(drawing.camera)?drawing.camera:undefined;
+    if(camera && typeof camera.source==='string' && !camera.broken){
       const area=sheetRange(camera.source);
       const source=area?.sheet===undefined ? worksheet.id : ast.workbook.sheets.find(s=>s.name.toLowerCase()===area.sheet?.toLowerCase())?.id;
       const model=source && ast.worksheets.get(source);
@@ -1054,7 +1059,7 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
   if (scope === 'package') return readPackage(ast.source && ast.linkIndex ? {...ast.source,...ast.linkIndex} : ast.source,
     request.part === undefined ? undefined : boundedText(request.part, 'part', 2048), offset, limit);
   if (scope === 'overview') {
-    const knownFonts=(ast.textResources?.styles as {knownFonts?:boolean}|undefined)?.knownFonts;
+    const knownFonts=(ast.textResources?.styles)?.knownFonts;
     return {
       ...workbookAccess(workbook),
       partPath: workbook.partPath, conformance: workbook.conformance, dateSystem: workbook.properties.dateSystem,
@@ -1217,7 +1222,7 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
       ...pageArray(graph.dependencyAreas.get(key) ?? [],offset,limit,descriptor)};
     const nodes = scope === 'impact' ? graph.affectedBy([[sheetId,address]]) : graph.dependents(sheetId,address);
     const direct = new Set(graph.dependents(sheetId,address));
-    return {sheet:summary,address,scanned,...pageArray(nodes as string[],offset,limit,id=>{
+    return {sheet:summary,address,scanned,...pageArray(nodes,offset,limit,id=>{
       const at = id.lastIndexOf('!');
       return {sheetId:id.slice(0,at),cell:id.slice(at+1),direct:direct.has(id)};
     })};
@@ -1235,13 +1240,13 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
   return {sheet:summary,cell:{...current,...access,...(branches&&{sourceBranch:branches.selected}),...(richValue && {richValue})}};
 }
 
-export function readXlsxAgentView(input: unknown, selector: unknown, environment?: XlsxFormulaEnvironment) {
-  const ast = input as XlsxReadAst;
+export function readXlsxAgentView(ast: XlsxReadAst, selector: unknown, environment?: XlsxFormulaEnvironment) {
+
   if (!ast || ast.kind !== 'xlsx.workbook-ast' || !ast.workbook || !(ast.worksheets instanceof Map)) {
     throw new TypeError('XLSX 工作簿 AST 无效');
   }
-  if (!selector || typeof selector !== 'object' || isList(selector)) throw new TypeError('XLSX 读取范围必须是对象');
-  const request = selector as Fields;
+  if (!isObject(selector)) throw new TypeError('XLSX 读取范围必须是对象');
+  const request = selector;
   const scope = scopes.find(value => value === request.scope);
   if (!scope || Object.keys(request).some(key => !allowedFields.has(key))) {
     throw new TypeError('XLSX 读取范围必须指定有效的 scope 和对应参数');

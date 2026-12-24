@@ -100,7 +100,7 @@ export function planTextToColumns(ast: SpreadsheetDataToolView, edit: SplitInput
       tokens=fixed?fixed(text):edit.delimiters&&!delimiters.some((c)=>c!==undefined && text.includes(c))
         ? [text] : tokenize(text,separators,qualifier,edit.collapse===true);
     }
-    catch (error) { throw new Error(ref + ' · ' + (error as Error).message) }
+    catch (error) { throw new Error(ref + ' · ' + (error instanceof Error ? error.message : String(error))) }
     if(joined.size)tokens=tokens.reduce<string[]>((output,part,i)=>{
       if(joined.has(i))output[output.length-1]+=delimiters[0]+part;
       else output.push(part);
@@ -143,7 +143,7 @@ export function planTextToColumns(ast: SpreadsheetDataToolView, edit: SplitInput
         }
         return {cell:slot,token,content:splitContent(value,type,dateSystem)};
       }
-      catch (error) { throw new Error(ref + ' · ' + slot + ' · ' + (error as Error).message) }
+      catch (error) { throw new Error(ref + ' · ' + slot + ' · ' + (error instanceof Error ? error.message : String(error))) }
     });
     return { ref, fields };
   });

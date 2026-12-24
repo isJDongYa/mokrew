@@ -25,7 +25,7 @@ type Entries=Map<string,Uint8Array>;
 type Link={id:string;type:string;targetMode:string;resolvedTarget:string};
 type Links={sourcePart:string;relationships: readonly Link[]};
 const attr=(node:XmlElement,name:string)=>getOoxmlAttribute(node,'',name);
-const nodes=(node:XmlElement|undefined,ns:string,local:string):XmlElement[]=>node?childOoxmlElements(node,ns,local) as XmlElement[]:[];
+const nodes=(node:XmlElement|undefined,ns:string,local:string):XmlElement[]=>node?childOoxmlElements(node,ns,local):[];
 const set=(node:XmlElement,name:string,value:number|string)=>setOoxmlAttribute(node,ooxmlName('',name,''),String(value));
 
 function element(prefix:string,local:string,namespace:string,children:XmlElement['children']=[]):XmlElement {
@@ -45,7 +45,7 @@ function source(entries:Input,workbook:string) {
 
 function extensions(xf:XmlElement) {
   const ns=xf.name.namespaceUri;
-  return nodes(firstOoxmlElement(xf,ns,'extLst') as XmlElement,ns,'ext').filter(node=>attr(node,'uri')?.toUpperCase()===uri);
+  return nodes(firstOoxmlElement(xf,ns,'extLst'),ns,'ext').filter(node=>attr(node,'uri')?.toUpperCase()===uri);
 }
 
 export function xlsxCellControlLookup(entries:Input,workbook:string) {
@@ -108,7 +108,7 @@ function ensureCheckbox(entries:Entries,workbook:string,defaultChecked:boolean|n
   else added.push(node('bag',{type:'XFComplements',extRef:'XFComplementsMapperExtRef'},
     [node('a',{k:'MappedFeaturePropertyBags'},[mapping])]));
   const tail=firstOoxmlElement(root,feature,'extLst');
-  root.children.splice(tail?root.children.indexOf(tail as typeof root.children[number]):root.children.length,0,...added);
+  root.children.splice(tail?root.children.indexOf(tail):root.children.length,0,...added);
   if(attr(root,'count')!==undefined) set(root,'count',start+added.length);
   writeXlsxPartTree(entries,part,document);
   return records.length;
@@ -151,7 +151,7 @@ function checkboxStyle(entries:Entries,base:number,index:number|undefined) {
   if(existing!==-1) return existing;
   if(rows.length>=65_490) throw Error('工作簿单元格样式数量达到上限。');
   formats.children.push(xf);
-  set(formats as XmlElement,'count',rows.length+1);
+  set(formats,'count',rows.length+1);
   writeXlsxPartTree(entries,part,document);
   return rows.length;
 }
