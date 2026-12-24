@@ -8,6 +8,7 @@ export type PptxMediaSourceLink = Readonly<{
 export type PptxMediaCaptionLink = PptxMediaLink & Readonly<{ id: string; label: string; language?: string }>;
 export type PptxMediaChanges = Readonly<{
   inserted?: number;
+  placeholder?: import('./chartInsertion.js').PptxChartInsertion['placeholder'];
   source?: PptxMediaSourceLink;
   poster?: PptxMediaLink | null;
   captions?: readonly PptxMediaCaptionLink[];

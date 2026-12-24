@@ -185,22 +185,22 @@ function materializeSlideChanges(entries: Map<string, Uint8Array>, ast: SlideCha
   if (Object.keys(overrides).length) updateOoxmlContentTypes(entries, { overrides });
   const removedMedia = new Map(ast.shapeStructureEdits.flatMap(({ slideId, transientMedia }) =>
     transientMedia ? [[slideId + ':' + transientMedia.shape.id, transientMedia]] : []));
-  const deletionResources = new Map();
+  const deletionResources = new Map<string, Set<string>>();
   for (const edit of ast.shapeStructureEdits) {
     if (edit.kind === 'insertTable' || edit.kind === 'insertDrawing') writePptxDrawingInsertion(entries, edit);
     else if (edit.kind === 'insertClipboardShapes') writePptxClipboardDrawings(entries, edit);
     else if (edit.kind === 'paintClipboardFormat') {
       const removed = writePptxClipboardFormat(entries, edit);
       if (removed.length) {
-        const ids = deletionResources.get(edit.slideId) ?? new Set();
+        const ids = deletionResources.get(edit.slideId) ?? new Set<string>();
         for (const id of removed) ids.add(id);
         deletionResources.set(edit.slideId, ids);
       }
     }
     else if (edit.kind === 'insertChart') writePptxChartInsertion(entries, edit);
     else if (edit.kind === 'insertPicture' || edit.kind === 'replacePicture' || edit.kind === 'paintPicture') {
-      const ids = deletionResources.get(edit.slideId) ?? new Set();
-      for (const id of writePptxPictureSources(entries, edit)) ids.add(id);
+      const ids = deletionResources.get(edit.slideId) ?? new Set<string>();
+      for (const id of writePptxPictureSources(entries, edit)) if (id) ids.add(id);
       if (ids.size) deletionResources.set(edit.slideId, ids);
     }
     else if (edit.kind === 'insertAttachment') writePptxAttachmentInsertion(entries, edit);
@@ -208,23 +208,23 @@ function materializeSlideChanges(entries: Map<string, Uint8Array>, ast: SlideCha
     else if (edit.kind === 'mergeShapeGeometry') writePptxMergedShapeGeometry(entries, edit);
     else if (edit.kind === 'splitDiagram') writePptxDiagramSplit(entries, edit);
     else if (edit.kind === 'insertDiagram') {
-      const ids = deletionResources.get(edit.slideId) ?? new Set();
+      const ids = deletionResources.get(edit.slideId) ?? new Set<string>();
       for (const id of writePptxDiagramCreation(entries, edit)) ids.add(id);
       if (ids.size) deletionResources.set(edit.slideId, ids);
     }
-    else if (edit.kind === 'insertMedia') writePptxMediaInsertion(entries, ast, edit, removedMedia.get(edit.slideId + ':' + edit.shapeId)!);
+    else if (edit.kind === 'insertMedia') writePptxMediaInsertion(entries, ast, edit, removedMedia.get(edit.slideId + ':' + edit.shapeId));
     else if (edit.kind === 'presentation.setConnectorConnections') applyPptxConnectorConnectionsEdit(entries, edit);
     else if (edit.kind === 'groupDrawing' || edit.kind === 'ungroupDrawing') {
       const removed = writePptxDrawingGroup(entries, edit);
       if (removed.length) {
-        const ids = deletionResources.get(edit.slideId) ?? new Set();
+        const ids = deletionResources.get(edit.slideId) ?? new Set<string>();
         for (const id of removed) ids.add(id);
         deletionResources.set(edit.slideId, ids);
       }
     }
     else if (edit.kind === 'presentation.duplicateShape' && edit.snapshot) materializeGroupCopy(entries, edit);
     else if (edit.kind === 'presentation.deleteShape') {
-      const ids = deletionResources.get(edit.slideId) ?? new Set();
+      const ids = deletionResources.get(edit.slideId) ?? new Set<string>();
       for (const id of writePptxDeletedShape(entries, edit)) ids.add(id);
       deletionResources.set(edit.slideId, ids);
     } else applyPptxShapeStructureEdit(entries, edit);

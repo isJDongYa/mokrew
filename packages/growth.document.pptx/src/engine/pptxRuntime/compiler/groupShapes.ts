@@ -9,12 +9,15 @@ import {
 } from '../presentation/editorXmlSupport.js';
 import { relationshipReferences } from '../presentation/editorSlideLifecycle.js';
 
+type GroupEdit = Extract<import('../presentationTypes.js').ShapeStructureEdit, { kind: 'groupDrawing' | 'ungroupDrawing' }>;
+type Frame = import('@mokrew/pptx-shared/drawing-frame').DrawingTransform;
+
 const compatibility = OOXML_NAMESPACE.markupCompatibility;
 const xmlns = (prefix: string, uri: string) => ({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value: uri });
 const attr = (name: string, value: unknown) => ({ name: ooxmlName('', name, ''), value: String(value) });
 
 /** Compile a semantic reparenting event without replacing the moved drawing markup. */
-export function writePptxDrawingGroup(entries: Map<string, Uint8Array>, edit: Record<string, any>) {
+export function writePptxDrawingGroup(entries: Map<string, Uint8Array>, edit: GroupEdit) {
   const context = slideEditContext(entries, edit.slideId);
   const { slideRoot, inspection: { profile } } = context;
   const parent = edit.parentId ? requiredShape(slideRoot, edit.parentId)
@@ -26,24 +29,26 @@ export function writePptxDrawingGroup(entries: Map<string, Uint8Array>, edit: Re
   return relations;
 }
 
-function group(root: OoxmlXmlElement, parent: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, { shapeId, name, bounds, memberIds, transforms }: Record<string, any>) {
+function group(root: OoxmlXmlElement, parent: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, { shapeId, name, bounds, memberIds, transforms }: Extract<GroupEdit, { kind: 'groupDrawing' }>) {
   const selected = new Map(memberIds.map((id: string) => {
     const shape = requiredShape(root, id);
     return [id, drawingSlot(root, parent, shape)];
   }));
   for (const transform of transforms) {
-    writeEquivalentTransforms((selected.get(transform.shapeId) as Record<string, any>).drawings, profile, transform);
+    const member = selected.get(transform.shapeId);
+    if (!member) throw new Error('Missing PPTX group member: ' + transform.shapeId);
+    writeEquivalentTransforms(member.drawings, profile, transform);
   }
-  const take = new Set([...selected.values()].map((item: unknown) => (item as {slot: OoxmlXmlNode}).slot));
-  const members = parent.children.filter(child => take.has(child));
+  const take = new Set<OoxmlXmlNode>([...selected.values()].map(item => item.slot));
+  const members = parent.children.filter((child): child is OoxmlXmlElement => child.kind === 'element' && take.has(child));
   if (members.length !== memberIds.length) throw new Error('PPTX drawing group members no longer share the recorded parent');
-  const native = nativeGroup(profile, { id: shapeId, name, bounds, childBounds: bounds }, members as OoxmlXmlElement[]);
+  const native = nativeGroup(profile, { id: shapeId, name, bounds, childBounds: bounds }, members);
   const last = members.at(-1);
   parent.children = parent.children.flatMap(child => child === last ? [native] : take.has(child) ? [] : [child]);
   return [];
 }
 
-function nativeGroup(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, { id, name, bounds, childBounds, rotation, flipHorizontal, flipVertical }: Record<string, any>, members: OoxmlXmlElement[]) {
+function nativeGroup(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, { id, name, bounds, childBounds, rotation, flipHorizontal, flipVertical }: import('../presentationTypes.js').GroupFrame, members: OoxmlXmlElement[]) {
   const p = profile.presentationml, a = profile.drawingml;
   const presentation = (key: string, attributes: OoxmlXmlAttribute[] = [], children: OoxmlXmlElement[] = []) => ooxmlElement(ooxmlName('p', key, p), attributes, children);
   const drawing = (key: string, attributes: OoxmlXmlAttribute[]) => ooxmlElement(ooxmlName('a', key, a), attributes);
@@ -63,13 +68,13 @@ function nativeGroup(profile: Pick<PresentationNamespaces, 'drawingml' | 'presen
   ]);
 }
 
-function ungroup(root: OoxmlXmlElement, parent: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, { shapeId, transforms, wrappers = [] }: Record<string, any>) {
+function ungroup(root: OoxmlXmlElement, parent: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, { shapeId, transforms, wrappers = [] }: Extract<GroupEdit, { kind: 'ungroupDrawing' }>) {
   const group = requiredShape(root, shapeId);
   if (group.name.localName !== 'grpSp' || !parent.children.includes(group)) {
     throw new Error('PPTX group structure has no direct authored drawing parent');
   }
   assertUngroupableProperties(group, profile);
-  const moved = new Map();
+  const moved = new Map<OoxmlXmlNode, OoxmlXmlElement>();
   const relationships = relationshipReferences(group);
   const declarations = group.attributes.filter(({ name }) => name.namespaceUri === OOXML_NAMESPACE.xmlns);
   for (const transform of transforms) {
@@ -93,7 +98,7 @@ function ungroup(root: OoxmlXmlElement, parent: OoxmlXmlElement, profile: Pick<P
       && (child.name.namespaceUri !== profile.presentationml || !groupProperties.has(child.name.localName)))) {
     throw new Error('PPTX group has an unsupported authored drawing that cannot be removed safely');
   }
-  const entries = group.children.flatMap(child => moved.has(child) ? [moved.get(child)] : []);
+  const entries = group.children.map(child => moved.get(child)).filter(node => node !== undefined);
   if (entries.length !== transforms.length + wrappers.length) throw new Error('PPTX group members no longer match the AST');
   parent.children.splice(parent.children.indexOf(group), 1, ...entries);
   return relationships;
@@ -124,13 +129,13 @@ function drawingSlot(root: OoxmlXmlElement, parent: OoxmlXmlElement, shape: Ooxm
         && alternateShape.name.localName === shape.name.localName && attribute(directShapeIdentity(alternateShape), 'id') === id
         ? alternateShape : undefined;
     });
-    if (drawings.length && drawings.every(Boolean)) return { slot: alternate, drawings };
+    if (drawings.length && drawings.every(entry => entry !== undefined)) return { slot: alternate, drawings };
   }
   throw new Error('PPTX grouping requires objects from the same drawing parent');
 }
 
-function writeEquivalentTransforms(shapes: any[], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, transform: any) {
-  if (shapes.length > 1) {
+function writeEquivalentTransforms(shapes: readonly OoxmlXmlElement[], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, transform: Frame) {
+  if (shapes.length > 1 && shapes[0]) {
     const signature = (shape: OoxmlXmlElement) => {
       const p = profile.presentationml, a = profile.drawingml;
       const child = (parent: OoxmlXmlElement | undefined, local: string, namespace: string) => firstChildInNamespace(parent, local, namespace);
@@ -148,11 +153,11 @@ function writeEquivalentTransforms(shapes: any[], profile: Pick<PresentationName
   for (const shape of shapes) writeTransform(shape, profile, transform);
 }
 
-function writeTransform(shape: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, { bounds, rotation, flipHorizontal, flipVertical }: Record<string, any>) {
+function writeTransform(shape: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, { bounds, rotation, flipHorizontal, flipVertical }: Frame) {
   const transform = ensureTransform(shape, profile);
   const position = ensureChild(transform, 'off', 'a', profile.drawingml);
   const sizes = ensureChild(transform, 'ext', 'a', profile.drawingml);
-  function set(node: OoxmlXmlElement, values: Record<string, any>) {
+  function set(node: OoxmlXmlElement, values: Record<string, string | undefined>) {
     for (const [key, value] of Object.entries(values)) setOoxmlAttribute(node, ooxmlName('', key, ''), value);
   }
   set(position, { x: String(bounds.x), y: String(bounds.y) });

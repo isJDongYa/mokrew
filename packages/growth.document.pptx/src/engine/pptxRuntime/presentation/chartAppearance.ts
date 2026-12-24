@@ -164,17 +164,17 @@ export function readPptxChartAppearance(root: OoxmlXmlElement, area: OoxmlXmlEle
     const marker = firstChild(element,'marker');
     const markers = elementChildren(element,'dPt').flatMap(point => {
       const index = number(valueOf(point,'idx')), override = firstChild(point,'marker');
-      return override && Number.isInteger(index) ? [[index, compact({
+      return override && index !== undefined && Number.isInteger(index) ? [[index, compact({
         symbol:valueOf(override,'symbol'), size:number(valueOf(override,'size')),
-      })]] : [];
+      })] as const] : [];
     });
     const paints = elementChildren(element,'dPt').flatMap(point => {
       const index = number(valueOf(point,'idx')), paint = schemePaint(point);
-      return paint && Number.isInteger(index) ? [[index, paint]] : [];
+      return paint && index !== undefined && Number.isInteger(index) ? [[index, paint] as const] : [];
     });
     const overrides = elementChildren(element,'dPt').flatMap(point => {
       const index = number(valueOf(point, 'idx')), color = fillColor(point);
-      return color && Number.isInteger(index) ? [[index, color]] : [];
+      return color && index !== undefined && Number.isInteger(index) ? [[index, color] as const] : [];
     });
     return compact({
       ...annotations, smooth:smooth(element),
@@ -232,7 +232,7 @@ export function readPptxChartAppearance(root: OoxmlXmlElement, area: OoxmlXmlEle
       value: axes.value && readChartTitle(firstChild(axes.value,'title')) }),
     axisTitleTargets: Object.freeze(Object.fromEntries(Object.entries(axes).flatMap(([role, axis]) => {
       const id = valueOf(axis,'axId');
-      return id ? [[role, Object.freeze({ id, textEditable: editableChartText(firstChild(axis,'title')) })]] : [];
+      return id ? [[role, Object.freeze({ id, textEditable: editableChartText(firstChild(axis,'title')) })] as const] : [];
     }))),
     axisTitleLayouts: compact({ category: readManualLayout(firstChild(axes.category,'title')), value: readManualLayout(firstChild(axes.value,'title')) }),
     scale: axes.value && compact({ min:number(valueOf(scaling,'min')), max:number(valueOf(scaling,'max')),

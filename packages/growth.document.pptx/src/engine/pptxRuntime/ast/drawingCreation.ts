@@ -45,9 +45,10 @@ export function createPptxTextShapeMarkup(profile: Pick<PresentationNamespaces, 
   return shapeMarkup(profile, shapeId, command.name ?? `TextBox ${shapeId}`, properties, body, true);
 }
 
-export function createPptxSlidePlaceholderMarkup(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, shapeId: string, { name, placeholder }: Record<string, any>) {
+export function createPptxSlidePlaceholderMarkup(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, shapeId: string, { name, placeholder }: import('../presentationTypes.js').PresentationEdit) {
+  if (!placeholder || !('type' in placeholder)) throw new Error('Missing PPTX placeholder');
   const p = profile.presentationml;
-  const shape = shapeMarkup(profile, shapeId, name, ooxmlElement(ooxmlName('p', 'spPr', p)),
+  const shape = shapeMarkup(profile, shapeId, name ?? '', ooxmlElement(ooxmlName('p', 'spPr', p)),
     createTextBody([{ runs: [] }], profile), false);
   if (placeholder.orientation === 'vert' && ['obj', 'body'].includes(placeholder.type)) {
     setOoxmlAttribute(firstChild(firstChild(shape, 'txBody'), 'bodyPr')!, plain('vert'), 'eaVert');

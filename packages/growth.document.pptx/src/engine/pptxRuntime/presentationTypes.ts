@@ -537,9 +537,14 @@ export type LegacyAuthor = Partial<ParsedPresentation['commentAuthors'][number]>
   Pick<ParsedPresentation['commentAuthors'][number], 'meta'>;
 
 export type ImportRoster = { partPath:string; authors:readonly import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement[] };
-type ShapeStructureKind = 'insertMedia' |
-  'groupDrawing' | 'ungroupDrawing' | 'presentation.deleteShape' |
-  'presentation.setConnectorConnections' | 'presentation.reorderShape';
+export type GroupFrame = DrawingTransform & { id: string; name: string; childBounds: DrawingTransform['bounds'] };
+type GroupChange = {
+  slideId: string; shapeId: string; parentId?: string;
+  transforms: readonly (DrawingTransform & { shapeId: string })[];
+} & (
+  { kind: 'groupDrawing'; name: string; bounds: DrawingTransform['bounds']; memberIds: readonly string[] } |
+  { kind: 'ungroupDrawing'; wrappers: readonly (GroupFrame & { memberId: string })[] }
+);
 export interface ClipboardDependencies {
   parts: readonly {
     partPath: string; mimeType: string; dataBase64: string;
@@ -561,7 +566,7 @@ export type ShapeStructureEdit = Omit<PresentationEdit, 'placeholder' | 'source'
     identities: Readonly<Record<string, string>>; drawingCreationIds: Readonly<Record<string,string>>;
     pairedModel?: boolean; append: boolean; pictures?: NonNullable<ReturnType<typeof import('./editor/duplicatePictures.js').copyPptxDrawingPictures>>['dependencies'];
     bounds?: PresentationDrawing['bounds']; name: string; availableShapeIds: readonly string[]; activeShapeIds: readonly string[] } |
-  { kind: 'insertPicture' | 'replacePicture' | 'paintPicture'; syntax?: import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement; slideId: string; shapeId: string;
+  { kind: 'insertPicture' | 'replacePicture' | 'paintPicture'; preserveOriginal?: boolean; syntax?: import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement; slideId: string; shapeId: string;
     sources: readonly NonNullable<PresentationSnapshot['pictureAssets']>[string][] } |
   { kind: 'splitDiagram'; slideId: string; shapeId: string; syntax: import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
     relationships: readonly import('@mokrew/document/opc/ooxml/index').OoxmlPackageRelationship[] } |
@@ -569,9 +574,14 @@ export type ShapeStructureEdit = Omit<PresentationEdit, 'placeholder' | 'source'
     identity: { id: string; name: string; title?: string; descr?: string };
     syntax: import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement; sourceIds: readonly string[];
     markup: Readonly<Record<import('./ast/diagramCreation.js').PptxDiagramPartSlot, import('./presentation/diagramModel.js').DiagramMarkup[string]>> } |
-  { kind: 'insertInk'; slideId:string; shapeId:string;
-    source: {partPath:string; relationshipId:string}; thumbnail:{partPath:string; relationshipId:string} } |
-  { kind: ShapeStructureKind; slideId: string }
+  { kind: 'insertInk'; slideId: string; shapeId: string; bounds: DrawingTransform['bounds'];
+    source: {partPath: string; relationshipId: string; mimeType: string; syntax: import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement};
+    thumbnail: {partPath: string; relationshipId: string; mimeType: string; dataBase64: string} } |
+  GroupChange |
+  { kind: 'presentation.deleteShape'; slideId: string; shapeId: string; removedShapeIds: readonly string[];
+    pairedModel?: boolean; alternate?: string; math?: boolean; ink?: boolean } |
+  { kind: 'insertMedia'; slideId: string; shapeId: string } |
+  { kind: 'presentation.setConnectorConnections' | 'presentation.reorderShape'; slideId: string }
 );
 type SourceSnapshot = Pick<ParsedSnapshot,
   'authoredShapeIdsBySlide' | 'authoredGroupShapeIdsBySlide' | 'masterDesignIdentities' | 'drawingWrappers' |
@@ -640,6 +650,8 @@ export interface PresentationSnapshot extends ResourceSnapshot, SourceSnapshot, 
   readonly shapeStructureEdits: readonly ShapeStructureEdit[];
   readonly structuralEdits: readonly (Omit<PresentationEdit, 'placeholder'> & { kind: string;
     placeholder?: { shapeId: number; index: number }; snapshot?: SlideChangeSnapshot;
+    masterSamples?: import('./editor/masterDesign.js').PptxDesignPlan['masterSamples'];
+    layoutOrder?: readonly string[]; masterPaths?: readonly string[];
     parts?: readonly (string | import('./editor/importSlides.js').ImportPart)[]; modernCommentAuthors?: ImportRoster;
     masters?:readonly {id:number;relationshipId:string}[]; slides?:readonly {id:string;relationshipId:string}[];
     notesMaster?:{relationshipId:string}; relationshipAttributes?:string; presentationPart?:string; })[];

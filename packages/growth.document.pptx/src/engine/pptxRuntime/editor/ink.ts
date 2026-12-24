@@ -12,6 +12,7 @@ export function addPptxAstInk(ast: PresentationSnapshot, command: PresentationEd
   if (!slide) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const bounds = validateBounds(command.bounds);
   const ink = createPptxInkSyntax(command.points, command.color, command.width, bounds, command.highlighter === true, command.transparency);
+  if (typeof command.previewBase64 !== 'string') throw new TypeError('Missing PPTX ink preview');
   const thumbnail = preparePptxPictureInput({ mimeType: 'image/png', dataBase64: command.previewBase64 });
   const id = allocatePptxSlideShapeId(ast, slide, command.shapeId);
   const folder = posix.dirname(ast.presentation.partPath);

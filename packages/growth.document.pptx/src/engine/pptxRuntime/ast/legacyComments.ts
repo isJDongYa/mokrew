@@ -20,7 +20,7 @@ export function editPptxAstLegacyComment(ast: PresentationSnapshot, command: Pre
   return editComment(ast, command, slideIndex, slide!);
 }
 
-function addComment(ast: PresentationSnapshot, command: PresentationEdit, options: Record<string, any>, slideIndex: number, slide: PresentationSlide) {
+function addComment(ast: PresentationSnapshot, command: PresentationEdit, options: { clock?: { now(): Date } }, slideIndex: number, slide: PresentationSlide) {
   const text = nonemptyText(command.text, 'comment text');
   const x = nonnegativeInteger(command.x, 'comment x');
   const y = nonnegativeInteger(command.y, 'comment y');
@@ -214,7 +214,7 @@ function snapshotInverse(ast: PresentationSnapshot, slide: PresentationSlide, re
   });
 }
 
-function changeAst(ast: PresentationSnapshot, slides: readonly PresentationSlide[], authors: readonly LegacyAuthor[], edit: Record<string, any>, nodeIds: string[]) {
+function changeAst(ast: PresentationSnapshot, slides: readonly PresentationSlide[], authors: readonly LegacyAuthor[], edit: PresentationEdit, nodeIds: string[]) {
   const rootMeta = dirtyMeta(ast.meta);
   return Object.freeze({
     ...ast,

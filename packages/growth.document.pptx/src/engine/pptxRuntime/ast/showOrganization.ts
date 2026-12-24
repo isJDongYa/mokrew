@@ -244,9 +244,10 @@ function presentationSlideIds(ast: PresentationSnapshot, value: readonly string[
     throw new TypeError(`PPTX ${label} must contain non-empty slide identities`);
   }
   const available = new Set(ast.presentation.slides.map(({ id }: { id: string }) => id));
-  const missing = value.find((slideId) => !available.has(slideId));
+  const ordered: readonly string[] = value;
+  const missing = ordered.find((slideId) => !available.has(slideId));
   if (missing) throw new Error(`PPTX slide was not found: ${missing}`);
-  return [...value];
+  return [...ordered];
 }
 
 function sectionSlideIds(ast: PresentationSnapshot, value: readonly string[] | undefined, otherSections: PresentationSnapshot['presentation']['sections']) {

@@ -133,7 +133,7 @@ function ungroupDrawings(ast: PresentationSnapshot, slide: PresentationSlide, co
   }
   const frame = childDrawingFrame(pageFrame, id, group, childBounds);
   const transforms = new Map<string, ReturnType<typeof shapeTransform>>();
-  const wrappers = new Map<string, PresentationDrawing>();
+  const wrappers = new Map<string, PresentationDrawing & import('../presentationTypes.js').GroupFrame>();
   const reserved = [...(ast.authoredShapeIdsBySlide?.[slide.id] ?? [])];
   const reasons = new Map(group.children.map((child) => [child.id, pptxGroupCompensationReason(group, child)]));
   const preserveFrame = group.children.length === 1 || [...reasons.values()].includes('shear');

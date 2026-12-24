@@ -11,11 +11,13 @@ const ns = (prefix: string, value: string) => ({ name: ooxmlName('xmlns', prefix
 const attr = (localName: string, value: string | number) => ({ name: ooxmlName('', localName, ''), value: String(value) });
 const xmlId = (value: string) => ({ name: ooxmlName('xml', 'id', OOXML_NAMESPACE.xml), value });
 
-export function createPptxInkSyntax(points: import('../presentationTypes.js').PresentationEdit['points'], color: string | undefined, width: number | undefined, bounds: import('../presentationTypes.js').PresentationDrawing['bounds'], highlighter = false, transparency = 62) {
+export function createPptxInkSyntax(input: import('../presentationTypes.js').PresentationEdit['points'], color: string | undefined, width: number | undefined, bounds: import('../presentationTypes.js').PresentationDrawing['bounds'], highlighter = false, transparency = 62) {
   if (!Number.isInteger(transparency) || transparency < 0 || transparency > 100) {
     throw new TypeError('PPTX ink transparency must be a percentage between 0 and 100');
   }
-  if (!Array.isArray(points) || points.length < 2 || points.length > 8192 || points.some(point =>
+  if (!Array.isArray(input)) throw new TypeError('PPTX ink requires 2 to 8192 normalized pen points');
+  const points: NonNullable<import('../presentationTypes.js').PresentationEdit['points']> = input;
+  if (points.length < 2 || points.length > 8192 || points.some(point =>
     !point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1
     || point.pressure !== undefined && (!Number.isFinite(point.pressure) || point.pressure < 0 || point.pressure > 1))) {
     throw new TypeError('PPTX ink requires 2 to 8192 normalized pen points');

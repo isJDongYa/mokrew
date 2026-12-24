@@ -227,7 +227,7 @@ function alteredAttribute(node: OoxmlXmlElement, key: string, value: string | nu
     ? undefined : typeof value === 'boolean' ? value ? '1' : '0' : String(value));
 }
 
-function writeDuration(node: OoxmlXmlElement, value: string) {
+function writeDuration(node: OoxmlXmlElement, value: number | undefined) {
   if (value === undefined) {
     setOoxmlAttribute(node, ooxmlName('', 'dur', durationNamespace), undefined);
     return;
@@ -252,19 +252,25 @@ function makeTransition(markup: TransitionMarkup) {
   return ooxmlElement(ooxmlName(markup.rootName.prefix, 'transition', markup.rootName.namespaceUri));
 }
 
-function replaceEffect(node: OoxmlXmlElement, type: string, transition: Record<string, any>, namespace: string) {
+function transitionAttribute(transition: Readonly<Record<string, ProjectedTransition[keyof ProjectedTransition]>>, property: string) {
+  const value = transition[property];
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
+  return undefined;
+}
+
+function replaceEffect(node: OoxmlXmlElement, type: string, transition: Partial<ProjectedTransition>, namespace: string) {
   const before = transitionEffect(node, namespace);
   if (before) node.children.splice(node.children.indexOf(before), 1);
   if (type === 'none') return;
   const spec = extensionTypes[type];
   const next = ooxmlElement(ooxmlName(spec?.[0] ?? node.name.prefix, type, spec?.[1] ?? namespace));
   for (const [property, key] of Object.entries(spec?.[2] ?? effectAttrs)) {
-    alteredAttribute(next, key as string, property === 'morphOption' ? transition.morphOption ?? 'byObject' : transition[property]);
+    alteredAttribute(next, key, property === 'morphOption' ? transition.morphOption ?? 'byObject' : transitionAttribute(transition, property));
   }
   node.children.unshift(next);
 }
 
-function addExtensionCarrier(markup: Omit<TransitionMarkup, "containers"> & { containers: OoxmlXmlElement[] }, transition: Record<string, any>, active: OoxmlXmlElement | undefined) {
+function addExtensionCarrier(markup: Omit<TransitionMarkup, "containers"> & { containers: OoxmlXmlElement[] }, transition: Partial<ProjectedTransition> & {type: string}, active: OoxmlXmlElement | undefined) {
   const extension = extensionTypes[transition.type];
   if (!extension) throw new TypeError('Unsupported PPTX extension transition');
   const [prefix, ns] = extension;
@@ -319,14 +325,16 @@ function addExtensionCarrier(markup: Omit<TransitionMarkup, "containers"> & { co
   return node;
 }
 
-export function editPptxTransitionMarkup(markup: TransitionMarkup, transition: Record<string, any> | undefined, changed: Set<string>) {
+export function editPptxTransitionMarkup(markup: TransitionMarkup, input: Partial<ProjectedTransition> | undefined, changed: Set<string>) {
   if (!markup) return undefined;
-  if (!transition) return Object.freeze({ ...markup, containers: Object.freeze([]) });
+  if (!input) return Object.freeze({ ...markup, containers: Object.freeze([]) });
+  if (!input.type) throw new TypeError('Missing PPTX transition type');
+  const transition = { ...input, type: input.type };
   const working = { ...markup, containers: markup.containers.map(cloneOoxmlNode) };
   const pml = markup.rootName.namespaceUri;
   let active = activeTransition(working).original;
   const spec = editablePptxExtensionTransition(transition) && extensionTypes[transition.type];
-  if (spec && !is(transitionEffect(active, pml)!, spec[1], transition.type)) {
+  if (spec && !is(transitionEffect(active, pml), spec[1], transition.type)) {
     active = addExtensionCarrier(working, transition, active);
   }
   if (!active && !working.containers.length) {
@@ -334,19 +342,19 @@ export function editPptxTransitionMarkup(markup: TransitionMarkup, transition: R
     working.containers.push(active);
   }
   for (const { node } of pptxTransitionSlots({ children: working.containers }, pml)) {
-    for (const [property, key] of Object.entries(attrs)) if (changed.has(property)) alteredAttribute(node, key, transition[property]);
+    for (const [property, key] of Object.entries(attrs)) if (changed.has(property)) alteredAttribute(node, key, transitionAttribute(transition, property));
     if (changed.has('durationMs') && node === active) writeDuration(node, transition.durationMs);
     const effect = transitionEffect(node, pml);
     if (spec) {
       if (effect && node === active && is(effect, spec[1], transition.type)) {
         for (const [property, key] of Object.entries(spec[2])) if (changed.has(property)) {
-          alteredAttribute(effect, key as string, property === 'morphOption' ? transition.morphOption ?? 'byObject' : transition[property]);
+          alteredAttribute(effect, key, property === 'morphOption' ? transition.morphOption ?? 'byObject' : transitionAttribute(transition, property));
         }
       }
     } else if (changed.has('type') || !effect && transition.type !== 'none' && node === active) {
       replaceEffect(node, transition.type, transition, pml);
     } else if (effect?.name.namespaceUri === pml && effect.name.localName === transition.type) {
-      for (const [property, key] of Object.entries(effectAttrs)) if (changed.has(property)) alteredAttribute(effect, key, transition[property]);
+      for (const [property, key] of Object.entries(effectAttrs)) if (changed.has(property)) alteredAttribute(effect, key, transitionAttribute(transition, property));
     }
   }
   return Object.freeze({ ...working, containers: Object.freeze(working.containers.map(freezePptxTiming)) });

@@ -1,6 +1,8 @@
 export type PptxPlaceholder = {
   type: string;
   index?: number;
+  size?: string;
+  orientation?: string;
   extendedType?: 'cameo' | 'unknown';
   extensionIssue?: 'invalid-placeholder-type';
 };

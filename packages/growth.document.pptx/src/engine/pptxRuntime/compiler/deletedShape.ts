@@ -11,7 +11,7 @@ import { removePptxInkDrawing } from '../presentation/slideInk.js';
 import { attribute, elementChildren, findParent, removeNode, requiredShape, pairedModelDrawing, shapeIdentity, slideEditContext } from '../presentation/editorXmlSupport.js';
 
 /** Write a previously planned AST deletion and return its candidate resource relations. */
-export function writePptxDeletedShape(entries: Map<string, Uint8Array>, deletion: Record<string, any>) {
+export function writePptxDeletedShape(entries: Map<string, Uint8Array>, deletion: Pick<Extract<import('../presentationTypes.js').ShapeStructureEdit, {kind:'presentation.deleteShape'}>, 'shapeId' | 'slideId' | 'removedShapeIds' | 'pairedModel' | 'alternate' | 'math' | 'ink'>) {
   const context = slideEditContext(entries, deletion.slideId);
   const target = requiredShape(context.slideRoot, deletion.shapeId);
   const drawing = deletion.pairedModel ? pairedModelDrawing(context.slideRoot, target)?.wrapper

@@ -35,7 +35,7 @@ export function writePptxGroupCopy(entries: Map<string, Uint8Array>, edit: Extra
     if (!copyId) throw new Error(`PPTX copied group has no assigned AST identity for drawing: ${sourceId}`);
     present.add(sourceId);
     const creation = edit.drawingCreationIds?.[sourceId];
-    if (creation) writePptxDrawingId(identity, context.inspection.profile.drawingml, creation);
+    if (identity && creation) writePptxDrawingId(identity, context.inspection.profile.drawingml, creation);
     setOoxmlAttribute(identity, plain('id'), copyId);
   }
   if (edit.activeShapeIds.some((id: string) => !present.has(id))) {
@@ -71,13 +71,14 @@ export function writePptxGroupCopy(entries: Map<string, Uint8Array>, edit: Extra
 
 // A copied slide can include object insertions or copies that existed only
 // in the source AST at copy time. Re-key them after materializing that snapshot.
-export function writePptxCopiedSlideDrawingIds(entries: Map<string, Uint8Array>, edit: Record<string, any>) {
+export function writePptxCopiedSlideDrawingIds(entries: Map<string, Uint8Array>, edit: Pick<import('../presentationTypes.js').PresentationEdit, 'allocatedSlideId' | 'drawingCreationIds'>) {
   const context = slideEditContext(entries, edit.allocatedSlideId);
   for (const drawing of allShapeNodes(context.slideRoot)) {
     if (drawing.name.namespaceUri !== context.inspection.profile.presentationml) continue;
     const identity = directShapeIdentity(drawing);
-    const creation = identity && edit.drawingCreationIds[attribute(identity, 'id')!];
-    if (creation) writePptxDrawingId(identity, context.inspection.profile.drawingml, creation);
+    const id = identity && attribute(identity, 'id');
+    const creation = id && edit.drawingCreationIds?.[id];
+    if (identity && creation) writePptxDrawingId(identity, context.inspection.profile.drawingml, creation);
   }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }

@@ -15,7 +15,7 @@ const bookmarkPrefix = 'mkPptxBookmark';
 // MS-PPTX §2.2.2 places the alternative at slide level, not inside tgtEl.
 // Base consumers cannot seek to a bookmark. They can start the same effect
 // by clicking its media shape. Preserve every effect, delay and time-node ID.
-function timingCarrier(timing: any) {
+function timingCarrier(timing: OoxmlXmlElement) {
   if (!timing || !findOoxmlElements(timing, p14, 'bmkTgt').length) return timing;
   const base = cloneOoxmlNode(timing);
   const pml = base.name.namespaceUri;
@@ -60,7 +60,7 @@ export function writePptxTiming(entries: Map<string, Uint8Array>, slide: Present
   const target = root(document);
   let previous = firstOoxmlElement(target, target.name.namespaceUri, 'timing');
   if (!previous) {
-    const effectiveSources = new WeakMap();
+    const effectiveSources = new WeakMap<OoxmlXmlElement, OoxmlXmlElement>();
     const projected = root(processMarkupCompatibility(document, SUPPORTED_PPTX_NAMESPACES, {
       onElement(source, effective: OoxmlXmlElement) {
         if (effective.name.localName === 'timing' && effective.name.namespaceUri === target.name.namespaceUri) {
@@ -68,7 +68,8 @@ export function writePptxTiming(entries: Map<string, Uint8Array>, slide: Present
         }
       },
     }));
-    previous = effectiveSources.get(firstOoxmlElement(projected, projected.name.namespaceUri, 'timing')!);
+    const timing = firstOoxmlElement(projected, projected.name.namespaceUri, 'timing');
+    previous = timing && effectiveSources.get(timing);
   }
   const timing = slide.timing && cloneOoxmlNode(slide.timing);
   if (timing) writeParagraphClicks(timing, slide.elements as Parameters<typeof writeParagraphClicks>[1], new Set(slide.paragraphClickIds));
@@ -78,7 +79,7 @@ export function writePptxTiming(entries: Map<string, Uint8Array>, slide: Present
     const generated = generatedTimingCarrier(target, parent, previous);
     const owner = generated ? findParent(target, generated) : parent;
     if (!owner) throw new Error('Missing PPTX XML parent');
-    const replacement = generated || parent === target ? timingCarrier(timing) : timing;
+    const replacement = timing && (generated || parent === target) ? timingCarrier(timing) : timing;
     owner.children.splice(owner.children.indexOf(generated ?? previous), 1, ...(replacement ? [replacement] : []));
   } else if (timing) {
     if (timing.name.prefix !== target.name.prefix) {

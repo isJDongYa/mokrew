@@ -86,10 +86,11 @@ function assignSlidesToSection(sections: Sections, orderedSlides: readonly Prese
 export function movePptxAstSlides(ast: PresentationSnapshot, command: PresentationEdit) {
   const { slides, sections } = ast.presentation;
   const single = command.kind === 'presentation.moveSlide';
-  const ids = single ? (command.slideId ? [command.slideId] : []) : command.slideIds;
-  if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string' || !id)) {
+  const requested = single ? (command.slideId ? [command.slideId] : []) : command.slideIds;
+  if (!Array.isArray(requested) || !requested.length || requested.some(id => typeof id !== 'string' || !id)) {
     throw new TypeError('PPTX slide moves require at least one slide ID');
   }
+  const ids: readonly string[] = requested;
   const moving = new Set(ids);
   if (moving.size !== ids.length) throw new TypeError('PPTX slide moves require distinct slide IDs');
   const positions = new Map(slides.map((slide, index: number) => [slide.id, index]));

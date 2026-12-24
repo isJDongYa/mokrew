@@ -29,7 +29,7 @@ type DesignChange = Readonly<{
   before?: PresentationDrawing['bounds'] | PresentationSlide['background'];
   after?: PresentationDrawing['bounds'] | PresentationSlide['background'];
 }>;
-type PptxDesignPlan = ReturnType<typeof newPptxDesignPlan> & {
+export type PptxDesignPlan = ReturnType<typeof newPptxDesignPlan> & {
   masterSamples?: ReturnType<typeof sampleMasterPlaceholders>;
   layoutOrder?: readonly string[];
   placeholder?: { shapeId: number; index: number };

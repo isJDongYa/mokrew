@@ -97,8 +97,9 @@ export function removePptxPictureSources(blip: OoxmlXmlElement) {
 
 /** Update only the active relationship bindings in a cloned AST or in its
  * materialized counterpart, retaining the original and alternate renditions. */
-export function replacePptxPictureBlip(blip: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, edit: Record<string, any>) {
+export function replacePptxPictureBlip(blip: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, edit: { kind?: string; preserveOriginal?: boolean; sources: readonly { relationshipId: string }[] }) {
   const [raster, vector] = edit.sources;
+  if (!raster) throw new Error('Missing PPTX picture source');
   const retired = [];
   if (edit.preserveOriginal) {
     // Only the display rendition was recompressed. Keep the original
