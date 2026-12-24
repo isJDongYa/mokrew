@@ -639,10 +639,11 @@ type Translation = Partial<Record<Label, string>>;
 const languageCatalog = new Map<Language, { name: string; translations: Translation }>();
 const formatParameters = /\{([a-zA-Z][\w]*)\}/g;
 const parameters = (text: string) => [...text.matchAll(formatParameters)].map(match => match[1]).sort().join(',');
+function isLabel(key: string): key is Label { return Object.hasOwn(words, key) }
 export function registerLanguage(code: Language, name: string, translations: Translation): void {
   if (Intl.getCanonicalLocales(code)[0] !== code || languageCatalog.has(code) || !name.trim()) throw new Error('界面语言登记无效 ' + code);
   for (const [key, value] of Object.entries(translations)) {
-    const fallback = words[key as Label]?.[1];
+    const fallback = isLabel(key) ? words[key][1] : undefined;
     if (!fallback || parameters(fallback) !== parameters(value)) throw new Error('文案 ID 或参数无效 ' + key);
   }
   languageCatalog.set(code, { name, translations: Object.freeze({ ...translations }) });

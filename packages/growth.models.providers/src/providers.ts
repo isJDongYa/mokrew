@@ -53,8 +53,10 @@ const hosts = {
   vercel: /^ai-gateway\.vercel\.sh$/,
 } as const;
 export type Service = keyof typeof hosts | 'compatible';
+function isServiceHost(name: string): name is keyof typeof hosts { return Object.hasOwn(hosts, name) }
 export function serviceOf(url: URL): Service {
-  return (Object.entries(hosts).find(([, pattern]) => pattern.test(url.hostname))?.[0] as Service | undefined) ?? 'compatible';
+  const match = Object.entries(hosts).find(([, pattern]) => pattern.test(url.hostname));
+  return match && isServiceHost(match[0]) ? match[0] : 'compatible';
 }
 
 export function headersFor(provider: ProviderEndpoint, key?: string, url = apiUrl(provider.url)): Headers {

@@ -176,7 +176,8 @@ function expression(node: Fields, render: Render, edit: Editable,docx:boolean): 
       // Preserve a combining circumflex on a single variable. The spacing
       // surrogate is for wide accents over an expression, not a second token.
       const singleHat = ch === '\u0302' && Array.from(base.textContent ?? '').length === 1;
-      const wide=docx && !singleHat?({'⃗':'→','⃖':'←','⃡':'↔','̂':'^'} as Record<string,string>)[ch]:undefined;
+      const accents: Record<string, string> = {'⃗':'→','⃖':'←','⃡':'↔','̂':'^'};
+      const wide = docx && !singleHat ? accents[ch] : undefined;
       const mark=token('mo',wide??ch);
       const accent = mathElement('mover', base, mark);
       accent.setAttribute('accent', 'true');
@@ -184,9 +185,11 @@ function expression(node: Fields, render: Render, edit: Editable,docx:boolean): 
     }
     case 'bar': {
       const below = property(node, 'barPr', 'pos') === 'bot';
-      const bar = mathElement(below ? 'munder' : 'mover', body(), token('mo', below ? '_' : '¯'));
+      const base = body();
+      const mark = token('mo', below ? '_' : '¯');
+      const bar = mathElement(below ? 'munder' : 'mover', base, mark);
       bar.setAttribute(below ? 'accentunder' : 'accent', 'true');
-      return docx?stretchWordMark(bar,bar.lastElementChild as MathMLElement):bar;
+      return docx?stretchWordMark(bar,mark):bar;
     }
     case 'm':
       return mathElement('mtable', ...children(node).filter(row => row.name === 'mr').map(row =>

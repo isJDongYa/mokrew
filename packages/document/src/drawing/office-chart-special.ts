@@ -189,7 +189,7 @@ export function paintStockChart(context: ChartCanvas, width: number, height: num
   context.strokeStyle = '#4279b5'; context.lineWidth = 2;
   const open = chart.plotOptions && series.length === 4 ? series[0] : undefined;
   const rows = open ? [high, low, close, open] : [high, low, close];
-  const boxes = rows.map(() => [] as ChartBox[]);
+  const boxes = rows.map<ChartBox[]>(() => []);
   for (let index = 0; index < length; index++) {
     const label = high.labels[index];
     const x = left + 20 + (right - left - 40) * (dates?.ratio(label) ?? (index + .5) / length);

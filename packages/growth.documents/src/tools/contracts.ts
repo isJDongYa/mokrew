@@ -261,9 +261,13 @@ export function selectedProperties(name: keyof DocumentHandlers, formats: readon
   return Object.fromEntries(Object.entries(documentContracts[name].properties).filter(([key]) => !excluded.has(key)));
 }
 
+function isDocumentTool(name: string): name is keyof DocumentHandlers {
+  return Object.hasOwn(documentContracts, name);
+}
+
 export function documentTools(handlers: DocumentHandlers, formats: readonly string[]): Tool[] {
   if (!formats.length) return [];
-  return (Object.keys(documentContracts) as (keyof DocumentHandlers)[]).map(name => {
+  return Object.keys(documentContracts).filter(isDocumentTool).map(name => {
     const readOnly = name === 'document_read' || name === 'document_open' || name === 'document_render';
     return documentTool(name, handlers[name], readOnly, formats);
   });

@@ -1,7 +1,7 @@
 import { stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 const namespace = 'http://www.w3.org/2000/svg';
-const outlineWidths = { sm: 2, med: 3, lg: 5 };
+const outlineWidths: Record<string, number> = { sm: 2, med: 3, lg: 5 };
 const endPaths: Record<string,string> = {
   triangle: 'M 0 0 L 1 .5 0 1 Z',
   stealth: 'M 0 0 L 1 .5 0 1 .22 .5 Z',
@@ -21,7 +21,7 @@ export function lineMarker(defs: SVGDefsElement, end: Fields, stroke: string) {
   const type = stringValue(end.type);
   const d = endPaths[type];
   if (!d || stroke === 'none') return;
-  const dimension = (value: unknown) => outlineWidths[stringValue(value) as keyof typeof outlineWidths] ?? 3;
+  const dimension = (value: unknown) => outlineWidths[stringValue(value)] ?? 3;
   const id = 'office-line-end-' + ++nextMarker;
   const marker = svg('marker', { id, markerWidth: dimension(end.length), markerHeight: dimension(end.width),
     viewBox: '0 0 1 1', refX: 1, refY: .5, orient: 'auto-start-reverse' });

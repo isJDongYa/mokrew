@@ -19,7 +19,7 @@ const dataPoints = (value: unknown): unknown[] => {
 // Canvas coordinates and hit targets share one 640 x 320 chart scene.
 // Device, viewport and group scaling are owned by the caller.
 export function paintOfficeChart(context: ChartCanvas, chart: Fields, theme: Fields = {}, scene?: ChartScene) {
-  const result = { dataset: {} as Record<string, string>, description: '' };
+  const result: { dataset: Record<string, string>; description: string } = { dataset: {}, description: '' };
   const { width, height } = chartSize;
   const appearance = object(chart.chartAppearance);
   if (scene) {

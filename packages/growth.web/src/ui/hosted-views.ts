@@ -440,7 +440,8 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
       tabButton.tabIndex = active ? 0 : -1;
       tabButton.replaceChildren(icon('globe'), element('span', 'browser-tab-name', name));
       tabButton.addEventListener('keydown', event => {
-        const position = ({ ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: entries.length - 1 } as Record<string, number>)[event.key];
+        const positions: Record<string, number> = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: entries.length - 1 };
+        const position = positions[event.key];
         if (position === undefined) return;
         event.preventDefault();
         remember(entries[(position + entries.length) % entries.length]?.id);

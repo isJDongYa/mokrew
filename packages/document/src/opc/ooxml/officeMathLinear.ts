@@ -202,9 +202,13 @@ const slots = (term: Exclude<MathTerm, { kind: 'text' } | { kind: 'matrix' }>): 
   switch (term.kind) {
     case 'fraction': return [['num',term.numerator],['den',term.denominator]];
     case 'root': return [['deg',term.degree ?? []],['e',term.radicand]];
-    case 'script': return term.pre ? [['sub',term.sub ?? []],['sup',term.sup ?? []],['e',term.base]]
-      : [['e',term.base], ...(term.sub !== undefined ? [['sub',term.sub] as [string, MathSequence]] : []),
-        ...(term.sup !== undefined ? [['sup',term.sup] as [string, MathSequence]] : [])];
+    case 'script': {
+      if (term.pre) return [['sub',term.sub ?? []],['sup',term.sup ?? []],['e',term.base]];
+      const parts: [string, MathSequence][] = [['e',term.base]];
+      if (term.sub !== undefined) parts.push(['sub',term.sub]);
+      if (term.sup !== undefined) parts.push(['sup',term.sup]);
+      return parts;
+    }
     case 'operator': return [['sub',term.lower ?? []],['sup',term.upper ?? []],['e',term.body]];
     case 'fence':
     case 'accent': return [['e',term.body]];

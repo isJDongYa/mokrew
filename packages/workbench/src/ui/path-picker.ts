@@ -417,8 +417,9 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
     if (event.key === 'Enter' && active) { event.preventDefault(); enter(active); return }
     if (event.key === ' ' && active) { event.preventDefault(); select(active, event); return }
     const index = active ? entries.indexOf(active) : -1;
-    const target = ({ ArrowUp: index < 0 ? entries.length - 1 : Math.max(0, index - 1),
-      ArrowDown: Math.min(entries.length - 1, index + 1), Home: 0, End: entries.length - 1 } as Record<string, number>)[event.key];
+    const positions: Record<string, number> = { ArrowUp: index < 0 ? entries.length - 1 : Math.max(0, index - 1),
+      ArrowDown: Math.min(entries.length - 1, index + 1), Home: 0, End: entries.length - 1 };
+    const target = positions[event.key];
     if (target === undefined) return;
     event.preventDefault();
     select(itemAt(entries, target), event);

@@ -109,7 +109,10 @@ const printableCss = `
 `;
 
 export function printableClone(source: HTMLElement): HTMLElement {
-  const clone = source.cloneNode(true) as HTMLElement;
+  const clone = source.cloneNode(true);
+  if (!(clone instanceof (source.ownerDocument.defaultView?.HTMLElement ?? HTMLElement))) {
+    throw new TypeError('Expected an HTML print surface');
+  }
   clone.hidden = false;
   const sourceCanvases = [...source.querySelectorAll('canvas')];
   clone.querySelectorAll('canvas').forEach((canvas, index) => {

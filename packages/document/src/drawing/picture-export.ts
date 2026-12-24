@@ -1,9 +1,13 @@
 const rasterFormats = Object.freeze({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' });
 
+function rasterFormat(value: string): value is keyof typeof rasterFormats {
+  return Object.hasOwn(rasterFormats, value);
+}
+
 export function pictureExportNames(items: readonly { name?: string; part: string }[],
   options: { format?: unknown; names?: unknown; prefix?: unknown; start?: unknown; interval?: unknown }) {
   const { format = 'source', names = 'original', prefix = '', start = 1, interval = 1 } = options;
-  if (typeof format !== 'string' || format !== 'source' && !Object.hasOwn(rasterFormats, format)) {
+  if (typeof format !== 'string' || format !== 'source' && !rasterFormat(format)) {
     throw new TypeError('Unsupported picture export format');
   }
   if (names !== 'original' && (names !== 'numbered' || typeof prefix !== 'string' || !prefix.trim())) {
@@ -15,7 +19,7 @@ export function pictureExportNames(items: readonly { name?: string; part: string
   const filenames = new Set<string>();
   return items.map(({ name, part }, index) => {
     const extension = format === 'source' ? part.match(/\.[a-z0-9]{1,8}$/iu)?.[0] ?? ''
-      : '.' + rasterFormats[format as keyof typeof rasterFormats];
+      : '.' + rasterFormats[format];
     const display = (name ?? '').replace(/\.(?:png|jpe?g|gif|svg|bmp|tiff?|webp|emf|wmf)$/iu, '');
     const stem = names === 'numbered' ? safeName(String(prefix)) + '-' + String(start + index * interval).padStart(2, '0')
       : safeName(display);

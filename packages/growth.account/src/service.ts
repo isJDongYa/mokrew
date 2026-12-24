@@ -86,7 +86,8 @@ export class AccountService {
 
   async begin(signal: AbortSignal): Promise<DeviceGrant> {
     const began = Date.now();
-    const system = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[process.platform as 'darwin' | 'win32' | 'linux'];
+    const systems: Partial<Record<NodeJS.Platform, string>> = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
+    const system = systems[process.platform];
     const reply = await this.post('/api/oauth/device/code', { device_name: system ? 'Mokrew · ' + system : 'Mokrew' }, signal);
     const code = stringMatching(reply.user_code, codePattern);
     const url = accountPage(String(reply.verification_uri), this.origin, '/activate');

@@ -118,7 +118,9 @@ type SshControls = { client: Client; state: RuntimeConnection };
 type TreeCache = { sessions: Snapshot['sessions']; workspaces: Snapshot['workspaces']; folds: string[]; rows: SessionTreeRow[] };
 const textRows = (lines: string[]): Choice[] => lines.map((label, i) => ({ id: 'text:' + i, label, disabled: true, use() {} }));
 
-const directions = new Set(['up', 'down', 'left', 'right']);
+function direction(name: string): name is TuiDirection {
+  return name === 'up' || name === 'down' || name === 'left' || name === 'right';
+}
 const newDraft = (): DraftInput => ({ text: '', references: [] });
 
 function tagName(ref: ConversationReference, full = false): string {
@@ -1142,7 +1144,7 @@ class Tui {
     region.pages[key] = next;
     if (!horizontal && region.id.startsWith('timeline:')) {
       region.pages.follow = next === count - 1;
-      delete (region.pages as Position).anchor;
+      if ('anchor' in region.pages) delete region.pages.anchor;
     }
     if (region.field && !horizontal) region.pages.follow = false;
     this.remember();
@@ -1473,9 +1475,9 @@ class Tui {
     }
     if (!layer && event.text === 'n') { this.newSession(); return }
     if (!layer && event.text === 'i' && this.preference.page === 'conversation') { this.startEditing(); return }
-    if (directions.has(event.name)) {
+    if (direction(event.name)) {
       const previous = nav.activeId;
-      if (nav.direction(event.name as TuiDirection) === previous && (event.name === 'up' || event.name === 'down')) {
+      if (nav.direction(event.name) === previous && (event.name === 'up' || event.name === 'down')) {
         const region = view.regionForFocus();
         if (region) this.turnPage(region, event.name === 'down' ? 1 : -1);
       }

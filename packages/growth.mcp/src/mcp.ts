@@ -123,13 +123,14 @@ export class Mcp {
     const instance = this.instance(config);
     const { id, title, transport, version, url, command, args, cwd, enabled, timeout, oauth, oauthClientId,
       includeTools, excludeTools, readOnlyTools } = config;
+    const status: ServerStatus = fixedStatus(config) ?? instance?.status ?? 'disconnected';
     const displayUrl = url && this.redact(config, url);
     const displayArgs = args?.map(value => this.redact(config, value));
     return { id, title, transport, version, url: displayUrl, command, args: displayArgs, cwd, revision: digest(config.revision),
       enabled: enabled !== false, timeout, oauth, oauthClientId, includeTools, excludeTools, readOnlyTools,
       headerNames: Object.keys(config.headers ?? {}), envNames: Object.keys(config.environment ?? {}),
       hasCredential: Boolean(config.secret || config.oauthRef || Object.keys(config.headers ?? {}).length),
-      status: fixedStatus(config) ?? instance?.status ?? 'disconnected' as ServerStatus,
+      status,
       protocol: instance?.connection?.client.getNegotiatedProtocolVersion(),
       capabilities: instance?.connection?.client.getServerCapabilities(),
       tools: instance?.valid ? instance.tools.filter(item => this.toolEnabled(config, item.remote.name)).length : 0,

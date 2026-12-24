@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
-import type { Server } from 'node:http';
 import { eventReader } from '@mokrew/contracts/entries';
 import type { EntryName, EventCursor } from '@mokrew/contracts/entries';
 import { readActionReply, readServerAddress } from '@mokrew/contracts/action-results';
@@ -41,7 +40,7 @@ const listen: ServerPlatform['listen'] = (handler, options, tls) => {
     listener.once('error', reject);
     listener.listen(options, () => {
       listener.removeListener('error', reject);
-      resolve(listener as Server);
+      resolve(listener);
     });
   });
 };

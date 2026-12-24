@@ -117,7 +117,7 @@ export function openOfficeFileVersions(app: Workbench, scope: Fields, source: So
     }
   };
   const view = officeSourceVersionViews[format];
-  const backupKind = { docx: 'word-backup', xlsx: 'xlsx-backup', pptx: 'pptx-backup' }[format] as Kind;
+  const backupKind = ({ docx: 'word-backup', xlsx: 'xlsx-backup', pptx: 'pptx-backup' } as const)[format];
   void app.api('document.preview', { ...scope, view }, active).then(readVersions).then(({ content }) => {
     if (active.aborted) return;
     status.textContent = content.conflict ? local(['磁盘版本已变化', 'The disk version changed'])
