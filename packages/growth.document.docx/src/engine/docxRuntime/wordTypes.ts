@@ -767,12 +767,12 @@ export interface WordParagraphFormatEdit {
   readonly listDefinition?: WordListDefinitionEdit;
   outlineLevel?: number;
   contextualSpacing?: boolean;
-  spaceBeforeAuto?: boolean;
+  spaceBeforeAuto?: boolean | null;
   spaceBeforeLines?: number;
-  spaceAfterAuto?: boolean;
+  spaceAfterAuto?: boolean | null;
   spaceAfterLines?: number;
-  startIndent?: number;
-  endIndent?: number;
+  startIndent?: number | null;
+  endIndent?: number | null;
   leftChars?: number;
   rightChars?: number;
   startChars?: number;

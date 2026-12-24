@@ -22,6 +22,40 @@ const styleOption = (style: Fields): OfficeOption => {
 const toggleValue = (value: unknown) => value === true ? 'on' : value === false ? 'off' : '';
 
 export type WordStyleSource = { ids:string[]; paragraph:Fields; run:Fields };
+type StyleEdit = WordCommand<'word.updateStyle'>;
+type StyleRun = NonNullable<StyleEdit['runFormat']>;
+type StyleParagraph = NonNullable<StyleEdit['paragraphFormat']>;
+export type WordStylePreset = Pick<StyleRun,'fontFamily'|'fontSize'|'color'|'bold'|'italic'>;
+
+function styleRun(source:Fields, uniform:(key:string)=>boolean=()=>true):StyleRun {
+  const result:StyleRun={};
+  for (const key of ['fontFamily','color','underlineStyle','highlightName','verticalAlign'] as const) {
+    if (uniform(key)&&typeof source[key]==='string') result[key]=source[key];
+  }
+  for (const key of ['fontSize','characterSpacing'] as const) {
+    if (uniform(key)&&typeof source[key]==='number') result[key]=source[key];
+  }
+  for (const key of ['bold','italic','strike'] as const) {
+    if (uniform(key)&&typeof source[key]==='boolean') result[key]=source[key];
+  }
+  return result;
+}
+
+function styleParagraph(source:Fields, includeOutline:boolean):StyleParagraph {
+  const result:{-readonly [K in keyof StyleParagraph]:StyleParagraph[K]}={};
+  const {alignment,lineRule,outlineLevel}=source;
+  if (alignment==='left'||alignment==='right'||alignment==='center'||alignment==='justify'
+      ||alignment==='start'||alignment==='end'||alignment==='distribute') result.alignment=alignment;
+  if (lineRule==='auto'||lineRule==='exact'||lineRule==='atLeast') result.lineRule=lineRule;
+  if (includeOutline&&typeof outlineLevel==='number') result.outlineLevel=outlineLevel;
+  for (const key of ['spaceBefore','spaceAfter','lineSpacing','leftIndent','rightIndent','firstLineIndent','hangingIndent'] as const) {
+    if (typeof source[key]==='number') result[key]=source[key];
+  }
+  for (const key of ['bidi','keepWithNext','keepLines','widowControl','pageBreakBefore'] as const) {
+    if (typeof source[key]==='boolean') result[key]=source[key];
+  }
+  return result;
+}
 
 function deletionReason(word:Fields,styles:Fields[],item:Fields):Caption|undefined {
   if (item.default || !item.customStyle) return ['内置样式和文档默认样式不能删除','Built-in and default styles cannot be deleted'];
@@ -76,10 +110,8 @@ export function paragraphStyleCreator(tools:WordTools,styles:Fields[],current:st
     const create:WordCommand<'word.createStyle'>={kind:'word.createStyle',styleId,styleType:'paragraph',name,quickFormat:true,
       ...(fields.basedOn?{basedOn:fields.basedOn}:{}),next:fields.next||styleId};
     if (sample) {
-      const known=(format:Fields,keys:string[])=>Object.fromEntries(keys.filter(key=>format[key]!=null).map(key=>[key,format[key]]));
-      const runFormat=known(sample.run,['fontFamily','fontSize','bold','italic','strike','color','underlineStyle','characterSpacing','highlightName','verticalAlign']);
-      const paragraphFormat=known(sample.paragraph,['alignment','spaceBefore','spaceAfter','lineSpacing','lineRule','leftIndent','rightIndent',
-        'firstLineIndent','hangingIndent','bidi','keepWithNext','keepLines','widowControl','pageBreakBefore','outlineLevel']);
+      const runFormat=styleRun(sample.run);
+      const paragraphFormat=styleParagraph(sample.paragraph,true);
       if(Object.keys(runFormat).length)create.runFormat=runFormat;
       if(Object.keys(paragraphFormat).length)create.paragraphFormat=paragraphFormat;
     }
@@ -184,12 +216,8 @@ export function updateWordStyleFromSelection(tools: WordTools, word: Fields, cur
     ? records(block.rows).reduce((n, row) => n + records(row.cells).reduce((m, cell) => m + affected(records(cell.blocks)), 0), 0)
     : Number(block.type === 'paragraph' && names.has(stringValue(block.styleId)))), 0);
   const count = affected(records(word.blocks));
-  const runFormat = Object.fromEntries(['fontFamily','fontSize','bold','italic','strike','color','underlineStyle',
-    'characterSpacing','verticalAlign','highlightName'].filter(key => selection.uniform(key) && selection.format[key] != null)
-    .map(key => [key, selection.format[key]]));
-  const paragraphFormat = Object.fromEntries(['alignment','spaceBefore','spaceAfter','lineSpacing','lineRule','leftIndent',
-    'rightIndent','firstLineIndent','hangingIndent','bidi','keepWithNext','keepLines','widowControl','pageBreakBefore']
-    .filter(key => paragraph[key] != null).map(key => [key, paragraph[key]]));
+  const runFormat = styleRun(selection.format,selection.uniform);
+  const paragraphFormat = styleParagraph(paragraph,false);
   const title = stringValue(style.name || style.id);
   const next = styles.find(item => item.id === style.nextStyle);
   // Reflow can replace the style tile while the context menu is open.
@@ -272,12 +300,13 @@ export function wordStyleSetStorage(tools:WordTools,word:Fields){
   const normalized=(value:unknown)=>stringValue(value).toLowerCase().replace(/\s+/gu,'');
   const targets=aliases.map(names=>styles.find(style=>names.includes(normalized(style.id))||names.includes(normalized(style.name))));
   const key=tools.app.storage(':word:style-set');
-  const keys=['fontSize','fontFamily','color','bold','italic'];
-  const clean=(value:unknown)=>Object.fromEntries(Object.entries(object(value)).filter(([k,v])=>
-    keys.includes(k) && (typeof v==='string'||typeof v==='number'||typeof v==='boolean')));
+  const clean=(value:unknown):WordStylePreset=>{
+    const {fontSize,fontFamily,color,bold,italic}=object(value);
+    return styleRun({fontSize,fontFamily,color,bold,italic});
+  };
   const saved=targets.map(style=>clean(style?.runFormat));
   const catalog=key+':named';
-  type Entry={name:string;formats:Fields[]};
+  type Entry={name:string;formats:WordStylePreset[]};
   function readNamed():Entry[]{
     let value:unknown;
     try { value=readWordPreference(catalog) } catch { return [] }
@@ -326,7 +355,7 @@ export function wordStyleTemplates(tools:WordTools,word:Fields) {
   const entries=()=>[...builtins,...readNamed().map(({name,formats})=>({
     key:'local:'+name,name:tools.label(['我的 · ','My · '])+name,formats,
   }))];
-  function command(formats:Fields[]) {
+  function command(formats:WordStylePreset[]) {
     const commands=formats.flatMap((runFormat,i):WordCommand<'word.updateStyle'|'word.createStyle'>[]=>{
       if(!Object.keys(runFormat).length)return [];
       const existing=targets[i];
@@ -338,7 +367,7 @@ export function wordStyleTemplates(tools:WordTools,word:Fields) {
     return undefined;
   }
   const names=targets.map((style,i)=>style?.id??ids[i]);
-  const sample=(block:Fields,formats:Fields[])=>{
+  const sample=(block:Fields,formats:WordStylePreset[])=>{
     const index=names.indexOf(block.styleId??names[0]);
     const para=element('p');
     para.dataset.styleId=stringValue(block.styleId)||'Normal';
@@ -367,13 +396,13 @@ export function wordStyleSets(tools:WordTools,word:Fields,disabled:boolean){
     panel.setAttribute('aria-label',tools.label(['样式集','Style sets']));
     const grid=element('div','word-set-grid');
     panel.append(grid);
-    const apply=(formats:Fields[])=>tools.app.act(async()=>{
+    const apply=(formats:WordStylePreset[])=>tools.app.act(async()=>{
       const request=command(formats);
       if(!request)return;
       tools.app.popups.close();
       await tools.dispatch(request);
     });
-    const current=(formats:Fields[])=>formats.every((format,i)=>Object.entries(format).every(([k,v])=>
+    const current=(formats:WordStylePreset[])=>formats.every((format,i)=>Object.entries(format).every(([k,v])=>
       object(targets[i]?.runFormat)[k]===v));
     for(const {name,formats,color,sizes,examples} of builtins){
       const tile=button(name,()=>apply(formats));

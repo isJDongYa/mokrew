@@ -1,3 +1,4 @@
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { readPath } from './word-action-results.js';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { optionalField, itemAt, isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -7,7 +8,7 @@ import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { mountWordSourceAttributes } from './word-source-attributes.js';
 import { openOfficeInspection } from '@mokrew/document/ui/office-property-dialog';
 
-type Apply = (command: Fields) => Promise<void>;
+type Apply = (command: WordCommand<'word.anonymizeReviewers' | 'word.deleteDrawing' | 'document.batch'>) => Promise<void>;
 
 export function openWordDocumentInspection(app: Workbench, scope: Fields, name: string, signal: AbortSignal,
   revisionCaption: (kind: string, author: string) => string, apply?: Apply,
@@ -177,7 +178,7 @@ export function openWordDocumentInspection(app: Workbench, scope: Fields, name: 
       group.append(element('h3', '', local(['旧对象', 'Legacy objects'])));
       const checks: Array<[string, HTMLInputElement]> = [];
       const remove = textButton(local(['移除选中的旧对象', 'Remove selected legacy objects']), () => {
-        const commands = checks.filter(([, control]) => control.checked).map(([drawingId]) => ({ kind: 'word.deleteDrawing', drawingId }));
+        const commands = checks.filter(([, control]) => control.checked).map(([drawingId]) => ({ kind: 'word.deleteDrawing' as const, drawingId }));
         if (!commands.length || !apply) return;
         dialog.close();
         app.act(() => apply(commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands }));
@@ -202,7 +203,7 @@ export function openWordDocumentInspection(app: Workbench, scope: Fields, name: 
   });
 }
 
-export function openWordCoreProperties(app:Workbench, name:string, values:Fields, signal:AbortSignal, apply:Apply) {
+export function openWordCoreProperties(app:Workbench, name:string, values:Fields, signal:AbortSignal, apply:(command:WordCommand<'document.batch'>)=>Promise<void>) {
   const panel = openOfficeInspection(app,['标题和作者','Title and author'],name,signal);
   if (!panel) return;
   const {body,local,dialog} = panel;
@@ -222,7 +223,7 @@ export function openWordCoreProperties(app:Workbench, name:string, values:Fields
   form.addEventListener('submit',event=>{
     event.preventDefault();
     const commands = controls.flatMap(({key,control,original})=>control.value===original ? [] : [{
-      kind:'word.setCoreProperty',name:key,...(control.value ? {value:control.value} : {remove:true}),
+      kind:'word.setCoreProperty' as const,name:key,...(control.value ? {value:control.value} : {remove:true}),
     }]);
     dialog.close();
     if (commands.length) app.act(()=>apply({kind:'document.batch',commands}));

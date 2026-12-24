@@ -1,3 +1,4 @@
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import type { WordTools } from './word-tools.js';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -128,7 +129,7 @@ export function renderWordObjects(options: {
   wordPictures: ReadonlyMap<string, Fields>; wordGraphics: ReadonlyMap<string, Fields>;
   word: Fields; editable: boolean; selectWord: (object: HTMLElement) => void;
   currentWordRange: () => WordHistorySelection | undefined;
-  apply: (command: Fields, range?: WordHistorySelection) => Promise<void>;
+  apply: (command: WordCommand<'word.setImageProperties'>, range?: WordHistorySelection) => Promise<void>;
 }): void {
   const { inspector, documentRoot, wordTarget, tools, grouping, wordPictures, wordGraphics,
     word, editable, selectWord, currentWordRange, apply } = options;

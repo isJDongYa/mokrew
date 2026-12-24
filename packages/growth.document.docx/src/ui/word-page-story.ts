@@ -13,6 +13,8 @@ import { stringValue, optionalField, itemAt, isList, records, object, strings, t
 import type { Caption } from '@mokrew/workbench/ui/values';
 
 type StoryKind = 'header' | 'footer';
+type StoryAction = WordCommand<'word.editPageStory'>['action'];
+type StoryFields = Partial<Omit<WordCommand<'word.editPageStory'>,'action'|'kind'>>;
 type StoryType = 'default' | 'first' | 'even';
 export type WordPageStory = { sectionId: string; story: StoryKind; type: StoryType };
 
@@ -322,12 +324,8 @@ export function wordStoryTab(view:WordWorkbench, target:WordPageStory, word:Fiel
   const index = sections.findIndex(section=>section.id === target.sectionId);
   const section = sections[index];
   if (!section) return;
-  type StoryCommand = WordCommand<'word.editPageStory'>;
-  const command = (action:StoryCommand['action'],fields:Partial<Omit<StoryCommand,'kind'|'action'>>={}): StoryCommand => {
-    const base={kind:'word.editPageStory' as const,...target,...fields};
-    if(action==='firstPage'||action==='oddEven')return {...base,action};
-    return {...base,action};
-  };
+  const command = <Action extends StoryAction>(action:Action, fields:StoryFields={}) =>
+    ({...target,kind:'word.editPageStory' as const,...fields,action});
   const link = (story:StoryKind, name:Caption)=>{
     const value = records(section[story === 'header'?'headers':'footers']).find(v=>v.type === target.type);
     const inherited = index > 0 && (!value || value.inherited === true);
@@ -468,7 +466,7 @@ export function wordStoryTab(view:WordWorkbench, target:WordPageStory, word:Fiel
 }
 
 export function openWordPageStory(host: HTMLElement, target: WordPageStory, current: () => Fields,
-  local: (caption: Caption) => string, apply: (command: Fields) => Promise<void>, failed: (error: unknown) => void,
+  local: (caption: Caption) => string, apply: (command: WordCommand<'word.editPageStory'>) => Promise<void>, failed: (error: unknown) => void,
   focusPageNumber?: boolean): void {
   if (host.querySelector('.word-story-dialog[open]')) return;
   const title = local(target.story === 'header' ? ['页眉', 'Header'] : ['页脚', 'Footer']);
@@ -493,10 +491,13 @@ export function openWordPageStory(host: HTMLElement, target: WordPageStory, curr
     row.append(select);
     return row;
   };
-  const mutate = async (action: string, extra: Fields = {}) => {
+  type Change = {action:'oddEven'|'firstPage'|'link'|'independent';enabled:boolean}
+    | {action:'setText';paragraph:number;slot:number;text:string}
+    | {action:'insertPageNumber';paragraph:number};
+  const mutate = async (change:Change) => {
     form.disabled = true;
     try {
-      await apply({ ...target, type, kind: 'word.editPageStory', action, ...extra });
+      await apply({ ...target, type, kind:'word.editPageStory', ...change });
       if (dialog.isConnected) render();
     } catch (error) {
       failed(error);
@@ -521,13 +522,13 @@ export function openWordPageStory(host: HTMLElement, target: WordPageStory, curr
     ];
     const status = element('div', 'word-story-status muted', local(['第 ' + (sectionIndex + 1) + ' 节', 'Section ' + (sectionIndex + 1)]));
     const variants = element('div', 'word-story-options');
-    const toggle = (caption: Caption, checked: boolean, action: string) => {
+    const toggle = (caption: Caption, checked: boolean, action: 'firstPage'|'oddEven'|'link'|'independent') => {
       const name = local(caption);
       const field = element('label');
       const control = input(name, '', 'checkbox');
       control.setAttribute('aria-label', name);
       control.checked = checked;
-      control.addEventListener('change', () => { void mutate(action, { enabled: control.checked }) });
+      control.addEventListener('change', () => { void mutate({action,enabled: control.checked}) });
       field.append(control, element('span', '', name));
       return field;
     };
@@ -554,7 +555,7 @@ export function openWordPageStory(host: HTMLElement, target: WordPageStory, curr
     const editLabel = local(['内容', 'Contents']);
     const edit = input(editLabel, oldText);
     edit.setAttribute('aria-label', editLabel);
-    const applyText = button(local(['应用文字', 'Apply text']), () => { void mutate('setText', { paragraph: position, slot, text: edit.value }) });
+    const applyText = button(local(['应用文字', 'Apply text']), () => { void mutate({action:'setText',paragraph:position,slot,text:edit.value}) });
     applyText.disabled = true;
     edit.addEventListener('input', () => { applyText.disabled = edit.value === oldText });
     edit.addEventListener('keydown', event => {
@@ -562,7 +563,7 @@ export function openWordPageStory(host: HTMLElement, target: WordPageStory, curr
     });
     editRow.append(element('span', '', editLabel), edit);
     const actionBar = element('div', 'word-story-actions');
-    const pageNumber = button(local(['插入页码字段', 'Insert page number field']), () => { void mutate('insertPageNumber', { paragraph: position }) });
+    const pageNumber = button(local(['插入页码字段', 'Insert page number field']), () => { void mutate({action:'insertPageNumber',paragraph:position}) });
     pageNumber.dataset.wordStoryPageNumber = '';
     actionBar.append(applyText, pageNumber);
     form.replaceChildren(status, variants, pageType, links);

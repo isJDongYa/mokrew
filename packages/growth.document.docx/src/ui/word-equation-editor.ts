@@ -1,3 +1,4 @@
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import type { WordTools } from './word-tools.js';
 import { wordFormulaFont, wordMathFont, wordMathNode, wordMathSlot } from '@mokrew/document/ui/office-math';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -16,7 +17,7 @@ interface EquationHost {
   wordEditable(): boolean;
   selection(): WordEquationAddress | undefined;
   term(): Element | undefined;
-  applyCommand(data: { command: Fields }): Promise<void>;
+  applyCommand(data: { command: WordCommand<'word.editMathSlot' | 'word.writeMathLinear' | 'document.batch'> }): Promise<void>;
   place(range: WordPaperRange): boolean;
   page(page: number): void;
   select(node: HTMLElement): void;
