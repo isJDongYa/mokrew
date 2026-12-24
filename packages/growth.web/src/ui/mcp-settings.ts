@@ -3,7 +3,7 @@ import type { Snapshot } from '@mokrew/workbench/workbench-ui';
 import { errorText } from '@mokrew/contracts/schema';
 import { array, obj, str, parseJson, type Obj } from '@mokrew/contracts/json-values';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
-import { invoke, output } from '@mokrew/workbench/ui/panel-tools';
+import { invoke } from '@mokrew/workbench/ui/panel-tools';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 
@@ -230,7 +230,7 @@ export function createMcpSettings(app: Workbench, parent: HTMLElement, revealCon
     async function load(cursor?: string) {
       const result = await invoke(app, kind === 'prompts' ? 'mcp_prompts_list' : 'mcp_resource_list',
         { server: entry.id, templates: kind === 'templates', cursor }, workspace);
-      const page = obj(output(result));
+      const page = obj(result.value);
       const definitions = array(page[kind === 'templates' ? 'resourceTemplates' : kind]);
       const more = list.querySelector('.mcp-more');
       more?.remove();

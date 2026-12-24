@@ -2,11 +2,10 @@ import { itemAt } from '@mokrew/contracts/field-values';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { element, icon } from '@mokrew/workbench/ui/elements';
-import { invoke, output } from '@mokrew/workbench/ui/panel-tools';
+import { invoke, fileInspection, type InspectedFile } from '@mokrew/workbench/ui/panel-tools';
 import type { Workbench } from './web.js';
 
 export type MarkdownFile = Pick<Tab, 'resource' | 'workspaceId' | 'sessionId' | 'homeWorkspaceId'>;
-type FilePreview = { kind: string; path: string; name: string; mime?: string; base64?: string };
 
 function localReference(value: string | null): string | undefined {
   const link = value?.trim();
@@ -28,7 +27,7 @@ export function bindMarkdownAssets(app: Workbench, body: DocumentFragment, file?
   const images = new Map<string, Promise<string>>();
   const inputFor = (path: string, preview: boolean) => ({ path, relativeTo: file?.resource, preview });
 
-  function objectUrl(file: FilePreview): string {
+  function objectUrl(file: InspectedFile): string {
     if (!file.mime || file.base64 === undefined) throw new Error(app.tr('resourceUnavailable'));
     const bytes = decodeBase64(file.base64);
     const url = URL.createObjectURL(new Blob([bytes], { type: file.mime }));
@@ -40,7 +39,7 @@ export function bindMarkdownAssets(app: Workbench, body: DocumentFragment, file?
     if (existing) return existing;
     const pending = invoke(app, 'file_inspect', { ...inputFor(path, true), workspaceOnly: true }, file?.workspaceId, signal).then(result => {
       signal.throwIfAborted();
-      const preview = output<FilePreview>(result);
+      const preview = fileInspection(result);
       if (preview.kind !== 'image') throw new Error(app.tr('imageLoadFailed'));
       return objectUrl(preview);
     });
@@ -58,7 +57,7 @@ export function bindMarkdownAssets(app: Workbench, body: DocumentFragment, file?
       if (!signal.aborted) image.title = app.tr('imageLoadFailed');
     });
   }
-  function playVideo(link: HTMLAnchorElement, file: FilePreview): void {
+  function playVideo(link: HTMLAnchorElement, file: InspectedFile): void {
     const url = objectUrl(file);
     const video = element('video', 'markdown-local-video');
     video.controls = true;
@@ -114,7 +113,7 @@ export function bindMarkdownAssets(app: Workbench, body: DocumentFragment, file?
         try {
           const result = await invoke(app, 'file_inspect', inputFor(reference, video), file.workspaceId, signal);
           if (signal.aborted || !link.isConnected) return;
-          const preview = output<FilePreview>(result);
+          const preview = fileInspection(result);
           if (video && preview.kind === 'video') playVideo(link, preview);
           else await app.openPath(preview.path, file.workspaceId, undefined, file);
         } catch (error) {

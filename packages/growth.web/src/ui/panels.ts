@@ -2,9 +2,8 @@ import { readTemplate } from '@mokrew/contracts/action-results';
 import { isObject } from '@mokrew/contracts/field-values';
 import { parentDirectory } from '@mokrew/contracts/file-observation';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
-import { invoke, output } from '@mokrew/workbench/ui/panel-tools';
+import { invoke, fileInspection } from '@mokrew/workbench/ui/panel-tools';
 import type { TemplateSummary, ToolResult } from '@mokrew/contracts/schema';
-import type { FileKind } from '@mokrew/contracts/file-format';
 import { say } from '@mokrew/workbench/workbench-ui';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { archivedSessionTreeRows, tabKey, toolOwnerKey } from '@mokrew/workbench/workbench';
@@ -334,7 +333,7 @@ function createWorkspaceFilePanel(app: Workbench, tab: Tab, host: HTMLElement): 
       return;
     }
     if (disposed) return;
-    const file = output<FileKind & { base64?: string }>(result);
+    const file = fileInspection(result);
     panel?.dispose?.();
     panel = undefined;
     host.replaceChildren();

@@ -1,6 +1,6 @@
 import { isObject, strings } from '@mokrew/contracts/field-values';
 import { parentDirectory } from '@mokrew/contracts/file-observation';
-import type { FileReplaceReport, FileSearchReport, Workspace } from '@mokrew/contracts/schema';
+import type { FileSearchReport, Workspace } from '@mokrew/contracts/schema';
 import type { Label } from '@mokrew/workbench/workbench-ui';
 import { tabKey } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
@@ -10,12 +10,11 @@ import { loadFileIcons } from './explorer-icons.js';
 import { highlightSearch, searchHitRow, workspacePathLabel } from './file-search-hit.js';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { hasDocumentEditor, loadDocumentClient } from '@mokrew/workbench/ui/document-modules';
-import { invoke, output } from '@mokrew/workbench/ui/panel-tools';
+import { invoke, fileEntries, filePath, replaceReport, searchReport, type FileEntry } from '@mokrew/workbench/ui/panel-tools';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 import { referenceTransfer } from './reference-picker.js';
 
-interface FileEntry { path: string; name: string; kind: 'file' | 'directory' | 'link' }
 
 export function workspacePicker(app: Workbench, tab: Tab, fieldLabel: Label, changed: () => void) {
   const head = element('div', 'navigator-head');
@@ -92,7 +91,7 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
       if (native && !hasDocumentEditor(native)) throw new Error('未安装文档编辑器 ' + native);
       const report = await invoke(app, folder ? 'file_mkdir' : native ? 'document_create' : 'file_write',
         folder || native ? { path } : { path, content: '', mode: 'create' }, workspace.id);
-      if (!folder) await app.openPath(output<{ path: string }>(report).path, workspace.id, undefined, owner);
+      if (!folder) await app.openPath(filePath(report), workspace.id, undefined, owner);
     });
   function treeActions(anchor: Anchor, workspace: Workspace, at?: string) {
     return [
@@ -130,7 +129,7 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
     let cursor: string | undefined;
     do {
       const report = await invoke(app, 'file_list', { path, cursor }, workspace.id);
-      entries.push(...output<FileEntry[]>(report));
+      entries.push(...fileEntries(report));
       const next = report.summary?.nextCursor;
       cursor = typeof next === 'string' ? next : undefined;
     } while (cursor && request === generation);
@@ -432,7 +431,7 @@ export function createSearchPanel(app: Workbench, tab: Tab, host: HTMLElement): 
     feedback.textContent = message || app.tr('searching');
     searchTimer = window.setTimeout(() => app.act(async () => {
       try {
-        const value = output<FileSearchReport>(await invoke(app, 'file_search', params, workspace.id));
+        const value = searchReport(await invoke(app, 'file_search', params, workspace.id));
         if (index !== generation) return;
         visible = value;
         showResults();
@@ -457,7 +456,7 @@ export function createSearchPanel(app: Workbench, tab: Tab, host: HTMLElement): 
       replacing = true;
       updateReplaceAction();
       try {
-        const report = output<FileReplaceReport>(await invoke(app, 'file_replace_all', params, workspace.id));
+        const report = replaceReport(await invoke(app, 'file_replace_all', params, workspace.id));
         const message = app.tr('replaceSummary', { count: report.count, files: report.paths.length });
         if (!disposed && current?.id === workspace.id) schedule(0, message);
         else app.alert(message);

@@ -16,7 +16,7 @@ import { languageForExtension } from './code-languages.js';
 import { csvDecorations } from './csv-alignment.js';
 import { renderMarkdown } from './markdown-renderer.js';
 import type { RenderedMarkdown } from './markdown-renderer.js';
-import { invoke, output } from '@mokrew/workbench/ui/panel-tools';
+import { invoke, fileRead, fileVersion, fileInspection } from '@mokrew/workbench/ui/panel-tools';
 import { vendorModules } from './panels.js';
 import type { Panel } from './panels.js';
 import type { EditorState } from './editor-state.js';
@@ -376,7 +376,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
     return true;
   }
   async function open(result: ToolResult, choice?: TextEncoding): Promise<void> {
-    const value = output<Read>(result);
+    const value = fileRead(result);
     const saved = app.editorBuffer(key);
     buffer = saved ?? { original: result.text, text: result.text };
     if (buffer.text === buffer.original) Object.assign(buffer, { original: result.text, text: result.text, version: value.version,
@@ -464,7 +464,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
   }
   function applyRead(result: ToolResult, choice?: TextEncoding): void {
     if (!buffer) return;
-    const value = output<Read>(result);
+    const value = fileRead(result);
     showSourceStatus();
     encodingLabel(value);
     buffer.original = buffer.text = result.text;
@@ -510,7 +510,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
     const content = value.text;
     app.act(async () => {
       const result = await invoke(app, 'file_write', { path, mode: 'replace', content, version: value.version, encoding: value.encoding }, tab.workspaceId);
-      value.version = output<{ version: string }>(result).version;
+      value.version = fileVersion(result);
       value.original = content;
       showSourceStatus();
       remember();
@@ -564,7 +564,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
         if (previous && previous.original !== previous.text) {
           const report = await invoke(app, 'file_inspect', { path, sha256: true }, tab.workspaceId);
           if (!disposed && buffer?.version === version) {
-            showSourceStatus(output<{ sha256?: string }>(report).sha256 === version ? '' : app.tr('fileChangedOnDisk'));
+            showSourceStatus(fileInspection(report).sha256 === version ? '' : app.tr('fileChangedOnDisk'));
           }
           return;
         }
@@ -573,7 +573,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
         if (!previous) {
           root.replaceChildren();
           await open(result);
-        } else if (output<Read>(result).version === version) showSourceStatus();
+        } else if (fileRead(result).version === version) showSourceStatus();
         else if (previous.original !== previous.text) showSourceStatus(app.tr('fileChangedOnDisk'));
         else applyRead(result, previous.encodingOverride);
       } catch (error) {

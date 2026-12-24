@@ -6,7 +6,6 @@ import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import type { DesktopBridge, OfficeWindow, WordWindow } from '@mokrew/contracts/desktop-bridge';
 import { defaultAppearance, readAppearance, readEditorModes, readTypography } from '@mokrew/contracts/appearance';
 import type { EditorFormat, EditorMode, TypographyPreferences } from '@mokrew/contracts/appearance';
-import type { FileKind } from '@mokrew/contracts/file-format';
 import { documentForClose, finishDocumentExit, installedTab, moveDocumentTab } from './editor-tabs.js';
 import { fileObservationKey } from '@mokrew/contracts/file-observation';
 import type { FileObservation } from '@mokrew/contracts/file-observation';
@@ -39,7 +38,7 @@ import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
 import { createSessionView, createTreeView } from './conversation.js';
 import type { ComposerDraft, DraftInput } from './composer.js';
 import { createPanel } from './panels.js';
-import { invoke, output } from '@mokrew/workbench/ui/panel-tools';
+import { invoke, fileInspection, fileVersion, type InspectedFile } from '@mokrew/workbench/ui/panel-tools';
 import type { Panel } from './panels.js';
 import type { EditorLocation } from './editor.js';
 import { editorStateForStorage, restoreEditorState, type EditorState } from './editor-state.js';
@@ -115,7 +114,6 @@ const windowEntries = [
 type EditorFile = Tab & { pinned?: boolean };
 interface EditorTabs { files: EditorFile[]; activeFile?: string }
 type OpenDocument = { revision: number; readOnlyRecommended?: boolean; id: string; name: string; path?: string; mode: EditorMode; format: EditorFormat; dirty: boolean };
-type InspectedFile = FileKind & { path: string; name: string; readOnly?: boolean; sha256?: string; size?: number; modifiedAt?: string };
 interface WindowContent { session?: string; home?: SessionHome; editors: Record<string, EditorTabs>; extension?: Tab }
 interface MountedWindow { body: HTMLElement; panel: Panel; language?: string }
 function retained(key: string): JsonValue | undefined {
@@ -1291,8 +1289,8 @@ export class Workbench {
     if (!current()) return;
     const localFile = file.path;
     if (/\.(mp3|wav|ogg|aac|flac|m4a|opus|aiff|mp4|m4v|webm|ogv|mov|mkv|avi)$/iu.test(file.name)) {
-      const preview = output<{ mime: string; base64?: string }>(await invoke(this, 'file_inspect', { path: localFile, preview: true }, workspaceId));
-      if (!preview.base64 || tree !== this.state?.tree) return;
+      const preview = fileInspection(await invoke(this, 'file_inspect', { path: localFile, preview: true }, workspaceId));
+      if (!preview.base64 || !preview.mime || tree !== this.state?.tree) return;
       const bytes = decodeBase64(preview.base64);
       this.previewMedia(file.name, preview.mime, URL.createObjectURL(new Blob([bytes], { type: preview.mime })));
       return;
@@ -1398,7 +1396,7 @@ export class Workbench {
   }
 
   private async inspectPath(path: string, workspace?: string, sha256 = false): Promise<InspectedFile> {
-    const inspect = async (location: string) => output<InspectedFile>(await invoke(this, 'file_inspect', { path: location, sha256 }, workspace));
+    const inspect = async (location: string) => fileInspection(await invoke(this, 'file_inspect', { path: location, sha256 }, workspace));
     try { return await inspect(path) }
     catch (error) {
       if (!(error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR'))) throw error;
@@ -2149,7 +2147,7 @@ export class Workbench {
         const result = await invoke(this, 'file_write',
           { path: item.tab.resource, mode: 'replace', content, version: draft.version, encoding: draft.encoding }, item.tab.workspaceId);
         draft.original = content;
-        draft.version = output<{ version: string }>(result).version;
+        draft.version = fileVersion(result);
         this.saveEditor(tabKey(item.tab), draft);
         this.markTabDirty(item.tab, draft.text !== draft.original);
         if (draft.text !== draft.original) throw new Error(item.tab.name + ' · ' + this.tr('unsavedChanges'));

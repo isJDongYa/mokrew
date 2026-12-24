@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { isObject, isList } from '@mokrew/contracts/field-values';
 import { decodeJson } from '@mokrew/contracts/json-values';
 import { markdownPalette, palettes } from '@mokrew/workbench/theme/theme';
 import type { Theme } from '@mokrew/workbench/theme/theme';
@@ -11,10 +11,12 @@ import { mathExpressionForRender } from './markdown-math.js';
 import type { Workbench } from './web.js';
 import { fontFamily, loadFont, readingSizeChanged } from './typography.js';
 
-type MarkdownPlugins = Window & {
-  DOMPurify?: { sanitize(text: string, options?: object): string };
-  katex?: { render(text: string, host: HTMLElement, options: object): void };
-};
+declare global {
+  interface Window {
+    DOMPurify?: { sanitize(text: string, options?: object): string };
+    katex?: { render(text: string, host: HTMLElement, options: object): void };
+  }
+}
 type PreviewHeading = { title: string; slug: string; node: HTMLHeadingElement };
 export interface RenderedMarkdown {
   element: HTMLElement;
@@ -25,7 +27,7 @@ interface MarkdownOptions {
   file?: MarkdownFile;
 }
 
-const plugins = window as MarkdownPlugins;
+const plugins = window;
 const outlineMarkers = new Set(['[toc]', '[[toc]]', '[目录]', '[[目录]]']);
 const mermaidUrl = '/preview-mermaid/mermaid.esm.min.mjs';
 type Mermaid = typeof import('mermaid').default;
@@ -211,16 +213,16 @@ function renderOutline(body: HTMLElement, article: HTMLElement, app: Workbench):
 export function renderResultChart(input: unknown): HTMLElement | undefined {
   if (!input || typeof input !== 'object' || !('kind' in input) || input.kind !== 'chart' || !('points' in input)
     || !isList(input.points) || input.points.length === 0 || input.points.length > 60) return undefined;
-  const points = input.points as { label?: unknown; value?: unknown }[];
-  if (!points.every(point => point && typeof point.label === 'string' && typeof point.value === 'number' && Number.isFinite(point.value))) return undefined;
-  const values = points.map(point => point.value as number);
+  const points = input.points;
+  if (!points.every((point): point is { label: string; value: number } => isObject(point) && typeof point.label === 'string' && typeof point.value === 'number' && Number.isFinite(point.value))) return undefined;
+  const values = points.map(point => point.value);
   const minimum = Math.min(0, ...values);
   const maximum = Math.max(0, ...values);
   const span = maximum - minimum || 1;
   const shape = element('figure', 'result-chart');
   if ('title' in input && typeof input.title === 'string') shape.append(element('figcaption', '', input.title));
   for (const point of points) {
-    const value = point.value as number;
+    const value = point.value;
     const row = element('div', 'chart-row');
     const track = element('span', 'chart-track');
     const bar = element('span', 'chart-bar' + (value < 0 ? ' negative' : ''));
