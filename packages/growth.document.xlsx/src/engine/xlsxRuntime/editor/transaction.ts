@@ -1,3 +1,4 @@
+import type { StructuralChange } from '../ast/structuralChange.js';
 import { isList } from '../spreadsheet/array.js';
 import type { ControlCell } from '../spreadsheet/commandProtocol.js';
 import type { SingleEdit, BatchEdit, SpreadsheetEdit } from './commands.js';
@@ -52,8 +53,7 @@ import { applyCalculationMutation, applyXlsxWorkbookAstCommand, assertCellDestin
 import { synchronizeSharedStringCounts } from '../spreadsheet/sharedStrings.js';
 
 type ValidationTarget = {sheet:string;cell:string;clear?:boolean;originalRules?:readonly import('../spreadsheet/spreadsheetTypes.js').XlsxDataValidationModel[]};
-type StructuralValue = object | string | number | boolean | null;
-export type StructuralChange = {kind:string; nodeId:string;property?:string;before?:StructuralValue;after?:StructuralValue};
+export type { StructuralChange } from '../ast/structuralChange.js';
 export type TransactionOptions = import('./workbook.js').EditOptions & import('../ast/pagedWorkbook.js').RecalculationOptions &
     NonNullable<Parameters<typeof bindXlsxSourceChanges>[3]> & {
   maxPromotionCells?: number;

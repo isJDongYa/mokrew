@@ -1,3 +1,4 @@
+import type { StructuralChange } from './structuralChange.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type { SpreadsheetSnapshot } from '../spreadsheet/spreadsheetTypes.js';
 import type { CalculationOptions } from '../spreadsheet/calculationTypes.js';
@@ -41,7 +42,7 @@ export function independentPages(ast: SpreadsheetSnapshot) {
 }
 
 export function recalculatePages(ast: SpreadsheetSnapshot,selection: RecalculationSelection,options: RecalculationOptions) {
-  const changedParts: string[]=[],changes: import('../editor/transaction.js').StructuralChange[]=[],nodes: string[]=[];
+  const changedParts: string[]=[],changes: StructuralChange[]=[],nodes: string[]=[];
   const metrics: Metrics={targetedFormulas:0,evaluatedFormulas:0,parsedFormulas:0,indexedCells:0,reusedBindings:false};
   const changedRows=new Map<string,Set<number>>();
   const targets=selection.references && Map.groupBy(selection.references,([id])=>id);

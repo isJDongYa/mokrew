@@ -1,3 +1,4 @@
+import type { StructuralChange } from './structuralChange.js';
 import type { BindingPlan, CalculationCell, CalculationSheet, FormulaValue } from '../spreadsheet/calculationTypes.js';
 import type { RecalculationOptions, RecalculationSelection } from './pagedWorkbook.js';
 import type { BoundWorksheet, FormulaCacheEdit, GridEdit, PreviewCell, SpreadsheetSnapshot, ToolCell, XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
@@ -162,7 +163,7 @@ export function recalculateXlsxAst(ast: SpreadsheetSnapshot, selection: Recalcul
   const arraysBySheet = Map.groupBy(calculation.arrayFollowers.values(), follower => follower.sheetId);
   let metadataCatalog=ast.metadataCatalog;
   const metadataEdits:GridEdit[]=[];
-  const structuralChanges: import('../editor/transaction.js').StructuralChange[] = [];
+  const structuralChanges: StructuralChange[] = [];
   const changedParts: string[] = [];
   let omittedSpill = false;
   let dynamicMetadataPart: string | undefined;
