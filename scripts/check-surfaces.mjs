@@ -193,7 +193,10 @@ try {
     return true;
   }, 'headless Chrome');
   const root = 'http://127.0.0.1:' + port;
-  const [target] = await fetch(root + '/json/list').then(result => result.json());
+  const target = await until(async () => {
+    const pages = await fetch(root + '/json/list').then(result => result.json());
+    return pages.find(page => page.type === 'page' && page.webSocketDebuggerUrl);
+  }, 'headless Chrome page');
   wire = new WebSocket(target.webSocketDebuggerUrl);
   await once(wire, 'open');
   let serial = 0;
@@ -843,7 +846,10 @@ async function until(check, label) {
   const deadline = Date.now() + 16000;
   let failure;
   while (Date.now() < deadline) {
-    try { if (await check()) return } catch (error) { failure = error }
+    try {
+      const value = await check();
+      if (value) return value;
+    } catch (error) { failure = error }
     await sleep(60);
   }
   throw new Error(label + ' was not observed', { cause: failure });
