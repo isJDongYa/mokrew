@@ -1,3 +1,4 @@
+import { decodeJson } from '@mokrew/contracts/json-values';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
@@ -69,7 +70,7 @@ function json(response: ServerResponse, status: number, body: unknown): void {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   response.end(JSON.stringify(body));
 }
-async function bodyOf(request: Readable, limit = 150 * 1024 * 1024): Promise<unknown> {
+async function bodyOf(request: Readable, limit = 150 * 1024 * 1024) {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
@@ -78,7 +79,7 @@ async function bodyOf(request: Readable, limit = 150 * 1024 * 1024): Promise<unk
     if (size > limit) throw new Error('请求内容超过限制');
     chunks.push(bytes);
   }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  return decodeJson(Buffer.concat(chunks).toString('utf8'),record);
 }
 function staticFile(path: string, response: ServerResponse, platform: ServerPlatform, entries: ServerEntries): boolean {
   const { material } = platform;
@@ -468,7 +469,7 @@ class RuntimeServer implements ServerEntry {
     this.listening = undefined;
     const endpoint = this.store.paths.address;
     try {
-      if (existsSync(endpoint) && (JSON.parse(readFileSync(endpoint, 'utf8')) as ServerAddress).socket === address.socket) unlinkSync(endpoint);
+      if (existsSync(endpoint) && decodeJson(readFileSync(endpoint, 'utf8'),record).socket === address.socket) unlinkSync(endpoint);
     } finally {
       await Promise.all(servers.map(closeServer));
       if (temp) rmSync(temp, { recursive: true, force: true });

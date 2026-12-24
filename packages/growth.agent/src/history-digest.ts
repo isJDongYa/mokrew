@@ -1,3 +1,5 @@
+import { decodeJson, obj } from '@mokrew/contracts/json-values';
+import { isList } from '@mokrew/contracts/field-values';
 import type { Input, ToolCall } from '@mokrew/contracts/schema';
 import type { HistoryBlock } from './history-compression.js';
 
@@ -61,7 +63,7 @@ function partialFields(json: string): string[] {
   };
   const read = () => {
     const match = take(/\s*("(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*")/y);
-    return match && useful(JSON.parse(match[1]!));
+    return match?.[1] ? decodeJson(match[1], useful) : null;
   };
   if (!take(/^\s*\{/y)) return [];
   do {
@@ -94,11 +96,11 @@ export function decodeSummary(text: string, truncated = false): string {
     if (!/\p{Script=Han}{3}|\p{L}[.,:!?]?\s+\p{L}/u.test(body)) return '';
     return useful(body);
   }
-  let value;
-  try { value = JSON.parse(body) }
+  let value: Record<string,unknown>;
+  try { value = decodeJson(body, obj) }
   catch { return partialFields(body).join('\n') }
-  if (value.error || value.tool_calls || value.function_call || value.calls?.length || value.refusal) return '';
-  const points: string[] = Array.isArray(value.points) ? value.points.map(useful).filter(Boolean) : [];
+  if (value.error || value.tool_calls || value.function_call || (isList(value.calls) || typeof value.calls==='string' ? value.calls.length : obj(value.calls).length) || value.refusal) return '';
+  const points: string[] = isList(value.points) ? value.points.map(useful).filter(Boolean) : [];
   return [[...new Set(points)].map(point => '- ' + point).join('\n'), useful(value.summary)].filter(Boolean).join('\n\n');
 }
 

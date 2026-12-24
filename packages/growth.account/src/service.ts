@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { accountPage } from '@mokrew/contracts/account';
 import type { AccountAuthorization, AccountAvatar, AccountProfile } from '@mokrew/contracts/account';
 import type { NetworkEnvironment } from '@mokrew/contracts/environment';
-import { obj } from '@mokrew/contracts/json-values';
+import { decodeJson, obj } from '@mokrew/contracts/json-values';
 
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/u;
 const codePattern = /^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/u;
@@ -71,7 +71,7 @@ export class AccountService {
     const response = await this.request(path, signal, init);
     const raw = await bytes(response, 16 * 1024);
     let body: Record<string, unknown>;
-    try { body = obj(JSON.parse(raw.toString('utf8'))) }
+    try { body = decodeJson(raw.toString('utf8'), obj) }
     catch { throw new AccountServiceError('invalid_response') }
     if (!response.ok) {
       const interval = body.interval === undefined ? undefined : seconds(body.interval, 120);

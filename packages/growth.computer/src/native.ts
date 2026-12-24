@@ -1,3 +1,5 @@
+import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
+import { isObject } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,15 +63,17 @@ export class NativeComputer {
         failure ??= new Error('无法启动桌面驱动。');
       });
       child.once('close', code => {
-        if (signal.aborted) { reject(signal.reason); return }
+        if (rejectIfAborted(signal,reject))return;
         if (timeLimit.aborted) { reject(new DOMException('桌面驱动未及时返回结果。', 'TimeoutError')); return }
         if (failure) { reject(failure); return }
-        let value: unknown;
-        try { value = JSON.parse(output.toString('utf8')) } catch { /* Report a bounded diagnostic below. */ }
-        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        let result: Data | undefined;
+        try {
+          const value:unknown=JSON.parse(output.toString('utf8'));
+          if(isObject(value))result=value;
+        } catch { /* Report a bounded diagnostic below. */ }
+        if (!result) {
           reject(new Error('桌面驱动没有返回有效结果。')); return;
         }
-        const result = value as Data;
         if (typeof result.error === 'string') { reject(new Error(result.error.slice(0, 1000))); return }
         if (code !== 0) { reject(new Error('桌面驱动退出。')); return }
         resolve(result);

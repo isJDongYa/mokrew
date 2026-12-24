@@ -1,3 +1,4 @@
+import { decodeJson } from '@mokrew/contracts/json-values';
 import { randomUUID } from 'node:crypto';
 import type { Draft, DraftKind, Receipt, WorkbenchRecord } from '@mokrew/contracts/schema';
 import { defaultPromptId, optionalString, record, string, strings } from '@mokrew/contracts/schema';
@@ -166,8 +167,8 @@ export class Drafts {
         if (typeof data.body !== 'string') throw new Error('草稿正文必须是文本');
         draft.body = data.body;
       } else {
-        const values = record(operation === 'edit' ? JSON.parse(String(data.body ?? '{}')) : data.values, '配置');
-        const previous = operation === 'set' ? record(JSON.parse(draft.body)) : {};
+        const values = operation === 'edit' ? decodeJson(String(data.body ?? '{}'), value=>record(value,'配置')) : record(data.values,'配置');
+        const previous = operation === 'set' ? decodeJson(draft.body, record) : {};
         if (kind === 'provider' && 'key' in values) {
           if (typeof values.key !== 'string') throw new Error('API Key 必须是文本');
           const key = values.key.trim();
@@ -222,7 +223,7 @@ export class Drafts {
         expectedTurnId: draft.copyFrom?.turnId, expectedInputId: draft.copyFrom?.requestId,
       }, undefined, false, data.model === undefined ? undefined : this.models.validateSelection(data.model), signal);
     } else {
-      const values = record(JSON.parse(draft.body));
+      const values = decodeJson(draft.body, record);
       if (kind === 'provider') result = await this.models.setProvider({
         ...values, id: target, key: draft.secret ? this.credentials.get(draft.secret) : values.key === '' ? '' : undefined,
       }, draft.submission!.requestId);

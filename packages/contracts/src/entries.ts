@@ -1,3 +1,4 @@
+import { isObject } from './field-values.js';
 export const entryNames = ['cli', 'desktop', 'web', 'tui'] as const;
 export type EntryName = (typeof entryNames)[number];
 
@@ -20,10 +21,10 @@ export function eventReader(onEvent: (cursor: EventCursor) => void): (part: Uint
       pending = pending.slice(end + 2);
       const data = frame.split('\n').find(line => line.startsWith('data: '));
       if (!data) continue;
-      const cursor = JSON.parse(data.slice(6)) as EventCursor;
-      if (typeof cursor.tree !== 'string' || typeof cursor.boot !== 'string'
-        || !Number.isSafeInteger(cursor.sequence) || cursor.sequence < 0) throw new Error('工作台事件游标无效');
-      onEvent(cursor);
+      const cursor: unknown = JSON.parse(data.slice(6));
+      if (!isObject(cursor) || typeof cursor.tree !== 'string' || typeof cursor.boot !== 'string'
+        || typeof cursor.sequence !== 'number' || !Number.isSafeInteger(cursor.sequence) || cursor.sequence < 0) throw new Error('工作台事件游标无效');
+      onEvent({tree:cursor.tree,boot:cursor.boot,sequence:cursor.sequence});
     }
     if (pending.length > 65536) throw new Error('工作台事件超过允许长度');
   };

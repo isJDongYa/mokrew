@@ -1,4 +1,4 @@
-import { obj } from './json-values.js';
+import { decodeJson, obj } from './json-values.js';
 import type { Obj } from './json-values.js';
 
 export async function* jsonFrames(response: Response, onDone?: () => void): AsyncGenerator<Obj> {
@@ -23,7 +23,7 @@ export async function* jsonFrames(response: Response, onDone?: () => void): Asyn
           .map(line => line.slice(5).replace(/^ /, '')).join('\n');
         if (!data) continue;
         if (data === '[DONE]') { onDone?.(); return }
-        yield obj(JSON.parse(data));
+        yield decodeJson(data, obj);
       }
       if (done) break;
     }

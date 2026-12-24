@@ -1,3 +1,10 @@
+// Preserve the caller's rejection reason, including non-Error reasons.
+export function rejectIfAborted(signal: AbortSignal, reject: (reason: unknown) => void): boolean {
+  try { signal.throwIfAborted() }
+  catch (error) { reject(error); return true }
+  return false;
+}
+
 export const diagnosticLifetimeMs = 15_000;
 export const sendConfirmationMs = 15_000;
 export const receiptLookupMs = 3_000;

@@ -1,9 +1,10 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { EmbeddedPage, FileEnvironment, NetworkEnvironment, WindowEnvironment } from '@mokrew/contracts/environment';
 import type { Operations } from '@mokrew/contracts/operations';
-import { obj, str, array } from '@mokrew/contracts/json-values';
+import { decodeJson, obj, str, array } from '@mokrew/contracts/json-values';
 import type { Obj } from '@mokrew/contracts/json-values';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import { optionalString, sessionPermissionMode, string } from '@mokrew/contracts/schema';
@@ -62,7 +63,8 @@ async function metadata(network: NetworkEnvironment, root: string, signal: Abort
     redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(4500)]),
   });
   if (!result.ok) { await result.body?.cancel(); throw new Error('Chrome 调试入口 HTTP ' + result.status); }
-  return obj(await result.json());
+  const metadata:unknown=await result.json();
+  return obj(metadata);
 }
 
 export class Browser {
@@ -174,7 +176,7 @@ export class Browser {
   async recover() {
     if (!this.files.existsSync(this.settingsPath())) return;
     try {
-      const saved = obj(JSON.parse(this.files.readFileSync(this.settingsPath(), 'utf8')));
+      const saved = decodeJson(this.files.readFileSync(this.settingsPath(), 'utf8'),obj);
       if (typeof saved.address === 'string') this.address = debuggerRoot(saved.address);
       if (saved.active === true && (this.window.chromeEndpoint() || this.address)) {
         // Chrome can require the user to approve again. Recovery must not stall startup.
@@ -251,7 +253,8 @@ export class Browser {
       this.saveConnection(true);
     } catch (error) {
       wire?.close();
-      if (signal.aborted && signal.reason?.name !== 'TimeoutError') throw signal.reason;
+      try { signal.throwIfAborted() }
+      catch (reason) { if (!isObject(reason) || reason.name !== 'TimeoutError') throw reason }
       throw new Error('Chrome 调试连接未建立。请在 Chrome 中确认授权后重试', { cause: error });
     }
     const active = wire;

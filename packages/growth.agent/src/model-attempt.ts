@@ -14,7 +14,11 @@ export async function requestModelAttempt(request: (options: ContextOptions) => 
     let output = false;
     let responseTimer: ReturnType<typeof setTimeout>;
     let retryAfter: number;
-    const expire = (message: string) => budget.abort(new DiagnosticError('model-timeout', message, true));
+    let timeout: DiagnosticError | undefined;
+    const expire = (message: string) => {
+      timeout ??= new DiagnosticError('model-timeout', message, true);
+      budget.abort(timeout);
+    };
     responseTimer = setTimeout(() => expire('等待模型首次响应超时'), policy.firstResponse);
     const overall = setTimeout(() => expire('单次模型请求已超时'), policy.total);
     const progress = (outputStarted?: boolean) => {
@@ -30,7 +34,7 @@ export async function requestModelAttempt(request: (options: ContextOptions) => 
       return result;
     } catch (error) {
       options.signal.throwIfAborted();
-      const failure = budget.signal.reason ?? error;
+      const failure = timeout ?? error;
       if (!policy.retryTransient || attempt || output || !(failure instanceof DiagnosticError) || !failure.transient) throw failure;
       retryAfter = failure.retryAfterMs ?? policy.retryDelay;
       if (retryAfter > policy.maximumRetryWait) throw failure;

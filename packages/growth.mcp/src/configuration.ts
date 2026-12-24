@@ -1,7 +1,8 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { CredentialEnvironment } from '@mokrew/contracts/environment';
-import { obj, str, type Obj } from '@mokrew/contracts/json-values';
+import { decodeJson, obj, str, type Obj } from '@mokrew/contracts/json-values';
 import { optionalString, record, string } from '@mokrew/contracts/schema';
 
 export const currentVersion = '2026-07-28';
@@ -161,7 +162,7 @@ export function configuration(data: Obj, id: string, credentials: CredentialEnvi
 }
 
 export function importEntries(input: unknown): Obj[] {
-  const source = record(typeof input === 'string' ? JSON.parse(input) : input, 'MCP 配置');
+  const source = typeof input === 'string' ? decodeJson(input, value=>record(value, 'MCP 配置')) : record(input,'MCP 配置');
   const map = source.mcpServers ?? source.servers ?? obj(source.mcp).servers ?? source.mcp;
   const rows = map ? Object.entries(record(map, 'MCP 服务')) : [[source.id ?? source.name, source] as const];
   if (!rows.length) throw new Error('配置内没有 MCP 服务');
@@ -174,8 +175,8 @@ export function importEntries(input: unknown): Obj[] {
     return { ...item, id: checkedId(id), url, confirmStart: false, readOnlyTools: undefined,
       token: typeof item.token === 'string' ? item.token : undefined,
       transport: command || kind === 'local' || kind === 'stdio' ? 'stdio' : kind === 'sse' ? 'sse' : 'http',
-      command: Array.isArray(command) ? command[0] : command,
-      args: Array.isArray(command) ? command.slice(1) : item.args ?? transport.args,
+      command: isList(command) ? command[0] : command,
+      args: isList(command) ? command.slice(1) : item.args ?? transport.args,
       headers: item.headers ?? transport.headers, env: item.env ?? item.environment,
       enabled: item.enabled ?? item.disabled !== true, includeTools: item.includeTools ?? item.allowTools,
       excludeTools: item.excludeTools ?? item.denyTools,

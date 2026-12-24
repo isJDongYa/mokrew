@@ -1,3 +1,4 @@
+import { decodeJson } from '@mokrew/contracts/json-values';
 import type { ProcessEnvironment } from '@mokrew/contracts/environment';
 import { parseJSONRPCMessage, type JSONRPCMessage, type Transport } from '@modelcontextprotocol/client';
 
@@ -46,7 +47,7 @@ export class StdioTransport implements Transport {
       for (const line of lines) {
         if (!line.trim()) continue;
         if (Buffer.byteLength(line) > sizeLimit) throw new Error('MCP 消息超过读取限制');
-        const message = parseJSONRPCMessage(JSON.parse(line));
+        const message = decodeJson(line, parseJSONRPCMessage);
         this.onmessage?.(message);
       }
     } catch {

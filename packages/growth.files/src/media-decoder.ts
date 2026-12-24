@@ -1,3 +1,4 @@
+import { finite, isList, isObject } from '@mokrew/contracts/field-values';
 import { delimiter } from 'node:path';
 import type { ProcessEnvironment } from '@mokrew/contracts/environment';
 
@@ -8,6 +9,23 @@ interface Stream {
   avg_frame_rate?: string; r_frame_rate?: string; nb_frames?: string; disposition?: { attached_pic?: number };
 }
 interface Probe { streams: Stream[]; format: { duration?: string; format_name: string; start_time?: string } }
+function isStream(value:unknown):value is Stream {
+  if(!isObject(value)||typeof value.codec_type!=='string'||typeof value.codec_name!=='string'
+      ||typeof value.time_base!=='string')return false;
+  for(const key of ['sample_rate','channel_layout','start_time','duration','avg_frame_rate','r_frame_rate','nb_frames'])
+    if(value[key]!==undefined&&typeof value[key]!=='string')return false;
+  for(const key of ['channels','width','height'])if(value[key]!==undefined&&!finite(value[key]))return false;
+  const {disposition}=value;
+  return disposition===undefined || isObject(disposition)
+    && (disposition.attached_pic===undefined || finite(disposition.attached_pic));
+}
+
+function isFormat(value:unknown):value is Probe['format'] {
+  return isObject(value) && typeof value.format_name==='string'
+    && (value.duration===undefined || typeof value.duration==='string')
+    && (value.start_time===undefined || typeof value.start_time==='string');
+}
+
 export interface Frame { pts: number; duration: number }
 const formats = 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,wav,mp3,flac,ogg,aac,aiff,avi,mpeg,mpegts,asf,flv,caf,ac3,opus,wavpack,png_pipe,jpeg_pipe,webp_pipe,gif';
 const limit = 64 * 1024 * 1024;
@@ -36,7 +54,7 @@ export class MediaDecoder {
           if (stopped || code !== 0) reject(new Error(stopped || errors.trim() || '无法解码所选媒体'));
           else resolve();
         });
-        child.stderr.on('data', chunk => { if (errors.length < 1024) errors += chunk.toString() });
+        child.stderr.on('data', (chunk: Buffer) => { if (errors.length < 1024) errors += chunk.toString() });
         child.stdout.on('data', (chunk: Buffer) => {
           size += chunk.length;
           if (size > maxBytes) stop('所选媒体解码后超过上限，请按更短的时间段或更少的帧分批读取');
@@ -56,7 +74,10 @@ export class MediaDecoder {
 
   async probe(): Promise<Probe> {
     const raw = await this.run('ffprobe', ['-show_streams', '-show_format', '-of', 'json', '-i', this.path], 2 ** 20);
-    return JSON.parse(raw.toString());
+    const info:unknown=JSON.parse(raw.toString());
+    if(!isObject(info)||!isFormat(info.format)||!isList(info.streams)||!info.streams.every(isStream))
+      throw new Error('无法读取媒体格式或流信息');
+    return {format:info.format,streams:info.streams};
   }
   async index(track: number): Promise<Frame[]> {
     // best_effort_timestamp follows presentation order, including reordered frames.

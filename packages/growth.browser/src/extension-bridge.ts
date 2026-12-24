@@ -1,3 +1,4 @@
+import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import { randomUUID } from 'node:crypto';
 import { obj } from '@mokrew/contracts/json-values';
 import { readResult } from './chrome-extension/protocol.js';
@@ -83,13 +84,13 @@ export class ExtensionBridge {
     const request = { id: randomUUID(), ...command };
     return new Promise<Result>((resolve, reject) => {
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
-      const finish = (error?: Error, value?: unknown) => {
+      const finish = (error?: unknown, value?: unknown) => {
         if (!peer.pending.delete(request.id)) return;
         deadline.removeEventListener('abort', expired);
         if (error) { reject(error); return; }
         try { resolve(readResult(command, value)); } catch (cause) { reject(cause); }
       };
-      const expired = () => finish(deadline.reason);
+      const expired = () => rejectIfAborted(deadline,finish);
       peer.pending.set(request.id, { request, sent: false, finish });
       deadline.addEventListener('abort', expired, { once: true });
       peer.waiting?.();

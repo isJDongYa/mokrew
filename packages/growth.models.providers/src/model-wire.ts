@@ -7,7 +7,7 @@ import type { ContextOptions, Model, ModelCall, ModelMessage, ModelReply, Thinki
 import { joinReasoning, reasoningFromContinuation, reasoningParts } from '@mokrew/contracts/model-reasoning';
 import { modelRequestPath } from './catalog.js';
 import { apiUrl, endpoint, headersFor, isContextLimitError, providerErrorMessage, requestFailure, serviceOf } from './providers.js';
-import { array, integer, obj, str } from '@mokrew/contracts/json-values';
+import { decodeJson, array, integer, obj, str } from '@mokrew/contracts/json-values';
 import type { Obj } from '@mokrew/contracts/json-values';
 
 function at(record: Obj, path: string, value: unknown): void {
@@ -308,7 +308,7 @@ function mergeUsage(base: Usage | undefined, delta: Usage | undefined): Usage | 
   return delta ? { input: delta.input ?? base?.input, output: delta.output ?? base?.output, total: delta.total ?? base?.total } : base;
 }
 function inputOf(value: unknown): Obj {
-  if (typeof value === 'string') return value.trim() ? obj(JSON.parse(value)) : {};
+  if (typeof value === 'string') return value.trim() ? decodeJson(value,obj) : {};
   return obj(value);
 }
 function stringOutput(value: unknown): string {

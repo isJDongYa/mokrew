@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { UncertainToolError } from '@mokrew/contracts/tool';
 import { pcmWave } from '@mokrew/contracts/mime';
-import { obj, str, array, type Obj } from '@mokrew/contracts/json-values';
+import { decodeJson, obj, str, array, type Obj } from '@mokrew/contracts/json-values';
 import type { ContextOptions, MediaKind, MediaOutput, OutputBlock, Model, ModelReply } from '@mokrew/contracts/schema';
 import type { ProviderEndpoint } from '@mokrew/contracts/model-providers';
 import { endpoint, headersFor, requestFailure } from './providers.js';
@@ -235,7 +235,7 @@ export async function dedicatedMedia(provider: ProviderEndpoint, key: string | u
   if (image && response.headers.get('content-type')?.startsWith('image/')) {
     output.image({ data: bytes.toString('base64') }, response.headers.get('content-type')!);
   } else if (image) {
-    const data = array(obj(JSON.parse(bytes.toString())).data);
+    const data = array(decodeJson(bytes.toString(),obj).data);
     if (!data.length) throw new UncertainToolError('提供商没有返回可保存的图片。请核对原任务结果。');
     for (const part of data) output.image(obj(part));
   }

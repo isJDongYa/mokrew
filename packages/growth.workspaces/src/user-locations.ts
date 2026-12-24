@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, posix, win32 } from 'node:path';
@@ -38,7 +39,8 @@ function windowsLocations(): Locations {
     ].join('\n');
     const output = execFileSync(program, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
       { encoding: 'utf8', windowsHide: true, timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
-    const result = JSON.parse(output) as Record<string, unknown>;
+    const result:unknown=JSON.parse(output);
+    if(!isObject(result))throw new TypeError('Invalid folder list');
     for (const name of folders) {
       const path = result[name];
       if (typeof path === 'string' && win32.isAbsolute(path)) locations[name] = path;

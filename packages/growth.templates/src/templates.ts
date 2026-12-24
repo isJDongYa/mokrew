@@ -55,7 +55,8 @@ function requestedLanguage(value: unknown): string | undefined {
 function metadata(text: string): Metadata {
   const yaml = parseDocument(text, { schema: 'failsafe' });
   if (yaml.errors.length) throw new Error('模板元数据无效');
-  const meta = record(yaml.toJS({ maxAliasCount: 0 }), '模板元数据');
+  const parsed:unknown=yaml.toJS({ maxAliasCount: 0 });
+  const meta = record(parsed, '模板元数据');
   return {
     id: string(meta.id, '模板 ID'), name: string(meta.name, '模板名称'),
     purpose: typeof meta.purpose === 'string' ? meta.purpose : '', tags: tagsOf(meta.tags),

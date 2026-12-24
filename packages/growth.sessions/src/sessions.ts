@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { DiagnosticError, diagnosticMessage } from '@mokrew/contracts/diagnostics';
+import { DiagnosticError, diagnosticMessage, rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import type { DiagnosticNotice, DiagnosticPublisher, DiagnosticReader } from '@mokrew/contracts/diagnostics';
 import type { Catalog } from '@mokrew/contracts/catalog';
 import type { Operations } from '@mokrew/contracts/operations';
@@ -1644,7 +1644,7 @@ export class Sessions {
         this.store.listeners.delete(check);
         signal.removeEventListener('abort', abort);
       };
-      const abort = () => { cleanup(); reject(signal.reason) };
+      const abort = () => { cleanup(); rejectIfAborted(signal,reject) };
       const check = () => {
         try {
           const state = this.status(requestId);

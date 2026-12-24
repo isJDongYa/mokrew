@@ -1,3 +1,5 @@
+import { isList } from './field-values.js';
+import { decodeJson } from './json-values.js';
 import { createHash } from 'node:crypto';
 import { analyse } from 'chardet';
 import iconv from 'iconv-lite';
@@ -144,9 +146,14 @@ type PageCursor = { offset: number; line: number };
 function decodeCursor(value: unknown, version: string, size: number): PageCursor {
   if (value === undefined || value === null) return { offset: 0, line: 1 };
   if (typeof value !== 'string' || value.length > 512) throw new Error('无效的文件读取游标');
-  let cursor: unknown;
-  try { cursor = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) } catch { throw new Error('无效的文件读取游标') }
-  if (!Array.isArray(cursor)) throw new Error('无效的文件读取游标');
+  let cursor: [string, number, number];
+  try {
+    cursor = decodeJson(Buffer.from(value, 'base64url').toString('utf8'), data => {
+      if (!isList(data) || typeof data[0] !== 'string' || typeof data[1] !== 'number' || typeof data[2] !== 'number')
+        throw new Error('无效的文件读取游标');
+      return [data[0], data[1], data[2]];
+    });
+  } catch { throw new Error('无效的文件读取游标') }
   const [source, offset, line] = cursor;
   if (source !== version) throw new Error('文件内容已变化，请重新读取第一页');
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > size || !Number.isSafeInteger(line) || line < 1) {
@@ -271,6 +278,7 @@ export class TextFileReader {
     let lines = 1;
     let afterCR = false;
     for await (const chunk of this.files.createReadStream(path, { signal })) {
+      if (!Buffer.isBuffer(chunk)) throw new TypeError('文件读取没有返回字节');
       if (first) {
         this.checkSample?.(path, chunk.subarray(0, 8192));
         if (marked(chunk) === 'utf-8') bom = marks['utf-8'].length;

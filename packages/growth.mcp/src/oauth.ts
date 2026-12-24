@@ -1,5 +1,6 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import { randomBytes } from 'node:crypto';
-import { auth, type OAuthClientProvider, type OAuthDiscoveryState, type StoredOAuthClientInformation,
+import { auth, isSpecType, type OAuthClientProvider, type OAuthDiscoveryState, type StoredOAuthClientInformation,
   type StoredOAuthTokens } from '@modelcontextprotocol/client';
 import type { CredentialEnvironment, NetworkEnvironment } from '@mokrew/contracts/environment';
 import { checkedUrl, type Registration } from './configuration.js';
@@ -11,6 +12,24 @@ interface Credentials {
   issuer?: string;
   client?: StoredOAuthClientInformation;
   discovery?: OAuthDiscoveryState;
+}
+
+function optionalString(value:unknown):value is string|undefined {
+  return value===undefined || typeof value==='string';
+}
+
+function savedCredentials(value:unknown):value is Credentials {
+  if(!isObject(value)||typeof value.redirect!=='string'||!optionalString(value.issuer))return false;
+  const {tokens,client,discovery}=value;
+  if(tokens!==undefined&&(!isObject(tokens)||!optionalString(tokens.issuer)||!isSpecType.OAuthTokens(tokens)))return false;
+  if(client!==undefined&&(!isObject(client)||!optionalString(client.issuer)
+      ||!isSpecType.OAuthClientInformation(client)&&!isSpecType.OAuthClientInformationFull(client)))return false;
+  if(discovery===undefined)return true;
+  if(!isObject(discovery)||typeof discovery.authorizationServerUrl!=='string'||!optionalString(discovery.resourceMetadataUrl))return false;
+  const {authorizationServerMetadata,resourceMetadata}=discovery;
+  return (authorizationServerMetadata===undefined || isSpecType.OAuthMetadata(authorizationServerMetadata)
+      || isSpecType.OpenIdProviderDiscoveryMetadata(authorizationServerMetadata))
+    && (resourceMetadata===undefined || isSpecType.OAuthProtectedResourceMetadata(resourceMetadata));
 }
 
 class Login implements OAuthClientProvider {
@@ -63,7 +82,10 @@ export class McpOAuth {
   constructor(private readonly network: NetworkEnvironment, private readonly credentials: CredentialEnvironment) {}
 
   private read(config: Registration): Credentials | undefined {
-    return config.oauthRef ? JSON.parse(this.credentials.get(config.oauthRef)) as Credentials : undefined;
+    if(!config.oauthRef)return;
+    const data:unknown=JSON.parse(this.credentials.get(config.oauthRef));
+    if(!savedCredentials(data))throw new Error('MCP OAuth 凭据无效，请重新授权。');
+    return data;
   }
   token(config: Registration): string | undefined { return this.read(config)?.tokens?.access_token }
 

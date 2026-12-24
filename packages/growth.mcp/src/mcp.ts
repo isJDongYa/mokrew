@@ -1,8 +1,9 @@
+import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import { randomUUID } from 'node:crypto';
 import { ProtocolError, SdkErrorCode, SdkHttpError, type ElicitResult } from '@modelcontextprotocol/client';
 import type { FileEnvironment, ManagedCredentialEnvironment, NetworkEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import type { Operations } from '@mokrew/contracts/operations';
-import { obj, str, type Obj } from '@mokrew/contracts/json-values';
+import { decodeJson, obj, str, type Obj } from '@mokrew/contracts/json-values';
 import { digest } from '@mokrew/trait';
 import { errorText, record, string, type State, type ToolResult } from '@mokrew/contracts/schema';
 import { StaleToolError, UncertainToolError, type ToolContext } from '@mokrew/contracts/tool';
@@ -395,7 +396,7 @@ export class Mcp {
     signal.throwIfAborted();
     let stop: () => void;
     return Promise.race([promise, new Promise<never>((_resolve, reject) => {
-      stop = () => reject(signal.reason);
+      stop = () => rejectIfAborted(signal,reject);
       signal.addEventListener('abort', stop, { once: true });
     })]).finally(() => signal.removeEventListener('abort', stop));
   }
@@ -422,7 +423,7 @@ export class Mcp {
     if (!config.url || config.oauth === false || secretHeaders(config, this.services.credentials).has('authorization')) {
       throw new Error('此 MCP 服务使用本机配置的认证方式，请先清除固定凭据再登录');
     }
-    const address = str(data.callbackAddress) ?? str(obj(JSON.parse(this.services.files.readFileSync(this.store.paths.address, 'utf8'))).url);
+    const address = str(data.callbackAddress) ?? str(decodeJson(this.services.files.readFileSync(this.store.paths.address, 'utf8'),obj).url);
     if (!address) throw new Error('运行端还没有可接收 OAuth 回调的地址');
     const redirect = new URL('/api/mcp/oauth/callback', checkedUrl(address)).href;
     const challenge = this.instance(config)?.challenge ?? {};

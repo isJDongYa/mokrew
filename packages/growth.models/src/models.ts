@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { contextWindowLimits, readContextWindowLimit } from '@mokrew/contracts/context-window';
 import type { ManagedCredentialEnvironment } from '@mokrew/contracts/environment';
-import { integer, obj } from '@mokrew/contracts/json-values';
+import { decodeJson, integer, obj } from '@mokrew/contracts/json-values';
 import type { CustomModelConfig, ModelBudgetRequest, ModelProviders } from '@mokrew/contracts/model-providers';
 import type { ContextOptions, MediaCapabilities, Model, ModelSelection, Provider, Thinking } from '@mokrew/contracts/schema';
 import { named, optionalString, providerModels, record, selectedModel, selectedProviderId, string, withDefaultThinking } from '@mokrew/contracts/schema';
@@ -345,7 +345,7 @@ export class Models {
     if (reply.calls.length || response.length > 24_000) throw new Error('模型返回了无效的审阅结果');
     const payload = response.match(/^```(?:json)?\s*\n([\s\S]+?)\n```$/iu)?.[1] ?? response;
     let suggestions: unknown;
-    try { suggestions = record(JSON.parse(payload)).suggestions }
+    try { suggestions = decodeJson(payload,record).suggestions }
     catch { throw new Error('未能读取模型的审阅建议，请重试') }
     if (!Array.isArray(suggestions) || suggestions.length > 3) throw new Error('模型返回了无效的审阅结果');
     const seen = new Set<string>();

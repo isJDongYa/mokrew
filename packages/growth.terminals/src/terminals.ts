@@ -1,3 +1,4 @@
+import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import { createHash, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { resolve } from 'node:path';
@@ -50,7 +51,7 @@ Promise<CommandExit> {
     child.once('error', error => { end(); reject(error) });
     child.once('close', () => {
       end();
-      if (signal.aborted) { reject(signal.reason); return }
+      if (rejectIfAborted(signal,reject))return;
       if (failure) { reject(failure); return }
       if (!result) { reject(new Error('命令进程退出时未返回结果')); return }
       resolveResult(result);

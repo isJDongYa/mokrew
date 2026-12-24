@@ -1,3 +1,4 @@
+import { isList, isObject, strings } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import type { Operations } from '@mokrew/contracts/operations';
 import type { ApprovalTarget, ToolResult } from '@mokrew/contracts/schema';
@@ -52,9 +53,9 @@ function actionArgs(action: Input, args: Data, frame: Frame): Data {
   }
   if (action === 'press') {
     const keys: unknown = args.keys;
-    if (!Array.isArray(keys) || keys.length < 1 || keys.length > 5 ||
-        keys.some(key => typeof key !== 'string' || !keyName.test(key)) || new Set(keys).size !== keys.length ||
-        keys.slice(0, -1).some(key => !modifiers.has(key)) || modifiers.has(keys.at(-1))) {
+    if (!strings(keys) || keys.length < 1 || keys.length > 5 ||
+        keys.some(key => !keyName.test(key)) || new Set(keys).size !== keys.length ||
+        keys.slice(0, -1).some(key => !modifiers.has(key)) || modifiers.has(keys.at(-1)??'')) {
       throw new Error('按键需为一个键，或依次指定修饰键和一个普通键。');
     }
     return { keys };
@@ -143,8 +144,8 @@ export class ComputerUse implements ToolSource {
   private async windows(context: ToolContext): Promise<Data> {
     const data = await this.driver.call('windows', {}, context.signal);
     const windows = new Map<string, WindowTarget>();
-    for (const item of Array.isArray(data.windows) ? data.windows : []) {
-      if (!item || typeof item.id !== 'string') continue;
+    for (const item of isList(data.windows) ? data.windows : []) {
+      if (!isObject(item) || typeof item.id !== 'string') continue;
       const label = [item.app, item.title].filter(value => typeof value === 'string' && value.trim()).join(' · ').slice(0, 250);
       windows.set(item.id, { id: item.id, label: label || item.id, owner: typeof item.owner === 'string' ? item.owner : undefined });
     }

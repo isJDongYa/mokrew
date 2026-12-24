@@ -1,3 +1,4 @@
+import { isList, object } from '@mokrew/contracts/field-values';
 import { readFileSync } from 'node:fs';
 import type { GoalCheckResult, Input, Session, SkippedGoalItem, Turn } from '@mokrew/contracts/schema';
 import { inlineToolResultBytes, optionalString } from '@mokrew/contracts/schema';
@@ -46,12 +47,16 @@ export function goalInput(id: string, text: string, source: Input['source'], ent
   return { requestId: id, text, prompt: text, source, entry, references: [], at: new Date().toISOString() };
 }
 
+function shortText(value: unknown): value is string {
+  return typeof value==='string' && value.trim()!=='' && value.length<=400;
+}
+
 function skippedItems(value: unknown): SkippedGoalItem[] {
   if (value === undefined) return [];
-  if (!Array.isArray(value) || value.length > 8) throw new Error('每次最多提交八项无法完成的事项');
+  if (!isList(value) || value.length > 8) throw new Error('每次最多提交八项无法完成的事项');
   return value.map(entry => {
-    const { item, reason, evidence } = entry ?? {};
-    if ([item, reason, evidence].some(field => typeof field !== 'string' || !field.trim() || field.length > 400)) {
+    const { item, reason, evidence } = object(entry);
+    if (!shortText(item)||!shortText(reason)||!shortText(evidence)) {
       throw new Error('跳过事项需要具体要求、无法替代的原因和可复查的事实');
     }
     return { item: item.trim(), reason: reason.trim(), evidence: evidence.trim() };
@@ -70,7 +75,7 @@ function verdict(args: Record<string, unknown>, checker: Session, parent: Sessio
   const { outcome, evidence, gaps, notes } = args;
   if (outcome !== 'complete' && outcome !== 'partial' && outcome !== 'continue' && outcome !== 'blocked') throw new Error('目标检查结论无效');
   const items = (value: unknown, label: string): string[] => {
-    if (!Array.isArray(value) || value.length > 8 || value.some(item => typeof item !== 'string' || !item.trim() || item.length > 400)) {
+    if (!isList(value) || value.length > 8 || !value.every(shortText)) {
       throw new Error(label + '必须是最多八条非空的短文本');
     }
     return value.map(item => item.trim());

@@ -2308,7 +2308,7 @@ test('CLI que and ans aliases share question numbers, interactive answers and JS
   assert.match(replies[1], /Question 3.*Third answer/u);
 });
 
-test('CLI refreshes one transient line in a narrow terminal and leaves only the reply', { timeout: 40_000 }, async t => {
+test('CLI refreshes one transient line in a narrow terminal and leaves the reply and completion clock', { timeout: 40_000 }, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-status-'));
   const host = await Host.open(join(folder, 'data'));
   const resume = Promise.withResolvers();
@@ -2346,9 +2346,10 @@ test('CLI refreshes one transient line in a narrow terminal and leaves only the 
   await screen.wait(value => value.trim() !== first && value.includes('思考中'), 'elapsed time advances');
   assert.equal(screen.lines().filter(Boolean).length, 1);
   resume.resolve();
-  await screen.wait(value => value.trim() === 'Finished.', 'status cleared');
+  const completed = /^Finished\.\n结束于 (?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}$/u;
+  await screen.wait(value => completed.test(value.trim()), 'status cleared');
   assert.equal((await terminal.done).exitCode, 0);
-  assert.equal(screen.text().trim(), 'Finished.');
+  assert.match(screen.text().trim(), completed);
   assert.doesNotMatch(terminal.output(), /Private fixture thought|hidden-result|退出 0/u);
   const [detail] = await command('ss', 'ct', '--full');
   assert.equal(detail.steps[0].reasoning, 'Private fixture thought');

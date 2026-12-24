@@ -1,3 +1,4 @@
+import { isList, strings } from './field-values.js';
 import { record, type Session } from './schema.js';
 
 export interface UserQuestion {
@@ -38,13 +39,13 @@ export function validAnswer(question: UserQuestion, answer: UserAnswer): boolean
 }
 
 export function parseAnswers(questions: UserQuestion[], input: unknown): (UserAnswer | null)[] {
-  if (!Array.isArray(input) || input.length !== questions.length) throw new Error('请回答或跳过每一道题后再提交');
+  if (!isList(input) || input.length !== questions.length) throw new Error('请回答或跳过每一道题后再提交');
   return questions.map((question, index) => {
     if (input[index] === null) return null;
     const item = record(input[index], '回答');
     const selected = item.selected === undefined ? [] : item.selected;
     const text = item.text === undefined ? '' : item.text;
-    if (typeof text !== 'string' || !Array.isArray(selected) || selected.length > question.options.length ||
+    if (typeof text !== 'string' || !strings(selected) || selected.length > question.options.length ||
       Object.keys(item).some(key => key !== 'selected' && key !== 'text') || !validAnswer(question, { selected, text })) {
       throw new Error('第 ' + (index + 1) + ' 题的回答无效');
     }

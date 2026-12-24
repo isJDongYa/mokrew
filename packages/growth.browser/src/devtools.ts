@@ -1,5 +1,6 @@
+import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import type { WindowEnvironment } from '@mokrew/contracts/environment';
-import { obj, str } from '@mokrew/contracts/json-values';
+import { decodeJson, obj, str } from '@mokrew/contracts/json-values';
 import type { Obj } from '@mokrew/contracts/json-values';
 
 export const loopback = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -7,7 +8,7 @@ export type PageCommands = { send(method: string, params?: Obj): Promise<Obj> };
 
 export function abortable<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason);
+    const abort = () => rejectIfAborted(signal,reject);
     if (signal.aborted) abort();
     else signal.addEventListener('abort', abort, { once: true });
     void task.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
@@ -27,9 +28,9 @@ export class Wire {
       throw new Error('Chrome 调试端点无效');
     }
     this.socket = window.debugPage(url);
-    this.socket.addEventListener('message', event => {
+    this.socket.addEventListener('message', (event: MessageEvent<unknown>) => {
       let frame: Obj;
-      try { frame = obj(JSON.parse(String(event.data))) } catch { return }
+      try { frame = decodeJson(String(event.data),obj) } catch { return }
       if (typeof frame.id === 'number') {
         const request = this.sends.get(frame.id);
         if (frame.error) request?.reject(new Error(str(obj(frame.error).message) ?? '页面操作失败'));
@@ -54,7 +55,7 @@ export class Wire {
           endpoint.socket.removeEventListener('error', failed);
           endpoint.socket.removeEventListener('close', failed);
         };
-        const abort = () => { finish(); reject(signal.reason) };
+        const abort = () => { finish(); rejectIfAborted(signal,reject) };
         const opened = () => { finish(); resolve() };
         const failed = () => { finish(); reject(new Error('无法连接 Chrome')) };
         signal.addEventListener('abort', abort, { once: true });
@@ -72,7 +73,7 @@ export class Wire {
     return new Promise((resolve, reject) => {
       signal.throwIfAborted();
       const finish = () => { signal.removeEventListener('abort', abort); this.sends.delete(id) };
-      const abort = () => { finish(); reject(signal.reason) };
+      const abort = () => { finish(); rejectIfAborted(signal,reject) };
       this.sends.set(id, {
         resolve: reply => { finish(); resolve(reply) },
         reject: error => { finish(); reject(error) },

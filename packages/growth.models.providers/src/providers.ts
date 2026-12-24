@@ -1,6 +1,6 @@
 import { ModelLimitError, type ProviderEndpoint, type ProviderModels } from '@mokrew/contracts/model-providers';
 import type { Model, ModelSelection, ThinkingCapability } from '@mokrew/contracts/schema';
-import { obj, str } from '@mokrew/contracts/json-values';
+import { decodeJson, obj, str } from '@mokrew/contracts/json-values';
 import { DiagnosticError } from '@mokrew/contracts/diagnostics';
 
 export function apiUrl(input: string): URL {
@@ -85,8 +85,10 @@ export function isContextLimitError(payload: unknown, message: string): boolean 
 
 export async function requestFailure(response: Response, description: string, key?: string): Promise<Error> {
   const body = await response.text().catch(() => '');
-  let payload: unknown = body;
-  try { payload = JSON.parse(body) } catch { /* Preserve errors from servers that respond with plain text. */ }
+  let payload: Record<string,unknown> | string = body;
+  try {
+    payload=decodeJson(body,value=>typeof value==='string'?value:obj(value));
+  } catch { /* Preserve errors from servers that respond with plain text. */ }
   const reason = providerErrorMessage(payload, key);
   const status = response.status;
   if ([400, 413, 422].includes(status) && isContextLimitError(payload, reason)) {

@@ -1,5 +1,5 @@
 import { browserSearchUrl, type BrowserSearchEngine } from '@mokrew/contracts/browser-search';
-import { obj } from '@mokrew/contracts/json-values';
+import { decodeJson, obj } from '@mokrew/contracts/json-values';
 import { parse, type DefaultTreeAdapterTypes as HTML } from 'parse5';
 import { attribute, elements, searchHits, text, webUrl, type SearchHit } from './content.js';
 
@@ -78,8 +78,8 @@ function baiduSource(card: Element): string | undefined {
   const clickInfo = attribute(card, 'data-click-info');
   if (!clickInfo) return;
   try {
-    const extra = obj(JSON.parse(clickInfo)).extra;
-    const url = obj(typeof extra === 'string' ? JSON.parse(extra) : extra).url;
+    const extra = decodeJson(clickInfo,obj).extra;
+    const url = (typeof extra === 'string' ? decodeJson(extra,obj) : obj(extra)).url;
     if (typeof url !== 'string') return;
     // Baidu mobile can escape the publisher URL twice inside the card metadata.
     let source = url;

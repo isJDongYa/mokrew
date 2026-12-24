@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename } from 'node:path';
@@ -5,12 +6,29 @@ import type { ParamExp, Word } from 'sh-syntax/sync';
 import type { ShellArgument } from './read-commands.js';
 import { ShellIssue } from './shell-diagnostic.js';
 
-const require = createRequire(import.meta.url);
 export const quote = (value: string): string => "'" + value.replaceAll("'", "'\\''") + "'";
 export const shellPath = (path: string): string => process.platform === 'win32' ? path.replaceAll('\\', '/') : path;
 
+type ShellParser = Pick<typeof import('sh-syntax/sync'),
+  'parse' | 'walk' | 'LangVariant' | 'BinCmdOperator' | 'RedirOperator' | 'UnTestOperator' | 'BinTestOperator'>;
+function isParser(value: unknown): value is ShellParser {
+  if (!isObject(value) || typeof value.parse !== 'function' || typeof value.walk !== 'function') return false;
+  return ['LangVariant','BinCmdOperator','RedirOperator','UnTestOperator','BinTestOperator'].every(key => {
+    const table = value[key];
+    return isObject(table) && Object.keys(table).length > 0 && Object.values(table).every(Number.isInteger);
+  });
+}
+
+// Loading this module initializes the WebAssembly parser. Defer it until
+// the first POSIX command, including on Windows hosts that never use one.
+const require = createRequire(import.meta.url);
+let parser: ShellParser | undefined;
 export function parseShell(source: string, shell?: string) {
-  const parser = require('sh-syntax/sync') as typeof import('sh-syntax/sync');
+  if (!parser) {
+    const loaded:unknown = require('sh-syntax/sync');
+    if (!isParser(loaded)) throw new Error('Shell 语法解析器不可用');
+    parser = loaded;
+  }
   const name = basename(shell ?? 'bash').replace(/\.exe$/iu, '');
   const { LangBash, LangPOSIX, LangZsh } = parser.LangVariant;
   const variant = name === 'zsh' ? LangZsh : ['sh', 'dash', 'ash'].includes(name) ? LangPOSIX : LangBash;

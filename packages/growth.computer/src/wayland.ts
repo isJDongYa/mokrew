@@ -1,3 +1,5 @@
+import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
+import { isObject } from '@mokrew/contracts/field-values';
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import type { ProcessEnvironment } from '@mokrew/contracts/environment';
@@ -43,19 +45,19 @@ export class WaylandComputer {
         if (this.child === child) this.child = undefined;
         child.kill();
       };
-      const end = (error?: Error, value?: Data) => {
+      const end = (error?: unknown, value?: Data) => {
         child.stdout!.removeListener('data', receive);
         child.removeListener('close', stopped);
         child.removeListener('error', stopped);
         deadline.removeEventListener('abort', abort);
-        if (error) reject(error);
-        else resolve(value!);
+        if (error!==undefined) reject(error);
+        else if (value)resolve(value);
+        else reject(new Error('Wayland 桌面驱动响应无效。'));
       };
       const stopped = () => end(new Error('Wayland 桌面驱动已退出。'));
       const abort = () => {
         terminate();
-        end(timeLimit.aborted && !signal.aborted
-          ? new DOMException('Wayland 桌面驱动未及时返回结果。', 'TimeoutError') : signal.reason);
+        if(!rejectIfAborted(signal,end))end(new DOMException('Wayland 桌面驱动未及时返回结果。', 'TimeoutError'));
       };
       const receive = (chunk: string) => {
         buffer += chunk;
@@ -67,8 +69,8 @@ export class WaylandComputer {
         const newline = buffer.indexOf('\n');
         if (newline === -1) return;
         try {
-          const reply = JSON.parse(buffer.slice(0, newline)) as Data;
-          if (!reply || typeof reply !== 'object' || Array.isArray(reply)) throw new Error('Wayland 桌面驱动响应无效。');
+          const reply: unknown = JSON.parse(buffer.slice(0, newline));
+          if (!isObject(reply)) throw new Error('Wayland 桌面驱动响应无效。');
           end(typeof reply.error === 'string' ? new Error(reply.error.slice(0, 1000)) : undefined, reply);
         } catch (error) {
           terminate();

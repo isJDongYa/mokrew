@@ -138,7 +138,8 @@ export class Peers {
       response = await send();
     }
     if (!response.ok) { await response.body?.cancel(); throw new PeerError(response.status, 'Peer 拒绝请求 HTTP ' + response.status) }
-    return record(await response.json()).result;
+    const reply:unknown=await response.json();
+    return record(reply).result;
   }
 
   async connect(args: Args, signal: AbortSignal) {

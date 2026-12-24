@@ -1,7 +1,24 @@
+import { finite, isList, isObject } from '@mokrew/contracts/field-values';
 import { dirname } from 'node:path';
 import type { ProcessEnvironment } from '@mokrew/contracts/environment';
 import type { ShellLaunch } from '@mokrew/contracts/programs';
 import type { NativeShellSyntax } from './native-shell-syntax.js';
+
+function diagnostic(value:unknown):value is NativeShellSyntax['uncertainty'] {
+  return value===undefined || isObject(value) && typeof value.kind==='string'
+    && ['syntax','unsupported','dynamic','write','risk'].includes(value.kind)
+    && typeof value.message==='string' && (value.line===undefined || finite(value.line));
+}
+
+function isSyntax(value:unknown):value is NativeShellSyntax {
+  if(!isObject(value)||!isList(value.calls)||!isList(value.writes)||typeof value.checkedStructure!=='boolean'
+      ||typeof value.singleCommand!=='boolean'||!diagnostic(value.uncertainty)||!diagnostic(value.unsupported))return false;
+  for(const call of value.calls) {
+    if(!isObject(call)||!finite(call.line)||!finite(call.start)||!finite(call.headEnd)||!finite(call.end)
+        ||!isList(call.words)||!call.words.every(word=>word===null||typeof word==='string'))return false;
+  }
+  return value.writes.every(write=>isObject(write)&&finite(write.line)&&(write.path===null||typeof write.path==='string'));
+}
 
 const inspector = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -130,7 +147,11 @@ export async function parsePowerShell(processes: Pick<ProcessEnvironment, 'spawn
     child.stdin.on('error', reject);
     child.once('close', code => {
       if (code !== 0) { reject(new Error('PowerShell 语法检查失败')); return }
-      try { resolve(JSON.parse(Buffer.concat(output).toString('utf8')) as NativeShellSyntax) }
+      try {
+        const syntax:unknown=JSON.parse(Buffer.concat(output).toString('utf8'));
+        if(!isSyntax(syntax))throw new Error('PowerShell 语法检查结果无效');
+        resolve(syntax);
+      }
       catch (error) { reject(error) }
     });
     child.stdin.end(Buffer.from(source, 'utf8').toString('base64'));
