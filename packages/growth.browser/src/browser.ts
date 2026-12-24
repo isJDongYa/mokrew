@@ -391,7 +391,10 @@ export class Browser {
     const wire = this.connected(chromeId);
     const deadline = bounded(signal);
     const live = this.bridge.has(this.extension) ? await this.inventory(wire, deadline) : undefined;
-    const windows = [];
+    const windows: {
+      id: string; scope: BrowserGrant['kind']; tabs: ReturnType<Browser['publicPage']>[];
+      groups: ExtensionInventory['groups'];
+    }[] = [];
     for (const grant of this.grants.values()) {
       if (grant.wire !== wire || !sameOwner(grant, owner) || grant.extension && !this.bridge.has(grant.extension)) continue;
       const tabs = live ? await this.scopedTabs(grant, live.state, deadline) : undefined;

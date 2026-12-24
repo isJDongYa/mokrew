@@ -544,7 +544,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     const url = input('', '', 'url');
     const key = keyField();
     const modelId = input('');
-    const fields = [];
+    const fields: HTMLLabelElement[] = [];
     if (!preset.url) {
       url.required = true;
       url.placeholder = preset.urlExample ?? '';

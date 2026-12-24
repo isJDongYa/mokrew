@@ -269,7 +269,7 @@ function bracketEnd(source: string, start: number): number {
 
 function tableSelector(raw: string, offset: number) {
     let inner = raw.slice(1, -1).trim();
-    const sections = [];
+    const sections: string[] = [];
     const columns: string[] = [];
     if (inner.startsWith('@')) { sections.push('thisRow'); inner = inner.slice(1).trimStart(); }
     function consume(item: string) {
@@ -282,7 +282,7 @@ function tableSelector(raw: string, offset: number) {
     }
     if (inner.startsWith('[')) {
         let pending = '';
-        let previous;
+        let previous: string | undefined;
         for (let index = 0; index < inner.length;) {
             if (inner[index] !== '[') formulaSyntax('Expected an XLSX table selector', offset + index);
             const end = bracketEnd(inner, index);
@@ -684,7 +684,7 @@ class FormulaParser {
             if (this.current().type === 'operator' && this.current().value === '(') {
                 if (!this.closes) {
                     this.closes = new Map();
-                    const stack = [];
+                    const stack: number[] = [];
                     for (const [i, token] of this.tokens.entries()) {
                         if (token.type !== 'operator') continue;
                         if (token.value === '(') stack.push(i);
@@ -771,8 +771,8 @@ function serialize(ast: FormulaExpression, parentPrecedence: number | undefined)
         return precedence < parentPrecedence! ? '(' + result + ')' : result;
     }
     if (ast.kind === 'group' || ast.kind === 'unary' || ast.kind === 'percent') {
-        const before = [], after = [];
-        let precedence;
+        const before: string[] = [], after: string[] = [];
+        let precedence: number | undefined;
         while (ast.kind === 'group' || ast.kind === 'unary' || ast.kind === 'percent') {
             if (ast.kind === 'group') { before.push('('); after.push(')'); precedence = 0; }
             else if (ast.kind === 'unary') { before.push(ast.operator); precedence = 75; }

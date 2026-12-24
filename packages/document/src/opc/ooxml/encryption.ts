@@ -240,7 +240,7 @@ function parseAgileEncryptionInfo(buffer: Buffer, options: OfficeEncryptionOptio
     const xml = buffer.subarray(8).toString('utf8').replace(/^\uFEFF/u, '').replace(/\0+$/u, '');
     if (xml.length > 2 * 1024 * 1024 || /<!DOCTYPE/iu.test(xml))
         throw encryptionError('CORRUPT_OFFICE_ENCRYPTED_PACKAGE', 'Office EncryptionInfo XML is unsafe or exceeds its size limit');
-    let document;
+    let document: ReturnType<typeof parseOoxmlXml>;
     try {
         document = parseOoxmlXml(xml, 'EncryptionInfo');
     }
@@ -367,7 +367,7 @@ function deriveIv(parameters: CipherParameters, blockKey: Buffer | number, crypt
 }
 
 function encryptPackage(input: Buffer, key: Buffer, parameters: CipherParameters, cryptography: OfficeCrypto) {
-    const chunks = [];
+    const chunks: Buffer[] = [];
     for (let offset = 0, index = 0; offset < input.length; offset += PACKAGE_CHUNK_SIZE, index += 1) {
         const chunk = padBlock(input.subarray(offset, Math.min(input.length, offset + PACKAGE_CHUNK_SIZE)), parameters.blockSize);
         chunks.push(crypt(true, key, deriveIv(parameters, index, cryptography), chunk, cryptography));
@@ -384,7 +384,7 @@ function decryptPackage(input: Buffer, key: Buffer, parameters: CipherParameters
     if (length > BigInt(Number.MAX_SAFE_INTEGER) || length > BigInt(maxDecryptedBytes))
         throw encryptionError('OFFICE_ENCRYPTION_RESOURCE_LIMIT', `Decrypted Office package size limit exceeded: ${length} > ${maxDecryptedBytes}`);
     const outputLength = Number(length);
-    const chunks = [];
+    const chunks: Buffer[] = [];
     let encryptedOffset = 8;
     for (let plainOffset = 0, index = 0; plainOffset < outputLength; plainOffset += PACKAGE_CHUNK_SIZE, index += 1) {
         const plainLength = Math.min(PACKAGE_CHUNK_SIZE, outputLength - plainOffset);
@@ -479,7 +479,7 @@ function requireEncryptionRuntime(options: OfficeEncryptionOptions, requirements
 
 function entropyBytes(entropy: EntropySource | undefined, size: number) {
     if (!entropy) throw encryptionError('OFFICE_ENCRYPTION_CAPABILITY_REQUIRED', 'Missing entropy source');
-    let value;
+    let value: Uint8Array;
     try {
         value = entropy.bytes(size);
     }

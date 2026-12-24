@@ -1,3 +1,4 @@
+import { byteChunks } from '@mokrew/contracts/streams';
 import { nullable, reader, text } from '@mokrew/contracts/response-checks';
 import { decodeJson } from '@mokrew/contracts/json-values';
 import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
@@ -246,7 +247,7 @@ export class SshRuntime implements RuntimeRelay {
       session.once('close', () => this.close('SSH 连接已断开'));
       const response = await this.request('cli', 'POST', '/api/action', JSON.stringify({ action: 'runtime.status' }), signal);
       const chunks: Buffer[] = [];
-      for await (const piece of response.body) chunks.push(Buffer.from(piece));
+      for await (const piece of byteChunks(response.body)) chunks.push(piece);
       const body = decodeJson(Buffer.concat(chunks).toString('utf8'), record);
       if (response.status !== 200 || typeof record(body.result).tree !== 'string') {
         throw new Error('远端 Mokrew 未就绪');

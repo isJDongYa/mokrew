@@ -416,7 +416,7 @@ function* unzipSteps(input: Uint8Array, directory: ReturnType<typeof zipDirector
     // later URI or budget error. Do not materialize an unbounded second index.
     if (directory.length > maxEntries) return unzipSync(input, extract);
     const parts: ArchivePartInfo[] = [];
-    let files;
+    let files: ReturnType<typeof unzipSync>;
     try {
         files = unzipSync(input, { filter(info) {
             if (parts.length >= directory.length) throw new Error('OOXML ZIP entry count does not match the central directory');
@@ -506,7 +506,7 @@ function canonicalZipPartName(entryPath: string): string {
 }
 export function opcPartComparisonKey(partPath: string | undefined) {
     const decodedSegments = partPath!.split('/').map((segment: string) => {
-        let decoded;
+        let decoded: string;
         try {
             decoded = decodeURIComponent(segment);
         }

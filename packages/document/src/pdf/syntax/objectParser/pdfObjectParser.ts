@@ -107,7 +107,7 @@ export class PdfObjectParser {
         const entries: Record<string, PdfValue> = {};
         this.skipTrivia();
         const dictionaryStart = this.index;
-        let idStart;
+        let idStart: number | undefined;
         while (this.index < this.text.length) {
             this.skipTrivia();
             const keyStart = this.index;
@@ -197,7 +197,7 @@ export class PdfObjectParser {
     }
     readArray(): PdfValue[] {
         this.index += 1;
-        const items = [];
+        const items: PdfValue[] = [];
         while (this.index < this.text.length) {
             this.skipTrivia();
             if (this.text[this.index] === ']') {

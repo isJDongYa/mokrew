@@ -1,3 +1,4 @@
+import { byteChunks } from '@mokrew/contracts/streams';
 import { reader, text } from '@mokrew/contracts/response-checks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { connect, type Client } from '@mokrew/tree/transport';
@@ -29,8 +30,8 @@ export async function chromeNative(args: string[]): Promise<number> {
     const active = client;
     receiving = (async () => {
       let buffer = Buffer.alloc(0);
-      for await (const chunk of process.stdin) {
-        buffer = Buffer.concat([buffer, Buffer.from(chunk)]);
+      for await (const chunk of byteChunks(process.stdin)) {
+        buffer = Buffer.concat([buffer, chunk]);
         while (buffer.length >= 4) {
           const length = buffer.readUInt32LE();
           if (length > 4 * 1024 * 1024) throw new Error('Chrome 扩展消息超出限制');

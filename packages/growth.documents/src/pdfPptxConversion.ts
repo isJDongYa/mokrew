@@ -162,7 +162,7 @@ export async function convertPdfToPptx(source:DocumentEngine,id:string,target:Do
           : elements.length!==expected.length||elements.some((item,index)=>item.id!==expected[index]?.shapeId))
           throw new Error('PPTX 副本重开后对象数量或叠放顺序发生变化。');
         if(mode==='editable'){
-          const media=[];
+          const media: NonNullable<Preview['media']> = [];
           for(const entry of elements)if(typeof entry.resourceId==='string'){
             const asset=await target.asset(reopenedId,entry.resourceId);
             if(!asset)throw new Error('Missing editable slide image');

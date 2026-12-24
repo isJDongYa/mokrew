@@ -1,3 +1,4 @@
+import { byteChunks } from '@mokrew/contracts/streams';
 import { isProvider, isSessionGoal, readDraft, readMessageQueue, readMessageReceipt, readPathListing, readProviderCatalog, readReceipt, readSession, readTemplate, readToolResult, readWorkspace } from '@mokrew/contracts/action-results';
 import { list as listOf, nullable, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { parseJson } from '@mokrew/contracts/json-values';
@@ -157,7 +158,7 @@ async function resolveReference(context: Context, input: string) {
 
 async function readStdin(): Promise<string> {
   const pieces: Buffer[] = [];
-  for await (const part of process.stdin) pieces.push(Buffer.from(part));
+  for await (const part of byteChunks(process.stdin)) pieces.push(part);
   return Buffer.concat(pieces).toString('utf8');
 }
 

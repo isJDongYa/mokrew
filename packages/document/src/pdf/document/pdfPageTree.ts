@@ -209,8 +209,8 @@ export function collectPdfPages(objects: Map<string, PdfIndirectObject>, catalog
         if (!Array.isArray(kids)) throw pageTreeFieldError(nodeRef,'Kids','PDF Pages node requires a Kids array');
         if (parentRef && !kids.length) throw pageTreeFieldError(nodeRef,'Kids','PDF non-root Pages node has no children');
         const ancestors = nodeRef ? [...inherited.ancestors, nodeRef] : inherited.ancestors;
-        const includedKids = [];
-        const omitted = [];
+        const includedKids: PdfRefValue[] = [];
+        const omitted: { index: number; targetRef: string }[] = [];
         const repairStart = repairs?.length;
         let count = 0;
         for (const [index, kidRef] of kids.entries()) {

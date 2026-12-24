@@ -108,7 +108,7 @@ export function projectInkMl(root: OoxmlXmlElement, partPath: string) {
             points: inkTracePoints(samples, format?.channels ?? []),
         };
     });
-    let bounds;
+    let bounds: { minX: number; minY: number; maxX: number; maxY: number } | undefined;
     for (const trace of traces) {
         for (const { x, y } of trace.points) {
             if (bounds) {
@@ -167,8 +167,8 @@ export function parseInkTraceSamples(raw: string) {
     const previousEncoded: number[] = [];
     return raw.split(/\s*,\s*/u).filter(Boolean).map((point) => {
         const tokens = [...point.matchAll(/([!'"]?)([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[?*TF])/gu)];
-        const values = [];
-        const modes = [];
+        const values: (number | null)[] = [];
+        const modes: (InkEncoding | 'missing')[] = [];
         for (let index = 0; index < tokens.length; index += 1) {
             const [, prefix, source] = tokens[index]!;
             const encoding = prefix === '!' ? 'explicit' : prefix === "'" ? 'single-difference'

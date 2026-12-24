@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import iconv from 'iconv-lite';
 import { appearancePatch, defaultAppearance, readAppearance } from '../dist/tree/node_modules/@mokrew/contracts/dist/appearance.js';
 import { fileKind } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-format.js';
+import { byteChunks } from '../dist/tree/node_modules/@mokrew/contracts/dist/streams.js';
 import { decoded, encoded } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-text.js';
 import { complete, requestBudget, requestFor } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/model-wire.js';
 import { catalogModels, modelRequestPath, providerCatalog } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/catalog.js';
@@ -1306,4 +1307,16 @@ test('media job restart polls the same accepted operation without another POST o
   const answer = await complete(config, 'credential', artist, { ...options, mediaJob: saved }, request);
   assert.equal(answer.content[0].type, 'image');
   assert.deepEqual(calls, [['POST', '/v1/images/generations'], ['GET', '/v1/jobs/123']]);
+});
+
+test('file and transport streams accept only bytes and encoded strings, and propagate read failures', async () => {
+  const incoming = async function* () { yield Buffer.from([0, 255]); yield new Uint8Array([3, 4]); yield '中' };
+  const parts = await Array.fromAsync(byteChunks(incoming()));
+  assert.ok(parts.every(Buffer.isBuffer));
+  assert.deepEqual(Buffer.concat(parts), Buffer.from([0, 255, 3, 4, 0xe4, 0xb8, 0xad]));
+  const objects = async function* () { yield { length: 2, 0: 7, 1: 42 } };
+  await assert.rejects(Array.fromAsync(byteChunks(objects())), TypeError);
+  const fault = new Error('connection closed');
+  const failed = async function* () { yield 'header'; throw fault };
+  await assert.rejects(Array.fromAsync(byteChunks(failed())), fault);
 });

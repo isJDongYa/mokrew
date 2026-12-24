@@ -25,7 +25,7 @@ function linearizedBase(buffer: Buffer | undefined,sections: readonly PdfXrefSec
     const preamble=buffer.toString('latin1',0,front.startOffset);
     const first=/\b\d+\s+\d+\s+obj\b/u.exec(preamble);
     if (!first || !preamble.includes('/Linearized'))return;
-    let object;
+    let object: ReturnType<typeof parsePdfIndirectObjectAt>;
     try { object=parsePdfIndirectObjectAt(buffer,first.index); }
     catch { return; }
     if (!object || !isPdfDict(object.value))return;
@@ -38,7 +38,7 @@ function linearizedBase(buffer: Buffer | undefined,sections: readonly PdfXrefSec
 }
 export function buildPdfXrefRevisions(sections: PdfXrefSection[],buffer: Buffer | undefined = undefined) {
     const linearized=linearizedBase(buffer,sections);
-    const revisions = [];
+    const revisions: PdfXrefRevision[] = [];
     let sectionIndex = 0;
     while (sectionIndex < sections.length) {
         const section = sections[sectionIndex];

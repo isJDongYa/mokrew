@@ -50,7 +50,7 @@ export async function attachTerminal(ticket: string): Promise<void> {
     if (frame.offset > offset && offset > 0) output.write('\x1bc');
     const text = frame.data.slice(Math.max(0, offset - frame.offset));
     offset = frame.offset + frame.data.length;
-    if (text && !output.write(text)) await once(output, 'drain', { signal: signal.signal });
+    if (text && !output.write(text)) await once(output, 'drain', { signal: signal.signal }).then(() => undefined);
     const next = (frame.title ?? 'Mokrew').replace(/[\x00-\x1f\x7f-\x9f]/gu, '');
     if (next !== title || /\x1b\](?:0|2);/u.test(text)) {
       title = next;

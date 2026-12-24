@@ -35,7 +35,7 @@ export function mergeStyle(base: Style = DEFAULT_STYLE, override: Style = DEFAUL
   return {
     ...base,
     ...Object.fromEntries(
-      Object.entries(override).filter(([, value]) => value !== undefined),
+      Object.entries({ ...override }).filter(([, value]) => value !== undefined),
     ),
   };
 }

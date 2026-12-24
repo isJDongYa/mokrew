@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { isObject, isList } from '@mokrew/contracts/field-values';
 import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import { randomUUID } from 'node:crypto';
 import { ProtocolError, SdkErrorCode, SdkHttpError, type ElicitResult } from '@modelcontextprotocol/client';
@@ -244,7 +244,7 @@ export class Mcp {
   private redactValue(config: McpServer, value: unknown): unknown {
     if (typeof value === 'string') return this.redact(config, value);
     if (isList(value)) return value.map(item => this.redactValue(config, item));
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value)
+    if (isObject(value)) return Object.fromEntries(Object.entries(value)
       .map(([key, item]) => [this.redact(config, key), this.redactValue(config, item)]));
     return value;
   }

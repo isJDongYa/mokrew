@@ -205,7 +205,11 @@ export const SUPPORTED_PPTX_NAMESPACES = new Set<string>([
 ]);
 export function classifyOoxmlName(name: {namespaceUri:string; localName:string}) {
     const namespaceUri = name.namespaceUri;
-    let family;
+    let family: 'package' | 'markup-compatibility' | 'wordprocessingml'
+        | 'spreadsheetml' | 'presentationml' | 'drawingml'
+        | 'mathml' | 'vml' | 'microsoft-word-extension'
+        | 'microsoft-presentation-extension' | 'microsoft-office-extension' | 'xml'
+        | 'application-extension';
     let standardDefined = true;
     if (packageNamespaces.has(namespaceUri))
         family = 'package';

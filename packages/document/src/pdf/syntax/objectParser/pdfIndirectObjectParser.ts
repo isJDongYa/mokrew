@@ -61,7 +61,7 @@ function readAt(buffer: Buffer,offset: number,options: PdfIndirectReadOptions,te
         if (!isPdfDict(parsedValue)) {
             throw new Error('PDF stream object must begin with a dictionary');
         }
-        let boundary;
+        let boundary: ReturnType<typeof parsePdfStreamBoundary>;
         try {
             boundary = parsePdfStreamBoundary(buffer, streamKeywordOffset, parsedValue, options);
         } catch (error) {

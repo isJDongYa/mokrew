@@ -277,7 +277,8 @@ export class TextFileReader {
     let bom = 0;
     let lines = 1;
     let afterCR = false;
-    for await (const chunk of this.files.createReadStream(path, { signal })) {
+    const stream: AsyncIterable<unknown> = this.files.createReadStream(path, { signal });
+    for await (const chunk of stream) {
       if (!Buffer.isBuffer(chunk)) throw new TypeError('文件读取没有返回字节');
       if (first) {
         this.checkSample?.(path, chunk.subarray(0, 8192));

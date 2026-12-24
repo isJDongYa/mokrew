@@ -29,8 +29,11 @@ export function readToken(text: string, index: number) {
 }
 export function findLatestXrefMarker(buffer: Buffer, text = buffer.toString('latin1')) {
     const pattern = /(?:^|[\r\n])[\t ]*startxref[\x00\t\n\f\r ]+(\d+)[\x00\t\n\f\r ]+%%EOF(?=[\x00\t\n\f\r ]|$)/gu;
-    let latest = null;
-    let match;
+    let latest: {
+        offset: number; keywordOffset: number; endOffset: number;
+        offsetSpan: { startOffset: number; endOffset: number };
+    } | null = null;
+    let match: RegExpExecArray | null;
     while ((match = pattern.exec(text)) !== null) {
         const keywordOffset = match.index + match[0].indexOf('startxref');
         const offsetStart = match.index + match[0].indexOf(match[1]!, match[0].indexOf('startxref') + 9);

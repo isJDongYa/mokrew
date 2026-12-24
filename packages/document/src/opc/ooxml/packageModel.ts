@@ -78,7 +78,7 @@ export function* parseOoxmlPackageModelSteps(entries: OoxmlEntrySource, limits: 
         throw new Error(`OPC relationship part count limit exceeded: ${relationshipParts.length} > ${budget.maxRelationshipParts}`);
     }
     let totalRelationships = 0;
-    const relationshipSets = [];
+    const relationshipSets: OoxmlPackageRelationshipSet[] = [];
     for (const relationshipPart of relationshipParts) {
         yield;
         const relationshipSet = parseRelationshipSet(entries, relationshipPart, resolvePart, readXmlPart, packIri);

@@ -32,3 +32,13 @@ export async function* jsonFrames(response: Response, onDone?: () => void): Asyn
     reader.releaseLock();
   }
 }
+
+// Node stream iterators can also yield object-mode values. Only consume bytes
+// and explicitly encoded text at file, terminal, and transport boundaries.
+export async function* byteChunks(input: AsyncIterable<unknown>): AsyncGenerator<Buffer> {
+  for await (const chunk of input) {
+    if (Buffer.isBuffer(chunk)) yield chunk;
+    else if (typeof chunk === 'string' || chunk instanceof Uint8Array) yield Buffer.from(chunk);
+    else throw new TypeError('数据流没有返回字节');
+  }
+}

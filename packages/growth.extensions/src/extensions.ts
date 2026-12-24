@@ -344,7 +344,7 @@ export class Extensions {
     this.errors.length = 0;
     const { catalogue } = this.context;
     const dir = args.path === undefined ? catalogue.inbox : string(args.path, '扫描目录');
-    const candidates = [];
+    const candidates: Awaited<ReturnType<Extensions['inspect']>>[] = [];
     const sources = new Set<string>();
     if (this.files.existsSync(dir)) for (const item of this.files.readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, item.name);

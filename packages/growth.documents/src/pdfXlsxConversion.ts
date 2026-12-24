@@ -150,7 +150,11 @@ export async function convertPdfToXlsx(source:DocumentEngine,id:string,target:Do
     await target.open(book(reopened,filename,bytes));
     try {
       const projected=await sheets(reopened);
-      const worksheets=[];
+      const worksheets: {
+        name:string; mode:CellMode; page:number; rows:number; columns:number;
+        lastPage?:number; omittedHeaders?:number; merges:Fields[];
+        data:{row:number;column:number;value:unknown;bold:boolean}[];
+      }[] = [];
       for(const [i,table] of tables.entries()) {
         const sheet=projected[i]!;
         const rows=table.values.length,columns=table.values[0]!.length;

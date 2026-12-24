@@ -1,3 +1,4 @@
+import { byteChunks } from '@mokrew/contracts/streams';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
@@ -88,7 +89,7 @@ export class FileTools {
         if (stat.isDirectory()) return { ok: true, text: metadata.name, value: { ...metadata, kind: 'directory' } };
         if (!stat.isFile()) throw new Error('请选择普通文件或目录');
         const chunks: Buffer[] = [];
-        for await (const chunk of files.createReadStream(path, { end: 8191, signal: context.signal })) chunks.push(chunk as Buffer);
+        for await (const chunk of byteChunks(files.createReadStream(path, { end: 8191, signal: context.signal }))) chunks.push(chunk);
         context.signal.throwIfAborted();
         const suffix = extname(path).toLowerCase();
         const detected=fileKind(path,Buffer.concat(chunks));
@@ -102,7 +103,7 @@ export class FileTools {
         const value: Record<string, unknown> = { ...kind, ...metadata };
         if (args.sha256 === true) {
           const hash = createHash('sha256');
-          for await (const chunk of files.createReadStream(path, { signal: context.signal })) hash.update(chunk as Buffer);
+          for await (const chunk of byteChunks(files.createReadStream(path, { signal: context.signal }))) hash.update(chunk);
           value.sha256 = hash.digest('hex');
         }
         if (args.textStats === true && kind.kind === 'text') {

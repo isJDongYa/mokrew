@@ -1,3 +1,4 @@
+import { byteChunks } from '@mokrew/contracts/streams';
 import { decodeJson } from '@mokrew/contracts/json-values';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync } from 'node:fs';
@@ -73,8 +74,7 @@ function json(response: ServerResponse, status: number, body: unknown): void {
 async function bodyOf(request: Readable, limit = 150 * 1024 * 1024) {
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of request) {
-    const bytes = Buffer.from(chunk);
+  for await (const bytes of byteChunks(request)) {
     size += bytes.length;
     if (size > limit) throw new Error('请求内容超过限制');
     chunks.push(bytes);

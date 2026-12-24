@@ -1024,7 +1024,7 @@ export class Documents {
     if (members) {
       const commands=command[members];
       if (!isList(commands) || commands.length>1000) throw new Error('PDF 批量编辑参数无效');
-      const items=[];
+      const items: Fields[] = [];
       for (const member of commands) {
         const item=record(member);
         if (item.operation==='batch' || item.kind==='document.batch') throw new Error('PDF 不支持嵌套的批量编辑');
@@ -1210,7 +1210,7 @@ export class Documents {
     if(entry.format==='pdf' && request.captureOffice!==undefined)throw new Error('PDF 来源快照仅供转换时使用。');
     if (planning) request={...request,edit:await this.preparePdfEdit(id,provider,record(request.edit),signal)};
     if(entry.format==='pdf' && request.view==='page-import-preview' && isList(request.sources)){
-      const sources=[];
+      const sources: (Fields & { edit: Fields })[] = [];
       for(const row of request.sources){
         const item=record(row);
         sources.push({...item,edit:await this.preparePdfEdit(id,provider,record(item.edit),signal)});
@@ -1268,7 +1268,7 @@ export class Documents {
       signal?.throwIfAborted();
       const before = this.get(id);
       const checkBinding = this.sessions.guard(before, provider);
-      let content;
+      let content: Awaited<ReturnType<DocumentEngine['project']>>;
       try {
         content = await provider.project(id, request, signal);
       } catch (error) {
@@ -1595,7 +1595,7 @@ export class Documents {
     const scanner = this.scanner?.();
     if (!scanner) throw new Error('PDF 图像转换引擎不可用');
     const files = this.scanPaths(paths, context);
-    const previews = [];
+    const previews: { name: string; path: string; version: string; width: number; height: number; thumbnail: string }[] = [];
     for (const path of files) {
       context.signal.throwIfAborted();
       const source = this.readScanSource(path);

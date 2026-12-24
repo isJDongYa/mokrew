@@ -71,7 +71,7 @@ export async function completePaths(files: FileEnvironment, data: string, state:
     const search = JSON.stringify([canonical, current.folders.slice(current.matched)]);
     if (seen.has(search)) continue;
     seen.add(search);
-    let children;
+    let children: import('node:fs').Dirent[];
     try { children = files.readdirSync(canonical, { withFileTypes: true }) } catch { continue }
     for (const child of children) {
       if (++visited > entryBudget) { limited = true; break }

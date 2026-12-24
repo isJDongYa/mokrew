@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { isObject, isList } from '@mokrew/contracts/field-values';
 import { childOoxmlElements, ooxmlName, setOoxmlAttribute } from './xmlAst.js';
 import { combineMathText, formatUnicodeMath, readUnicodeMath } from './unicodeMath.js';
 import type { MathSequence, MathTerm } from './unicodeMath.js';
@@ -130,7 +130,7 @@ function readTerm(node: XmlNode, depth: number): MathTerm {
 
 function same(a: MathSequence, b: MathSequence): boolean {
   const stable = (v: unknown): unknown => isList(v) ? v.map(stable)
-    : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([, member]) => member !== undefined)
+    : isObject(v) ? Object.fromEntries(Object.entries(v).filter(([, member]) => member !== undefined)
       .sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => [key, stable(value)])) : v;
   return JSON.stringify(stable(a)) === JSON.stringify(stable(b));
 }

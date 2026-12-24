@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { isObject, isList } from '@mokrew/contracts/field-values';
 import { array, integer, obj, str, parseJson } from '@mokrew/contracts/json-values';
 import type { ToolCall, ToolResult } from '@mokrew/contracts/schema';
 import { describeTool, terminalShellStatus } from '@mokrew/workbench/tool-ui';
@@ -400,6 +400,7 @@ function readableValue(display: ToolDisplay, value: unknown, depth = 0): HTMLEle
       display.app.tr('toolItemsLimited', { shown: shown.length, count: value.length })));
     return items;
   }
+  if (!isObject(value)) return undefined;
   const fields: Fields = [];
   for (const [key, entry] of Object.entries(value)) {
     if (/^(?:id|binding|token|secret|password|api.?key|authorization|headers|base64|bytesRaw|imageData|version|cursor|nextCursor)$/iu.test(key)) continue;

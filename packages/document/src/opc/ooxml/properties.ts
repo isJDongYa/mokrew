@@ -59,7 +59,7 @@ function editableCustomValue(type: unknown, value: unknown): { type: OoxmlCustom
 }
 
 export function updateOoxmlPackageProperties(entries: OoxmlDraftEntries, update: OoxmlPackagePropertyUpdate, { model: currentModel, xmlParts, customValue, preserveUnnamedProperties, allowUnnamedCustomProperties }: PropertyDraftOptions = {}): OoxmlPackagePropertyUpdateReceipt {
-    const propertyEntries = {
+    const propertyEntries: Parameters<typeof validatePropertyUpdate>[0] = {
         core: Object.entries(update.core ?? {}),
         extended: Object.entries(update.extended ?? {}),
         custom: update.custom instanceof Map ? [...update.custom] : Object.entries(update.custom ?? {}),
@@ -67,25 +67,26 @@ export function updateOoxmlPackageProperties(entries: OoxmlDraftEntries, update:
     validatePropertyUpdate(propertyEntries);
     const model = currentModel ?? parseOoxmlPackageModel(entries, { allowEquivalentDefaults: true, allowUnnamedCustomProperties });
     const changedParts = new Set<string>();
-    const requestedKinds = ['core', 'extended', 'custom'].filter((kind) => propertyEntries[kind as keyof typeof propertyEntries].length > 0);
+    const kinds: PropertyKind[] = ['core', 'extended', 'custom'];
+    const requestedKinds = kinds.filter(kind => propertyEntries[kind].length > 0);
     const paths: Partial<Record<PropertyKind, string>> = { ...model.propertyParts };
     const relationshipMutations: OoxmlRelationshipMutation[] = [];
     const contentTypeOverrides: Record<string, string> = {};
     const usedRelationshipIds = new Set(model.relationshipSets.find(({ sourcePart }) => sourcePart === '')?.relationships.map(({ id }) => id) ?? []);
     const relationshipBase = officeDocumentRelationshipBase(model);
     for (const kind of requestedKinds) {
-        if (paths[kind as keyof typeof paths] || propertyEntries[kind as keyof typeof propertyEntries].every(([, value]) => value === null))
+        if (paths[kind] || propertyEntries[kind].every(([, value]) => value === null))
             continue;
         const partPath = uniquePropertyPartPath(xmlParts ?? entries, kind);
-        paths[kind as keyof typeof paths] = partPath;
-        const empty = emptyPropertyDocument(kind as PropertyKind, relationshipBase.startsWith('http://purl.oclc.org/'));
+        paths[kind] = partPath;
+        const empty = emptyPropertyDocument(kind, relationshipBase.startsWith('http://purl.oclc.org/'));
         if (xmlParts) xmlParts.write(partPath, empty);
         else writeArchiveText(entries, partPath, serializeOoxmlXml(empty));
         changedParts.add(partPath);
-        contentTypeOverrides[partPath] = propertyContentType(kind as PropertyKind);
+        contentTypeOverrides[partPath] = propertyContentType(kind);
         relationshipMutations.push(Object.freeze({
-            id: uniqueRelationshipId(usedRelationshipIds, kind as PropertyKind),
-            type: propertyRelationshipType(kind as PropertyKind, relationshipBase),
+            id: uniqueRelationshipId(usedRelationshipIds, kind),
+            type: propertyRelationshipType(kind, relationshipBase),
             target: `/${partPath}`,
             targetMode: 'Internal',
         }));
@@ -362,7 +363,7 @@ function propertyRoot(document: OoxmlXmlDocument, namespaceUri: string, localNam
     return root;
 }
 function emptyPropertyDocument(kind: PropertyKind, strict: boolean): OoxmlXmlDocument {
-    const declarations = kind === 'core'
+    const declarations: Record<string, string> = kind === 'core'
         ? { cp:CORE_NAMESPACE, dc:DC_NAMESPACE, dcterms:DCTERMS_NAMESPACE, dcmitype:DCMITYPE_NAMESPACE, xsi:XSI_NAMESPACE }
         : kind === 'extended' ? { '':strict ? STRICT_EXTENDED_NAMESPACE : EXTENDED_NAMESPACE }
         : { '':strict ? STRICT_CUSTOM_NAMESPACE : CUSTOM_NAMESPACE, vt:strict ? STRICT_CUSTOM_VALUE_NAMESPACE : CUSTOM_VALUE_NAMESPACE };

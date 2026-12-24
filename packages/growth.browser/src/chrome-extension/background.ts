@@ -106,7 +106,7 @@ function connect() {
     port.onDisconnect.addListener(() => { void chrome.runtime.lastError; ports.delete(name); });
     port.onMessage.addListener(async (message: unknown) => {
       if (!isEnvelope(message)) return;
-      let result;
+      let result: { result: Awaited<ReturnType<typeof handle>> } | { error: string };
       try {
         if (!isRequest(message)) throw new Error('Invalid Chrome operation');
         result = { result: await handle(message) };

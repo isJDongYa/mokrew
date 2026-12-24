@@ -18,7 +18,7 @@ function chartLabelValue(value: number, format: unknown): string {
 }
 
 function chartTicks(min: number,max: number,step: number): number[] {
-  const output = [];
+  const output: number[] = [];
   for (let index = 0; index <= 120; index++) {
     const value = min + index * step;
     if (value > max + step * 1e-7) break;

@@ -26,9 +26,9 @@ function hasRole(model: OoxmlPackageModel, part: string, role: string) {
 
 export function removeOoxmlDigitalSignatures(entries: OoxmlDraftEntries, model = parseOoxmlPackageModel(entries), xmlParts?: OoxmlPartDrafts & { delete(path: string): boolean }) {
     const signatureTargets = new Set();
-    const relationshipRemovals = [];
+    const relationshipRemovals: { sourcePart: string; removeIds: string[] }[] = [];
     for (const relationshipSet of model.relationshipSets) {
-        const removeIds = [];
+        const removeIds: string[] = [];
         for (const relationship of relationshipSet.relationships) {
             if (!relationship.type.startsWith(DIGITAL_SIGNATURE_RELATIONSHIP_PREFIX)) continue;
             const role = relationship.type.slice(DIGITAL_SIGNATURE_RELATIONSHIP_PREFIX.length);
@@ -123,7 +123,8 @@ export function inspectOoxmlDigitalSignatures(entries: OoxmlEntrySource, model =
         .map(rel => partPathWithoutSuffix(rel.resolvedTarget));
     const origins = internal('', 'origin');
     const seen = new Set();
-    const signatures = [];
+    const signatures: ((ReturnType<typeof inspectSignature> & { origin: string })
+        | { origin?: string; part?: string; status: 'invalid' | 'unavailable'; reason: string })[] = [];
     for (const origin of origins) {
         const parts = entries.has(origin) ? internal(origin, 'signature') : [];
         if (!parts.length) signatures.push({ origin, status: 'unavailable', reason: 'missing-signature' });
@@ -139,7 +140,7 @@ export function inspectOoxmlDigitalSignatures(entries: OoxmlEntrySource, model =
                 if (reason) signatures.push({ origin, part, status: 'invalid', reason });
                 else signatures.push({ origin, ...inspectSignature(entries, model, part, certificateParts) });
             }
-            catch (error) { signatures.push({ origin, part, status: 'unavailable', reason: (error as Error).message }); }
+            catch (error) { signatures.push({ origin, part, status: 'unavailable', reason: error instanceof Error ? error.message : String(error) }); }
         }
     }
     for (const part of model.specialParts.signatures) {
@@ -245,7 +246,10 @@ function inspectPartReference(entries: OoxmlEntrySource, model: OoxmlPackageMode
     const transforms = referenceTransforms(node);
     const methods = transforms.map(algorithm);
     const relTransform = methods.findIndex(method => relationshipTransforms.has(method!));
-    let part, selectedIds, selectedTypes, status = 'unavailable';
+    let part: string | undefined;
+    let selectedIds: (string | undefined)[] | undefined;
+    let selectedTypes: (string | undefined)[] | undefined;
+    let status = 'unavailable';
     try {
         if (!match) return { uri, status: 'mismatch', transforms: methods };
         assertOpcPartName('/' + match[1]);
@@ -260,9 +264,10 @@ function inspectPartReference(entries: OoxmlEntrySource, model: OoxmlPackageMode
             selectedTypes = childOoxmlElements(transform, PACKAGING_SIGNATURE, 'RelationshipsGroupReference')
                 .map(node => attribute(node, 'SourceType'));
             const selectors = [...selectedIds, ...selectedTypes];
-            if (transformed.has(part) || !selectors.length || selectors.some(value => !value)
+            const present = (id: string | undefined): id is string => !!id;
+            if (transformed.has(part) || !selectors.length || !selectedIds.every(present) || !selectedTypes.every(present)
                 || selectors.length !== childOoxmlElements(transform).length) status = 'mismatch';
-            else status = checkDigest(node, relationshipTransform(readArchiveText(entries, part), selectedIds as string[], selectedTypes));
+            else status = checkDigest(node, relationshipTransform(readArchiveText(entries, part), selectedIds, selectedTypes));
             transformed.add(part);
         } else if (methods.length === 0) status = checkDigest(node, entries.get(part));
         else if (methods.length === 1 && canonicalMethod(methods[0])) {
