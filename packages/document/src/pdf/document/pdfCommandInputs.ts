@@ -139,7 +139,7 @@ const rectangle = fields({
   strokeWidth: optional(numeric),
   pageNumber: numeric,
 });
-const formTarget = fields({
+const formTargetFields = {
   operatorIndex: numeric,
   streamIndex: numeric,
   streamObjectNumber: numeric,
@@ -150,7 +150,8 @@ const formTarget = fields({
   formGenerationNumber: numeric,
   formName: text,
   nodeId: optional(text),
-});
+};
+const formTarget = fields(formTargetFields);
 const vectorGroup = fields({ pageNumber: numeric, targets: list(vectorTarget) });
 const plainTextOperand = fields({
   streamObjectNumber: numeric,
@@ -257,6 +258,54 @@ const formTextTarget = fields({
   matrix: numberList,
   formText: nestedText,
 });
+const replacementTarget = either(
+  fields({
+    transformNodeId: optional(text),
+    continued: optional(flag),
+    nodeId: optional(text),
+    documentId: optional(text),
+    revision: optional(numeric),
+    streamObjectNumber: numeric,
+    streamGenerationNumber: numeric,
+    transformOperatorIndex: numeric,
+    operatorIndex: numeric,
+    nested: absent,
+  }),
+  fields({
+    streamIndex: numeric,
+    start: numeric,
+    end: numeric,
+    formName: text,
+    formObjectNumber: numeric,
+    formGenerationNumber: numeric,
+    bbox: numberList,
+    matrix: numberList,
+    streamObjectNumber: numeric,
+    streamGenerationNumber: numeric,
+    operatorIndex: numeric,
+    continued: optional(flag),
+    nodeId: optional(text),
+    documentId: optional(text),
+    revision: optional(numeric),
+    nested: fields({
+      calls: list(formEdge),
+      leaf: fields({
+        streamObjectNumber: numeric,
+        streamGenerationNumber: numeric,
+        operatorIndex: numeric,
+        nodeId: text,
+        imageObjectNumber: numeric,
+        imageGenerationNumber: numeric,
+        imageName: text,
+      }),
+    }),
+  }),
+);
+const formTransformTarget = fields({
+  ...formTargetFields,
+  formPath: optional(fields({ calls: list(formEdge), leaf: formTarget })),
+});
+const replacementTextTarget = either(plainTextOperand, formTextTarget);
 const styleRange = fields({
   pageNumber: numeric,
   target: textPosition,
@@ -266,6 +315,18 @@ const styleRange = fields({
   replacement: optional(replacementFont),
   layout: optional(textLayout),
 });
+
+// Read-side edit hints point at the same targets used by the editor.
+export const pdfEditTargets = {
+  image: replacementTarget,
+  // A read identifies the leaf directly. The editor resolves it against
+  // the page and attaches the leaf under the root before execution.
+  nestedForm: fields({ ...formTargetFields, documentId: text, revision: numeric, nodeId: text,
+    formPath: fields({ calls: list(formEdge) }) }),
+  form: formTarget,
+  text: replacementTextTarget,
+  path: vectorTarget,
+};
 
 export const pdfCommandChecks = {
   'pdf.addAttachment': fields({
@@ -650,61 +711,19 @@ export const pdfCommandChecks = {
     dataBase64: text,
     mimeType: text,
     fit: optional(oneOf('preserve', 'contain', 'cover')),
-    target: either(
-      fields({
-        transformNodeId: optional(text),
-        continued: optional(flag),
-        nodeId: optional(text),
-        documentId: optional(text),
-        revision: optional(numeric),
-        streamObjectNumber: numeric,
-        streamGenerationNumber: numeric,
-        transformOperatorIndex: numeric,
-        operatorIndex: numeric,
-        nested: absent,
-      }),
-      fields({
-        streamIndex: numeric,
-        start: numeric,
-        end: numeric,
-        formName: text,
-        formObjectNumber: numeric,
-        formGenerationNumber: numeric,
-        bbox: numberList,
-        matrix: numberList,
-        streamObjectNumber: numeric,
-        streamGenerationNumber: numeric,
-        operatorIndex: numeric,
-        continued: optional(flag),
-        nodeId: optional(text),
-        documentId: optional(text),
-        revision: optional(numeric),
-        nested: fields({
-          calls: list(formEdge),
-          leaf: fields({
-            streamObjectNumber: numeric,
-            streamGenerationNumber: numeric,
-            operatorIndex: numeric,
-            nodeId: text,
-            imageObjectNumber: numeric,
-            imageGenerationNumber: numeric,
-            imageName: text,
-          }),
-        }),
-      }),
-    ),
+    target: replacementTarget,
   }),
   'pdf.replaceText': either(
     fields({
       pageNumber: numeric,
-      target: either(plainTextOperand, formTextTarget),
+      target: replacementTextTarget,
       flow: optional(oneOf('preserve-position', 'inline')),
       text: text,
       replacements: absent,
     }),
     fields({
       pageNumber: numeric,
-      target: either(plainTextOperand, formTextTarget),
+      target: replacementTextTarget,
       flow: optional(oneOf('preserve-position', 'inline')),
       text: absent,
       replacements: list(fields({ start: numeric, end: numeric, text: text })),
@@ -967,19 +986,7 @@ export const pdfCommandChecks = {
   }),
   'pdf.transformFormInstance': fields({
     pageNumber: numeric,
-    target: fields({
-      operatorIndex: numeric,
-      streamIndex: numeric,
-      streamObjectNumber: numeric,
-      streamGenerationNumber: numeric,
-      start: numeric,
-      end: numeric,
-      formObjectNumber: numeric,
-      formGenerationNumber: numeric,
-      formName: text,
-      nodeId: optional(text),
-      formPath: optional(fields({ calls: list(formEdge), leaf: formTarget })),
-    }),
+    target: formTransformTarget,
     pageTransform: numbers(6),
   }),
   'pdf.transformPageContent': fields({
