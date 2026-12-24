@@ -1,4 +1,4 @@
-import { authorOcrSample, ocrSampleName } from './support/ocr-sample.mjs';
+import { textSample, ocrSampleName } from './support/ocr-sample.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -12,7 +12,7 @@ test('PDF-K-202 structured and plain output agree on line breaks, OCR, source gl
   const records=[];
   for(const [index,name] of samples.entries()){
     const original = sample(name);
-    const source = name === ocrSampleName ? authorOcrSample(original) : original;
+    const source = textSample(name);
     const {id,path}=await open(name,source);
     const get=async(textFormat,pageNumbers)=>send('document.preview',{id,view:'text',textFormat,pageNumbers});
     const {content,pdfOutput}=await get('structured');

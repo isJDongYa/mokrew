@@ -7,15 +7,16 @@ import {out,sample,sha} from './runtime.mjs';
 import {fixture} from './commands.mjs';
 
 const stamp=({revision,cursor,dirty})=>({revision,cursor,dirty});
-const ready=async(ctx,file,check)=>{
+const ready=async(ctx,file,check,load=sample)=>{
   const name=typeof file==='string'&&file.endsWith('.pdf')?file:fixture(file);
-  let {id,path}=await ctx.open(name);
+  const bytes=load(name);
+  let {id,path}=await ctx.open(name,bytes);
   const call=(method,params)=>ctx.send('document.'+method,{id,...params});
   const q=(scope,params)=>ctx.query(id,scope,params);
   const view=async (view,args)=>(await call('preview',{revision:(await status()).revision,view,...args})).content;
   const status=()=>call('status');
   const apply=async edit=>call('pdfEdit',{revision:(await status()).revision,edit});
-  const source=sha(sample(name));
+  const source=sha(bytes);
   const saveAs=async label=>{
     assert.equal(sha(readFileSync(path)),source);
     await call('save',{revision:(await status()).revision});

@@ -59,6 +59,17 @@ async function paintVersion(file,ast,stem){
   return png;
 }
 
+test('PDF text-only redaction rejects unverified OCR streams without changing the source', () => {
+  const snapshot = open(ocrSampleName);
+  const {marks} = pdfTextRedactionOptions(snapshot.ast.model);
+  const markIds = marks.slice(0,4).map(mark => mark.id);
+  assert.equal(markIds.length,4);
+  assert.throws(() => createPdfTextRedactedCopy(snapshot.ast,{markIds},environmentBonds),
+    /cannot be safely removed as text/u);
+  assert.equal(sha(snapshot.source),snapshot.input);
+  assert.equal(sha(sample(snapshot.name)),snapshot.original);
+});
+
 test('PDF-E520 PDF-R416 PDF-V021/022/023/024 PDF-E226/227/228/229/230 inspect pending and saved redactions and retained attachments',async()=>{
   const text=redact('pdf-26-native-removal-and-revisions.pdf','selected-text.pdf',[0,1],true);
   const ocrSource = authorOcrSample(sample(ocrSampleName));

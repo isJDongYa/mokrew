@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 const columns='pdf-core-mokrew-k102-fragments-20261214-a62c.pdf';
-const ocr='pdf-27-rotated-text-and-native-ocr-redaction.pdf';
+import { textSample, ocrSampleName as ocr } from './pdf-checks/support/ocr-sample.mjs';
 export const pdfCoreTextExportFixtures=[columns,ocr];
 export async function checkPdfCoreTextExportDesktop({openOffice,ui,resize,hit,evaluate,until,shot,project,toggleMax,savedChecklistSamples}){
   await resize(1640,992);
+  writeFileSync(join(project,ocr),textSample(ocr));
   for(const file of [columns,ocr]){
     const source=readFileSync(join(project,file));
     await openOffice(file,'.pdf-stage[data-page="1"]:not([hidden]) canvas.pdf-page');
