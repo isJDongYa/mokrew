@@ -87,7 +87,7 @@ function matched<T, U>(left: readonly T[], right: readonly U[], equal: (a: T, b:
 function walkGaps<T, U>(left: readonly T[], right: readonly U[], anchors: Match[],
   pair: (a: number, b: number) => void, gap: (leftStart: number, leftEnd: number, rightStart: number, rightEnd: number) => void): void {
   let leftStart = 0, rightStart = 0;
-  for (const [leftEnd, rightEnd] of [...anchors, [left.length, right.length] as Match]) {
+  for (const [leftEnd, rightEnd] of [...anchors, [left.length, right.length] as const]) {
     if (leftStart < leftEnd || rightStart < rightEnd) gap(leftStart, leftEnd, rightStart, rightEnd);
     if (leftEnd < left.length) pair(leftEnd, rightEnd);
     leftStart = leftEnd + 1;
@@ -219,7 +219,7 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
         const start = Math.max(leftRun.start, rightRun.start), end = Math.min(leftRun.end, rightRun.end);
         const left = leftRun.run, right = rightRun.run;
         const patch = differenceFormat(field(left.directFormat), field(right.directFormat), runFormatKeys,
-          name => right[name] ?? ({ bold: false, italic: false, strike: false, underlineStyle: 'none', verticalAlign: 'baseline', highlightName: 'none', characterSpacing: 0 } as Field)[name]);
+          name => right[name] ?? ({ bold: false, italic: false, strike: false, underlineStyle: 'none', verticalAlign: 'baseline', highlightName: 'none', characterSpacing: 0 })[name]);
         if (patch && Object.keys(patch).length) add(row, 'run-format', before.slice(start, end), after.slice(start, end),
           editable && Object.values(patch).every(value => value !== undefined) ? { kind: 'run-format', ...editable, start, end, format: patch } : undefined,
           { start, end }, { start, end }, Object.keys(patch).map(name => ({ name, before: left[name], after: right[name] })));

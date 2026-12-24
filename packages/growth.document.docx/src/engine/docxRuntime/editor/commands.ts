@@ -809,7 +809,7 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
     const excluded = new Set(source.excludedRecords);
     if (include) excluded.delete(ordinal); else excluded.add(ordinal);
     const writeCommand = bindDerivedPlan(ast, { kind: 'word.writeMailMergeRecipientRules', source,
-      excluded: Object.freeze([...excluded].sort((first, second) => (first as number) - (second as number))) });
+      excluded: Object.freeze([...excluded].sort((first, second) => (first) - (second))) });
     return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'), writeCommand });
   }
   if (command.kind === 'word.setMailMergeSource' || command.kind === 'word.setMailMergeMappings') {
@@ -1023,7 +1023,7 @@ function editWordCaption(ast: WordSessionSnapshot, command: WordCommand<'word.in
     if (!['full','number','labelNumber','description'].includes(part) || command.hyperlink !== undefined && typeof command.hyperlink !== 'boolean')
       throw new Error('Invalid DOCX caption reference options');
     const parts = captionReferenceParts(source.runs,field.id);
-    const result = part === 'number' ? field.result : part === 'full' ? source.text : parts?.[part as keyof typeof parts];
+    const result = part === 'number' ? field.result : part === 'full' ? source.text : parts?.[part];
     if (part === 'description' && (!result || !source.text.endsWith(result))) throw new Error('The selected DOCX caption has no description');
     if (!result || field.hiddenByParent || field.preserveReason) throw new Error('The selected DOCX caption number is unavailable');
     const bookmark = part === 'full' && ast.word.bookmarks.find(item => item.startParagraphId === source.id && item.endParagraphId === source.id

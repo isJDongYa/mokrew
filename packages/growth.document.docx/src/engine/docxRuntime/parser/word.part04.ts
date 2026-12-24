@@ -11,7 +11,7 @@ import { readWordVmlAnchor, readWordVmlBorders, wordVmlWrap } from './wordVmlAnc
 import { wordBoolean, wordDecimal, wordHex, wordMeasure, wordTextScale } from './wordSchemaValues.js';
 import { isWordArtBorder } from '@mokrew/docx-shared/word-art-borders';
 import { resolveWordThemeColor } from '@mokrew/docx-shared/theme-tone';
-import { OOXML_NAMESPACE, childOoxmlElements, classifyOoxmlName, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, processMarkupCompatibility, } from '@mokrew/document/opc/ooxml/index';
+import { type OoxmlXmlNode, OOXML_NAMESPACE, childOoxmlElements, classifyOoxmlName, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, processMarkupCompatibility } from '@mokrew/document/opc/ooxml/index';
 import './wordAltChunk.js';
 import './wordInfrastructure.js';
 import './wordExtension.js';
@@ -461,7 +461,7 @@ function parsePart(pkg: OfficePackage, partPath: string, families: Record<string
         const family = classifyOoxmlName(element.name).family;
         families[family] = (families[family] ?? 0) + 1;
         const name = element.name.localName;
-        if (ordinals && Object.hasOwn(indices, name) && isWord(element, name)) ordinals.set(element, indices[name as keyof typeof indices]++);
+        if (ordinals && (name==='p'||name==='tbl'||name==='tr'||name==='tc') && isWord(element, name)) ordinals.set(element, indices[name]++);
     }
     try {
         const visit = pkg.namespaceAudit?.visitPart(partPath);
@@ -530,8 +530,8 @@ function allElements(parent: OoxmlXmlParent): OoxmlXmlElement[] {
     return parent.children.flatMap((node) => node.kind === 'element' ? [node, ...allElements(node)] : []);
 }
 
-function isWord(element: OoxmlXmlElement, localName: string): boolean {
-    return wordNamespaces.has(element.name.namespaceUri) && element.name.localName === localName;
+function isWord(element: OoxmlXmlNode, localName: string): boolean {
+    return element.kind === 'element' && wordNamespaces.has(element.name.namespaceUri) && element.name.localName === localName;
 }
 
 function wordAttribute(element: OoxmlXmlElement | undefined, localName: string): string | undefined {
@@ -938,7 +938,7 @@ function vmlLengthPoints(value: string | undefined) {
     if (!Number.isFinite(amount))
         return undefined;
     const unit = match[2]?.toLowerCase() ?? 'pt';
-    const factors = {
+    const factors: Readonly<Record<string,number>> = {
         pt: 1,
         pc: 12,
         in: 72,
@@ -947,7 +947,7 @@ function vmlLengthPoints(value: string | undefined) {
         px: 72 / 96,
         emu: 1 / 12_700,
     };
-    return roundPoint(amount * (factors[unit as keyof typeof factors] ?? 1));
+    return roundPoint(amount * (factors[unit] ?? 1));
 }
 
 function numericStyleValue(value: string | undefined) {
@@ -1037,13 +1037,13 @@ function hexColor(value: string | undefined) {
 }
 
 function highlightColor(value: string | undefined, fill?: string) {
-    const colors = {
+    const colors: Readonly<Record<string,string>> = {
         yellow: '#FFFF00', green: '#00FF00', cyan: '#00FFFF', magenta: '#FF00FF',
         blue: '#0000FF', red: '#FF0000', white: '#FFFFFF', darkBlue: '#000080', darkCyan: '#008080',
         darkGreen: '#008000', darkMagenta: '#800080', darkRed: '#800000',
         darkYellow: '#808000', darkGray: '#808080', lightGray: '#C0C0C0', black: '#000000',
     };
-    return value ? colors[value as keyof typeof colors] : hexColor(fill);
+    return value ? colors[value] : hexColor(fill);
 }
 
 function isStyleType(value: string | undefined) {
@@ -1051,6 +1051,8 @@ function isStyleType(value: string | undefined) {
 }
 
 function optional<K extends string, V>(key: K, value: V | undefined): Partial<Record<K, V>> {
-    return value === undefined ? {} : { [key]: value } as Partial<Record<K, V>>;
+    const result: Partial<Record<K,V>> = {};
+    if (value !== undefined) result[key] = value;
+    return result;
 }
 export { parseRunProperties, runCapitalization, parseEastAsianLayout, parseThemeFonts, parseThemeFontCollection, resolveThemeTypeface, parsePageLayout, nextListMarker, parsePart, rootElement, relatedPart, directWordChild, directWordChildren, descendantsByLocalName, lastWordDescendant, allElements, isWord, wordAttribute, relationshipAttribute, numberAttribute, elementText, visibleText, descendantTextByLocalName, blockText, paragraphIdentifier, revisionKind, mergeInline, wordDrawingWrap, drawingPositionOffset, drawingRotation, elementAttribute, vmlDrawableNames, isVmlDrawable, directVmlChildren, topLevelVmlDrawables, parseVmlDrawingSurface, vmlCoordinatePair, vmlCoordinatePairs, vmlCurve, vmlBoolean, vmlCoordinateSpace, vmlLayoutLength, parseVmlWrap, vmlOpacity, integerStyleValue, vmlHorizontalRelative, vmlVerticalRelative, vmlVerticalTextAlignment, vmlTextDirection, vmlTextInsets, parseVmlStyle, vmlPlacement, vmlStyleLength, vmlLengthPoints, numericStyleValue, vmlColor, symbolText, wordSymbol, onOffValue, onOffProperty, underlineProperty, pointProperty, points, halfPoints, emuPoints, roundPoint, hexColor, highlightColor, isStyleType, optional };

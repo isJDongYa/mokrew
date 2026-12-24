@@ -246,7 +246,7 @@ function retireStoryImages(parts: WordPartChanges, path: string, root: OoxmlXmlE
   const ids = new Set<string | undefined>();
   visit(root, node => {
     const { namespaceUri, localName } = node.name;
-    if ((localName === 'blip' && ([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(namespaceUri))
+    if ((localName === 'blip' && ([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml]).some(uri => uri === namespaceUri))
         || (localName === 'svgBlip' && namespaceUri === OOXML_NAMESPACE.drawingSvg))
       ids.add(getOoxmlAttribute(node, namespace, 'embed'));
     if (namespaceUri === OOXML_NAMESPACE.vml && (localName === 'imagedata' || localName === 'fill'))
@@ -493,7 +493,7 @@ function decorateStory(root: OoxmlXmlElement,context: WordAstContext,command: St
     for (const name of ['pPr','pBdr',command.story==='header'?'bottom':'top']) {
       const nodes=childOoxmlElements(edge).filter(child=>isWord(child,name));
       if (nodes.length!==1) throw new Error('Missing or ambiguous page story border: '+name);
-      edge=nodes[0] as OoxmlXmlElement;
+      edge=itemAt(nodes,0);
     }
     const style=getOoxmlAttribute(edge,context.wordNamespace,'val');
     if (!style || style==='none' || style==='nil') throw new Error('No page story border to recolor');

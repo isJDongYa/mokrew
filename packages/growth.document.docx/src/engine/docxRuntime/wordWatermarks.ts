@@ -10,9 +10,9 @@ type Watermark = {
 };
 type Relation = { target: string; targetMode?: string; type: string };
 
-const wordNS = new Set([OOXML_NAMESPACE.wordprocessingml,OOXML_NAMESPACE.strictWordprocessingml]);
+const wordNS = new Set<string>([OOXML_NAMESPACE.wordprocessingml,OOXML_NAMESPACE.strictWordprocessingml]);
 const drawingNS = new Set([OOXML_NAMESPACE.wordprocessingDrawing,OOXML_NAMESPACE.strictWordprocessingDrawing]);
-const relationNS = new Set([OOXML_NAMESPACE.relationshipAttributes,OOXML_NAMESPACE.strictRelationshipAttributes]);
+const relationNS = new Set<string>([OOXML_NAMESPACE.relationshipAttributes,OOXML_NAMESPACE.strictRelationshipAttributes]);
 const standardId = /^(?:MokrewWatermark|PowerPlusWaterMarkObject|WordPictureWatermark)/iu;
 const attribute = (node: WordWatermarkXmlElement | undefined, name: string): string | undefined => getOoxmlAttribute(node,'',name);
 const children = (node: WordWatermarkXmlElement): WordWatermarkXmlElement[] =>
@@ -25,14 +25,14 @@ function descend(node: WordWatermarkXmlElement, name: string, namespaces?: Reado
     child.name.localName === name && (!namespaces || namespaces.has(child.name.namespaceUri)) ? [child] : descend(child,name,namespaces));
 }
 function relationId(node: WordWatermarkXmlElement | undefined): string | undefined {
-  return node?.attributes.find(item => (relationNS as ReadonlySet<string>).has(item.name.namespaceUri) && ['embed','id'].includes(item.name.localName))?.value;
+  return node?.attributes.find(item => relationNS.has(item.name.namespaceUri) && ['embed','id'].includes(item.name.localName))?.value;
 }
 
 export function wordWatermarkNodes(root: WordWatermarkXmlElement): WordWatermarkNode[] {
   const found: WordWatermarkNode[] = [];
   const visit = (owner: WordWatermarkXmlElement) => {
     for (const host of children(owner)) {
-      if ((wordNS as ReadonlySet<string>).has(host.name.namespaceUri) && host.name.localName === 'drawing') {
+      if (wordNS.has(host.name.namespaceUri) && host.name.localName === 'drawing') {
         const anchor = descend(host,'anchor',drawingNS)[0];
         const info = anchor && descend(anchor,'docPr',drawingNS)[0];
         if (anchor && standardId.test(attribute(info,'name') ?? '')) {
@@ -40,7 +40,7 @@ export function wordWatermarkNodes(root: WordWatermarkXmlElement): WordWatermark
           continue;
         }
       }
-      if ((wordNS as ReadonlySet<string>).has(host.name.namespaceUri) && host.name.localName==='pict') {
+      if (wordNS.has(host.name.namespaceUri) && host.name.localName==='pict') {
         const shape = descend(host,'shape',new Set([OOXML_NAMESPACE.vml])).find(node =>
           standardId.test(attribute(node,'id') ?? '') || standardId.test(attribute(node,'title') ?? ''));
         if (shape) {
@@ -66,8 +66,8 @@ const opacity = (value: string | undefined, fallback: number, unit = 1) => {
 };
 const length = (value: string | undefined) => {
   const measure=/^(-?(?:\d+\.?\d*|\.\d+))(pt|in|cm|mm|px)?$/iu.exec(value ?? '');
-  const factor = {pt:1,in:72,cm:72/2.54,mm:72/25.4,px:.75};
-  return measure ? Number(measure[1]) * (factor[measure[2]?.toLowerCase() as keyof typeof factor] ?? 1) : undefined;
+  const factor: Record<string,number> = {pt:1,in:72,cm:72/2.54,mm:72/25.4,px:.75};
+  return measure ? Number(measure[1]) * (factor[measure[2]?.toLowerCase() ?? "pt"] ?? 1) : undefined;
 };
 function vmlStyles(value: string | undefined): Map<string,string> {
   return new Map((value ?? '').split(';').flatMap(item => {
@@ -133,14 +133,14 @@ function vmlMark(mark: WordWatermarkNode): Omit<Watermark,'kind'|'resourceId'> {
 
 export function readWordWatermarks(nodes: readonly WordWatermarkNode[], relations: ReadonlyMap<string,Relation>,
   addResource: (part: string) => string | undefined): Watermark[] {
-  return nodes.flatMap(node => {
+  return nodes.flatMap<Watermark>(node => {
     const mark=node.variant==='drawing' ? drawingMark(node) : vmlMark(node);
     const relation=node.relationshipId && relations.get(node.relationshipId);
     if (relation && relation.targetMode!=='External' && relation.type.endsWith('/image')) {
       const resourceId=addResource(relation.target);
-      return resourceId ? [{...mark,kind:'picture',resourceId} as Watermark] : [];
+      return resourceId ? [{...mark,kind:'picture',resourceId}] : [];
     }
-    return mark.text?.trim() ? [{...mark,kind:'text'} as Watermark] : [];
+    return mark.text?.trim() ? [{...mark,kind:'text'}] : [];
   });
 }
 
@@ -155,9 +155,9 @@ export function removeWordWatermarkNodes(root: WordWatermarkXmlElement,nodes: re
       if (!changed(child)) return true;
       pruned=true;
       const body=children(child);
-      if ((wordNS as ReadonlySet<string>).has(child.name.namespaceUri)) {
-        if (child.name.localName==='r' && body.every(item=>(wordNS as ReadonlySet<string>).has(item.name.namespaceUri)&&item.name.localName==='rPr')) return false;
-        if (child.name.localName==='p' && body.every(item=>(wordNS as ReadonlySet<string>).has(item.name.namespaceUri)&&item.name.localName==='pPr')) return false;
+      if (wordNS.has(child.name.namespaceUri)) {
+        if (child.name.localName==='r' && body.every(item=>wordNS.has(item.name.namespaceUri)&&item.name.localName==='rPr')) return false;
+        if (child.name.localName==='p' && body.every(item=>wordNS.has(item.name.namespaceUri)&&item.name.localName==='pPr')) return false;
       }
       if (child.name.namespaceUri===OOXML_NAMESPACE.markupCompatibility
         && ['AlternateContent','Choice','Fallback'].includes(child.name.localName) && !body.length) return false;

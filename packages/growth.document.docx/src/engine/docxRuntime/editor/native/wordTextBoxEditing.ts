@@ -91,7 +91,7 @@ function editTextBox(context: WordAstContext, command: WordCommand<'word.setText
             if(command.endOffset!==0)writeWordTextSelectionEdit(context,{kind:'word.editTextSelection',
               startOffset:0,endOffset:command.endOffset,text:''},suffix);
             const excluded=new Set(range.slice(1));
-            story.children=story.children.filter(node=>!excluded.has(node as OoxmlXmlElement));
+            story.children=story.children.filter(node=>node.kind!=='element' || !excluded.has(node));
             paragraph.children.push(...childOoxmlElements(suffix,context.wordNamespace,'r'));
             if(command.startOffset!==length||command.text||command.runs||command.split)
               writeWordTextSelectionEdit(context,{...command,kind:command.split?'word.splitAtSelection':'word.editTextSelection',
@@ -119,7 +119,7 @@ function editTextBox(context: WordAstContext, command: WordCommand<'word.setText
                 if (!wordArtPresets.some(preset=>preset===command.preset)) throw new TypeError('Choose a supported WordArt preset');
                 const properties = shapeChild(box,'bodyPr');
                 const warp = properties && childOoxmlElements(properties).find(node => node.name.localName === 'prstTxWarp'
-                    && ([OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(node.name.namespaceUri));
+                    && ([OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml]).some(uri => uri === node.name.namespaceUri));
                 if (!warp) throw new Error('Choose a supported WordArt preset');
                 setOoxmlAttribute(warp,property('prst'),command.preset);
             }
@@ -372,10 +372,10 @@ function insertTextBox(context: WordAstContext, command: WordCommand<'word.inser
         : [line ? node('a:noFill') : fill(shape ? 'accent1' : boxColor(command.fill, 'FFFFFF')),
             node('a:ln',{w:12700},[fill(shape ? 'accent1' : boxColor(command.border, '646C73'), shape),
                 ...(command.tailEnd ? [node('a:tailEnd',{type:command.tailEnd})] : [])])];
-    const body = art ? {wrap:'none',anchor:'ctr',lIns:0,tIns:0,rIns:0,bIns:0,fromWordArt:1} : {wrap:'square',anchor:'t'};
+    const body: {wrap:string;anchor:string;lIns?:number;tIns?:number;rIns?:number;bIns?:number;fromWordArt?:number} = art ? {wrap:'none',anchor:'ctr',lIns:0,tIns:0,rIns:0,bIns:0,fromWordArt:1} : {wrap:'square',anchor:'t'};
     if (command.insets !== undefined) {
         const values = command.insets;
-        const sides = {left:'lIns', top:'tIns', right:'rIns', bottom:'bIns'};
+        const sides = {left:'lIns', top:'tIns', right:'rIns', bottom:'bIns'} as const;
         if (shape || art || !values || typeof values !== 'object' || isList(values)
             || Object.keys(values).some(k => !Object.hasOwn(sides,k))) throw new TypeError('Choose text box insets in points');
         for (const side of ['left','top','right','bottom'] as const) {
@@ -383,7 +383,7 @@ function insertTextBox(context: WordAstContext, command: WordCommand<'word.inser
             const distance = values[side];
             if (distance === undefined) continue;
             if (!Number.isFinite(distance) || distance < 0) throw new RangeError('Invalid text box inset');
-            (body as Record<string, number | string>)[key] = Math.round(distance*12700);
+            body[key] = Math.round(distance*12700);
         }
         if ((body.lIns ?? 91440) + (body.rIns ?? 91440) >= cx || (body.tIns ?? 45720) + (body.bIns ?? 45720) >= cy)
             throw new RangeError('Text box insets leave no room for the story');
@@ -395,7 +395,7 @@ function insertTextBox(context: WordAstContext, command: WordCommand<'word.inser
         node('wsh:cNvSpPr',shape ? {} : {txBox:1}),
         node('wsh:spPr',{},[...drawing, ...surface]),
         ...(shape ? [] : [node('wsh:txbx',{},[node('w:txbxContent')])]),
-        node('wsh:bodyPr',{vert:!art && command.direction === 'eaVert' ? 'eaVert' : 'horz', ...body} as Parameters<typeof node>[1],
+        node('wsh:bodyPr',{vert:!art && command.direction === 'eaVert' ? 'eaVert' : 'horz', ...body},
             [...(art ? [node('a:prstTxWarp',{prst:command.preset},[node('a:avLst')])] : []), node('a:noAutofit')]),
     ]);
     if (member) return insertCanvasMember(context,command,a,wp,wsp,cx,cy);

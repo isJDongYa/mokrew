@@ -325,7 +325,7 @@ export function editDocxParts(ast: WordSessionSnapshot, sourceEntries: ReadonlyM
   } else if (command.kind === 'word.setCoreProperty') {
     editCoreProperty(entries,ast.container,partChanges,command);
   } else if (command.kind === 'word.setCustomProperty') {
-    const path = (ast.container.propertyParts as {custom?:string}).custom;
+    const path = (ast.container.propertyParts).custom;
     checkDocxPropertyTarget(path?ast.xmlParts.find(part=>part.path===path):undefined,command);
     applyOoxmlCustomPropertyCommand(entries, command, { model: ast.container, xmlParts: partChanges, preserveUnnamedProperties: true });
   } else {

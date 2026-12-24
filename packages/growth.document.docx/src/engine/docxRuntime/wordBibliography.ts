@@ -31,7 +31,7 @@ export type WordBibliography = {
 };
 
 export function bibliographySourcesRoot(document: DocxXmlPart['tree']) {
-  return (childOoxmlElements(document, undefined, undefined) as XmlElement[]).find(node => node.name.localName === 'Sources'
+  return (childOoxmlElements(document, undefined, undefined)).find(node => node.name.localName === 'Sources'
     && bibliographyNamespaces.has(node.name.namespaceUri));
 }
 
@@ -51,7 +51,7 @@ function textOf(element: XmlElement | undefined): string | undefined {
 
 export function projectSource(element: XmlElement, partPath: string): BibliographySource | undefined {
   const namespace = element.name.namespaceUri;
-  const values = Object.fromEntries((childOoxmlElements(element, namespace, undefined) as XmlElement[]).flatMap(node => {
+  const values = Object.fromEntries((childOoxmlElements(element, namespace, undefined)).flatMap(node => {
     const value = textOf(node);
     return value ? [[node.name.localName, value]] : [];
   }));
@@ -60,7 +60,7 @@ export function projectSource(element: XmlElement, partPath: string): Bibliograp
   const child = (parent: XmlElement | undefined, name: string) => parent && firstOoxmlElement(parent, namespace, name);
   const author = child(child(element, 'Author'), 'Author');
   const names = child(author, 'NameList');
-  const authors = names ? (childOoxmlElements(names, namespace, 'Person') as XmlElement[]).flatMap(person => {
+  const authors = names ? (childOoxmlElements(names, namespace, 'Person')).flatMap(person => {
     const first = textOf(child(person, 'First')), middle = textOf(child(person, 'Middle')), last = textOf(child(person, 'Last'));
     return first || middle || last ? [{ first, middle, last }] : [];
   }) : [];

@@ -40,7 +40,7 @@ export type DocxPackageView = {
   };
   xmlParts: readonly DocxXmlPart[];
   container?: { auxiliary?: { attachments: readonly Attachment[] }; propertyParts?:{core?:string};properties?:{core?:Record<string,unknown>};coreDiagnostics?:readonly unknown[];
-    parts?:readonly {path:string;contentType?:string;retainedDigest?:string}[];relationshipSets:Parameters<typeof docxReferenceProblems>[1]; missingTargets?:readonly MissingDocxTarget[] };
+    parts?:readonly {path:string;contentType?:string;retainedDigest?:string}[];relationshipSets:import('./wordPackage.js').DocumentContainer['relationshipSets']; missingTargets?:readonly MissingDocxTarget[] };
   sourceMissingTargets?:readonly MissingDocxTarget[];
   sourceReferenceProblems?:readonly ReferenceProblem[];
 };

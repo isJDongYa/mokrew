@@ -24,12 +24,11 @@ export function docxFailure(error:unknown):never {
   const action=type==='conflict'?'refresh':type==='target-missing'?'relocate':retryable?'retry':'correct';
   docxStage('failure',type);
   if(Object.isExtensible(error)){
-    const fields=error as Error & {code?:string; category?:string; retryable?:boolean; action?:string};
-    fields.category??=type;
-    fields.retryable??=retryable;
-    fields.action??=action;
+    if (!('category' in error) || error.category==null) Object.assign(error,{category:type});
+    if (!('retryable' in error) || error.retryable==null) Object.assign(error,{retryable});
+    if (!('action' in error) || error.action==null) Object.assign(error,{action});
     // AbortSignal.reason may be a DOMException with a read-only numeric code.
-    if(fields.code===undefined)fields.code='docx-'+type;
+    if(!('code' in error) || error.code===undefined)Object.assign(error,{code:'docx-'+type});
   }
   throw error;
 }

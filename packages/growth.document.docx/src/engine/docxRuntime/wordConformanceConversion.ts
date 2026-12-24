@@ -1,4 +1,3 @@
-import type { OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import type { WordConformance, WordConversion, WordConversionIssue } from '@mokrew/contracts/word-conformance';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, parseOoxmlXml, serializeOoxmlXml, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -10,7 +9,6 @@ import { validateWordSchema, wordSchemaConversion } from './wordSchemaValidation
 type XmlName = { prefix: string; namespaceUri: string; localName: string; qualifiedName: string };
 type XmlAttribute = { name: XmlName; value: string };
 type XmlElement = { name: XmlName; attributes: XmlAttribute[] };
-type XmlDocument = { children: Array<{ kind: string; name?: XmlName }>; declaration?: { encoding?: string } };
 
 const relation = (family: WordConformance) => (family === 'strict' ? ns.strictRelationshipAttributes : ns.relationshipAttributes) + '/';
 const word = (family: WordConformance) => family === 'strict' ? ns.strictWordprocessingml : ns.wordprocessingml;
@@ -110,7 +108,7 @@ export function convertWordConformance(entries: ReadonlyMap<string, Uint8Array>,
       change.namespaces++;
     };
     try {
-      const xml = parseOoxmlXml(readArchiveText(entries, path), path) as XmlDocument;
+      const xml = parseOoxmlXml(readArchiveText(entries, path), path);
       const root = xml.children.find(node => node.kind === 'element')?.name;
       if (!root || !related && !namespaces.has(root.namespaceUri) && !migrationNamespaces.has(root.namespaceUri)) continue;
       if (xml.children.some((node: { kind: string }) => node.kind === 'doctype')) {
@@ -170,8 +168,8 @@ export function convertWordConformance(entries: ReadonlyMap<string, Uint8Array>,
       });
       for (const detail of blockers) add('legacy-markup', path, detail);
       if (change.namespaces || change.relationships || change.onOff) {
-        if (xml.declaration) xml.declaration.encoding = 'UTF-8';
-        writeArchiveText(output, path, serializeOoxmlXml(xml as OoxmlXmlDocument));
+        if (xml.declaration) xml.declaration = {...xml.declaration, encoding:'UTF-8'};
+        writeArchiveText(output, path, serializeOoxmlXml(xml));
         report.changes.push(change);
       }
     } catch (error) { add('invalid-part', path, error instanceof Error ? error.message : String(error)); }

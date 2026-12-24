@@ -65,8 +65,8 @@ export function pairedTextBoxStory(context:Context,shape:Element,navigation:Navi
     // Assign each changed text one stamp before transaction reconciliation.
     return ()=>{
         if (!safe(content,'txbx')) return;
-        const originals = new Map((peer.children as Element[]).map(p=>[id(p),p]));
-        const paragraphs = content.children as Element[];
+        const originals = new Map(peer.children.filter(p=>p.kind==='element').map(p=>[id(p),p]));
+        const paragraphs = content.children.filter(p=>p.kind==='element');
         const ids = new Set(paragraphs.map(id));
         if (!ids.size || ids.size!==paragraphs.length || [...ids].some(key=>!nativeWordIdentifier(key))) return;
         peer.children = paragraphs.map(p=>{

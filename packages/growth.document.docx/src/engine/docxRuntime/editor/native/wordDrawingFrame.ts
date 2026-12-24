@@ -1,11 +1,11 @@
 import { wordNodes, type NativeElement } from '../../ast/wordNodes.js';
 
 type Builder = ReturnType<typeof wordNodes>['node'];
-type Command = Record<string, unknown>;
+type Command = {placement?:string; horizontalOffset?:number; verticalOffset?:number};
 
 // A picture, a shape and a text box share the same placement coordinates.
 export function wordDrawingFrame(node: Builder, command: Command, cx: number, cy: number,
-  content: NativeElement[], effects = false) {
+  content: NativeElement['children'], effects = false) {
   const inline = command.placement !== 'floating';
   const distances = { distT:0, distB:0, distL:0, distR:0 };
   const offset = (axis: string, value:unknown) => {

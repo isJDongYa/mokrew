@@ -9,7 +9,7 @@ import { ensureIgnorableNamespace, ensureNamespace, findAncestor, findParent, is
 
 type Xml = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 type Rect = { x: number; y: number; width: number; height: number };
-type Context = { root: Xml; body: Xml; wordNamespace: string };
+type Context = Pick<import('../../wordTypes.js').WordAstView, 'root'|'body'|'wordNamespace'|'document'>;
 type SectionOrigin = {section:number;left:number;top:number};
 export const groupOrigins=Symbol('DOCX grouping coordinate origins');
 type Command = { kind: string; drawingIds?: string[]; drawingId?: string; operation?: string; parentIds?:string[]; deltaX?:number; deltaY?:number;
@@ -275,7 +275,7 @@ function inCommonSpace(frames:FloatingShape[],command:Command) {
 const groupParts=(shape:Xml)=>children(shape).filter(node=>!['cNvPr','cNvGrpSpPr','grpSpPr','extLst'].includes(node.name.localName));
 
 function editMembers(context:Context,drawings:Xml[],command:Command) {
-  const active=activeWordElements(context as Parameters<typeof activeWordElements>[0]);
+  const active=activeWordElements(context);
   const targets=drawings.flatMap(drawing=>{
     if(!active.has(drawing))return [];
     const anchor=children(drawing).find(item=>placement.has(item.name.namespaceUri)&&['anchor','inline'].includes(item.name.localName));

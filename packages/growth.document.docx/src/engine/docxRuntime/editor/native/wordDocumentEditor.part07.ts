@@ -426,8 +426,8 @@ function patchSectionLayout(context: WordAstContext, command: Extract<WordDocume
     }
     if (command.margins) {
         const margins = ensureWordChild(context, section, 'pgMar');
-        for (const side of ['top', 'right', 'bottom', 'left']) {
-            const value = command.margins[side as keyof typeof command.margins];
+        for (const side of ['top', 'right', 'bottom', 'left'] as const) {
+            const value = command.margins[side];
             if (value !== undefined)
                 setOoxmlAttribute(margins, wordName(context, side), String(pointsToTwips(validatedPageLength(value, `${side} margin`))));
         }
@@ -475,9 +475,9 @@ function patchSectionLayout(context: WordAstContext, command: Extract<WordDocume
         const manuscript = value.manuscript;
         if (manuscript) ensureIgnorableNamespace(context.root, 'mkid', OOXML_NAMESPACE.mokrewWordIdentifiers);
         const grid = ensureWordChild(context, section, 'docGrid');
-        for (const key of ['rows','columns','color','previousOrientation','previousDirection']) {
+        for (const key of ['rows','columns','color','previousOrientation','previousDirection'] as const) {
             const attr = ooxmlName('mkid', 'manuscript_' + key, OOXML_NAMESPACE.mokrewWordIdentifiers);
-            setOoxmlAttribute(grid, attr, manuscript ? String(manuscript[key as keyof typeof manuscript]) : undefined);
+            setOoxmlAttribute(grid, attr, manuscript ? String(manuscript[key]) : undefined);
         }
         setOoxmlAttribute(grid, wordName(context, 'type'), value.type);
         setOoxmlAttribute(grid, wordName(context, 'linePitch'), value.linePitch === undefined ? undefined : String(pointsToTwips(value.linePitch)));
@@ -1470,7 +1470,7 @@ function patchWordImageProperties(entries: OoxmlDraftEntries, documentPartPath: 
         const parent = findParent(context.root, element);
         const owner = activeModel && parent && findParent(context.root, parent);
         return (parent?.name.localName === 'inline' || parent?.name.localName === 'anchor')
-            && ([OOXML_NAMESPACE.wordprocessingDrawing, OOXML_NAMESPACE.strictWordprocessingDrawing] as readonly string[]).includes(parent.name.namespaceUri)
+            && ([OOXML_NAMESPACE.wordprocessingDrawing, OOXML_NAMESPACE.strictWordprocessingDrawing]).some(uri => uri === parent.name.namespaceUri)
             && parent.name.namespaceUri === element.name.namespaceUri
             && getOoxmlAttribute(element, '', 'id') === command.drawingId
             && (!activeModel || owner && activeModel.has(owner));
@@ -1797,7 +1797,7 @@ function chartRelationships(partChanges: WordPartChanges, chartPartPath: string)
 
 function updateWordChart(documentPartPath: string, context: WordAstContext, command: Extract<WordDocumentEditCommand, { kind: 'word.updateChart' }>): void {
     const { partChanges } = context;
-    const selected = (command as typeof command & { [selectedChartRelationship]?: string })[selectedChartRelationship];
+    const selected = command[selectedChartRelationship];
     const drawing = requireWordDrawing(context, command.drawingId, 'chart', selected);
     const chartReference = descendantElementsByLocalName(drawing, 'chart').find(node=>
         !wordChartReferenceIssue(drawing,node) && (!selected || getOoxmlAttribute(node,undefined,'id')===selected));
@@ -1844,7 +1844,7 @@ function updateWordChart(documentPartPath: string, context: WordAstContext, comm
         return;
     }
     if (command.userShape !== undefined) {
-        if (!([OOXML_NAMESPACE.chart,OOXML_NAMESPACE.strictChart] as readonly string[]).includes(chartNamespace)
+        if (!([OOXML_NAMESPACE.chart,OOXML_NAMESPACE.strictChart]).some(uri => uri === chartNamespace)
             || root.name.localName!=='chartSpace' || root.name.namespaceUri!==chartNamespace
             || Object.keys(command).some(k=>!['kind','drawingId','userShape'].includes(k)))
             throw new Error('Edit one classic chart drawing separately');

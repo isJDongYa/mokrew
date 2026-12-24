@@ -50,7 +50,7 @@ export function iconColorChange(blip:Node) {
   const theme=iconTheme(value(itemAt(ends, 1),'clrTo','schemeClr'),'#'+value(itemAt(ends, 0),'clrFrom','srgbClr'));
   if(theme)return {change,theme};
 }
-const reference=(node:Node,kind:string)=>node?.attributes.find(({name})=>name.localName===kind&&
+const reference=(node:Node|undefined,kind:string)=>node?.attributes.find(({name})=>name.localName===kind&&
   (name.namespaceUri===OOXML_NAMESPACE.relationshipAttributes||name.namespaceUri===OOXML_NAMESPACE.strictRelationshipAttributes))?.value;
 
 // Validate lengths and checksums without expanding compressed image data.
@@ -141,7 +141,7 @@ export function pictureSources(blip:Node,pkg:Package,relationships:ReadonlyMap<s
   const linked=link?source(link):undefined;
   const vector=extension?source(reference(extension,'embed'),true):undefined;
   const layer=officeChild(photo,OOXML_NAMESPACE.drawing2010,'imgLayer');
-  const original=photo?source(reference(layer as Node,'embed')):undefined;
+  const original=photo?source(reference(layer,'embed')):undefined;
   const effects=layer?(childOoxmlElements(layer,OOXML_NAMESPACE.drawing2010,'imgEffect')).flatMap((effect:Node)=>
     (childOoxmlElements(effect,OOXML_NAMESPACE.drawing2010,undefined)).map((entry:Node)=>entry.name.localName)):undefined;
   const usable=(item?:Source)=>item?.partPath&&!item.issue?item:undefined;

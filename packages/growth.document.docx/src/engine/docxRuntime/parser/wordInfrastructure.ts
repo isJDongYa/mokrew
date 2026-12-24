@@ -277,7 +277,7 @@ function parseMailMerge(root: OoxmlXmlElement, relationships: ReadonlyMap<string
 }
 function parseMailMergeOdso(root: OoxmlXmlElement, relationships: ReadonlyMap<string, Relationship>, pkg: OfficePackage, settingsPart: string): NonNullable<OfficeWordMailMerge['odso']> {
     const source = relatedPartPath(directChild(root, 'src'), relationships, pkg);
-    const recipient = wordRecipientBinding(pkg as Parameters<typeof wordRecipientBinding>[0], settingsPart, root);
+    const recipient = wordRecipientBinding(pkg, settingsPart, root);
     return {
         ...optional('udl', childValue(root, 'udl')),
         ...optional('table', childValue(root, 'table')),
@@ -444,5 +444,7 @@ function numericOrText(value: string): string | number {
     return value.trim() !== '' && Number.isFinite(number) ? number : value;
 }
 function optional<K extends string, V>(key: K, value: V | undefined): Partial<Record<K, V>> {
-    return value === undefined ? {} : { [key]: value } as Partial<Record<K, V>>;
+    const result: Partial<Record<K,V>> = {};
+    if (value !== undefined) result[key] = value;
+    return result;
 }

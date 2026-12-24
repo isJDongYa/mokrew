@@ -11,7 +11,7 @@ import { commentDurableId as normalizeDurableId } from '../../wordDurableId.js';
 import { docxStage } from '../../diagnostics.js';
 import { nextDocumentGuid, nextDocumentIdentifierBytes } from './wordIdentifiers.js';
 import * as path from 'node:path';
-import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
+import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { wordNamespaces } from './wordDocumentEditor.part01.js';
 import { protectedComplexFieldBoundary, cloneWordElement, cloneOoxmlNode, wordVisibleTextLength, isMathRoot,
   isWordTextElement, removeWordCommentAnchors, findRelatedWordPart, validatedTextOffset,
@@ -156,7 +156,7 @@ function addWordComment(documentPartPath: string, context: WordAstContext, comma
     const commentsDocument = parts.has(commentsPartPath)
         ? parts.read(commentsPartPath)
         : createReviewPart('w', 'comments', context.wordNamespace);
-    const commentsRoot = commentsDocument.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'comments') as OoxmlXmlElement;
+    const commentsRoot = commentsDocument.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'comments');
     if (!commentsRoot)
         throw new Error(`DOCX comments root is missing: ${commentsPartPath}`);
     const existingIds = childOoxmlElements(commentsRoot)
@@ -164,7 +164,7 @@ function addWordComment(documentPartPath: string, context: WordAstContext, comma
         .map((element) => Number(getOoxmlAttribute(element, context.wordNamespace, 'id')))
         .filter((value) => Number.isSafeInteger(value) && value >= 0);
     const id = String(existingIds.length > 0 ? Math.max(...existingIds) + 1 : 0);
-    const commentContext = wordCommentContext(context, commentsDocument as OoxmlXmlDocument, commentsRoot);
+    const commentContext = wordCommentContext(context, commentsDocument, commentsRoot);
     const commentParagraph = createWordCommentParagraph(commentContext, commentText);
     docxStage('object-allocated','comment');
     const comment = wordElement(commentContext, 'comment', [
@@ -174,7 +174,7 @@ function addWordComment(documentPartPath: string, context: WordAstContext, comma
         wordAttribute(commentContext, 'date', command.date ?? requireDocumentClock(clock).now().toISOString()),
     ], [commentParagraph]);
     commentsRoot.children.push(comment);
-    parts.write(commentsPartPath, commentsDocument as OoxmlXmlDocument);
+    parts.write(commentsPartPath, commentsDocument);
     const reference = wordElement(context, 'r', [], [
         wordElement(context, 'commentReference', [wordAttribute(context, 'id', id)]),
     ]);
@@ -280,7 +280,7 @@ function deleteWordBookmark(context: WordAstContext, bookmarkId: string, rename?
                 const value=getOoxmlAttribute(element,ns,key);
                 if (!value) continue;
                 if (kind==='hyperlink' && element.attributes.some(a=>a.name.localName==='id' &&
-                    ([OOXML_NAMESPACE.relationshipAttributes,OOXML_NAMESPACE.strictRelationshipAttributes] as readonly string[]).includes(a.name.namespaceUri))) continue;
+                    ([OOXML_NAMESPACE.relationshipAttributes,OOXML_NAMESPACE.strictRelationshipAttributes]).some(uri => uri === a.name.namespaceUri))) continue;
                 const target=kind==='hyperlink'
                     ? value.toLowerCase()===previous?.toLowerCase()?{start:0,end:value.length}:undefined
                     : reference(value);
@@ -604,7 +604,7 @@ function mirrorWordCommentAnchors(context: WordAstContext, parentId: string, rep
                 return [node, alias(node)];
             }
             if (isWord(node, 'r')) {
-                const reference = node.children.find((child) => isMarker(child as OoxmlXmlElement, 'commentReference'));
+                const reference = node.children.find((child) => child.kind==='element' && isMarker(child, 'commentReference'));
                 if (reference && node.children.every((child) => child === reference || child.kind === 'element' && isWord(child, 'rPr'))) {
                     return [node, cloneWordElement(node, node.children.map((child) => child === reference ? alias(child) : cloneOoxmlNode(child)))];
                 }

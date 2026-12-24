@@ -10,7 +10,7 @@ export const escapeWordSearch = (value: string) => value.replace(/[.*+?^${}()|[\
 // Keep both edges of every source grapheme. Combining marks may collapse
 // under NFC, and a wildcard must never leave half of an emoji selected.
 const graphemes = new Intl.Segmenter(undefined,{granularity:'grapheme'});
-function comparable(value: string, options: SearchOptions, pattern = false, signal?: AbortSignal) {
+function comparable(value: string, options: SearchOptions, pattern = false, signal?: Pick<AbortSignal,'throwIfAborted'>) {
   const starts:number[]=[], ends:number[]=[];
   let text='';
   let scanned=0;
@@ -35,7 +35,7 @@ export function literalWordSearch(query: string, matchCase = false, exactWidth =
 }
 
 // Return UTF-16 offsets into the original paragraph, never its search key.
-export function *wordSearchRanges(source: string, expression: RegExp, options: SearchOptions, signal?: AbortSignal) {
+export function *wordSearchRanges(source: string, expression: RegExp, options: SearchOptions, signal?: Pick<AbortSignal,'throwIfAborted'>) {
   const normalized = comparable(source, options, false, signal);
   for (const match of normalized.text.matchAll(expression)) {
     signal?.throwIfAborted();

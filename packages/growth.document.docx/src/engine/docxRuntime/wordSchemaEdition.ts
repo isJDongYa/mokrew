@@ -64,7 +64,7 @@ function differences(tree:DocxXmlPart['tree'], family:Family, part:string, extra
     for(const child of node.children??[])if(child.kind==='element')walk(child,name,parent);
   }
   signal?.throwIfAborted();
-  const root=(tree as Node).children?.find(node=>node.kind==='element');
+  const root=(tree).children?.find(node=>node.kind==='element');
   if (root?.name?.namespaceUri!==w) return [];
   const selected=processMarkupCompatibility(tree,ooxmlSchemaProfile(family).namespaces,
     {ignorePreservation:true,validateOrder:true});

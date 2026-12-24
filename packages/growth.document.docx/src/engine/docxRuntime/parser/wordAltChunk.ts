@@ -10,7 +10,7 @@ import type {
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 import iconv from 'iconv-lite';
 import { parse as parseHtml } from 'parse5';
-import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
+import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/index';
 export function parseWordAltChunkSource(pkg: OfficePackage, partPath: string): ParsedWordAltChunkSource {
     const contentType = officeContentTypeForPart(pkg, partPath) ?? 'application/octet-stream';
     const sourceKind = altChunkSourceKind(contentType);
@@ -56,7 +56,7 @@ export function parseWordAltChunkSource(pkg: OfficePackage, partPath: string): P
         }
     }
     const paragraphs = source.replace(/\r\n?/gu, '\n').split('\n').map((text) => ({
-        type: 'paragraph',
+        type: 'paragraph' as const,
         runs: [{ text }],
     }));
     return {
@@ -68,7 +68,7 @@ export function parseWordAltChunkSource(pkg: OfficePackage, partPath: string): P
         },
         text: source.replace(/\r\n?/gu, '\n'),
         materializable: true,
-        materialized: paragraphs as WordAltChunkMaterializedBlock[],
+        materialized: paragraphs,
     };
 }
 function altChunkSourceKind(contentType: string): WordAltChunkSourceKind {

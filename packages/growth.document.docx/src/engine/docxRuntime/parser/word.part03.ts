@@ -263,14 +263,14 @@ function parseStoryReferences(section: OoxmlXmlElement | undefined, localName: s
 }
 
 function editableWordStoryPrefix(paragraph: OoxmlXmlElement) {
-    const firstFieldIndex = (paragraph.children as OoxmlXmlElement[]).findIndex((node: OoxmlXmlElement) => (node.kind === 'element' && isWord(node, 'fldSimple')));
+    const firstFieldIndex = paragraph.children.findIndex(node => (node.kind === 'element' && isWord(node, 'fldSimple')));
     const prefix = firstFieldIndex >= 0
         ? paragraph.children.slice(0, firstFieldIndex)
         : paragraph.children;
-    return (prefix as OoxmlXmlElement[]).map(editableWordStoryText).join('');
+    return prefix.map(editableWordStoryText).join('');
 }
 
-function editableWordStoryText(node: OoxmlXmlElement): string {
+function editableWordStoryText(node: OoxmlXmlNode): string {
     if (node.kind !== 'element')
         return '';
     if (isWord(node, 'fldSimple') || isWord(node, 'instrText') || isWord(node, 'delInstrText'))
@@ -281,7 +281,7 @@ function editableWordStoryText(node: OoxmlXmlElement): string {
         return '\t';
     if (isWord(node, 'br') || isWord(node, 'cr'))
         return '\n';
-    return (node.children as OoxmlXmlElement[]).map(editableWordStoryText).join('');
+    return node.children.map(editableWordStoryText).join('');
 }
 
 function parseComments(pkg: OfficePackage, relationships: ReadonlyMap<string, Relationship>, context: ParseContext, story: StoryPart | undefined) {
@@ -868,7 +868,7 @@ function registerBookmarks(paragraph: OoxmlXmlElement, paragraphId: string, cont
 function bookmarkOffsetsInParagraph(paragraph: OoxmlXmlElement, markerNames = ['bookmarkStart', 'bookmarkEnd']) {
     const offsets = new Map<OoxmlXmlElement,number>();
     let offset = 0;
-    const visitNode = (node: OoxmlXmlElement) => {
+    const visitNode = (node: OoxmlXmlNode) => {
         if (node.kind !== 'element')
             return;
         // Paragraph tab stops do not consume a character in the bookmark range.
@@ -911,7 +911,7 @@ function bookmarkOffsetsInParagraph(paragraph: OoxmlXmlElement, markerNames = ['
             return;
         }
         for (const child of node.children)
-            visitNode(child as OoxmlXmlElement);
+            visitNode(child);
     };
     visitNode(paragraph);
     return offsets;
@@ -927,7 +927,8 @@ function registerCommentRanges(paragraph: OoxmlXmlElement, paragraphId: string, 
             continue;
         }
         const range = context.commentRanges.get(id) ?? {};
-        const key = markers[marker.name.localName as keyof typeof markers];
+        const key = Object.entries(markers).find(([name])=>name===marker.name.localName)?.[1];
+        if (!key) continue;
         if (range[key]) context.partDiagnostics?.push({code:'duplicate-comment-marker', part, paragraphId, marker:marker.name.localName, id});
         if (key === 'end' && !range.start) range.endBeforeStart = true;
         if (key === 'start' && range.endBeforeStart) context.partDiagnostics?.push({code:'reversed-comment-range', part, paragraphId, id});

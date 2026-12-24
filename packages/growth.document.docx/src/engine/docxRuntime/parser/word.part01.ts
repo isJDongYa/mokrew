@@ -29,10 +29,10 @@ import { collectWordMoveRanges, completeWordMovePairs } from '../wordMoveRanges.
 import { effectiveWordStyleParent, wordStyleInheritanceCycles } from '../styleInheritance.js';
 import { OOXML_NAMESPACE, childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/index';
 import { parseWordAltChunkSource } from './wordAltChunk.js';
-import { parseWordDocumentSettings, parseWordFontTable, parseWordNoteNumbering, parseWordWebSettings, wordInfrastructureAst, } from './wordInfrastructure.js';
+import { parseWordDocumentSettings, parseWordFontTable, parseWordNoteNumbering, parseWordWebSettings, wordInfrastructureAst } from './wordInfrastructure.js';
 import { readWordPeople } from './wordPeople.js';
 import { parseWordExtensions } from './wordExtension.js';
-import { parseRelationships, resolveOfficeDocumentPart, } from '@mokrew/document/opc/projection/xml';
+import { parseRelationships, resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
 import './wordDrawing.js';
 import { wordAltChunkTargets } from '../wordIdentifiers.js';
 import { parseWordCustomXmlStores, summarizeWordCustomXmlStore } from './customXmlBinding.js';
@@ -750,7 +750,7 @@ function revisionSummaryType(element: OoxmlXmlElement, parent: OoxmlXmlElement, 
         return 'cell-insert';
     if (element.name.localName === 'cellDel')
         return 'cell-delete';
-    const types = {
+    const types: Readonly<Record<string,string>> = {
         ins: 'insert',
         del: 'delete',
         moveFrom: 'move-from',
@@ -764,7 +764,7 @@ function revisionSummaryType(element: OoxmlXmlElement, parent: OoxmlXmlElement, 
         tcPrChange: 'cell-format',
         sectPrChange: 'section-format',
     };
-    return types[element.name.localName as keyof typeof types];
+    return types[element.name.localName];
 }
 
 function wordRevisionMarkers(properties: OoxmlXmlElement | undefined, previousParent?: OoxmlXmlElement) {

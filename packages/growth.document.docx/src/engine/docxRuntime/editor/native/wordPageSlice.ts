@@ -62,7 +62,7 @@ export function sliceWordPages(context:DraftContext, range:WordPageSlice) {
       return head && !['false','off','0'].includes(attr(head,'val')??'');
     });
     const keep=new Set([...repeated,...rows.slice(from,to)]);
-    table.children=table.children.filter(r=>!is(r,'tr')||keep.has(r as Element));
+    table.children=table.children.filter(r=>r.kind!=='element'||!is(r,'tr')||keep.has(r));
   };
   for(const node of [...chosen])if(isWord(node,'tbl'))trimRows(node);
   function trimParagraph(p:Element,from:number,to:number|undefined) {

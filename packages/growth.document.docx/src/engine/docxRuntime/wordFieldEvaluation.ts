@@ -299,7 +299,7 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
     }
     if (command === 'DATE' || command === 'TIME') return now;
     if (wordMergeOpcodes.has(command)) return mailMerge?.evaluate(instruction);
-    if (args.length === 0 && Object.hasOwn(userFieldNames, command)) return profile[userFieldNames[command as keyof typeof userFieldNames]];
+    if (args.length === 0 && (command==='USERNAME'||command==='USERINITIALS'||command==='USERADDRESS')) return profile[userFieldNames[command]];
     if (command === 'CITATION' || command === 'BIBLIOGRAPHY') return evaluateWordBibliography(ast.word.bibliography, source);
     if (command === 'XE' || command === 'TA' || command === 'TC') return readWordReferenceEntry(source) ? '' : undefined;
     if (command === 'INDEX' || command === 'TOA' || command === 'TOC') return evaluateWordReferenceField(ast, source, options);

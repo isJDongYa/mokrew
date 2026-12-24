@@ -43,7 +43,7 @@ function packageEntries(parts: readonly DocxXmlPart[], resources: ReadonlyMap<st
 }
 
 type DocxPackageSnapshot = {
-  kind?:string;word?:object;mainPart?:{path:string;tree:object};
+  kind?:string;word?:{contentControls?:readonly BindingControl[]};mainPart?:{path:string;tree:object};
   embeddedWorkbooks?: readonly DocxWorkbook[];
   xmlParts: readonly DocxXmlPart[];
   sourceTextMarkup?: ReturnType<typeof retainTextMarkup>;
@@ -61,7 +61,7 @@ export function compileDocxArchive(ast: DocxPackageSnapshot, resources: Readonly
   const index = new Set(ast.container.parts.map(({ path }) => path));
   const entries = packageEntries(ast.xmlParts, resources, mode, false, ast.embeddedWorkbooks);
   if(mode==='full'){
-    const source=ast.word as {contentControls?:readonly BindingControl[]}|undefined;
+    const source=ast.word;
     const part=(path:string)=>ast.xmlParts.find(item=>item.path===path);
     const requiredPart = (path: string) => {
       const source = part(path);

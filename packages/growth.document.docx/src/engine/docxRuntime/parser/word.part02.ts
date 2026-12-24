@@ -26,7 +26,7 @@ import './wordAltChunk.js';
 import { wordInfrastructureAst } from './wordInfrastructure.js';
 import './wordExtension.js';
 import '@mokrew/document/opc/projection/xml';
-import { parseWordChartContent, parseWordDiagramContent, } from './wordDrawing.js';
+import { parseWordChartContent, parseWordDiagramContent } from './wordDrawing.js';
 import { readWordDrawingGroup } from './wordGroupDrawing.js';
 import { readWordTextBox, shapeCaption } from './wordTextBox.js';
 import { isDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
@@ -351,15 +351,11 @@ function parseRun(run: OoxmlXmlParent, state: InlineState, context: InlineContex
         }
         else if (isWord(child, 'annotationRef') || isWord(child, 'footnoteRef') || isWord(child, 'endnoteRef')) {
             pushText();
-            const kinds = {
-                annotationRef: 'annotation',
-                footnoteRef: 'footnote',
-                endnoteRef: 'endnote',
-            };
+            const kind = isWord(child, 'annotationRef') ? 'annotation' : isWord(child, 'footnoteRef') ? 'footnote' : 'endnote';
             runs.push({
                 text: brackets?'[]':'',
                 ...format,
-                storyReferenceMark: { kind: kinds[child.name.localName as keyof typeof kinds], ...(brackets?{brackets:true}:{}) },
+                storyReferenceMark: { kind, ...(brackets?{brackets:true}:{}) },
                 ...(state.revision ? { revision: state.revision } : {}),
             });
         }
@@ -418,7 +414,7 @@ function fieldRunMetadata(field: WordField | undefined, continuation = false, in
 function wordDynamicBlockKind(element: OoxmlXmlElement) {
     if (!wordNamespaces.has(element.name.namespaceUri))
         return undefined;
-    const kinds = {
+    const kinds: Readonly<Record<string,string>> = {
         dayShort: 'day-short',
         dayLong: 'day-long',
         monthShort: 'month-short',
@@ -427,7 +423,7 @@ function wordDynamicBlockKind(element: OoxmlXmlElement) {
         yearLong: 'year-long',
         pgNum: 'page-number',
     };
-    return kinds[element.name.localName as keyof typeof kinds];
+    return kinds[element.name.localName];
 }
 
 function parseWordPositionalTab(element: OoxmlXmlElement) {
@@ -506,7 +502,7 @@ function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string,
     if (drawingElement) {
         const unknown = new Set<string>();
         for (const item of descendantsByLocalName(drawingElement, 'prstGeom')) {
-            if (!([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(item.name.namespaceUri)) continue;
+            if (!([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml]).some(uri => uri === item.name.namespaceUri)) continue;
             const preset = getOoxmlAttribute(item, undefined, 'prst');
             if (preset !== undefined && !hasDrawingShapePreset(preset)) unknown.add(preset);
         }
@@ -602,7 +598,7 @@ function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string,
     }];
     for (const contentPart of descendantsByLocalName(run, 'contentPart')) {
         if (!([OOXML_NAMESPACE.word2010, OOXML_NAMESPACE.wordprocessingDrawing, OOXML_NAMESPACE.strictWordprocessingDrawing,
-            OOXML_NAMESPACE.wordprocessingml, OOXML_NAMESPACE.strictWordprocessingml] as readonly string[]).includes(contentPart.name.namespaceUri)) continue;
+            OOXML_NAMESPACE.wordprocessingml, OOXML_NAMESPACE.strictWordprocessingml]).some(uri => uri === contentPart.name.namespaceUri)) continue;
         const relationshipId = relationshipAttribute(contentPart, 'id');
         const partPath = relationshipId ? inkTarget(relationshipId) : undefined;
         if (!partPath || !context.pkg.hasPart(partPath))
@@ -841,7 +837,7 @@ function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string,
             colors: colorsRelationshipId ? internalDocxTarget(relationships.get(colorsRelationshipId)) : undefined,
         });
         for (const definition of diagramContent?.definitions ?? []) {
-            if (definition.issue && diagramContent) context.partDiagnostics?.push({code:definition.issue,part:diagramContent.parts[definition.part as keyof NonNullable<typeof diagramContent>['parts']],
+            if (definition.issue && diagramContent) context.partDiagnostics?.push({code:definition.issue,part:Object.entries(diagramContent.parts).find(([key])=>key===definition.part)?.[1],
                 drawingId,recovery:'source-retained'});
         }
         output.push({
@@ -871,9 +867,9 @@ function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string,
         && (descendantsByLocalName(run, 'wsp').length > 0 || descendantsByLocalName(run, 'sp').length > 0
             || descendantsByLocalName(run, 'cxnSp').length > 0)) {
         const theme = context.themeFonts?.drawingPalette;
-        const story = readWordTextBox(isWord(source, 'drawing') ? source : drawingElement, theme, (child: OoxmlXmlParent) => {
+        const story = readWordTextBox(isWord(source, 'drawing') ? source : drawingElement, theme, (child) => {
             const placement = childOoxmlElements(child).find(n => ['anchor', 'inline'].includes(n.name.localName));
-            if (wordPicturePart(placement)) return parseRunImages(child as OoxmlXmlElement, relationships, context, sourcePartPath)[0];
+            if (wordPicturePart(placement)) return parseRunImages(child, relationships, context, sourcePartPath)[0];
         }, context.numbering, {
             paragraph: labelStyle,
             run: (properties, defaults) => resolveRunFormat(properties, defaults, context),
@@ -973,7 +969,7 @@ function parseWordInkContent(pkg: OfficePackage, partPath: string) {
 // Use the same logical tracks and leading header extent for rendering and
 // for the conditional selectors written after a change to this table.
 export function tableRegionGrid(table: OoxmlXmlElement, grid: OoxmlXmlElement | undefined, resolvedStyle: TableStyle, tableSurface: TableProperties, multirowHeaderStyle: boolean | undefined, wrappers: Map<OoxmlXmlElement, OoxmlXmlElement[]>) {
-    const rows = wordTableMembers(table as OoxmlXmlElement, 'tr', wrappers);
+    const rows = wordTableMembers(table, 'tr', wrappers);
     // Repetition is always driven by the leading tblHeader rows. The
     // compatibility switch only extends their first-row formatting.
     let styledHeaders = 1;

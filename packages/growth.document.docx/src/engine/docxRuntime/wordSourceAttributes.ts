@@ -31,7 +31,7 @@ function readSource(part: DocxXmlPart) {
   const bytes = originalDocxXmlPartBytes(part);
   const locations = bytes ? sourceAttributeLocations(part) : undefined;
   const source = locations && bytes ? decodeOoxmlXmlSource(bytes) : '';
-  const parsed = part.tree as { children: Node[] };
+  const parsed = part.tree;
   const lineStarts = [0];
   for (const match of source.matchAll(/\r\n|[\r\n]/gu)) lineStarts.push(match.index + match[0].length);
   return { source, locations, children: parsed.children, lineStarts };

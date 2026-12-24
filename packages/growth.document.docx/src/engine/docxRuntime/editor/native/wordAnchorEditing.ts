@@ -1,6 +1,6 @@
 import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
-import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { forgetPlacementEdit } from './wordNativeVersions.js';
 import {
   OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute,
@@ -134,11 +134,11 @@ export function patchWordAnchorOptions(anchor: OoxmlXmlElement, command: Omit<Wo
           const extent = childOoxmlElements(anchor,wp,'extent')[0];
           if (extent) anchor.children.splice(anchor.children.indexOf(extent)+1, 0, effect);
         }
-        anchor.children[anchor.children.indexOf(previous)] = wrap as OoxmlXmlNode;
+        anchor.children[anchor.children.indexOf(previous)] = wrap;
       } else {
         const docPr = childOoxmlElements(anchor, wp, 'docPr')[0];
         if (!docPr) throw new Error('DOCX drawing anchor lacks document properties');
-        anchor.children.splice(anchor.children.indexOf(docPr), 0, wrap as OoxmlXmlNode);
+        anchor.children.splice(anchor.children.indexOf(docPr), 0, wrap);
       }
     }
   }

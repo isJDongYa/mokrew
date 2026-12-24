@@ -10,7 +10,7 @@ const personKeys = new Map([['Last','last'],['First','first'],['Middle','middle'
 
 // Resolve the tag against the current snapshot. A caller cannot supply a part
 // path or replace a complete source store through this command.
-export function planSourceChange(model:WordBibliography, command:Record<string,unknown>) {
+export function planSourceChange(model:WordBibliography, command:import('../../wordTypes.js').WordCommand<'word.updateBibliographySource'>) {
   const original=model.sources.find(item=>item.tag===command.sourceTag);
   if(!original || model.ambiguousTags.includes(original.tag)) throw new Error('Select a unique bibliography source');
   const authorIndex=command.authorIndex??0;
@@ -46,7 +46,7 @@ export function editBibliographySource(parts:OoxmlPartDrafts, change:SourceChang
   const doc=parts.read(partPath);
   const root=bibliographySourcesRoot(doc);
   if(!root)throw new Error('Missing source store');
-  const children=(parent:WordFieldElement,name:string)=>childOoxmlElements(parent,root.name.namespaceUri,name) as WordFieldElement[];
+  const children=(parent:WordFieldElement,name:string)=>childOoxmlElements(parent,root.name.namespaceUri,name);
   const single=(list:WordFieldElement[])=>{
     if(list.length!==1)throw new Error('Missing or ambiguous bibliography value');
     return itemAt(list, 0);

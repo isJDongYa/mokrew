@@ -109,7 +109,7 @@ export {wordArtPresets};
 export function wordArtPreset(shape: OoxmlXmlElement | undefined) {
     const body = shape && wsp(shape, 'bodyPr');
     const preset = prop(pick(body, drawing, 'prstTxWarp'), 'prst');
-    return (wordArtPresets as readonly (string | undefined)[]).includes(preset) ? preset : undefined;
+    return wordArtPresets.find(candidate => candidate === preset);
 }
 
 export function wordArtTextNode(shape: OoxmlXmlElement) {

@@ -41,7 +41,7 @@ import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribu
   setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { officePackageFromArchive } from '@mokrew/document/opc/opc/package';
 import { wordAltChunkTargets } from '../../wordIdentifiers.js';
-import { findWordCustomXmlParent, inspectWordCustomXmlBinding, parseWordCustomXmlStores, resolveWordCustomXmlBinding, setWordCustomXmlSelectionValue, wordCustomXmlSelectionValue, } from '../../parser/customXmlBinding.js';
+import { findWordCustomXmlParent, inspectWordCustomXmlBinding, parseWordCustomXmlStores, resolveWordCustomXmlBinding, setWordCustomXmlSelectionValue, wordCustomXmlSelectionValue } from '../../parser/customXmlBinding.js';
 import { removeWordMailMergeSettings, writeWordMailMergeSettings } from './wordMailMergeSettings.js';
 import { writeWordCaption, writeWordCaptionReference } from './wordCaptions.js';
 import { insertWordDocument } from './wordInsertDocument.js';
@@ -163,11 +163,11 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
     if (!preserveStructure)
         ensureStableContextStructuralIdentifiers(context, ensureStableParagraphIdentifiers(context));
     const trackChanges = wordTrackChangesEnabled(partChanges, partPath);
-    const selectors = trackChanges ? undefined : editTableSelectors(context as Parameters<typeof editTableSelectors>[0], command as Parameters<typeof editTableSelectors>[1]);
+    const selectors = trackChanges ? undefined : editTableSelectors(context, command);
     let split: void | OoxmlXmlElement = undefined;
     if (isWordShapeGroupCommand(command)) {
         if (trackChanges) throw new Error('请先关闭修订再组合图形');
-        writeWordShapeGrouping(context as Parameters<typeof writeWordShapeGrouping>[0], command);
+        writeWordShapeGrouping(context, command);
         return;
     }
     if (command.kind==='word.pasteParagraphs' && command.fragment) throw new Error('Expand the clipboard fragment before native paste');
@@ -314,7 +314,7 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
     }
     else if (command.kind === 'word.insertTable') {
         assertGridSize(command.rows, command.columns);
-        const table = createTable(context, command.rows, command.columns, command as Parameters<typeof createTable>[3]);
+        const table = createTable(context, command.rows, command.columns, command);
         const paragraph = command.afterParagraphId && requireParagraph(context, command.afterParagraphId);
         const parent = paragraph && findParent(context.root, paragraph);
         if (!parent || parent === context.body) {
@@ -569,13 +569,13 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
         insertWordDocument(entries,partPath,context,command);
     }
     else if (command.kind === 'word.insertFileAttachment') {
-        insertWordFileAttachment(entries, partPath, context as Parameters<typeof insertWordFileAttachment>[2], command);
+        insertWordFileAttachment(entries, partPath, context, command);
     }
     else if(command.kind==='word.replaceFileAttachment'){
-        replaceWordFileAttachment(entries,partPath,context as Parameters<typeof replaceWordFileAttachment>[2],command);
+        replaceWordFileAttachment(entries,partPath,context,command);
     }
     else if (command.kind === 'word.setEmbeddedObjectPreview') {
-        updateWordEmbeddedFallback(entries, partPath, context as Parameters<typeof updateWordEmbeddedFallback>[2], command);
+        updateWordEmbeddedFallback(entries, partPath, context, command);
     }
     else if (command.kind === 'word.updateDrawing') {
         updateWordLegacyDrawing(entries, partPath, context, command);
@@ -745,7 +745,7 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
         }
         deleteWordComment(partPath, context, [...context.removedComments.keys()]);
     }
-    selectors?.(split as Parameters<typeof selectors>[0]);
+    selectors?.(split || undefined);
     pruneGeneratedWordListDefinitions(context);
     if (!preserveStructure) ensureStableContextStructuralIdentifiers(context);
 }
@@ -957,7 +957,7 @@ function insertWordContentControl(entries: OoxmlDraftEntries, documentPart: stri
         if (!command.lastParagraphId) throw new Error('Missing DOCX control end paragraph');
         const to=siblings.indexOf(requireParagraph(context,command.lastParagraphId));
         const blocks=siblings.slice(from,to+1);
-        if (from<0 || to<from || (blocks as OoxmlXmlElement[]).some((p: OoxmlXmlElement)=>p.kind==='element' && (
+        if (from<0 || to<from || blocks.some(p=>p.kind==='element' && (
             !isWord(p,'p') || wordParagraphHasUnresolvedTextRevision(context,p) ||
             childOoxmlElements(p).some(node=>isWord(node,'pPr')
                 ? directWordChild(node,'sectPr') || directWordChild(node,'pPrChange')
@@ -1065,7 +1065,7 @@ function unwrapWordControl(context: WordAstContext,command: WordCommand<'word.re
     parent.children.splice(index,1,...children);
     for(const path of command.bindingParts ?? []) {
         const tree=context.partChanges.read(path);
-        removeControlLinks(tree as Parameters<typeof removeControlLinks>[0],owner);
+        removeControlLinks(tree,owner);
         context.partChanges.write(path,tree);
     }
     target.write();
@@ -1121,7 +1121,7 @@ function updateWordContentControlOptions(entries: OoxmlDraftEntries, pkg: Office
         || !choices.some(choice => choice.value === command.selectedValue)) {
         throw new TypeError('DOCX dropdown choices must be unique and include the selected value');
     }
-    list.children = [...list.children.filter(node => !isWord(node as OoxmlXmlElement, 'listItem')), ...choices.map(choice =>
+    list.children = [...list.children.filter(node => !isWord(node, 'listItem')), ...choices.map(choice =>
         wordElement(context, 'listItem', [wordAttribute(context, 'value', choice.value), wordAttribute(context, 'displayText', choice.displayText)]))];
     updateWordContentControlValue(entries, pkg, context, target, { value: command.selectedValue });
 }

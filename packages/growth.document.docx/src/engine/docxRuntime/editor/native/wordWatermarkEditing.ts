@@ -2,7 +2,7 @@ import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlDraftEntries } from '@mokrew/document/opc/ooxml/index';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import { OOXML_NAMESPACE, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
-import type { OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
+import type { WordPartChanges } from '../../wordTypes.js';
 import { addWordImage, patchWordImageProperties } from './wordDocumentEditor.part07.js';
 import { wordNodes } from '../../ast/wordNodes.js';
 import { removeRelationshipAndUnusedPart } from './wordDocumentEditor.part08.js';
@@ -136,7 +136,7 @@ export function updateWordHeaderWatermark(entries: OoxmlDraftEntries,path: strin
   return [...new Set(marks.flatMap(mark=>mark.relationshipId ? [mark.relationshipId] : []))];
 }
 
-export function cleanUnusedWatermarkParts(partChanges: OoxmlPartDrafts & { delete(path: string): boolean },path: string,
+export function cleanUnusedWatermarkParts(partChanges: WordPartChanges,path: string,
   root: WordWatermarkXmlElement, relationships: readonly string[]): void {
   if (!relationships.length) return;
   const used=new Set<string>();

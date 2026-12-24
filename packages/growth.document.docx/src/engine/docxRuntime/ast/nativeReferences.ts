@@ -1,16 +1,16 @@
+import { type OoxmlXmlElement, type OoxmlXmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE as ns, SUPPORTED_DOCX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import type { DocxXmlPart } from './xmlPart.js';
 
 type LinkSet = {sourcePart:string; relationshipPart?:string; relationships:readonly {id:string; type:string}[]};
 type Registration = {path:string; contentType?:string; retainedDigest?:string};
 type Tag = {namespaceUri:string; localName:string};
-type Tree = {name?:Tag; attributes?: readonly {name:Tag; value:string}[]; children?:readonly Tree[]};
 type Markers = Map<string, {starts:number; ends:number; missing:number; refs:number}>;
 type NativeIndex = {
   references: {id:string; owner:string; expected?:string; absent?:boolean}[];
   markers: Markers;
   commentRanges: Markers;
-  preservedText: {owner:Tag; node:Tree}[];
+  preservedText: {owner:Tag; node:OoxmlXmlElement | OoxmlXmlAttribute}[];
 };
 export type MissingDocxTarget = Readonly<{ part: string; id: string; target: string }>;
 export type ReferenceProblem = Readonly<{part:string; kind:string; id:string; owner:string; count:number; retainedDigest?:string}>;
@@ -56,11 +56,9 @@ function relationshipKind(tag:Tag, attribute:string, word:boolean,parent?:Tag) {
 const wordTag=(name:Tag)=>name.namespaceUri===ns.wordprocessingml || name.namespaceUri===ns.strictWordprocessingml;
 const graphical=(name:Tag)=>wordTag(name) && (name.localName==='drawing'||name.localName==='pict'||name.localName==='object');
 
-function inlineAlternative(node:Tree) {
-  return node.children?.some(branch=>branch.children?.some(child=>{
-    const name=child.name;
-    return name && !graphical(name);
-  }));
+function inlineAlternative(node:OoxmlXmlElement) {
+  return node.children.some(branch=>branch.kind==='element' && branch.children.some(child=>
+    child.kind==='element' && !graphical(child.name)));
 }
 
 export function preservedDocxText(part:DocxXmlPart) {
@@ -71,52 +69,50 @@ function nativeIndex(part:DocxXmlPart) {
   const cached = byPart.get(part);
   if (cached) return cached;
   const index:NativeIndex = {references:[], markers:new Map<string, { starts: number; ends: number; missing: number; refs: number }>(), commentRanges:new Map<string, { starts: number; ends: number; missing: number; refs: number }>(), preservedText:[]};
-  function visit(node:Tree,parent?:Tag, inText=false) {
+  function visit(node:OoxmlXmlElement,parent?:Tag, inText=false) {
     let text=false;
     const tag = node.name;
-    if (tag) {
-      const local = tag.localName;
-      const word = wordTag(tag);
-      // Text rewrites can replace whole runs or split their properties. Keep
-      // unmodelled children and attributes, including inactive text branches,
-      // separate from independently editable drawing and object vocabularies.
-      text=word && (local==='r' || local==='rPr' || local==='hyperlink' ||
-        inText && !graphical(tag) && local!=='fldChar');
-      if (parent && inText && (!knownNamespaces.has(tag.namespaceUri) ||
-          tag.namespaceUri===ns.markupCompatibility && local==='AlternateContent' && inlineAlternative(node)))
-        index.preservedText.push({owner:parent,node});
-      const comment = local === 'commentRangeStart' || local === 'commentRangeEnd' || local === 'commentReference';
-      if (word && (comment || local === 'bookmarkStart' || local === 'bookmarkEnd')) {
-        const markers = comment ? index.commentRanges : index.markers;
-        const id = node.attributes?.find(a => a.name.localName === 'id' && a.name.namespaceUri === tag.namespaceUri)?.value ?? '';
-        const counts = markers.get(id) ?? {starts:0, ends:0, missing:0, refs:0};
-        if (!id) ++counts.missing;
-        if (local === 'commentReference') ++counts.refs;
-        else if (local.endsWith('Start')) ++counts.starts;
-        else ++counts.ends;
-        markers.set(id,counts);
-      }
-      const required=diagram(tag.namespaceUri)&&local==='relIds'?[...diagramLinks.keys()]
-        :drawing(tag.namespaceUri)&&sounds.has(local)?[local==='snd'||local==='wavAudioFile'?'embed':'link']
-        :word&&['headerReference','footerReference','attachedTemplate','subDoc','printerSettings'].includes(local)?['id']:[];
-      for(const attribute of required){
-        if(!node.attributes?.some(a=>a.name.localName===attribute&&(a.name.namespaceUri===ns.relationshipAttributes||a.name.namespaceUri===ns.strictRelationshipAttributes)))
-          index.references.push({id:'',owner:local+'/@'+attribute,expected:relationshipKind(tag,attribute,word,parent),absent:true});
-      }
-      for (const attribute of node.attributes ?? []) {
-        const {name,value}=attribute;
-        // A nonconforming producer can omit the attribute namespace entirely.
-        if (text && !knownNamespaces.has(name.namespaceUri))
-          index.preservedText.push({owner:tag,node:attribute});
-        if (name.namespaceUri !== ns.relationshipAttributes && name.namespaceUri !== ns.strictRelationshipAttributes) continue;
-        const expected = relationshipKind(tag, name.localName, word,parent);
-        if (!expected && !['id','embed','link'].includes(name.localName)) continue;
-        index.references.push({id:value,owner:local + '/@' + name.localName,expected});
-      }
+    const local = tag.localName;
+    const word = wordTag(tag);
+    // Text rewrites can replace whole runs or split their properties. Keep
+    // unmodelled children and attributes, including inactive text branches,
+    // separate from independently editable drawing and object vocabularies.
+    text=word && (local==='r' || local==='rPr' || local==='hyperlink' ||
+      inText && !graphical(tag) && local!=='fldChar');
+    if (parent && inText && (!knownNamespaces.has(tag.namespaceUri) ||
+        tag.namespaceUri===ns.markupCompatibility && local==='AlternateContent' && inlineAlternative(node)))
+      index.preservedText.push({owner:parent,node});
+    const comment = local === 'commentRangeStart' || local === 'commentRangeEnd' || local === 'commentReference';
+    if (word && (comment || local === 'bookmarkStart' || local === 'bookmarkEnd')) {
+      const markers = comment ? index.commentRanges : index.markers;
+      const id = node.attributes.find(a => a.name.localName === 'id' && a.name.namespaceUri === tag.namespaceUri)?.value ?? '';
+      const counts = markers.get(id) ?? {starts:0, ends:0, missing:0, refs:0};
+      if (!id) ++counts.missing;
+      if (local === 'commentReference') ++counts.refs;
+      else if (local.endsWith('Start')) ++counts.starts;
+      else ++counts.ends;
+      markers.set(id,counts);
     }
-    for (const child of node.children ?? []) visit(child,tag,text);
+    const required=diagram(tag.namespaceUri)&&local==='relIds'?[...diagramLinks.keys()]
+      :drawing(tag.namespaceUri)&&sounds.has(local)?[local==='snd'||local==='wavAudioFile'?'embed':'link']
+      :word&&['headerReference','footerReference','attachedTemplate','subDoc','printerSettings'].includes(local)?['id']:[];
+    for(const attribute of required){
+      if(!node.attributes.some(a=>a.name.localName===attribute&&(a.name.namespaceUri===ns.relationshipAttributes||a.name.namespaceUri===ns.strictRelationshipAttributes)))
+        index.references.push({id:'',owner:local+'/@'+attribute,expected:relationshipKind(tag,attribute,word,parent),absent:true});
+    }
+    for (const attribute of node.attributes) {
+      const {name,value}=attribute;
+      // A nonconforming producer can omit the attribute namespace entirely.
+      if (text && !knownNamespaces.has(name.namespaceUri))
+        index.preservedText.push({owner:tag,node:attribute});
+      if (name.namespaceUri !== ns.relationshipAttributes && name.namespaceUri !== ns.strictRelationshipAttributes) continue;
+      const expected = relationshipKind(tag, name.localName, word,parent);
+      if (!expected && !['id','embed','link'].includes(name.localName)) continue;
+      index.references.push({id:value,owner:local + '/@' + name.localName,expected});
+    }
+    for (const child of node.children) if(child.kind==='element') visit(child,tag,text);
   }
-  visit(part.tree as Tree);
+  for (const node of part.tree.children) if(node.kind==='element') visit(node);
   if (Object.isFrozen(part)) byPart.set(part,index);
   return index;
 }

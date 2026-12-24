@@ -36,7 +36,7 @@ type WordThemePalette = {
 
 export function wordThemeRoot(document: WordThemeDocument|undefined): WordThemeElement | undefined {
   const root = document?.children.find((node):node is WordThemeElement => node.kind === 'element' && node.name?.localName === 'theme'
-    && ([OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(node.name.namespaceUri));
+    && ([OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml]).some(uri => uri === node.name.namespaceUri));
   return root;
 }
 
@@ -89,8 +89,9 @@ const drawingRoles: Record<string,string> = {
 function drawingColors(palette:WordThemePalette['palette'], mappings:WordThemePalette['mappings']) {
   const effective:Record<string,string> = {...palette};
   for (const [role,destination] of Object.entries(mappings)) {
-    const slot = wordThemeSlotName(destination);
-    if (Object.hasOwn(palette,slot)) effective[drawingRoles[role] ?? role] = palette[slot as WordThemeSlot];
+    const name = wordThemeSlotName(destination);
+    const slot = wordThemeSlots.find(candidate => candidate === name);
+    if (slot) effective[drawingRoles[role] ?? role] = palette[slot];
   }
   return effective;
 }
@@ -120,7 +121,7 @@ export function parseWordThemePalette(document: WordThemeDocument|undefined, map
     ...(family ? {family} : {}),
     ...(obsoleteId ? {obsoleteId} : {}),
     ...(root ? { drawingOptions:themeDrawingOptions(root) } : {}),
-    ...(format ? { formats:readThemeFormats(format as Parameters<typeof readThemeFormats>[0],drawingPalette) } : {}),
+    ...(format ? { formats:readThemeFormats(format,drawingPalette) } : {}),
     palette, authored: Boolean(colors), colorName: getOoxmlAttribute(colors,undefined,'name'), fontName: getOoxmlAttribute(fonts,undefined,'name'),
     mappings,
   };

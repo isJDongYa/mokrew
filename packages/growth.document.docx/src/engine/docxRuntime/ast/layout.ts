@@ -226,10 +226,10 @@ function pageStories(ast:DocxReadAst,page:Page,layout?:Layout,physical?:number) 
 
 // An edit addressed to a displayed instance is bound to the current layout.
 // Callers using a logical source address can continue to edit without a view.
-export function checkDocxPageInstance(ast:DocxReadAst,command:Record<string,unknown>) {
+export function checkDocxPageInstance(ast:DocxReadAst,command:import('../wordTypes.js').WordCommand<'word.editPageStory'>) {
   if (command.pageInstance===undefined) return;
-  const instance=command.pageInstance as {physical:number;viewId?:string;layoutId:string;storyId:string};
-  if(!instance || !Number.isSafeInteger(instance.physical) || instance.physical<1 ||
+  const instance=command.pageInstance;
+  if(!isObject(instance) || typeof instance.physical!=='number' || !Number.isSafeInteger(instance.physical) || instance.physical<1 ||
       (instance.viewId!==undefined && typeof instance.viewId!=='string') || command.action!=='editRange')
     throw new Error('Word 页眉页脚显示实例无效');
   const layout=latestDocxLayout(ast,instance.viewId);
@@ -328,7 +328,7 @@ export function readDocxPageFields(ast:DocxReadAst,layout:Layout,physical:number
     group.push(span);
     spans.set(span.paragraphId,group);
   }
-  const properties=ast.container.properties as {extended?:{Pages?:number}}|undefined;
+  const properties=ast.container.properties;
   const stable=layout.complete;
   const items: { storyId?: string; slot?: string; sourceSectionId?: string; reason: string; candidate?: string; id: string;
     sourcePartPath: string; paragraphId: string; instruction: string; cached: string; locked: boolean }[]=[];

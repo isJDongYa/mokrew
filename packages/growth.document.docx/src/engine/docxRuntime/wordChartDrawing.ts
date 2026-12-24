@@ -140,7 +140,7 @@ function editTable(model:Table,main:string,request:TableChange) {
   const replace=(node:Element,key:string,value:number)=>setOoxmlAttribute(node,ooxmlName('',key,''),String(value));
   const duplicate=(axis:Axis,kind:keyof typeof tableIds)=>{
     if (axis.extent<2) throw new Error('Not enough space to divide the table');
-    const copy=cloneOoxmlNode(axis.node) as Element;
+    const copy=cloneOoxmlNode(axis.node);
     const next=tableAxis(copy,main,kind);
     const taken=new Set([...columns,...rows].map(e=>e.id));
     let id=1;
@@ -197,8 +197,8 @@ function drawingProjection(root:Element,namespace:string,resolve?:ResolveInk){
     if (!original) throw new Error('Missing chart drawing source');
     return original;
   };
-  const selected=projected.children[0] as Element;
-  if (!selected) throw new Error('Missing active chart drawing');
+  const selected=projected.children[0];
+  if (selected?.kind !== 'element') throw new Error('Missing active chart drawing');
   return {root:selected,view:{native,resolve}};
 }
 

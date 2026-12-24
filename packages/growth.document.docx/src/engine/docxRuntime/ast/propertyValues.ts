@@ -91,7 +91,7 @@ export function docxPropertyView(part:DocxXmlPart,family:Family,contentType:stri
   };
   if(root.name.namespaceUri===additionalCharacteristics)v.characteristics=additionalCharacteristics;
   const host=contentType&&Object.hasOwn(fromType,contentType)?fromType[contentType]:
-    (Object.keys(roots) as Host[]).find(k=>root.name.namespaceUri===v[k]||root.name.namespaceUri===other[k]);
+    (['custom','extended','data','characteristics','library','bibliography'] as const).find(k=>root.name.namespaceUri===v[k]||root.name.namespaceUri===other[k]);
   const embedded=!host&&root.name.localName==='settings'&&children(root).filter(e=>e.name.localName==='schemaLibrary');
   if(!host&&(!embedded||!embedded.length))return;
   const spans=docxXmlPartLocations(part);

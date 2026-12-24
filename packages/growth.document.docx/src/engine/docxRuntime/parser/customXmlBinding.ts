@@ -7,7 +7,7 @@ import type {
   OfficePackage, OoxmlQualifiedName, OoxmlXmlAttribute, OoxmlXmlDocument, OoxmlXmlElement,
   OoxmlXmlParent,
 } from '@mokrew/document/opc/ooxml/index';
-import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
+import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/index';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 const storeNamespaces = new Set([
     'http://schemas.openxmlformats.org/officeDocument/2006/customXml',
@@ -306,7 +306,7 @@ function applyPredicates(elements: OoxmlXmlElement[], predicates: readonly strin
             continue;
         }
         if (predicate === 'last()') {
-            output = (output.length > 0 ? [output.at(-1)] : []) as OoxmlXmlElement[];
+            output = output.slice(-1);
             continue;
         }
         const position = predicate.match(/^position\(\)\s*=\s*(\d+)$/u);

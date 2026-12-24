@@ -156,7 +156,7 @@ export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: numb
       if (localName === 'contentPart' || localName === 'graphicFrame') {
         const ink = localName === 'contentPart';
         const part=ink && gvml && source.name.namespaceUri===uri && source.name.localName==='grpSp'
-          ? gvmlPart(item as Parameters<typeof gvmlPart>[0]) : undefined;
+          ? gvmlPart(item) : undefined;
         if (ink && !part && ![ns.word2010,ns.wordprocessingDrawing,ns.strictWordprocessingDrawing].some(n=>n===namespaceUri)) {
           issues.add(localName);
           continue;
@@ -194,7 +194,7 @@ export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: numb
         const geometryDetail = readWordShapeGeometry(geometry, box.width, box.height);
         const refs=shapeStyleReferences(item,geometry,theme,formats);
         const caption=namespaceUri===ns.wordprocessingShape && wordShapeTextNode(item)
-          ? shapeCaption(readWordTextBox(item as Parameters<typeof readWordTextBox>[0],theme,undefined,undefined),labelStyle) : undefined;
+          ? shapeCaption(readWordTextBox(item,theme,undefined,undefined),labelStyle) : undefined;
         items.push({ kind:'shape', ...box, modelId, name:attr(identity,'name'), geometry:geometryName, ...(geometryDetail ? { geometryDetail } : {}),
           ...refs, fill:paint(geometry, theme) ?? refs.fill ?? paint(properties, theme), stroke:paint(line, theme) ?? refs.stroke,
           strokeWidth:number(attr(line, 'w')) || refs.strokeWidth || 0,
@@ -213,5 +213,5 @@ export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: numb
   const fill=canvas ? paint(children(root).find(item=>item.name.namespaceUri===uri && item.name.localName==='bg'), theme) : undefined;
   return { kind:locked ? 'locked-canvas' : canvas ? 'word-canvas' : 'shape-group', ...(fill?{fill}:{}), viewport, items:[tree], unsupported:[...issues],
     ...(gvml?{gvml:true}:{}),
-    ...(locked||standard?{drawingOptions:groupDrawingOptions(root as Parameters<typeof groupDrawingOptions>[0])}:{}) };
+    ...(locked||standard?{drawingOptions:groupDrawingOptions(root)}:{}) };
 }

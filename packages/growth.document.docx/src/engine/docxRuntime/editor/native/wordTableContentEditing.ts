@@ -107,7 +107,7 @@ export function writeWordTableContentEdit(context: WordAstContext, command: Word
         const keys = new Map(rows.map((row, index) => [row, itemAt(itemAt(cells, index), column).children.map(wordVisibleTextValue).join('\n')]));
         const ordered = [...rows.slice(0, headers), ...sortBy(rows.slice(headers), node => keys.get(node) ?? '', command)];
         let next = 0;
-        table.children = table.children.map(node => isWord(node as OoxmlXmlElement, 'tr') ? ordered[next++] : node) as OoxmlXmlNode[];
+        table.children = table.children.map(node => isWord(node, 'tr') ? itemAt(ordered,next++) : node);
         return;
     }
     const separator = requiredSeparator(command.separator);
@@ -116,7 +116,7 @@ export function writeWordTableContentEdit(context: WordAstContext, command: Word
     const result: OoxmlXmlElement[] = [];
     for (const row of cells) {
         const paragraphs = row.map(cell => childOoxmlElements(cell).filter(node => !isWord(node, 'tcPr')));
-        paragraphs.flat().forEach(assertPlainParagraph as (paragraph: OoxmlXmlElement) => void);
+        paragraphs.flat().forEach(paragraph=>assertPlainParagraph(paragraph));
         if (separator === '\n') {
             result.push(...paragraphs.flat());
             continue;
@@ -258,7 +258,7 @@ function assertPlainParagraph(paragraph: OoxmlXmlElement, bookmarkNamespace?: st
 }
 
 function paragraphRuns(paragraph: OoxmlXmlElement) {
-    return paragraph.children.filter(node => !isWord(node as OoxmlXmlElement, 'pPr'));
+    return paragraph.children.filter(node => !isWord(node, 'pPr'));
 }
 
 function paragraphWithRuns(context: WordAstContext, original: OoxmlXmlElement | undefined, runs: OoxmlXmlNode[], reuse?: ReturnType<typeof createParagraph>) {

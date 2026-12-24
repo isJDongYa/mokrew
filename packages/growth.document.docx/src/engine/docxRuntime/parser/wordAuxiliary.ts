@@ -1,4 +1,3 @@
-import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { characteristicNamespace } from '../ast/propertyValues.js';
 import { posix } from 'node:path';
 import { mimeOf } from '@mokrew/contracts/mime';
@@ -94,7 +93,7 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
 
   const subdocuments: Reference[] = [];
   const isSubdocument = (node: Element) => wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'subDoc';
-  const documentXml = mainPart ? undefined : readArchiveText(entries as OoxmlArchiveEntries, documentPart);
+  const documentXml = mainPart ? undefined : readArchiveText(entries, documentPart);
   let hasSubdocument = documentXml !== undefined && /\bsubDoc[\s/>]/u.test(documentXml);
   if (mainPart) {
     visitOoxmlElements(mainPart.tree, (node: Element) => { hasSubdocument ||= isSubdocument(node); });
@@ -135,7 +134,7 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
     && ooxmlContentTypeForPart(contentTypes, web.resolvedTarget)
       === 'application/vnd.openxmlformats-officedocument.wordprocessingml.webSettings+xml') {
     const current = entries.peekXmlTree?.(web.resolvedTarget);
-    const xml = current ? undefined : readArchiveText(entries as OoxmlArchiveEntries, web.resolvedTarget);
+    const xml = current ? undefined : readArchiveText(entries, web.resolvedTarget);
     if (current || xml && /\bframeset[\s/>]/u.test(xml)) {
       const settings = compatible(xml, web.resolvedTarget, readXmlPart?.(web.resolvedTarget)).children.find((node): node is Element =>
         node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'webSettings');
@@ -157,11 +156,11 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
     let document: Document;
     try {
       const native = entries.peekXmlTree?.(part);
-      if (native) document = native as Document;
+      if (native) document = native;
       else {
-        const xml = readArchiveText(entries as OoxmlArchiveEntries, part);
+        const xml = readArchiveText(entries, part);
         if (!/\badditionalCharacteristics[\s/>]/u.test(xml)) continue;
-        document = readXmlPart?.(part).tree as Document ?? parseOoxmlXml(xml, part);
+        document = readXmlPart?.(part).tree ?? parseOoxmlXml(xml, part);
       }
     } catch { continue }
     const root = document.children.find((node): node is Element => node.kind === 'element');
