@@ -1,5 +1,5 @@
 import type { ChartCanvas } from './slide-chart-scene.js';
-import { numeric, object, records, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, type Fields } from '@mokrew/contracts/field-values';
 
 type Series = { index:number; values:number[]; missing?:Set<number> };
 type Datum = { x:number; y:number };
@@ -27,7 +27,7 @@ function fitTrend(data:Datum[], trend:Fields):Trend {
     let sum=0;
     for (const [i,point] of data.entries()) {
       sum+=point.y;
-      if (i>=length) sum-=data[i-length]!.y;
+      if (i>=length) sum-=itemAt(data, i-length).y;
       if (i+1>=length) points.push({x:point.x,y:sum/length});
     }
     return {points};
@@ -40,7 +40,7 @@ function fitTrend(data:Datum[], trend:Fields):Trend {
   const slope=data.reduce((sum,p)=>sum+(p.x+1-meanX)*(y(p)-meanY),0) /
     data.reduce((sum,p)=>sum+(p.x+1-meanX)**2,0);
   const intercept=meanY-slope*meanX;
-  const start=data[0]!.x, end=data.at(-1)!.x+Math.max(0,Math.min(100,numeric(trend.forward)));
+  const start=itemAt(data, 0).x, end=itemAt(data, data.length - 1).x+Math.max(0,Math.min(100,numeric(trend.forward)));
   const count=exp?80:1;
   for (let n=0;n<=count;n++) {
     const x=start+(end-start)*n/count;
@@ -77,19 +77,19 @@ export function chartConnections(context:Draw,series:Series[],appearance:Fields,
   mapY:(n:number)=>number,step:number,zero:number) {
   const bars=typeof appearance.barGap==='number';
   if (!bars && !appearance.dropLines && !appearance.hiLowLines) return;
-  const first=series[0]!,last=series.at(-1)!;
+  const first=itemAt(series, 0),last=itemAt(series, series.length - 1);
   const w=step/(1+Math.max(0,Math.min(500,numeric(appearance.barGap)))/100);
   context.save();
   context.lineWidth=1;
   context.strokeStyle='#536171';
   const count=Math.max(...series.map(item=>item.values.length));
   for (let i=0;i<count;i++) {
-    const values=series.flatMap(row=>i<row.values.length && !row.missing?.has(i)?[row.values[i]!]:[]);
+    const values=series.flatMap(row=>i<row.values.length && !row.missing?.has(i)?[itemAt(row.values, i)]:[]);
     if (!values.length) continue;
     const x=mapX(i);
     if (bars && first!==last && !first.missing?.has(i) && !last.missing?.has(i)
       && first.values[i]!==undefined && last.values[i]!==undefined) {
-      const a=mapY(first.values[i]!), b=mapY(last.values[i]!);
+      const a=mapY(itemAt(first.values, i)), b=mapY(itemAt(last.values, i));
       context.fillStyle=b<a?'#dae9f9':'#43526a';
       context.fillRect(x-w/2,a,w,b-a);
       context.strokeRect(x-w/2,a,w,b-a);

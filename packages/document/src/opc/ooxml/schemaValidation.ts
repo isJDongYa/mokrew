@@ -109,10 +109,14 @@ export function ooxmlSchemaProfile(family: OoxmlSchemaFamily, iso2026?: Uint8Arr
   return result;
 }
 
-export function readOoxmlSchemaDefinition(path: string): string {
+function schemaBytes(path: string) {
   const bytes = schemaFiles.get(path);
   if (!bytes) throw new Error('Unknown Office schema definition: ' + path);
-  return strFromU8(bytes);
+  return bytes;
+}
+
+export function readOoxmlSchemaDefinition(path: string): string {
+  return strFromU8(schemaBytes(path));
 }
 
 // CT_Schema embeds an XSD via an xs:any with strict processing. Compile the
@@ -122,12 +126,14 @@ function mapInfoSchema(sml: string): string {
   if (schemaFiles.has(path)) return path;
   const prefix = path.slice(0, path.lastIndexOf('/') + 1);
   const w3c = unzipSync(readFileSync(new URL('W3C-XMLSchema.zip', assetRoot)));
-  const grammar = strFromU8(w3c['XMLSchema.xsd']!)
+  const schema = w3c['XMLSchema.xsd'], xmlSchema = w3c['xml.xsd'];
+  if (!schema || !xmlSchema) throw new Error('Missing bundled W3C XML schema');
+  const grammar = strFromU8(schema)
     .replace(/<!DOCTYPE[^]*?\]>/u, '')
     .replace('schemaLocation="http://www.w3.org/2001/xml.xsd"', 'schemaLocation="maps-xml.xsd"');
   const xml = readOoxmlSchemaDefinition(sml).replace('<xsd:import ',
     '<xsd:import namespace="http://www.w3.org/2001/XMLSchema" schemaLocation="XMLSchema.xsd"/><xsd:import ');
-  schemaFiles.set(prefix + 'maps-xml.xsd', w3c['xml.xsd']!);
+  schemaFiles.set(prefix + 'maps-xml.xsd', xmlSchema);
   schemaFiles.set(prefix + 'XMLSchema.xsd', strToU8(grammar));
   schemaFiles.set(path, strToU8(xml));
   return path;
@@ -147,7 +153,7 @@ function validatorFor(profile: SchemaProfile, path: string): XsdValidator {
       + [wordprocessingml, vml, officeVml].map(ns => '<xsd:import namespace="' + ns
         + '" schemaLocation="' + profile.paths.get(ns) + '"/>').join('')
       + '</xsd:schema>', { url: path + '.set', option: readOptions })
-    : XmlDocument.fromBuffer(schemaFiles.get(path)!, { url: path, option: readOptions });
+    : XmlDocument.fromBuffer(schemaBytes(path), { url: path, option: readOptions });
   try {
     const compiled = XsdValidator.fromDoc(xml);
     profile.validators.set(path, compiled);

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 
 type Run = Record<string, unknown>;
@@ -42,7 +43,7 @@ export function replaceRunText(runs: Run[], value: string): Run[] {
   const { start, end, text: insertion } = textReplacement(original, value);
   const prefix: Run[] = [];
   const suffix: Run[] = [];
-  let style = runs[0]!;
+  let style = itemAt(runs, 0);
   let cursor = 0;
   for (const run of runs) {
     const text = runText(run);

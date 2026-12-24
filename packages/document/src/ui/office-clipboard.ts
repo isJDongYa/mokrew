@@ -1,5 +1,5 @@
 import { allowedFormat, clipboardHref, type ClipboardRun } from '../clipboard.js';
-import { object, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, type Fields } from '@mokrew/contracts/field-values';
 
 export type OfficePasteMode = 'source' | 'destination' | 'plain';
 export type OfficeClipboardData = { plain: string; html?: string; images?: Blob[] };
@@ -10,7 +10,8 @@ const ignored = new Set(['SCRIPT', 'STYLE', 'META', 'LINK', 'HEAD', 'TEMPLATE', 
 export const normalizeNewlines = (text: string) => text.replace(/\r\n?/gu, '\n');
 export async function readOfficeClipboard(mode: OfficePasteMode): Promise<OfficeClipboardData> {
   if (mode === 'plain') return { plain: await navigator.clipboard.readText() };
-  const result: OfficeClipboardData = { plain: '', images: [] };
+  const images: Blob[] = [];
+  const result: OfficeClipboardData = { plain: '', images };
   let clipboard: ClipboardItems;
   try { clipboard = await navigator.clipboard.read() }
   catch { return { plain: await navigator.clipboard.readText() } }
@@ -18,7 +19,7 @@ export async function readOfficeClipboard(mode: OfficePasteMode): Promise<Office
     if (item.types.includes('text/plain') && !result.plain) result.plain = await (await item.getType('text/plain')).text();
     if (item.types.includes('text/html') && !result.html) result.html = await (await item.getType('text/html')).text();
     const type = item.types.find(value => qualifiedImages.has(value));
-    if (type) result.images!.push(await item.getType(type));
+    if (type) images.push(await item.getType(type));
   }
   return result;
 }
@@ -76,7 +77,7 @@ export function officeClipboardRuns(html: string, mode: OfficePasteMode, onParag
   let separateBlock = false, budget = 5000;
   const append = (text: string, format?: Fields, named?: ClipboardRun['named'], href?: string) => {
     if (!text) return;
-    if (separateBlock && output.length && !output.at(-1)!.text.endsWith('\n')) output.push({ text: '\n', paragraphBreak: true });
+    if (separateBlock && output.length && !itemAt(output, output.length - 1).text.endsWith('\n')) output.push({ text: '\n', paragraphBreak: true });
     separateBlock = false;
     output.push({ text: normalizeNewlines(text), ...(href ? { href } : {}), ...(format && Object.keys(format).length ? { format } : {}), ...(named ? { named } : {}) });
   };

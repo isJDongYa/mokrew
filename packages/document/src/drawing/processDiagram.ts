@@ -1,24 +1,30 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '../opc/ooxml/types.js';
 import { randomUUID } from 'node:crypto';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '../opc/ooxml/xmlAst.js';
 
 export const processDiagramLayout = 'urn:microsoft.com/office/officeart/2005/8/layout/hProcess9';
-const get = (node: OoxmlXmlElement | undefined, attr: string) => getOoxmlAttribute(node, undefined, attr);
-const children = (node: OoxmlXmlElement | undefined) => childOoxmlElements(node!, undefined, undefined);
+const get = (node: OoxmlXmlElement | undefined, attr: string) => node && getOoxmlAttribute(node, undefined, attr);
+const children = (node: OoxmlXmlElement | undefined) => node ? childOoxmlElements(node, undefined, undefined) : [];
 const find = (node: OoxmlXmlElement | undefined, name: string) => children(node).find(item => item.name.localName === name);
-const q = (node: OoxmlXmlElement | undefined, attr: string, value: string | number | undefined) => setOoxmlAttribute(node!, ooxmlName('', attr, ''), String(value));
+const q = (node: OoxmlXmlElement | undefined, attr: string, value: string | number | undefined) => {
+    if (!node || value === undefined) throw new Error('Missing process diagram field ' + attr);
+    setOoxmlAttribute(node, ooxmlName('', attr, ''), String(value));
+};
 const modelId = (node: OoxmlXmlElement | undefined) => get(node, 'modelId');
 const defaultId = () => '{' + randomUUID().toUpperCase() + '}';
 const integer = (node: OoxmlXmlElement | undefined, attr: string) => Number(get(node, attr));
 const revise = (source: OoxmlXmlElement | undefined, attributes: Record<string, string | number | undefined>) => {
-    const clone = structuredClone(source!);
+    if (!source) throw new Error('Missing process diagram template');
+    const clone = structuredClone(source);
     for (const [name, value] of Object.entries(attributes)) q(clone, name, value);
     return clone;
 };
 
-function processModel(root: OoxmlXmlElement) {
+function processModel(root: OoxmlXmlElement | undefined) {
     const points = find(root, 'ptLst');
     const connections = find(root, 'cxnLst');
+    if (!points || !connections) return;
     const byId = new Map(children(points).map(point => [modelId(point), point]));
     const roots = children(points).filter(point => get(point, 'type') === 'doc');
     const document = roots[0];
@@ -52,19 +58,19 @@ function processModel(root: OoxmlXmlElement) {
     return { points, connections, byId, hierarchy, orderedLabels, branch, separator, leaf, previous };
 }
 
-function processCache(cache: OoxmlXmlElement, labelIds: (string | undefined)[]) {
+function processCache(cache: OoxmlXmlElement | undefined, labelIds: (string | undefined)[]) {
     const tree = find(cache, 'spTree');
     const siblings = children(tree).filter(node => node.name.localName === 'sp');
-    const items = labelIds.map(id => siblings.find(item => modelId(item) === id)!);
-    if (!tree || items.some(item => get(find(find(item, 'spPr'), 'prstGeom'), 'prst') !== 'roundRect')) return;
+    const items = labelIds.map(id => siblings.find(item => modelId(item) === id));
+    if (!tree || !items.every(item => item !== undefined) || items.some(item => get(find(find(item, 'spPr'), 'prstGeom'), 'prst') !== 'roundRect')) return;
     const geometry = items.map(shape => {
         const transform = find(find(shape, 'spPr'), 'xfrm');
         return { shape, offset: find(transform, 'off'), extent: find(transform, 'ext') };
     });
-    const first = geometry[0]!;
+    const first = itemAt(geometry, 0);
     const width = integer(first.extent, 'cx');
     const x = integer(first.offset, 'x');
-    const stride = integer(geometry[1]!.offset, 'x') - x;
+    const stride = integer(itemAt(geometry, 1).offset, 'x') - x;
     if (!Number.isFinite(x) || !Number.isFinite(stride) || !Number.isFinite(width) || width < 1 || stride < width
         || geometry.some(({ offset, extent }, index) => !Number.isFinite(integer(offset, 'x')) || !Number.isFinite(integer(extent, 'cx'))
            || Math.abs(integer(extent, 'cx') - width) > 4 || Math.abs(integer(offset, 'x') - x - index * stride) > 8)) return;
@@ -83,8 +89,8 @@ export function canDeleteProcessNode(root: OoxmlXmlElement, cache: OoxmlXmlEleme
 }
 
 export function deleteProcessNode(root: OoxmlXmlElement | undefined, cache: OoxmlXmlElement | undefined, nodeId: string) {
-    const model = processModel(root!);
-    const drawing = model && processCache(cache!, model.orderedLabels.map(label => get(label, 'destId')));
+    const model = processModel(root);
+    const drawing = model && processCache(cache, model.orderedLabels.map(label => get(label, 'destId')));
     if (!model || !drawing || model.hierarchy.length <= 2) throw new Error('This process must retain at least two editable nodes');
     const { points, connections, byId, hierarchy, orderedLabels, branch } = model;
     const index = hierarchy.findIndex(edge => get(edge, 'destId') === nodeId);
@@ -97,19 +103,19 @@ export function deleteProcessNode(root: OoxmlXmlElement | undefined, cache: Ooxm
     if (!separatorId || get(find(byId.get(separatorId), 'prSet'), 'presName') !== 'sibTrans')
         throw new Error('The selected process node has no compatible presentation separator');
     const removed = new Set([nodeId, get(edge, 'parTransId'), get(edge, 'sibTransId'), get(orderedLabels[index], 'destId'), separatorId]);
-    points!.children = points!.children.filter(point => point.kind !== 'element' || !removed.has(modelId(point)));
-    connections!.children = connections!.children.filter(link => link.kind !== 'element'
+    points.children = points.children.filter(point => point.kind !== 'element' || !removed.has(modelId(point)));
+    connections.children = connections.children.filter(link => link.kind !== 'element'
         || !removed.has(get(link, 'srcId')) && !removed.has(get(link, 'destId')));
     const remaining = hierarchy.filter((_, position) => position !== index);
     orderProcessNodes(points, connections, branch, remaining);
-    const drawingNode = drawing.geometry[index]!.shape;
+    const drawingNode = itemAt(drawing.geometry, index).shape;
     drawing.tree.children = drawing.tree.children.filter(item => item !== drawingNode);
     sizeProcessCache(drawing, drawing.geometry.filter(item => item.shape !== drawingNode).map(item => item.shape));
 }
 
 export function insertProcessNode(root: OoxmlXmlElement | undefined, cache: OoxmlXmlElement | undefined, text: string, placement: { id: string; before?: boolean } | undefined, newId = defaultId) {
-    const model = processModel(root!);
-    const drawing = model && processCache(cache!, model.orderedLabels.map(label => get(label, 'destId')));
+    const model = processModel(root);
+    const drawing = model && processCache(cache, model.orderedLabels.map(label => get(label, 'destId')));
     if (!model || !drawing) throw new Error('Additional nodes are available for the standard horizontal process with simple cached shapes');
     if (typeof text !== 'string' || !text.trim() || text.length > 512 || /[\u0000-\u001f]/u.test(text)) {
         throw new TypeError('Enter a single paragraph with up to 512 characters for the new process node');
@@ -126,8 +132,8 @@ export function insertProcessNode(root: OoxmlXmlElement | undefined, cache: Ooxm
     writeSingleText(logical, text);
     const transitions = [revise(byId.get(get(old, 'parTransId')), { modelId: newParentTransition, cxnId: newRelationship }),
         revise(byId.get(get(old, 'sibTransId')), { modelId: newSiblingTransition, cxnId: newRelationship })];
-    const firstPresentation = points!.children.findIndex(node => node.kind === 'element' && get(node, 'type') === 'pres');
-    points!.children.splice(firstPresentation, 0, logical, ...transitions);
+    const firstPresentation = points.children.findIndex(node => node.kind === 'element' && get(node, 'type') === 'pres');
+    points.children.splice(firstPresentation, 0, logical, ...transitions);
     const renderedSeparator = revise(separator, { modelId: newSeparator });
     q(find(renderedSeparator, 'prSet'), 'presAssocID', get(old, 'sibTransId'));
     const rendered = revise(leaf, { modelId: newPresentation });
@@ -136,22 +142,23 @@ export function insertProcessNode(root: OoxmlXmlElement | undefined, cache: Ooxm
     for (const properties of [...orderedLabels.map(label => find(byId.get(get(label, 'destId')), 'prSet')), find(rendered, 'prSet')]) {
         q(properties, 'presStyleCnt', orderedLabels.length + 1);
     }
-    points!.children.push(renderedSeparator, rendered);
+    points.children.push(renderedSeparator, rendered);
     const previousOrder = integer(branch, 'srcOrd');
-    connections!.children.push(
+    connections.children.push(
         revise(old, { modelId: newRelationship, destId: newPoint, srcOrd: hierarchy.length, parTransId: newParentTransition, sibTransId: newSiblingTransition }),
         revise(orderedLabels.at(-1), { modelId: newId(), srcId: newPoint, destId: newPresentation }),
         revise(previous, { modelId: newId(), destId: newSeparator, srcOrd: previousOrder + 1 }),
         revise(branch, { modelId: newId(), destId: newPresentation, srcOrd: previousOrder + 2 }),
     );
-    const clone = revise(drawing.geometry.at(-1)!.shape, { modelId: newPresentation });
+    const lastShape = itemAt(drawing.geometry, drawing.geometry.length - 1).shape;
+    const clone = revise(lastShape, { modelId: newPresentation });
     writeSingleText(clone, text);
     const all = drawing.geometry.map(item => item.shape);
     all.splice(at, 0, clone);
     if (at < hierarchy.length) orderInsertedNode(points, connections, branch, newPoint, at);
     sizeProcessCache(drawing, all);
-    const before = at < drawing.geometry.length ? drawing.tree.children.indexOf(drawing.geometry[at]!.shape)
-        : drawing.tree.children.indexOf(drawing.geometry.at(-1)!.shape) + 1;
+    const before = at < drawing.geometry.length ? drawing.tree.children.indexOf(itemAt(drawing.geometry, at).shape)
+        : drawing.tree.children.indexOf(lastShape) + 1;
     drawing.tree.children.splice(before, 0, clone);
 }
 
@@ -180,8 +187,8 @@ function orderInsertedNode(points: OoxmlXmlElement | undefined, connections: Oox
     const hierarchy = children(connections).filter(edge => !get(edge, 'type') || get(edge, 'type') === 'parOf')
         .sort((a, b) => integer(a, 'srcOrd') - integer(b, 'srcOrd'));
     const inserted = hierarchy.pop();
-    if (get(inserted, 'destId') !== newPoint) throw new Error('Native process insertion could not connect the new node');
-    hierarchy.splice(at, 0, inserted!);
+    if (!inserted || get(inserted, 'destId') !== newPoint) throw new Error('Native process insertion could not connect the new node');
+    hierarchy.splice(at, 0, inserted);
     orderProcessNodes(points, connections, branch, hierarchy);
 }
 
@@ -214,15 +221,15 @@ function writeSingleText(point: OoxmlXmlElement | undefined, value: string) {
     const paragraphs = children(body).filter(node => node.name.localName === 'p');
     const runs = paragraphs.length === 1 ? children(paragraphs[0]).filter(item => item.name.localName === 'r') : [];
     const contents = runs.map(run => find(run, 't'));
-    if (!contents.length || contents.some(item => !item)) throw new Error('The template node needs an editable single-paragraph label');
-    contents.forEach((item, index) => { item!.children = [{ kind: 'text' as const, value: index ? '' : value }]; });
+    if (!contents.length || !contents.every(item => item !== undefined)) throw new Error('The template node needs an editable single-paragraph label');
+    contents.forEach((item, index) => { item.children = [{ kind: 'text' as const, value: index ? '' : value }]; });
 }
 
 // PPTX node order follows parOf, independent of the left/right display direction.
 // The caller presents the cache in its logical coordinate space for this edit.
 export function movePptxProcessNode(root: OoxmlXmlElement | undefined, cache: OoxmlXmlElement | undefined, nodeId: string, delta: number) {
-    const model = processModel(root!);
-    const drawing = model && processCache(cache!, model.orderedLabels.map(label => get(label, 'destId')));
+    const model = processModel(root);
+    const drawing = model && processCache(cache, model.orderedLabels.map(label => get(label, 'destId')));
     const current = model?.hierarchy.findIndex(edge => get(edge,'destId') === nodeId) ?? -1;
     const next = current + delta;
     if (!drawing || ![-1,1].includes(delta) || current < 0 || next < 0 || next >= model.hierarchy.length)
@@ -234,5 +241,5 @@ export function movePptxProcessNode(root: OoxmlXmlElement | undefined, cache: Oo
     orderProcessNodes(model.points,model.connections,model.branch,model.hierarchy);
     sizeProcessCache(drawing,cards);
     let index = 0;
-    drawing.tree.children = drawing.tree.children.map(item => slots.has(item as OoxmlXmlElement) ? cards[index++]! : item);
+    drawing.tree.children = drawing.tree.children.map(item => item.kind === 'element' && slots.has(item) ? itemAt(cards, index++) : item);
 }

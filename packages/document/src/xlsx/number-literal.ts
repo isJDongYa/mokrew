@@ -15,9 +15,10 @@ export function parseXlsxNumberLiteral(source: string): number {
     const candidate = bits.getBigUint64(0);
     if (candidate % 2n && magnitude !== Number.MAX_VALUE) return value;
     const [mantissa, exponent] = text.replace(/^[+-]/u, '').split(/[Ee]/u);
-    const dot = mantissa!.indexOf('.');
-    const digits = mantissa!.replace('.', '').replace(/^0+/u, '');
-    const power = Number(exponent ?? 0) - (dot < 0 ? 0 : mantissa!.length - dot - 1);
+    if (!mantissa) return NaN;
+    const dot = mantissa.indexOf('.');
+    const digits = mantissa.replace('.', '').replace(/^0+/u, '');
+    const power = Number(exponent ?? 0) - (dot < 0 ? 0 : mantissa.length - dot - 1);
     // Compare before rounding, including inputs just outside MAX_VALUE that
     // JS would round back down to the finite limit.
     if (magnitude === Number.MAX_VALUE) {

@@ -1,5 +1,5 @@
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
-import { stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -45,7 +45,7 @@ export function openOfficeCustomProperties(app: Workbench, name: string, values:
     option.value = name;
     existing.append(option);
   }
-  existing.options[0]!.value = '';
+  itemAt(existing.options, 0).value = '';
   const nameLabel = local(['属性名称', 'Property name']);
   const typeLabel = local(['属性类型', 'Property type']);
   const nameField = input(nameLabel);

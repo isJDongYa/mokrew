@@ -17,8 +17,9 @@ export function documentMatch(root: Node, query: string, exact?: { offset: numbe
   let found = matcher.exec(plain);
   if (exact && (found?.index !== exact.offset || found?.[0].length !== exact.length)) found = null;
   if (!found) return undefined;
-  const start = chunks.findLast(chunk => chunk.start <= found!.index)!;
-  const end = chunks.findLast(chunk => chunk.start < found!.index + found![0].length)!;
+  const start = chunks.findLast(chunk => chunk.start <= found.index);
+  const end = chunks.findLast(chunk => chunk.start < found.index + found[0].length);
+  if (!start || !end) return undefined;
   const range = owner.createRange();
   range.setStart(start.node, found.index - start.start);
   range.setEnd(end.node, found.index + found[0].length - end.start);

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 const SVG_MIME = 'image/svg+xml';
 
 export async function rasterizeOfficeSvg(base64: string): Promise<{ width: number; height: number; pngBase64: string }> {
@@ -13,5 +14,5 @@ export async function rasterizeOfficeSvg(base64: string): Promise<{ width: numbe
   const context = canvas.getContext('2d');
   if (!context) throw new Error('SVG fallback canvas is unavailable');
   context.drawImage(image, 0, 0, canvas.width, canvas.height);
-  return { width, height, pngBase64: canvas.toDataURL('image/png').split(',')[1]! };
+  return { width, height, pngBase64: itemAt(canvas.toDataURL('image/png').split(','), 1) };
 }

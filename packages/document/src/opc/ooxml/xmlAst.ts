@@ -3,7 +3,7 @@ import type {
   OoxmlXmlParent, OoxmlXmlParseLimits, ResolvedOoxmlXmlParseLimits,
 } from './types.js';
 import type { SaxesAttributeNS } from 'saxes';
-import { isList, isObject } from '@mokrew/contracts/field-values';
+import { itemAt, isList, isObject } from '@mokrew/contracts/field-values';
 import { activeOoxmlBudget } from '../readBudget.js';
 import { SaxesParser } from 'saxes';
 import { OOXML_NAMESPACE } from './namespaces.js';
@@ -99,9 +99,9 @@ export function parseOoxmlXml(source: string, fileName?: string, limits: OoxmlXm
                 locateAttributes(source, start, parser.position, element, limits.attributeLocations);
             }
         }
-        current(stack).children.push(element as OoxmlXmlNode);
+        current(stack).children.push(element);
         if (!tag.isSelfClosing)
-            stack.push(element as OoxmlXmlParent);
+            stack.push(element);
     });
     parser.on('closetag', (tag) => {
         if (tag.isSelfClosing)
@@ -110,7 +110,8 @@ export function parseOoxmlXml(source: string, fileName?: string, limits: OoxmlXm
         if (!element || element.kind !== 'element' || element.name.qualifiedName !== tag.name) {
             throw new Error(`OOXML XML element stack is inconsistent at ${tag.name}`);
         }
-        if (limits.locations) limits.locations.get(element)!.end = parser.position;
+        const location = limits.locations?.get(element);
+        if (location) location.end = parser.position;
     });
     parser.on('text', (value) => {
         const children = current(stack).children;
@@ -157,9 +158,11 @@ function locateAttributes(source: string, start: number, end: number, element: O
     const byName = new Map(element.attributes.map(item => [item.name.qualifiedName, item]));
     const attributeToken = /([^ \t\r\n=<>/]+)[ \t\r\n]*=[ \t\r\n]*(["'])(.*?)\2/gsdu;
     for (const match of tag.matchAll(attributeToken)) {
-        const attribute = byName.get(match[1]!);
+        const attribute = byName.get(itemAt(match, 1));
         if (!attribute) continue;
-        const [valueStart, valueEnd] = match.indices![3]!;
+        const range = match.indices?.[3];
+        if (!range) throw new Error('Missing OOXML attribute position');
+        const [valueStart, valueEnd] = range;
         locations.set(attribute, { start: offset + match.index, valueStart: offset + valueStart, valueEnd: offset + valueEnd });
     }
 }
@@ -213,28 +216,40 @@ export function findOoxmlElements(parent: OoxmlElementSource, namespaceUri: stri
     });
     return output;
 }
-export function visitOoxmlElements<T extends OoxmlElementSource = OoxmlXmlElement>(parent: OoxmlElementSource, visitor: (element: T) => void): void {
-
-    for (const node of parent.children as OoxmlXmlNode[]) {
-        if (node.kind !== 'element')
-            continue;
-        visitor(node as OoxmlXmlElement & T);
+export function visitOoxmlElements(parent: OoxmlElementSource, visitor: (element: OoxmlXmlElement) => void): void {
+    for (const node of parent.children ?? []) {
+        if (!isOoxmlElement(node)) continue;
+        visitor(node);
         visitOoxmlElements(node, visitor);
     }
 }
+
 export function firstOoxmlElement(parent: OoxmlElementSource, namespaceUri: string, localName: string): OoxmlXmlElement | undefined {
-    return (parent.children as OoxmlXmlNode[]).find((node): node is OoxmlXmlElement => node.kind === 'element' && node.name.namespaceUri === namespaceUri && node.name.localName === localName);
+    return parent.children?.find((node): node is OoxmlXmlElement => isOoxmlElement(node)
+        && node.name.namespaceUri === namespaceUri && node.name.localName === localName);
 }
+
 export function childOoxmlElements(parent: OoxmlElementSource, namespaceUri?: string, localName?: string): OoxmlXmlElement[] {
-    return (parent.children as OoxmlXmlNode[]).filter((node): node is OoxmlXmlElement => node.kind === 'element'
+    return parent.children?.filter((node): node is OoxmlXmlElement => isOoxmlElement(node)
         && (namespaceUri === undefined || node.name.namespaceUri === namespaceUri)
-        && (localName === undefined || node.name.localName === localName));
+        && (localName === undefined || node.name.localName === localName)) ?? [];
 }
-function xmlAttribute(value: unknown): value is OoxmlXmlAttribute {
-    if (!isObject(value) || typeof value.value !== 'string' || !isObject(value.name)) return false;
-    const { localName, namespaceUri, qualifiedName, prefix } = value.name;
+
+function xmlName(value: unknown): value is OoxmlQualifiedName {
+    if (!isObject(value)) return false;
+    const { localName, namespaceUri, qualifiedName, prefix } = value;
     return typeof localName === 'string' && typeof namespaceUri === 'string'
         && typeof qualifiedName === 'string' && typeof prefix === 'string';
+}
+
+// Check one level when walking a projected tree. Children are inspected on descent.
+export function isOoxmlElement(value: unknown): value is OoxmlXmlElement {
+    return isObject(value) && value.kind === 'element' && xmlName(value.name)
+        && isList(value.children) && editableAttributes(value.attributes);
+}
+
+function xmlAttribute(value: unknown): value is OoxmlXmlAttribute {
+    return isObject(value) && typeof value.value === 'string' && xmlName(value.name);
 }
 
 function editableAttributes(value: unknown): value is OoxmlXmlAttribute[] {

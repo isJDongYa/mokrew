@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { childOoxmlElements, getOoxmlAttribute } from './xmlAst.js';
 import { OOXML_NAMESPACE } from './namespaces.js';
 
@@ -36,7 +37,7 @@ export function validPropertyDate(value: string, kind: 'core' | 'filetime' | 'la
     if (hour && (kind === 'core' ? !zone : !second)) return false;
     const y = Number(year), m = Number(month ?? 1), d = Number(day ?? 1);
     const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
-    return m >= 1 && m <= 12 && d >= 1 && d <= [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]!
+    return m >= 1 && m <= 12 && d >= 1 && d <= itemAt([31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31], m - 1)
         && Number(hour ?? 0) < 24 && Number(minute ?? 0) < 60 && Number(second ?? 0) < 60;
 }
 
@@ -81,7 +82,7 @@ function readValue(element: Element, namespace: string, depth = 0): OoxmlPropert
     let value: OoxmlPropertyVariant['value'] = raw;
     if (type === 'variant') {
         if (nodes.length !== 1 || raw.trim()) fail('variant cardinality');
-        return readValue(nodes[0]!, namespace, depth + 1);
+        return readValue(itemAt(nodes, 0), namespace, depth + 1);
     }
     if (type === 'vector' || type === 'array') {
         const baseType = getOoxmlAttribute(element, '', 'baseType');
@@ -141,7 +142,7 @@ function extendedValue(element: Element) {
     const field = element.name.localName;
     const children = childOoxmlElements(element, undefined, undefined);
     if (field === 'HeadingPairs' || field === 'TitlesOfParts' || field === 'HLinks') {
-        const vector = children[0]!;
+        const vector = itemAt(children, 0);
         const baseType = field === 'TitlesOfParts' ? 'lpstr' : 'variant';
         if (children.length !== 1 || vector.name.localName !== 'vector' || !valueNamespaces.has(vector.name.namespaceUri)
             || getOoxmlAttribute(vector, '', 'baseType') !== baseType) fail('vector for ' + field);
@@ -197,11 +198,11 @@ export function readOoxmlPackageProperties(parts: Record<string, string>, readPa
                 ids.add(id);
                 if (name) names.add(name);
                 const values = childOoxmlElements(element, undefined, undefined);
-                if (values.length !== 1 || !valueNamespaces.has(values[0]!.name.namespaceUri)) fail('value of ' + name);
+                if (values.length !== 1 || !valueNamespaces.has(itemAt(values, 0).name.namespaceUri)) fail('value of ' + name);
                 const linkTarget = getOoxmlAttribute(element, '', 'linkTarget');
                 custom.push(Object.freeze({
                     name, propertyId, formatId, ...(linkTarget !== undefined ? { linkTarget } : {}),
-                    ...readValue(values[0]!, values[0]!.name.namespaceUri)
+                    ...readValue(itemAt(values, 0), itemAt(values, 0).name.namespaceUri)
                 }));
             } catch (error) {
                 if (!(error instanceof MetadataValueError)) throw error;

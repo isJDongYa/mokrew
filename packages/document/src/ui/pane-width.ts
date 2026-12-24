@@ -81,9 +81,10 @@ export function mountPaneWidth(workspace: HTMLElement, pane: HTMLElement, signal
     const width = pane.getBoundingClientRect().width;
     const sizes: Record<string, number> = { Home: minWidth, End: maxWidth(),
       ArrowLeft: width - 16 * sign, ArrowRight: width + 16 * sign };
-    if (!Object.hasOwn(sizes, event.key) || event.isComposing || drag || !key) return;
+    const size = sizes[event.key];
+    if (typeof size !== 'number' || event.isComposing || drag || !key) return;
     event.preventDefault();
-    resize(sizes[event.key]!);
+    resize(size);
     localStorage.setItem(key, String(requested));
   }, { signal });
   return (visible: boolean) => {

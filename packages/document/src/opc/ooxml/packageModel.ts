@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   OoxmlContentTypesModel, OoxmlCustomProperty, OoxmlEntrySource, OoxmlOfficeDocumentPartExpectation,
   OoxmlPackageModel, OoxmlPackageModelLimits, OoxmlPackageRelationship, OoxmlPackageRelationshipSet,
@@ -165,7 +166,7 @@ export function ooxmlContentTypeForPart(contentTypes: OoxmlContentTypesModel, pa
         ? 'rels'
         : path.posix.extname(normalized).slice(1).toLowerCase();
     return contentTypes.overrides[`/${normalized}`]
-        ?? contentTypes.overrideKeys!.get(contentTypes.packIri ? packItemKey(normalized) : opcPartComparisonKey(normalized))
+        ?? contentTypes.overrideKeys?.get(contentTypes.packIri ? packItemKey(normalized) : opcPartComparisonKey(normalized))
         ?? (Object.hasOwn(contentTypes.defaults, extension) ? contentTypes.defaults[extension] : undefined);
 }
 // Validate the package entry point without parsing application-specific
@@ -182,9 +183,9 @@ export function officeEntry(bytes: Uint8Array, packIri: boolean) {
     const relationships = rootSet.relationships;
     const entries = relationships.filter(({type}) => type === OOXML_NAMESPACE.relationshipAttributes + '/officeDocument'
         || type === OOXML_NAMESPACE.strictRelationshipAttributes + '/officeDocument');
-    if (entries.length !== 1 || entries[0]!.targetMode !== 'Internal')
+    if (entries.length !== 1 || itemAt(entries, 0).targetMode !== 'Internal')
         throw new Error('Expected a single internal Office document part');
-    const target = entries[0]!.resolvedTarget;
+    const target = itemAt(entries, 0).resolvedTarget;
     const type = ooxmlContentTypeForPart(contentTypes, target);
     if (!type || !parts.get(target)?.byteLength) throw new Error('Missing document part or content type');
     // Check well-formedness all the way to the closing tag without making
@@ -217,7 +218,7 @@ export function resolveOoxmlOfficeDocumentPart(entries: OoxmlEntrySource, expect
     if (officeDocumentRelationships.length !== 1) {
         throw new Error(`Invalid ${expectation.label} package: multiple officeDocument relationships were found`);
     }
-    const relationship = officeDocumentRelationships[0]!;
+    const relationship = itemAt(officeDocumentRelationships, 0);
     if (relationship.targetMode !== 'Internal') {
         throw new Error(`Invalid ${expectation.label} package: officeDocument relationship must be internal`);
     }
@@ -328,7 +329,7 @@ function sourcePartForRelationships(relationshipPart: string): string {
     if (relationshipPart.toLowerCase() === '_rels/.rels')
         return '';
     const match = /^(.*\/)?_rels\/([^/]+)\.rels$/iu.exec(relationshipPart);
-    if (!match || match[2] === '.' || match[2]!.endsWith('.rels'))
+    if (!match || match[2] === '.' || itemAt(match, 2).endsWith('.rels'))
         throw new Error(`Invalid OPC relationship part name: ${relationshipPart}`);
     return `${match[1] ?? ''}${match[2]}`;
 }
@@ -339,7 +340,7 @@ function validExternalRelationshipTarget(target: string, packIri: boolean) {
     if (packIri && /[^\x00-\x7f]/u.test(target)) return false;
     if (!target || /[^\u00A0-\uD7FF\uF900-\uFDCF\uFDF0-\uFFEF\u{10000}-\u{EFFFD}A-Za-z0-9:/?#\[\]@!$&'()*+,;=._~%-]|%(?![\dA-Fa-f]{2})/u.test(target)
         || target.indexOf('#') !== target.lastIndexOf('#')) return false;
-    const first = target.split(/[/?#]/u, 1)[0]!;
+    const first = itemAt(target.split(/[/?#]/u, 1), 0);
     if (first.includes(':') && !/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(first)) return false;
     const authority = /^(?:[A-Za-z][A-Za-z0-9+.-]*:)?\/\/([^/?#]*)/u.exec(target)?.[1];
     if (authority !== undefined) {

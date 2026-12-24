@@ -1,4 +1,4 @@
-import { isObject, isList } from '@mokrew/contracts/field-values';
+import { itemAt, isObject, isList } from '@mokrew/contracts/field-values';
 import { childOoxmlElements, ooxmlName, setOoxmlAttribute } from './xmlAst.js';
 import { combineMathText, formatUnicodeMath, readUnicodeMath } from './unicodeMath.js';
 import type { MathSequence, MathTerm } from './unicodeMath.js';
@@ -15,14 +15,17 @@ const isMath = (node: XmlNode, parent: XmlNode) => node.name.namespaceUri === pa
 const children = (node: XmlNode, name: string) => elements(node).filter(child => isMath(child, node) && child.name.localName === name);
 const child = (node: XmlNode, name: string): XmlNode | undefined => children(node, name)[0];
 const val = (node: XmlNode | undefined): string | undefined => node?.attributes.find(attr => attr.name.localName === 'val' && attr.name.namespaceUri === node.name.namespaceUri)?.value;
-const prop = (node: XmlNode, name: string) => child(node, node.name.localName + 'Pr') && child(child(node, node.name.localName + 'Pr')!, name);
+const prop = (node: XmlNode, name: string) => {
+    const properties = child(node, node.name.localName + 'Pr');
+    return properties && child(properties, name);
+};
 const truthy = (node: XmlNode | undefined): boolean => !!node && !['0','false','off'].includes(val(node) ?? '');
 const totalText = (node: XmlNode): string => node.children.map(item => item.kind === 'text' || item.kind === 'cdata' ? item.value : '').join('');
 const textPart = (run: XmlNode): XmlNode => {
   const text = children(run, 't');
   if (text.length !== 1 || elements(run).some(node => node !== text[0] && node.name.localName !== 'rPr')
-    || elements(text[0]!).length || blockers.test(totalText(text[0]!))) throw new Error('Unsupported native math run');
-  return text[0]!;
+    || elements(itemAt(text, 0)).length || blockers.test(totalText(itemAt(text, 0)))) throw new Error('Unsupported native math run');
+  return itemAt(text, 0);
 };
 
 function nativeEquation(root: XmlNode): XmlNode {
@@ -32,12 +35,12 @@ function nativeEquation(root: XmlNode): XmlNode {
     || elements(root).some(node => node !== nested[0] && !['oMathParaPr'].includes(node.name.localName))) {
     throw new Error('Multiple equations or unknown content in one native math paragraph');
   }
-  return nested[0]!;
+  return itemAt(nested, 0);
 }
 function requireArgument(node: XmlNode, name: string): XmlNode {
   const matches = children(node, name);
   if (matches.length !== 1) throw new Error('Unsupported native math argument');
-  return matches[0]!;
+  return itemAt(matches, 0);
 }
 
 function sourceItems(container: XmlNode, depth: number): SourceTerm[] {
@@ -161,7 +164,7 @@ function originalMarkup(node: XmlNode): boolean {
 
 function patchText(nodes: XmlNode[], before: string, after: string): XmlNode[] {
   if (before === after) return nodes;
-  if (nodes.length === 1) { setText(textPart(nodes[0]!), after); return nodes }
+  if (nodes.length === 1) { setText(textPart(itemAt(nodes, 0)), after); return nodes }
   let start = 0;
   let end = before.length;
   let tail = after.length;
@@ -178,8 +181,8 @@ function patchText(nodes: XmlNode[], before: string, after: string): XmlNode[] {
     offset += previous.length;
   }
   if (nodes.some(originalMarkup)) throw new Error('UnicodeMath edit crosses differently formatted native runs');
-  setText(textPart(nodes[0]!), after);
-  return [nodes[0]!];
+  setText(textPart(itemAt(nodes, 0)), after);
+  return [itemAt(nodes, 0)];
 }
 
 const nativeName = (term: MathTerm) => {
@@ -209,7 +212,7 @@ const slots = (term: Exclude<MathTerm, { kind: 'text' } | { kind: 'matrix' }>): 
 };
 
 function builder(root: XmlNode) {
-  const q = (name: string) => ooxmlName(root.name.prefix || 'm', name, root.name.namespaceUri!);
+  const q = (name: string) => ooxmlName(root.name.prefix || 'm', name, root.name.namespaceUri);
   const element = (name: string, nodes: XmlNode[] = [], value?: string): XmlNode => ({
     kind: 'element', name: q(name), attributes: value === undefined ? [] : [{ name: q('val'), value }], children: nodes,
   });
@@ -259,8 +262,8 @@ export function replaceOfficeMathLinear(root: XmlNode, expected: unknown, edited
     let first = 0;
     let end = old.length;
     let stop = requested.length;
-    while (first < end && first < stop && same([old[first]!.term], [requested[first]!])) first++;
-    while (end > first && stop > first && same([old[end - 1]!.term], [requested[stop - 1]!])) { end--; stop-- }
+    while (first < end && first < stop && same([itemAt(old, first).term], [itemAt(requested, first)])) first++;
+    while (end > first && stop > first && same([itemAt(old, end - 1).term], [itemAt(requested, stop - 1)])) { end--; stop-- }
     const replace = old.slice(first, end);
     const next = requested.slice(first, stop);
     if (replace.slice(next.length).some(item => item.nodes.some(originalMarkup))) {
@@ -281,10 +284,10 @@ export function replaceOfficeMathLinear(root: XmlNode, expected: unknown, edited
       if (current.nodes.some(originalMarkup)) throw new Error('UnicodeMath edit would discard native formula formatting or properties');
       return [build(term)];
     }
-    const node = current.nodes[0]!;
+    const node = itemAt(current.nodes, 0);
     if (term.kind === 'matrix') {
       for (const [row, cells] of children(node,'mr').entries()) {
-        for (const [column, cell] of children(cells,'e').entries()) reconcileGroup(cell, term.rows[row]![column]!, depth);
+        for (const [column, cell] of children(cells,'e').entries()) reconcileGroup(cell, itemAt(itemAt(term.rows, row), column), depth);
       }
     } else if (term.kind !== 'text') {
       for (const [name, content] of slots(term)) reconcileGroup(requireArgument(node, name), content, depth);

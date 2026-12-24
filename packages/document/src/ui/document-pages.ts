@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -144,7 +145,7 @@ export function trackPageScroll(viewport: HTMLElement, pages: readonly HTMLEleme
     const edge = viewport.getBoundingClientRect().top + continuousPageInset;
     while (low < high) {
       const middle = Math.ceil((low + high) / 2);
-      if (visiblePage(pages[middle]!).top <= edge) low = middle;
+      if (visiblePage(itemAt(pages, middle)).top <= edge) low = middle;
       else high = middle - 1;
     }
     return low + 1;

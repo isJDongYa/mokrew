@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { parseXlsxNumberLiteral } from './number-literal.js';
 export { parseXlsxNumberLiteral, serializeXlsxNumberLiteral } from './number-literal.js';
 import { MAX_XLSX_ROW, parseXlsxCellReference } from './cell-reference.js';
@@ -100,7 +101,7 @@ export function tokenizeXlsxFormula(source: string) {
     const formula = source;
     const tokens: FormulaToken[] = [];
     while (index < formula.length) {
-        const character = formula[index]!;
+        const character = itemAt(formula, index);
         if (/\s/u.test(character)) {
             index += 1;
             continue;
@@ -135,7 +136,7 @@ export function tokenizeXlsxFormula(source: string) {
             const member = /^\.(\[(?:[^\]\r\n]|\]\])+\]|[\p{L}_][\p{L}\p{M}\p{N}_]*)/u.exec(rest);
             if (member) {
                 index += member[0].length;
-                tokens.push(token('member',member[1]!,start,index));
+                tokens.push(token('member',itemAt(member, 1),start,index));
                 continue;
             }
         }
@@ -151,7 +152,7 @@ export function tokenizeXlsxFormula(source: string) {
         const qualifier = qualifiedSheet(rest);
         if (qualifier) {
             index += qualifier.raw.length;
-            tokens.push(token('sheet', qualifier.scope.sheet ?? '', start, index, { scope: qualifier.scope }));
+            tokens.push(Object.freeze({ type: 'sheet', value: qualifier.scope.sheet ?? '', start, end: index, scope: qualifier.scope }));
             continue;
         }
         if (character === '[') {
@@ -163,7 +164,7 @@ export function tokenizeXlsxFormula(source: string) {
             }
             index = bracketEnd(formula, index);
             const raw = formula.slice(start, index);
-            tokens.push(token('structured', raw, start, index, { selector: tableSelector(raw, start) }));
+            tokens.push(Object.freeze({ type: 'structured', value: raw, start, end: index, selector: tableSelector(raw, start) }));
             continue;
         }
         if (character === '#') {
@@ -182,12 +183,11 @@ export function tokenizeXlsxFormula(source: string) {
         const axis = axisRange(rest);
         if (axis) {
             index += axis.length;
-            tokens.push(token('axisRange', axis.start + ':' + axis.end, start, index, { axis: axis.kind, first: axis.start, last: axis.end }));
+            tokens.push(Object.freeze({ type: 'axisRange', value: axis.start + ':' + axis.end, start, end: index, axis: axis.kind, first: axis.start, last: axis.end }));
             continue;
         }
         const cell = /^\$?[A-Z]{1,3}\$?[1-9]\d*(?![\p{L}\p{N}_!?\[]|\.(?![\p{L}_\[]))/iu.exec(rest)?.[0];
-        const suffix = cell && rest.slice(cell.length);
-        if (cell && !suffix!.startsWith('(') && validCell(cell)) {
+        if (cell && !rest.startsWith('(', cell.length) && validCell(cell)) {
             index += cell.length;
             tokens.push(token('reference', cell.toUpperCase(), start, index));
             continue;
@@ -219,7 +219,7 @@ export function tokenizeXlsxFormula(source: string) {
             tokens.push(token('operator', character, start, index));
             continue;
         }
-        formulaSyntax(`Unsupported XLSX formula token ${String.fromCodePoint(formula.codePointAt(start)!)}`, start);
+        formulaSyntax(`Unsupported XLSX formula token ${String.fromCodePoint(formula.codePointAt(start) ?? character.charCodeAt(0))}`, start);
     }
     tokens.push(token('eof', '', formula.length, formula.length));
     return Object.freeze(tokens);
@@ -230,7 +230,7 @@ function qualifiedSheet(source: string) {
     const simple = /^(?:(?:\[[^\]\r\n]+\])?[\p{L}\p{N}_.]+(?::[\p{L}\p{N}_.]+)?|\[\d+\])!/u.exec(source);
     const raw = quoted?.[0] ?? simple?.[0];
     if (!raw) return;
-    const name = quoted ? quoted[1]!.replaceAll("''", "'") : raw.slice(0, -1);
+    const name = quoted ? itemAt(quoted, 1).replaceAll("''", "'") : raw.slice(0, -1);
     const external = /^(.*?)\[([^\]]+)\](.*)$/u.exec(name);
     const authoredSheet = external?.[3] ?? name;
     const [sheet, sheetEnd] = authoredSheet.split(':');
@@ -250,10 +250,10 @@ function validCell(value: string) {
 function axisRange(source: string) {
     const column = /^(\$?[A-Z]{1,3})\s*:\s*(\$?[A-Z]{1,3})(?![\p{L}\p{N}_.!?\[])/iu.exec(source);
     if (column && [column[1], column[2]].every(value => validCell(value + '1')))
-        return { kind: 'column' as const, length: column[0].length, start: column[1]!.toUpperCase(), end: column[2]!.toUpperCase() };
+        return { kind: 'column' as const, length: column[0].length, start: itemAt(column, 1).toUpperCase(), end: itemAt(column, 2).toUpperCase() };
     const row = /^(\$?[1-9]\d*)\s*:\s*(\$?[1-9]\d*)(?![\d.Ee!])/u.exec(source);
-    if (row && [row[1], row[2]].every(value => Number(value!.replace('$', '')) <= MAX_XLSX_ROW))
-        return { kind: 'row' as const, length: row[0].length, start: row[1]!, end: row[2]! };
+    if (row && [row[1], row[2]].every(value => value !== undefined && Number(value.replace('$', '')) <= MAX_XLSX_ROW))
+        return { kind: 'row' as const, length: row[0].length, start: itemAt(row, 1), end: itemAt(row, 2) };
 }
 
 function bracketEnd(source: string, start: number): number {
@@ -293,7 +293,7 @@ function tableSelector(raw: string, offset: number) {
             index = end;
             while (/\s/u.test(inner[index] ?? '')) index += 1;
             if (index === inner.length) break;
-            pending = inner[index++]!;
+            pending = itemAt(inner, index++);
             while (/\s/u.test(inner[index] ?? '')) index += 1;
             if ((pending !== ',' && pending !== ':') || index === inner.length) formulaSyntax('Invalid XLSX table selector', offset + index);
         }
@@ -340,7 +340,7 @@ export function xlsxStoredFormulaText(source: string, functionNamespaces?: Reado
         // not the implicit-intersection operator or part of a column name.
         for (const token of tokens) {
             if (token.type!=='structured' || token.selector?.sections[0]!=='thisRow') continue;
-            const inner = token.value!.slice(1,-1).trim();
+            const inner = token.value.slice(1,-1).trim();
             if (!inner.startsWith('@')) continue;
             const column = inner.slice(1).trimStart();
             const bounds = column.startsWith('[') ? column : '['+column+']';
@@ -360,7 +360,7 @@ export function xlsxLocalNameTokens(source:string): readonly {start:number;end:n
     if (!/(?:LET|LAMBDA)\(/iu.test(source)) return [];
     const found: FormulaToken[] = [];
     try {
-        const parser = new FormulaParser(source, tokenizeXlsxFormula(source) as FormulaToken[]);
+        const parser = new FormulaParser(source, tokenizeXlsxFormula(source));
         parser.declarationVisitor = token => found.push(token);
         parser.nameVisitor = (token, scope, call: unknown, bindings) => {
             if (!scope.sheet && !scope.sheetEnd && !scope.workbook && bindings?.has(localNameKey(token.value)))
@@ -413,7 +413,7 @@ export function xlsxFormulaDiagnostic(source: string, reason: unknown) {
     const at = reason && typeof reason === 'object' && 'offset' in reason &&
         typeof reason.offset === 'number' && Number.isSafeInteger(reason.offset) ? reason.offset : 0;
     const offset = Math.min(text.length, Math.max(0, at));
-    const width = text.codePointAt(offset)! > 0xFFFF ? 2 : 1;
+    const width = (text.codePointAt(offset) ?? 0) > 0xFFFF ? 2 : 1;
     const endOffset = Math.min(text.length, offset + width);
     return Object.freeze({ severity: 'error', message, offset, endOffset });
 }
@@ -449,31 +449,28 @@ export type FormulaExpression = Readonly<FormulaScope & (
     | { kind: 'invoke'; callee: FormulaExpression; arguments: readonly FormulaExpression[] }
 )>;
 
-interface FormulaToken {
-    selector?: ReturnType<typeof tableSelector>;
-    axis?: 'row' | 'column';
-    first?: string;
-    last?: string;
-    type: string;
-    value: string;
-    start: number;
-    end: number;
-    scope?: FormulaScope;
-}
+type PlainToken = 'string' | 'member' | 'guid' | 'cube-member' | 'error' | 'operator'
+    | 'reference' | 'number' | 'identifier' | 'eof';
+type FormulaToken = Readonly<{ value: string; start: number; end: number } & (
+    | { type: PlainToken }
+    | { type: 'sheet'; scope: FormulaScope }
+    | { type: 'structured'; selector: ReturnType<typeof tableSelector> }
+    | { type: 'axisRange'; axis: 'row' | 'column'; first: string; last: string }
+)>;
 
 type StorageEdit = [start: number, end: number, value: string];
 
 class FormulaParser {
-    declare readonly source: string;
-    declare readonly tokens: readonly FormulaToken[];
-    declare readonly storageEdits?: StorageEdit[];
-    declare readonly functionNamespaces?: ReadonlyMap<string, string>;
-    declare rangeStarts?: WeakMap<object, number>;
-    declare closes?: Map<number, number>;
-    declare localBindings?: Set<string>;
-    declare declaration?: FormulaToken;
-    declare nameVisitor?: (token: FormulaToken, scope: FormulaScope, call: boolean, bindings?: ReadonlySet<string>) => void;
-    declare declarationVisitor?: (token: FormulaToken) => void;
+    readonly source: string;
+    readonly tokens: readonly FormulaToken[];
+    readonly storageEdits?: StorageEdit[];
+    readonly functionNamespaces?: ReadonlyMap<string, string>;
+    rangeStarts?: WeakMap<object, number>;
+    closes?: Map<number, number>;
+    localBindings?: Set<string>;
+    declaration?: FormulaToken;
+    nameVisitor?: (token: FormulaToken, scope: FormulaScope, call: boolean, bindings?: ReadonlySet<string>) => void;
+    declarationVisitor?: (token: FormulaToken) => void;
     index = 0;
     constructor(source: string, tokens: readonly FormulaToken[], storageEdits?: StorageEdit[], functionNamespaces?: ReadonlyMap<string, string>) {
         this.source = source;
@@ -482,10 +479,10 @@ class FormulaParser {
         this.functionNamespaces = functionNamespaces;
     }
     current() {
-        return this.tokens[this.index]!;
+        return itemAt(this.tokens, this.index);
     }
     take() {
-        return this.tokens[this.index++]!;
+        return itemAt(this.tokens, this.index++);
     }
     match(value: string) {
         const token = this.current();
@@ -504,7 +501,8 @@ class FormulaParser {
         const args: FormulaExpression[] = [];
         const outerBindings = this.localBindings;
         const bind = (this.functionNamespaces || this.nameVisitor) && (functionName === 'LET' || functionName === 'LAMBDA');
-        if (bind) this.localBindings = new Set(outerBindings);
+        const innerBindings = bind ? new Set(outerBindings) : undefined;
+        if (innerBindings) this.localBindings = innerBindings;
         if (!this.match(')')) {
             while (true) {
                 const token = this.current();
@@ -524,9 +522,9 @@ class FormulaParser {
                 if (this.match(')')) break;
                 // LET binds a name only after its value expression. LAMBDA binds
                 // each parameter for the body. Local calls are never future functions.
-                if (bind && (functionName === 'LAMBDA' || args.length % 2 === 0)) {
-                    const param = args[args.length - (functionName === 'LAMBDA' ? 1 : 2)]!;
-                    if (param.kind === 'name' && !param.sheet) this.localBindings!.add(localNameKey(param.name));
+                if (innerBindings && (functionName === 'LAMBDA' || args.length % 2 === 0)) {
+                    const param = itemAt(args, args.length - (functionName === 'LAMBDA' ? 1 : 2));
+                    if (param.kind === 'name' && !param.sheet) innerBindings.add(localNameKey(param.name));
                 }
                 this.expect('operator', ',');
             }
@@ -588,7 +586,7 @@ class FormulaParser {
             const intersection = referenceOperand(left) && possibleReference
                 && this.source.slice(this.tokens[this.index - 1]?.end, current.start).includes(' ');
             const op = operator === ':' || allowUnion && operator === ',' ? operator : intersection ? ' ' : undefined;
-            const referencePrecedence = REFERENCE_PRECEDENCE.get(op!);
+            const referencePrecedence = op === undefined ? undefined : REFERENCE_PRECEDENCE.get(op);
             if (referencePrecedence !== undefined) {
                 if (referencePrecedence < minimum) break;
                 if (op !== ' ') this.take();
@@ -607,7 +605,7 @@ class FormulaParser {
                 left = node('percent', { operand: left });
                 continue;
             }
-            const precedence = BINARY_PRECEDENCE.get(operator!);
+            const precedence = operator === undefined ? undefined : BINARY_PRECEDENCE.get(operator);
             if (precedence === undefined || precedence < minimum)
                 break;
             this.take();
@@ -619,7 +617,7 @@ class FormulaParser {
     prefix(allowUnion: boolean, cubeMemberArray: boolean): FormulaExpression {
         let current = this.take();
         let scope = {};
-        if (current.type === 'sheet') { scope = current.scope!; current = this.take(); }
+        if (current.type === 'sheet') { scope = current.scope; current = this.take(); }
         if (Object.keys(scope).length && !['reference', 'axisRange', 'identifier', 'error', 'structured'].includes(current.type))
             formulaSyntax('Expected an XLSX reference after the qualifier', current.start);
         if (current.type === 'number') {
@@ -634,15 +632,15 @@ class FormulaParser {
         if (current.type === 'reference')
             return node('reference', { reference: current.value, ...scope });
         if (current.type === 'axisRange')
-            return node('axisRange', { axis: current.axis!, first: current.first!, last: current.last!, ...scope });
+            return node('axisRange', { axis: current.axis, first: current.first, last: current.last, ...scope });
         if (current.type === 'structured')
-            return node('structured', { selector: current.selector!, raw: current.value, ...scope });
+            return node('structured', { selector: current.selector, raw: current.value, ...scope });
         if (current.type === 'identifier') {
             const upper = current.value.toUpperCase();
             const following = this.current();
             if (following.type === 'structured' && current.end === following.start) {
                 this.take();
-                return node('structured', { table: current.value, selector: following.selector!, raw: following.value, ...scope });
+                return node('structured', { table: current.value, selector: following.selector, raw: following.value, ...scope });
             }
             // With a space, a name followed by a parenthesized reference
             // is an intersection, not a function invocation (P1 §18.17.2).
@@ -668,9 +666,9 @@ class FormulaParser {
             const last = this.index - 1;
             let operand = this.expression(75, allowUnion);
             for (let index = last; index >= start; index--) {
-                const prefix = this.tokens[index]!;
+                const prefix = itemAt(this.tokens, index);
                 if (prefix.value === '@' && this.storageEdits) {
-                    const end = this.tokens[this.index - 1]!.end;
+                    const end = itemAt(this.tokens, this.index - 1).end;
                     this.storageEdits.push([prefix.start, prefix.end, '_xlfn.SINGLE('], [end, end, ')']);
                 }
                 operand = node('unary', { operator: prefix.value, operand });
@@ -688,7 +686,10 @@ class FormulaParser {
                     for (const [i, token] of this.tokens.entries()) {
                         if (token.type !== 'operator') continue;
                         if (token.value === '(') stack.push(i);
-                        if (token.value === ')' && stack.length) this.closes.set(stack.pop()!, i);
+                        if (token.value === ')') {
+                    const opening = stack.pop();
+                    if (opening !== undefined) this.closes.set(opening, i);
+                }
                     }
                 }
                 const end = this.closes.get(outer);
@@ -707,7 +708,7 @@ class FormulaParser {
             const rows: (readonly FormulaExpression[])[] = [];
             let row: FormulaExpression[] = [];
             while (true) {
-                if (rows.length && row.length === rows[0]!.length)
+                if (rows.length && row.length === itemAt(rows, 0).length)
                     formulaSyntax('XLSX array constant rows must have equal width', this.current().start);
                 // Part 1 §18.17.7.66 also prints a tuple whose array entries are
                 // unquoted MDX names. They are lexical members only in this argument.
@@ -721,7 +722,7 @@ class FormulaParser {
                 }
                 if (this.match(','))
                     continue;
-                if (rows.length && row.length !== rows[0]!.length)
+                if (rows.length && row.length !== itemAt(rows, 0).length)
                     formulaSyntax('XLSX array constant rows must have equal width', this.current().start);
                 rows.push(Object.freeze(row));
                 if (this.match('}'))
@@ -748,11 +749,12 @@ function referenceOperand(value: FormulaExpression) {
 }
 
 export function serializeXlsxFormula(ast: FormulaExpression, { preserveSource = false } = {}) {
-    if (preserveSource && formulaSources.has(ast)) return formulaSources.get(ast)!;
+    const source = preserveSource ? formulaSources.get(ast) : undefined;
+    if (source !== undefined) return source;
     return serialize(ast, 0);
 }
 
-function serialize(ast: FormulaExpression, parentPrecedence: number | undefined): string {
+function serialize(ast: FormulaExpression, parentPrecedence: number): string {
     if (ast.kind === 'number') return ast.lexical ?? String(ast.value);
     if (ast.kind === 'text') return ast.guid ? ast.value : `"${ast.value.replaceAll('"', '""')}"`;
     if (ast.kind === 'cubeMember') return ast.value;
@@ -765,14 +767,15 @@ function serialize(ast: FormulaExpression, parentPrecedence: number | undefined)
     if (ast.kind === 'structured') return scopePrefix(ast) + (ast.table ?? '') + ast.raw;
     if (ast.kind === 'range' || ast.kind === 'union' || ast.kind === 'intersection') {
         const op = ast.kind === 'range' ? ':' : ast.kind === 'union' ? ',' : ' ';
-        const precedence = REFERENCE_PRECEDENCE.get(op)!;
+        const precedence = REFERENCE_PRECEDENCE.get(op);
+        if (precedence === undefined) throw new SyntaxError('Invalid XLSX reference operator ' + op);
         const result = serialize(ast.kind === 'range' ? ast.start : ast.left, precedence)
             + op + serialize(ast.kind === 'range' ? ast.end : ast.right, precedence + 1);
-        return precedence < parentPrecedence! ? '(' + result + ')' : result;
+        return precedence < parentPrecedence ? '(' + result + ')' : result;
     }
     if (ast.kind === 'group' || ast.kind === 'unary' || ast.kind === 'percent') {
         const before: string[] = [], after: string[] = [];
-        let precedence: number | undefined;
+        let precedence = parentPrecedence;
         while (ast.kind === 'group' || ast.kind === 'unary' || ast.kind === 'percent') {
             if (ast.kind === 'group') { before.push('('); after.push(')'); precedence = 0; }
             else if (ast.kind === 'unary') { before.push(ast.operator); precedence = 75; }
@@ -784,7 +787,7 @@ function serialize(ast: FormulaExpression, parentPrecedence: number | undefined)
     if (ast.kind === 'array') return `{${ast.rows.map(row => row.map(value => serialize(value, 0)).join(',')).join(';')}}`;
     if (ast.kind === 'call' || ast.kind === 'invoke') {
         if (ast.kind === 'call' && ast.member) {
-            const access = serialize(ast.arguments[0]!, SPILL_PRECEDENCE) + '.' + ast.spelling;
+            const access = serialize(itemAt(ast.arguments, 0), SPILL_PRECEDENCE) + '.' + ast.spelling;
             if (ast.member === 'field') return access;
             return access + '(' + ast.arguments.slice(1).map(arg=>serialize(arg,0)).join(',') + ')';
         }
@@ -793,9 +796,10 @@ function serialize(ast: FormulaExpression, parentPrecedence: number | undefined)
     }
     if (ast.kind === 'spill') return serialize(ast.operand, SPILL_PRECEDENCE) + '#';
     if (ast.kind === 'binary') {
-        const precedence = BINARY_PRECEDENCE.get(ast.operator)!;
+        const precedence = BINARY_PRECEDENCE.get(ast.operator);
+        if (precedence === undefined) throw new SyntaxError('Invalid XLSX binary operator ' + ast.operator);
         const result = `${serialize(ast.left, precedence)}${ast.operator}${serialize(ast.right, precedence + 1)}`;
-        return precedence < parentPrecedence! ? `(${result})` : result;
+        return precedence < parentPrecedence ? `(${result})` : result;
     }
     throw unsupportedExpression(ast);
 }
@@ -807,10 +811,10 @@ function unsupportedExpression(ast: { kind: string }) {
 export function visitXlsxFormula(value: FormulaExpression, callback: (node: FormulaExpression) => boolean | void) {
     const stack = [value];
     while (stack.length) {
-        const item = stack.pop()!;
-        if (!callback(item)) continue;
+        const item = stack.pop();
+        if (!item || !callback(item)) continue;
         const children = childNodes(item);
-        for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]!);
+        for (let i = children.length - 1; i >= 0; i--) stack.push(itemAt(children, i));
     }
 }
 function childNodes(value: FormulaExpression) {
@@ -839,16 +843,15 @@ function parseFunctionName(value: string): { name: string; namespace?: string } 
     }
     return Object.freeze({ name: value.toUpperCase() });
 }
-function token(type: string, value: string, start: number, end: number, properties: Partial<FormulaToken> = {}): FormulaToken {
-    return Object.freeze({ type, value, start, end, ...properties });
+function token(type: PlainToken, value: string, start: number, end: number): FormulaToken {
+    return Object.freeze({ type, value, start, end });
 }
 function node<K extends FormulaExpression['kind'], const V extends object>(kind: K, value: V) {
     return Object.freeze({ kind, ...value });
 }
 function formulaSyntax(message: string, offset: number): never {
     const error = new SyntaxError(`${message} at offset ${offset}`);
-    (error as typeof error & { offset: number }).offset = offset;
-    throw error;
+    throw Object.assign(error, { offset });
 }
 
 function definition(name: string, category: string, minimumArguments: number, maximumArguments: number, summary: string) {

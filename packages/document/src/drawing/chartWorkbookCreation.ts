@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE } from '../opc/ooxml/namespaces.js';
 import { ooxmlName, serializeOoxmlXml } from '../opc/ooxml/xmlAst.js';
 import { writeArchiveText, writeOoxmlArchive } from '../opc/opc/package.js';
@@ -57,8 +58,8 @@ function workbookCells(series: readonly WorkbookSeries[], add: (column: string, 
     if (sizes) add(sizes, 1, 'Size');
     for (const [offset, label] of item.categories.entries()) {
       add(labels, offset + 2, label);
-      add(measures, offset + 2, item.values[offset]!);
-      if (sizes) add(sizes, offset + 2, item.bubbleSizes![offset]!);
+      add(measures, offset + 2, itemAt(item.values, offset));
+      if (sizes && item.bubbleSizes) add(sizes, offset + 2, itemAt(item.bubbleSizes, offset));
     }
     return officeChartSeriesReferences(index, item.values.length, bubble);
   });

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OfficePackage } from '../ooxml/officeTypes.js';
 import type { OoxmlArchiveReadLimits, OoxmlEntrySource, ResolvedOoxmlArchiveReadLimits } from '../ooxml/types.js';
 import { strFromU8, strToU8, unzipSync, inflateSync, Zip, ZipDeflate, zipSync } from 'fflate';
@@ -64,9 +65,9 @@ function storedDigest(item: DeferredResource | undefined, digest=true) {
     else if(item.compression===8){
         let at=0,final=false;
         while(!final){
-            if(at+5>data.length || (data[at]!&6)!==0)return;
-            final=!!(data[at]!&1);
-            const len=data[at+1]!+256*data[at+2]!, complement=data[at+3]!+256*data[at+4]!;
+            if(at+5>data.length || (itemAt(data, at)&6)!==0)return;
+            final=!!(itemAt(data, at)&1);
+            const len=itemAt(data, at+1)+256*itemAt(data, at+2), complement=itemAt(data, at+3)+256*itemAt(data, at+4);
             at+=5;
             if(len+complement!==65535 || at+len>data.length || size+len>item.length)return;
             consume(data.subarray(at,at+len));
@@ -143,8 +144,8 @@ class ResourceMap extends Map<string, Uint8Array> {
     set(name: string,bytes: Uint8Array){this.#pending.delete(name);return super.set(name,bytes);}
     delete(name: string){this.#pending.delete(name);return super.delete(name);}
     clear(){this.#pending.clear();super.clear();}
-    *values(): MapIterator<Uint8Array> {for(const name of this.keys()) yield this.get(name)!;}
-    *entries(): MapIterator<[string, Uint8Array]> {for(const name of this.keys()) yield [name,this.get(name)!];}
+    *values(): MapIterator<Uint8Array> {for(const name of this.keys()) yield archiveBytes(this, name);}
+    *entries(): MapIterator<[string, Uint8Array]> {for(const name of this.keys()) yield [name,archiveBytes(this, name)];}
     [Symbol.iterator](){return this.entries();}
     forEach(cb: (bytes: Uint8Array, name: string, map: Map<string, Uint8Array>) => void, context?: unknown){for(const [name, bytes] of this)cb.call(context,bytes,name,this);}
     copy(names: Iterable<string> = this.keys()){
@@ -169,15 +170,18 @@ class ResourceMap extends Map<string, Uint8Array> {
     }
     storedMember(name: string){
         const item=this.#pending.get(name);
-        if(!storedDigest(item,false))return;
-        return {payload:item!.payload,size:item!.length,compression:item!.compression,crc:item!.checksum};
+        if(!item || !storedDigest(item,false))return;
+        return {payload:item.payload,size:item.length,compression:item.compression,crc:item.checksum};
     }
 }
 export function cloneOoxmlResources(entries:ReadonlyMap<string,Uint8Array>,names?:Iterable<string>): Map<string,Uint8Array> {
     if (entries instanceof ResourceMap)return entries.copy(names);
     if (!names)return new Map(entries);
     const selected=new Map<string,Uint8Array>();
-    for(const name of names)if(entries.has(name))selected.set(name,entries.get(name)!);
+    for (const name of names) {
+        const bytes = entries.get(name);
+        if (bytes) selected.set(name, bytes);
+    }
     return selected;
 }
 export function sharesDeferredOoxmlResource(original: object,output: object,name: string){
@@ -242,8 +246,9 @@ function* readArchive(input: Uint8Array, limits: OoxmlArchiveReadLimits, onPhysi
     let totalUncompressedBytes = 0;
     const large=new Map<string, Uint8Array>();
     function filter(info: ArchivePartInfo) {
-        const physical = directory[physicalIndex++]!;
-        const checksum = physical?.checksum;
+        const physical = directory[physicalIndex++];
+        if (!physical) throw new Error('Missing OOXML ZIP directory entry for part ' + info.name);
+        const checksum = physical.checksum;
         if (info.name.endsWith('/')) {
             assertSafeZipDirectory(info.name);
             return false;
@@ -313,8 +318,9 @@ function* readArchive(input: Uint8Array, limits: OoxmlArchiveReadLimits, onPhysi
             const { name, originalSize, compressedSize: size, compression } = entry;
             if (!filter({ name, originalSize, size, compression })) continue;
             const payload = zipCompressedPayload(input, entry);
-            unzipped[name] = compression === 0 ? Uint8Array.from(payload!)
-                : inflateRawSync(payload!, { maxOutputLength: Math.max(1, originalSize) });
+            if (!payload) throw new Error('Missing OOXML ZIP payload for part ' + name);
+            unzipped[name] = compression === 0 ? Uint8Array.from(payload)
+                : inflateRawSync(payload, { maxOutputLength: Math.max(1, originalSize) });
         }
     }
     const entries = lazy ?? (delayed.size ? new ResourceMap() : new Map<string, Uint8Array>());
@@ -441,12 +447,12 @@ function* unzipSteps(input: Uint8Array, directory: ReturnType<typeof zipDirector
             const suffix = unzipSync(input, { filter: item => skip-- <= 0 && extract.filter(item) });
             return Object.assign(files, suffix);
         }
-        if (!extract.filter(info)) continue;
+        if (!extract.filter(info) || !payload) continue;
         // Match unzipSync's bounded output and copy for stored entries, including
         // zero-byte files. Complete extraction before publishing any callbacks.
         files[info.name] = info.compression === 0
-            ? new Uint8Array(payload!)
-            : inflateSync(payload!, { out: new Uint8Array(info.originalSize) });
+            ? new Uint8Array(payload)
+            : inflateSync(payload, { out: new Uint8Array(info.originalSize) });
     }
     return files;
 }
@@ -504,8 +510,8 @@ function canonicalZipPartName(entryPath: string): string {
         throw new Error(`Unsafe OPC part name: ${entryPath}`);
     return normalized;
 }
-export function opcPartComparisonKey(partPath: string | undefined) {
-    const decodedSegments = partPath!.split('/').map((segment: string) => {
+export function opcPartComparisonKey(partPath: string) {
+    const decodedSegments = partPath.split('/').map((segment: string) => {
         let decoded: string;
         try {
             decoded = decodeURIComponent(segment);
@@ -528,7 +534,8 @@ export function opcPartComparisonKey(partPath: string | undefined) {
 export function createOoxmlPartLookup(entries: { has(path: string): boolean; keys(): Iterable<string> }, keyFor: (path: string) => string = opcPartComparisonKey) {
     let byName: Map<string, string> | undefined;
     return function resolve(partPath: string | undefined) {
-        const normalized = normalizePartPath(partPath!);
+        if (partPath === undefined) return undefined;
+        const normalized = normalizePartPath(partPath);
         if (!normalized) return undefined;
         if (entries.has(normalized)) return normalized;
         try {
@@ -546,6 +553,11 @@ function emptyArchive() {
     return entries;
 }
 
+function archiveBytes(entries: Pick<ReadonlyMap<string, Uint8Array>, 'get'>, name: string) {
+    const bytes = entries.get(name);
+    if (!bytes) throw new Error('Missing OOXML part ' + name);
+    return bytes;
+}
 function fastArchivePart(bytes: Uint8Array, filename: string, buffers:Set<ArrayBufferLike>) {
     if (bytes.length < largePart) return;
     const prior = payloadCache.get(bytes);
@@ -580,7 +592,7 @@ export function writeOoxmlArchive(entries: OoxmlEntrySource, {adaptive=false,lev
         const buffers=new Set<ArrayBufferLike>();
         for (const filename of entries.keys()) {
             const direct=entries instanceof ResourceMap && entries.storedMember(filename);
-            const part = direct || fastArchivePart(entries.get(filename)!, filename, buffers);
+            const part = direct || fastArchivePart(archiveBytes(entries, filename), filename, buffers);
             if (part) prepared.set(filename,part);
         }
         if (prepared.size) return writeArchiveWithPayloads(entries,prepared,buffers);
@@ -636,7 +648,7 @@ function writeArchiveWithPayloads(entries: OoxmlEntrySource, reusable: Map<strin
             const stream = new ZipDeflate(filename, { level: 6 });
             stream.mtime = DETERMINISTIC_ARCHIVE_MTIME;
             archive.add(stream);
-            stream.push(entries.get(filename)!, true);
+            stream.push(archiveBytes(entries, filename), true);
         }
     }
     archive.end();
@@ -686,7 +698,7 @@ export function officePackageFromArchive(entries: OoxmlEntrySource): OfficePacka
     const resolvePartPath = createOoxmlPartLookup(entries);
     return {
         resolvePartPath,
-        ...(entries.peekXmlTree && { peekXmlTree: (partPath: string) => entries.peekXmlTree!(resolvePartPath(partPath)) }),
+        ...(entries.peekXmlTree && { peekXmlTree: (partPath: string) => entries.peekXmlTree?.(resolvePartPath(partPath)) }),
         readBuffer(partPath) {
             const normalized = resolvePartPath(partPath);
             const bytes = normalized ? entries.get(normalized) : undefined;

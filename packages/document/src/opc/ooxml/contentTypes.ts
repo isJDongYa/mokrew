@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   NormalizedContentTypeUpdate, OoxmlContentTypeUpdate, OoxmlContentTypeUpdateReceipt, OoxmlDraftEntries,
   OoxmlEntrySource, OoxmlXmlElement,
@@ -148,7 +149,7 @@ function applyDeclaration(root: OoxmlXmlElement, declarations: Map<string, Ooxml
 function lastDeclarationIndex(root: OoxmlXmlElement, localName: 'Default' | 'Override'): number {
     let index = -1;
     for (let current = 0; current < root.children.length; current += 1) {
-        const node = root.children[current]!;
+        const node = itemAt(root.children, current);
         if (node.kind !== 'element' || node.name.namespaceUri !== OOXML_NAMESPACE.contentTypes)
             continue;
         if (localName === 'Default' && node.name.localName === 'Default')

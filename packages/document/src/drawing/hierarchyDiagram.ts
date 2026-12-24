@@ -1,5 +1,6 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
-import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '../opc/ooxml/index.js';
+import { type OoxmlElementSource, isOoxmlElement, childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '../opc/ooxml/index.js';
 
 const layoutId = 'urn:microsoft.com/office/officeart/2005/8/layout/hierarchy1';
 const maxDepth = 8;
@@ -40,8 +41,9 @@ const indexBy = (items: Element[], key: (item: Element) => string) => new Map(it
 const propertiesMatch = (node: Element | undefined, key: string, pattern: RegExp) => pattern.test(attr(node, key) ?? '');
 const role = (nodes: Element[], pattern: RegExp) => nodes.find(node => propertiesMatch(prop(node), 'presName', pattern));
 
-export function readDiagramHierarchy(model: unknown, cache: unknown, size: Size | undefined) {
-    const hierarchy = size && inspectHierarchy(model as Element, cache as Element, size);
+export function readDiagramHierarchy(model: OoxmlElementSource, cache: OoxmlElementSource | undefined, size: Size | undefined) {
+    if (!isOoxmlElement(model) || !isOoxmlElement(cache)) return;
+    const hierarchy = size && inspectHierarchy(model, cache, size);
     if (!hierarchy) return undefined;
     const hasTemplate = hierarchy.ordered.length > 1 && hierarchy.ordered.length < 85;
     return hierarchy.ordered.map(node => ({
@@ -54,11 +56,12 @@ export function readDiagramHierarchy(model: unknown, cache: unknown, size: Size 
     }));
 }
 
-export function insertDiagramHierarchyNode(model: unknown, cache: unknown, size: Size,
+export function insertDiagramHierarchyNode(model: XmlNode, cache: XmlNode, size: Size,
     command: { nodeId: string; position: 'before' | 'after' | 'child' | 'parent' },
     freshId: () => string = () => '{' + randomUUID().toUpperCase() + '}'): string {
-    const data = model as Element;
-    const drawing = cache as Element;
+    if (model.kind !== 'element' || cache.kind !== 'element') throw new Error('Missing SmartArt diagram root');
+    const data = model;
+    const drawing = cache;
     const hierarchy = inspectHierarchy(data, drawing, size);
     const selected = hierarchy?.ordered.find(node => node.id === command.nodeId);
     const parent = command.position === 'child' ? selected : selected?.parent;
@@ -67,9 +70,10 @@ export function insertDiagramHierarchyNode(model: unknown, cache: unknown, size:
     if (!hierarchy || !selected || !template || (!atRoot && (!parent || !template.connectors || parent.depth >= maxDepth))
         || (command.position === 'parent' && (!size.pptxBranchLayout || !canNest(selected))) || hierarchy.ordered.length >= 85)
         throw new Error('The selected position cannot accept a SmartArt node');
-    const points = child(data, 'ptLst')!;
-    const links = child(data, 'cxnLst')!;
-    const tree = child(drawing, 'spTree')!;
+    const points = child(data, 'ptLst');
+    const links = child(data, 'cxnLst');
+    const tree = child(drawing, 'spTree');
+    if (!points || !links || !tree) throw new Error('Incomplete SmartArt diagram');
     const layers = template.layers;
     const connector = template.connectors;
     const logical = [template.id, attr(template.input, 'parTransId'), attr(template.input, 'sibTransId')];
@@ -92,9 +96,15 @@ export function insertDiagramHierarchyNode(model: unknown, cache: unknown, size:
         if (properties) remap(properties, 'presAssocID');
         return [node, copy];
     }));
-    const copy = (value: Element) => copies.get(value)!;
+    const copy = (value: Element) => {
+        const result = copies.get(value);
+        if (!result) throw new Error('Missing SmartArt template layer');
+        return result;
+    };
+    const insertedId = names.get(template.id);
+    if (!insertedId) throw new Error('Missing SmartArt template identifier');
     const inserted: HierarchyNode = {
-        id: names.get(template.id)!, title: template.title, children: [], parent, depth: (parent?.depth ?? 0) + 1,
+        id: insertedId, title: template.title, children: [], parent, depth: (parent?.depth ?? 0) + 1,
         input: copy(template.input), presentation: copy(template.presentation),
         layers: { root: copy(layers.root), composite: copy(layers.composite), background: copy(layers.background),
             text: copy(layers.text), branch: copy(layers.branch),
@@ -122,9 +132,10 @@ export function insertDiagramHierarchyNode(model: unknown, cache: unknown, size:
     return inserted.id;
 }
 
-export function deleteDiagramHierarchyNode(model: unknown, cache: unknown, size: Size, nodeId: string): void {
-    const data = model as Element;
-    const drawing = cache as Element;
+export function deleteDiagramHierarchyNode(model: XmlNode, cache: XmlNode, size: Size, nodeId: string): void {
+    if (model.kind !== 'element' || cache.kind !== 'element') throw new Error('Missing SmartArt diagram root');
+    const data = model;
+    const drawing = cache;
     const hierarchy = inspectHierarchy(data, drawing, size);
     const selected = hierarchy?.ordered.find(node => node.id === nodeId);
     if (!hierarchy || !selected?.parent || !selected.connectors) throw new Error('The root SmartArt node must remain in the hierarchy');
@@ -137,9 +148,10 @@ export function deleteDiagramHierarchyNode(model: unknown, cache: unknown, size:
         nodeId, attr(selected.input, 'parTransId'), attr(selected.input, 'sibTransId'),
         ...[layers.root, layers.composite, layers.background, layers.text, layers.branch, connectors.point].map(id),
     ]);
-    const points = child(data, 'ptLst')!;
-    const links = child(data, 'cxnLst')!;
-    const tree = child(drawing, 'spTree')!;
+    const points = child(data, 'ptLst');
+    const links = child(data, 'cxnLst');
+    const tree = child(drawing, 'spTree');
+    if (!points || !links || !tree) throw new Error('Incomplete SmartArt diagram');
     points.children = points.children.filter(item => item.kind !== 'element' || !removed.has(id(item)));
     links.children = links.children.filter(item => item.kind !== 'element'
         || !removed.has(attr(item, 'srcId')) && !removed.has(attr(item, 'destId')));
@@ -147,10 +159,11 @@ export function deleteDiagramHierarchyNode(model: unknown, cache: unknown, size:
     paintCache(hierarchy, ordered);
 }
 
-export function changeDiagramHierarchy(model: unknown, cache: unknown, size: Size,
+export function changeDiagramHierarchy(model: XmlNode, cache: XmlNode, size: Size,
     command: { nodeId: string; direction: Direction | 'earlier' | 'later' } |
         { nodeId: string; direction: 'move'; parentId:string; index?:number }): void {
-    const hierarchy = inspectHierarchy(model as Element, cache as Element, size);
+    if (model.kind !== 'element' || cache.kind !== 'element') throw new Error('Missing SmartArt diagram root');
+    const hierarchy = inspectHierarchy(model, cache, size);
     if (!hierarchy) throw new Error('This SmartArt layout has no compatible editable hierarchy');
     const node = hierarchy.ordered.find(item => item.id === command.nodeId);
     const direction = command.direction;
@@ -319,7 +332,8 @@ function moveTarget(node: HierarchyNode, direction: Direction): HierarchyNode | 
 function writeLinks(list: HierarchyNode[]): void {
     const styleGroups = new Map<string, Element[]>();
     function register(point: Element, name: string, style?: string): void {
-        const properties = prop(point)!;
+        const properties = prop(point);
+        if (!properties) throw new Error('Missing SmartArt presentation properties');
         set(properties, 'presName', name);
         if (!style) return;
         set(properties, 'presStyleLbl', style);
@@ -374,14 +388,15 @@ function branchStyle(node: HierarchyNode): BranchStyle {
     return branchNames.find(name => name === value) ?? 'std';
 }
 
-export function setPptxDiagramBranchLayout(model: unknown, cache: unknown, size: Size, nodeId: string,
+export function setPptxDiagramBranchLayout(model: Element, cache: Element, size: Size, nodeId: string,
     style: BranchStyle): boolean {
-    const hierarchy = inspectHierarchy(model as Element, cache as Element, size);
+    const hierarchy = inspectHierarchy(model, cache, size);
     const node = hierarchy?.ordered.find(item => item.id === nodeId);
     if (!hierarchy || !node?.children.length || !size.pptxBranchLayout || !branchNames.includes(style))
         throw new Error('Select a SmartArt parent with subordinates and a supported branch layout');
     if (branchStyle(node) === style) return false;
-    const root = prop(node.layers.branch)!;
+    const root = prop(node.layers.branch);
+    if (!root) throw new Error('Missing SmartArt branch properties');
     const d = (name: string) => element(ooxmlName(root.name.prefix, name, root.name.namespaceUri));
     let variables = child(root, 'presLayoutVars');
     if (!variables) {
@@ -418,8 +433,8 @@ function branchFrames(hierarchy: Hierarchy): Map<HierarchyNode, Box> {
                 cursor = x + block.right;
                 return x;
             });
-            const middle = blocks.length ? (centers[0]! + centers.at(-1)!) / 2 : 0;
-            blocks.forEach((block,i) => shift(block, centers[i]! - middle, 1));
+            const middle = blocks.length ? (itemAt(centers, 0) + itemAt(centers, centers.length - 1)) / 2 : 0;
+            blocks.forEach((block,i) => shift(block, itemAt(centers, i) - middle, 1));
         } else {
             const lanes = style === 'hang' ? 2 : 1;
             let row = 1;
@@ -466,7 +481,7 @@ function paintCache(hierarchy: Hierarchy, ordered: HierarchyNode[]): void {
         let center: number;
         if (node.children.length) {
             const x = node.children.map(layout);
-            center = (x[0]! + x.at(-1)!) / 2;
+            center = (itemAt(x, 0) + itemAt(x, x.length - 1)) / 2;
         } else {
             center = cursor;
             cursor += pitch;
@@ -476,13 +491,17 @@ function paintCache(hierarchy: Hierarchy, ordered: HierarchyNode[]): void {
     }
     if (!custom) hierarchy.roots.forEach(layout);
     for (const node of ordered) {
-        const bounds = frames.get(node)!;
+        const bounds = frames.get(node);
+        if (!bounds) throw new Error('Missing SmartArt frame');
         place(frameOf(node.layers.backgroundShape), bounds);
         place(frameOf(node.layers.textShape), bounds);
         place(textFrame(node.layers.textShape), { x: bounds.x + 0.04 * bounds.width, y: bounds.y + 0.04 * bounds.height,
             width: bounds.width * 0.92, height: bounds.height * 0.92 });
-        if (node.parent && node.connectors) paintConnector(node.connectors.shape, frames.get(node.parent)!, bounds,
-            custom && branchStyle(node.parent) !== 'std');
+        if (node.parent && node.connectors) {
+            const parent = frames.get(node.parent);
+            if (!parent) throw new Error('Missing parent SmartArt frame');
+            paintConnector(node.connectors.shape, parent, bounds, custom && branchStyle(node.parent) !== 'std');
+        }
     }
 }
 
@@ -498,14 +517,15 @@ function paintConnector(shape: Element, parent: Box, child: Box, hanging = false
     const padding = 12_700;
     const x = Math.min(ax, bx) - padding;
     place(frameOf(shape), { x, y, width: dx + padding * 2, height: dy });
-    const path = connectorPath(shape)!;
+    const path = connectorPath(shape);
+    if (!path) throw new Error('Missing SmartArt connector path');
     set(path, 'w', Math.round(dx + padding * 2));
     set(path, 'h', Math.round(dy));
     const q = (name: string) => ooxmlName(path.name.prefix, name, path.name.namespaceUri);
-    const vertices = hanging ? [[ax-x, 0], [ax-x, dy], [bx-x, dy]]
+    const vertices: [number, number][] = hanging ? [[ax-x, 0], [ax-x, dy], [bx-x, dy]]
         : [[ax-x, 0], [ax-x, dy/2], [bx-x, dy/2], [bx-x, dy]];
     path.children = vertices.map(([px, py], index) => element(q(index === 0 ? 'moveTo' : 'lnTo'), [], [element(q('pt'), [
-        { name: ooxmlName('', 'x', ''), value: String(Math.round(px!)) },
-        { name: ooxmlName('', 'y', ''), value: String(Math.round(py!)) },
+        { name: ooxmlName('', 'x', ''), value: String(Math.round(px)) },
+        { name: ooxmlName('', 'y', ''), value: String(Math.round(py)) },
     ])]));
 }

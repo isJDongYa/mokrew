@@ -1,4 +1,4 @@
-import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
 
 type Fields = Record<string, unknown>;
 const mathNamespace = 'http://www.w3.org/1998/Math/MathML';
@@ -104,12 +104,12 @@ function equationRows(node: Fields, render: Render, edit: Editable): MathMLEleme
     const groups: MathMLElement[][] = [[]];
     for (const term of children(row).filter(item => item.name !== 'argPr')) {
       const runs = term.name === 'r' ? children(term).filter(item => item.name === 't') : [];
-      if (!runs.some(run => textOf(run).includes('&'))) { groups.at(-1)!.push(render(term)); continue }
+      if (!runs.some(run => textOf(run).includes('&'))) { itemAt(groups, groups.length - 1).push(render(term)); continue }
       for (const run of runs) {
         const text = textOf(run);
         for (const [index, fragment] of text.split('&').entries()) {
           if (index) groups.push([]);
-          if (fragment) groups.at(-1)!.push(edit(run, mathRun(fragment), text));
+          if (fragment) itemAt(groups, groups.length - 1).push(edit(run, mathRun(fragment), text));
         }
       }
     }

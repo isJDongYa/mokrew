@@ -1,5 +1,5 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 
 const svg = 'http://www.w3.org/2000/svg';
@@ -75,7 +75,7 @@ export function renderWordInk(drawing: Fields, label: string): HTMLElement {
 
   for (const trace of strokes) {
     if (trace.points.length === 1) {
-      const point = trace.points[0]!;
+      const point = itemAt(trace.points, 0);
       const dot = document.createElementNS(svg, trace.square ? 'rect' : 'circle');
       if (trace.square) {
         dot.setAttribute('x', String(x(point.x) - trace.stroke / 2));

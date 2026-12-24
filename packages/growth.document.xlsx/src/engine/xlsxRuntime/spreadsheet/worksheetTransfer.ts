@@ -1,5 +1,5 @@
 import {isList} from './array.js';
-import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlXmlElement as Tree } from '@mokrew/document/opc/ooxml/index';
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { posix as path } from 'node:path';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
@@ -23,11 +23,8 @@ const formulaNodes=new Set(['f','formula','formula1','formula2','calculatedColum
 const limits={ parts:512,bytes:32*1024*1024 };
 const cellStyleAttributes: Readonly<Record<string,string>>={ c:'s',row:'s',col:'style' };
 const rawAttr=(name:string)=>ooxmlName('',name,'');
-const children=(parent:Tree|undefined, ns:string, name:string)=>parent ? childOoxmlElements(parent,ns,name) as Tree[] : [];
+const children=(parent:Tree|undefined, ns:string, name:string)=>parent ? childOoxmlElements(parent,ns,name) : [];
 
-type XmlName={ prefix:string;localName:string;namespaceUri:string;qualifiedName:string };
-type Tree={kind:'element';name:XmlName;attributes:{name:XmlName;value:string}[];
-  children:(Tree|{kind:'text'|'cdata'|'comment'|'processingInstruction';value:string})[]};
 type DateSystem='1900'|'1904';
 type SourceWorkbook = { worksheets:ReadonlyMap<string,{opaqueSource?:boolean;tables?:readonly {name:string;displayName?:string}[]}>;
   workbook:{ properties:{dateSystem:DateSystem}; sheets:readonly {id:string;name:string;kind:string;partPath:string}[];
@@ -42,9 +39,9 @@ type TransferPart={ name:string; contentType:string; base64:string; relationship
 
 function text(node:Tree):string { return node.children.flatMap(item=>item.kind==='text'||item.kind==='cdata' ? [item.value] : []).join(''); }
 function root(xml:ReturnType<typeof parseOoxmlXml>):Tree {
-  const value=xml.children.find((element:{kind:string})=>element.kind==='element');
+  const value=xml.children.find(element=>element.kind==='element');
   if (!value) throw new Error('找不到工作表 XML 部件根元素。');
-  return value as Tree;
+  return value;
 }
 function copyBindings(element:Tree, source:Tree):void {
   for (const attr of source.attributes) if (attr.name.namespaceUri===OOXML_NAMESPACE.xmlns
@@ -142,7 +139,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
     parts.set(name,part);
     if (name.endsWith('.xml')) {
       const document=readXlsxPartTree(entries, name);
-      visitOoxmlElements(document,(element:Tree)=>{
+      visitOoxmlElements(document,element=>{
         if(formulaNodes.has(element.name.localName)){
           const original=text(element);
           inspectFormula(original);
@@ -162,7 +159,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
               const value=children(element,ns,'v')[0];
               const shared=value && sharedStrings[Number(text(value))];
               if (!strings || !shared || !value) throw new Error('工作表的共享字符串索引无效。');
-              const inline=cloneOoxmlNode(shared) as Tree;
+              const inline=cloneOoxmlNode(shared);
               inline.name=ooxmlName(inline.name.prefix,'is',ns);
               copyBindings(inline,strings);
               element.children[element.children.indexOf(value)]=inline;
@@ -191,9 +188,9 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
         for (const key of styleKeys(element)) if (differentials[key]===undefined) {
           const dxf=sourceDxfs[Number(key)];
           if (!styleRoot || !dxf) throw new Error('工作表中的差异格式索引无效。');
-          const copy=cloneOoxmlNode(dxf) as Tree;
+          const copy=cloneOoxmlNode(dxf);
           copyBindings(copy,styleRoot);
-          visitOoxmlElements(copy,(color:Tree)=>{
+          visitOoxmlElements(copy,color=>{
             if (!['color','fgColor','bgColor'].includes(color.name.localName)) return;
             const parsed=parseXlsxStyleColor(color,'worksheet copy');
             const resolved=parsed && resolveXlsxStyleColor(parsed,theme,sourceStyle?.colors);
@@ -201,7 +198,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
             for (const attr of ['theme','tint','indexed','auto']) setOoxmlAttribute(color,rawAttr(attr),undefined);
             setOoxmlAttribute(color,rawAttr('rgb'),resolved.rgb);
           });
-          differentials[key]=serializeOoxmlXml({children:[copy as OoxmlXmlNode]} as Parameters<typeof serializeOoxmlXml>[0]);
+          differentials[key]=serializeOoxmlXml({kind: 'document', declarations: [], children: [copy]});
         }
       });
       const payload=Buffer.from(serializeOoxmlXml(document));
@@ -255,7 +252,7 @@ export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:D
   for (const name of created.parts as Set<string>) {
     if (!name.endsWith('.xml')) continue;
     const document=readXlsxPartTree(entries, name);
-    visitOoxmlElements(document,(element:Tree)=>{
+    visitOoxmlElements(document,element=>{
       if (element.name.namespaceUri===transfer.namespace && name===created.partPath) {
         const attr=cellStyleAttributes[element.name.localName];
         const old=attr && getOoxmlAttribute(element,undefined,attr);

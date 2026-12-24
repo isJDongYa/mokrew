@@ -1,5 +1,5 @@
 import type { ChartCanvas } from './slide-chart-scene.js';
-import { isList, numeric, object, records, solidColor } from '@mokrew/contracts/field-values';
+import { itemAt, isList, numeric, object, records, solidColor } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { ChartSeries } from './office-chart-special.js';
 import { addChartSeriesRegion } from './slide-chart-scene.js';
@@ -71,7 +71,7 @@ function rings(ctx: ChartCanvas, rows: ChartSeries[], palette: string[], options
       ctx.beginPath(); ctx.arc(center.x, center.y, radius, start, end);
       if (innerRadius > 0) ctx.arc(center.x, center.y, innerRadius, end, start, true);
       else ctx.lineTo(center.x, center.y);
-      ctx.closePath(); ctx.fillStyle = palette[pointIndex % palette.length]!; ctx.fill();
+      ctx.closePath(); ctx.fillStyle = itemAt(palette, pointIndex % palette.length); ctx.fill();
       ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.stroke();
       scene?.push({ target: { kind: 'point', seriesIndex: series.index, pointIndex }, box,
         label: series.labels[pointIndex], shape: { center, start, end, innerRadius, radius } });
@@ -87,12 +87,12 @@ function rings(ctx: ChartCanvas, rows: ChartSeries[], palette: string[], options
     }
   }
   ctx.font = '13px sans-serif'; ctx.textAlign = 'left';
-  rows[0]!.labels.slice(0, 11).forEach((label, index) => {
+  itemAt(rows, 0).labels.slice(0, 11).forEach((label, index) => {
     const y = 60 + index * 19;
-    ctx.fillStyle = palette[index % palette.length]!; ctx.fillRect(435, y - 10, 11, 11);
+    ctx.fillStyle = itemAt(palette, index % palette.length); ctx.fillRect(435, y - 10, 11, 11);
     ctx.fillStyle = '#334052'; ctx.fillText(label, 453, y, 156);
   });
-  scene?.push({ target: { kind: 'legend' }, box: { x: 435, y: 49, width: 174, height: 19 * Math.min(11, rows[0]!.labels.length) } });
+  scene?.push({ target: { kind: 'legend' }, box: { x: 435, y: 49, width: 174, height: 19 * Math.min(11, itemAt(rows, 0).labels.length) } });
 }
 
 function xyPlot(ctx: ChartCanvas, chart: Fields, rows: ChartSeries[], palette: string[], scene?: ChartScene) {
@@ -118,7 +118,7 @@ function xyPlot(ctx: ChartCanvas, chart: Fields, rows: ChartSeries[], palette: s
         ? 23 * factor * Math.sqrt(Math.max(0, numeric(sizes[index])) / largest) : 4;
       if (!radius || center.x < frame.x || center.x > frame.x + frame.width || center.y < frame.y || center.y > frame.y + frame.height) continue;
       ctx.beginPath(); ctx.arc(center.x, center.y, radius, 0, tau);
-      ctx.globalAlpha = .7; ctx.strokeStyle = ctx.fillStyle = palette[i % palette.length]!; ctx.fill(); ctx.globalAlpha = 1; ctx.stroke();
+      ctx.globalAlpha = .7; ctx.strokeStyle = ctx.fillStyle = itemAt(palette, i % palette.length); ctx.fill(); ctx.globalAlpha = 1; ctx.stroke();
       const box = { x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius };
       boxes.push(box);
       scene?.push({ target: { kind: 'point', seriesIndex: row.index, pointIndex: index }, label: row.label, box,
@@ -129,7 +129,7 @@ function xyPlot(ctx: ChartCanvas, chart: Fields, rows: ChartSeries[], palette: s
 }
 
 function surface(ctx: ChartCanvas, rows: ChartSeries[], options: Fields, palette: string[], scene?: ChartScene) {
-  const count = rows[0]!.values.length;
+  const count = itemAt(rows, 0).values.length;
   if (count < 2 || rows.length < 2 || rows.some(row => row.values.length !== count)) return;
   const bands = isList(options.bandColors) ? options.bandColors.map(solidColor).filter(Boolean) : [];
   const colors = bands.length ? bands : palette;
@@ -139,13 +139,13 @@ function surface(ctx: ChartCanvas, rows: ChartSeries[], options: Fields, palette
   scene?.push({ target: { kind: 'plot' }, box: frame });
   // surfaceChart is the contour (top) view. Interpolate grid samples before quantising the color bands.
   for (let row = 0; row < rows.length - 1; row++) for (let col = 0; col < count - 1; col++) {
-    const near = rows[row]!.values, far = rows[row+1]!.values;
+    const near = itemAt(rows, row).values, far = itemAt(rows, row+1).values;
     const nx = Math.min(32, Math.ceil(step)), ny = Math.min(32, Math.ceil(depth));
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
       const u = (i + .5) / nx, v = (j + .5) / ny;
-      const interpolate = (values: number[]) => values[col]! * (1 - u) + values[col + 1]! * u;
+      const interpolate = (values: number[]) => itemAt(values, col) * (1 - u) + itemAt(values, col + 1) * u;
       const value = interpolate(near) * (1 - v) + interpolate(far) * v;
-      ctx.fillStyle = colors[Math.min(colors.length - 1, Math.floor((value - min) / (max - min) * colors.length))]!;
+      ctx.fillStyle = itemAt(colors, Math.min(colors.length - 1, Math.floor((value - min) / (max - min) * colors.length)));
       ctx.fillRect(x(col + i/nx), y(row + (j + 1)/ny), step/nx + .6, depth/ny + .6);
     }
   }
@@ -164,16 +164,16 @@ function surface(ctx: ChartCanvas, rows: ChartSeries[], options: Fields, palette
 }
 
 function stacked(ctx: ChartCanvas, chart: Fields, rows: ChartSeries[], palette: string[], scene?: ChartScene) {
-  const count = rows[0]!.values.length;
+  const count = itemAt(rows, 0).values.length;
   if (!count || rows.some(row => row.values.length !== count)) return;
   const horizontal = chart.direction === 'bar', percent = object(chart.plotOptions).grouping === 'percentStacked';
   const positive = new Float64Array(count), negative = new Float64Array(count), totals = new Float64Array(count);
-  if (percent) for (const row of rows) row.values.forEach((v,i) => { totals[i] = totals[i]! + Math.abs(v) });
+  if (percent) for (const row of rows) row.values.forEach((v,i) => { totals[i] = itemAt(totals, i) + Math.abs(v) });
   const bands = rows.map(row => row.values.map((value, i) => {
     const offsets = value >= 0 ? positive : negative;
-    const start = offsets[i]!;
+    const start = itemAt(offsets, i);
     offsets[i] = start + (percent ? value * 100 / (totals[i] || 1) : value);
-    return { start, end: offsets[i]! };
+    return { start, end: itemAt(offsets, i) };
   }));
   const scale = range([...negative, ...positive], records(chart.axes)[1]);
   scene?.push({ target: { kind: 'plot' }, box: frame });
@@ -182,14 +182,14 @@ function stacked(ctx: ChartCanvas, chart: Fields, rows: ChartSeries[], palette: 
   const category = (i: number) => (horizontal ? frame.y : frame.x) + (i + .5) * stride;
   const thickness = Math.min(58, stride * .7);
   for (const [r, row] of rows.entries()) {
-    const coords = bands[r]!;
+    const coords = itemAt(bands, r);
     const boxes: ChartBox[] = [];
-    ctx.fillStyle = ctx.strokeStyle = palette[r % palette.length]!;
+    ctx.fillStyle = ctx.strokeStyle = itemAt(palette, r % palette.length);
     if (chart.chartType !== 'bar') {
       ctx.beginPath();
       coords.forEach((pt, i) => ctx.lineTo(category(i), scale.y(pt.end)));
       if (chart.chartType === 'area') {
-        for (let i = count - 1; i >= 0; i--) ctx.lineTo(category(i), scale.y(coords[i]!.start));
+        for (let i = count - 1; i >= 0; i--) ctx.lineTo(category(i), scale.y(itemAt(coords, i).start));
         ctx.closePath(); ctx.fill();
       } else ctx.stroke();
     }
@@ -206,7 +206,7 @@ function stacked(ctx: ChartCanvas, chart: Fields, rows: ChartSeries[], palette: 
     if (scene) addChartSeriesRegion(scene, row.index, row.label, boxes);
   }
   ctx.fillStyle = '#354258'; ctx.textAlign = horizontal ? 'right' : 'center';
-  rows[0]!.labels.forEach((label,i) => {
+  itemAt(rows, 0).labels.forEach((label,i) => {
     if (horizontal) ctx.fillText(label, frame.x - 5, category(i) + 4, frame.x - 8);
     else ctx.fillText(label, category(i), frame.y + frame.height + 17, stride);
   });

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 export type MathSequence = readonly MathTerm[];
 export type MathTerm =
   | { kind: 'text'; value: string }
@@ -117,7 +118,7 @@ export function readUnicodeMath(source: string): MathSequence {
     let sub: MathSequence | undefined;
     let sup: MathSequence | undefined;
     while (at('_') || at('^')) {
-      const side = take()!.value;
+      const side = take()?.value;
       if (side === '_') {
         if (sub !== undefined) throw new Error('UnicodeMath subscript is repeated');
         sub = argument(depth + 1);
@@ -138,7 +139,7 @@ export function readUnicodeMath(source: string): MathSequence {
       rows.push(row);
     } while (consume('@'));
     expectToken(')');
-    const columns = rows[0]!.length;
+    const columns = itemAt(rows, 0).length;
     if (rows.length > 40 || columns > 40 || rows.some(row => row.length !== columns))
       throw new Error('UnicodeMath matrices must have equal row lengths and fit within 40 rows and columns');
     return { kind: 'matrix', rows };
@@ -168,7 +169,7 @@ export function readUnicodeMath(source: string): MathSequence {
     if (value === '■' || value === '\\matrix') return matrix(depth + 1);
     if (value === '\\overbar' || value === '\\underbar') {
       while (space()) { /* Permit a space after the keyword. */ }
-      return { kind: 'accent', mark: words.get(value.slice(1))!, body: enclosed(depth + 1) };
+      return { kind: 'accent', mark: value === '\\overbar' ? '¯' : '_', body: enclosed(depth + 1) };
     }
     if (operators.has(value)) {
       const { sub, sup } = scriptArgs(depth + 1);
@@ -213,18 +214,20 @@ export function readUnicodeMath(source: string): MathSequence {
 function tokenize(source: string): Token[] {
   const tokens: Token[] = [];
   for (let index = 0; index < source.length;) {
-    const char = String.fromCodePoint(source.codePointAt(index)!);
+    const code = source.codePointAt(index);
+    if (code === undefined) break;
+    const char = String.fromCodePoint(code);
     if (char === '"') {
       const end = /^"((?:[^"\\]|\\["\\])*)"/u.exec(source.slice(index));
       if (!end) throw new Error('UnicodeMath quoted text is not closed');
-      tokens.push({ value: end[1]!.replace(/\\(["\\])/gu, '$1'), literal: true });
+      tokens.push({ value: itemAt(end, 1).replace(/\\(["\\])/gu, '$1'), literal: true });
       index += end[0].length;
       continue;
     }
     if (char === '\\') {
       const command = /^\\([A-Za-z]+) */u.exec(source.slice(index));
       if (command) {
-        const keyword = command[1]!;
+        const keyword = itemAt(command, 1);
         const supported = Object.hasOwn(symbols, keyword) ? symbols[keyword] : undefined;
         if (!supported && !['sqrt','matrix'].includes(keyword) && !words.has(keyword))
           throw new Error('Unsupported UnicodeMath keyword \\' + keyword);

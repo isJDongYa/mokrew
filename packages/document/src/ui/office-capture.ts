@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -64,7 +65,7 @@ export async function openOfficeCapture(app: Workbench, options: CaptureOptions)
     if (shape.value === 'ellipse') path.ellipse(x + width / 2, y + height / 2, width / 2, height / 2, 0, 0, Math.PI * 2);
     else if (shape.value === 'rounded') path.roundRect(x, y, width, height, Math.min(width, height) / 6);
     else if (shape.value === 'free' && points.length) {
-      path.moveTo(points[0]!.x, points[0]!.y);
+      path.moveTo(itemAt(points, 0).x, itemAt(points, 0).y);
       for (const p of points) path.lineTo(p.x, p.y);
       path.closePath();
     } else path.rect(x, y, width, height);
@@ -121,7 +122,7 @@ export async function openOfficeCapture(app: Workbench, options: CaptureOptions)
   const undo = button(local(['撤销截图标注', 'Undo screenshot annotation']), () => { changes.pop(); clearText(); redraw() }, 'undo-2');
   ribbon.append(...actions, shape, undo, text);
   shape.addEventListener('change', () => {
-    actions[0]!.click();
+    itemAt(actions, 0).click();
     outline = [];
     clearText();
     redraw();
@@ -131,13 +132,15 @@ export async function openOfficeCapture(app: Workbench, options: CaptureOptions)
     const composed = element('canvas');
     composed.width = bitmap.width;
     composed.height = bitmap.height;
-    const paint = composed.getContext('2d')!;
+    const paint = composed.getContext('2d');
+    if (!paint) throw new Error('Screenshot canvas is unavailable');
     paint.drawImage(bitmap, 0, 0);
     for (const operation of changes) paintMark(paint, operation);
     const result = element('canvas');
     result.width = crop.width;
     result.height = crop.height;
-    const clipped = result.getContext('2d')!;
+    const clipped = result.getContext('2d');
+    if (!clipped) throw new Error('Screenshot canvas is unavailable');
     clipped.translate(-crop.x, -crop.y);
     clipped.clip(boundary(crop, outline), 'evenodd');
     clipped.drawImage(composed, 0, 0);
@@ -218,7 +221,7 @@ export async function openOfficeCapture(app: Workbench, options: CaptureOptions)
       if (pointer.pointerId !== event.pointerId) return;
       const b = locate(pointer);
       if (kind === 'crop' && shape.value === 'free') {
-        const last = points[points.length - 1]!;
+        const last = itemAt(points, points.length - 1);
         if (points.length < 4000 && (last.x !== b.x || last.y !== b.y)) points.push(b);
         activeOutline = points;
         const xs = points.map(p => p.x);
@@ -237,7 +240,7 @@ export async function openOfficeCapture(app: Workbench, options: CaptureOptions)
       if (pointer.type === 'pointerup') {
         update(pointer);
         if (selection && selection.width > 3 && selection.height > 3 && (!activeOutline ||
-          points.length >= 3 && points.some(p => Math.abs((p.x - a.x) * (points[1]!.y - a.y) - (p.y - a.y) * (points[1]!.x - a.x)) > 1))) {
+          points.length >= 3 && points.some(p => Math.abs((p.x - a.x) * (itemAt(points, 1).y - a.y) - (p.y - a.y) * (itemAt(points, 1).x - a.x)) > 1))) {
           clearText();
           scan = initial?.readText === true;
           crop = selection;
@@ -282,7 +285,7 @@ function paintMark(surface: CanvasRenderingContext2D, operation: Mark): void {
     surface.fillText(operation.text, operation.point.x, operation.point.y);
   } else if (operation.kind === 'pen') {
     surface.beginPath();
-    surface.moveTo(operation.points[0]!.x, operation.points[0]!.y);
+    surface.moveTo(itemAt(operation.points, 0).x, itemAt(operation.points, 0).y);
     for (const point of operation.points.slice(1)) surface.lineTo(point.x, point.y);
     surface.stroke();
   } else {
@@ -303,7 +306,9 @@ function paintMark(surface: CanvasRenderingContext2D, operation: Mark): void {
       const patch = element('canvas');
       patch.width = Math.max(1, Math.ceil(box.width / 14));
       patch.height = Math.max(1, Math.ceil(box.height / 14));
-      patch.getContext('2d')!.drawImage(surface.canvas, box.x, box.y, box.width, box.height, 0, 0, patch.width, patch.height);
+      const patchContext = patch.getContext('2d');
+      if (!patchContext) throw new Error('Screenshot canvas is unavailable');
+      patchContext.drawImage(surface.canvas, box.x, box.y, box.width, box.height, 0, 0, patch.width, patch.height);
       surface.imageSmoothingEnabled = false;
       surface.clearRect(box.x, box.y, box.width, box.height);
       surface.drawImage(patch, 0, 0, patch.width, patch.height, box.x, box.y, box.width, box.height);

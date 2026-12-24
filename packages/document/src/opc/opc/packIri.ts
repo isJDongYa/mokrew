@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 // ECMA-376 Part 2 §§6.2.2, 7.2.5 and 7.3. ZIP item names encode non-ASCII
 // characters, but reserved ASCII escapes are significant in the logical name.
 function unsafe(path: string): never {
@@ -11,11 +12,11 @@ function logicalSegment(value: string): string {
   const segment = value.replace(escapedNonAscii, encoded => decodeURIComponent(encoded));
   if (invalidLiteral.test(segment)) unsafe(value);
   for (const char of segment) {
-    const point = char.codePointAt(0)!;
-    if ((point & 0xffff) > 0xfffd) unsafe(value);
+    const point = char.codePointAt(0);
+    if (point === undefined || (point & 0xffff) > 0xfffd) unsafe(value);
   }
   for (const match of segment.matchAll(/%([\da-fA-F]{2})/gu)) {
-    const octet = Number.parseInt(match[1]!,16);
+    const octet = Number.parseInt(itemAt(match, 1),16);
     if (octet < 32 || octet === 127 || /[a-zA-Z0-9._~\/\\-]/u.test(String.fromCharCode(octet))) unsafe(value);
   }
   return segment;
@@ -35,7 +36,7 @@ export function packPartKey(path: string) {
 export const packPiece = /^(.*)\/\[(0|[1-9]\d*)\]\.([lL][aA][sS][tT]\.)?[pP][iI][eE][cC][eE]$/u;
 export function packItemKey(path: string) {
   const piece = packPiece.exec(path);
-  const prefix = piece ? piece[1]! : path;
+  const prefix = piece ? itemAt(piece, 1) : path;
   const key = prefix.startsWith('[') && foldAscii(prefix)==='[content_types].xml' ? '[content_types].xml' : packPartKey(prefix);
   return piece ? key+foldAscii(path.slice(prefix.length)) : key;
 }
@@ -45,7 +46,7 @@ export function packItemKey(path: string) {
 export function assertPackPartHierarchy(paths: Iterable<string>) {
   const sorted = Array.from(paths,path=>packItemKey(path)+'/').sort();
   for (let i=1;i<sorted.length;i++) {
-    if (sorted[i]!.startsWith(sorted[i-1]!)) throw new Error('Derivable OPC part name: '+sorted[i]!.slice(0,-1));
+    if (itemAt(sorted, i).startsWith(itemAt(sorted, i-1))) throw new Error('Derivable OPC part name: '+itemAt(sorted, i).slice(0,-1));
   }
 }
 
@@ -59,7 +60,7 @@ export function resolvePackTarget(source:string, target:string) {
   const rest = target.slice(path.length);
   if (invalidSuffix(rest)) invalid();
   if (!path) return source && target ? source+rest : invalid();
-  if (path.split('/',1)[0]!.includes(':') || /(?:^|\/)\.{1,2}$/u.test(path)) invalid();
+  if (itemAt(path.split('/',1), 0).includes(':') || /(?:^|\/)\.{1,2}$/u.test(path)) invalid();
   const absolute = path[0]==='/';
   const parts = absolute || !source ? [] : source.split('/').slice(0,-1);
   for (const segment of (absolute ? path.slice(1) : path).split('/')) {
@@ -88,7 +89,7 @@ function packageIri(value:string) {
 // §6.3.4 specifies percent-encoding ':' (3A). Some printings use %3c
 // in their examples instead. Accept the latter spelling on read only.
 export function composePackIri(location:string, part:string) {
-  const original=packageIri(location.split('#',1)[0]!);
+  const original=packageIri(itemAt(location.split('#',1), 0));
   if (part && part!=='/') {
     if (!part.startsWith('/')) unsafe(part);
     packPartKey(part.slice(1));
@@ -98,8 +99,8 @@ export function composePackIri(location:string, part:string) {
 
 export function parsePackIri(value:string) {
   const match=/^pack:\/\/([^/?#]+)(\/[^?#]*)?(\?[^#]*)?(#.*)?$/iu.exec(value);
-  if (!match || invalidSuffix(value) || /[:@]/u.test(match[1]!)) throw new Error('Invalid OPC pack IRI');
-  const location=packageIri(match[1]!.replaceAll(',','/').replace(/%([\da-fA-F]{2})/gu,(raw,code: string)=>{
+  if (!match || invalidSuffix(value) || /[:@]/u.test(itemAt(match, 1))) throw new Error('Invalid OPC pack IRI');
+  const location=packageIri(itemAt(match, 1).replaceAll(',','/').replace(/%([\da-fA-F]{2})/gu,(raw,code: string)=>{
     const byte=Number.parseInt(code,16);
     if (byte===0x3c) return ':';
     return byte<128 ? String.fromCharCode(byte) : raw;

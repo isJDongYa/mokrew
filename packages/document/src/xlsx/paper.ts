@@ -3,8 +3,9 @@
 type Stock = readonly [id: number, name: string, width: number, height: number];
 const inches = (id: number, name: string, width: number, height: number): Stock =>
   [id, name, width * 25.4, height * 25.4];
+const letter = inches(1,'Letter',8.5,11);
 export const sheetPaperSizes: readonly Stock[] = [
-  inches(1,'Letter',8.5,11), inches(2,'Letter Small',8.5,11), inches(3,'Tabloid',11,17),
+  letter, inches(2,'Letter Small',8.5,11), inches(3,'Tabloid',11,17),
   inches(4,'Ledger',17,11), inches(5,'Legal',8.5,14), inches(6,'Statement',5.5,8.5),
   inches(7,'Executive',7.25,10.5), [8,'A3',297,420], [9,'A4',210,297], [10,'A4 Small',210,297],
   [11,'A5',148,210], [12,'B4',250,353], [13,'B5',176,250], inches(14,'Folio',8.5,13),
@@ -64,8 +65,8 @@ export function sheetPaperDimensions(setup: {
   // A single measure cannot identify custom stock. Preserve it on the source
   // without mixing it with the other dimension of a different paper size.
   const custom = customWidth !== undefined && customHeight !== undefined;
-  let width = custom ? customWidth : (stock ?? byId.get(1)!)[2];
-  let height = custom ? customHeight : (stock ?? byId.get(1)!)[3];
+  let width = custom ? customWidth : (stock ?? letter)[2];
+  let height = custom ? customHeight : (stock ?? letter)[3];
   if (setup.orientation === 'landscape' && width < height || setup.orientation === 'portrait' && width > height) {
     [width, height] = [height, width];
   }

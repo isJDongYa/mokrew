@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 type Fields = Record<string, unknown>;
 
 export type ClipboardRun = { text: string; symbol?:{codePoint:number; fontFamily:string; extended?:boolean}; href?: string; format?: Fields; named?: { name: string; format: Fields; direct?: Fields }; styleId?: string; paragraphBreak?: boolean };
@@ -15,7 +16,7 @@ export function allowedFormat(format: Fields): Fields {
       if (typeof value === 'string' && value.trim() && value.length <= 255 && !/[\u0000-\u001f]/u.test(value)) clean[key] = value.trim();
     } else if (key === 'fontSize' || key === 'complexScriptFontSize' || key === 'characterSpacing') {
       const bounds = key === 'characterSpacing' ? [-1584,1584] : [1,1638];
-      if (typeof value === 'number' && value >= bounds[0]! && value <= bounds[1]!) clean[key] = value;
+      if (typeof value === 'number' && value >= itemAt(bounds, 0) && value <= itemAt(bounds, 1)) clean[key] = value;
     } else if (key === 'color') {
       if (typeof value === 'string' && /^#?[\da-f]{6}$/iu.test(value)) clean[key] = value.replace(/^#/u,'').toUpperCase();
     } else if (key === 'underlineStyle') {

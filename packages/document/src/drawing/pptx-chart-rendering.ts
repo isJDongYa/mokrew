@@ -1,6 +1,6 @@
 import type { ChartCanvas } from './slide-chart-scene.js';
 import { chartConnections, chartStatistics, paintChartStatistics } from './pptx-chart-line-features.js';
-import { isList, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, isList, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { addChartSeriesRegion, chartBoxIntersection, chartBoxUnion, chartManualPosition, chartTextAtLayout, chartTextBox } from './slide-chart-scene.js';
 import type { ChartBox, ChartElement, ChartRegion, ChartScene } from './slide-chart-scene.js';
@@ -106,7 +106,7 @@ function paintDataTable(
 // once: the canvas and the pointer use the very same clipped line segments.
 function seriesLine(context: ChartCanvas, item: Series, smooth: boolean, plot: ChartBox,
   mapX: (index: number) => number, mapY: (value: number) => number, scene?: ChartScene) {
-  const y = (index: number) => mapY(item.values[index]!);
+  const y = (index: number) => mapY(itemAt(item.values, index));
   const next = (index: number) => {
     while (++index < item.values.length && item.missing?.has(index)) { /* omit gaps */ }
     return index;
@@ -212,21 +212,21 @@ export function paintPptxChart(
   const linePlot = appearance.plot === 'line';
   const models = records(appearance.series);
   const ink = (index: number) => {
-    const model = models.find(s => s.index === series[index]!.index);
+    const model = models.find(s => s.index === itemAt(series, index).index);
     const explicit = solidColor(model?.fillColor ?? model?.fillPaint);
     if (explicit) return explicit;
     // c:order sets the visual order. Theme colors follow c:idx even
     // when another series moves or is filtered out.
-    const identity = series[index]!.index;
+    const identity = itemAt(series, index).index;
     const source = Number.isSafeInteger(identity) && identity >= 0 ? identity : index;
     if (appearance.style === 11 || appearance.style === 27) {
-      const base = (solidColor(theme.accent1) || colors[0]!).slice(1);
+      const base = (solidColor(theme.accent1) || itemAt(colors, 0)).slice(1);
       const amount = Math.min(.75, source * .36);
       return '#' + [0, 2, 4].map(at => Math.round(parseInt(base.slice(at, at + 2), 16) * (1 - amount)
         + 255 * amount).toString(16).padStart(2, '0')).join('');
     }
-    return palette.length ? palette[source % palette.length]!
-      : solidColor(theme['accent' + (source % colors.length + 1)]) || colors[source % colors.length]!;
+    return palette.length ? itemAt(palette, source % palette.length)
+      : solidColor(theme['accent' + (source % colors.length + 1)]) || itemAt(colors, source % colors.length);
   };
   const fill = (index: number, from: number, to: number) => {
     const color = ink(index);
@@ -398,7 +398,7 @@ export function paintPptxChart(
     const natural = scene || label.layout ? chartBoxUnion(lines.map((line, index) =>
       chartTextBox(context, line, label.x, label.y - (lines.length - 1 - index) * 12, label.max))) : undefined;
     const located = natural && chartManualPosition(natural, label.layout);
-    const dx = located ? located.x - natural!.x : 0, dy = located ? located.y - natural!.y : 0;
+    const dx = located ? located.x - natural.x : 0, dy = located ? located.y - natural.y : 0;
     lines.forEach((line,i) => context.fillText(line,label.x + dx,label.y + dy-(lines.length-1-i)*12,label.max));
     if (scene && label.target && natural && located) scene.push({ target: label.target, box: { ...natural, ...located }, label: label.text, movable: true });
   }
@@ -423,7 +423,7 @@ export function paintPptxChart(
     const natural = text && { x: x + text.y, y: y - text.x - text.width, width: text.height, height: text.width };
     const point = natural && chartManualPosition(natural, titleLayouts.value);
     context.save();
-    context.translate(x + (point ? point.x - natural!.x : 0), y + (point ? point.y - natural!.y : 0));
+    context.translate(x + (point ? point.x - natural.x : 0), y + (point ? point.y - natural.y : 0));
     context.rotate(-Math.PI/2);
     context.fillText(titleY,0,0,bottom-top);
     context.restore();
@@ -438,12 +438,12 @@ export function paintPptxChart(
     const y = sideLegend ? (position === 'tr' ? top + 8 : (top+bottom)/2 - (series.length-1)*8) + i*16
       : position === 't' ? 52 : height-12;
     const entry = { x: xLegend, y, item };
-    if (!sideLegend) xLegend += lengths[i]!;
+    if (!sideLegend) xLegend += itemAt(lengths, i);
     return entry;
   });
-  const legendBox = chartBoxUnion(legendEntries.map(({ x, y }, i) => ({ x, y: y - 11, width: lengths[i]!, height: 15 })));
+  const legendBox = chartBoxUnion(legendEntries.map(({ x, y }, i) => ({ x, y: y - 11, width: itemAt(lengths, i), height: 15 })));
   const location = legendBox && chartManualPosition(legendBox, legend.layout);
-  const dx = location ? location.x - legendBox!.x : 0, dy = location ? location.y - legendBox!.y : 0;
+  const dx = location ? location.x - legendBox.x : 0, dy = location ? location.y - legendBox.y : 0;
   for (const [i, entry] of legendEntries.entries()) {
     const x = entry.x + dx, y = entry.y + dy;
     context.fillStyle = fill(i,y+3,y-7);

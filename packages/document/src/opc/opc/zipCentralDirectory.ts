@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 export class OoxmlZipDirectoryError extends Error {
   readonly code = 'ooxml-zip-central-directory';
   constructor(readonly offset: number) {
@@ -76,7 +77,7 @@ export function zipDirectory(input: Uint8Array, limits?: { maxPartUncompressedBy
     const localWide = number(at + 18) === 0xffffffff || number(at + 22) === 0xffffffff;
     const [plain, packed] = sizes(at + 30 + entry.nameLength, word(at + 28), [number(at + 22), number(at + 18)], name);
     const matches = (actual: number, expected: number) => actual === expected || (defers && actual === 0);
-    if (!matches(number(at + 14), checksum) || !matches(plain!, originalSize) || !matches(packed!, compressedSize))
+    if (plain === undefined || packed === undefined || !matches(number(at + 14), checksum) || !matches(plain, originalSize) || !matches(packed, compressedSize))
       throw new Error('OOXML ZIP checksum or length does not match for part ' + name);
     const end = payload.byteOffset - input.byteOffset + payload.length;
     if (!defers) return end;
@@ -141,8 +142,9 @@ export function zipDirectory(input: Uint8Array, limits?: { maxPartUncompressedBy
     const fields = [number(position + 24), number(position + 20), number(position + 42)];
     const [originalSize, compressedSize, localOffset] = verifyHeaders
       ? sizes(nameOffset + nameLength, extraLength, fields, name) : fields;
+    if (originalSize === undefined || compressedSize === undefined || localOffset === undefined) return invalid(position);
     const entry = { checksum: number(position + 16), flags, compression: word(position + 10),
-      compressedSize: compressedSize!, originalSize: originalSize!, localOffset: localOffset!,
+      compressedSize, originalSize, localOffset,
       nameOffset, nameLength, directoryOffset, name };
     if (limits && !name.endsWith('/')) {
       if (++files > limits.maxEntries)
@@ -159,7 +161,7 @@ export function zipDirectory(input: Uint8Array, limits?: { maxPartUncompressedBy
     if (position !== directoryEnd) invalid(position);
     ranges.sort((a, b) => a.start - b.start);
     for (const [i, range] of ranges.entries()) {
-      if (i && range.start < ranges[i - 1]!.end) throw new Error('Overlapping OOXML ZIP member: ' + range.name);
+      if (i && range.start < itemAt(ranges, i - 1).end) throw new Error('Overlapping OOXML ZIP member: ' + range.name);
     }
   }
   return entries;

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   OoxmlDraftEntries, OoxmlEntrySource, OoxmlPackageModel, OoxmlXmlDocument, OoxmlXmlElement,
   OoxmlXmlNode, OoxmlXmlParent,
@@ -20,19 +21,22 @@ const signatureMedia = {
     signature: 'application/vnd.openxmlformats-package.digital-signature-xmlsignature+xml',
     certificate: 'application/vnd.openxmlformats-package.digital-signature-certificate',
 };
-function hasRole(model: OoxmlPackageModel, part: string, role: string) {
-    return ooxmlContentTypeForPart(model.contentTypes, part)?.toLowerCase() === signatureMedia[role as keyof typeof signatureMedia];
+function signatureRole(role: string): role is keyof typeof signatureMedia {
+    return Object.hasOwn(signatureMedia, role);
+}
+function hasRole(model: OoxmlPackageModel, part: string, role: keyof typeof signatureMedia) {
+    return ooxmlContentTypeForPart(model.contentTypes, part)?.toLowerCase() === signatureMedia[role];
 }
 
 export function removeOoxmlDigitalSignatures(entries: OoxmlDraftEntries, model = parseOoxmlPackageModel(entries), xmlParts?: OoxmlPartDrafts & { delete(path: string): boolean }) {
-    const signatureTargets = new Set();
+    const signatureTargets = new Set<string>();
     const relationshipRemovals: { sourcePart: string; removeIds: string[] }[] = [];
     for (const relationshipSet of model.relationshipSets) {
         const removeIds: string[] = [];
         for (const relationship of relationshipSet.relationships) {
             if (!relationship.type.startsWith(DIGITAL_SIGNATURE_RELATIONSHIP_PREFIX)) continue;
             const role = relationship.type.slice(DIGITAL_SIGNATURE_RELATIONSHIP_PREFIX.length);
-            if (!Object.hasOwn(signatureMedia, role)) continue;
+            if (!signatureRole(role)) continue;
             removeIds.push(relationship.id);
             if (relationship.targetMode !== 'Internal') continue;
             const part = partPathWithoutSuffix(relationship.resolvedTarget);
@@ -46,7 +50,7 @@ export function removeOoxmlDigitalSignatures(entries: OoxmlDraftEntries, model =
     if (signatureTargets.size === 0 && relationshipRemovals.length === 0) {
         return Object.freeze({ changed: false, changedParts: Object.freeze([]) });
     }
-    const changedParts = new Set();
+    const changedParts = new Set<string>();
     for (const { sourcePart, removeIds } of relationshipRemovals) {
         if (sourcePart && signatureTargets.has(sourcePart))
             continue;
@@ -56,9 +60,9 @@ export function removeOoxmlDigitalSignatures(entries: OoxmlDraftEntries, model =
     }
     const current = xmlParts ?? entries;
     for (const partPath of signatureTargets) {
-        if (current.delete(partPath as string))
+        if (current.delete(partPath))
             changedParts.add(partPath);
-        const relationshipPart = relationshipPartForSource(partPath as string);
+        const relationshipPart = relationshipPartForSource(partPath);
         if (current.delete(relationshipPart))
             changedParts.add(relationshipPart);
     }
@@ -112,9 +116,9 @@ for (const digest of ['sha256', 'sha384', 'sha512']) {
 const element = (parent: OoxmlXmlParent | undefined, name: string, namespace = XML_SIGNATURE) => parent && childOoxmlElements(parent, namespace, name)[0];
 const attribute = (node: OoxmlXmlElement, name: string) => getOoxmlAttribute(node, '', name);
 const textValue = (node: OoxmlXmlElement | undefined) => node?.children.filter(item => item.kind === 'text' || item.kind === 'cdata').map(item => item.value).join('').trim();
-const algorithm = (node: OoxmlXmlElement | undefined) => attribute(node!, 'Algorithm');
+const algorithm = (node: OoxmlXmlElement | undefined) => node && attribute(node, 'Algorithm');
 const canonicalMethod = (value: string | undefined) => value === C14N || value === C14N_WITH_COMMENTS;
-const order = (left: string | undefined, right: string | undefined) => left! < right! ? -1 : left === right ? 0 : 1;
+const order = (left: string, right: string) => left < right ? -1 : left === right ? 0 : 1;
 
 export function inspectOoxmlDigitalSignatures(entries: OoxmlEntrySource, model = parseOoxmlPackageModel(entries)) {
     const relationships = new Map(model.relationshipSets.map(set => [set.sourcePart, set.relationships]));
@@ -122,7 +126,7 @@ export function inspectOoxmlDigitalSignatures(entries: OoxmlEntrySource, model =
         .filter(rel => rel.targetMode === 'Internal' && rel.type === DIGITAL_SIGNATURE_RELATIONSHIP_PREFIX + role)
         .map(rel => partPathWithoutSuffix(rel.resolvedTarget));
     const origins = internal('', 'origin');
-    const seen = new Set();
+    const seen = new Set<string>();
     const signatures: ((ReturnType<typeof inspectSignature> & { origin: string })
         | { origin?: string; part?: string; status: 'invalid' | 'unavailable'; reason: string })[] = [];
     for (const origin of origins) {
@@ -134,7 +138,7 @@ export function inspectOoxmlDigitalSignatures(entries: OoxmlEntrySource, model =
             try {
                 const certificateParts = internal(part, 'certificate');
                 const reason = origins.length !== 1 ? 'multiple-origins'
-                    : !hasRole(model, origin, 'origin') || entries.get(origin)!.byteLength !== 0 ? 'invalid-origin'
+                    : !hasRole(model, origin, 'origin') || entries.get(origin)?.byteLength !== 0 ? 'invalid-origin'
                     : !hasRole(model, part, 'signature') ? 'invalid-signature-part'
                     : certificateParts.some(path => !hasRole(model, path, 'certificate')) ? 'invalid-certificate-part' : undefined;
                 if (reason) signatures.push({ origin, part, status: 'invalid', reason });
@@ -156,11 +160,11 @@ function inspectSignature(entries: OoxmlEntrySource, model: OoxmlPackageModel, p
     const objects = root ? childOoxmlElements(root, XML_SIGNATURE, 'Object') : [];
     const packageObject = objects.find(node => attribute(node, 'Id') === 'idPackageObject');
     const manifest = element(packageObject, 'Manifest');
-    if (!root || !signedInfo || !manifest) throw new Error('Package signature metadata is incomplete');
+    if (!root || !signedInfo || !packageObject || !manifest) throw new Error('Package signature metadata is incomplete');
     const signedObjects = childOoxmlElements(signedInfo, XML_SIGNATURE, 'Reference');
     const manifestRefs = childOoxmlElements(manifest, XML_SIGNATURE, 'Reference');
     const packageReferences = signedObjects.filter(node => attribute(node, 'URI') === '#idPackageObject');
-    const objectChildren = childOoxmlElements(packageObject!);
+    const objectChildren = childOoxmlElements(packageObject);
     if (packageReferences.length !== 1 || objects.filter(node => attribute(node, 'Id') === 'idPackageObject').length !== 1
         || childOoxmlElements(root, XML_SIGNATURE, 'SignedInfo').length !== 1
         || childOoxmlElements(root, XML_SIGNATURE, 'SignatureValue').length !== 1
@@ -179,18 +183,18 @@ function inspectSignature(entries: OoxmlEntrySource, model: OoxmlPackageModel, p
     const keyInfo = element(root, 'KeyInfo');
     const embedded = keyInfo ? childOoxmlElements(keyInfo, XML_SIGNATURE, 'X509Data')
         .flatMap(data => childOoxmlElements(data, XML_SIGNATURE, 'X509Certificate')).map(textValue) : [];
-    for (const encoded of embedded) certificates.push(certificateRecord(part, decodeBase64(encoded!), encoded));
+    for (const encoded of embedded) certificates.push(certificateRecord(part, decodeBase64(encoded), encoded));
     const method = algorithm(element(signedInfo, 'CanonicalizationMethod'));
     const signatureMethod = algorithm(element(signedInfo, 'SignatureMethod'));
-    const signatureAlgorithm = signatureAlgorithms.get(signatureMethod!);
-    const signatureValue = decodeBase64(textValue(element(root, 'SignatureValue'))!);
+    const signatureAlgorithm = signatureMethod && signatureAlgorithms.get(signatureMethod);
+    const signatureValue = decodeBase64(textValue(element(root, 'SignatureValue')));
     const objectResults = signedObjects.map(node => {
         const id = attribute(node, 'URI')?.match(/^#([^/]+)$/u)?.[1];
         const nodes = objects.filter(object => attribute(object, 'Id') === id);
         if (nodes.length !== 1 || !id) return 'unavailable';
         const transforms = referenceTransforms(node);
         if (transforms.length > 1 || transforms.length === 1 && !canonicalMethod(algorithm(transforms[0]))) return 'unavailable';
-        return checkDigest(node, canonicalXml(nodes[0]!, [root], algorithm(transforms[0]) === C14N_WITH_COMMENTS));
+        return checkDigest(node, canonicalXml(itemAt(nodes, 0), [root], algorithm(transforms[0]) === C14N_WITH_COMMENTS));
     });
     let verification = 'unavailable';
     if (signatureAlgorithm && canonicalMethod(method) && signatureValue) {
@@ -201,12 +205,15 @@ function inspectSignature(entries: OoxmlEntrySource, model: OoxmlPackageModel, p
         const candidates = inline.length ? inline : certificates.filter(cert => cert.certificate);
         if (candidates.length) {
             verification = candidates.some(({ certificate }) => {
-                const key = certificate!.publicKey;
-                if (signatureMethod!.includes('#ecdsa-')) {
-                    if (key.asymmetricKeyType !== 'ec' || !['prime256v1', 'secp384r1', 'secp521r1'].includes(key.asymmetricKeyDetails!.namedCurve!)) return false;
+                if (!certificate) return false;
+                const key = certificate.publicKey;
+                const details = key.asymmetricKeyDetails;
+                if (!details) return false;
+                if (signatureMethod.includes('#ecdsa-')) {
+                    if (key.asymmetricKeyType !== 'ec' || !['prime256v1', 'secp384r1', 'secp521r1'].includes(details.namedCurve ?? '')) return false;
                     return verify(signatureAlgorithm, input, { key, dsaEncoding: 'ieee-p1363' }, signatureValue);
                 }
-                return key.asymmetricKeyType === 'rsa' && key.asymmetricKeyDetails!.modulusLength! >= 1024
+                return key.asymmetricKeyType === 'rsa' && details.modulusLength !== undefined && details.modulusLength >= 1024
                     && verify(signatureAlgorithm, input, key, signatureValue);
             }) ? 'match' : 'mismatch';
         }
@@ -230,7 +237,7 @@ function certificateRecord(part: string, bytes: Uint8Array | undefined, encoded?
     }
 }
 
-function decodeBase64(encoded: string) {
+function decodeBase64(encoded: string | undefined) {
     const value = encoded?.replace(/\s/gu, '');
     return value && /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(value) ? Buffer.from(value, 'base64') : undefined;
 }
@@ -245,7 +252,7 @@ function inspectPartReference(entries: OoxmlEntrySource, model: OoxmlPackageMode
     const match = /^\/([^?#]+)\?ContentType=([^#]+)$/u.exec(uri ?? '');
     const transforms = referenceTransforms(node);
     const methods = transforms.map(algorithm);
-    const relTransform = methods.findIndex(method => relationshipTransforms.has(method!));
+    const relTransform = methods.findIndex(method => method !== undefined && relationshipTransforms.has(method));
     let part: string | undefined;
     let selectedIds: (string | undefined)[] | undefined;
     let selectedTypes: (string | undefined)[] | undefined;
@@ -255,10 +262,10 @@ function inspectPartReference(entries: OoxmlEntrySource, model: OoxmlPackageMode
         assertOpcPartName('/' + match[1]);
         part = lookup(match[1]);
         const actualType = part && ooxmlContentTypeForPart(model.contentTypes, part);
-        if (!part || actualType?.toLowerCase() !== decodeURIComponent(match[2]!).toLowerCase()) status = 'mismatch';
+        if (!part || actualType?.toLowerCase() !== decodeURIComponent(itemAt(match, 2)).toLowerCase()) status = 'mismatch';
         else if (relTransform === 0 && methods.length === 2 && canonicalMethod(methods[1])
             && actualType.toLowerCase() === 'application/vnd.openxmlformats-package.relationships+xml' && part.toLowerCase().endsWith('.rels')) {
-            const transform = transforms[0]!;
+            const transform = itemAt(transforms, 0);
             selectedIds = childOoxmlElements(transform, PACKAGING_SIGNATURE, 'RelationshipReference')
                 .map(node => attribute(node, 'SourceId'));
             selectedTypes = childOoxmlElements(transform, PACKAGING_SIGNATURE, 'RelationshipsGroupReference')
@@ -279,23 +286,31 @@ function inspectPartReference(entries: OoxmlEntrySource, model: OoxmlPackageMode
 }
 
 function checkDigest(node: OoxmlXmlElement, bytes: string | Uint8Array | undefined) {
-    const digest = digestAlgorithms.get(algorithm(element(node, 'DigestMethod'))!);
-    const expected = decodeBase64(textValue(element(node, 'DigestValue'))!);
+    const method = algorithm(element(node, 'DigestMethod'));
+    const digest = method && digestAlgorithms.get(method);
+    const expected = decodeBase64(textValue(element(node, 'DigestValue')));
     if (!digest || !expected) return 'unavailable';
-    return createHash(digest).update(bytes!).digest().equals(expected) ? 'match' : 'mismatch';
+    if (bytes === undefined) return 'mismatch';
+    return createHash(digest).update(bytes).digest().equals(expected) ? 'match' : 'mismatch';
 }
 
-export function relationshipTransform(xml: string, ids: (string)[], types: (string | undefined)[]) {
+export function requiredRelationshipAttribute(node: OoxmlXmlElement, name: 'Id' | 'Type') {
+    const value = attribute(node, name);
+    if (!value) throw new Error('Missing signed relationship ' + name);
+    return value;
+}
+
+function relationshipTransform(xml: string, ids: string[], types: string[]) {
     const known = new Set([RELATIONSHIPS, 'http://schemas.openxmlformats.org/markup-compatibility/2006']);
     const source = processMarkupCompatibility(parseOoxmlXml(xml, 'signed Relationships'), known, { ignorePreservation: true });
     const root = element(source, 'Relationships', RELATIONSHIPS);
     if (!root) throw new Error('Signed Relationships root is missing');
     // Selection is ASCII case-insensitive, unlike sorting and the serialized values (§10.6).
-    const fold = (value: string | undefined) => value!.replace(/[A-Z]/gu, (char: string) => char.toLowerCase());
+    const fold = (value: string) => value.replace(/[A-Z]/gu, (char: string) => char.toLowerCase());
     const idSet = new Set(ids.map(fold)), typeSet = new Set(types.map(fold));
     const selected = childOoxmlElements(root, RELATIONSHIPS, 'Relationship')
-        .filter(node => idSet.has(fold(attribute(node, 'Id'))) || typeSet.has(fold(attribute(node, 'Type'))))
-        .sort((left, right) => order(attribute(left, 'Id'), attribute(right, 'Id')));
+        .filter(node => idSet.has(fold(requiredRelationshipAttribute(node, 'Id'))) || typeSet.has(fold(requiredRelationshipAttribute(node, 'Type'))))
+        .sort((left, right) => order(requiredRelationshipAttribute(left, 'Id'), requiredRelationshipAttribute(right, 'Id')));
     const children = selected.map(node => {
         const attrs = ['Id', 'Target', 'TargetMode', 'Type'].map(name =>
             ' ' + name + '="' + canonicalAttribute(attribute(node, name) ?? (name === 'TargetMode' ? 'Internal' : '')) + '"').join('');
@@ -327,11 +342,11 @@ function namespaceMap(node: OoxmlXmlElement, previous: ReadonlyMap<string, strin
 function canonicalXml(node: OoxmlXmlElement, ancestors: readonly OoxmlXmlElement[], comments: boolean) {
     const base = new Map([['', '']]);
     const inherited = ancestors.reduce((previous, ancestor) => namespaceMap(ancestor, previous), base);
-    const xmlAttributes = new Map();
+    const xmlAttributes = new Map<string, OoxmlXmlElement['attributes'][number]>();
     for (const ancestor of ancestors) for (const item of ancestor.attributes) {
         if (item.name.namespaceUri === XML) xmlAttributes.set(item.name.localName, item);
     }
-    return canonicalNode(node as OoxmlXmlNode, inherited, base, comments, [...xmlAttributes.values()]);
+    return canonicalNode(node, inherited, base, comments, [...xmlAttributes.values()]);
 }
 
 function canonicalDocument(document: OoxmlXmlDocument, comments: boolean) {
@@ -355,8 +370,8 @@ function canonicalNode(node: OoxmlXmlNode, inherited: ReadonlyMap<string, string
     if (node.kind === 'processing-instruction') return '<?' + node.target + (node.value ? ' ' + node.value : '') + '?>';
     if (node.kind !== 'element') return '';
     const namespaces = namespaceMap(node, inherited);
-    const declarations = [...namespaces].filter(([prefix, value]) => parent.get(prefix as string) !== value).sort(([left], [right]) => order(left as string, right as string))
-        .map(([prefix, value]) => ' xmlns' + (prefix ? ':' + prefix : '') + '="' + canonicalAttribute(value as string) + '"').join('');
+    const declarations = [...namespaces].filter(([prefix, value]) => parent.get(prefix) !== value).sort(([left], [right]) => order(left, right))
+        .map(([prefix, value]) => ' xmlns' + (prefix ? ':' + prefix : '') + '="' + canonicalAttribute(value) + '"').join('');
     const attrs = node.attributes.filter(item => item.name.namespaceUri !== XMLNS);
     for (const item of inheritedXml) {
         if (!attrs.some(own => own.name.qualifiedName === item.name.qualifiedName)) attrs.push(item);
@@ -365,5 +380,5 @@ function canonicalNode(node: OoxmlXmlNode, inherited: ReadonlyMap<string, string
     const attributes = attrs.map(item => ' ' + item.name.qualifiedName + '="' + canonicalAttribute(item.value) + '"').join('');
     const name = node.name.qualifiedName;
     return '<' + name + declarations + attributes + '>'
-        + node.children.map(child => canonicalNode(child as OoxmlXmlElement, namespaces, namespaces, comments)).join('') + '</' + name + '>';
+        + node.children.map(child => canonicalNode(child, namespaces, namespaces, comments)).join('') + '</' + name + '>';
 }

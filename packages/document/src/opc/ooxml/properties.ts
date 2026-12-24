@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   OoxmlCustomPropertyMutation, OoxmlCustomPropertyType, OoxmlDraftEntries, OoxmlPackagePropertyUpdate,
   OoxmlPackagePropertyUpdateReceipt, OoxmlRelationshipMutation, OoxmlSimplePropertyValue,
@@ -169,10 +170,10 @@ function editSimpleProperties(entries: OoxmlDraftEntries, partPath: string, root
         }
         // A source can declare Dublin Core prefixes only on a sibling.
         // Scope new bindings locally and never overwrite the root namespace.
-        const bindings = [[profile.prefix, profile.namespaceUri], ...profile.attributes.map(({name}) => [name.prefix, name.namespaceUri])];
+        const bindings: [string, string][] = [[profile.prefix, profile.namespaceUri], ...profile.attributes.map(({name}): [string, string] => [name.prefix, name.namespaceUri])];
         for (const [prefix, uri] of bindings) {
             if (prefix && getOoxmlAttribute(root, XMLNS_NAMESPACE, prefix) !== uri)
-                profile.attributes.push({ name: ooxmlName('xmlns', prefix, XMLNS_NAMESPACE), value: uri! });
+                profile.attributes.push({ name: ooxmlName('xmlns', prefix, XMLNS_NAMESPACE), value: uri });
         }
         root.children.push(ooxmlElement(ooxmlName(profile.prefix, name, profile.namespaceUri), [...profile.attributes], [{ kind: 'text', value: text }]));
         changed = true;
@@ -363,14 +364,16 @@ function propertyRoot(document: OoxmlXmlDocument, namespaceUri: string, localNam
     return root;
 }
 function emptyPropertyDocument(kind: PropertyKind, strict: boolean): OoxmlXmlDocument {
+    const namespace = kind === 'extended' ? (strict ? STRICT_EXTENDED_NAMESPACE : EXTENDED_NAMESPACE)
+        : (strict ? STRICT_CUSTOM_NAMESPACE : CUSTOM_NAMESPACE);
     const declarations: Record<string, string> = kind === 'core'
         ? { cp:CORE_NAMESPACE, dc:DC_NAMESPACE, dcterms:DCTERMS_NAMESPACE, dcmitype:DCMITYPE_NAMESPACE, xsi:XSI_NAMESPACE }
-        : kind === 'extended' ? { '':strict ? STRICT_EXTENDED_NAMESPACE : EXTENDED_NAMESPACE }
-        : { '':strict ? STRICT_CUSTOM_NAMESPACE : CUSTOM_NAMESPACE, vt:strict ? STRICT_CUSTOM_VALUE_NAMESPACE : CUSTOM_VALUE_NAMESPACE };
+        : kind === 'extended' ? { '':namespace }
+        : { '':namespace, vt:strict ? STRICT_CUSTOM_VALUE_NAMESPACE : CUSTOM_VALUE_NAMESPACE };
     const attributes = Object.entries(declarations).map(([key, value]) => ({
         name: ooxmlName(key ? 'xmlns' : '', key || 'xmlns', XMLNS_NAMESPACE), value,
     }));
-    const tag = kind === 'core' ? ooxmlName('cp', 'coreProperties', CORE_NAMESPACE) : ooxmlName('', 'Properties', declarations['']!);
+    const tag = kind === 'core' ? ooxmlName('cp', 'coreProperties', CORE_NAMESPACE) : ooxmlName('', 'Properties', namespace);
     return {
         kind:'document', declaration:{ version:'1.0', encoding:'UTF-8', standalone:'yes' },
         children:[ooxmlElement(tag, attributes)],
@@ -410,7 +413,7 @@ function uniquePropertyPartPath(entries: { has(path: string): boolean }, kind: s
     throw new Error(`Unable to allocate OOXML ${kind} property part`);
 }
 function uniqueRelationshipId(ids: Set<string>, kind: PropertyKind): string {
-    const base = `rIdMokrew${kind[0]!.toUpperCase()}${kind.slice(1)}Properties`;
+    const base = `rIdMokrew${itemAt(kind, 0).toUpperCase()}${kind.slice(1)}Properties`;
     let candidate = base;
     let suffix = 1;
     while (ids.has(candidate))

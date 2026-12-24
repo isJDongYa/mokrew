@@ -6,7 +6,7 @@ export type ChartCanvas = Pick<CanvasRenderingContext2D,
     measureText(text:string): Pick<TextMetrics,'width'|'actualBoundingBoxAscent'|'actualBoundingBoxDescent'>;
   };
 
-import { object } from '@mokrew/contracts/field-values';
+import { itemAt, object } from '@mokrew/contracts/field-values';
 
 export const chartSize = { width: 640, height: 320 } as const;
 export type ChartBox = { x: number; y: number; width: number; height: number };
@@ -65,7 +65,7 @@ export function chartTextAtLayout(context: ChartCanvas, text: string, x: number,
   max: number, layout: unknown, measure: boolean): ChartBox | undefined {
   const natural = layout || measure ? chartTextBox(context, text, x, baseline, max) : undefined;
   const point = natural && chartManualPosition(natural, layout);
-  context.fillText(text, x + (point ? point.x - natural!.x : 0), baseline + (point ? point.y - natural!.y : 0), max);
+  context.fillText(text, x + (point ? point.x - natural.x : 0), baseline + (point ? point.y - natural.y : 0), max);
   return natural && point && { ...natural, ...point };
 }
 
@@ -81,7 +81,7 @@ export function chartHit(scene: ChartScene, point: ChartPoint, tolerance: ChartP
       && point.y >= box.y - py && point.y <= box.y + box.height + py;
   };
   for (let at = scene.length - 1; at >= 0; at--) {
-    const region = scene[at]!;
+    const region = itemAt(scene, at);
     const { target, shape, box } = region;
     if (shape) {
       if ('from' in shape) {

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 // OPC §6.3–6.5. Preserve the spelling in the XML. Only the part name is a ZIP lookup key.
 import { opcPartComparisonKey } from '../opc/package.js';
 
@@ -29,7 +30,7 @@ export function assertOpcPartName(name: string) {
 }
 
 export function composePackIri(packageIri: string, part = '/') {
-    const resource = packageIri.split('#', 1)[0]!;
+    const resource = itemAt(packageIri.split('#', 1), 0);
     packageKey(resource);
     // §6.3.2 spells ':' as %3c. Also accept the RFC encoding %3A on input.
     const authority = resource.replace(/[%?@:,\[\]]/gu, char =>
@@ -40,8 +41,8 @@ export function composePackIri(packageIri: string, part = '/') {
 
 export function parsePackIri(value: string) {
     const match = /^pack:\/\/([^/?#]+)(\/[^?#]*)?(?:\?([^#]*))?(?:#([^#]*))?$/iu.exec(value);
-    if (!match || badIri.test(value) || /[:@\[\]]/u.test(match[1]!)) throw invalid(value);
-    const resource = match[1]!.replaceAll(',', '/').replace(/%[0-7][a-f\d]/giu, escape =>
+    if (!match || badIri.test(value) || /[:@\[\]]/u.test(itemAt(match, 1))) throw invalid(value);
+    const resource = itemAt(match, 1).replaceAll(',', '/').replace(/%[0-7][a-f\d]/giu, escape =>
         escape.toLowerCase() === '%3c' ? ':' : String.fromCharCode(parseInt(escape.slice(1), 16)));
     packageKey(resource);
     const part = match[2] || '/';
@@ -60,7 +61,7 @@ export function resolveOoxmlInternalRelationshipTarget(sourcePart: string, targe
     const path = end < 0 ? target : target.slice(0, end);
     if (scheme.test(path)) throw new Error(`Internal OPC relationship target cannot be an absolute URI: ${target}`);
     if (path.includes('//') || target.includes('\\') || target.indexOf('#') !== target.lastIndexOf('#')
-        || /[\u0000-\u001F\u007F]|%(?![A-F\d]{2})/iu.test(target) || path.split('/', 1)[0]!.includes(':')) {
+        || /[\u0000-\u001F\u007F]|%(?![A-F\d]{2})/iu.test(target) || itemAt(path.split('/', 1), 0).includes(':')) {
         throw new Error(`Unsafe OPC relationship target: ${target}`);
     }
     if (target.includes('#') && type) {
@@ -96,6 +97,6 @@ export function resolvePackReference(packageIri: string, sourcePart: string, tar
         return new URL(target, packageIri).href;
     }
     const resolved = resolveOoxmlInternalRelationshipTarget(sourcePart, target);
-    const name = resolved.split(/[?#]/u, 1)[0]!;
+    const name = itemAt(resolved.split(/[?#]/u, 1), 0);
     return composePackIri(packageIri, '/' + name) + resolved.slice(name.length);
 }

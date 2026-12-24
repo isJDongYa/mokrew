@@ -3,7 +3,7 @@ import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import { isList, solidColor, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, solidColor, type Fields } from '@mokrew/contracts/field-values';
 
 export type QuickAction = {
   id:string; control:HTMLButtonElement; label?:string; standard?:boolean; unavailable?:boolean;
@@ -202,7 +202,7 @@ function fitGroups(widths: { inline: number; compact: number; menuOnly?: boolean
   // wide paragraph or style gallery yield space to its neighbours.
   if (expand !== undefined) keepThrough = widths.length - 1;
   let reserved = 0;
-  for (let i = 0; i <= keepThrough; i++) reserved += widths[i]!.compact;
+  for (let i = 0; i <= keepThrough; i++) reserved += itemAt(widths, i).compact;
   if (reserved > room) keepThrough = -1;
   let canExpand = true;
   let canFit = true;
@@ -236,6 +236,10 @@ function fitGroups(widths: { inline: number; compact: number; menuOnly?: boolean
   });
 }
 
+function commandLabel(control: HTMLElement) {
+  return control.dataset.officeCommand ?? control.getAttribute('aria-label') ?? control.textContent;
+}
+
 function groupCommands(group: OfficeGroup): HTMLElement[] {
   return group.controls.flatMap(control => [
     ...(control.dataset.officeCommand ? [control] : []),
@@ -261,7 +265,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
         if (!(control instanceof HTMLButtonElement)) return [];
         const id = pinId(tab,control);
         if (!pinned.includes(id) && !common.includes(control.dataset.officeCommandId ?? '')) return [];
-        return [{id, label:control.dataset.officeCommand!, checked:pinned.includes(id), run:() => changePin(id)}];
+        return [{id, label:commandLabel(control), checked:pinned.includes(id), run:() => changePin(id)}];
       })));
     const unique = new Map(choices.map(item => [item.id,item]));
     if (wordRibbon && preferences) return preferences.menu(customizeOffice,[...unique.values()],resetPins);
@@ -303,7 +307,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   groups.append(groupTrack);
   const overflow = button(officeLabel(app, ['更多功能组', 'More tool groups']), event => {
     const items = activeTab()?.groups.flatMap((group, index) => (groupViews[index]?.slot.inert || groupViews[index]?.slot.hasAttribute('data-word-condensed')) ? [{
-      label: group.caption, run: () => openGroup(groupViews[index]!, overflow),
+      label: group.caption, run: () => openGroup(itemAt(groupViews, index), overflow),
     }] : []) ?? [];
     app.popups.menu(event.currentTarget as HTMLElement, items);
   }, 'ellipsis', 'office-group-overflow');
@@ -386,9 +390,9 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     else if (!shouldFold && autoFolded) setFolded(false, true);
   }
   narrow.addEventListener('change', syncAutoFold, { signal: events.signal });
-  function quickLabel(id: string, control: HTMLButtonElement): string {
+  function quickLabel(id: string | undefined, control: HTMLButtonElement): string {
     return id === 'redo' ? officeLabel(app, ['恢复', 'Redo']) : id === 'pdf' ?
-      officeLabel(app, ['输出为PDF', 'Export PDF']) : control.getAttribute('aria-label')!;
+      officeLabel(app, ['输出为PDF', 'Export PDF']) : control.getAttribute('aria-label') ?? commandLabel(control);
   }
   function renderQuick() {
     const enabled = sheetQuick.flatMap(([id, control]) => {
@@ -420,7 +424,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   const customize = button(officeLabel(app, ['自定义快速访问工具栏', 'Customize Quick Access Toolbar']), () => {
     const commands = available.filter(tab => !tab.contextual).flatMap(tab => tab.groups.flatMap(group =>
       groupCommands(group).flatMap(control => control instanceof HTMLButtonElement && control.dataset.officeCommandId
-        ? [{ id:pinId(tab,control), label:control.dataset.officeCommand!, group:tab.caption }] : [])));
+        ? [{ id:pinId(tab,control), label:commandLabel(control), group:tab.caption }] : [])));
     const seen = new Set<string>();
     const menu = commands.filter(({id})=> !seen.has(id) && seen.add(id))
       .sort((a,b)=>Number(pinned.includes(b.id))-Number(pinned.includes(a.id)));
@@ -464,8 +468,8 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     const hidden = [...actions.querySelectorAll<HTMLButtonElement>('button[data-sheet-quick]')]
       .filter(action => !action.offsetWidth);
     app.popups.menu(moreQuick, [
-      ...hidden.map(action=>({label:quickLabel(action.dataset.sheetQuick!,action), disabled:action.disabled, run:()=>action.click()})),
-      {label:customize.getAttribute('aria-label')!, separated:!!hidden.length, run:()=>customize.click()},
+      ...hidden.map(action=>({label:quickLabel(action.dataset.sheetQuick,action), disabled:action.disabled, run:()=>action.click()})),
+      {label:commandLabel(customize), separated:!!hidden.length, run:()=>customize.click()},
     ]);
   },'ellipsis','sheet-quick-overflow');
   moreQuick.setAttribute('aria-haspopup','menu');
@@ -473,10 +477,10 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   const managePins = button(officeLabel(app, ['自定义快速访问工具栏', 'Customize Quick Access Toolbar']), () => {
     const groups = available.filter(tab => !tab.contextual).flatMap(tab => tab.groups.flatMap(group =>
       groupCommands(group).flatMap(control => control instanceof HTMLButtonElement && control.dataset.officeCommandId
-        ? [{ id: pinId(tab, control), label: control.dataset.officeCommand!, tab: tab.caption }] : [])));
+        ? [{ id: pinId(tab, control), label: commandLabel(control), tab: tab.caption }] : [])));
     const byId = new Map(groups.map(item => [item.id, item]));
     const common = ['New slide', 'Layout', 'Format Painter', 'Find', 'From current slide', 'Start show from', 'Animation pane'];
-    const keys = new Set([...pinned, ...groups.filter(item => common.includes(item.id.split(' / ')[1]!)).map(item => item.id)]);
+    const keys = new Set([...pinned, ...groups.filter(item => common.includes(itemAt(item.id.split(' / '), 1))).map(item => item.id)]);
     const pins = [...keys].map(id => {
       const item = byId.get(id);
       return { label: item ? item.label + ' · ' + item.tab : id, icon: pinned.includes(id) ? 'check' : undefined, run: () => changePin(id) };
@@ -528,7 +532,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       const target = commands.get(id);
       if (!target) return [];
       const { tab, groupIndex, control } = target;
-      const label = control.dataset.officeCommand!;
+      const label = commandLabel(control);
       const action = button(label, () => {
         if (wordRibbon && control.hasAttribute('data-word-preserve-tab')) { control.click(); return }
         activate(tab.id, false, () => {
@@ -622,7 +626,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       chosen = -1;
       query.removeAttribute('aria-activedescendant');
       results.replaceChildren(...matches.map(({ tab, candidate, group, index, suggestion }, itemIndex) => {
-        const command = candidate.dataset.officeCommand!;
+        const command = commandLabel(candidate);
         const item = button(suggestion?.title ?? command, () => {
           executeCommand(tab.id,index,command);
         }, undefined, 'office-command-result');
@@ -681,7 +685,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
         const dir = event.key === 'ArrowDown' ? 1 : -1;
         chosen = (Math.max(chosen,dir === -1 ? 0 : -1) + dir + enabled.length) % enabled.length;
         enabled.forEach((entry,i)=>entry.toggleAttribute('data-command-active',i===chosen));
-        const selected = enabled[chosen]!;
+        const selected = itemAt(enabled, chosen);
         query.setAttribute('aria-activedescendant',selected.id);
         selected.scrollIntoView({block:'nearest'});
       } else if (event.key === 'Enter') {
@@ -776,7 +780,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       const matches = available.flatMap(tab => tab.groups.flatMap((group, index) => groupCommands(group).flatMap(candidate => {
         if (sheet && candidate.hasAttribute('data-search-duplicate')) return [];
         const menu = sheet ? commandMenus.get(candidate) : undefined;
-        const name = candidate.dataset.officeCommand!;
+        const name = commandLabel(candidate);
         const alias = menu?.alias && officeLabel(app, menu.alias);
         const entries: { command: string; shortcut?: SearchShortcut }[] = [{ command: alias ?? name }];
         if (phrase) for (const shortcut of menu?.shortcuts ?? []) entries.push({command: shortcut.label, shortcut});
@@ -857,7 +861,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
         const index = active ? enabled.indexOf(active) : step === 1 ? -1 : 0;
         active?.removeAttribute('data-active');
         active?.removeAttribute('aria-selected');
-        active = enabled[(index + step + enabled.length) % enabled.length]!;
+        active = itemAt(enabled, (index + step + enabled.length) % enabled.length);
         active.setAttribute('data-active','');
         active.setAttribute('aria-selected','true');
         active.scrollIntoView({block:'nearest'});
@@ -935,7 +939,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
         .filter(candidate => candidate.dataset.officeCommand?.toLocaleLowerCase().includes(phrase))
         .map(candidate => ({ tab, candidate, group, index })))).slice(0, 30);
       results.replaceChildren(...matches.map(({ tab, candidate, group, index }) => {
-        const command = candidate.dataset.officeCommand!;
+        const command = commandLabel(candidate);
         const item = button(command, () => {
           app.popups.closeAll();
           activate(tab.id,false,()=>{
@@ -1003,9 +1007,9 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     } else tabTrack.style.removeProperty('margin-inline-start');
     const tabEntries = [...tabTrack.children] as HTMLButtonElement[];
     const selected = Math.max(0, tabEntries.findIndex(entry => entry.dataset.officeTab === current));
-    const lastEdge = tabEntries[selected] ? tabEntries[selected]!.offsetLeft + tabEntries[selected]!.offsetWidth : 0;
+    const lastEdge = tabEntries[selected] ? tabEntries[selected].offsetLeft + tabEntries[selected].offsetWidth : 0;
     let first = 0;
-    while (first < selected && lastEdge - tabEntries[first]!.offsetLeft > tabs.clientWidth) first++;
+    while (first < selected && lastEdge - itemAt(tabEntries, first).offsetLeft > tabs.clientWidth) first++;
     const start = tabEntries[first]?.offsetLeft ?? 0;
     tabEntries.forEach((entry, index) => {
       entry.inert = index !== selected && (index < first || entry.offsetLeft + entry.offsetWidth - start > tabs.clientWidth);
@@ -1045,10 +1049,10 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     const order = widths.map((_, index) => index).filter(index => !selectedGroups?.[index]?.overflow)
       .sort((a, b) => priority(b) - priority(a));
     const layoutFor = (room: number) => {
-      const compacted = fitGroups(order.map(index => widths[index]!),
+      const compacted = fitGroups(order.map(index => itemAt(widths, index)),
         body.hasAttribute('data-slide-ribbon') && body.hasAttribute('data-slide-scroll') ? Infinity : room);
       const result: GroupDisplay[] = widths.map(() => 'hidden');
-      order.forEach((index, at) => { result[index] = compacted[at]! });
+      order.forEach((index, at) => { result[index] = itemAt(compacted, at) });
       return result;
     };
     const sheet = pinFormat() === 'sheet';
@@ -1060,9 +1064,9 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     if (!overflow.hidden) layout = arrange(groups.clientWidth);
     groupTrack.toggleAttribute('data-fits', tab?.expandedGroups ? overflow.hidden : layout.every(mode=>mode==='inline'));
     groupViews.forEach(({ slot, frame, trigger }, index) => {
-      const mode = layout[index]!;
+      const mode = itemAt(layout, index);
       slot.dataset.officeGroup = mode;
-      slot.toggleAttribute('data-word-condensed',condensed && mode === 'inline' && !!groupViews[index]!.details.length);
+      slot.toggleAttribute('data-word-condensed',condensed && mode === 'inline' && !!itemAt(groupViews, index).details.length);
       slot.inert = mode === 'hidden';
       frame.inert = mode !== 'inline' && slot.contains(frame);
       trigger.inert = mode !== 'compact';
@@ -1201,7 +1205,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
         : event.key === 'ArrowRight' ? (index + 1) % available.length : -1;
     if (!available[next]) return;
     event.preventDefault();
-    activate(available[next]!.id, true, true);
+    activate(available[next].id, true, true);
   });
 
   function paint(): void {
@@ -1237,8 +1241,8 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       const slot = element('div', 'office-group-slot');
       const frame = element('div', 'office-tool-group');
       const contents = element('div', 'office-group-controls');
-      if (group.controls.length === 1 && group.controls[0]!.matches('.office-action:not(.office-compact)')) {
-        group.controls[0]!.classList.add('office-primary');
+      if (group.controls.length === 1 && itemAt(group.controls, 0).matches('.office-action:not(.office-compact)')) {
+        itemAt(group.controls, 0).classList.add('office-primary');
       }
       contents.append(...group.controls);
       frame.setAttribute('role', 'group');
@@ -1297,12 +1301,12 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     const updated=next.find(tab=>tab.id===current)?.groups;
     if (!old || !updated || old.length!==updated.length || groupViews.length!==updated.length) return false;
     for (const [i,group] of updated.entries()){
-      const prior=old[i]!;
+      const prior=itemAt(old, i);
       if (group.caption!==prior.caption || group.controls.length!==prior.controls.length) return false;
-      if (group.controls.length===1 && group.controls[0]!.matches('.office-action:not(.office-compact)'))
-        group.controls[0]!.classList.add('office-primary');
+      if (group.controls.length===1 && itemAt(group.controls, 0).matches('.office-action:not(.office-compact)'))
+        itemAt(group.controls, 0).classList.add('office-primary');
       if (group.controls.some((item,j)=>{
-        const previous=prior.controls[j]!;
+        const previous=itemAt(prior.controls, j);
         return item.tagName!==previous.tagName || item.className!==previous.className ||
           item.hidden!==previous.hidden || item.textContent!==previous.textContent ||
           item.dataset.officeCommand!==previous.dataset.officeCommand;
@@ -1310,9 +1314,9 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     }
     available=next;
     for(const [i,group] of updated.entries()){
-      const view=groupViews[i]!;
+      const view=itemAt(groupViews, i);
       view.group=group;
-      view.frame.firstElementChild!.replaceChildren(...group.controls);
+      view.frame.firstElementChild?.replaceChildren(...group.controls);
       view.details=[...view.frame.querySelectorAll<HTMLElement>('[data-word-detail]')];
     }
     renderPins();

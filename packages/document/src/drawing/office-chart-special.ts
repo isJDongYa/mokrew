@@ -1,5 +1,5 @@
 import type { ChartCanvas } from './slide-chart-scene.js';
-import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { addChartSeriesRegion } from './slide-chart-scene.js';
 import type { ChartBox, ChartScene } from './slide-chart-scene.js';
 
@@ -30,7 +30,7 @@ export function paintLinearTrendline(context: ChartCanvas, series: ChartSeries, 
       continue;
     }
     const fixed = trend.intercept;
-    let sum = 0, squared = 0, minimum = points[0]!, maximum = minimum;
+    let sum = 0, squared = 0, minimum = itemAt(points, 0), maximum = minimum;
     for (const point of points) {
       const x = fixed === undefined ? point.x - meanX : point.x;
       sum += x * (point.y - (fixed ?? meanY));
@@ -79,7 +79,7 @@ export function chartDateAxis(chart: Fields, series: ChartSeries[]) {
   };
   const days = series.flatMap(item => item.labels.flatMap(value => serial(value) ?? []));
   if (days.length < 2) return;
-  let min = days[0]!, max = min;
+  let min = itemAt(days, 0), max = min;
   for (const value of days) { min = Math.min(min, value); max = Math.max(max, value) }
   if (max === min) return;
   const numberFormat = stringValue(axis.numberFormat);
@@ -128,13 +128,13 @@ export function paintRadarChart(context: ChartCanvas, width: number, height: num
   context.lineWidth = 2;
   for (const [index, item] of series.entries()) {
     const points = item.values.map((value, index) => point(index, Math.max(0, value) / max));
-    context.strokeStyle = context.fillStyle = palette[index % palette.length]!;
+    context.strokeStyle = context.fillStyle = itemAt(palette, index % palette.length);
     if (!item.missing?.size) polygon(points);
     else {
       context.beginPath();
       for (const [i, pt] of points.entries()) {
         const next = (i + 1) % points.length;
-        if (!item.missing.has(i) && !item.missing.has(next)) { context.moveTo(...pt); context.lineTo(...points[next]!) }
+        if (!item.missing.has(i) && !item.missing.has(next)) { context.moveTo(...pt); context.lineTo(...itemAt(points, next)) }
       }
       context.stroke();
     }
@@ -169,7 +169,7 @@ export function paintRadarChart(context: ChartCanvas, width: number, height: num
 export function paintStockChart(context: ChartCanvas, width: number, height: number, chart: Fields,
   series: ChartSeries[], scene?: ChartScene) {
   if (series.length < 3) return;
-  const high = series.at(-3)!, low = series.at(-2)!, close = series.at(-1)!;
+  const high = itemAt(series, series.length - 3), low = itemAt(series, series.length - 2), close = itemAt(series, series.length - 1);
   const left = 58, right = width - 29, top = 51, bottom = height - 44;
   scene?.push({ target: { kind: 'plot' }, box: { x: left, y: top, width: right - left, height: bottom - top } });
   scene?.push({ target: { kind: 'axis', axis: 'value' }, box: { x: 18, y: top, width: 40, height: bottom - top } });
@@ -193,12 +193,12 @@ export function paintStockChart(context: ChartCanvas, width: number, height: num
   for (let index = 0; index < length; index++) {
     const label = high.labels[index];
     const x = left + 20 + (right - left - 40) * (dates?.ratio(label) ?? (index + .5) / length);
-    const closeAt = y(close.values[index]!);
-    context.beginPath(); context.moveTo(x, y(high.values[index]!)); context.lineTo(x, y(low.values[index]!));
+    const closeAt = y(itemAt(close.values, index));
+    context.beginPath(); context.moveTo(x, y(itemAt(high.values, index))); context.lineTo(x, y(itemAt(low.values, index)));
     if (!open) { context.moveTo(x, closeAt); context.lineTo(x + 9, closeAt) }
     context.stroke();
     if (open) {
-      const openAt = y(open.values[index]!);
+      const openAt = y(itemAt(open.values, index));
       context.fillStyle = closeAt <= openAt ? '#408370' : '#C25245';
       const half = Math.min(8, (right - left) / (length * 4));
       context.fillRect(x - half, Math.min(openAt, closeAt), half * 2, Math.max(1, Math.abs(openAt - closeAt)));
@@ -206,12 +206,12 @@ export function paintStockChart(context: ChartCanvas, width: number, height: num
     context.fillStyle = '#5a6878'; context.textAlign = 'center';
     context.fillText(dates?.label(label) || label || '', x, bottom + 17, 100);
     if (scene) for (const [position, item] of rows.entries()) {
-      const box = { x:x - 3, y:y(item.values[index]!) - 3, width:position === 2 ? 12 : 6, height:6 };
-      boxes[position]!.push(box);
+      const box = { x:x - 3, y:y(itemAt(item.values, index)) - 3, width:position === 2 ? 12 : 6, height:6 };
+      itemAt(boxes, position).push(box);
       scene.push({ target: { kind: 'point', seriesIndex: item.index, pointIndex: index }, box, label: item.labels[index] });
     }
   }
-  if (scene) for (const [position, item] of rows.entries()) addChartSeriesRegion(scene, item.index, item.label, boxes[position]!);
+  if (scene) for (const [position, item] of rows.entries()) addChartSeriesRegion(scene, item.index, item.label, itemAt(boxes, position));
   const legend = object(chart.legend);
   if (chart.seriesLegend !== true || !Object.keys(legend).length) return;
   context.fillStyle = '#334052'; context.textAlign = 'left';

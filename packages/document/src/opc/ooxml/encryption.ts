@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from './types.js';
 import CFB from 'cfb';
 import { readOoxmlArchive } from '../opc/package.js';
@@ -70,7 +71,7 @@ export function inspectOfficeCompoundContainer(input: Uint8Array, maximumBytes =
     const presentation = CFB.find(compound, '/PowerPoint Document')?.content;
     const currentUser = CFB.find(compound, '/Current User')?.content;
     if (presentation && presentation.length >= 8 && currentUser && currentUser.length >= 8
-        && (currentUser[2]! | currentUser[3]! << 8) === 0x0ff6) {
+        && (itemAt(currentUser, 2) | itemAt(currentUser, 3) << 8) === 0x0ff6) {
         return Object.freeze({ kind: 'legacy-presentation' });
     }
     const workbook = CFB.find(compound, '/Workbook')?.content ?? CFB.find(compound, '/Book')?.content;
@@ -79,10 +80,10 @@ export function inspectOfficeCompoundContainer(input: Uint8Array, maximumBytes =
 
 export function hasLegacySpreadsheetBof(input: Uint8Array | undefined) {
     if (!input || input.byteLength < 8) return false;
-    const record = input[0]! | input[1]! << 8;
+    const record = itemAt(input, 0) | itemAt(input, 1) << 8;
     if (![0x0009, 0x0209, 0x0409, 0x0809].includes(record)) return false;
-    const bytes = input[2]! | input[3]! << 8;
-    const role = input[6]! | input[7]! << 8;
+    const bytes = itemAt(input, 2) | itemAt(input, 3) << 8;
+    const role = itemAt(input, 6) | itemAt(input, 7) << 8;
     return bytes >= 4 && bytes + 4 <= input.byteLength && [0x0005, 0x0010, 0x0020, 0x0040].includes(role);
 }
 
@@ -119,7 +120,7 @@ function decryptAgilePackage(container: EncryptedContainer, password: string, op
     const passwordKey = derivePasswordKey(passwordHash, parameters.key, BLOCK_KEY, cryptography);
     assertPassword(passwordHash, parameters, cryptography);
     const packageKey = crypt(false, passwordKey, parameters.key.salt, parameters.key.encryptedKeyValue, cryptography)
-        .subarray(0, parameters.package.keyBits! / 8);
+        .subarray(0, parameters.package.keyBits / 8);
     assertDataIntegrity(container.encryptedPackage, packageKey, parameters, cryptography);
     return decryptPackage(container.encryptedPackage, packageKey, parameters.package, maxDecryptedBytes, cryptography);
 }
@@ -143,7 +144,7 @@ function decryptStandardPackage(container: { encryptionInfo: Buffer; encryptedPa
     const final = hash(cryptography, 'sha1', initial, uint32(0));
     const expanded = [0x36, 0x5c].map(pad => {
         const block = Buffer.alloc(64, pad);
-        for (let index = 0; index < final.length; index++) block[index]! ^= final[index]!;
+        for (let index = 0; index < final.length; index++) block[index] = itemAt(block, index) ^ itemAt(final, index);
         return hash(cryptography, 'sha1', block);
     });
     const key = Buffer.concat(expanded).subarray(0, keyBits / 8);
@@ -172,7 +173,7 @@ export function encryptOfficeOpenXmlPackage(input: Uint8Array, options: OfficeEn
     const plaintext = Buffer.from(input);
     readOoxmlArchive(plaintext, { packIri: options.packIri });
     const packageParameters = encryptionParameters(entropyBytes(runtime.entropy, 16), 0);
-    const keyParameters = encryptionParameters(entropyBytes(runtime.entropy, 16), spinCount!);
+    const keyParameters = encryptionParameters(entropyBytes(runtime.entropy, 16), spinCount);
     const packageKey = entropyBytes(runtime.entropy, 32);
     const encryptedPackage = encryptPackage(plaintext, packageKey, packageParameters, runtime.cryptography);
     const hmacKey = entropyBytes(runtime.entropy, packageParameters.hashSize);
@@ -495,15 +496,15 @@ function entropyBytes(entropy: EntropySource | undefined, size: number) {
     return Buffer.from(value);
 }
 
-function requiredAttribute(element: OoxmlXmlElement, name: string): string {
-    const value = getOoxmlAttribute(element, undefined, name)?.trim();
+function requiredAttribute(element: OoxmlXmlElement | undefined, name: string): string {
+    const value = element && getOoxmlAttribute(element, undefined, name)?.trim();
     if (!value)
         throw encryptionError('CORRUPT_OFFICE_ENCRYPTED_PACKAGE', `Office EncryptionInfo attribute is missing: ${name}`);
     return value;
 }
 
 function integerAttribute(element: OoxmlXmlElement | undefined, name: string, minimum: number, maximum: number): number {
-    const raw = requiredAttribute(element!, name);
+    const raw = requiredAttribute(element, name);
     if (!/^\d+$/u.test(raw))
         throw encryptionError('CORRUPT_OFFICE_ENCRYPTED_PACKAGE', `Office EncryptionInfo integer is invalid: ${name}`);
     const value = Number(raw);

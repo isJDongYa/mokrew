@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '../opc/ooxml/types.js';
 import { ooxmlElement, ooxmlName, serializeOoxmlXml } from '../opc/ooxml/xmlAst.js';
 import { createChartWorkbook, officeChartSeriesReferences } from './chartWorkbookCreation.js';
@@ -30,8 +30,8 @@ export function createOfficeChartParts({ profile, workbookRelationshipId, chartT
   if (!typeName) throw new TypeError(`Office chart type is unsupported: ${chartType}`);
   const values = validateOfficeChartSeries(series);
   const strict = profile.conformance === 'strict';
-  const workbook = stageWorkbook ? { references: values.map((item, index) => officeChartSeriesReferences(index, item.values.length)) }
-    : createChartWorkbook(values, strict);
+  const workbook = stageWorkbook ? undefined : createChartWorkbook(values, strict);
+  const references = workbook?.references ?? values.map((item, index) => officeChartSeriesReferences(index, item.values.length));
   const c = profile.chart;
   const a = profile.drawingml;
   const chart = ooxmlElement(ooxmlName('c', 'chart', c), [], [chartTitle(c, a, requiredString(title, 'title'))]);
@@ -41,7 +41,7 @@ export function createOfficeChartParts({ profile, workbookRelationshipId, chartT
   if (chartType === 'line') plot.children.push(valueElement(c, 'grouping', 'standard'));
   if (chartType === 'pie') plot.children.push(valueElement(c, 'varyColors', '1'));
   plot.children.push(...values.map((item, index) => {
-    const child = seriesElement(c, item, index, workbook.references[index]!);
+    const child = seriesElement(c, item, index, itemAt(references, index));
     if (explicitPaint) applyOfficeChartSeriesPaint(child, a, chartType, index, item.values.length);
     return child;
   }));
@@ -67,7 +67,7 @@ export function createOfficeChartParts({ profile, workbookRelationshipId, chartT
 
   return Object.freeze({
     chart: { kind: 'document' as const, declarations: [], children: [chartSpace] },
-    workbook: stageWorkbook ? stageWorkbook(values, strict) : (workbook as ReturnType<typeof createChartWorkbook>).bytes,
+    workbook: stageWorkbook ? stageWorkbook(values, strict) : workbook?.bytes,
   });
 }
 

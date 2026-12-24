@@ -1,5 +1,5 @@
 import type { ChartCanvas } from './slide-chart-scene.js';
-import { isList, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, isList, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { paintPptxChartFamily } from './pptx-chart-families.js';
 import { paintPptxChart } from './pptx-chart-rendering.js';
@@ -44,7 +44,7 @@ export function paintOfficeChart(context: ChartCanvas, chart: Fields, theme: Fie
   const paints = object(chart.seriesPaints);
   const sourcePalette = chart.plotOptions ? Array.from({length:Math.max(defaults.length,source.length)},(_,i) =>
     solidColor(paints[stringValue(source[i]?.index)]) || (customColors.length ? customColors[i % customColors.length] : undefined)
-      || solidColor(theme['accent'+(i % 6+1)]) || defaults[i % defaults.length]!) : defaults;
+      || solidColor(theme['accent'+(i % 6+1)]) || itemAt(defaults, i % defaults.length)) : defaults;
   const blank = stringValue(chart.displayBlanksAs);
   const hiddenSeries = appearance.hiddenSeries ?? object(chart.seriesFilter).hiddenSeries;
   const hidden = new Set(isList(hiddenSeries) ? hiddenSeries : []);
@@ -77,7 +77,7 @@ export function paintOfficeChart(context: ChartCanvas, chart: Fields, theme: Fie
   // Other PPTX plots use an ordinal palette. Keep the authored color when
   // filtering earlier series, including custom series paints and theme slots.
   const palette = chart.seriesFilter && hidden.size && !String(chart.chartType).startsWith('surface')
-    ? series.map(item => sourcePalette[item.paletteIndex % sourcePalette.length]!) : sourcePalette;
+    ? series.map(item => itemAt(sourcePalette, item.paletteIndex % sourcePalette.length)) : sourcePalette;
   context.fillStyle = solidColor(appearance.areaColor ?? appearance.areaPaint) || '#fff';
   context.fillRect(0, 0, width, height);
   context.fillStyle = '#273443';
@@ -106,7 +106,7 @@ export function paintOfficeChart(context: ChartCanvas, chart: Fields, theme: Fie
     return result;
   }
   const kind = stringValue(chart.chartType ?? plots[0]?.type ?? chart.type).toLowerCase();
-  const first = series[0]!;
+  const first = itemAt(series, 0);
   if (kind === 'radar') { paintRadarChart(context, width, height, series, palette, scene, stringValue(object(chart.plotOptions).radarStyle)); return result }
   if (kind === 'stock') { paintStockChart(context, width, height, chart, series, scene); return result }
   if (kind.includes('pie') || kind.includes('doughnut')) {
@@ -119,7 +119,7 @@ export function paintOfficeChart(context: ChartCanvas, chart: Fields, theme: Fie
     let angle = -Math.PI / 2;
     for (const [index, value] of first.values.entries()) {
       const end = angle + Math.max(0, value) / total * Math.PI * 2;
-      context.fillStyle = palette[index % palette.length]!;
+      context.fillStyle = itemAt(palette, index % palette.length);
       context.beginPath();
       context.moveTo(width * .42, 172);
       context.arc(width * .42, 172, 111, angle, end);
@@ -132,7 +132,7 @@ export function paintOfficeChart(context: ChartCanvas, chart: Fields, theme: Fie
     context.font = '14px sans-serif';
     first.labels.slice(0, 12).forEach((label, index) => {
       const y = 60 + index * 19;
-      context.fillStyle = palette[index % palette.length]!;
+      context.fillStyle = itemAt(palette, index % palette.length);
       context.fillRect(width * .65, y - 11, 12, 12);
       context.fillStyle = '#334052';
       context.fillText(label, width * .65 + 18, y, width * .33);
@@ -218,7 +218,7 @@ export function paintOfficeChart(context: ChartCanvas, chart: Fields, theme: Fie
   context.beginPath(); context.rect(left - 2, top - 3, right - left + 4, bottom - top + 6); context.clip();
   for (const [line, item] of series.entries()) {
     const scale = scales.forSeries(item), mapY = scale.number, baseline = scale.baseline;
-    context.fillStyle = context.strokeStyle = palette[line % palette.length]!;
+    context.fillStyle = context.strokeStyle = itemAt(palette, line % palette.length);
     const mode = plots.length > 1 ? item.mode : kind;
     const cluster=clusters.get(item);
     const barCount=cluster?.length ?? series.length;
@@ -237,7 +237,7 @@ export function paintOfficeChart(context: ChartCanvas, chart: Fields, theme: Fie
         segment.push({ x: xAt(item,index), y: mapY(value) });
       }
       for (const points of segments) {
-        const first = points[0]!, last = points.at(-1)!;
+        const first = itemAt(points, 0), last = itemAt(points, points.length - 1);
         if (mode.includes('area')) {
           context.save();
           context.globalAlpha = .35;
@@ -302,7 +302,7 @@ function plainLegend(context: ChartCanvas, width: number, height: number, series
     const side = position === 'right' || position === 'left';
     const x = position === 'left' ? 14 : position === 'right' ? width - 104 : left + slot * index;
     const y = position === 'top' ? 40 : side ? 50 + index * 18 : height - 21;
-    context.fillStyle = palette[index % palette.length]!;
+    context.fillStyle = itemAt(palette, index % palette.length);
     context.fillRect(x, y, 11, 11);
     context.fillStyle = '#334052';
     context.fillText(item.label, x + 16, y + 9, side ? 84 : slot - 20);
@@ -333,7 +333,7 @@ function horizontalBars(context: ChartCanvas, width: number, height: number, ser
   }
   for (const [number, item] of series.entries()) {
     const model = records(appearance.series).find(itemStyle=>itemStyle.index === item.index);
-    const base = solidColor(model?.fillColor ?? model?.fillPaint) || (model && solidColor(theme['accent'+(item.index%6+1)])) || palette[number % palette.length]!;
+    const base = solidColor(model?.fillColor ?? model?.fillPaint) || (model && solidColor(theme['accent'+(item.index%6+1)])) || itemAt(palette, number % palette.length);
     const boxes: ChartBox[] = [];
     item.values.forEach((value, index) => {
       const box = { x: Math.min(x(0), x(value)), y: top + band * (index + .5) + (number - series.length / 2) * bar,
@@ -389,8 +389,8 @@ function scatterPlot(context: ChartCanvas, width: number, height: number, series
     context.fillText(String(Number(yValue.toPrecision(3))), left - 5, projectY(yValue) + 4);
   }
   for (const [index, item] of points.entries()) {
-    context.fillStyle = palette[index % palette.length]!;
-    const model = series[index]!, boxes: ChartBox[] = [];
+    context.fillStyle = itemAt(palette, index % palette.length);
+    const model = itemAt(series, index), boxes: ChartBox[] = [];
     for (const point of item) {
       const x = projectX(point.x), y = projectY(point.y);
       context.beginPath();

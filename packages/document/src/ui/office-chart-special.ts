@@ -1,4 +1,4 @@
-import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { chartPoint } from './office-chart-hit.js';
 import type { ChartHitList } from './office-chart-hit.js';
 
@@ -29,7 +29,7 @@ export function paintLinearTrendline(context: CanvasRenderingContext2D, series: 
       continue;
     }
     const fixed = trend.intercept;
-    let sum = 0, squared = 0, minimum = points[0]!, maximum = minimum;
+    let sum = 0, squared = 0, minimum = itemAt(points, 0), maximum = minimum;
     for (const point of points) {
       const x = fixed === undefined ? point.x - meanX : point.x;
       sum += x * (point.y - (fixed ?? meanY));
@@ -78,7 +78,7 @@ export function chartDateAxis(chart: Fields, series: ChartSeries[]) {
   };
   const days = series.flatMap(item => item.labels.flatMap(value => serial(value) ?? []));
   if (days.length < 2) return;
-  let min = days[0]!, max = min;
+  let min = itemAt(days, 0), max = min;
   for (const value of days) { min = Math.min(min, value); max = Math.max(max, value) }
   if (max === min) return;
   const numberFormat = stringValue(axis.numberFormat);
@@ -129,7 +129,7 @@ export function paintRadarChart(context: CanvasRenderingContext2D, width: number
   context.lineWidth = 2;
   for (const [index, item] of series.entries()) {
     const points = item.values.map((value, index) => point(index, Math.max(0, value) / max));
-    context.strokeStyle = context.fillStyle = palette[index % palette.length]!;
+    context.strokeStyle = context.fillStyle = itemAt(palette, index % palette.length);
     polygon(points);
     for (const [number,[x,y]] of points.entries()) {
       context.beginPath(); context.arc(x,y,3.5,0,2*Math.PI); context.fill();
@@ -141,7 +141,7 @@ export function paintRadarChart(context: CanvasRenderingContext2D, width: number
 export function paintStockChart(context: CanvasRenderingContext2D, width: number, height: number, chart: Fields,
   series: ChartSeries[],hits?:ChartHitList) {
   if (series.length < 3) return;
-  const high = series.at(-3)!, low = series.at(-2)!, close = series.at(-1)!;
+  const high = itemAt(series, series.length - 3), low = itemAt(series, series.length - 2), close = itemAt(series, series.length - 1);
   const left = 58, right = width - 29, top = 51, bottom = height - 44;
   hits?.push({kind:'plot',box:[left,top,right-left,bottom-top]},
     {kind:'axis',box:[0,top,left,bottom-top],label:'value'},
@@ -162,11 +162,11 @@ export function paintStockChart(context: CanvasRenderingContext2D, width: number
   for (let index = 0; index < length; index++) {
     const label = high.labels[index];
     const x = left + 20 + (right - left - 40) * (dates?.ratio(label) ?? (index + .5) / length);
-    const closeAt = y(close.values[index]!);
-    context.beginPath(); context.moveTo(x, y(high.values[index]!)); context.lineTo(x, y(low.values[index]!));
+    const closeAt = y(itemAt(close.values, index));
+    context.beginPath(); context.moveTo(x, y(itemAt(high.values, index))); context.lineTo(x, y(itemAt(low.values, index)));
     context.moveTo(x, closeAt); context.lineTo(x + 9, closeAt); context.stroke();
-    chartPoint(hits,high.index,index,label,x-4,y(high.values[index]!)-4,8,8);
-    chartPoint(hits,low.index,index,label,x-4,y(low.values[index]!)-4,8,8);
+    chartPoint(hits,high.index,index,label,x-4,y(itemAt(high.values, index))-4,8,8);
+    chartPoint(hits,low.index,index,label,x-4,y(itemAt(low.values, index))-4,8,8);
     chartPoint(hits,close.index,index,label,x,closeAt-4,10,8);
     context.fillStyle = '#5a6878'; context.textAlign = 'center';
     context.fillText(dates?.label(label) || label || '', x, bottom + 17, 100);

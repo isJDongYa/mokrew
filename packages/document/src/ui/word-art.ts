@@ -1,6 +1,6 @@
 import { drawingTextWarpPaths } from '../drawing/shape-geometry-core.js';
 import { glyphDefaults } from '../drawing/glyph-defaults.js';
-import { object, numeric, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, numeric, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 function wordArtPath(preset: string, width: number, height: number): string | undefined {
   const left = width * 0.045, right = width - left, middle = width / 2;
@@ -19,7 +19,7 @@ export function renderWordArt(box: Fields, width: number, height: number): SVGSV
   const paragraphs = records(box.paragraphs);
   const runs = records(paragraphs[0]?.runs);
   if (!pathData || paragraphs.length !== 1 || runs.length !== 1) return;
-  const run = runs[0]!;
+  const run = itemAt(runs, 0);
   const value = stringValue(run.text);
   if (!value) return;
   const ns = 'http://www.w3.org/2000/svg';
@@ -77,15 +77,14 @@ export function renderWordArt(box: Fields, width: number, height: number): SVGSV
   }
   words.append(source);
   svg.append(path, words);
-  if(run.glyphReflection)reflectWordArt(svg,words,width,height);
+  if(run.glyphReflection)reflectWordArt(svg,words,width,height,path.id);
   return svg;
 }
 
 // Reference the painted text once. Mirroring the entire SVG would put
 // the reflection outside the document's fixed-size text-box viewport.
-function reflectWordArt(svg:SVGSVGElement,words:SVGTextElement,width:number,height:number) {
+function reflectWordArt(svg:SVGSVGElement,words:SVGTextElement,width:number,height:number,uid:string) {
   const ns='http://www.w3.org/2000/svg';
-  const uid=svg.querySelector('path')!.id;
   words.id=uid+'-text';
   const defs=document.createElementNS(ns,'defs');
   const fade=document.createElementNS(ns,'linearGradient');

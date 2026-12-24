@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { downloadFile } from '@mokrew/workbench/ui/download';
 import type { PrintablePage } from '@mokrew/workbench/ui/values';
 import { zipSync } from 'fflate';
@@ -113,7 +114,7 @@ export function printableClone(source: HTMLElement): HTMLElement {
   const sourceCanvases = [...source.querySelectorAll('canvas')];
   clone.querySelectorAll('canvas').forEach((canvas, index) => {
     const image = element('img', canvas.className);
-    image.src = sourceCanvases[index]!.toDataURL();
+    image.src = itemAt(sourceCanvases, index).toDataURL();
     canvas.replaceWith(image);
   });
   return clone;
@@ -205,10 +206,11 @@ export function downloadPrintedFile(name: string, mimeType: string, bytes: Uint8
 type PdfSource = 'slide' | 'sheet';
 
 export async function officePdfBytes(format: PdfSource, name: string, pages: readonly PrintablePage[], signal: AbortSignal) {
-  if (!window.mokrew?.wordPrintPdf || !pages.length) {
+  const bridge = window.mokrew;
+  if (!bridge?.wordPrintPdf || !pages.length) {
     throw new Error(format === 'sheet' ? 'Spreadsheet PDF output is unavailable.' : 'Presentation PDF output is unavailable.');
   }
-  return withPrintPages(name, pages, signal, () => window.mokrew!.wordPrintPdf(), format);
+  return withPrintPages(name, pages, signal, () => bridge.wordPrintPdf(), format);
 }
 
 export async function exportOfficePdf(format: PdfSource, name: string, pages: readonly PrintablePage[], signal: AbortSignal) {

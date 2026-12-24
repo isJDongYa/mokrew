@@ -136,7 +136,7 @@ function selectAlternateContent(alternateContent: OoxmlXmlElement, context: MceC
         if ((options.validateOrder || strict) && (!requires.length || requires.some(value => !value.namespace))) {
             throw new Error('MCE Choice Requires must name declared namespace prefixes');
         }
-        return { element, context: branch, requires, supported: requires.length > 0 && requires.every(({ namespace }) => supportedNamespaces.has(namespace!))
+        return { element, context: branch, requires, supported: requires.length > 0 && requires.every(({ namespace }) => namespace !== undefined && supportedNamespaces.has(namespace))
             && (options.supportsChoice?.(element, requires) ?? true) };
     });
     const chosen = branches.findIndex(branch => branch.supported);
