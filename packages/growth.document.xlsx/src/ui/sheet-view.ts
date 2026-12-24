@@ -1986,6 +1986,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       const bounds = sheetRange(table.range);
       if (bounds && selectionContains(bounds,active.row,active.column)) return {table,bounds};
     }
+    return undefined;
   }
   function paintTableBoundary(node: HTMLTableCellElement,row:number,column:number,bounds:SelectionRange | undefined): void {
     const visible = bounds && selectionContains(bounds,row,column)
@@ -2203,6 +2204,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   grid.addEventListener('lostpointercapture',event=>finishFill(event,false),{signal:options.signal});
   function activeVisibleRange(): string | undefined {
     if (visibleSelection?.sheet===current?.sheet.id && visibleSelection?.result===selectedRanges.join(',')) return visibleSelection.source;
+    return undefined;
   }
   function visibleCopyRange(): string | undefined {
     return activeVisibleRange() ?? (selectedRanges.length===1 ? selectedRanges[0] : undefined);
@@ -4400,6 +4402,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       if (cell.x<bounds.left-4 || cell.x>bounds.right+4 || cell.y<bounds.top-4 || cell.y>bounds.bottom+4) continue;
       return {bounds,cell,source,scale,sign,zoom:physicalScale/scale,x:((sign>0 ? box.left : box.right)-root.left)/scale,y:(box.top-root.top)/scale};
     }
+    return undefined;
   }
   function locateNote(ref:string,note:SheetReviewHint) {
     const geometry = noteGeometry(ref);
@@ -5212,6 +5215,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const a1 = useR1C1 ? readR1C1Formula('='+text,draft.selection.active).slice(1) : text;
     const match = /^(.*!)?(\$?[A-Z]{1,3}\$?[1-9]\d*)(?::(\$?[A-Z]{1,3}\$?[1-9]\d*))?$/iu.exec(a1);
     if (match?.[2]) return { qualifier:match[1] ?? '',first:match[2],last:match[3] ?? match[2] };
+    return undefined;
   }
   function beginReferenceAdjustment(event: PointerEvent, pane: GridPane, target: Address): boolean {
     if (!(event.target instanceof Element)) return false;
@@ -5507,6 +5511,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   }
   function insertionDirection(gesture:NonNullable<typeof rangeDrag>): SheetRangeTransfer['insert'] {
     if (gesture.insert) return Math.abs(gesture.x-gesture.startX)>Math.abs(gesture.y-gesture.startY) ? 'right' : 'down';
+    return undefined;
   }
   function paintRangeMove(gesture: NonNullable<typeof rangeDrag>): void {
     if (gesture.reorder&&gesture.insert) return;
@@ -6426,6 +6431,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         const row=visible(axes.rows,detail.axis==='row'?detail.last:active.row);
         const column=visible(axes.columns,detail.axis==='column'?detail.last:active.column);
         if(axes.rows.size(row)&&axes.columns.size(column)&&selectable({row,column}))return address({row,column});
+        return undefined;
       },cell=>{
         if(entry||writing||composing||options.signal.aborted||current?.sheet.id!==change.id)return;
         if(cell)locate(change.id,cell);

@@ -38,6 +38,7 @@ function outerCall(source:string) {
       }
     }
   } catch { return }
+  return undefined;
 }
 
 export function openSheetFunctionWizard(options:Options) {

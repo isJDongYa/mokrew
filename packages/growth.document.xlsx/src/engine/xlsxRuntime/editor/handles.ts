@@ -14,6 +14,7 @@ type Operation = Partial<Record<'sheetId'|'sourceSheetId'|'destinationSheetId'|'
 export function lookupCell(ast:Grid,addr:Address) {
   const sheet = ast.worksheets.get(addr.sheetId);
   if (sheet) return cellAt(sheet.cells,parseXlsxCellReference(addr.cell));
+  return undefined;
 }
 
 export function checkCellConditions(ast:Grid, command:Operation, handles:CellHandles, locator?:(sheetId:string,cell:string)=>string) {

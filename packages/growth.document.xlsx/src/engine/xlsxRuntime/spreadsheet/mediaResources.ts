@@ -113,6 +113,7 @@ function mediaRole(type:string):Role|undefined {
   if(type===msoMedia)return 'media';
   const role=officeRole(type);
   if(role==='image'||role==='font'||role==='audio'||role==='video')return role;
+  return undefined;
 }
 const ooxml='application/vnd.openxmlformats-officedocument.';
 const imageOwners=new Map([

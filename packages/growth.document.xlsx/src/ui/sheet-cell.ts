@@ -195,6 +195,7 @@ export function diagonalHeaderLabels(runs:readonly {text:string}[]|undefined) {
   if (!runs || runs.length!==4 || !/^ +$/u.test(itemAt(runs, 0).text) || itemAt(runs, 2).text!=='\n') return;
   const row=itemAt(runs, 1).text, column=itemAt(runs, 3).text;
   if (row && column && !/[\r\n]/u.test(row+column)) return {row,column};
+  return undefined;
 }
 
 function paintDiagonalLabels(content: HTMLElement, cell: Cell, style: CellStyle, size: SheetCellSize, scale: number) {

@@ -49,6 +49,7 @@ export function worksheetZoomEdits(){
     if(!sheet.view?.pane||!edit||'visible' in edit.position||edit.key!==splitKey(sheet.view))return;
     const change=frozenPane(sheet.view,edit.position);
     if(change)return {kind:'sheet.setViewState',sheetId:sheet.id,workbookViewId:sheet.view.workbookViewId??0,...change};
+    return undefined;
   }
   function recordSplit(sheet:Target,position:SplitPosition){
     if(sheet.view?.pane?.state!=='split'||position.activeCellId<0)return;

@@ -136,6 +136,7 @@ function cellIndex(sheet: TrialSheet) { return new Map(sheet.cells.map((cell)=>[
 function inputNumber(cell:CalculationCell|undefined) {
   const value=cell?.content;
   if(value && 'value' in value && (typeof value.value==='string'||typeof value.value==='number'))return value.value;
+  return undefined;
 }
 function finite(value: NumberInput|undefined,label: string) {
   const number = typeof value==='number' ? value : typeof value==='string' && numericText.test(value.trim()) ? Number(value) : NaN;

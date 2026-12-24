@@ -28,6 +28,7 @@ export function controlChoice(root:Element,owner:Element,controls:ReadonlyMap<st
     if(compat.length!==1||attr(compat[0],'spid')!=='_x0000_s'+id)return;
     return anchors[0];
   }
+  return undefined;
 }
 
 // A hidden DrawingML placeholder is not the visible form. Use only a
@@ -68,6 +69,7 @@ export function listWindow(options:{page?:unknown;val?:unknown},client?:Element)
     if(nodes.length!==1||children(nodes[0]).length)return;
     const raw=itemAt(nodes, 0).children.map(v=>'value' in v ? v.value : '').join('').trim();
     if(/^\+?\d+$/u.test(raw)&&Number(raw)<=30000)return Number(raw);
+    return undefined;
   };
   const page=Number(options.page??legacy('Page'));
   const top=Number(options.val??legacy('Val')??0);

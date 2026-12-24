@@ -12,6 +12,7 @@ function currencyAtEnd(value:string,currency:string): string|undefined {
   const symbol=currency.toLocaleUpperCase('en-US');
   if(display.startsWith(symbol)) return value.slice(currency.length).trim();
   if(display.endsWith(symbol)) return value.slice(0,-currency.length).trim();
+  return undefined;
 }
 
 function readAmount(input:string,currency:string,locale:string): number|undefined {
@@ -44,6 +45,7 @@ function readAmount(input:string,currency:string,locale:string): number|undefine
   } else if(!/^\d*$/u.test(integer)||!integer&&!fraction) return;
   const number=Number(groups.join('')+(fraction===undefined?'':'.'+fraction));
   if(Number.isFinite(number)) return (accounting||sign==='-'||innerSign==='-')?-number:number;
+  return undefined;
 }
 
 export function parseXlsxCurrencyEntry(input:string,format:string,locale:string): number|undefined {
@@ -62,4 +64,5 @@ export function parseXlsxCurrencyEntry(input:string,format:string,locale:string)
       if(result!==undefined&&evaluateXlsxNumberFormat(result,format).sectionIndex===section.index) return result;
     }
   }
+  return undefined;
 }

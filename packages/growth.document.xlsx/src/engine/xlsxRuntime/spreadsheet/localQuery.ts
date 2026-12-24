@@ -37,6 +37,7 @@ function parseLocalSource(spec:unknown) {
   }catch{
     // Unknown extension contents remain in the package, never as a runnable source.
   }
+  return undefined;
 }
 
 export function localSourceKind(spec:unknown):LocalSourceKind|undefined {

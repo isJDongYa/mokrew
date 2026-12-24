@@ -333,6 +333,7 @@ function matchesCondition(value: number, { operator, value: threshold }: NonNull
         case '=': return value === threshold;
         case '<>': return value !== threshold;
     }
+    return undefined;
 }
 
 function tokenText(token: FormatToken) {

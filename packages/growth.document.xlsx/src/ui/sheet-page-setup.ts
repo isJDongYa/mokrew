@@ -18,6 +18,7 @@ export function previousMargins(): Fields|undefined {
     const pairs=['left','right','top','bottom','header','footer'].map(key=>[key,stored[key]] as const);
     if(pairs.every(([,value])=>typeof value==='number' && value>=0 && value<=40)) return Object.fromEntries(pairs);
   } catch { /* A stale preference is not a document error. */ }
+  return undefined;
 }
 export type RangePicker = (change:(value:string)=>void)=>void|(()=>void);
 

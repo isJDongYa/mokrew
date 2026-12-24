@@ -476,6 +476,7 @@ function chartTextSource(element: OoxmlXmlElement | undefined) {
     const value = reference.values[0] ?? drawingText(text);
     if (reference.formula) return { type: 'reference', formula: reference.formula, value };
     if (value) return { type: 'literal', value };
+    return undefined;
 }
 function parseChartAxis(element: OoxmlXmlElement): OfficeWordChartAxis {
     const id = valueOf(firstChild(element, 'axId')) ?? '';

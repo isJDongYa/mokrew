@@ -161,6 +161,7 @@ function describeLocalInput(command: SingleEdit) {
 function targetSheetId(command:SingleEdit) {
   if ('sheetId' in command && typeof command.sheetId==='string') return command.sheetId;
   if ('sheet' in command && typeof command.sheet==='string') return command.sheet;
+  return undefined;
 }
 
 // Availability queries may describe only part of a prospective write.

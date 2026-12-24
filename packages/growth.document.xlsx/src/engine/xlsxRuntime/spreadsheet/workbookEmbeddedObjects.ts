@@ -44,6 +44,7 @@ function rasterMime(bytes: Uint8Array): WorkbookEmbeddedImage['mediaType'] | und
   if (header[0] === 0xFF && header[1] === 0xD8 && header[2] === 0xFF) return 'image/jpeg';
   if (/^GIF8[79]a/u.test(header.toString('ascii'))) return 'image/gif';
   if (header.toString('ascii', 0, 4) === 'RIFF' && header.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  return undefined;
 }
 
 export function workbookObjectImage(entries: Entries, objects: readonly WorkbookEmbeddedObject[], path: unknown): WorkbookEmbeddedImage {
@@ -85,6 +86,7 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
       const mime=contentTypes.get(path)?.toLowerCase();
       if (mime&&rasterMime(bytes)===mime&&!xlsxImageIssue(bytes,mime))return path;
     }
+    return undefined;
   };
   const relationIds = (element: XmlElement) => element.attributes.filter(a => a.name.namespaceUri === profile.relationshipAttributes)
     .map(a => a.value);

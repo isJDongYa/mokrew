@@ -132,6 +132,7 @@ function sequence(seeds: (Cell | undefined)[]): ((index: number) => number | str
       return itemAt(first,1) + (value < 0 ? '-' : '') + String(Math.abs(value)).padStart(itemAt(first,2).length,'0');
     };
   }
+  return undefined;
 }
 
 function planGestureFill(rows: Rows, sheet: string, source: Range, target: Range,

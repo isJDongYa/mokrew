@@ -57,6 +57,7 @@ export function pivotRefreshSettings(entries: Archive, path: string, cacheId?: n
     }
   }
   if (Object.keys(flags).length) return {kind:'pivot-cache-refresh',cacheId,...flags};
+  return undefined;
 }
 
 // Drop only the obsolete assertion. A provider's extension, an authored

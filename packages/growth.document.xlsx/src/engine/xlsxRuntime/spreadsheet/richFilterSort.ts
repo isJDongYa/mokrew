@@ -206,6 +206,7 @@ export function compileRichFilter(rule:RichCriteria,records:readonly RichRecord[
         if(rule.type==='belowAverage')return value<rule.value;
         if(rule.maximumValue!==undefined)return value>=rule.value && value<rule.maximumValue;
       }
+      return undefined;
     };
     return (record?:RichRecord)=>{
       const value=richValue(record,keyPath,records);

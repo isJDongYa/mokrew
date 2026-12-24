@@ -43,6 +43,7 @@ export function nonIgnorableFilter(filter?:Element) {
   const name='filterBottomFollowUsedRange';
   const value=getOoxmlAttribute(filter,cellImageNamespace,name);
   if (['0','1','true','false'].includes(value??'')) return {name,namespace:cellImageNamespace};
+  return undefined;
 }
 
 type Range = ReturnType<typeof parseXlsxCellRangeReference>;

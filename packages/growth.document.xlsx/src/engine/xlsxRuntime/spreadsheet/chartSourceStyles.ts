@@ -22,6 +22,7 @@ function root(entries: import('@mokrew/document/opc/ooxml/index').OoxmlArchiveEn
 function attr(element: Element | undefined, name: string): string | undefined { return getOoxmlAttribute(element, '', name) }
 function unsigned(value: string | undefined): number | undefined {
   if (value !== undefined && /^\d+$/u.test(value) && Number(value) <= 0xffffffff) return Number(value);
+  return undefined;
 }
 function direct(element: Element, namespace?: string, name?: string): Element[] {
   return childOoxmlElements(element, namespace, name);
@@ -52,6 +53,7 @@ export function readChartStyleChoice(space:Element) {
       direct(space,chart,'style').length===0;
     return {info,style:choice?choice-100:backup,editable,primary:selected?.node,backup:fallback[0]};
   }
+  return undefined;
 }
 
 export function readXlsxChartStyles(entries: import('@mokrew/document/opc/ooxml/index').OoxmlArchiveEntries, model: Package, path: string) {
@@ -68,6 +70,7 @@ export function readXlsxChartStyles(entries: import('@mokrew/document/opc/ooxml/
         return {part,content,relationshipId:link.id,relationshipType:link.type};
     }
     diagnostics.push('Invalid '+kind+' relationship '+link.id);
+    return undefined;
   }
   const style = resolve('chartStyle', 'chartStyle'), colors = resolve('chartColorStyle', 'colorStyle');
   if (!style && !colors && !diagnostics.length) return;

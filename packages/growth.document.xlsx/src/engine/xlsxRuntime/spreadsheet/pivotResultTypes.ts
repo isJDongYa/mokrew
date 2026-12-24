@@ -53,4 +53,5 @@ export function cacheItem(field: CacheField | undefined, index: number | undefin
     }, dateSystem);
   }
   if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
+  return undefined;
 }

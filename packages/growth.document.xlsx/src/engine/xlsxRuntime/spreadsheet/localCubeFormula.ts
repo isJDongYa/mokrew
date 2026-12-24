@@ -194,19 +194,23 @@ export function createXlsxLocalCubeEvaluator(resolve: (connection: string) => Lo
       return result === undefined ? error('#N/A') : result === null ? text('')
         : Number.isFinite(result) ? number(result) : error('#NUM!');
     }
+    return undefined;
   }
   return (name: string, args: Input[]) => {
     try { return evaluate(name, args); }
     catch (cause) { if (!(cause instanceof RangeError)) throw cause; }
+    return undefined;
   };
 }
 
 function arrayItems(input: Input): Input[] | undefined {
   if (input.kind === 'array') return input.rows.flat();
   if (input.kind === 'sparse' && input.implicitBlanks === 0) return input.values;
+  return undefined;
 }
 function stringArg(input: Input | undefined): string | undefined {
   if (input?.kind === 'text') return input.value;
+  return undefined;
 }
 function numericArg(input: Input | undefined): number | undefined {
   const value = input?.kind === 'number' ? input.value : input?.kind === 'text' && input.value.trim() ? Number(input.value) : NaN;
@@ -248,6 +252,7 @@ function parseTuple(cube: LocalCube, raw: string): Tuple | undefined {
   if (!terms?.length || terms.length > 25) return;
   const members = terms.map(term => cube.members.get(cubeKey(term)));
   if (members.every((member): member is CubeMember => member !== undefined)) return joinTuple(members);
+  return undefined;
 }
 function splitMdx(source: string): string[] | undefined {
   if (!source.trim()) return [];

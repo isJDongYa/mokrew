@@ -238,6 +238,7 @@ export function resolveXlsxTableStyle(styles: StylesModel, theme: Theme, name: s
                 ? source.differentialFormats[item.dxfId] : resolveXlsxDifferentialFormat(source, theme, item.dxfId),
         }])) };
     }
+    return undefined;
 }
 
 // Work with DXF components until the final projection. Table borders are the

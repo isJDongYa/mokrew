@@ -89,11 +89,13 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       if (item && await (await item.getType(chartMarker)).text()===chart.token) return chart;
       if (charts.get(app)===chart) charts.delete(app);
     } catch { /* External text remains available through the ordinary sheet clipboard. */ }
+    return undefined;
   }
   function source(): SheetClipboardSource | undefined {
     const copy = own.get(app);
     const current = model.current();
     if (copy && current?.id === copy.source && sameContents(copy,current)) return copy;
+    return undefined;
   }
   function clear(force = false): boolean {
     const copy = own.get(app);
@@ -167,6 +169,7 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       if (item && await (await item.getType(marker)).text() === copy.token) return copy;
       if (own.get(app)===copy) replaceClipboard();
     } catch { /* External or unavailable typed clipboard falls back to text. */ }
+    return undefined;
   }
 
   // Check advertised types only when opening the menu. A plain-text

@@ -181,6 +181,7 @@ function originalIsoDate(cell: OoxmlXmlElement, ns: string, serial: number, date
     if (!isIso8601Date(iso)) return;
     try { if (iso!==undefined && xlsxIsoDateSerial(iso, dateSystem) === serial) return iso; }
     catch { /* Stale extension from a different date system. */ }
+    return undefined;
 }
 function writeDateExtension(cell: OoxmlXmlElement, ns: string, iso: string | undefined) {
     let list = childOoxmlElements(cell, ns, 'extLst')[0];

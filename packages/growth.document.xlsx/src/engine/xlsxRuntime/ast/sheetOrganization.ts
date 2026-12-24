@@ -42,6 +42,7 @@ function occupied(sheet:Worksheet,start:Position,count:number) {
         return ref(Math.max(row,bounds.start.row));
     }
   }
+  return undefined;
 }
 
 // A visually empty grid can still contain e.g. an object, an empty-string formula,

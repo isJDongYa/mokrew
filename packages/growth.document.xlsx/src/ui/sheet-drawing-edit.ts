@@ -323,4 +323,5 @@ function arrows(key: string, step: number) {
     case 'ArrowUp': return { x:0,y:-step };
     case 'ArrowDown': return { x:0,y:step };
   }
+  return undefined;
 }

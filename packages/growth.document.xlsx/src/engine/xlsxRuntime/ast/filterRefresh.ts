@@ -16,6 +16,7 @@ function numeric(cell:Cell,system:XlsxDateSystem) {
   const content=cell.content;
   if(content?.kind==='number'&&typeof content.value==='number')return content.value;
   if(content?.kind==='date'&&content.iso)return xlsxIsoDateSerial(content.iso,system);
+  return undefined;
 }
 
 // A date is supplied by the caller so a saved command and its replay always

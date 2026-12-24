@@ -502,6 +502,7 @@ function filterDescription(criteria: FilterCriteria | undefined, local: (zh:stri
     + (criteria.percent ? '%' : local(' 项',' items')) + (criteria.filterValue === undefined ? '' : ' · '+ local('界值 ','Cutoff ')+criteria.filterValue)];
   if (criteria.kind === 'dynamic') return ['dynamic',local('动态时段 ','Dynamic period ') + criteria.type
     + ([criteria.valueIso ?? criteria.value,criteria.maximumValueIso ?? criteria.maximumValue].filter(value => value !== undefined).map(value => ' · ' + value).join(''))];
+  return undefined;
 }
 
 // Export only the locally projected labels and counts. Never promote a cell

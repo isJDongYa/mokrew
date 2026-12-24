@@ -81,6 +81,7 @@ function addressRange(sheets: readonly Sheet[], source: Sheet | undefined, addre
   const sheetName = range.sheet?.toLowerCase();
   const fromSheet = sheetName === undefined ? source : sheets.find(sheet => sheet.name.toLowerCase() === sheetName);
   if (fromSheet) return { fromSheet, start: range.start, last: range.end };
+  return undefined;
 }
 
 function chartRange(ast: WorkbookAst, source: Sheet, address: unknown, keepEmpty = false): unknown[] | undefined {
@@ -97,6 +98,7 @@ function chartRange(ast: WorkbookAst, source: Sheet, address: unknown, keepEmpty
     values[(cell.row - start.row) * width + cell.column - start.column] = xlsxNumberFormatSource(cell, ast.sharedStrings ?? []);
   }
   if (keepEmpty || values.some(value => value !== null && value !== undefined && value !== '')) return values;
+  return undefined;
 }
 
 function sheetVisibility(ast: WorkbookAst, sheet: Sheet, axes: ReturnType<typeof sheetAxes>) {
@@ -212,6 +214,7 @@ function sparklineRange(ast: WorkbookAst, sheet: Sheet, reference: unknown) {
   }
   const vector = sheetRange(formula);
   if (vector && (vector.start.row === vector.end.row || vector.start.column === vector.end.column)) return formula;
+  return undefined;
 }
 
 function sheetSparklines(ast: WorkbookAst, sheet: Sheet, values: WorkbookAst['preview']['workbook']['sheets'][number]['sparklineGroups'], visibleIndices: ReturnType<typeof sheetVisibility>) {

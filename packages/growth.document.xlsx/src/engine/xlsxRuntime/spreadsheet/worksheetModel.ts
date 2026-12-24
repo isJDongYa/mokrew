@@ -715,6 +715,7 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
         if (content?.kind === 'sharedString') return sharedStrings[content.index]?.text;
         if (content?.kind === 'inlineString') return content.value.text ?? content.value.runs?.map((run) => run.text).join('');
         if (content?.kind === 'formulaString') return content.value;
+        return undefined;
     };
     type FormatSource = (cell: XlsxWorksheetCellModel) => string | undefined;
     const bindings = new Map<string, Map<string, FormatSource>>();
@@ -749,6 +750,7 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
                         const row = a.row === b.row ? a.row : a.row + point.row - cell.row;
                         const column = a.column === b.column ? a.column : a.column + point.column - cell.column;
                         if (row <= b.row && column <= b.column) return validated(textAt(sheet,formatXlsxCellReference({row,column})));
+                        return undefined;
                     });
                 } else {
                     const code = validated(format.kind === 'reference' ? textAt(sheet,format.reference) : 'value' in format ? format.value : undefined);

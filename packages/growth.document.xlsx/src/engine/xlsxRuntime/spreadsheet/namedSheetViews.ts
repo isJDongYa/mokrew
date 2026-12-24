@@ -76,6 +76,7 @@ function localDxf(e:Element,required:boolean){
   const dxf=named(e,'dxf');
   if(required!==!!dxf)throw new Error('incorrect local dxf on '+e.name.localName);
   if(dxf)return parseDifferentialFormat(dxf,ns.spreadsheetml);
+  return undefined;
 }
 function criterion(e:Element){
   const list=children(e),choice=list[0];

@@ -50,9 +50,11 @@ function region(source: Source) {
   let top=range.start.row, left=range.start.column, bottom=top, right=left;
   const rowFilled=(row: number)=>{
     for (let column=left;column<=right;column++) if (occupied(cells.get(ref(row,column)))) return true;
+    return undefined;
   };
   const columnFilled=(column: number)=>{
     for (let row=top;row<=bottom;row++) if (occupied(cells.get(ref(row,column)))) return true;
+    return undefined;
   };
   for(;;) {
     if ((bottom-top+1)*(right-left+1)>budget) throw RangeError('分类汇总区域过大，请缩小选区。');

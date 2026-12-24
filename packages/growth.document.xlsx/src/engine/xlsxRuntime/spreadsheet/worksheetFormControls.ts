@@ -825,4 +825,5 @@ export function editXlsxCheckbox(entries: Map<string, Uint8Array>,edit: ControlE
         }
         if(content.value!==current)return {kind:'sheet.setTypedCell',sheetId:target.sheet.id,cell:target.cell,content};
     }
+    return undefined;
 }

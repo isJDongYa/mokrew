@@ -13,6 +13,7 @@ function rulesFor(target:Readonly<DocumentTarget>):TrialRules|undefined {
   if (measuredFunctions(target)) return {call,
     functions(name) { return formulaPolicy(name)?.risk==='unrecognized-name' ? 'unrecognized' : undefined },
   };
+  return undefined;
 }
 
 type Model=Parameters<typeof calculateXlsxModel>;

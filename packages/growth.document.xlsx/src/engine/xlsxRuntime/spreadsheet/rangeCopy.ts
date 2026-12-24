@@ -20,6 +20,7 @@ const intersection = (a: Rectangle, b: Rectangle): Rectangle | undefined => {
   const start = { row: Math.max(a.start.row,b.start.row), column: Math.max(a.start.column,b.start.column) };
   const end = { row: Math.min(a.end.row,b.end.row), column: Math.min(a.end.column,b.end.column) };
   if (start.row <= end.row && start.column <= end.column) return { start,end };
+  return undefined;
 };
 const complete = (bounds: Rectangle, part: Rectangle) => intersection(bounds,part)
   && bounds.start.row <= part.start.row && bounds.start.column <= part.start.column

@@ -22,6 +22,7 @@ function integer(value: string | undefined) {
   if (value === undefined || !/^[+-]?\d+$/u.test(value)) return;
   const number = Number(value);
   if (Number.isSafeInteger(number)) return number;
+  return undefined;
 }
 function text(element?: Element) { return element?.children.map(child => child.kind === 'text' || child.kind === 'cdata' ? child.value : '').join('') }
 function emu(value: number | undefined) { return value === undefined ? undefined : value / ratio }
@@ -178,6 +179,7 @@ function paintSource(node:Element|undefined,lookup?:Lookup) {
     return {kind:'image',tile:!!art(image,'tile'),embed:id,src:id?lookup?.(id):undefined};
   }
   if(art(node,'noFill'))return {kind:'none'};
+  return undefined;
 }
 export function textParagraphs(contents: Element,lookup?:Lookup,resolve?:ReturnType<typeof resolveShapeStyle>) {
   return children(contents).filter(item => item.name.localName === 'p' && drawingml.has(item.name.namespaceUri)).map(part => {

@@ -398,6 +398,7 @@ function filterCalendar(worksheet: FilterSheet,cell: CalculationCell,dateSystem:
     try { return xlsxSerialToDateTime(content.value,dateSystem ?? '1900') }
     catch { return }
   }
+  return undefined;
 }
 
 export function xlsxFilterChoices(worksheet: FilterSheet, columnId: number, sharedStrings: StringTable, styles: Styles, display: (row:number,column:number)=>{value?:string|number|boolean;style?:{numberFormat?:string}}|undefined, dateSystem: XlsxDateSystem, tableId: string, ast: FilterReader) {
@@ -543,6 +544,7 @@ function compileCriteria(criteria: Criteria,styles: Styles,dateSystem:XlsxDateSy
       if(type==='aboveAverage')return value>from;
       if(type==='belowAverage')return value<from;
       if(until!==undefined)return value>=from&&value<until;
+      return undefined;
     };
   }
   // P1 permits an absent val. Never silently turn it into the empty string
@@ -581,6 +583,7 @@ function compileCriteria(criteria: Criteria,styles: Styles,dateSystem:XlsxDateSy
         case 'lessThan': return relative < 0;
         case 'lessThanOrEqual': return relative <= 0;
       }
+      return undefined;
     };
   });
   return (value) => criteria.and ? conditions.every((matches) => matches(value)) : conditions.some((matches) => matches(value));

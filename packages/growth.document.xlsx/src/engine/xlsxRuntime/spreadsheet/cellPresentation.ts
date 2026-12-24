@@ -98,6 +98,7 @@ function conditionalCellValue(cell: ConditionalCell) {
     }
     if (typeof value==='string'||typeof value==='boolean'||value==null)return value;
     if (typeof value==='object'&&'kind' in value&&value.kind==='error')return {kind:'error'} as const;
+    return undefined;
 }
 export function orderedVisualValues(values: readonly Scalar[]) {
     return values.filter((v):v is number=>typeof v==='number'&&Number.isFinite(v)).sort((left, right) => left - right);

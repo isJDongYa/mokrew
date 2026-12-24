@@ -31,6 +31,7 @@ export function xlsxNumberFormatSource(cell: Pick<CalculationCell,'content'> | u
     if (content?.kind === 'number' || content?.kind === 'formulaString') return content.value;
     if (content?.kind === 'inlineString' && 'text' in content.value) return content.value.text;
     if (content?.kind === 'sharedString') return sharedStrings[content.index]?.text;
+    return undefined;
 }
 
 export function readXlsxNumberFormatPreview(ast: FormatReader, request: FormatQuery) {

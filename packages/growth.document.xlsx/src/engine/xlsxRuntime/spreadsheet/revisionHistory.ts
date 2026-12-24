@@ -145,6 +145,7 @@ function logs(root: XmlElement, namespace: string, batch: string, path: string, 
       if (!node) return;
       try { return freezeXlsxTree(parseDifferentialFormat(node,namespace)) }
       catch { issue('invalidRevisionFormat') }
+      return undefined;
     }
     const beforeFormat=kind==='rcc' && format('odxf');
     const afterFormat=kind==='rcc'?format('ndxf'):kind==='rfmt' && format('dxf');
@@ -278,6 +279,7 @@ export function parseXlsxWorkbookRevisionHistory(entries: OoxmlArchiveEntries, i
     } catch (error) {
       issues.push({ kind, path, reason: error instanceof Error ? error.message : String(error) });
     }
+    return undefined;
   }
   function unique(kind: 'headers' | 'users') {
     const candidates = relationships(workbook, kind);

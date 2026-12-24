@@ -49,6 +49,7 @@ function uint(value: string | undefined): number | undefined {
   if (value === undefined || !/^\+?\d+$/u.test(value)) return;
   const result = Number(value);
   if (result <= 0xffffffff) return result;
+  return undefined;
 }
 function bool(value: string | undefined, fallback = false): boolean {
   return value === undefined ? fallback : value === 'true' || value === '1';

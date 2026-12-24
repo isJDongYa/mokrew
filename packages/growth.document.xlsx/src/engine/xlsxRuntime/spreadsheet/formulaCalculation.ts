@@ -513,6 +513,7 @@ export function calculateXlsxModel(workbook: CalendarWorkbook, models: ReadonlyM
         fieldError(key: string, result: FormulaValue) {
             const origin = context.fieldErrors.get(result);
             if (origin) return Object.freeze({field:origin.field,propagated:origin.owner !== key});
+            return undefined;
         },
         arrayFollowers,
         dynamicRanges,
@@ -1655,6 +1656,7 @@ function evaluatePivotFormula(args: readonly FormulaExpression[], current: Refer
             if (!cell?.content || cell.formula || !['number','inlineString','sharedString'].includes(cell.content.kind)) return;
             const value=contentValue(cell.content,context.sharedStrings,xlsxCalendarSystem(context.workbook)).value;
             if (typeof value === 'string' || typeof value === 'number') return value;
+            return undefined;
         });
     return result ? evaluateCell(cellKey(result.sheetId, formatXlsxCellReference(result)), context) : error('#REF!');
 }
@@ -1992,6 +1994,7 @@ function evaluateSubtotal([selection, ...operands]: readonly FormulaExpression[]
         if (value.kind !== 'blank') nonblank++;
         if (value.kind === 'number') values.push(value.value);
         if (value.kind === 'error' && operation !== 'COUNT' && operation !== 'COUNTA') return value;
+        return undefined;
     };
     function hasSubtotal(node: FormulaExpression | undefined): boolean {
         if (!node) return false;
@@ -2465,6 +2468,7 @@ function criteriaNumber(value: FormulaValue["value"]) {
     if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?%?$/u.test(lexical)) return;
     const numeric = Number(lexical.replace(/%$/u, ''));
     if (Number.isFinite(numeric)) return lexical.endsWith('%') ? numeric / 100 : numeric;
+    return undefined;
 }
 
 function criterionPredicate(input: FormulaValue, name: string, context: CalculationContext) {

@@ -44,6 +44,7 @@ export function createWorkbookEditing(shared: WorkbookContext, view: OfficeView,
         run: () => {
           const current = rtdFeed.current();
           if (current) return shared.dispatch({ kind: 'workbook.captureRtd', payload: current.payload });
+          return undefined;
         } },
       { label: local(['断开实时数据','Disconnect real-time data']), icon: 'unplug', disabled: !source, run: () => rtdFeed.disconnect() },
     ], { caption: source ? source.name + (source.stale ? ' · ' + local(['等待更新','Waiting for update']) : '')

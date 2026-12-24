@@ -47,6 +47,7 @@ export function terminalExpression(text:string,row:number) {
   const ref=/^([A-Za-z_][A-Za-z_0-9]{0,30})!([A-Z]{1,3})([1-9]\d{0,6})$/u.exec(text);
   if(ref?.[1] && ref[2] && ref[3] && +ref[3]<=1048576 && column(ref[2])<=16384)
     return Object.freeze({kind:'ref' as const,sheet:ref[1],column:column(ref[2]),top:+ref[3],bottom:+ref[3]});
+  return undefined;
 }
 export function translateRow(text:string, row:number) {
   return text.replace(/([A-Z]+)\d+/gu,(_,letters: string)=>letters+row);

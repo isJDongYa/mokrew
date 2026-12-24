@@ -62,6 +62,7 @@ function intersection(first:Rectangle,second:Rectangle): Rectangle | undefined {
   const start={row:Math.max(first.start.row,second.start.row),column:Math.max(first.start.column,second.start.column)};
   const end={row:Math.min(first.end.row,second.end.row),column:Math.min(first.end.column,second.end.column)};
   if (start.row<=end.row && start.column<=end.column) return {start,end};
+  return undefined;
 }
 
 function subtract(range:Rectangle,cut:Rectangle): Rectangle[] {
@@ -91,6 +92,7 @@ function object(value: unknown): DocumentFields {
 function rgb(color: unknown): DocumentFields | undefined {
   const value = object(color).rgb;
   if (typeof value === 'string' && /^[0-9a-f]{8}$/iu.test(value)) return {kind:'rgb',rgb:value};
+  return undefined;
 }
 
 export function xlsxPortableCellStyle(resolved: DocumentFields): DocumentFields {
@@ -142,6 +144,7 @@ function pasteIssue(ast:PasteWorkbook,sheetId:string,cell:SemanticCell,environme
   }
   if (result.kind!==cached.kind || (result.kind==='error' ? result.code!==cached.code : result.value!==cached.value))
     return 'stale-cache';
+  return undefined;
 }
 function unavailableValue(reference:string,reason:string) {
   const message=reason==='stale-cache' ? '公式缓存与当前计算结果不一致，请先重新计算' : '公式尚无可用的计算结果';
@@ -264,6 +267,7 @@ function foreignValidationCommands(copied:Transfer,target:Address,sheet:string,d
 function arithmeticOperand(content: Content | undefined, hasFormula: boolean): number | undefined {
   if ((!content || content.kind==='blank') && !hasFormula) return 0;
   if (content?.kind==='number' && typeof content.value==='number' && Number.isFinite(content.value)) return content.value;
+  return undefined;
 }
 
 function applyArithmetic(operation: string, target: number, source: number): {kind:'number';value:number} | {kind:'error';code:string} {

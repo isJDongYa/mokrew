@@ -21,6 +21,7 @@ export function sheetConversationAnchor(target: Element, sheetTarget?: SheetSele
     });
     return { format: 'xlsx', sheet: sheetTarget.sheet, ranges: withinSelection ? [...ranges] : [cell.dataset.cell] };
   }
+  return undefined;
 }
 
 export function revealSheetAnchor(anchor: Anchor, view?: Pick<ReturnType<typeof mountSheetView>, 'restoreSelection'>): boolean {

@@ -1956,6 +1956,7 @@ function chartReferenceReader(entries: OoxmlArchiveEntries, context: Context) {
             }
         }
         if (full || result.some(value => value !== undefined)) return result;
+        return undefined;
     };
 }
 function axis(c: string, kind: string, id: string, cross: string, position: string, prefix = 'c') {

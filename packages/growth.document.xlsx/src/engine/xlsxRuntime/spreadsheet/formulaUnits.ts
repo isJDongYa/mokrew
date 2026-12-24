@@ -68,6 +68,7 @@ function unit(name: string): Unit | undefined {
     const scale = prefixes.get(prefix) ?? (base.family === 'information' && binaryPrefixes.get(prefix));
     if (scale) return { ...base, scale: base.scale * scale ** base.power };
   }
+  return undefined;
 }
 
 export function convertXlsxUnits(value: number, from: string, to: string): number | '#N/A' | '#NUM!' {

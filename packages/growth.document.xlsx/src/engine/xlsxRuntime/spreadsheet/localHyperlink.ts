@@ -9,4 +9,5 @@ export function localHyperlink(target:unknown):string|undefined {
         const path=fileURLToPath(url);
         if(!/[\u0000-\u001F\u007F]/u.test(path))return path;
     } catch { /* Unsupported or invalid local path. */ }
+    return undefined;
 }

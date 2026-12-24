@@ -87,6 +87,7 @@ function physicalParent(node: OoxmlXmlElement, target: OoxmlXmlNode): OoxmlXmlEl
         const parent = physicalParent(child, target);
         if (parent) return parent;
     }
+    return undefined;
 }
 function writeFormulaCache(view: OoxmlXmlElement, namespaceUri: string, result: FormulaValue, arrayFollower = false, active?: ProjectedGrid) {
     const cell = active?.original(view) ?? view;

@@ -92,6 +92,7 @@ export function calculatedDisplayImage(catalog:Catalog|undefined, result?:{kind:
   if(!catalog?.partPath || result?.kind!=='text' || typeof result.value!=='string' || !result.value.startsWith('=DISPIMG('))return;
   const binding=displayImageBinding(catalog,{kind:'normal',text:result.value.slice(1)});
   if(binding?.picture && result.value===displayImageValue(binding))return Object.freeze({...binding,derived:true});
+  return undefined;
 }
 
 export function displayImagePreview(binding:DisplayImageBinding) {

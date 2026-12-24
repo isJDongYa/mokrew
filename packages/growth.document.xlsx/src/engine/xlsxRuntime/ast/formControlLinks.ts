@@ -66,6 +66,7 @@ function state(control:Control,value:ReturnType<typeof linkedValue>) {
       value>=(control.min??0) && value<=(control.max??100);
     if (valid) return {value};
   }
+  return undefined;
 }
 
 // Linked cells and list ranges are the live values. Preserve a conflicting
