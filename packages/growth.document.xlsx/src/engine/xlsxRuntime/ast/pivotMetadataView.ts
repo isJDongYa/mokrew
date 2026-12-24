@@ -129,7 +129,7 @@ function usesCache(table: Pivot, cache: Cache): boolean {
 export function pivotCalculations(catalog:XlsxPivotMetadata|undefined,table:Pivot,cache:Cache|undefined){
   const fields=cache?.fields.filter(f=>!!f.formula).map(f=>({name:f.name,formula:f.formula,index:f.index}))??[];
   const items=(cache?.calculatedItems??[]).map((item,index)=>{
-    const area=item.area as {references?:{field?:number;members?:number[]}[]}|undefined;
+    const area=item.area;
     const ref=area?.references?.[0],member=ref?.members?.[0],field=Number(item.field??ref?.field);
     return {index,name:member===undefined?undefined:cache?.fields[field]?.sharedItems?.[member],
       member,field,formula:item.formula};

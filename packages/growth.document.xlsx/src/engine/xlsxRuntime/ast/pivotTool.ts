@@ -1,3 +1,4 @@
+import { isList } from '../spreadsheet/array.js';
 import type { PivotCatalog, PivotTable, PivotCache } from '../spreadsheet/advancedData.js';
 import { pivotAttributes } from '../spreadsheet/pivotContentModel.js';
 import { ooxmlElement,ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -67,7 +68,7 @@ function queryPivotSource(workbook: PivotWorkbook,command: PivotRequest):PivotDa
   const range=parseXlsxCellRangeReference(requirePivot(command.range));
   const width=range.end.column,height=range.end.row;
   if(range.start.column!==1||range.start.row!==1||width<2||height<2||width*height>50_000||
-      !Array.isArray(values)||values.length!==height)
+      !isList(values)||values.length!==height)
     throw Error('查询范围必须与实际透视表来源大小一致。');
   function value(v:string|number|boolean|null):PivotValue{
     if(v===null)return {kind:'blank'};
@@ -77,7 +78,7 @@ function queryPivotSource(workbook: PivotWorkbook,command: PivotRequest):PivotDa
     throw Error('查询透视表中含有无效单元格。');
   }
   const records=Array.from(values,row=>{
-    if(!Array.isArray(row)||row.length!==width)throw Error('查询透视表字段数不一致。');
+    if(!isList(row)||row.length!==width)throw Error('查询透视表字段数不一致。');
     return Array.from(row,value);
   });
   const headers=requirePivot(records.shift()).map(cell=>{
@@ -208,6 +209,10 @@ function calculatePivotPlan(ast: SpreadsheetSnapshot,command: PivotRequest,editi
     throw new RangeError('The pivot output is too large for the destination');
   }
   const blank:PivotValue={kind:'blank'};
+  const measureValues=()=>{
+    const index=requirePivot(valueField??undefined);
+    return records.map(record=>requirePivot(record[index]));
+  };
   const returned: PivotDraft={
     name:editing?.table.name ?? nextPivotName(ast,command.name,localized),cacheId:editing?.table.cacheId ?? nextCacheId(ast),
     ...(query?{queryConnectionId:source.connectionId}:{sourceSheetId:source.id,sourceSheet:source.name,sourceRange:requirePivot(range).reference}),
@@ -247,11 +252,11 @@ function calculatePivotPlan(ast: SpreadsheetSnapshot,command: PivotRequest,editi
     let layout: PivotValue[][];
     if(placeholder)layout=Array.from({length:18},()=>Array<PivotValue>(3).fill(blank));
     else if(rowField===null&&columnField===null)
-      layout=[[label(fieldCaption)],[aggregate(records.map(record=>requirePivot(record[requirePivot(valueField??undefined)])),operation)]];
+      layout=[[label(fieldCaption)],[aggregate(measureValues(),operation)]];
     else if(rowField===null){
       layout=[[...colValues.map(axisLabel),label(totalCaption)],valueField===null?
         Array<PivotValue>(columnCount).fill(blank):[...colValues.map(c=>aggregate(requirePivot(byColumn.get(key(c))),operation)),
-          aggregate(records.map(record=>requirePivot(record[requirePivot(valueField??undefined)])),operation)]];
+          aggregate(measureValues(),operation)]];
     }else{
       layout=[[label(axisHeading),...colValues.map(axisLabel),...(columnField===null?[]:[label(totalCaption)])],
         ...[...rowValues.map(axisLabel),label(totalCaption)].map(v=>[v,...Array<PivotValue>(columnCount-1).fill(blank)])];
@@ -268,7 +273,7 @@ function calculatePivotPlan(ast: SpreadsheetSnapshot,command: PivotRequest,editi
     }),byRow.has(key(row))?aggregate(requirePivot(byRow.get(key(row))),operation):blank]);
   }
   report.push([label(totalCaption),...colValues.map(column=>aggregate(requirePivot(byColumn.get(key(column))),operation)),
-    aggregate(records.map(record=>requirePivot(record[requirePivot(valueField??undefined)])),operation)]);
+    aggregate(measureValues(),operation)]);
   if (presentation && presentation.showDataAs!=='normal') {
     const first=columnField===null?1:2, last=report.length-1, end=columnCount-1;
     const raw=report.map(row=>row.map(v=>v.kind==='number'?v.value:undefined));

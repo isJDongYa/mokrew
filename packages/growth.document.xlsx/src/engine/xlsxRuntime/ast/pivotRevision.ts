@@ -482,6 +482,8 @@ export function planXlsxPivotRevision(ast: SpreadsheetSnapshot,command: PivotReq
     const previous=bounds(report.location.reference);
     if(changed&&command.destination&&pivot.pageFields.length)throw new Error('移动前请先移除报表筛选字段。');
     const destination=changed&&command.destination?formatXlsxCellReference(parseXlsxCellReference(command.destination)):formatXlsxCellReference(previous.start);
+    if(changed&&(command.rowField===null||command.valueField===null))
+      throw new Error('Select different fields for pivot rows, columns, and values');
     const selectors={
       rowField:changed?command.rowField??0:requirePivot(pivot.rowAxis.fields[0]),
       columnField:changed?command.columnField??null:pivot.columnAxis.fields[0]??null,
