@@ -10,7 +10,7 @@ type Workbook={id:string;name:string;path:string;version:string};
 // external connections or workbook path, become the document's recipient list.
 export async function readRecipientWorksheet(source:Workbook, request:Fields, project:(query:Fields)=>Promise<unknown>){
   if(request.version!==undefined && request.version!==source.version)throw new Error('源工作簿已变更，请重新选择。');
-  const read=async (selector:Fields) => (await readWorkbookAst({xlsx:selector},source,project)).xlsx as Fields;
+  const read=async (selector:Fields): Promise<Fields> => (await readWorkbookAst({xlsx:selector},source,project)).xlsx;
   async function* items(selector:Fields){
     let cursor:unknown;
     do {

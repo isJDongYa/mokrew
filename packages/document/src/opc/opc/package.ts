@@ -333,7 +333,7 @@ function* readArchive(input: Uint8Array, limits: OoxmlArchiveReadLimits, onPhysi
             wholeParts.add(keyFor(normalized));
             onPhysicalEntry?.({name:entryPath,part:normalized,compression,compressedBytes,bytes:length,crc32:checksum});
             lazy.defer(normalized,deferred,length,checksum);
-            (onCompressedPart as Exclude<typeof onCompressedPart, string>)?.(normalized,{payload:deferred,size:length,compression,crc:checksum});
+            if (typeof onCompressedPart === 'function') onCompressedPart(normalized,{payload:deferred,size:length,compression,crc:checksum});
             continue;
         }
         const pending = delayed.get(normalized);
@@ -369,7 +369,7 @@ function* readArchive(input: Uint8Array, limits: OoxmlArchiveReadLimits, onPhysi
                         payloadCache.set(bytes, { part: normalized, original: sha256(bytes), packed: sha256(payload),
                           member: { payload, size: length, compression, crc: checksum } });
                     }
-                } else if (payload) (onCompressedPart as Exclude<typeof onCompressedPart, string>)(normalized, { payload, size: length, compression, crc: checksum });
+                } else if (payload && typeof onCompressedPart === 'function') onCompressedPart(normalized, { payload, size: length, compression, crc: checksum });
             }
         }
     }

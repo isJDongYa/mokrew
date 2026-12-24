@@ -75,16 +75,16 @@ export function inspectOfficeCompoundContainer(input: Uint8Array, maximumBytes =
         return Object.freeze({ kind: 'legacy-presentation' });
     }
     const workbook = CFB.find(compound, '/Workbook')?.content ?? CFB.find(compound, '/Book')?.content;
-    return Object.freeze({ kind: 'other-compound', ...(hasLegacySpreadsheetBof(workbook as Uint8Array | undefined) ? { legacySpreadsheet: true } : {}) });
+    return Object.freeze({ kind: 'other-compound', ...(hasLegacySpreadsheetBof(workbook) ? { legacySpreadsheet: true } : {}) });
 }
 
-export function hasLegacySpreadsheetBof(input: Uint8Array | undefined) {
-    if (!input || input.byteLength < 8) return false;
+export function hasLegacySpreadsheetBof(input: Uint8Array | readonly number[] | undefined) {
+    if (!input || input.length < 8) return false;
     const record = itemAt(input, 0) | itemAt(input, 1) << 8;
     if (![0x0009, 0x0209, 0x0409, 0x0809].includes(record)) return false;
     const bytes = itemAt(input, 2) | itemAt(input, 3) << 8;
     const role = itemAt(input, 6) | itemAt(input, 7) << 8;
-    return bytes >= 4 && bytes + 4 <= input.byteLength && [0x0005, 0x0010, 0x0020, 0x0040].includes(role);
+    return bytes >= 4 && bytes + 4 <= input.length && [0x0005, 0x0010, 0x0020, 0x0040].includes(role);
 }
 
 export function isOfficeCompoundContainer(input: Uint8Array) {

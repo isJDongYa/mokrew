@@ -85,7 +85,7 @@ export function inspectOoxmlRelationshipGraph(entries: OoxmlEntrySource, model =
 }
 export function updateOoxmlRelationships(entries: OoxmlDraftEntries, sourcePart: string, update: OoxmlRelationshipUpdate, xmlParts?: OoxmlPartDrafts): OoxmlRelationshipUpdateReceipt {
     const current = xmlParts ?? entries;
-    const normalizedSourcePart = normalizedRelationshipSource(current as OoxmlEntrySource, sourcePart);
+    const normalizedSourcePart = normalizedRelationshipSource(current, sourcePart);
     const syntax = update.relationshipIdSyntax ?? 'ascii';
     const mutations = (update.upsert ?? []).map((mutation) => normalizeMutation(normalizedSourcePart, mutation, syntax));
     const removeIds = (update.removeIds ?? []).map(id => validatedRelationshipId(id, syntax));
@@ -158,7 +158,7 @@ export function updateOoxmlRelationships(entries: OoxmlDraftEntries, sourcePart:
         changedParts: Object.freeze([...changedParts].sort()),
     });
 }
-function normalizedRelationshipSource(entries: OoxmlEntrySource, sourcePart: string): string {
+function normalizedRelationshipSource(entries: Pick<OoxmlEntrySource, 'has'>, sourcePart: string): string {
     if (!sourcePart)
         return '';
     const normalized = normalizePartPath(sourcePart);

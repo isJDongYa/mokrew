@@ -195,7 +195,7 @@ export function validateOoxmlSchema(entries: XmlParts, parts: readonly Part[], f
     let schema: string | undefined;
     try {
       source = schemaSource(entries, path);
-      const root = source.children.find((node: { kind: string }) => node.kind === 'element') as { name?: { namespaceUri?: string; localName?: string } } | undefined;
+      const root = source.children.find(node => node.kind === 'element');
       schema = root?.name?.namespaceUri ? profile.paths.get(root.name.namespaceUri) : undefined;
       if (!schema) {
         skippedParts += 1;

@@ -25,7 +25,9 @@ const STRICT_CUSTOM_NAMESPACE = 'http://purl.oclc.org/ooxml/officeDocument/custo
 const STRICT_CUSTOM_VALUE_NAMESPACE = 'http://purl.oclc.org/ooxml/officeDocument/docPropsVTypes';
 const XMLNS_NAMESPACE = 'http://www.w3.org/2000/xmlns/';
 export const CUSTOM_PROPERTY_FORMAT_ID = '{D5CDD505-2E9C-101B-9397-08002B2CF9AE}';
-const customTextTypes = new Set(['lpwstr', 'lpstr', 'bstr']);
+function isCustomPropertyMap(value: OoxmlPackagePropertyUpdate['custom']): value is ReadonlyMap<string, OoxmlCustomPropertyMutation | null> {
+    return value instanceof Map;
+}
 
 type PropertyDraftOptions = { model?: ReturnType<typeof parseOoxmlPackageModel>; xmlParts?: OoxmlPartDrafts;
     preserveUnnamedProperties?: boolean;
@@ -54,8 +56,8 @@ function editableCustomValue(type: unknown, value: unknown): { type: OoxmlCustom
     if (type === 'r8' && typeof value === 'number' && Number.isFinite(value)) return { type, value };
     if (type === 'filetime' && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/u.test(value)
         && validPropertyDate(value, 'filetime') && Number.isFinite(Date.parse(value))) return { type, value: new Date(value).toISOString() };
-    if (customTextTypes.has(type) && typeof value === 'string' && value.length <= 32767
-        && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/u.test(value)) return { type: type as OoxmlCustomPropertyType, value };
+    if ((type === 'lpwstr' || type === 'lpstr' || type === 'bstr') && typeof value === 'string' && value.length <= 32767
+        && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/u.test(value)) return { type, value };
     throw new TypeError('自定义属性值与选定类型不匹配');
 }
 
@@ -63,7 +65,7 @@ export function updateOoxmlPackageProperties(entries: OoxmlDraftEntries, update:
     const propertyEntries: Parameters<typeof validatePropertyUpdate>[0] = {
         core: Object.entries(update.core ?? {}),
         extended: Object.entries(update.extended ?? {}),
-        custom: update.custom instanceof Map ? [...update.custom] : Object.entries(update.custom ?? {}),
+        custom: isCustomPropertyMap(update.custom) ? [...update.custom] : Object.entries(update.custom ?? {}),
     };
     validatePropertyUpdate(propertyEntries);
     const model = currentModel ?? parseOoxmlPackageModel(entries, { allowEquivalentDefaults: true, allowUnnamedCustomProperties });

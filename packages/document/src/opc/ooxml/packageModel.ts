@@ -304,7 +304,7 @@ function parseRelationshipSet(entries: OoxmlEntrySource, relationshipPart: strin
             if (targetMode === 'Internal') {
                 if (packIri) {
                     resolvedTarget = packIri ? resolvePackTarget(sourcePart, target) : resolveOoxmlInternalRelationshipTarget(sourcePart, target);
-                    const [name] = (resolvedTarget.split(/[?#]/u, 1)) as [string];
+                    const [name = resolvedTarget] = resolvedTarget.split(/[?#]/u, 1);
                     resolvedTarget = (resolvePart(name) ?? name) + resolvedTarget.slice(name.length);
                 } else {
                     const resolved = resolveOoxmlInternalRelationshipTarget(sourcePart, target, type);

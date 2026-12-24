@@ -1,7 +1,7 @@
 import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   NormalizedContentTypeUpdate, OoxmlContentTypeUpdate, OoxmlContentTypeUpdateReceipt, OoxmlDraftEntries,
-  OoxmlEntrySource, OoxmlXmlElement,
+  OoxmlXmlElement,
 } from './types.js';
 import * as path from 'node:path';
 import { readArchiveText, writeArchiveText } from '../opc/package.js';
@@ -45,7 +45,7 @@ export function updateOoxmlContentTypes(entries: OoxmlDraftEntries, update: Ooxm
         }
     }
     if (update.cleanupUnusedDefaults) {
-        const usedExtensions = packageExtensions((xmlParts ?? entries) as OoxmlEntrySource);
+        const usedExtensions = packageExtensions(xmlParts ?? entries);
         for (const [extension, element] of [...defaults]) {
             if (!usedExtensions.has(extension.toLowerCase())) {
                 removeElement(root, element);
@@ -164,7 +164,7 @@ function removeElement(root: OoxmlXmlElement, element: OoxmlXmlElement): void {
     if (index >= 0)
         root.children.splice(index, 1);
 }
-function packageExtensions(entries: OoxmlEntrySource): ReadonlySet<string> {
+function packageExtensions(entries: Pick<OoxmlPartDrafts, 'keys'>): ReadonlySet<string> {
     const extensions = new Set<string>();
     for (const partPath of entries.keys()) {
         if (partPath === '[Content_Types].xml')
