@@ -43,3 +43,9 @@ const WORKSHEET_CHILD_ORDER_INDEX = new Map(XLSX_WORKSHEET_CHILD_ORDER.map((kind
 export function xlsxWorksheetChildOrder(kind: string) {
     return WORKSHEET_CHILD_ORDER_INDEX.get(kind);
 }
+
+export function requireWorksheetChildOrder(kind: string): number {
+    const index = xlsxWorksheetChildOrder(kind);
+    if (index === undefined) throw new Error(`Unknown XLSX worksheet child: ${kind}`);
+    return index;
+}
