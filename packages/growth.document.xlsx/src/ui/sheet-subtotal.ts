@@ -1,3 +1,4 @@
+import type { SpreadsheetEdit } from './sheet-workbench.js';
 import { booleanFields, isSheetList } from './sheet-inputs.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { ConsolidationContext } from './sheet-consolidate.js';
@@ -19,7 +20,7 @@ const functions=[
 const accepted=new WeakMap<Workbench,Map<string,{operation:string;pageBreaks:boolean}>>();
 
 export function openInPlaceSubtotal(app:Workbench,sheetId:string,range:string,
-    read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(edit:Fields)=>Promise<void>,
+    read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(edit:SpreadsheetEdit)=>Promise<void>,
     locate:(cell:string,end?:string)=>void,openReport:()=>void,context?:ConsolidationContext) {
   const chinese=app.language.startsWith('zh');
   const t=(zh:string,en:string)=>chinese?zh:en;

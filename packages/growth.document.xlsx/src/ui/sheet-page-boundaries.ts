@@ -1,3 +1,4 @@
+import type { SourceCommand } from './sheet-workbench.js';
 import { isAbortError } from './sheet-inputs.js';
 import { sheetColumn, sheetLimits } from '@mokrew/document/sheet-layout';
 import type { SheetPageBoundary, SheetPrintPage, sheetAxes } from '@mokrew/document/sheet-layout';
@@ -11,7 +12,7 @@ type BoundaryLayer = { node: HTMLElement; boundary: SheetPageBoundary; fixedRows
 type PageLayer = { node: HTMLElement; label: HTMLElement; page: SheetPrintPage; fixedRows: boolean; fixedColumns: boolean };
 
 export function moveWorksheetPageBreak(sheet: string, settings: WorksheetPageBreaks | undefined, kind: 'row' | 'column',
-  source: number, destination: number): Record<string, unknown> | undefined {
+  source: number, destination: number): SourceCommand<'sheet.setPrintSettings'> | undefined {
   const key = kind === 'row' ? 'rowBreaks' : 'columnBreaks';
   const breaks = settings?.[key]?.breaks ?? [];
   const maximum = (kind === 'row' ? sheetLimits.rows : sheetLimits.columns) - 1;

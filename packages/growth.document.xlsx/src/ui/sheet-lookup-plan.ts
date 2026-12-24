@@ -1,3 +1,4 @@
+import type { SingleEdit } from './sheet-workbench.js';
 import {sheetColumn,sheetLimits,sheetRange} from '@mokrew/document/sheet-layout';
 import { itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import {readFormulaGrid} from './sheet-formula-plan.js';
@@ -89,7 +90,7 @@ export function planEntry(left:LookupTable,right:LookupTable,keys:Pair[],outputs
   });
   const insert=mode==='insert',sheet=right.sheet;
   const {start,end}=right.area;
-  const commands:Fields[]=[];
+  const commands:SingleEdit[]=[];
   const columns=outputs.map(({to})=>start.column+to);
   const positions=columns.map(col=>insert?col+columns.filter(k=>k<col).length:col);
   if(insert){

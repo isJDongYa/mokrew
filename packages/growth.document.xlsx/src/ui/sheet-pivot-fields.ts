@@ -1,5 +1,6 @@
+import { itemAt } from '@mokrew/contracts/field-values';
+import type { SpreadsheetEdit, SheetSelection } from './sheet-workbench.js';
 import { booleanFields, isNumberList, isSheetRecord, isStringList, nullableNumber, numericFields, recordsOf, textFields } from './sheet-inputs.js';
-import type { SheetSelection } from './sheet-workbench.js';
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -32,7 +33,7 @@ function pivotModel(value: Fields): value is Pivot {
 }
 
 export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:SheetSelection,
-    query:(fields:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(command:Fields)=>Promise<void>,
+    query:(fields:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(command:SpreadsheetEdit)=>Promise<void>,
     dock?:{wrapper:HTMLElement;design:boolean;automatic?:boolean;current:()=>SheetSelection|undefined;again:()=>void}) {
   const local=(caption:Caption)=>officeLabel(app,caption);
   const title=local(['透视字段布局','Pivot fields and layout']);
@@ -54,7 +55,7 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
   const details=element('details','sheet-pivot-preferences');
   details.open=!!dock?.design;
   details.append(element('summary','',local(['布局、分类汇总与值显示','Layout, subtotals and value display'])));
-  let collect:()=>Options;
+  let collect:()=>Partial<import('../engine/xlsxRuntime/spreadsheet/pivotPlans.js').PivotPresentation>;
   let syncOptions=()=>{};
   let close=()=>app.popups.close(true);
   tools.append(button(app.tr('close'),()=>close(),'x'),refresh,save);
@@ -284,7 +285,8 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
       showAll:showAll.checked,insertBlankRow:blank.checked,insertPageBreak:page.checked,numberFormatId:Number(number.value),
       showDataAs:show.value,baseField:Number(base.value),baseItem:Number(item.value),
       filter:!choices?.filter.value?null:Number(choices.filter.value),selected:selected.value===''?null:Number(selected.value),
-      style:{name:style.value,...Object.fromEntries(flags.map(f=>[f.key,f.node.checked]))}});
+      style:{name:style.value,showRowHeaders:itemAt(flags,0).node.checked,showColumnHeaders:itemAt(flags,1).node.checked,
+        showRowStripes:itemAt(flags,2).node.checked,showColumnStripes:itemAt(flags,3).node.checked,showLastColumn:settings.style?.showLastColumn===true}});
     syncOptions();
     refresh.dataset.hint=model.dependentReports.join(' · ');
     updateGrouping();

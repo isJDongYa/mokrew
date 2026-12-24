@@ -1,10 +1,11 @@
+import type { ChartChange } from './sheet-chart-options.js';
+import { tableKeys, omitUndefined, optionalField, itemAt, isList, numeric, object, records, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import type { EditOf, SelectedDrawing, SingleEdit, SourceCommand, SpreadsheetEdit, SheetWorkbench, SheetSelection, SheetSelectionEdit, SheetFillEdit } from './sheet-workbench.js';
 import { readOutlineGroups } from './sheet-action-results.js';
 import { readSheetLayout, readGridTypeface } from './sheet-grid-results.js';
-import { omitUndefined, optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { readPathListing } from '@mokrew/contracts/action-results';
 import { isStringList } from './sheet-inputs.js';
 import { worksheetScreen, worksheetSplitAt } from './sheet-screen.js';
-import type { SheetWorkbench, SheetSelection, SheetSelectionEdit, SheetFillEdit } from './sheet-workbench.js';
 import { sheetPictureTools } from './sheet-picture-tools.js';
 import { sheetAdvancedSplit } from './sheet-advanced-split.js';
 import { sheetBlankRows } from './sheet-blank-rows.js';
@@ -64,9 +65,7 @@ import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetDrawingBox, sheetCo
 
 import { splitTool, moneyFormat, numberActions, stepSize } from './sheet-style-actions.js';
 import { icon, input, element, button } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption, OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import { alignments } from '@mokrew/document/ui/office-workbench';
 import type { SheetDataTool } from './sheet-data-tools.js';
@@ -132,7 +131,7 @@ const themePalettes: { name: Caption; accent: string[] }[] = [
 
 export type SheetAuditAction = 'precedents' | 'dependents' | 'errors' | 'clear' | 'clearPrecedents' | 'clearDependents';
 
-export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: () => SheetSelection | undefined, drawing: Fields | undefined, calculation: Fields,
+export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: () => SheetSelection | undefined, drawing: SelectedDrawing | undefined, calculation: Fields,
   namedStyles: Fields[], theme: Fields, workbookProtection: Fields, definedNames: () => Fields[], dateSystem: () => '1900' | '1904',
   audit: (action: SheetAuditAction, anchor: HTMLElement, list?:boolean) => void, hasTrace: boolean,
   editNumberFormat: (anchor: HTMLElement, selection: SheetSelection) => void,
@@ -145,7 +144,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
   transformSelection: (edit: SheetSelectionEdit) => Promise<void>,
   clipboard: ReturnType<typeof createSheetClipboard>, fillSelection: (edit: SheetFillEdit) => Promise<void>,
   painter: { mode?: 'once'|'persistent'; toggle(selection: SheetSelection,persistent?: boolean): void },
-  cropPicture: (() => void) | undefined,palette:SheetPalette,formulaTools:{previewSort:(range:string)=>(()=>void)|undefined;sort:(fields:Fields,undoRange?:string)=>Promise<void>;insert:(category?:string,name?:string)=>void;names:(anchor:HTMLElement)=>void;sum:(fn?:string)=>void;pick:RangePicker;pickSheet:RangePicker;selectAreas:(refs:string[])=>void;symbol:(value:string)=>void;locate:(id:string,ref:string)=>void;
+  cropPicture: (() => void) | undefined,palette:SheetPalette,formulaTools:{previewSort:(range:string)=>(()=>void)|undefined;sort:(fields:EditOf<'sheet.sortRange'>,undoRange?:string)=>Promise<void>;insert:(category?:string,name?:string)=>void;names:(anchor:HTMLElement)=>void;sum:(fn?:string)=>void;pick:RangePicker;pickSheet:RangePicker;selectAreas:(refs:string[])=>void;symbol:(value:string)=>void;locate:(id:string,ref:string)=>void;
     goTo:()=>void;selectObjects:()=>void;reviewVisibility:(toggle?:boolean)=>boolean; groupedSheets:()=>string[]; openSheetMenu:(a:HTMLElement)=>void;
     viewMode:(mode:'breaks'|'lines'|'print')=>void;showLines:()=>boolean;
     drawingGrid:()=>HTMLElement|undefined;read:(fields:Fields)=>Promise<Fields>;pageHeadings:(fields:Fields)=>Promise<Fields>;pictureUrl:(resource:string)=>Promise<string>}, bindFilter:(toggle:()=>void,extras:SheetMenuExtras)=>void): OfficeTab[] {
@@ -153,7 +152,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
   const reviewAction = (caption: Caption, icon: string, mode: SheetReviewRequest, disabled = false) =>
     tools.action(caption, icon, anchor => annotations.open(anchor, mode), { disabled });
   const target = selected();
-  const sheetId = target?.sheet;
+  const sheetId = target?.sheet ?? '';
   const singleSortTarget = Boolean(sheetId) && (target?.ranges?.length ?? 1) === 1;
   const sheet = sheets.find(entry => entry.id === sheetId) ?? {};
   // Blank cells have no explicit font. Read the workbook's Normal style for
@@ -199,16 +198,16 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
   const rangePair = range.split(':');
   const first = sheetAddress(itemAt(rangePair, 0)) ?? { row: 1, column: 1 };
   const last = sheetAddress(rangePair.at(-1)??'') ?? first;
-  const command = (kind: string, fields: Fields = {}) => ({ kind: 'sheet.' + kind, sheetId, ...fields });
-  const rangeCommand = (kind: string, fields: Fields = {}) => command(kind, { range, ...fields });
+  const command = <K extends string, const Payload extends object>(kind: K, fields: Payload) => ({ kind: `sheet.${kind}` as const, sheetId, ...fields });
+  const rangeCommand = <K extends string, const Payload extends object>(kind: K, fields: Payload) => command(kind, { range, ...fields });
   const styleCommand = (changes: Fields | null) => {
     const selection = selected();
     const protection = selection?.sheet===sheetId ? sheetProtection : object(sheets.find(item=>item.id===selection?.sheet)?.protection);
     return sheetSelectionStyle(selection,protection,changes);
   };
-  const dispatch = (fields: Fields | undefined) => { if (fields) tools.app.act(() => tools.dispatch(fields)) };
-  const field = (id: string, label: Caption, value = '', type = 'text', options?: readonly OfficeOption[]) => ({ id, label, value, type, ...(options && { options }) });
-  function sort(anchor:HTMLElement,mode:'quick'|'dialog'|'range'|'levels',order='ascending'):void {
+  const dispatch = (fields: SpreadsheetEdit | undefined) => { if (fields) tools.app.act(() => tools.dispatch(fields)) };
+  const field = <K extends string>(id: K, label: Caption, value = '', type = 'text', options?: readonly OfficeOption[]) => ({ id, label, value, type, ...(options && { options }) });
+  function sort(anchor:HTMLElement,mode:'quick'|'dialog'|'range'|'levels',order:'ascending'|'descending'='ascending'):void {
     const selection=selected();
     if(!selection||(selection.ranges?.length??1)!==1||!canSort)return;
     const position=anchor.getBoundingClientRect();
@@ -240,7 +239,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
         const headers=structured?records(table?.columns).map(c=>stringValue(c.name))
           :matches?records(proposal.headers).map(c=>stringValue(c.value)):[];
         const hasHeader=structured?table?.headerRowCount!==0:matches&&proposal.hasHeader===true;
-        const commit=(fields:Fields)=>{
+        const commit=(fields:EditOf<'sheet.sortRange'>)=>{
           if(!valid())throw new Error(tools.label(['选区已变化，请重新打开排序。','The selection changed. Reopen Sort.']));
           return formulaTools.sort(fields,ribbon?sortingRange:undefined);
         };
@@ -270,8 +269,8 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
         ];
         tools.app.form(position, fields.map(({ options, ...spec }) => ({ ...spec, label: tools.label(spec.label),
           ...(options && { options: options.map(([value, caption]) => ({ value, label: tools.label(caption) })) }),
-        })), values => tools.dispatch({ kind: 'sheet.sortRange', sheetId: selection.sheet, range: values.range,
-          keys: [{ column: Number(values.column), order: values.order }], hasHeader: values.header === 'yes' }));
+        })), values => tools.dispatch({ kind: 'sheet.sortRange', sheetId: selection.sheet, range: values.range ?? sortingRange,
+          keys: [{ column: Number(values.column), order: values.order==='descending'?'descending':'ascending' }], hasHeader: values.header === 'yes' }));
       };
 
       const expanded=stringValue(proposal.expanded);
@@ -286,9 +285,9 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       ],{caption:tools.label(['排序范围','Sort scope'])});
     });
   }
-  const sparklineTypes: readonly OfficeOption[] = [
+  const sparklineTypes = [
     ['line',['折线','Line']], ['column',['柱形','Column']], ['stacked',['盈亏','Win/loss']],
-  ];
+  ] as const;
   const pivot = target && records(sheet.pivotReports).map(report => sheetRange(stringValue(report.reference))).find(bounds => {
     return bounds && target.row >= bounds.start.row && target.row <= bounds.end.row
       && target.column >= bounds.start.column && target.column <= bounds.end.column;
@@ -308,8 +307,8 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
   const abs = (address: string) => address.replace(/^([A-Z]+)([0-9]+)$/u, '$$$1$$$2');
   const showPage=(index=0)=>openSheetPageSetup(tools.app,sheet,sheets,range,formulaTools.pick,edit=>tools.dispatch(edit),formulaTools,index);
   const pageDialog=()=>tools.action(['页面设置','Page Setup'],'file-cog',()=>showPage(),{disabled:!sheetId});
-  const printCommand = (fields: Fields) => command('setPrintSettings', fields);
-  const changeView = (fields: Fields) => sheetId ? command('setViewState', { workbookViewId: numeric(viewState.workbookViewId), ...fields }) : undefined;
+  const printCommand = (fields: Omit<SourceCommand<'sheet.setPrintSettings'>, 'kind' | 'sheetId'>) => command('setPrintSettings', fields);
+  const changeView = (fields: Omit<SourceCommand<'sheet.setViewState'>, 'kind' | 'sheetId' | 'workbookViewId'>) => sheetId ? command('setViewState', { workbookViewId: numeric(viewState.workbookViewId), ...fields }) : undefined;
   const autoFit = (axis: SheetAxis, caption: Caption, icon: string) => ({
     label: tools.label(caption), icon, disabled: !target,
     run: () => {
@@ -340,11 +339,11 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       cancelHeaderFreeze(formulaTools.drawingGrid());
       const [row, column] = anchor ?? [selection.row, selection.column];
       const activeView = object(sheets.find(entry => entry.id === selection.sheet)?.view);
-      dispatch(command('setViewState', { sheetId: selection.sheet, workbookViewId: numeric(activeView.workbookViewId),
+      dispatch({kind:'sheet.setViewState', sheetId: selection.sheet, workbookViewId: numeric(activeView.workbookViewId),
         pane: row > 1 || column > 1 ? {
           state: 'frozen', xSplit: column - 1, ySplit: row - 1, topLeftCell: sheetColumn(column) + row,
           activePane: row > 1 && column > 1 ? 'bottomRight' : row > 1 ? 'bottomLeft' : 'topRight',
-        } : null }));
+        } : null });
     },
   });
   const pane = object(viewState.pane);
@@ -400,11 +399,11 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       navigator.platform.startsWith('Mac'));
     const { row, column } = selection.row === 1 && selection.column === 1
       ? { row: 2, column: 2 } : selection;
-    dispatch(command('setViewState', { sheetId: selection.sheet, workbookViewId: numeric(activeView.workbookViewId),
+    dispatch({kind:'sheet.setViewState', sheetId: selection.sheet, workbookViewId: numeric(activeView.workbookViewId),
       pane: existing.state === 'split' ? null : { state: 'split',
         ...worksheetSplitAt(screen,row,column,!!activeView.showFormulas), topLeftCell: sheetColumn(column) + row,
         activePane: row > 1 && column > 1 ? 'bottomRight' : row > 1 ? 'bottomLeft' : 'topRight' },
-    }));
+    });
   }, { disabled: !target, pressed: pane.state === 'split' });
   const chartSource = escaped + range;
   const quickChart=(type:string,caption:Caption,glyph:string,full=false)=>{
@@ -433,7 +432,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     const chart = object(item.chart);
     return chart.format === 'classic' && !chart.pivotSource;
   });
-  const anchor = { kind: 'oneCell', from: { row: first.row, column: first.column, rowOffset: 0, columnOffset: 0 }, width: 300, height: 180 };
+  const anchor = { kind: 'oneCell' as const, from: { row: first.row, column: first.column, rowOffset: 0, columnOffset: 0 }, width: 300, height: 180 };
   const pivotAnchor = !pivot ? anchor : { ...anchor, from: { ...anchor.from, row: pivot.start.row,
     column: Math.min(16_384, pivot.end.column + 2) } };
   const pivotChart = (context=false) => !inPivot ? launchTool('pivotChart',['透视图','PivotChart'],'chart-column') :
@@ -446,7 +445,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       return command('createPivotChart', {cell,name:values.title||'PivotChart',title:values.title,
         chartType:values.type,anchor:{...pivotAnchor,from:{...pivotAnchor.from,...at}}});
     } : undefined);
-  const drawingForm = (caption: Caption, icon: string, kind: string, width: number, height: number, fields: OfficeField[]) =>
+  const drawingForm = (caption: Caption, icon: string, kind: 'addShape'|'addTextBox'|'addWordArt', width: number, height: number, fields: OfficeField[]) =>
     tools.action(caption,icon,control => {
       const selection = selected();
       if (!selection) return;
@@ -458,7 +457,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       })),({at,width,height,...values}) => {
         const from=sheetAddress((at??'').trim().toUpperCase());
         if(!from||!(Number(width)>0&&Number(height)>0))throw new Error(tools.label(['请检查放置位置与尺寸。','Check location and size.']));
-        return tools.dispatch(command(kind,{...values,sheetId:selection.sheet,
+        return tools.dispatch(command(kind,{...values,name:values.name??'',sheetId:selection.sheet,
           anchor:{kind:'oneCell',from,width:Number(width),height:Number(height)}}));
       });
     },{disabled:!sheetId || sheetProtected});
@@ -606,14 +605,14 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     const locked=protection.sheet===true&&protection.objects===true;
     return [...records(review.classicComments).filter(note=>!note.readOnly),
       ...records(review.conversations).flatMap(t=>t.noteLayout?[object(t.noteLayout)]:[])]
-      .map(note=>({sheetId:page.id,cell:note.ref,noteId:note.id,visible:!!note.visible,locked}));
+      .map(note=>({sheetId:stringValue(page.id),cell:stringValue(note.ref),...optionalField('noteId',typeof note.id==='string'?note.id:undefined),visible:!!note.visible,locked}));
   });
   const allVisible=!!boxes.length&&boxes.every(box=>box.visible);
-  const layoutBatch=(reset:boolean)=>{
+  const layoutBatch=(reset:boolean):SpreadsheetEdit|undefined=>{
     const items=reset?boxes:boxes.filter(box=>box.visible===allVisible);
     if(!items.length||items.some(box=>box.locked))return;
     return {kind:'document.batch',commands:items.map(({sheetId,cell,noteId})=>({
-      kind:'sheet.setCommentLayout',sheetId,cell,noteId,...(reset?{reset:true}:{visible:!allVisible}),
+      kind:'sheet.setCommentLayout',sheetId,cell,...optionalField('noteId',noteId),...(reset?{reset:true}:{visible:!allVisible}),
     }))};
   };
   // Selection updates before the ribbon's next paint. A click on a stale
@@ -622,8 +621,8 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     const control=tools.action(['删除批注','Delete comment'],'trash-2',()=>{
       const current=selected();
       if (!current || current.sheet!==sheetId || current.cell!==cell) return;
-      const edit=rootMessage?command('deleteThreadedComment',{commentId:rootMessage.id,deleteReplies:true}):
-        currentNote?command('deleteComment',{cell,noteId:currentNote.id}):undefined;
+      const edit=rootMessage?command('deleteThreadedComment',{commentId:stringValue(rootMessage.id),deleteReplies:true}):
+        currentNote?command('deleteComment',{cell,noteId:stringValue(currentNote.id)}):undefined;
       if(canAnnotate&&edit)tools.app.act(()=>tools.dispatch(edit));
     },{disabled:!canAnnotate||!rootMessage&&!currentNote});
     control.dataset.annotationCell=cell;
@@ -653,31 +652,33 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     if (!remove) replacement.push({ id, min: 0, max: axis === 'row' ? 16_383 : 1_048_575, manual: true, pivotCreated: false });
     return printCommand({ [key]: replacement });
   };
-  const printName = (name: 'Print_Titles' | 'Print_Area', formula?: string) => ({ kind: formula ? 'workbook.upsertDefinedName' : 'workbook.deleteDefinedName',
-    scopeSheetId: sheetId, name: '_xlnm.' + name, ...(formula ? { formula } : {}) });
-  const printScale = (fitToPage: boolean, setup: Fields) => ({ kind: 'document.batch', commands: [
+  const printName = (name: 'Print_Titles' | 'Print_Area', formula?: string):SingleEdit => {
+    const named={scopeSheetId:sheetId,name:'_xlnm.'+name};
+    return formula?{kind:'workbook.upsertDefinedName',...named,formula}:{kind:'workbook.deleteDefinedName',...named};
+  };
+  const printScale = (fitToPage: boolean, setup: NonNullable<SourceCommand<'sheet.setPrintSettings'>['pageSetup']>): SpreadsheetEdit => ({ kind: 'document.batch', commands: [
     command('setProperties', { fitToPage }), printCommand({ pageSetup: setup }),
   ] });
-  const pageChoice=(caption:Caption,edit:Fields|undefined,checked:boolean)=>({...tools.item(caption,edit),checked});
+  const pageChoice=(caption:Caption,edit:SpreadsheetEdit|undefined,checked:boolean)=>({...tools.item(caption,edit),checked});
   const openSetup=(caption:Caption,page=0)=>({label:tools.label(caption),run:()=>showPage(page)});
   const paperId=Number(pageSetup.paperSize??9);
   const loadedSize=sheetPaperDimensions({paperSize:paperId,paperWidth:pageSetup.paperWidth,paperHeight:pageSetup.paperHeight,
     orientation:stringValue(pageSetup.orientation)});
   const loadedPaper=worksheetPaperSizes.some(([id])=>id===paperId);
   const previous=previousMargins();
-  const marginOption=(caption:Caption,values?:Fields)=>({
+  const marginOption=(caption:Caption,values?:NonNullable<ReturnType<typeof previousMargins>>)=>({
     label:tools.label(caption),disabled:!values||!sheetId,
-    checked:!!values&&Object.keys(values).every(k=>Math.abs(Number(pageMargins[k])-Number(values[k]))<1e-7),
+    checked:!!values&&tableKeys(values).every(k=>Math.abs(Number(pageMargins[k])-Number(values[k]))<1e-7),
     leadingSample:()=> {
       const paper=element('span','worksheet-margin-icon');
-      if(values) paper.style.padding=['top','right','bottom','left'].map(k=>Math.round(Number(values[k])*5)+'px').join(' ');
+      if(values) paper.style.padding=(['top','right','bottom','left'] as const).map(k=>Math.round(Number(values[k])*5)+'px').join(' ');
       paper.append(element('span'));
       return paper;
     },
     sample:()=>{
       const grid=element('span','worksheet-margin-values');
       const captions:Caption[]=[['上','Top'],['下','Bottom'],['左','Left'],['右','Right'],['页眉','Header'],['页脚','Footer']];
-      if(values)['top','bottom','left','right','header','footer'].forEach((side,i)=>{
+      if(values)(['top','bottom','left','right','header','footer'] as const).forEach((side,i)=>{
         grid.append(element('span','',tools.label(itemAt(captions, i))+' '+(Number(values[side])*2.54).toFixed(2)));
       });
       return grid;
@@ -694,7 +695,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
   const combinedBreak=(remove:boolean)=>{
     const row = breakAt('row', remove);
     const column = breakAt('column', remove);
-    return row || column ? { ...row, ...column } : undefined;
+    return row && column ? { ...row, ...column } : row ?? column;
   };
   const scaleButton=tools.action(['打印缩放','Print scale'],'scaling',anchor=>{
     const toolbar=element('form','worksheet-scale');
@@ -728,7 +729,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
         return {id,label:tools.label(['强调色 '+(index+1),'Accent '+(index+1)]),type:'color',
           value:solidColor(object(theme.colors)[id])||'#'+rgb};
       }),
-    ],({scheme,...colors})=>tools.dispatch({kind:'workbook.setThemeColors',name:scheme,colors}));
+    ],({scheme,...colors})=>tools.dispatch({kind:'workbook.setThemeColors',...optionalField('name',scheme),colors}));
   }
   const fontScheme = {
     label: tools.label(['主题字体', 'Theme fonts']),
@@ -738,7 +739,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
   };
   const themes=tools.menu(['主题','Themes'],'palette',[
     {label:tools.label(['主题样式','Theme styles']),run:()=>{},children:themePalettes.map((p,i)=>tools.item(p.name,{
-      kind:'workbook.setThemeColors',themeName:p.name[1],name:p.name[1],fonts:themeFonts[i],effect:themeEffects[i],
+      kind:'workbook.setThemeColors',themeName:p.name[1],name:p.name[1],...optionalField('fonts',themeFonts[i]),...optionalField('effect',themeEffects[i]),
       colors:Object.fromEntries(p.accent.map((rgb,j)=>['accent'+(j+1),rgb])),
     }))},
     {label:tools.label(['配色主题','Color themes']),run:()=>{},children:[
@@ -808,7 +809,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     const selection=selected();
     if(!selection)return;
     const sheetId=selection.sheet;
-    const commands:Fields[]=selectionMerges(selection).map(merge=>command('unmergeCells',{
+    const commands:EditOf<'sheet.unmergeCells'>[]=selectionMerges(selection).map(merge=>command('unmergeCells',{
       sheetId,range:stringValue(merge.reference)||sheetColumn(numeric(merge.startColumn))+numeric(merge.startRow)
         +':'+sheetColumn(numeric(merge.endColumn))+numeric(merge.endRow),
     }));
@@ -817,7 +818,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     const apply=(fill:boolean)=>{
       const current=selected();
       if(current?.sheet!==sheetId||selection.range!==current.range)return;
-      const edits:Fields[]=[...commands];
+      const edits:SingleEdit[]=[...commands];
       if(fill&&bounds){
         const {start,end}=bounds;
         const col=sheetColumn(start.column);
@@ -851,8 +852,8 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
   const tableBounds = table && sheetRange(stringValue(table.range));
   const tableColumn = tableBounds && target ? target.column - tableBounds.start.column : 0;
   const tableColumnInfo = table && records(table.columns)[tableColumn];
-  const tableCommand = (action: string, properties: Fields = {}): Fields => command('manageStructuredTable',
-    { action, ...(table ? { tableId: table.id } : {}), ...properties });
+  const tableCommand = (action: string, properties: Omit<EditOf<'sheet.manageStructuredTable'>,'action'|'kind'|'sheetId'> = {}) => command('manageStructuredTable',
+    { action, ...(table ? { tableId: stringValue(table.id) } : {}), ...properties });
   const tableColors=['#156082','#e97132','#196b24','#0f9ed5','#a02b93','#4ea72e']
     .map((fallback,i)=>solidColor(object(theme.colors)['accent'+(i+1)])||fallback);
   const activeTable=()=>{
@@ -895,7 +896,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       const columns=values.columns?.trim()?values.columns.split(/[,，]/u).map(c=>c.trim()):undefined;
       const range=values.range?.replace(/^=/u,'').replaceAll('$','').toUpperCase()??'';
       const filter=values.filter==='yes',header=values.header==='yes';
-      const properties={range,name:values.name?.trim(),header,filter,...(styleName?{styleName}:{}),...(columns?{columns}:{})};
+      const properties={range,...optionalField('name',values.name?.trim()),header,filter,...(styleName?{styleName}:{}),...(columns?{columns}:{})};
       if(header||!filter)return tools.dispatch(tableCommand('create',properties));
       const region=sheetRange(range);
       if(!region||region.sheet||region.end.row>=sheetLimits.rows)
@@ -929,7 +930,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
   const chooseTableStyle=(anchor:HTMLElement)=>{
     const selectedTable=activeTable();
     tableStyleGallery(tools,anchor,object(selectedTable?.style),tableColors,name=>{
-      if(selectedTable)dispatch(command('updateTable',{tableId:selectedTable.id,style:{...object(selectedTable.style),name}}));
+      if(selectedTable)dispatch(command('updateTable',{tableId:stringValue(selectedTable.id),style:{...object(selectedTable.style),name}}));
       else tools.app.act(()=>makeTable(anchor,name));
     });
   };
@@ -944,9 +945,9 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     const now=new Date();
     const asOf=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
     return (clear?columns:columns.slice(0,1)).map(col=>command('setAutoFilterColumn',{
-      ...(table?{tableId:table.id}:{}),reference:filterRef,columnId:col.columnId,...(clear?{criteria:null,clearFilteredRows:true}:{criteria:{kind:'reapply',asOf}})}));
+      ...(table?{tableId:stringValue(table.id)}:{}),reference:filterRef,columnId:Number(col.columnId),...(clear?{criteria:null,clearFilteredRows:true}:{criteria:{kind:'reapply',asOf}})}));
   };
-  const runFilters=(commands:Fields[])=>commands.length===1?itemAt(commands,0):commands.length?{kind:'document.batch',commands}:undefined;
+  const runFilters=(commands:SingleEdit[]): SpreadsheetEdit | undefined =>commands.length===1?itemAt(commands,0):commands.length?{kind:'document.batch',commands}:undefined;
   const overlapsPivot=(ref:string)=>{
     const area=sheetRange(ref);
     return area && records(sheet.pivotReports).some(report=>{
@@ -958,7 +959,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
   // Protection can allow the existing header drop-down, never the ribbon's
   // filter toggle, Show All or Reapply. Keep those commands unavailable.
   const filterAllowed=Boolean(singleSortTarget && !inPivot && !overlapsPivot(range) && !sheetProtected);
-  const runClear=(anchor:HTMLElement,after:Fields[]=[])=>{
+  const runClear=(anchor:HTMLElement,after:SingleEdit[]=[])=>{
     const actions=filterActions(true);
     const area=sheetRange(filterRef);
     const unknown=area&&!sheetProtected&&actions.length&&isList(sheet.unattributedHiddenRows)?
@@ -969,6 +970,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       if(!target||current?.sheet!==target.sheet||current.cell!==target.cell||current.range!==target.range)
         throw new Error(tools.label(['选区已变化，请重新打开筛选。','Selection changed. Reopen the filter.']));
       const [first,...rest]=actions;
+      if(!first)return;
       const command=runFilters([{...first,importedRowVisibility},...rest,...after]);
       if(command)await tools.dispatch(command);
     });
@@ -977,7 +979,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     if(!filterAllowed || !target) return;
     const live=selected();
     if(live?.sheet!==target.sheet || live.cell!==target.cell || live.range!==target.range) return;
-    const toggle=table?command('updateTable',{tableId:table.id,autoFilter:!filterRef}):
+    const toggle=table?command('updateTable',{tableId:stringValue(table.id),autoFilter:!filterRef}):
       command('setAutoFilter',{filter:filterRef?null:{reference:filterTarget,columns:[]}});
     if(filterTarget.includes(':')) {runClear(anchor,[toggle]);return}
     tools.app.act(async()=>{
@@ -1036,10 +1038,10 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
   const canSort=singleSortTarget&&!inPivot&&!crossesTable&&(!sheetProtected||sheetProtection.sort===false);
   const toggleTableHeader=(anchor:HTMLElement,info:Fields)=>{
     const shown=numeric(info.headerRowCount)>0;
-    const edit=tableCommand('header',{tableId:info.id,...(shown?{show:false,clearLabels:true}:{show:true})});
+    const edit=tableCommand('header',{tableId:stringValue(info.id),...(shown?{show:false,clearLabels:true}:{show:true})});
     if(shown&&filterRef)runClear(anchor,[edit]);else dispatch(edit);
   };
-  const toggleTableTotals=(info:Fields)=>dispatch(tableCommand('totals',{tableId:info.id,...(numeric(info.totalsRowCount)>0
+  const toggleTableTotals=(info:Fields)=>dispatch(tableCommand('totals',{tableId:stringValue(info.id),...(numeric(info.totalsRowCount)>0
     ?{show:false}:{show:true,lastColumn:true,label:tools.label(['汇总','Total'])})}));
   bindFilter(applyFilter,(node,selection,pickText)=>{
     const label=(zh:string,en:string)=>tools.label([zh,en]);
@@ -1151,7 +1153,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     tableWhatIf.title=tableWhatIf.dataset.hint=tools.label(['请在表格外选择模拟运算表区域。','Select a range outside a table.']);
   }
   const sortOptions=()=>{
-    const direct=(order:string)=>sort(menu,'quick',order);
+    const direct=(order:'ascending'|'descending')=>sort(menu,'quick',order);
     const menu=tools.menu(['排序选项','Sort options'],'chevron-down',[
       {label:tools.label(['升序','Ascending']),run:()=>direct('ascending')},
       {label:tools.label(['降序','Descending']),run:()=>direct('descending')},
@@ -1421,9 +1423,9 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
         ...(list||number?[field('value',list?['选中项序号','Selected index']:['当前值','Current value'],stringValue(formControl.value),'number')]:[]),
       ];
       const change=sheetProtected?undefined:(values:Record<string,string>)=>
-        command('setFormControlProperties',{controlId:formControl.id,name:values.name,disabled:values.disabled==='1',
+        command('setFormControlProperties',{controlId:stringValue(formControl.id),...optionalField('name',values.name),disabled:values.disabled==='1',
           // A displayed range is a snapshot. Sending it as literal items detaches the control from its cells.
-          ...(list&&values.items!==items?{items:values.items?.split(/\r?\n/u)}:{}),
+          ...(list&&values.items!==items?{items:(values.items??'').split(/\r?\n/u)}:{}),
           ...(number?{min:Number(values.min),max:Number(values.max),step:Number(values.step)}:{}),
           ...(list||number?{value:Number(values.value)}:{})});
       const settings=tools.form(['控件属性','Control properties'],'settings',fields,change);
@@ -1498,8 +1500,8 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
             const existing = records(sheet.conditionalFormattingRules).find(rule => rule.type === 'expression'
               && isStringList(rule.ranges) && rule.ranges.length === 1 && rule.ranges[0] === range
               && isStringList(rule.formulas) && rule.formulas[0] === formula);
-            return command('setConditionalFormattingRule', { type: 'expression', priority: existing?.priority ?? 1,
-              ...(existing && { ruleId: existing.id }), ranges: [range], formulas: [formula], format: { fill: color } });
+            return command('setConditionalFormattingRule', { type: 'expression', priority: typeof existing?.priority==='number'?existing.priority:1,
+              ...(typeof existing?.id==='string' && { ruleId: existing.id }), ranges: [range], formulas: [formula], format: { fill: color } });
           } : undefined, 'position'),
         tools.command(['清除格式', 'Clear formatting'], 'eraser', styleCommand(null), { compact: true }),
         lockCell(),
@@ -1622,11 +1624,11 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
           }},
         ], async ({name,range,chartType})=>{
           const snapshot=capture?.checked?await pending:undefined;
-          await tools.dispatch({ kind:'workbook.createChartDashboard', sheetId:selection.sheet, name,range,chartType,
-            ...(snapshot?{snapshot:snapshot.toDataURL('image/png').split(',')[1]}:{}) });
+          await tools.dispatch({ kind:'workbook.createChartDashboard', sheetId:selection.sheet, name:name??'',range:range??selection.range,chartType:chartType==='line'?'line':'bar',
+            ...(snapshot?{snapshot:snapshot.toDataURL('image/png').slice('data:image/png;base64,'.length)}:{}) });
         },tools.label(['创建','Create']));
       }, { disabled: !target || structureLocked || (target.ranges?.length ?? 1) > 1 }),
-      tools.command(['刷新当前工作表图表','Refresh worksheet charts'],'refresh-cw',canRefreshCharts ? command('refreshWorksheetCharts') : undefined),
+      tools.command(['刷新当前工作表图表','Refresh worksheet charts'],'refresh-cw',canRefreshCharts ? command('refreshWorksheetCharts', {}) : undefined),
       tools.form(['股价图', 'Stock chart'], 'chart-candlestick', [field('title', ['标题', 'Title']),
         field('dates', ['日期区域', 'Date range'], chartSource), field('high', ['最高价区域', 'High range'], chartSource),
         field('low', ['最低价区域', 'Low range'], chartSource), field('close', ['收盘价区域', 'Close range'], chartSource),
@@ -1662,7 +1664,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
         if (!selection) return;
         tools.app.form(control.getBoundingClientRect(),[
           {id:'name',label:tools.label(['标签','Label']),value:tools.label(['复选框','Check box'])},
-        ],values => tools.dispatch(command('addFormCheckbox',{sheetId:selection.sheet,cell:selection.cell,name:values.name})));
+        ],values => tools.dispatch(command('addFormCheckbox',{sheetId:selection.sheet,cell:selection.cell,name:values.name??''})));
       },{disabled:!sheetId || sheetProtected})),
       tools.group(['照相机','Camera'],
       splitTool(tools.action(['照相机','Camera'],'camera',control=>{
@@ -1779,12 +1781,12 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       tools.select(['计算方式', 'Calculation mode'], stringValue(calculation.mode) || 'auto', [
         ['auto', ['自动', 'Automatic']], ['manual', ['手动', 'Manual']],
         ['autoNoTable', ['除模拟运算表外自动', 'Automatic except data tables']],
-      ], mode => dispatch({ kind: 'workbook.setCalculation', mode })),
+      ], mode => (mode==='auto'||mode==='autoNoTable'||mode==='manual') && dispatch({ kind: 'workbook.setCalculation', mode })),
       tools.rows([tools.command(['计算工作簿', 'Recalculate workbook'], 'calculator', { kind: 'workbook.recalculate' })],
         [tools.command(['计算工作表', 'Calculate current sheet'], 'refresh-cw', sheetId ? { kind: 'sheet.recalculate', sheetId } : undefined)]),
       tools.select(['引用样式','Reference style'],stringValue(calculation.referenceMode) || 'A1',[
         ['A1',['A1','A1']], ['R1C1',['R1C1','R1C1']],
-      ], referenceMode=>dispatch({kind:'workbook.setCalculation',referenceMode})),
+      ], referenceMode=>(referenceMode==='A1'||referenceMode==='R1C1')&&dispatch({kind:'workbook.setCalculation',referenceMode})),
       tools.action(['实时数据连接','Real-time data connection'],'activity', anchor => view.sheetRtd(anchor)),
       tools.command(['显示公式', 'Show formulas'], 'function-square', changeView({ showFormulas: !viewState.showFormulas }), { pressed: Boolean(viewState.showFormulas) })),
       tools.group(['公式审核', 'Formula auditing'],
@@ -1883,8 +1885,8 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
         field('source',['颜色类型','Color type'],'cellColor','text',[['cellColor',['填充色','Cell fill']],['fontColor',['字体色','Font color']]]),
         field('order',['位置','Position'],'ascending','text',[['ascending',['置顶','On top']],['descending',['置底','On bottom']]])],
         singleSortTarget?values=>command('sortRange',{range:values.range,hasHeader:true,
-          ...(table && values.range===filterRef?{tableId:table.id}:{}),
-          keys:[{column:Number(values.column),order:values.order,sortBy:values.source,color:values.color}]}):undefined),
+          ...(table && values.range===filterRef?{tableId:stringValue(table.id)}:{}),
+          keys:[{column:Number(values.column),order:values.order==='descending'?'descending':'ascending',sortBy:values.source==='fontColor'?'fontColor':'cellColor',color:values.color}]}):undefined),
       tools.form(['按颜色筛选','Filter by color'],'paint-bucket',[filterScope,filterColumn,
         field('color',['颜色','Color'],'#FFFF00','color'),
         field('source',['颜色类型','Color type'],'fill','text', [['fill',['填充色','Cell fill']],['font',['字体色','Font color']]])],
@@ -1919,12 +1921,12 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
         reviewAction(['下一条','Next comment'],'arrow-right','next',!annotations.available),
         tools.menu(['重置','Reset comments'],'move',[
           tools.item(['重置当前批注','Reset current comment'],currentBox&&canLayout?
-            command('setCommentLayout',{cell,noteId:currentBox.id,reset:true}):undefined),
+            command('setCommentLayout',{cell,...optionalField('noteId',typeof currentBox.id==='string'?currentBox.id:undefined),reset:true}):undefined),
           tools.item(['重置所有批注','Reset all comments'],layoutBatch(true)),
         ],false,'position'),
         tools.menu(['显示','Show comments'],'message-square',[
           {...tools.item(['显示/隐藏批注','Show/hide comment'],currentBox&&canLayout?
-            command('setCommentLayout',{cell,noteId:currentBox.id,visible:!currentBox.visible}):undefined),
+            command('setCommentLayout',{cell,...optionalField('noteId',typeof currentBox.id==='string'?currentBox.id:undefined),visible:!currentBox.visible}):undefined),
             checked:!!currentBox?.visible,toggle:true},
           boxes.length ? {...tools.item(['显示所有批注','Show all comments'],layoutBatch(false)),checked:allVisible,toggle:true}
             : {label:tools.label(['显示所有批注','Show all comments']),get checked(){return formulaTools.reviewVisibility()},toggle:true,
@@ -2055,7 +2057,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     const {tableProperties,tableConvert}=tableEditControls({tools,sheet,sheets,table,definedNames,tableCommand,
       currentSheet:()=>selected()?.sheet,pick:formulaTools.pick,preview:formulaTools.previewSort});
     const tableStyle=object(table.style);
-    const patchTable=(style:Fields)=>command('updateTable',{tableId:table.id,style});
+    const patchTable=(style:Fields)=>command('updateTable',{tableId:stringValue(table.id),style});
     const checked=(caption:Caption,active:boolean,run:(anchor:HTMLElement)=>void)=>{
       const control=tools.action(caption,'check',run);
       control.setAttribute('role','checkbox');
@@ -2071,7 +2073,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
         option('showColumnStripes',['镶边列','Banded columns'])]);
     styleOptions.classList.add('sheet-table-options');
     const thumbnails=tableStyleTools(tools,tableStyle,tableColors,
-      name=>view.sheetData('table-style-preview',{sheet:sheetId,tableId:table.id,style:name}),
+      name=>view.sheetData('table-style-preview',{sheet:sheetId,tableId:stringValue(table.id),style:name}),
       name=>dispatch(patchTable({name})),localPanels.beautify());
     const slicer=tools.action(['插入表格切片器','Insert table slicer'],'list-filter',anchor=>{
       if(!sheetId)return;
@@ -2125,9 +2127,9 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
         field('missingMode',['无数据项','Missing data'],source.hideEmpty?'hide':stringValue(source.missingMode)||'showItemsWithNoData','text',[
           ['hide',['隐藏','Hide']],['showItemsWithNoData',['弱化','Dim']],['showItemsWithDataAtTop',['置后','Move to end']],['none',['正常显示','Show normally']]]),
       ],sheetProtected?undefined:values=>{
-        const actions=[command('editSlicer',{name:source.name,caption:values.caption,columns:Number(values.columns),
+        const actions:SingleEdit[]=[command('editSlicer',{name:stringValue(source.name),caption:values.caption,columns:Number(values.columns),
           showCaption:values.show==='yes',style:values.style,descending:values.sort==='desc',buttonWidth:Number(values.buttonWidth),
-          height:Number(values.height),missingMode:values.missingMode,cachePart:source.cachePart})];
+          height:Number(values.height),missingMode:values.missingMode,cachePart:stringValue(source.cachePart)})];
         if(values.objectHeight!==slicerHeight||values.objectWidth!==slicerWidth)actions.push(command('setDrawingAnchor',{drawingId:drawing.id,
           anchor:{kind:'absolute',...box.start,width:Number(values.objectWidth)*96/2.54,height:Number(values.objectHeight)*96/2.54}}));
         return actions.length===1 ? itemAt(actions,0) : {kind:'document.batch',commands:actions};
@@ -2177,7 +2179,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
         if(values.destination==='new')return command('moveChartToSheet',{drawingId:id,name:(values.name ?? '').trim()});
         const point=sheetAddress(values.cell?.trim().toUpperCase()??'');
         if(!point)throw new Error(tools.label(['目标首格无效','Invalid destination']));
-        const anchor={kind:'oneCell',from:{...point,rowOffset:0,columnOffset:0},width:numeric(currentAnchor.width)||360,height:numeric(currentAnchor.height)||220};
+        const anchor={kind:'oneCell' as const,from:{...point,rowOffset:0,columnOffset:0},width:numeric(currentAnchor.width)||360,height:numeric(currentAnchor.height)||220};
         return values.destination===sheetId?command('setDrawingAnchor',{drawingId:id,anchor}):
           command('moveChartToSheet',{drawingId:id,targetSheetId:values.destination,anchor});
       },'position',(form,read)=>{
@@ -2235,8 +2237,8 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       abs(sheetColumn(Math.min(...chartData.map(area=>area.start.column)))+Math.min(...chartData.map(area=>area.start.row)))+':'+
       abs(sheetColumn(Math.max(...chartData.map(area=>area.end.column)))+Math.max(...chartData.map(area=>area.end.row))):'';
     const canReshape=changeType && !chart.pivotSource && !sheetProtected && series.every(item=>item.valueFormula && item.categoryFormula);
-    const submitChart=(changes:Fields[])=>{
-      const entries=changes.map(({kind,...settings})=>command(String(kind),{drawingId:id,...settings}));
+    const submitChart=(changes:ChartChange[])=>{
+      const entries=changes.map(change=>({...change,sheetId,drawingId:id}));
       return tools.dispatch(entries.length===1?itemAt(entries, 0):{kind:'document.batch',commands:entries});
     };
     const openChart=(anchor:HTMLElement,mode:'data'|'layout'|'styles'|'format')=>
@@ -2259,7 +2261,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
         tools.group(['图表样式','Chart styles'],sheetChartStyleStrip(tools,chart,sheetProtected,submitChart),
           tools.action(['图表样式','Chart styles'],'chevron-down',a=>openChart(a,'styles'),{compact:true,disabled:sheetProtected})),
         tools.group(['图表类型','Chart type'],tools.action(['更改图表类型','Change chart type'],'chart-column',
-          a=>changeChartGallery(tools,a,chart,chartTypes,v=>submitChart([{kind:'setChartType',...v}])),{disabled:sheetProtected||!changeType})),
+          a=>changeChartGallery(tools,a,chart,chartTypes,v=>submitChart([{kind:'sheet.setChartType',...v}])),{disabled:sheetProtected||!changeType})),
         tools.group(['图表数据','Chart data'],
           tools.command(['切换行列','Switch row/column'],'repeat-2',canReshape&&dataRef?command('setChartSource',{drawingId:id,source:dataRef,rows:!byRows}):undefined),
           tools.action(['选择数据','Select data'],'table-properties',a=>openChart(a,'data'),{disabled:sheetProtected})),
@@ -2317,7 +2319,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       tabs.push({...tools.tab('drawing',['表单控件','Form control'],tools.group(['绑定','Binding'],settings,
         tools.form(['绑定返回值单元格','Link return-value cell'],'link',[
           field('target',['返回值单元格','Return-value cell'],stringValue(formControl.linkedCell)),
-        ],sheetProtected||['label','group','button'].includes(type) ? undefined : values => command('setFormControlLink',{controlId:formControl.id,linkedCell:values.target}))),
+        ],sheetProtected||['label','group','button'].includes(type) ? undefined : values => command('setFormControlLink',{controlId:stringValue(formControl.id),linkedCell:values.target}))),
         tools.group(['移除','Remove'],tools.command(['删除控件','Delete control'],'trash-2',
           formControlDeletion(sheetId,formControl,sheetProtected&&sheetProtection.objects!==false)))),contextual:true});
       return tabs;

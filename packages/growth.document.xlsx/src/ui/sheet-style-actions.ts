@@ -1,16 +1,15 @@
-import type { SheetSelection } from './sheet-workbench.js';
+import type { SourceCommand, SpreadsheetEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { element } from '@mokrew/workbench/ui/elements';
-import { itemAt, numeric, stringValue, isObject } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, stringValue, isObject, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 export const sheetFontSizes=[8,9,10,11,12,14,16,18,20,22,24,26,28,36,48,72] as const;
 
-export type StyleCommand = (patch: Fields|null)=>Fields|undefined;
+export type StyleCommand = (patch: Fields|null)=>SpreadsheetEdit|undefined;
 
-export function stepSize(tools:OfficeTools, style:Fields, command:StyleCommand, up:boolean) {
+export function stepSize(tools:SheetTools, style:Fields, command:StyleCommand, up:boolean) {
   const size=numeric(style.fontSize) || Number(style.fontSize) || 11;
   const sizes=[1,...sheetFontSizes,409];
   const next=(up?sizes:sizes.reverse()).find(value=>up ? value>size : value<size);
@@ -44,7 +43,7 @@ export function moneyFormat(sign:string,accounting:boolean){
     currency+'#,##0.00;[Red]-'+currency+'#,##0.00';
 }
 
-export function numberActions(tools:OfficeTools,selection:SheetSelection|undefined,command:StyleCommand) {
+export function numberActions(tools:SheetTools,selection:SheetSelection|undefined,command:StyleCommand) {
   const code=stringValue(selection?.style?.numberFormat);
   const shortcut=(label:Caption,text:string,format:string|undefined)=>{
     // A name-box jump can beat the next ribbon repaint after committing
@@ -97,8 +96,8 @@ export function borderPreset(preset:string,pen:Fields={style:'thin'}):Fields {
 
 // A range border is represented by perimeter strips and shared interior edges.
 // Never extend the edit into an adjacent cell outside the requested selection.
-export function styleRanges(selection:Pick<SheetSelection,'sheet'|'range'|'ranges'>, style:Fields|null):Fields|undefined {
-  const commands:Fields[]=[];
+export function styleRanges(selection:Pick<SheetSelection,'sheet'|'range'|'ranges'>, style:Fields|null):SpreadsheetEdit|undefined {
+  const commands:SourceCommand<'sheet.setRangeStyle'>[]=[];
   const {rangeBorder,...rest}=style??{};
   for (const range of selection.ranges??[selection.range]) {
     const set=(reference:string,value:Fields|null)=>commands.push({kind:'sheet.setRangeStyle',sheetId:selection.sheet,range:reference,style:value});
@@ -125,7 +124,7 @@ export function styleRanges(selection:Pick<SheetSelection,'sheet'|'range'|'range
   return commands.length>1 ? {kind:'document.batch',commands} : commands[0];
 }
 
-export function borderControl(tools:OfficeTools,command:StyleCommand,storage:string,mixed:boolean,extra:MenuAction[]=[]) {
+export function borderControl(tools:SheetTools,command:StyleCommand,storage:string,mixed:boolean,extra:MenuAction[]=[]) {
   const key=storage+':range-border';
   const choices:[string, Caption][]=[
     ['none',['无框线','No borders']],

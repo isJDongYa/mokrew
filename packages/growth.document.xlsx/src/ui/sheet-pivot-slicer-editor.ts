@@ -1,10 +1,9 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import type { SingleEdit, SpreadsheetEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
+import { itemAt, isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { recordsOf, textFields } from './sheet-inputs.js';
-import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { sheetAddress,sheetColumn,sheetLimits } from '@mokrew/document/sheet-layout';
 
@@ -95,11 +94,11 @@ function at(cell:string,index:number) {
   if(column>sheetLimits.columns||row>sheetLimits.rows)throw new Error('切片器超出工作表边界，请更换起始单元格。');
   return sheetColumn(column)+row;
 }
-function transaction(commands:Fields[]){
+function transaction(commands:SingleEdit[]):SpreadsheetEdit{
   return commands.length===1?itemAt(commands, 0):{kind:'document.batch',commands};
 }
 export function openPivotSlicerInsertion(app:Workbench,anchor:HTMLElement,selection:SheetSelection,
-    query:(fields:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(command:Fields)=>Promise<void>) {
+    query:(fields:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(command:SpreadsheetEdit)=>Promise<void>) {
   const label=(caption:Caption)=>officeLabel(app,caption);
   let pivot:Available|undefined;
   const position=input(label(['锚定单元格','Anchor cell']),
@@ -132,18 +131,18 @@ export function openPivotSlicerInsertion(app:Workbench,anchor:HTMLElement,select
   });
 }
 
-export function openTableSlicerInsertion(tools:OfficeTools,anchor:HTMLElement,sheetId:string,table:Fields,cell:string){
+export function openTableSlicerInsertion(tools:SheetTools,anchor:HTMLElement,sheetId:string,table:Fields,cell:string){
   const fields=records(table.columns).map(col=>({name:stringValue(col.name)}));
   const picker=slicerDialog(tools.app,anchor,'sheet-table-slicers',tools.label(['插入切片器','Insert slicer']),async indexes=>{
-    const target={sheetId,tableId:table.id};
-    const commands:Fields[]=indexes.map((field,i)=>({kind:'sheet.insertTableSlicer',...target,field,cell:at(cell,i)}));
+    const target={sheetId,tableId:stringValue(table.id)};
+    const commands:SingleEdit[]=indexes.map((field,i)=>({kind:'sheet.insertTableSlicer',...target,field,cell:at(cell,i)}));
     if(!table.filter)commands.unshift({kind:'sheet.updateTable',...target,autoFilter:true});
     await tools.dispatch(transaction(commands));
   });
   picker.populate(fields);
 }
 
-export function openReportConnections(tools:OfficeTools,anchor:HTMLElement,source:Fields,sheets:Fields[]){
+export function openReportConnections(tools:SheetTools,anchor:HTMLElement,source:Fields,sheets:Fields[]){
   const name=stringValue(source.caption)||stringValue(source.field);
   const reports=sheets.flatMap(sheet=>records(sheet.pivotReports).flatMap(table=>{
     const item=records(table.connections).find(c=>c.cachePart===source.cachePart);
@@ -158,9 +157,9 @@ export function openReportConnections(tools:OfficeTools,anchor:HTMLElement,sourc
         return report.checked===connected?[]:[{connected,report}];
       });
       // Add new consumers before detaching the last old one.
-      const commands=changes.sort((a,b)=>Number(b.connected)-Number(a.connected)).map(({connected,report})=>({
-        kind:'sheet.setPivotConnections',sheetId:report.sheetId,pivotId:report.pivotId,
-        connections:[{cachePart:source.cachePart,connected}],
+      const commands=changes.sort((a,b)=>Number(b.connected)-Number(a.connected)).map<SingleEdit>(({connected,report})=>({
+        kind:'sheet.setPivotConnections',sheetId:stringValue(report.sheetId),pivotId:stringValue(report.pivotId),
+        connections:[{cachePart:stringValue(source.cachePart),connected}],
       }));
       if(commands.length)await tools.dispatch(transaction(commands));
     },selected=>({
@@ -174,15 +173,15 @@ export function openReportConnections(tools:OfficeTools,anchor:HTMLElement,sourc
   picker.populate(reports);
 }
 
-export function openFilterConnections(tools:OfficeTools,anchor:HTMLElement,sheetId:string,table:Fields){
+export function openFilterConnections(tools:SheetTools,anchor:HTMLElement,sheetId:string,table:Fields){
   const links=records(table.connections);
   const options=links.map(link=>({name:stringValue(link.name),detail:isList(link.refs)?link.refs.join('、'):'',
     soleReport:isList(link.refs)&&link.refs.length===1,checked:isList(link.refs)&&link.refs.includes(table.name)}));
   const picker=slicerDialog(tools.app,anchor,'pivot-connections',tools.label(['筛选器连接','Filter connections'])+' ('+table.name+')',
     async selected=>{
       const connections=options.flatMap((row,index)=>row.checked===selected.includes(index)?[]:
-        [{cachePart:itemAt(links, index).cachePart,connected:selected.includes(index)}]);
-      if(connections.length)await tools.dispatch({kind:'sheet.setPivotConnections',sheetId,pivotId:table.id,connections});
+        [{cachePart:stringValue(itemAt(links, index).cachePart),connected:selected.includes(index)}]);
+      if(connections.length)await tools.dispatch({kind:'sheet.setPivotConnections',sheetId,pivotId:stringValue(table.id),connections});
     },selected=>{
       const last=options.findIndex((row,i)=>row.checked&&!selected.includes(i)&&row.soleReport);
       return {disabled:last>=0,message:last>=0?tools.label(['请先为该切片器连接另一张同源透视表。','Connect this slicer to another PivotTable first.']):

@@ -1,10 +1,10 @@
+import type { SourceCommand, SpreadsheetEdit, SingleEdit, SheetSelection } from './sheet-workbench.js';
 import { readFilterChoices, readPages } from './sheet-action-results.js';
 import { noteAnchor, readGridWindow, type CellDifference } from './sheet-grid-results.js';
-import { optionalField, omitUndefined, itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, itemAt, isList, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { isSheetList, isNumberList, isStringList, isSheetRecord, readSheetSettings, isAbortError } from './sheet-inputs.js';
 import { longDigitString, numericTarget } from './sheet-value-entry.js';
 import type { sheetFormNumbers } from './sheet-form-number.js';
-import type { SheetSelection } from './sheet-workbench.js';
 import { worksheetColumnHeading, worksheetRowHeading, worksheetFitRows, worksheetFitColumns, worksheetScreen, worksheetScreenAxes, worksheetPanes, type GridTypeface } from './sheet-screen.js';
 import {pivotReference} from './sheet-pivot-reference.js';
 import {sheetSelectionSummary} from './sheet-selection-summary.js';
@@ -57,7 +57,6 @@ import { installSheetDrawingEditor } from './sheet-drawing-edit.js';
 import type { DrawingBox } from './sheet-drawing-edit.js';
 import { positionValidationPrompt, type SheetValidationRule, type SheetValidationCollection } from './sheet-validation.js';
 import type { SheetConditionalRule } from './sheet-conditional-format.js';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { renderOfficeChart } from './sheet-chart-render.js';
 import { mountSheetChartViewport } from './sheet-chart-viewport.js';
 import { installSheetPictureHitTest, paintWorksheetPicture, paintWorksheetShape } from './sheet-drawing-source.js';
@@ -258,7 +257,7 @@ type SheetOptions = {
   signal: AbortSignal;
   read: (args: Fields, signal: AbortSignal) => Promise<Fields>;
   commit: (sheet: string, cell: string, text: string, dateOrder: SheetDateOrder | undefined, change: SheetInputChange) => Promise<SheetInputResult>;
-  commitValue: (sheet: string, cell: string, value: unknown) => Promise<void>;
+  commitValue: (sheet: string, cell: string, value: string | number | boolean | null) => Promise<void>;
   selected: (selection?: SheetSelection) => void;
   picture: (resource: string) => HTMLElement;
   pictureUrl: (resource: string) => Promise<string>;
@@ -696,7 +695,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       };
       const from = nativePoint(sign>0 ? box.x : box.x+box.width,box.y);
       const to = nativePoint(sign>0 ? box.x+box.width : box.x,box.y+box.height);
-      app.act(()=>changeAxis({kind:'sheet.setCommentLayout',sheetId:sheet.id,cell:ref,noteId:note.id,anchor:{from,to}}));
+      app.act(()=>changeAxis({kind:'sheet.setCommentLayout',sheetId:sheet.id,cell:ref,...optionalField('noteId',note.id),anchor:{from,to}}));
     },
   });
   let conditionalPreview: { sheetId: string; id: string; preset?:SheetConditionalRule; ranges: NonNullable<ReturnType<typeof sheetRange>>[] } | undefined;
@@ -860,11 +859,15 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           if(!current||!name||options.customViews.some(v=>v.name.toLowerCase()===name.toLowerCase()))throw new Error(label('请使用非空且唯一的视图名称','Use a unique, nonempty name'));
           const guid='{'+crypto.randomUUID().toUpperCase()+'}';
           const state=effectiveView();
+          const pane=state?.pane;
+          const {state:stateName,...position}=pane??{};
+          const paneState:import('../engine/xlsxRuntime/spreadsheet/spreadsheetTypes.js').XlsxWorksheetPaneState|undefined=
+            stateName==='frozen'||stateName==='frozenSplit'||stateName==='split'?stateName:undefined;
           const captured={guid,scale:Math.max(10,Math.min(400,Math.round(singleScale*100))),
             showGridLines:state?.showGridLines!==false,showRowColumnHeaders:state?.showRowColumnHeaders!==false,
             showDataTypeIcons:state?.showDataTypeIcons!==false,
-            showPageBreaks,pane:state?.pane,topLeftCell:state?.topLeftCell,
-            selection:{activeCell:address(active),pane:activePane?.name,ranges:[latestSelection?.range??address(active)]}};
+            showPageBreaks,...optionalField('pane',pane?{...position,...optionalField('state',paneState)}:undefined),...optionalField('topLeftCell',state?.topLeftCell),
+            selection:{activeCell:address(active),...optionalField('pane',activePane?.name),ranges:[latestSelection?.range??address(active)]}};
           await options.axisCommand?.({kind:'document.batch',commands:[
             {kind:'workbook.upsertCustomView',name,guid,activeSheet:current.index},
             {kind:'sheet.setCustomViews',sheetId:current.sheet.id,views:[captured],append:true},
@@ -906,7 +909,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if (!sheet || !range || !filter?.reference || !changeAxis) return;
     const filtered = filter.columns.filter(column=>column.criteria);
     const permitted = !sheet.protection?.sheet || sheet.protection.autoFilter===false;
-    const commands = filtered.map(column=>({kind:'sheet.setAutoFilterColumn',sheetId:sheet.id,reference:filter.reference,
+    const commands = filtered.map(column=>({kind:'sheet.setAutoFilterColumn' as const,sheetId:sheet.id,...optionalField('reference',filter.reference),
       ...(table?.filter?{tableId:table.id}:{}),
       columnId:column.columnId,criteria:null}));
     app.popups.menu(filterStatus,[
@@ -2394,7 +2397,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       const result = await options.read({ view: 'validationOptions', sheet: target.sheetId, cell: target.cell, offset, count: size, includeBlanks:true }, options.signal);
       const latest = currentEntry();
       if (latest?.sheetId !== target.sheetId || latest.cell !== target.cell || validationList.hidden) return;
-      const values: unknown[] = isList(result.options) ? result.options : [];
+      const values = isList(result.options) ? result.options.filter(value => value === null || typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number') : [];
       const items = values.map(value => ({ label: scalar(value), ...(scalar(value)===target.original && {icon:'check'}), run: () => {
         const now=currentEntry();
         if (writing || now?.sheetId!==target.sheetId || now.cell!==target.cell || !now.writable || validationList.hidden) return;
@@ -3233,7 +3236,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       const mayFormat = !protectedSheet || (horizontal ? sheet.protection?.formatColumns : sheet.protection?.formatRows) === false;
       if (!mayFormat) node.title = label('工作表保护已禁止调整尺寸', 'Worksheet protection prevents resizing');
       const spans = () => dimensionSpans(kind,item.index);
-      const combine = (commands: Fields[]): Fields => commands.length === 1 ? itemAt(commands, 0) : { kind:'document.batch',commands };
+      const combine = (commands: SingleEdit[]): SpreadsheetEdit => commands.length === 1 ? itemAt(commands, 0) : { kind:'document.batch',commands };
       const fit = () => {
         const axesToFit = dimensionSpans(kind,item.index,true);
         app.act(() => changeAxis(combine(axesToFit.map(({min,max}) => sheetAxisFit(sheet.id,kind,min,max)))));
@@ -3257,10 +3260,15 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           : !item.size?0:sheet.layout?.rows?.find(row=>row.row===item.index)?.height
             ?? sheet.layout?.defaultRowHeight ?? Number(sheetRowPoints(item.size).toFixed(2));
         const sizeLabel = horizontal ? ['列宽','Column width'] as const : ['行高','Row height'] as const;
-        const structural = (operation: 'insert'|'delete') => app.act(() => changeAxis(combine(selected.slice().reverse().map(({min,max}) => ({
-          kind: 'sheet.' + operation + (horizontal ? 'Columns' : 'Rows'), sheetId:sheet.id,
-          [operation === 'insert' ? horizontal ? 'beforeColumn' : 'beforeRow' : horizontal ? 'startColumn' : 'startRow']:min, count:max-min+1,
-        })))));
+        const insertAxis=(before:number,count:number):SingleEdit=>horizontal
+            ? {kind:'sheet.insertColumns',sheetId:sheet.id,beforeColumn:before,count}
+            : {kind:'sheet.insertRows',sheetId:sheet.id,beforeRow:before,count};
+        const structural = (operation: 'insert'|'delete') => app.act(() => changeAxis(combine(selected.slice().reverse().map(({min,max}):SingleEdit=>{
+          const count=max-min+1;
+          if(operation==='insert')return insertAxis(min,count);
+          return horizontal?{kind:'sheet.deleteColumns',sheetId:sheet.id,startColumn:min,count}:
+            {kind:'sheet.deleteRows',sheetId:sheet.id,startRow:min,count};
+        }))));
         const anchor = cursor(event);
         const toolbar=element('div','worksheet-axis-insert');
         toolbar.setAttribute('role','toolbar');
@@ -3275,10 +3283,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
             if(protectedSheet||!count.reportValidity())return;
             const number=count.valueAsNumber;
             app.popups.closeAll();
-            app.act(()=>changeAxis(combine(selected.slice().reverse().map(({min,max})=>({
-              kind:horizontal?'sheet.insertColumns':'sheet.insertRows',sheetId:sheet.id,
-              [horizontal?'beforeColumn':'beforeRow']:after?max+1:min,count:number,
-            })))));
+            app.act(()=>changeAxis(combine(selected.slice().reverse().map(({min,max})=>insertAxis(after?max+1:min,number)))));
+
           };
           const less=button(side+label('减少',' decrease'),()=>count.stepDown(),'minus');
           const more=button(side+label('增加',' increase'),()=>count.stepUp(),'plus');
@@ -3629,7 +3635,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         const canChange = note && !review.readOnly && changeAxis && (!sheet.protection?.sheet || sheet.protection.objects===false);
         app.popups.menu(cursor(event),canChange ? [read,{
           label:review.visible ? label('隐藏备注','Hide note') : label('显示备注','Show note'),icon:review.visible ? 'eye-off' : 'eye',
-          run:()=>app.act(()=>changeAxis({kind:'sheet.setCommentLayout',sheetId:sheet.id,cell:reference,noteId:review.id,visible:!review.visible})),
+          run:()=>app.act(()=>changeAxis({kind:'sheet.setCommentLayout',sheetId:sheet.id,cell:reference,...optionalField('noteId',review.id),visible:!review.visible})),
         },{label:label('调整备注位置与大小','Adjust note position and size'),icon:'move',run:()=>reviewBubbles.layout(reference)}] : [read]);
       });
       td.append(marker);
@@ -4425,7 +4431,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       y:Math.min(bounds.bottom-height,Math.max(bounds.top,box.y)),width,height};
     return {box:placed,cell,bounds,scale};
   }
-  function nativeDrawingAnchor(kind: unknown, box: DrawingBox): Fields {
+  function nativeDrawingAnchor(kind: unknown, box: DrawingBox): SourceCommand<'sheet.setDrawingAnchor'>['anchor'] {
     const marker = (x: number,y: number) => {
       const column = axes.columns.at(x), row = axes.rows.at(y);
       return { row,column,rowOffset:Math.max(0,y-axes.rows.offset(row)),columnOffset:Math.max(0,x-axes.columns.offset(column)) };
@@ -4490,9 +4496,11 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         holder.dataset.formType=kind;
         const sheetId=current?.sheet.id;
         const blocked=!!(control.disabled||kind==='radio'&&control.readOnly||current?.sheet.protection?.sheet||!options.editable||!sheetId||!options.axisCommand);
-        const write=(value?:number)=>options.axisCommand?.({
-          kind:'sheet.setFormControlValue',sheetId,controlId:control.id,...(kind==='radio'?{checked:true}:{value}),
-        });
+        const write=(value?:number)=>{
+            if(!sheetId||typeof control.id!=='string')return;
+          return options.axisCommand?.({kind:'sheet.setFormControlValue',sheetId,controlId:control.id,
+            ...(kind==='radio'?{checked:true}:optionalField('value',value))});
+        };
         const put=(value?:number)=>app.act(()=>write(value));
         if(kind==='list'||kind==='combo'){
           const choices=element('select');
@@ -4566,7 +4574,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           const checked = input.checked;
           input.checked = control.checked === true;
           input.indeterminate = control.mixed === true;
-          app.act(() => options.axisCommand?.({kind:'sheet.setFormCheckboxState',sheetId,controlId:control.id,checked}));
+          const controlId=control.id;
+          if(sheetId&&typeof controlId==='string')app.act(() => options.axisCommand?.({kind:'sheet.setFormCheckboxState',sheetId,controlId,checked}));
         });
         box.append(input,element('span','',title));
         node.append(box);
@@ -4578,10 +4587,10 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           ? (items:number[])=>app.act(()=>{
             const choices=isList(source.items)?source.items.map(object):[];
             const selected=choices.filter(item=>items.includes(numeric(item.index))).map(item=>stringValue(item.key));
-            return options.axisCommand?.(source.tableId?{kind:'sheet.setAutoFilterColumn',sheetId,tableId:source.tableId,
-              reference:source.reference,columnId:source.columnId,criteria:selected.length===choices.length?null:
-                {kind:'values',values:selected.filter(Boolean),blank:selected.includes('')}}:
-              {kind:'sheet.filterPivotSlicer',sheetId,cachePart:source.cachePart,name:source.name,items});
+            return options.axisCommand?.(source.tableId?{kind:'sheet.setAutoFilterColumn',sheetId,tableId:stringValue(source.tableId),
+              reference:stringValue(source.reference),columnId:Number(source.columnId),criteria:selected.length===choices.length?null:
+                {kind:'values',dateGroups:[],values:selected.filter(Boolean),blank:selected.includes('')}}:
+              {kind:'sheet.filterPivotSlicer',sheetId,cachePart:stringValue(source.cachePart),name:stringValue(source.name),items});
           }) : undefined;
         const storage=sheetStorage()+':slicer-multiple:'+stringValue(drawing.id);
         node.append(paintSavedSlicer(source,label,select,select ? {
@@ -4593,7 +4602,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         const sheetId=current?.sheet.id;
         const select=sheetId && options.editable&&!current?.sheet.protection?.sheet&&source.selectable===true&&options.axisCommand
           ? (start:string,end:string)=>app.act(()=>options.axisCommand?.({kind:'sheet.filterPivotTimeline',sheetId,
-            cachePart:source.cachePart,name:source.name,start,end})) : undefined;
+            cachePart:stringValue(source.cachePart),name:stringValue(source.name),start,end})) : undefined;
         node.append(paintSheetTimeline(source,label,select));
       }
       else if (resource && drawing.kind==='attachment' && !options.editable && options.downloadAttachment) {
@@ -4691,7 +4700,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
             draft.remove();
             if(!ribbon&&drawnSelection?.node===node)options.drawing(drawing);
             if(save&&draft.value!==original)
-              app.act(()=>changeAxis({kind:'sheet.setShapeText',sheetId:sheet.id,drawingId:drawing.id,text:draft.value}));
+              app.act(()=>changeAxis({kind:'sheet.setShapeText',sheetId:sheet.id,drawingId:stringValue(drawing.id),text:draft.value}));
           };
           draft.onselect=()=>{
             if(finished||draft.value!==original)return;
@@ -4739,7 +4748,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
             event.preventDefault();
             if(drawing.control && (event.repeat || entry || writing || composing))return;
             const remove=drawing.control ? formControlDeletion(sheet.id,control,!editObjects)
-              : {kind:'sheet.deleteDrawing',sheetId:sheet.id,drawingId:drawing.id};
+              : {kind:'sheet.deleteDrawing' as const,sheetId:sheet.id,drawingId:stringValue(drawing.id)};
             if(remove)app.act(()=>changeAxis(remove));
           }
         });
@@ -4771,7 +4780,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
               return address({row,column})+' · '+x+', '+y+label(' 像素',' px');
             },
             ...(['chart','group','image','shape'].includes(stringValue(drawing.kind)) ? {rotate:(rotation:number)=>changeAxis({
-              kind:'sheet.setDrawingRotation',sheetId:sheet.id,drawingId:drawing.id,rotation,
+              kind:'sheet.setDrawingRotation',sheetId:sheet.id,drawingId:stringValue(drawing.id),rotation,
             })} : {}),
             select:() => {
               if (!select()) return false;
@@ -4788,8 +4797,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
                 const dy=Math.max(-Math.min(...frames.map(f=>f.start.y)),Math.min(next.y-start.y,axes.rows.total-Math.max(...frames.map(f=>f.start.y+f.height))));
                 return changeAxis({kind:'document.batch',commands:frames.map(f=>move(f.d,f.start.x+dx,f.start.y+dy,f.width,f.height))});
               }
-              return changeAxis({ kind:crop ? 'sheet.setDrawingCrop' : 'sheet.setDrawingAnchor',
-                sheetId:sheet.id,drawingId:drawing.id,anchor:nativeDrawingAnchor(anchor.kind,next), ...(crop ? {crop} : {}) });
+              const change={sheetId:sheet.id,drawingId:stringValue(drawing.id),anchor:nativeDrawingAnchor(anchor.kind,next)};
+                return changeAxis(crop?{kind:'sheet.setDrawingCrop',...change,crop}:{kind:'sheet.setDrawingAnchor',...change});
             },
           });
           if (drawing.kind === 'image' && resource && !diagnostic.code) node.addEventListener('contextmenu',event => {

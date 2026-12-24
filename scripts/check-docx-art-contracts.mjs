@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import {strFromU8,strToU8,unzipSync,zipSync} from 'fflate';
-import {clean,select,setup,xmlPart,open} from './docx-session-command.mjs';
+import {test} from 'node:test';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {installed} from './document-check.mjs';
+import {clean,select,setup,xmlPart,open,source} from './docx-session-command.mjs';
 
 const all=w=>w.blocks.flatMap(b=>b.runs??[]).map(r=>r.image).filter(d=>d?.diagram||d?.ink);
 const view=d=>clean({id:d.drawingId,width:d.width,height:d.height,
@@ -66,6 +70,39 @@ select(key,'D139','one-pen',()=>{
       assert.equal(rest(bytes),rest(input));return {changed:'right',fallback:'unchanged'};
     }};
 },inkFixture);
+test('D139 only authorizes the active native ink edit and preserves fallback dependencies',async()=>{
+  const file='docx-93-survey-presentation-and-ink.docx';
+  const data=inkFixture(readFileSync(join(source,file)));
+  const command={kind:'word.updateInk',drawingId:'1',traceId:'right',points:[{x:3,y:6,pressure:.5}]};
+  const {assertTextMarkup}=await installed('growth.document.docx/dist/engine/docxRuntime/ast/textPreservation.js');
+  const {compileDocxArchive}=await installed('growth.document.docx/dist/engine/docxRuntime/compiler/package.js');
+  const {readOoxmlArchive}=await installed('document/dist/opc/opc/package.js');
+  const sourceEntries=readOoxmlArchive(data),loss={code:'docx-text-extension-loss',part};
+  const s=open(file,data);
+  try{
+    setup(s,command);
+    const saved=s.serialize(),ast=s.ast();
+    assert.equal(xmlPart(saved,'word/document.xml'),xmlPart(data,'word/document.xml'));
+    assert.notEqual(xmlPart(saved,part),xmlPart(data,part));
+    assert.equal(xmlPart(compileDocxArchive(ast,sourceEntries,'full'),part),xmlPart(saved,part));
+    const forged={...ast,xmlParts:ast.xmlParts.map(item=>item.path===part?structuredClone(item):item)};
+    assert.throws(()=>assertTextMarkup(forged,ast.container,sourceEntries),loss);
+    assert.equal(s.undo(),true);
+    assert.deepEqual(Buffer.from(s.serialize()),Buffer.from(data));
+    assert.equal(s.redo(),true);
+    assert.deepEqual(Buffer.from(s.serialize()),Buffer.from(saved));
+  }finally{s.close()}
+  const input=unzipSync(data),main='word/document.xml',xml=strFromU8(input[main]);
+  const id=/<w14:contentPart[^>]* r:id="([^"]+)"/u.exec(xml)?.[1];
+  assert.ok(id);
+  input[main]=strToU8(xml.replace('<w:t>Ink drawing fallback','<w:t r:id="'+id+'">Ink drawing fallback'));
+  const shared=zipSync(input),protectedSession=open(file,shared);
+  try{
+    assert.throws(()=>protectedSession.apply(command),loss);
+    assert.deepEqual(Buffer.from(protectedSession.serialize()),Buffer.from(shared));
+  }finally{protectedSession.close()}
+});
+
 const root='word/diagrams/',parts=[root+'data1.xml',root+'drawing1.xml'];
 const graph=(doc,label,prepare)=>select('native-diagram',doc,label,(s,w)=>({read,archive:true,parts,...prepare(s,w)}));
 const getDiagram=w=>all(w)[0].diagram;

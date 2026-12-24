@@ -1,8 +1,9 @@
+import type { SheetTools } from './sheet-workbench.js';
 import { choiceSelect } from './sheet-inputs.js';
 import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import {sheetColumn,sheetLimits,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, icon, input, textButton } from '@mokrew/workbench/ui/elements';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import {queryPivot,queryColumns,transformQuery,type QueryMatrix,type QueryPivot,type QueryStep,type QueryType} from './sheet-query-plan.js';
 
 type QueryOrigin={sheetId:string;range:string};
@@ -205,7 +206,7 @@ function outputOptions(t:Label,queries:QueryResult[],sheets:Config['sheets'],sub
   document.body.append(dialog);dialog.showModal();
 }
 
-export function openQueryEditor(tools:OfficeTools,config:Config):void{
+export function openQueryEditor(tools:SheetTools,config:Config):void{
   const t:Label=(zh,en)=>tools.label([zh,en]);
   type Draft = QueryItem & {index:number; existing:boolean; steps:QueryStep[]; initial:string; when:Date; manual:boolean; selected:number; page:number; view:number|undefined};
   const prepare=(query:QueryItem,index:number,existing:boolean):Draft=>({

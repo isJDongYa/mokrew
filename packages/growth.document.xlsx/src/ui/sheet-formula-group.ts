@@ -1,5 +1,5 @@
+import type { SpreadsheetEdit, SheetSelection } from './sheet-workbench.js';
 import { choice, reader, shape, text } from '@mokrew/contracts/response-checks';
-import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -10,7 +10,7 @@ const readFormulaGroup=reader(shape<GroupInfo>({
 }), 'formula group');
 
 export function openSheetFormulaGroup(app:Workbench,anchor:HTMLElement,selection:SheetSelection,
-  read:(request:Fields,signal:AbortSignal)=>Promise<unknown>,apply:(command:Fields)=>Promise<void>):void {
+  read:(request:Fields,signal:AbortSignal)=>Promise<unknown>,apply:(command:SpreadsheetEdit)=>Promise<void>):void {
   const local=(zh:string,en:string)=>app.language.startsWith('zh')?zh:en;
   const title=local('编辑公式组','Edit formula group');
   const panel=element('div','menu form-popover sheet-formula-group');

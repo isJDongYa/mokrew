@@ -1,5 +1,5 @@
+import type { SheetTools } from './sheet-workbench.js';
 import { itemAt } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type Effect='gray'|'warm'|'bright';
 export function imageEffect(ctx:CanvasRenderingContext2D,kind:Effect){
@@ -17,7 +17,7 @@ export function imageEffect(ctx:CanvasRenderingContext2D,kind:Effect){
   ctx.putImageData(pixels,0,0);
 }
 
-export function sheetPictureEffects(tools:OfficeTools){
+export function sheetPictureEffects(tools:SheetTools){
   return ([
     ['gray','灰度','Grayscale'],['warm','暖色调','Warm tone'],['bright','提升亮度','Brighten'],
   ] as const).map(([kind,zh,en])=>({label:tools.label([zh,en]),paint:(ctx:CanvasRenderingContext2D)=>imageEffect(ctx,kind)}));

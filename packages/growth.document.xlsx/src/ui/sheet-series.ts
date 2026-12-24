@@ -1,11 +1,12 @@
-import type { SheetSelection } from './sheet-workbench.js';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import { itemAt, records, type Fields } from '@mokrew/contracts/field-values';
+import type { SingleEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
+import { readFillEdits } from './sheet-planned-edits.js';
+
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { records, type Fields } from '@mokrew/contracts/field-values';
 import {sheetRange} from '@mokrew/document/sheet-layout';
 
 type Options = {
-  tools:OfficeTools;
+  tools:SheetTools;
   selected:()=>SheetSelection|undefined;
   grouped:()=>string[];
   read:(fields:Fields)=>Promise<Fields>;
@@ -106,7 +107,7 @@ export function seriesTools({tools,selected,grouped,read}:Options) {
     preview.setAttribute('aria-live','polite');
     form.append(settings,parameters,preview);
     let generation=0;
-    let plan:Fields[]=[];
+    let plan:SingleEdit[]=[];
     let active:Promise<void>;
     const refresh=()=>{
       const current=++generation;
@@ -130,7 +131,7 @@ export function seriesTools({tools,selected,grouped,read}:Options) {
         ...(!auto&&stop.value!==''&&{stop:stop.valueAsNumber}),trend:trend.checked,visibleOnly:!!selection.visibleRange};
       active=read(options).then(result=>{
         if(current!==generation||!form.isConnected)return;
-        plan=records(result.commands);
+        plan=readFillEdits(result.commands ?? []);
         const items=records(result.preview);
         preview.textContent=items.length?items.map(item=>item.cell+' '+item.value).join(' · '):
           result.written?t('填充 ','Fill ')+result.written+t(' 格',' cells'):t('请选择更多单元格或指定终止值。','Extend the selection or enter a stop value.');
@@ -171,9 +172,11 @@ export function seriesTools({tools,selected,grouped,read}:Options) {
       const now=grouped();
       if(members.length!==now.length||!members.every(id=>now.includes(id)))
         throw new Error(t('工作表组已更改，请重新选择。','The sheet group changed. Reopen the dialog.'));
-      const commands=members.filter(id=>id!==current.sheet).map(destinationSheetId=>({
+      const paste=dialog.value('paste');
+      if(paste!=='all'&&paste!=='values'&&paste!=='formats'&&paste!=='formulas')return;
+      const commands=members.filter(id=>id!==current.sheet).map<SingleEdit>(destinationSheetId=>({
         kind:'sheet.copyRange',sourceSheetId:current.sheet,destinationSheetId,range:current.range,
-        destinationCell:current.range.split(':')[0],paste:dialog.value('paste'),
+        destinationCell:itemAt(current.range.split(':'),0),paste,
       }));
       await tools.dispatch({kind:'document.batch',commands});
     });

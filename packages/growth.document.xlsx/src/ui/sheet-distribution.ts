@@ -1,3 +1,4 @@
+import { readSurveyEdits } from './sheet-planned-edits.js';
 import { booleanFields, isSheetRecord, isSheetList, isStringList, numericFields, optionalText, recordsOf, textFields } from './sheet-inputs.js';
 import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
@@ -218,7 +219,7 @@ export function openSheetSurveyIntake(view:SheetWorkbench,anchor:HTMLElement,sel
     try {
       const plan=await view.sheetData('surveyIntake',{action:'import-plan',sheet:selection.sheet,
         part:sourceField.value,base64:picked.base64,responses:[...checked]});
-      await view.tools.dispatch({kind:'document.batch',commands:plan.commands});
+      await view.tools.dispatch({kind:'document.batch',commands:readSurveyEdits(plan.commands)});
       dialog.close();
     }catch(error){report(error)}
     finally{busy=false;append.disabled=!checked.size}

@@ -1,8 +1,8 @@
+import type { SingleEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
 import { sheetRevision } from './sheet-inputs.js';
 import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
 import type { RangePicker } from './sheet-page-setup.js';
-import type { SheetSelection } from './sheet-workbench.js';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import { sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { omitUndefined, itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -124,11 +124,11 @@ export async function planSheetMatch(read:Read,sheet:string,request:MatchRequest
   for(const [i,id] of b.ids.entries())if(id&&!a.values.has(id))
     warnings.push(t('区域 2 多余行 ','Only in area 2 ')+extra.fields[right].column+(extra.first+i)+' · '+stringValue(itemAt(extra.rows, i)[right]));
   return {left,right,leftFields:base.fields,rightFields:extra.fields,matched,warnings,values,expected,name,
-    commands:[{kind:'workbook.importDelimitedSheet',name,values}]};
+    commands:[{kind:'workbook.importDelimitedSheet' as const,name,values}]};
 }
 type Plan=Awaited<ReturnType<typeof planSheetMatch>>;
 
-export function sheetMatchTools(tools:OfficeTools,selected:()=>SheetSelection|undefined,read:Read,batch:(commands:Fields[])=>Promise<void>,pick?:RangePicker):MenuAction {
+export function sheetMatchTools(tools:SheetTools,selected:()=>SheetSelection|undefined,read:Read,batch:(commands:SingleEdit[])=>Promise<void>,pick?:RangePicker):MenuAction {
   const t:Label=(zh,en)=>tools.label([zh,en]);
   const label=t('按相同列内容匹配两表数据','Match two tables by common fields');
   return {label,run:()=>tools.app.act(async()=>{

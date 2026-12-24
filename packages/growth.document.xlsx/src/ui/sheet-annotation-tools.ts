@@ -1,17 +1,16 @@
-import { isList } from '@mokrew/contracts/field-values';
+import type { SingleEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
+import { optionalField, isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { sheetRevision } from './sheet-inputs.js';
-import type { SheetSelection } from './sheet-workbench.js';
 import { sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import type { RangePicker } from './sheet-page-setup.js';
 
 type Label=(zh:string,en:string)=>string;
 type Read=(request:Fields)=>Promise<Fields>;
 type Mode='insert'|'note'|'hyperlink';
 type Area=NonNullable<ReturnType<typeof sheetRange>>;
-type Plan={commands:Fields[];rows:string[][];summary:string};
+type Plan={commands:SingleEdit[];rows:string[][];summary:string};
 const address=(column:number,row:number)=>sheetColumn(column)+row;
 const reference=({start,end}:Area)=>{
   const a=address(start.column,start.row),b=address(end.column,end.row);
@@ -60,7 +59,7 @@ export async function insertNotes(read:Read,snapshot:Snapshot,sheetId:string,tar
   if(to.end.row-to.start.row>=1000)throw new Error(t('每批最多处理 1000 行','Select at most 1,000 rows per batch'));
   const notes=new Map(snapshot.objects.filter(x=>x.kind==='note').map(x=>[x.reference,x]));
   const threads=new Set(snapshot.objects.filter(x=>x.kind==='threadedComment').map(x=>x.reference));
-  const rows:string[][]=[],commands:Fields[]=[];
+  const rows:string[][]=[],commands:SingleEdit[]=[];
   for(let row=from.start.row;row<=from.end.row;row+=500){
     const last=Math.min(row+499,from.end.row),column=from.start.column;
     const range=address(column,row)+':'+address(column,last);
@@ -78,7 +77,7 @@ export async function insertNotes(read:Read,snapshot:Snapshot,sheetId:string,tar
       else if(threads.has(cell))action=t('保留讨论','Keep thread');
       else if(prior&&!replace)action=t('保留已有批注','Keep note');
       else{
-        commands.push({kind:'sheet.setComment',sheetId,cell,author,text:{kind:'plain',text},...(prior&&{noteId:prior.id})});
+        commands.push({kind:'sheet.setComment',sheetId,cell,author,text:{kind:'plain',text},...(typeof prior?.id==='string'&&{noteId:prior.id})});
         action=prior?t('替换批注','Replace note'):t('插入批注','Insert note');
       }
       rows.push([cell,src,text,action]);
@@ -103,21 +102,24 @@ function subtract(area:Area,cut:Area):Area[]{
 }
 
 export function removeAnnotations(mode:'note'|'hyperlink',snapshot:Snapshot,sheetId:string,ranges:string[],t:Label):Plan{
-  const selected=ranges.map(s=>localRange(s,t)),commands:Fields[]=[],rows:string[][]=[];
+  const selected=ranges.map(s=>localRange(s,t)),commands:SingleEdit[]=[],rows:string[][]=[];
   for(const item of snapshot.objects){
     if(item.kind!==mode)continue;
     const range=stringValue(item.reference),area=localRange(range,t);
     const remaining=selected.reduce<Area[]>((parts,cut)=>parts.flatMap(part=>subtract(part,cut)),[area]);
     if(remaining.length===1&&remaining[0]===area)continue;
     if(mode==='note'){
-      commands.push({kind:'sheet.deleteComment',sheetId,cell:range,noteId:item.id});
+      commands.push({kind:'sheet.deleteComment',sheetId,cell:range,...optionalField('noteId',typeof item.id==='string'?item.id:undefined)});
       rows.push([range,stringValue(item.text)]);
     }else{
       if(remaining.length&&(item.truncated||item.activation==='blocked'))
         throw new Error(t('请选中完整链接范围','Select the whole link range')+' · '+range);
       commands.push({kind:'sheet.deleteHyperlink',sheetId,range});
       const {target,location,display,tooltip}=item;
-      for(const part of remaining)commands.push({kind:'sheet.setHyperlink',sheetId,range:reference(part),target,location,display,tooltip});
+      for(const part of remaining)commands.push({kind:'sheet.setHyperlink',sheetId,range:reference(part),...optionalField('target',typeof target==='string'?target:undefined),
+            ...optionalField('location',typeof location==='string'?location:undefined),
+            ...optionalField('display',typeof display==='string'?display:undefined),
+            ...optionalField('tooltip',typeof tooltip==='string'?tooltip:undefined)});
       rows.push([range,stringValue(target??location),remaining.length?t('仅移除选中部分','Selection only'):t('移除','Remove')]);
     }
   }
@@ -127,8 +129,8 @@ export function removeAnnotations(mode:'note'|'hyperlink',snapshot:Snapshot,shee
   return {rows,commands,summary};
 }
 
-export function sheetAnnotationTools(tools:OfficeTools,selected:()=>SheetSelection|undefined,read:Read,
-  batch:(commands:Fields[])=>Promise<void>,pick?:RangePicker):MenuAction[]{
+export function sheetAnnotationTools(tools:SheetTools,selected:()=>SheetSelection|undefined,read:Read,
+  batch:(commands:SingleEdit[])=>Promise<void>,pick?:RangePicker):MenuAction[]{
   const t:Label=(zh,en)=>tools.label([zh,en]);
   async function open(mode:Mode,title:string){
     const selection=selected();

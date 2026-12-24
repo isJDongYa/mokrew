@@ -1,8 +1,7 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import type { SpreadsheetEdit, SheetSelection } from './sheet-workbench.js';
+import { itemAt, type Fields } from '@mokrew/contracts/field-values';
 import { recordsOf, textFields } from './sheet-inputs.js';
-import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, field, textButton } from '@mokrew/workbench/ui/elements';
-import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Member = { index:number; label:string|null; selected:boolean };
@@ -18,7 +17,7 @@ function pivotFilter(value: Fields): value is FilterView {
 }
 
 export function openSheetPivotFieldFilter(app:Workbench,anchor:HTMLElement,selection:SheetSelection,
-  read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(command:Fields)=>Promise<void>,initial?:number): void {
+  read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(command:SpreadsheetEdit)=>Promise<void>,initial?:number): void {
   const local=(zh:string,en:string)=>app.language.startsWith('zh')?zh:en;
   const title=local('透视字段筛选','Pivot field filter');
   const panel=element('div','menu form-popover sheet-pivot-field-filter');

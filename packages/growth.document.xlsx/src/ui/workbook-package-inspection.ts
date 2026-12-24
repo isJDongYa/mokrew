@@ -1,15 +1,14 @@
-import { tableKeys } from '@mokrew/contracts/field-values';
+import type { SpreadsheetEdit, SheetWorkbench } from './sheet-workbench.js';
+import { tableKeys, type Fields } from '@mokrew/contracts/field-values';
 import { readPackage, readEmbeddedImage } from './workbook-package-results.js';
-import type { SheetWorkbench } from './sheet-workbench.js';
 import type { WorkbookAuthoredExtension, WorkbookCompatibilityLexical, WorkbookDataSourceRecord, WorkbookCompatibilityResource, WorkbookEmbeddedObject, WorkbookPackageOverview, WorkbookPackagePart, WorkbookPackageRelationship,
   WorkbookPackageSection, WorkbookSignature, WorkbookUnreferencedPart, WorkbookZipEntry } from '@mokrew/contracts/spreadsheet-package';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
-type DataSourceEdits = { file: SheetWorkbench['file']; dispatch: (command:Fields,sheet?:string)=>Promise<void> };
+type DataSourceEdits = { file: SheetWorkbench['file']; resolveSheet:(name:string)=>string; dispatch: (command:SpreadsheetEdit)=>Promise<void> };
 
 export function openWorkbookPackageInspection(app: Workbench, scope: Fields, name: string, signal: AbortSignal, edits?: DataSourceEdits, locate?: (sheet:string,cell:string)=>void): void {
   if (signal.aborted || document.querySelector('.workbook-package-dialog[open]')) return;
@@ -326,7 +325,7 @@ export function openWorkbookPackageInspection(app: Workbench, scope: Fields, nam
     if (row.cacheState) record.dataset.cacheState = row.cacheState;
     if (edits && row.kind==='external-book') {
       const actions = element('div','pdf-signing-actions workbook-data-source-actions');
-      const launch = (caption:Caption,kind:string,glyph:string) => textButton(local(caption),event => {
+      const launch = (caption:Caption,kind:'workbook.replaceLinkedWorkbook'|'workbook.refreshLinkedWorkbook',glyph:string) => textButton(local(caption),event => {
         const anchor = event.currentTarget;
         if (!(anchor instanceof HTMLElement)) return;
         edits.file(caption,anchor,['xlsx','xlsm','xltx','xltm'],async source => {
@@ -342,7 +341,8 @@ export function openWorkbookPackageInspection(app: Workbench, scope: Fields, nam
       const actions = element('div','pdf-signing-actions workbook-data-source-actions');
       const address = input(local(['查询表范围','Query table range']),row.reference);
       const update = textButton(local(['更新查询表范围','Update query table range']),()=>app.act(async () => {
-        await edits.dispatch({kind:'sheet.setQueryTableRange',part:row.part,range:address.value.trim()},row.sheet);
+        if(!row.sheet)throw new Error(local(['未找到查询表工作表','Query worksheet not found']));
+        await edits.dispatch({kind:'sheet.setQueryTableRange',sheetId:edits.resolveSheet(row.sheet),part:row.part,range:address.value.trim()});
         if (dialog.open) await load(start);
       }),'table-properties');
       actions.append(address,update);

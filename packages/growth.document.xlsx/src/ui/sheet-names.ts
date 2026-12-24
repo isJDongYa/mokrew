@@ -1,11 +1,11 @@
+import type { SingleEdit, SpreadsheetEdit } from './sheet-workbench.js';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { itemAt, records, stringValue } from '@mokrew/contracts/field-values';
-import type { Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fields[], preferredReference: string,
-  readNames: () => Fields[], dispatch: (command: Fields) => Promise<void>,read:(request:Fields)=>Promise<Fields>): void {
+  readNames: () => Fields[], dispatch: (command: SpreadsheetEdit) => Promise<void>,read:(request:Fields)=>Promise<Fields>): void {
   const local = (zh:string,en:string) => app.language.startsWith('zh') ? zh : en;
   const workbook = local('工作簿','Workbook');
   const scopes = new Map(sheets.filter(item=>item.kind==='worksheet' || item.kind===undefined)
@@ -70,7 +70,7 @@ export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fiel
     return control;
   }
   let busy = false;
-  const run = async (command: Fields, after?: () => void) => {
+  const run = async (command: SpreadsheetEdit, after?: () => void) => {
     if (busy) return;
     busy = true;
     panel.setAttribute('aria-busy','true');
@@ -109,7 +109,7 @@ export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fiel
       const referenceControls = element('div','sheet-name-reference');
       const newReference = () => reference.value.replace(/^=/u,'');
       const applyReference = button(local('更新引用','Update reference'),() => void run({
-        kind:'workbook.upsertDefinedName',name,scopeSheetId:current || undefined,formula:newReference(),comment:note.value,
+        kind:'workbook.upsertDefinedName',name,...optionalField('scopeSheetId',current || undefined),formula:newReference(),comment:note.value,
       }),'check','flat-button');
       const updateReferenceState = () => { applyReference.disabled = !newReference().trim() || newReference()===expression && note.value===stringValue(record.comment) };
       note.oninput=updateReferenceState;
@@ -151,12 +151,12 @@ export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fiel
       caption.title=expression;
       const next = scope(current,local('作用域','Scope')+' · '+name);
       const update = button(local('更改作用域','Change scope'),() => void run({
-        kind:'workbook.moveDefinedNameScope',name,scopeSheetId:current || undefined,destinationScopeSheetId:next.value || undefined,
+        kind:'workbook.moveDefinedNameScope',name,...optionalField('scopeSheetId',current || undefined),...optionalField('destinationScopeSheetId',next.value || undefined),
       }),undefined,'flat-button');
       update.disabled = true;
       next.addEventListener('change',() => {update.disabled = next.value === current});
       const remove = button(local('删除名称','Delete name'),() => void run({
-        kind:'workbook.deleteDefinedName',name,scopeSheetId:current || undefined,
+        kind:'workbook.deleteDefinedName',name,...optionalField('scopeSheetId',current || undefined),
       }),'trash-2');
       row.append(caption,next,update,remove);
       return row;
@@ -207,7 +207,7 @@ export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fiel
       return;
     }
     void run({kind:'workbook.upsertDefinedName',name,formula:formulaField.value.replace(/^=/u,''),
-      comment:comment.value,scopeSheetId:scopeSheetId || undefined},() => {sourceName.value='';comment.value=''});
+      comment:comment.value,...optionalField('scopeSheetId',scopeSheetId || undefined)},() => {sourceName.value='';comment.value=''});
   });
   render();
   app.popups.open(anchor.getBoundingClientRect(),panel);
@@ -215,7 +215,7 @@ export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fiel
 }
 
 export function createNamesFromLabels(app:Workbench,anchor:HTMLElement,selection:string,sheet:string,prefix:string,
-  existing:string[],read:(fields:Fields)=>Promise<Fields>,dispatch:(fields:Fields)=>Promise<void>) {
+  existing:string[],read:(fields:Fields)=>Promise<Fields>,dispatch:(fields:SpreadsheetEdit)=>Promise<void>) {
   const area=sheetRange(selection);
   if (!area) return;
   const local=(zh:string,en:string)=>app.language.startsWith('zh')?zh:en;
@@ -251,7 +251,7 @@ export function createNamesFromLabels(app:Workbench,anchor:HTMLElement,selection
     app.act(async()=>{
       try {
         const taken=new Set(existing.map(x=>x.toLowerCase()));
-        const commands:Fields[]=[];
+        const commands:SingleEdit[]=[];
         for (const [index,c] of sides.entries()) {
           if (!c.checked || c.disabled) continue;
           const horizontal=index%2===0;

@@ -1,3 +1,4 @@
+import type { SpreadsheetEdit } from './sheet-workbench.js';
 import { isSheetList, isSheetRecord, recordsOf, numericFields, optionalText } from './sheet-inputs.js';
 import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { availableWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
@@ -55,7 +56,7 @@ type Binding = {
   editable: boolean;
   storage: string;
   request: (fields: Fields, signal: AbortSignal) => Promise<{ document: { revision: number }; content: Fields }>;
-  dispatch: (command: Fields) => Promise<void>;
+  dispatch: (command: SpreadsheetEdit) => Promise<void>;
 };
 
 function isWorksheet(value: Fields): value is Options['sheets'][number] {

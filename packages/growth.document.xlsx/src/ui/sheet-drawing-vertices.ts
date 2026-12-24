@@ -1,6 +1,7 @@
+import type { SheetTools } from './sheet-workbench.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import {shapePreview} from './sheet-shape-preview.js';
 
 type Vertex={x:number;y:number};
@@ -26,7 +27,7 @@ function polygon(tree:Fields):Vertex[]{
   });
 }
 
-export function editDrawingVertices(tools:OfficeTools,anchor:HTMLElement,tree:Fields,apply:(vertices:Vertex[])=>Promise<unknown>){
+export function editDrawingVertices(tools:SheetTools,anchor:HTMLElement,tree:Fields,apply:(vertices:Vertex[])=>Promise<unknown>){
   const label=(zh:string,en:string)=>tools.label([zh,en]);
   let points=polygon(tree);
   const format=()=>points.map(p=>p.x+','+p.y).join('\n');

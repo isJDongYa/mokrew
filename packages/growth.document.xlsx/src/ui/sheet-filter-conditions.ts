@@ -1,14 +1,15 @@
+import type { EditOf } from './sheet-workbench.js';
 import { xlsxSerialToDateTime } from '@mokrew/xlsx-shared/date-serial';
 import { button, element, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { parseSheetDateEntry } from './sheet-date-entry.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-import type { Fields } from '@mokrew/contracts/field-values';
+type Criteria = NonNullable<EditOf<'sheet.setAutoFilterColumn'>['criteria']>;
 import type { FilterCriteria, WorksheetFilterChoices } from './sheet-filter-tools.js';
 
 type Options = {
   app:Workbench; anchor:HTMLElement; label:(zh:string,en:string)=>string;
   column:string; model:WorksheetFilterChoices; criteria?:FilterCriteria;
-  commit:(next:Fields)=>Promise<void>;
+  commit:(next:Criteria)=>Promise<void>;
 };
 
 function localDate() {
@@ -16,7 +17,7 @@ function localDate() {
   return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 }
 
-function dialog(options:Options,title:string,content:HTMLElement,read:()=>Fields) {
+function dialog(options:Options,title:string,content:HTMLElement,read:()=>Criteria) {
   const {app,anchor,label:t,commit}=options;
   const panel=element('div','menu worksheet-filter-dialog');
   panel.setAttribute('role','dialog');
@@ -32,7 +33,7 @@ function dialog(options:Options,title:string,content:HTMLElement,read:()=>Fields
   form.onsubmit=event=>{
     event.preventDefault();
     if(apply.disabled)return;
-    let next:Fields;
+    let next:Criteria;
     try{next=read()}
     catch(error){warning.textContent=error instanceof Error?error.message:String(error);return}
     apply.disabled=true;

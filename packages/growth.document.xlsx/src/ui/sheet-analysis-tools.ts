@@ -1,3 +1,4 @@
+import type { SpreadsheetEdit } from './sheet-workbench.js';
 import { analysisRows, analysisValue } from './sheet-inputs.js';
 import { either, finite, list, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
@@ -21,7 +22,7 @@ type Subtotal = ReturnType<typeof readSubtotal>;
 type Result = Subtotal | ReturnType<typeof readCleanup>;
 
 export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:SheetAnalysisTool, sheetId:string, range:string,
-  sheets: Source[], read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(edit:Fields)=>Promise<void>,locate:(cell:string,end?:string)=>void,
+  sheets: Source[], read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(edit:SpreadsheetEdit)=>Promise<void>,locate:(cell:string,end?:string)=>void,
   context?:ConsolidationContext):void {
   if (mode==='consolidate') return openConsolidation(app,sheetId,range,sheets,read,apply,locate,context);
   const report=()=>openReport(app,anchor,mode,sheetId,range,read,apply,locate);
@@ -30,7 +31,7 @@ export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:Sh
 }
 
 function openReport(app:Workbench, anchor:HTMLElement, mode:'subtotal'|'cleanup', sheetId:string, range:string,
-  read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(edit:Fields)=>Promise<void>,locate:(cell:string)=>void):void {
+  read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(edit:SpreadsheetEdit)=>Promise<void>,locate:(cell:string)=>void):void {
   const local=(zh:string,en:string)=>app.language.startsWith('zh') ? zh : en;
   const label=mode==='subtotal' ? local('分类汇总','Subtotals') : local('清理预览','Cleanup preview');
   const view=mode==='subtotal' ? 'categorizedSubtotal' : 'cleanupPreview';
@@ -80,7 +81,7 @@ function openReport(app:Workbench, anchor:HTMLElement, mode:'subtotal'|'cleanup'
   let applying=false;
   let pending:AbortController|undefined;
   let current:Result|undefined;
-  let command:Fields|undefined;
+  let command:ReturnType<typeof query>|undefined;
   const submit=element('button','primary-button',local('写入工作表','Write to worksheet'));
   submit.type='submit';
   submit.disabled=true;
@@ -151,7 +152,7 @@ function openReport(app:Workbench, anchor:HTMLElement, mode:'subtotal'|'cleanup'
     });
   }
 
-  const query=():Fields=>{
+  const query=()=>{
     const sourceRange=source.control.value.trim().toUpperCase();
     const base={sheetId,view};
     if (mode==='cleanup') {
@@ -261,6 +262,7 @@ function openReport(app:Workbench, anchor:HTMLElement, mode:'subtotal'|'cleanup'
     event.preventDefault();
     if (!command || !current || submit.disabled || mode==='cleanup') return;
     const {view:_view,...edit}=command;
+    if(!('destination' in edit))return;
     applying=true;
     submit.disabled=true;
     void apply({kind:'sheet.categorizedSubtotal',...edit,

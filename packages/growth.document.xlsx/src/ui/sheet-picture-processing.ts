@@ -1,8 +1,8 @@
+import type { SingleEdit } from './sheet-workbench.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { encodeBase64 } from '@mokrew/workbench/ui/values';
 import { zlibSync } from 'fflate';
 import { pictureSurface } from '@mokrew/workbench/ui/picture';
-import type { Fields } from '@mokrew/contracts/field-values';
 
 export type ImageEffect={label:string;paint:(ctx:CanvasRenderingContext2D)=>void|Promise<void>};
 export type Encoded={mime:string;base64:string};
@@ -13,7 +13,7 @@ export type Settings={
   width:number;height:number;scale:number;lock:boolean;byHeight:boolean;x:number;y:number;
   quality:number;dpi:number;target:number;effect?:ImageEffect;
 };
-export type Result=Encoded&{width:number;height:number;bytes:number;commands:Fields[];met:boolean};
+export type Result=Encoded&{width:number;height:number;bytes:number;commands:SingleEdit[];met:boolean};
 export const pictureBytes=(encoded:Encoded)=>Math.floor(encoded.base64.replace(/=+$/u,'').length*3/4);
 const count=(x:number)=>Math.max(1,Math.round(x));
 const bound=(v:number)=>Math.max(0,Math.min(1,v));
@@ -82,7 +82,7 @@ export function compress(src:Encoded&{bitmap:ImageBitmap},s:Pick<Settings,'targe
 }
 export async function processPicture(sheetId:string,src:Source,s:Settings):Promise<Result>{
   const {width:w,height:h}=src.bitmap;
-  const commands:Fields[]=[];
+  const commands:SingleEdit[]=[];
   const replace=(file:Encoded)=>{
     if(file.base64!==src.base64||file.mime!==src.mime)commands.push({kind:'sheet.replaceDrawingImage',sheetId,drawingId:src.id,
       dataBase64:file.base64,mimeType:file.mime});

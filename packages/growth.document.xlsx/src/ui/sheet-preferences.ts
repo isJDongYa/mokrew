@@ -1,9 +1,8 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
-import type { SheetSelection } from './sheet-workbench.js';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { SingleEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
+import { itemAt, isList, type Fields } from '@mokrew/contracts/field-values';
+
 import { sheetRange, sheetColumn } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
-import type { Fields } from '@mokrew/contracts/field-values';
 
 type Page = 'calculation' | 'series' | 'backup';
 type Options = {
@@ -20,7 +19,7 @@ function savedSeries(key: string): string[][] {
   return [];
 }
 
-export function openSheetPreferences(tools: OfficeTools, options: Options): void {
+export function openSheetPreferences(tools: SheetTools, options: Options): void {
   const { calculation, target, signal } = options;
   if (signal.aborted || document.querySelector('.sheet-preferences[open]')) return;
   const t = (zh: string, en: string) => tools.label([zh, en]);
@@ -119,8 +118,8 @@ export function openSheetPreferences(tools: OfficeTools, options: Options): void
       message.textContent = t('请至少输入两项。', 'Enter at least two list items.');
       return;
     }
-    const commands: Fields[] = [];
-    if (mode.value !== initialMode) commands.push({ kind: 'workbook.setCalculation', mode: mode.value });
+    const commands: SingleEdit[] = [];
+    if (mode.value !== initialMode) commands.push({ kind: 'workbook.setCalculation', mode: mode.value==='manual'||mode.value==='autoNoTable'?mode.value:'auto' });
     if (fill.checked && canFill && area && target) {
       const rows = area.end.row - area.start.row + 1, columns = area.end.column - area.start.column + 1;
       if (rows * columns > 10000) {
@@ -129,7 +128,7 @@ export function openSheetPreferences(tools: OfficeTools, options: Options): void
         return;
       }
       const values = Array.from({ length: rows }, (_, r) =>
-        Array.from({ length: columns }, (_, c) => entries[(r + c) % entries.length]));
+        Array.from({ length: columns }, (_, c) => itemAt(entries,(r + c) % entries.length)));
       commands.push({ kind: 'sheet.setRange', sheet: target.sheet, startCell: sheetColumn(area.start.column) + area.start.row, values });
     }
     if (recalc.checked) commands.push({ kind: 'workbook.recalculate' });

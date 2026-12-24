@@ -146,10 +146,12 @@ export function createWorkbookFiles(shared: WorkbookContext & { current: number 
       label: local(['检查工作簿封装', 'Inspect workbook package']), icon: 'clipboard-check', run: afterInput(document => {
         openWorkbookPackageInspection(app, scope, document.name, lifetime, document.mode !== 'edit' ? undefined : {
           file: view.file,
-          dispatch: (command, sheet) => {
-            if (sheet) command.sheetId = sheets().find(item => item.name === sheet)?.id;
-            return tools.dispatch(command);
+          resolveSheet: name => {
+            const id = sheets().find(item=>item.name===name)?.id;
+            if (typeof id!=='string') throw new Error(local(['未找到工作表','Worksheet not found'])+' '+name);
+            return id;
           },
+          dispatch: command => tools.dispatch(command),
         }, (name, ref) => {
           const target = sheets().find(item => item.name === name);
           if (target) shared.grid?.locate(stringValue(target.id), ref);

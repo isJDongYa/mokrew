@@ -1,8 +1,9 @@
+import type { SheetTools } from './sheet-workbench.js';
 import { downloadSheetCopy } from './sheet-copy-download.js';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import {selectField} from './sheet-local-panels.js';
 import { pictureBitmap } from '@mokrew/workbench/ui/picture';
 import { compress, pictureBytes, type Encoded } from './sheet-picture-processing.js';
@@ -10,7 +11,7 @@ import { compress, pictureBytes, type Encoded } from './sheet-picture-processing
 type Read=(request:Fields)=>Promise<Fields>;
 const kb=(n:unknown)=>(Number(n)/1024).toFixed(2)+' KB';
 const view='sheet-compressed-copy';
-export function sheetCompressCopy(tools:OfficeTools,read:Read):MenuAction{
+export function sheetCompressCopy(tools:SheetTools,read:Read):MenuAction{
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const label=t('压缩工作簿','Compress workbook');
   return {label,run:()=>{

@@ -1,9 +1,9 @@
-import type { SheetSelection } from './sheet-workbench.js';
+import type { SpreadsheetEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
 import {sheetLimits,sheetRange,type SheetLayout} from '@mokrew/document/sheet-layout';
 import { button, element, icon, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import {sheetAxisFit,sheetAxisSizes,sheetAxisVisibility,sheetColumnFieldWidth,type SheetAxis} from './sheet-dimensions.js';
 import {sheetNumberField} from './sheet-number-field.js';
 
@@ -11,7 +11,7 @@ type Operation=MenuAction & { branch?:()=>Operation[]; count?:number; max?:numbe
 type Side='above'|'below'|'left'|'right';
 type Sizing=SheetAxis|'default';
 
-export function axisMenu(tools:OfficeTools,selected:()=>SheetSelection|undefined,layout:SheetLayout,
+export function axisMenu(tools:SheetTools,selected:()=>SheetSelection|undefined,layout:SheetLayout,
   size:(axis:SheetAxis)=>number,protection:Fields,blankRows:MenuAction) {
   const {app}=tools;
   const t=(zh:string,en:string)=>tools.label([zh,en]);
@@ -25,14 +25,14 @@ export function axisMenu(tools:OfficeTools,selected:()=>SheetSelection|undefined
     const {sheet,range}=active;
     const {start,end}=area;
     const count=(axis:SheetAxis)=>end[axis]-start[axis]+1;
-    const command=(name:string,values:Fields)=>({kind:'sheet.'+name,sheetId:sheet,...values});
-    const dispatch=(edit:Fields)=>{
+    const command=<K extends string,const P extends object>(name:K,values:P)=>({kind:`sheet.${name}` as const,sheetId:sheet,...values});
+    const dispatch=(edit:SpreadsheetEdit)=>{
       const now=selected();
       if(now?.sheet!==sheet||now.range!==range||(now.ranges?.length??1)>1)
         throw new Error(t('选区已更改，请重新选择。','Select the range again.'));
       return tools.dispatch(edit);
     };
-    const send=(edit:()=>Fields)=>app.act(()=>dispatch(edit()));
+    const send=(edit:()=>SpreadsheetEdit)=>app.act(()=>dispatch(edit()));
     const format=(axis:SheetAxis)=>locked(axis==='column'?'formatColumns':'formatRows');
     const modify=(axis:SheetAxis,insert:boolean)=>locked((insert?'insert':'delete')+(axis==='row'?'Rows':'Columns'));
     const limit=(axis:SheetAxis)=>axis==='row'?sheetLimits.rows:sheetLimits.columns;
@@ -43,7 +43,7 @@ export function axisMenu(tools:OfficeTools,selected:()=>SheetSelection|undefined
     const remove=(axis:SheetAxis)=>axis==='row'?command('deleteRows',{startRow:start.row,count:count(axis)}):
       command('deleteColumns',{startColumn:start.column,count:count(axis)});
 
-    function modal(title:string,body:HTMLElement,get:()=>Fields){
+    function modal(title:string,body:HTMLElement,get:()=>SpreadsheetEdit){
       app.popups.closeAll();
       const dialog=element('dialog','sheet-settings sheet-axes-dialog');
       const form=element('form','sheet-local-body'),footer=element('footer','sheet-settings-actions');
@@ -113,7 +113,8 @@ export function axisMenu(tools:OfficeTools,selected:()=>SheetSelection|undefined
       }
       modal(insert?t('插入','Insert'):t('删除','Delete'),body,()=>{
         if(action==='row'||action==='column')return insert?insertAt(action,false,amounts.get(action)?.valueAsNumber??1):remove(action);
-        return command(insert?'insertCells':'deleteCells',{range,direction:action});
+        return insert ? command('insertCells',{range,direction:action==='right'?'right':'down'})
+          : command('deleteCells',{range,direction:action==='up'?'up':'left'});
       });
     }
     const direction=(side:Side,label:string):Operation=>{

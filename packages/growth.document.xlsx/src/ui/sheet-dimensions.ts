@@ -1,10 +1,10 @@
+import type { SingleEdit, SpreadsheetEdit } from './sheet-workbench.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { sheetColumn, sheetColumnPixels, sheetColumnWidth, sheetRowPixels, sheetRowPoints, type SheetLayout } from '@mokrew/document/sheet-layout';
 import { element } from '@mokrew/workbench/ui/elements';
-import type { Fields } from '@mokrew/contracts/field-values';
 
 export type SheetAxis = 'row' | 'column';
-export type SheetAxisCommand = (command: Fields) => Promise<void>;
+export type SheetAxisCommand = (command: SpreadsheetEdit) => Promise<void>;
 
 // Width input uses the stored character units. Inverting rounded pixels
 // loses precision and can shrink a column when the user just confirms.
@@ -15,7 +15,7 @@ export function sheetColumnFieldWidth(layout: SheetLayout = {}, column?: number)
     ?? Math.floor(((layout.baseColumnWidth ?? 8) + 5 / (layout.columnDigitWidth ?? 7)) * 256) / 256;
 }
 
-export function sheetAxisFit(sheetId: string, axis: SheetAxis, min: number, max: number): Fields {
+export function sheetAxisFit(sheetId: string, axis: SheetAxis, min: number, max: number): SingleEdit {
   return { kind: axis === 'column' ? 'sheet.autoFitColumns' : 'sheet.autoFitRows', sheetId, min, max };
 }
 
@@ -35,17 +35,17 @@ export function sheetAxisVisibility(sheetId: string, axis: SheetAxis, min: numbe
 
 export type SheetAxisSpan = { min: number; max: number };
 
-export function sheetAxisSizes(sheetId: string, axis: SheetAxis, spans: readonly SheetAxisSpan[], size: number, hide = false): Fields {
+export function sheetAxisSizes(sheetId: string, axis: SheetAxis, spans: readonly SheetAxisSpan[], size: number, hide = false): SpreadsheetEdit {
   const count = spans.reduce((total, span) => total + span.max - span.min + 1, 0);
   if (axis === 'row' && count > 1_000) throw new RangeError('一次最多调整 1000 行 / Select up to 1000 rows at a time');
-  const commands = spans.flatMap<Fields>(({min,max}) => axis === 'column'
+  const commands = spans.flatMap<SingleEdit>(({min,max}) => axis === 'column'
     ? [{ kind: 'sheet.setColumnProperties', sheetId, min, max, ...(hide ? {hidden:true} : {width:size,bestFit:false}) }]
     : Array.from({ length:max-min+1 }, (_, offset) => ({ kind:'sheet.setRowProperties', sheetId, row:min+offset,
       ...(hide ? {hidden:true} : {height:size}) })));
   return commands.length === 1 ? itemAt(commands, 0) : { kind:'document.batch', commands };
 }
 
-export function sheetDimensionDrag(grid: HTMLElement, signal: AbortSignal, language: string, commit: (command: () => Fields) => void) {
+export function sheetDimensionDrag(grid: HTMLElement, signal: AbortSignal, language: string, commit: (command: () => SpreadsheetEdit) => void) {
   const guide = element('div', 'worksheet-resize-guide');
   const readout = element('output','worksheet-resize-readout');
   guide.append(readout);

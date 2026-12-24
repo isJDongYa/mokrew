@@ -1,11 +1,10 @@
-import type { WorkbookContext } from './sheet-workbench.js';
+import type { SingleEdit, SpreadsheetEdit, SheetTools, WorkbookContext, SheetSelection } from './sheet-workbench.js';
 import { readPathListing } from '@mokrew/contracts/action-results';
 import { finite, isObject, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { readOpened, readRevision } from './sheet-action-results.js';
 import { readDataSources } from './workbook-package-results.js';
 import { readSheetSettings } from './sheet-inputs.js';
 import { reserveWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
-import type { SheetSelection } from './sheet-workbench.js';
 import {openEditLinks} from './sheet-edit-links.js';
 import {bookOutputMenu} from './sheet-book-output.js';
 import type {PathListing} from '@mokrew/contracts/paths';
@@ -13,7 +12,7 @@ import type {WorkbookDataSourceRecord} from '@mokrew/contracts/spreadsheet-packa
 import {sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { optionalField, itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
 import {gridValue,localPanel,selectField} from './sheet-local-panels.js';
 import {localQueries} from './sheet-local-queries.js';
@@ -73,7 +72,7 @@ function joinRows(matrices:Matrix[],byKey:boolean){
   return result;
 }
 
-export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Fields[],selected:()=>SheetSelection|undefined,locked:boolean){
+export function workbookTools(tools:SheetTools,context:DataContext,sheets:Fields[],selected:()=>SheetSelection|undefined,locked:boolean){
   const {app}=tools,{scope,file}=context;
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const guard=(state:State)=>{
@@ -202,7 +201,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
       block.append(element('strong','',row.title),info([row.sheet,row.reference,row.target,row.connection,...(row.detail??[]).slice(0,3)].filter(Boolean).join(' · ')));
       const path=row.kind==='query'?queries.pathOf(row):context.authorized.get(row.part);
       if(path)block.append(info(t('已选来源','Authorized source')+' · '+pathName(path)));
-      const save=(command:Fields)=>app.act(async()=>{await tools.dispatch(command);p.close()});
+      const save=(command:SpreadsheetEdit)=>app.act(async()=>{await tools.dispatch(command);p.close()});
       if(row.kind==='connection'&&row.refresh){
         const flags=row.refresh;
         const refresh=input(t('打开时刷新','Refresh on open'),'','checkbox');refresh.checked=flags.onLoad;
@@ -214,7 +213,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
       }else if(row.kind==='query'&&row.reference){
         const target=sheets.find(s=>s.name===row.sheet);
         const address=input(t('查询结果范围','Query result range'),row.reference);
-        const set=button(t('更新查询范围','Update query range'),()=>save({kind:'sheet.setQueryTableRange',sheetId:target?.id,part:row.part,range:address.value.trim()}));
+        const set=button(t('更新查询范围','Update query range'),()=>save({kind:'sheet.setQueryTableRange',sheetId:stringValue(target?.id),part:row.part,range:address.value.trim()}));
         set.disabled=address.disabled=!target||!!object(target.protection).sheet;
         const open=button(t('预览查询结果','Preview query results'),()=>{
           if(!target)return;
@@ -295,7 +294,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
       }
     };
     const name=input(t('输出表名或前缀','Name or prefix'),t('合并','Combined'));
-    let plan:Fields[]=[],generation=0;
+    let plan:SingleEdit[]=[],generation=0;
     const p=localPanel(tools,anchor,t('合并工作簿','Combine workbooks'),t('合并','Merge'),async()=>{
       guard(source);
       if(!plan.length)throw Error(t('请先预览。','Preview first.'));
@@ -314,7 +313,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
       reset();const request=generation,uniqueNames=titles();
       const active=flags.filter(f=>f.box.checked);
       const groups=new Map<string,Matrix[]>();
-      const commands:Fields[]=[];
+      const commands:SingleEdit[]=[];
       for(const {sheet,book:b} of active){
         if(mode.value==='allValues'){
           if(b.id===source.id)continue;
@@ -325,7 +324,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
           if(b.id===source.id)continue;
           const status=await app.api('document.status',{...scope,id:b.id}).then(readRevision);
           if(status.revision!==b.revision)throw Error('来源工作簿已更改，请重新打开。');
-          commands.push({kind:'workbook.copyWorksheetFrom',sourceId:b.id,sourceRevision:b.revision,sheetId:sheet.id,
+          commands.push({kind:'workbook.copyWorksheetFrom',sourceId:b.id,sourceRevision:b.revision,sheetId:stringValue(sheet.id),
             name:reserveWorksheetName(title(sheet),uniqueNames,'Sheet','query'),position:sheets.length+commands.length});
         }else{
           const group=mode.value==='same'?title(sheet).toLowerCase():'';
@@ -348,7 +347,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
         sample.append(element('strong','',label+' · '+merged.length+' × '+itemAt(merged, 0).length),preview(merged));
       }
       if(!commands.length)throw Error(t('请选择可合并的工作表。','Choose sheets to combine.'));
-      if(mode.value==='all')sample.append(element('div','',commands.map(c=>c.name).join(' · ')));
+      if(mode.value==='all')sample.append(element('div','',commands.flatMap(c=>c.kind==='workbook.copyWorksheetFrom'?[c.name]:[]).join(' · ')));
       plan=commands;p.action.disabled=false;
     }));
     add(source);mode.onchange=reset;name.oninput=reset;reset();

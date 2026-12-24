@@ -1,8 +1,8 @@
+import type { SheetTools } from './sheet-workbench.js';
 import { either, finite, list, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
-import { itemAt } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import { itemAt, type Fields } from '@mokrew/contracts/field-values';
+
 import { button, element } from '@mokrew/workbench/ui/elements';
-import type { Fields } from '@mokrew/contracts/field-values';
 
 const sampleStyle=shape({
   backgroundColor: optional(text), color: optional(text), fontWeight: optional(either(text,finite)),
@@ -32,7 +32,7 @@ function tableTiles(style:Fields,colors:string[]){
   return {color,swatch};
 }
 
-export function tableStyleGallery(tools:OfficeTools,anchor:HTMLElement,style:Fields,colors:string[],apply:(name:string)=>void){
+export function tableStyleGallery(tools:SheetTools,anchor:HTMLElement,style:Fields,colors:string[],apply:(name:string)=>void){
   const panel=element('div','menu sheet-table-gallery');
   panel.setAttribute('role','dialog');
   panel.ariaLabel=tools.label(['表格样式','Table styles']);
@@ -48,7 +48,7 @@ export function tableStyleGallery(tools:OfficeTools,anchor:HTMLElement,style:Fie
   tools.app.popups.open(anchor.getBoundingClientRect(),panel);
 }
 
-export function tableStyleTools(tools:OfficeTools, style:Fields, colors:string[],
+export function tableStyleTools(tools:SheetTools, style:Fields, colors:string[],
   sample:(name:string)=>Promise<Fields>, apply:(name:string|null)=>void, more:HTMLButtonElement) {
   const label=(cn:string,en:string)=>tools.label([cn,en]);
   const current=entries.find(entry=>entry.name===style.name);

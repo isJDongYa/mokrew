@@ -1,5 +1,5 @@
+import type { SpreadsheetEdit, SheetSelection } from './sheet-workbench.js';
 import { readGoalPreview } from './sheet-action-results.js';
-import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { isList, type Fields } from '@mokrew/contracts/field-values';
@@ -7,12 +7,12 @@ import { isList, type Fields } from '@mokrew/contracts/field-values';
 export interface WhatIfSession {
   pick:(change:(value:string)=>void)=>(()=>void)|undefined;
   preview:(fields:Fields,signal:AbortSignal)=>Promise<{version:number;result:Fields}>;
-  submit:(command:Fields,version:number)=>Promise<void>;
+  submit:(command:SpreadsheetEdit,version:number)=>Promise<void>;
 }
 
 const absolute=(range:string)=>range.toUpperCase().replace(/\$?([A-Z]+)\$?(\d+)/gu,'$$$1$$$2');
 const numeric=(value:unknown)=>String(Number(Number(value).toPrecision(12)));
-type Planned={command:Fields;version:number};
+type Planned={command:SpreadsheetEdit;version:number};
 
 export function openWhatIfDialog(app:Workbench,selection:SheetSelection,seek:boolean,session:WhatIfSession){
   const t=(zh:string,en:string)=>app.language.startsWith('zh')?zh:en;
@@ -105,7 +105,7 @@ export function openWhatIfDialog(app:Workbench,selection:SheetSelection,seek:boo
     const params={range:area.value.toUpperCase().replaceAll('$','').trim(),orientation:row&&col?'two':row?'row':'column',
       input1:row||col,...(row&&col?{input2:col}:{})};
     const {result,version}=await read({action:'table',...params});
-    const plan={version,command:{kind:'sheet.createWhatIfTable',sheetId,...params}};
+    const plan:Planned={version,command:{kind:'sheet.createWhatIfTable',sheetId,...params}};
     if(!preview)return commit(plan);
     const grid=element('table'),body=element('tbody');
     if(!isList(result.rows)||!result.rows.every(isList))throw new TypeError('Invalid what-if table rows');
@@ -133,7 +133,7 @@ export function openWhatIfDialog(app:Workbench,selection:SheetSelection,seek:boo
     const {result,version}=await read({action:'seek',...params,...interval,visible});
     if(result.found===true){
       proposed={version,command:{kind:'sheet.applyGoalSeek',sheetId,...params,...(automatic?
-        {minimum:result.minimum,maximum:result.maximum}:interval),proposed:result.proposed}};
+        {minimum:Number(result.minimum),maximum:Number(result.maximum)}:interval),proposed:Number(result.proposed)}};
       release?.();release=undefined;
       header.textContent=t('单变量求解状态','Goal Seek status');
       fields.hidden=true;

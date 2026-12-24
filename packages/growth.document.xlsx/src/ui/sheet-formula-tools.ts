@@ -1,14 +1,13 @@
-import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
-import type { SheetSelection } from './sheet-workbench.js';
+import type { SingleEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
+import { omitUndefined, itemAt, type Fields } from '@mokrew/contracts/field-values';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import type { Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import type { RangePicker } from './sheet-page-setup.js';
 import { lookupHeaders, planFormulaTool, type FormulaPlan, type FormulaRequest, type Operation, type Rule } from './sheet-formula-plan.js';
 
 type Read=(request:Fields)=>Promise<Fields>;
-type Batch=(commands:Fields[])=>Promise<void>;
+type Batch=(commands:SingleEdit[])=>Promise<void>;
 type SelectItem=[string,string];
 const operations:readonly [Operation,string,string][]=[
   ['condition','条件判断','Conditional results'],['stats','条件统计','Conditional summary'],
@@ -17,7 +16,7 @@ const operations:readonly [Operation,string,string][]=[
   ['rank','计算排名','Calculate ranks'],['lookup','查找录入','Match and fill'],
 ];
 
-export function sheetFormulaTools(tools:OfficeTools,active:()=>SheetSelection|undefined,read:Read,batch:Batch,pick?:RangePicker):(MenuAction&{operation:Operation})[] {
+export function sheetFormulaTools(tools:SheetTools,active:()=>SheetSelection|undefined,read:Read,batch:Batch,pick?:RangePicker):(MenuAction&{operation:Operation})[] {
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   return operations.map(([kind,zh,en])=>({operation:kind,label:t(zh,en),run:()=>tools.app.act(async()=>{
     const selection=active();

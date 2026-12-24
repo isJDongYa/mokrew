@@ -1,4 +1,6 @@
-import { isObject, itemAt, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { readValidation, readValidationAnchor, validationCategory, validationOperator, validationImeMode, validationErrorStyle } from './sheet-planned-edits.js';
+import type { SourceCommand, SingleEdit, SpreadsheetEdit } from './sheet-workbench.js';
+import { optionalField, itemAt, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { formatXlsxQuotedItems, xlsxQuotedItems } from '@mokrew/xlsx-shared/validation-list';
 import { parseSheetDateEntry } from './sheet-date-entry.js';
 import type { RangePicker } from './sheet-page-setup.js';
@@ -143,7 +145,7 @@ function quickItems(t:Localize, initial:string[]){
 }
 
 export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, sheetId: string, range: string,
-  rule: SheetValidationRule | undefined, apply: (command: Fields) => Promise<void>,
+  rule: SheetValidationRule | undefined, apply: (command: SpreadsheetEdit) => Promise<void>,
   pick:RangePicker, quick=false, rules:SheetValidationRule[]=[], cell=range,
   inspect?:(fields:Fields)=>Promise<Fields>, dateSystem:'1900'|'1904'='1900'): void {
   const t:Localize=(zh,en)=>label(app,zh,en);
@@ -345,7 +347,7 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
     if(submit.disabled)return;
     const ranges=target.node.value.trim().toUpperCase().split(/[\s,]+/u).filter(Boolean);
     if(!ranges.length){fail(t('请指定目标区域。','Choose a destination.'));return}
-    const category=type.value;
+    const category=validationCategory(type.value);
     const removing=clearing||category==='none'&&![prompt.node,promptTitle.node].some(entry=>entry.value);
     if(removing&&!rule){app.popups.close(true);return}
     const isList=category==='list';
@@ -377,21 +379,21 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
         if(isPair()&&Number(formula1)>Number(formula2))
           return fail(t('最大值必须大于或等于最小值。','The maximum must be greater than or equal to the minimum.'));
       }
-      const command:Fields=removing&&rule?{kind:'sheet.deleteDataValidation',sheetId,validationId:rule.id}:{
+      const command:SourceCommand<'sheet.setDataValidation'|'sheet.deleteDataValidation'>=removing&&rule?{kind:'sheet.deleteDataValidation',sheetId,validationId:rule.id}:{
         kind:'sheet.setDataValidation',sheetId,...(rule && {validationId:rule.id}),
         // Author edited quoted choices through the base alternate-content
         // form. Leave imported extension rules in place on range-only edits.
         source:listText!==undefined&&listText!==rule?.listText?'base':
           rule?.source==='x14'||isList&&!literal&&formula1?.includes('!')?'x14':'base',
-        ranges,type:category,operator:measured()?operator.value:'between',imeMode:rule?.imeMode,referenceState:rule?.referenceState,
+        ranges,type:category,operator:measured()?validationOperator(operator.value):'between',...optionalField('imeMode',validationImeMode(rule?.imeMode)),...optionalField('referenceState',rule?.referenceState),
         allowBlank:quick?true:blank.node.checked,showDropDown:isList&&!quick&&!dropdown.node.checked,
         showInputMessage:quick?true:showPrompt.node.checked,promptTitle:promptTitle.node.value,prompt:prompt.node.value,
-        showErrorMessage:quick?true:showError.node.checked,errorStyle:errorStyle.value,
-        errorTitle:errorTitle.node.value,error:error.node.value,formula1,formula2,listText,
+        showErrorMessage:quick?true:showError.node.checked,errorStyle:validationErrorStyle(errorStyle.value),
+        errorTitle:errorTitle.node.value,error:error.node.value,...optionalField('formula1',formula1),...optionalField('formula2',formula2),...optionalField('listText',listText),
       };
       const related=all.node.checked?same.map(item=>({...command,validationId:item.id,...(removing?{}:
-        {ranges:item.ranges,referenceState:item.referenceState,imeMode:item.imeMode})})):[];
-      const pending=[command,...related];
+        {ranges:item.ranges,...optionalField('referenceState',item.referenceState),...optionalField('imeMode',validationImeMode(item.imeMode))})})):[];
+      const pending:SingleEdit[]=[command,...related];
       submit.disabled=true;form.inert=true;
       if(inspect&&isList&&!literal&&formula1!==original){
         const info=await inspect({sourcePreview:formula1});
@@ -402,14 +404,14 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
         if(ranges.length!==1)return fail(t('请先选择一个连续区域。','Select a single continuous range.'));
         const plan=await inspect({splitValidationId:rule.id,splitRange:ranges[0]});
         if(plan.remaining){
-          if (!isObject(plan.remaining)) throw new Error('Invalid remaining validation command');
-          pending.length=0;pending.push(plan.remaining);
-          if(!removing){
-            const anchor=plan.anchor;
-            if (!isObject(anchor)) throw new Error('Invalid split validation anchor');
-            for(const key of ['formula1','formula2'] as const)if(rule[key]!==undefined && command[key]===rule[key])command[key]=anchor[key];
-            delete command.validationId;
-            pending.push(command);
+
+          pending.length=0;pending.push(readValidation(plan.remaining));
+          if(command.kind==='sheet.setDataValidation'){
+            const anchor=readValidationAnchor(plan.anchor);
+            const {validationId:_previousId,formula1:first,formula2:second,...rest}=command;
+            pending.push({...rest,
+              ...optionalField('formula1',rule.formula1!==undefined&&first===rule.formula1?anchor.formula1:first),
+              ...optionalField('formula2',rule.formula2!==undefined&&second===rule.formula2?anchor.formula2:second)});
           }
         }
       }

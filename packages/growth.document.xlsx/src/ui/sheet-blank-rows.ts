@@ -1,11 +1,11 @@
+import type { SingleEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
 import { readBlankRows } from './sheet-action-results.js';
-import type { SheetSelection } from './sheet-workbench.js';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import { button, element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Fields } from '@mokrew/contracts/field-values';
 
-export function sheetBlankRows(tools:OfficeTools,selected:()=>SheetSelection|undefined,
-  read:(r:Fields)=>Promise<Fields>,batch:(commands:Fields[])=>Promise<void>):MenuAction {
+export function sheetBlankRows(tools:SheetTools,selected:()=>SheetSelection|undefined,
+  read:(r:Fields)=>Promise<Fields>,batch:(commands:SingleEdit[])=>Promise<void>):MenuAction {
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const label=t('删除空行','Delete blank rows');
   return {label,run:()=>tools.app.act(async()=>{

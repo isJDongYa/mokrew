@@ -1,8 +1,8 @@
-import type { WorkbookContext } from './sheet-workbench.js';
+import { splitEdits } from './sheet-planned-edits.js';
+import type { SingleEdit, WorkbookContext, SheetSelection } from './sheet-workbench.js';
 import { readOpened, readPreview, readRevision } from './sheet-action-results.js';
 import { readPathListing } from '@mokrew/contracts/action-results';
-import { finite, isObject, list, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
-import type { SheetSelection } from './sheet-workbench.js';
+import { finite, list, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
 import { createDocumentFile } from '@mokrew/workbench/ui/panel-tools';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
@@ -12,13 +12,13 @@ import { optionalField, records, stringValue, type Fields } from '@mokrew/contra
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Scope=WorkbookContext['scope'];
-type Output={name:string;commands:Fields[]};
-type SplitPlan={groups:{name:string;rows:number}[];commands:Fields[];samples?:string[][][];titleRange?:string;outputs?:Output[]};
+type Output={name:string;commands:SingleEdit[]};
+type SplitPlan={groups:{name:string;rows:number}[];commands:SingleEdit[];samples?:string[][][];titleRange?:string;outputs?:Output[]};
 
 const readSplitPlan = reader(shape<SplitPlan>({
-  groups: list(shape({name:text, rows:finite})), commands: list(isObject),
+  groups: list(shape({name:text, rows:finite})), commands: splitEdits,
   samples: optional(list(list(strings))), titleRange: optional(text),
-  outputs: optional(list(shape<Output>({name:text, commands:list(isObject)}))),
+  outputs: optional(list(shape<Output>({name:text, commands:splitEdits}))),
 }), 'worksheet split plan');
 
 async function writeFiles(app:Workbench,scope:Scope,path:string,outputs:Output[],progress:(completed:number)=>void) {
@@ -51,7 +51,7 @@ async function writeFiles(app:Workbench,scope:Scope,path:string,outputs:Output[]
 }
 
 export function openSheetWorkbookSplit(app:Workbench,anchor:HTMLElement,selection:SheetSelection,scope:Scope,
-  current:()=>Promise<number>,write:(commands:Fields[])=>Promise<void>):void {
+  current:()=>Promise<number>,write:(commands:SingleEdit[])=>Promise<void>):void {
   const label=(caption:Caption)=>officeLabel(app,caption);
   const panel=element('div','menu form-popover sheet-workbook-split');
   panel.setAttribute('role','dialog');

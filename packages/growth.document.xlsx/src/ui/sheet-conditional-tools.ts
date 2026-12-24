@@ -1,15 +1,15 @@
-import { itemAt } from '@mokrew/contracts/field-values';
-import type { SheetSelection } from './sheet-workbench.js';
+import { readRuleType, readRuleOperator, readVisual } from './sheet-planned-edits.js';
+import type { SheetTools, SheetSelection } from './sheet-workbench.js';
+import { optionalField, itemAt, type Fields } from '@mokrew/contracts/field-values';
 import {sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import type { Fields } from '@mokrew/contracts/field-values';
+
 import type {RangePicker} from './sheet-page-setup.js';
 import {conditionalGallery,conditionalSample,iconGroups,makeBar,makeIcons,makeScale,type VisualKind} from './sheet-conditional-gallery.js';
 
 const visualTypes=['dataBar','colorScale','iconSet'] as const;
 const abs=(ref:string)=>ref.replace(/\$?([A-Za-z]+)\$?(\d+)/gu,(_,letter:string,row:string)=>'$'+letter.toUpperCase()+'$'+row);
-export function conditionalMenu(tools:OfficeTools,anchor:HTMLElement,selected:()=>SheetSelection|undefined,pick:RangePicker,
+export function conditionalMenu(tools:SheetTools,anchor:HTMLElement,selected:()=>SheetSelection|undefined,pick:RangePicker,
   manage:()=>void,remove:(scope:string,area?:string)=>void,table?:string):MenuAction[] {
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const titles:Record<string,string>={
@@ -25,8 +25,9 @@ export function conditionalMenu(tools:OfficeTools,anchor:HTMLElement,selected:()
   const comparisons=['greaterThan','lessThan','between','equal','notEqual','notBetween','greaterThanOrEqual','lessThanOrEqual'];
   const highlight=[...comparisons.slice(0,4),'containsText','timePeriod','duplicateValues'];
   const ranking=['top','topPct','bottom','bottomPct','above','below'];
-  const submit=(target:SheetSelection,rule:Fields)=>tools.dispatch({kind:'sheet.setConditionalFormattingRule',sheetId:target.sheet,
-    ranges:target.ranges?.length?target.ranges:[target.range],priority:1,stopIfTrue:false,formulas:[],...rule});
+  const submit=(target:SheetSelection,{type,operator,visual,...rule}:Fields)=>tools.dispatch({kind:'sheet.setConditionalFormattingRule',sheetId:target.sheet,
+      ranges:target.ranges?.length?target.ranges:[target.range],priority:1,stopIfTrue:false,formulas:[],...rule,
+    type:readRuleType(type),...optionalField('operator',readRuleOperator(operator)),...optionalField('visual',readVisual(visual))});
   const edit=(initial:string,advanced=false)=>{
     const target=selected();
     if(!target)return;

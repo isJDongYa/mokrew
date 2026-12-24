@@ -1,29 +1,28 @@
+import type { SourceCommand, SheetTools, SheetWorkbench } from './sheet-workbench.js';
 import { readSheetLayout } from './sheet-grid-results.js';
-import { isList } from '@mokrew/contracts/field-values';
-import type { SheetWorkbench } from './sheet-workbench.js';
+import { isList, object, records, stringValue, numeric, type Fields } from '@mokrew/contracts/field-values';
 import { arrangementActions, arrangeDrawings, minimumObjects, canGroup, anchorCommand } from './sheet-drawing-arrange.js';
 import {objectFonts,effectMenu,objectPaint} from './sheet-object-format.js';
 import { sheetAxes, sheetDrawingBox } from '@mokrew/document/sheet-layout';
 import { worksheetWordArt } from '@mokrew/xlsx-shared/worksheet-shapes';
 import { button, element, field, input, updateIconButton } from '@mokrew/workbench/ui/elements';
 import { sheetNoteObjects } from './sheet-note-bubble.js';
-import { object, records, stringValue, numeric, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import { openShapeGallery } from './sheet-shape-gallery.js';
 import { editDrawingVertices } from './sheet-drawing-vertices.js';
 import { shapePreview } from './sheet-shape-preview.js';
 
 const pixelsPerCm=96/2.54;
 const palette=['#347b68','#4472c4','#ed7d31','#7030a0','#87929e','#efb941','#ca5058','#5099ae'];
-const sizeLocks=new WeakMap<OfficeTools['app'],string>();
+const sizeLocks=new WeakMap<SheetTools['app'],string>();
 const paintJobs=new WeakMap<HTMLElement,AbortController>();
 
-export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fields,grid:()=>HTMLElement|undefined,locked:boolean,file:SheetWorkbench['file'],showPane:()=>void) {
+export function worksheetDrawingTools(tools:SheetTools,sheet:Fields,drawing:Fields,grid:()=>HTMLElement|undefined,locked:boolean,file:SheetWorkbench['file'],showPane:()=>void) {
   const sheetId=stringValue(sheet.id),tree=object(drawing.tree),transform=object(tree.transform);
   const id=stringValue(drawing.id);
   const shape=drawing.kind==='shape',isGroup=drawing.kind==='group';
-  const cmd=(appearance:Fields,drawingId=id)=>({kind:'sheet.setDrawingAppearance',sheetId,drawingId,appearance});
+  const cmd=(appearance:Fields,drawingId=id): SourceCommand<'sheet.setDrawingAppearance'> =>({kind:'sheet.setDrawingAppearance',sheetId,drawingId,appearance});
   const apply=(appearance:Fields,drawingId=id)=>tools.dispatch(cmd(appearance,drawingId));
   const edit=(appearance:Fields)=>tools.app.act(()=>apply(appearance));
   const disabled=locked||!id;
@@ -56,7 +55,7 @@ export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fie
   proportional.disabled=disabled;
   proportional.onchange=()=>{if(proportional.checked)sizeLocks.set(tools.app,id);else sizeLocks.delete(tools.app)};
   const dimensions=tools.rows([bounds('height',['高度','Height'])],[bounds('width',['宽度','Width'])]);
-  const rotate=(angle:number)=>({kind:'sheet.setDrawingRotation',sheetId,drawingId:id,rotation:(numeric(drawing.rotation)+angle+360)%360});
+  const rotate=(angle:number): SourceCommand<'sheet.setDrawingRotation'> =>({kind:'sheet.setDrawingRotation',sheetId,drawingId:id,rotation:(numeric(drawing.rotation)+angle+360)%360});
   const sizing=tools.group(['大小','Size'],
     dimensions,field(tools.label(['锁定纵横比','Lock aspect ratio']),proportional),
     ...(drawing.kind==='image'?[tools.action(['重设大小','Reset size'],'scaling',()=>{
@@ -91,7 +90,7 @@ export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fie
     tools.action(['对齐','Align'],'align-horizontal-justify-center',anchor=>openAlignment(tools,sheet,grid,locked,anchor,drawing),{disabled}),
     tools.menu(['组合','Group'],'group',[
       {label:tools.label(['组合所选','Group selected']),disabled:disabled||!canGroup(selected()),
-        run:()=>tools.app.act(()=>tools.dispatch({kind:'sheet.groupDrawings',sheetId,drawingIds:selected().map(d=>d.id)}))},
+        run:()=>tools.app.act(()=>tools.dispatch({kind:'sheet.groupDrawings',sheetId,drawingIds:selected().map(d=>stringValue(d.id))}))},
       {label:tools.label(['取消组合','Ungroup']),disabled:disabled||!isGroup||selected().length!==1,
         run:()=>tools.app.act(()=>tools.dispatch({kind:'sheet.groupDrawings',drawingIds:[id],sheetId}))},
     ]));
@@ -186,7 +185,7 @@ function selectedDrawings(sheet:Fields,drawing:Fields) {
   const objects=new Map(records(sheet.drawings).map(item=>[item.id,item]));
   return ids.map(id=>objects.get(id)).filter((item):item is Fields=>!!item);
 }
-function openAlignment(tools:OfficeTools,sheet:Fields,grid:()=>HTMLElement|undefined,locked:boolean,anchor:HTMLElement,drawing:Fields) {
+function openAlignment(tools:SheetTools,sheet:Fields,grid:()=>HTMLElement|undefined,locked:boolean,anchor:HTMLElement,drawing:Fields) {
     const sheetId=stringValue(sheet.id);
     const objects=records(sheet.drawings),hidden=records(sheet.hiddenDrawings);
     const axes=sheetAxes(readSheetLayout(sheet.layout) ?? {});
@@ -212,7 +211,7 @@ function openAlignment(tools:OfficeTools,sheet:Fields,grid:()=>HTMLElement|undef
       },undefined,'flat-button');
       pick.disabled=!!obj.hidden;
       const toggle=button(tools.label(obj.hidden?['显示 ','Show ']:['隐藏 ','Hide '])+name,()=>{
-        tools.app.popups.close();tools.app.act(()=>tools.dispatch({kind:'sheet.setDrawingAppearance',sheetId,drawingId:obj.id,appearance:{hidden:!obj.hidden}}));
+        tools.app.popups.close();tools.app.act(()=>tools.dispatch({kind:'sheet.setDrawingAppearance',sheetId,drawingId:stringValue(obj.id),appearance:{hidden:!obj.hidden}}));
       },obj.hidden?'eye-off':'eye','flat-button');
       toggle.disabled=locked;
       row.append(check,pick,toggle);body.append(row);
@@ -374,7 +373,7 @@ export function sheetTaskPanes(view:SheetWorkbench,sheet:Fields,grid:()=>HTMLEle
     }
     surface.addEventListener('worksheet-note-selection',()=>updates.forEach(f=>f()),{signal});
     const drawings=[...records(sheet.drawings),...records(sheet.hiddenDrawings)].reverse();
-    const appearance=(d:Fields,change:Fields)=>({kind:'sheet.setDrawingAppearance',sheetId,drawingId:d.id,appearance:change});
+    const appearance=(d:Fields,change:Fields): SourceCommand<'sheet.setDrawingAppearance'> =>({kind:'sheet.setDrawingAppearance',sheetId,drawingId:stringValue(d.id),appearance:change});
     const edit=(d:Fields,change:Fields)=>tools.app.act(()=>tools.dispatch(appearance(d,change)));
     for(const d of drawings){
       const name=stringValue(d.name)||stringValue(d.id);

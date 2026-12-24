@@ -1,4 +1,4 @@
-import type { SheetSelection } from './sheet-workbench.js';
+import type { SingleEdit, SheetSelection } from './sheet-workbench.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { type Fields } from '@mokrew/contracts/field-values';
@@ -6,7 +6,7 @@ import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Result = { status: string; objective?: string; optimum?: number; original?: number|null;
   values?: { cell:string; before:number|null; after:number }[];
-  constraints?: { cell:string; op:string; value:number; right?:number }[][]; commands?: Fields[] };
+  constraints?: { cell:string; op:string; value:number; right?:number }[][]; commands?: SingleEdit[] };
 export type SheetSolverPlan = Result & { id:string; revision:number };
 
 const relations: [string, Caption][] = [

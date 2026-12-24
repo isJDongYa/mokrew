@@ -1,19 +1,18 @@
-import type { SheetSelection } from './sheet-workbench.js';
+import type { SingleEdit, SpreadsheetEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
 import { sheetColumn, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
 import { borderControl, splitTool, styleRanges, sheetFontSizes } from './sheet-style-actions.js';
 import { element, button } from '@mokrew/workbench/ui/elements';
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
-import { optionalField, itemAt, numeric, stringValue } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, numeric, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
-import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { typefaces } from '@mokrew/document/ui/office-workbench';
 import type { createSheetClipboard, SheetPasteMode } from './sheet-clipboard.js';
 import type { Cell } from './sheet-cell.js';
 import { sheetColorPicker, sheetFormatPicker } from './sheet-format-pickers.js';
 import type { SheetPalette } from './sheet-format-pickers.js';
 
-type StyleCommand = (changes: Fields | null) => Fields | undefined;
+type StyleCommand = (changes: Fields | null) => SpreadsheetEdit | undefined;
 type Clipboard = ReturnType<typeof createSheetClipboard>;
 
 export function sheetFontFlags(style: Fields = {}) {
@@ -30,7 +29,7 @@ export function sheetFontToggle(style: Fields|undefined,mixed:SheetSelection['mi
   return {pressed,uncertain,format:{font:{[property]:value}}};
 }
 
-export function sheetStyleSelect(tools:OfficeTools,caption:Caption,value:string,options:readonly OfficeOption[],mixed:boolean,
+export function sheetStyleSelect(tools:SheetTools,caption:Caption,value:string,options:readonly OfficeOption[],mixed:boolean,
   change?: (value:string)=>void): HTMLSelectElement {
   const control = tools.select(caption,mixed?'':value,options,change);
   if (mixed) {
@@ -43,7 +42,7 @@ export function sheetStyleSelect(tools:OfficeTools,caption:Caption,value:string,
   return control;
 }
 
-export function sheetStyleButton(tools:OfficeTools,caption:Caption,glyph:string,styleCommand:StyleCommand,style:Fields,
+export function sheetStyleButton(tools:SheetTools,caption:Caption,glyph:string,styleCommand:StyleCommand,style:Fields,
   options:{compact?:boolean;pressed?:boolean} = {}): HTMLButtonElement {
   return tools.action(caption,glyph,()=>{
     const command = styleCommand(style);
@@ -51,9 +50,9 @@ export function sheetStyleButton(tools:OfficeTools,caption:Caption,glyph:string,
   },{...options,disabled:!styleCommand(style)});
 }
 
-export function sheetFontControls(tools: OfficeTools, style: Fields, styleCommand: StyleCommand, palette:SheetPalette,
+export function sheetFontControls(tools: SheetTools, style: Fields, styleCommand: StyleCommand, palette:SheetPalette,
   mixed: SheetSelection['mixedStyles'] = [],borderItems:()=>MenuAction[]=()=>[]) {
-  const dispatch = (fields: Fields | undefined) => { if (fields) tools.app.act(() => tools.dispatch(fields)) };
+  const dispatch = (fields: SpreadsheetEdit | undefined) => { if (fields) tools.app.act(() => tools.dispatch(fields)) };
   const allowed = Boolean(styleCommand({}));
   const lineKey=palette.storage+':underline';
   const remembered=localStorage.getItem(lineKey);
@@ -125,7 +124,7 @@ const pasteModes: readonly [SheetPasteMode, Caption, string,boolean?][] = [
   ['visible-values', ['仅向可见格粘贴值', 'Paste values into visible cells'], 'eye'],
 ];
 type Formats=Awaited<ReturnType<Clipboard['formats']>>;
-export function sheetPasteItems(tools: OfficeTools, clipboard: Clipboard, formats?:Formats, selection?:SheetSelection): MenuAction[] {
+export function sheetPasteItems(tools: SheetTools, clipboard: Clipboard, formats?:Formats, selection?:SheetSelection): MenuAction[] {
   const disjoint = (selection?.ranges?.length ?? 1)>1;
   const source = formats ? formats.range : clipboard.source();
   const cutting = source?.cut === true;
@@ -157,7 +156,7 @@ export function sheetPasteItems(tools: OfficeTools, clipboard: Clipboard, format
   return items;
 }
 
-export function sheetPasteControl(tools: OfficeTools, clipboard: Clipboard, selection: SheetSelection | undefined, copyTools:MenuAction[]=[]): HTMLElement {
+export function sheetPasteControl(tools: SheetTools, clipboard: Clipboard, selection: SheetSelection | undefined, copyTools:MenuAction[]=[]): HTMLElement {
   const split = element('div','sheet-paste-split');
   split.setAttribute('role','group');
   split.setAttribute('aria-label',tools.label(['粘贴','Paste']));
@@ -181,7 +180,7 @@ export function sheetPasteControl(tools: OfficeTools, clipboard: Clipboard, sele
   split.append(primary,options);
   return split;
 }
-export function sheetCopyControl(tools:OfficeTools, clipboard:Clipboard, selection:SheetSelection|undefined):HTMLElement {
+export function sheetCopyControl(tools:SheetTools, clipboard:Clipboard, selection:SheetSelection|undefined):HTMLElement {
   const disabled=!selection || (selection.ranges?.length??1)>1&&!selection.visibleRange;
   const copy=()=>tools.app.act(clipboard.copy);
   const primary=tools.action(['复制选区','Copy range'],'copy',copy,{disabled,compact:true});
@@ -199,14 +198,14 @@ export function sheetCopyControl(tools:OfficeTools, clipboard:Clipboard, selecti
   return splitTool(primary,arrow);
 }
 
-export function sheetSelectionStyle(selection: SheetSelection | undefined, protection: Fields, changes: Fields | null): Fields | undefined {
+export function sheetSelectionStyle(selection: SheetSelection | undefined, protection: Fields, changes: Fields | null): SpreadsheetEdit | undefined {
   if (!selection || protection.readOnly || protection.sheet === true && (protection.formatCells !== false || changes?.protection)) return;
   return styleRanges(selection,changes);
 }
 
-export function clearSheetSelection(tools: OfficeTools, selection: SheetSelection): Promise<void> {
+export function clearSheetSelection(tools: SheetTools, selection: SheetSelection): Promise<void> {
   let total = 0;
-  const commands = (selection.ranges ?? [selection.range]).map(reference => {
+  const commands = (selection.ranges ?? [selection.range]).map<SingleEdit>(reference => {
     const range = sheetRange(reference);
     if (!range) throw new Error('Invalid XLSX edit range');
     const rows = range.end.row - range.start.row + 1;
@@ -219,7 +218,7 @@ export function clearSheetSelection(tools: OfficeTools, selection: SheetSelectio
   return tools.dispatch(commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands });
 }
 
-export function editSheetHyperlink(tools:OfficeTools,anchor:Anchor,sheetId:string,range:string,source?:Cell['hyperlink'],selection?:SheetSelection,sheets:Fields[]=[]) {
+export function editSheetHyperlink(tools:SheetTools,anchor:Anchor,sheetId:string,range:string,source?:Cell['hyperlink'],selection?:SheetSelection,sheets:Fields[]=[]) {
   const current=selection?.value??'';
   const formula=current.startsWith('=');
   const editable=selection&&!formula&&range===selection.cell;
@@ -248,11 +247,11 @@ export function editSheetHyperlink(tools:OfficeTools,anchor:Anchor,sheetId:strin
       throw new Error(tools.label(['请输入有效的电子邮件地址','Enter a valid email address']));
     const target=email?'mailto:'+email:values.kind==='file'&&value.startsWith('/')?'file://'+value.split('/').map(encodeURIComponent).join('/'):value;
     const display=editable?values.display?.trim()||value:source?.display;
-    const edit={kind:'sheet.setHyperlink',sheetId,range,...(internal?{location}:{target,
+    const edit={kind:'sheet.setHyperlink' as const,sheetId,range,...(internal?{location}:{target,
       ...(source?.kind==='external'&&source.location?{location:source.location}:{})}),
       ...(values.tooltip?{tooltip:values.tooltip}:{}),...(display?{display}:{})};
     return tools.dispatch(editable&&display!==current?{kind:'document.batch',commands:[
-      {kind:'sheet.setCell',sheet:sheetId,cell:range,value:display},edit,
+      {kind:'sheet.setCell',sheet:sheetId,cell:range,value:display??''},edit,
     ]}:edit);
   },undefined,form=>{
     const nav=element('div','sheet-link-destinations');
@@ -287,7 +286,7 @@ export function editSheetHyperlink(tools:OfficeTools,anchor:Anchor,sheetId:strin
   });
 }
 
-export function sheetQuickFormat(tools: OfficeTools, selection: SheetSelection, protection: Fields, palette:SheetPalette): HTMLElement | undefined {
+export function sheetQuickFormat(tools: SheetTools, selection: SheetSelection, protection: Fields, palette:SheetPalette): HTMLElement | undefined {
   const styleCommand = (style: Fields | null) => sheetSelectionStyle(selection, protection, style);
   if (!styleCommand({})) return;
   const panel = element('div', 'worksheet-quick-format');
@@ -303,7 +302,7 @@ export function sheetQuickFormat(tools: OfficeTools, selection: SheetSelection, 
 export type SheetMenuExtras = (cell:HTMLElement, selection:SheetSelection, pickText:()=>void) => {
   table?: MenuAction[]; ordinary?: MenuAction[]; choose:MenuAction; commands:MenuAction[];
 };
-export function sheetCellMenu(tools: OfficeTools, anchor: Anchor, selection: SheetSelection, protection: Fields,
+export function sheetCellMenu(tools: SheetTools, anchor: Anchor, selection: SheetSelection, protection: Fields,
   clipboard: Clipboard, format: () => void, palette:SheetPalette, reference?: MenuAction, picture?:MenuAction,
   extra?:ReturnType<SheetMenuExtras>): void {
   const single = (selection.ranges?.length ?? 1) === 1;
@@ -312,8 +311,8 @@ export function sheetCellMenu(tools: OfficeTools, anchor: Anchor, selection: She
   const area=sheetRange(selection.range);
     if(!area)return;
     const {start,end}=area;
-  const command = (kind: string, properties: Fields) => permits(kind) ? { kind: 'sheet.' + kind, sheetId: selection.sheet, ...properties } : undefined;
-  const cells = (kind: string, direction: string) => command(kind, { range: selection.range, direction });
+  const command = <K extends string, const Payload extends object>(kind: K, properties: Payload) => permits(kind) ? { kind: `sheet.${kind}` as const, sheetId: selection.sheet, ...properties } : undefined;
+  const cells = (...[kind, direction]: ['insertCells', 'right'|'down'] | ['deleteCells', 'left'|'up']) => kind==='insertCells' ? command(kind, { range: selection.range, direction }) : command(kind, { range: selection.range, direction });
   const label = (zh: string, en: string) => tools.label([zh, en]);
   const scope = (selection.ranges ?? [selection.range]).join(', ');
   const limit = protection.readOnly ? label('只读工作表','Read-only worksheet')

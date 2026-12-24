@@ -1,9 +1,9 @@
-import type { SheetSelection } from './sheet-workbench.js';
+import type { SingleEdit, SourceCommand, SheetTools, SheetSelection } from './sheet-workbench.js';
 import {sheetAddress,sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import { element, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import type {RangePicker} from './sheet-page-setup.js';
 import {gridPickButton} from './sheet-tool-controls.js';
 import {paintWorksheetSparkline} from './sheet-sparkline.js';
@@ -20,13 +20,23 @@ const styleKeys=['type','lineWeight','colors','markers','high','low','negative',
 
 // Group edits must round-trip unselected members, original color encodings,
 // and reference metadata. The calculated samples in the view are not inputs.
-function setGroup(sheetId:string,group:Fields,members:Fields[],changes:Fields={},create=false):Fields {
+function setGroup(sheetId:string,group:Fields,members:Fields[],changes:Fields={},create=false):SourceCommand<'sheet.setSparklineGroup'> {
   const options=Object.fromEntries(styleKeys.filter(key=>group[key]!==undefined).map(key=>[key,group[key]]));
-  return {kind:'sheet.setSparklineGroup',sheetId,...(!create?{groupId:group.id}:{}),...options,...changes,
-    sparklines:members.map(({targetCell,dataFormula,referenceState})=>({targetCell,dataFormula,referenceState}))};
+  return {kind:'sheet.setSparklineGroup',sheetId,...(!create?{groupId:stringValue(group.id)}:{}),...options,...changes,
+      sparklines:members.map(({targetCell,dataFormula,referenceState})=>{
+      if(typeof targetCell!=='string')throw new TypeError('Invalid sparkline cell');
+      const state=object(referenceState);
+      return {targetCell,...optionalField('dataFormula',typeof dataFormula==='string'||dataFormula===null?dataFormula:undefined),
+        ...(referenceState&&typeof referenceState==='object'?{referenceState:{
+          ...optionalField('edited',typeof state.edited==='boolean'?state.edited:undefined),
+          ...optionalField('split',typeof state.split==='boolean'?state.split:undefined),
+          ...optionalField('adjusted',typeof state.adjusted==='boolean'?state.adjusted:undefined),
+          ...optionalField('adjust',typeof state.adjust==='boolean'?state.adjust:undefined),
+        }}:{})};
+    })};
 }
 
-export function sparklineTab(tools:OfficeTools,sheet:Fields,selection:SheetSelection,types:readonly OfficeOption[],locked:boolean,pick:RangePicker){
+export function sparklineTab(tools:SheetTools,sheet:Fields,selection:SheetSelection,types:readonly (readonly ['line'|'column'|'stacked', OfficeOption[1]])[],locked:boolean,pick:RangePicker){
   const all=records(sheet.sparklines);
   const current=all.find(item=>item.targetCell===selection.cell);
   if(!current)return;
@@ -40,11 +50,11 @@ export function sparklineTab(tools:OfficeTools,sheet:Fields,selection:SheetSelec
   });
   const groups=new Set(selected.map(item=>object(item.group).id));
   const multi=groups.size>1;
-  const apply=(commands:Fields[])=>tools.app.act(()=>tools.dispatch(commands.length===1?itemAt(commands, 0):{kind:'document.batch',commands}));
+  const apply=(commands:SingleEdit[])=>tools.app.act(()=>tools.dispatch(commands.length===1?itemAt(commands, 0):{kind:'document.batch',commands}));
   const update=(change:Fields)=>apply([setGroup(id,group,members,change)]);
-  const remove=(groupId:unknown)=>({kind:'sheet.deleteSparklineGroup',sheetId:id,groupId});
+  const remove=(groupId:unknown):SourceCommand<'sheet.deleteSparklineGroup'>=>({kind:'sheet.deleteSparklineGroup',sheetId:id,groupId:stringValue(groupId)});
   const subtract=(join:boolean)=>{
-    const edits:Fields[]=[];
+    const edits:SingleEdit[]=[];
     for(const key of groups){
       if(join&&key===group.id)continue;
       const others=all.filter(item=>object(item.group).id===key&&!selected.includes(item));
@@ -54,7 +64,7 @@ export function sparklineTab(tools:OfficeTools,sheet:Fields,selection:SheetSelec
     apply(edits);
   };
   const split=()=>{
-    const edits:Fields[]=[];
+    const edits:SingleEdit[]=[];
     for(const key of groups){
       const lines=all.filter(item=>object(item.group).id===key);
       if(lines.length<2)continue;
@@ -212,7 +222,7 @@ export function sparklineTab(tools:OfficeTools,sheet:Fields,selection:SheetSelec
     tools.group(['数据','Data'],dataMenu),
     tools.group(['类型','Type'],...types.map(([type,caption])=>tools.command(caption,
       type==='line'?'chart-line':type==='column'?'chart-column':'chart-no-axes-column',locked?undefined:{
-        kind:'sheet.setSparklineType',sheetId:id,groupId:group.id,type,
+        kind:'sheet.setSparklineType',sheetId:id,groupId:stringValue(group.id),type,
       },{pressed:group.type===type}))),
     tools.group(['显示','Show'],tools.rows(markButtons.slice(0,3),markButtons.slice(3))),
     tools.group(['样式','Style'],gallery,tools.rows([series],[marks])),
