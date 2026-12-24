@@ -1,7 +1,8 @@
+import type { SlideCommand } from './slide-command.js';
 import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 
-export function slideDesignMenu(view: OfficeView, presentation: Fields, slide?: Fields) {
+export function slideDesignMenu(view: OfficeView<SlideCommand>, presentation: Fields, slide?: Fields) {
   const { tools } = view;
   const masters = records(presentation.masters);
   const slides = records(presentation.slides);
@@ -23,11 +24,11 @@ export function slideDesignMenu(view: OfficeView, presentation: Fields, slide?: 
         { value: 'all', label: label(['整份文稿', 'All slides']) },
       ] },
     ], async values => {
-      const commands: Fields[] = [];
+      const commands: SlideCommand[] = [];
       for (const item of slides) {
         if (values.range === 'page' && item.id !== slide?.id) continue;
         if (values.range === 'same' && object(item.master).partPath !== active) continue;
-        const slideId = item.id;
+        const slideId = stringValue(item.id);
         if (reset) {
           if (item.backgroundOrigin === 'slide') commands.push({ kind: 'presentation.setSlideBackground', slideId, background: null });
           if (item.showMasterShapes === false) commands.push({ kind: 'presentation.setSlideMasterShapes', slideId, showMasterShapes: true });
@@ -38,7 +39,7 @@ export function slideDesignMenu(view: OfficeView, presentation: Fields, slide?: 
         const options = layouts.filter(l => object(l.master).partPath === template.partPath);
         const destination = options.find(l => previous?.name && l.name === previous.name && l.type === previous.type)
           ?? options.find(l => l.type === previous?.type) ?? options.find(l => l.type === 'blank') ?? options[0];
-        if (destination) commands.push({ kind: 'presentation.setSlideLayout', slideId, layoutPartPath: destination.partPath });
+        if (destination) commands.push({ kind: 'presentation.setSlideLayout', slideId, layoutPartPath: stringValue(destination.partPath) });
       }
       if (commands.length) await tools.dispatch(commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands });
     }, label(['应用', 'Apply']), undefined, {
@@ -69,7 +70,7 @@ export function slideDesignMenu(view: OfficeView, presentation: Fields, slide?: 
           { id: 'minorLatin', label: label(['正文西文字体', 'Body Latin font']), value: stringValue(fonts.minorLatin) },
           { id: 'majorEastAsian', label: label(['标题东亚文字体', 'Heading East Asian font']), value: stringValue(fonts.majorEastAsian) },
           { id: 'minorEastAsian', label: label(['正文东亚文字体', 'Body East Asian font']), value: stringValue(fonts.minorEastAsian) },
-        ], ({name, ...values}) => tools.dispatch({kind: 'presentation.setSlideMasterFonts', masterPartPath: part, name, fonts: values}),
+        ], ({name, ...values}) => tools.dispatch({kind: 'presentation.setSlideMasterFonts', masterPartPath: part, name: name ?? '', fonts: values}),
         label(['应用','Apply']), undefined, { label: label(['自定义母版字体','Customize master fonts']) }) },
     ]);
   });

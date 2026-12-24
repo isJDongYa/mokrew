@@ -51,7 +51,7 @@ export type SlideCursor = {
   chart: ChartElement | undefined;
   range?: SlideTextRange;
   placement?: SlideTextPlacement;
-  diagram?: { slideId: unknown; shapeId: unknown; nodeId: string };
+  diagram?: { slideId: string; shapeId: string; nodeId: string };
   currentSlide(): Fields;
   currentSlideSurface(): HTMLElement | null;
   openPage(index: number): void;

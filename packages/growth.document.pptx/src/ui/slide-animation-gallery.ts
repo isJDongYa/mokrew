@@ -1,9 +1,10 @@
+import type { SlideCommand } from './slide-command.js';
 import { pptxEffectPresets,pptxNumericLabel,pptxNumberEffect } from '@mokrew/pptx-shared/pptx-timeline';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import { effectCaption, recentAnimationKeys, rememberAnimation } from './slide-animation-pane.js';
 import { motionPresetPath,motionPresets,type MotionSample } from './slide-motion-presets.js';
 import type { MotionDrawing } from './slide-motion-path.js';
-import { itemAt, records, type Fields } from '@mokrew/contracts/field-values';
+import { stringValue, itemAt, records, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -31,7 +32,7 @@ function thumbnail(motion:MotionSample) {
 
 const groupNames:readonly Caption[]=[['基本型','Basic'],['细微型','Subtle'],['温和型','Moderate'],['华丽型','Exciting']];
 type Card={group?:number;id:string;label:Caption;tone:string;motion?:MotionSample;drawing?:MotionDrawing;disabled?:boolean};
-export function animationGallery(tools:OfficeTools,slide:Fields|undefined,shapeId:string,width:number,height:number,
+export function animationGallery(tools:OfficeTools<SlideCommand>,slide:Fields|undefined,shapeId:string,width:number,height:number,
   preview:(effect:Fields)=>void,current:()=>Fields,draw:(drawing:MotionDrawing,id:string)=>void,outline:boolean,text:string) {
   const local=tools.label.bind(tools);
   const title:Caption=['效果库','Animation gallery'];
@@ -55,7 +56,7 @@ export function animationGallery(tools:OfficeTools,slide:Fields|undefined,shapeI
       tools.app.act(async()=>{
         const preset=card.motion?'motion-path':card.id;
         const params=card.motion?{motionPath:motionPresetPath(card.motion,width,height),durationMs:2000}:{};
-        await tools.dispatch({kind:'presentation.addAnimation',slideId:slide?.id,shapeId,preset,trigger:'onClick',...params});
+        await tools.dispatch({kind:'presentation.addAnimation',slideId:stringValue(slide?.id),shapeId,preset,trigger:'onClick',...params});
         rememberAnimation(tools.app,card.id);
         const latest=current();
         const added=records(latest.animations).findLast(item=>item.targetShapeId===shapeId&&item.preset===preset&&

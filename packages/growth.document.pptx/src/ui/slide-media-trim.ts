@@ -1,11 +1,12 @@
+import type { SlideCommand } from './slide-command.js';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { numeric, object, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 
-export function openSlideMediaTrim(tools: OfficeTools, anchor: HTMLElement, shape: Fields,
+export function openSlideMediaTrim(tools: OfficeTools<SlideCommand>, anchor: HTMLElement, shape: Fields,
   prepare: (signal: AbortSignal) => Promise<{ media: HTMLMediaElement; src: string }>,
-  original: HTMLMediaElement | undefined, save: (trim: Fields) => Promise<void>) {
+  original: HTMLMediaElement | undefined, save: (trim: NonNullable<SlideCommand['trim']>) => Promise<void>) {
   const label = (caption: Caption) => tools.label(caption);
   const panel = element('div', 'menu form-popover slide-trim-dialog');
   const title = label(shape.type === 'video' ? ['裁剪视频', 'Trim video'] : ['裁剪音频', 'Trim audio']);

@@ -1,3 +1,4 @@
+import type { SlideCommand } from './slide-command.js';
 import { isPptxDiagramComposite, pptxDiagramComposite, pptxDiagramComposites,
   type PptxDiagramComposite } from '@mokrew/pptx-shared/pptx-diagram-layouts';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
@@ -75,8 +76,8 @@ function preview(kind:Kind, labels:string[], accent:string) {
   return group;
 }
 
-export function slideDiagramPicker(tools:OfficeTools, enabled:boolean, pictures:Fields[], theme:Fields,
-  create:(layout:Kind,labels:string[])=>Fields) {
+export function slideDiagramPicker(tools:OfficeTools<SlideCommand>, enabled:boolean, pictures:Fields[], theme:Fields,
+  create:(layout:Kind,labels:string[])=>SlideCommand) {
   const caption:Caption=['新建图示','New SmartArt'];
   const trigger=tools.action(caption,'network',anchor=>openSlideDiagramPicker(tools,anchor,pictures,theme,
     (layout,labels)=>tools.dispatch(create(layout,labels))),{disabled:!enabled});
@@ -84,7 +85,7 @@ export function slideDiagramPicker(tools:OfficeTools, enabled:boolean, pictures:
   return trigger;
 }
 
-export function openSlideDiagramPicker(tools:OfficeTools, anchor:HTMLElement, pictures:Fields[], theme:Fields,
+export function openSlideDiagramPicker(tools:OfficeTools<SlideCommand>, anchor:HTMLElement, pictures:Fields[], theme:Fields,
   submit:(layout:Kind,labels:string[])=>void|Promise<void>) {
   const caption:Caption=['新建图示','New SmartArt'];
   const title=(value:Caption)=>tools.label(value);

@@ -1,3 +1,4 @@
+import type { SlideCommand } from './slide-command.js';
 import { isSlideGeometrySource } from './slide-geometry-source.js';
 import { fitDrawingLine, isStraightDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
 import type { SlideDrawingLocations } from './slide-selection-transform.js';
@@ -30,7 +31,7 @@ export function previewFollowingSlideConnectors(canvas: HTMLElement, moving?: Re
 }
 
 export async function mountSlideConnectorHandles(app: Workbench, node: HTMLElement, canvas: HTMLElement, vector: SVGSVGElement,
-  shape: Fields, drawings: SlideDrawingLocations, size: { width: number; height: number }, signal: AbortSignal, commit: (command: Fields) => void): Promise<void> {
+  shape: Fields, drawings: SlideDrawingLocations, size: { width: number; height: number }, signal: AbortSignal, commit: (command: SlideCommand) => void): Promise<void> {
   const locks = object(shape.locks);
   if (locks.noMove || locks.noResize || locks.noRot || locks.noChangeAspect || locks.noEditPoints) return;
   const { resolveDrawingShapeGeometry } = await import('@mokrew/document/drawing/shape-geometry-core');

@@ -163,7 +163,8 @@ export function showPens(stage: HTMLElement, local:(caption: Caption)=>string, s
   };
 }
 
-export function playSlideLaserRecording(surface:HTMLElement,points:Record<string,unknown>[],width:number,height:number,
+type LaserPoint = { last: boolean; timeMs?: number; x?: number; y?: number };
+export function playSlideLaserRecording(surface:HTMLElement,points:readonly LaserPoint[],width:number,height:number,
   color:string,signal:AbortSignal) {
   if (!points.length || signal.aborted || width<=0 || height<=0) return;
   const dot=surface.ownerDocument.createElement('div');

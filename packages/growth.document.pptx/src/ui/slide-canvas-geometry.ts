@@ -1,3 +1,4 @@
+import type { SlideCommand } from './slide-command.js';
 import { button, cursor, element } from '@mokrew/workbench/ui/elements';
 import { optionalField, itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -11,10 +12,10 @@ import { isSlideLineShape, previewFollowingSlideConnectors } from './slide-conne
 import { perpendicular, slideMoveSnapping, spacingBand } from './slide-move-snap.js';
 import type { MoveAxis, MoveEdges } from './slide-move-snap.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-import { slideGuideActions, slideGuideLabel, slideGuidePaint } from './slide-guide-controls.js';
+import { readSlideGuides, slideGuideActions, slideGuideLabel, slideGuidePaint } from './slide-guide-controls.js';
 
 type Size = { width: number; height: number };
-type Command = (mutation: Fields) => void;
+type Command = (mutation: SlideCommand) => void;
 type MovePointer = Pick<PointerEvent, 'clientX' | 'clientY' | 'altKey' | 'ctrlKey' | 'shiftKey'>;
 const moveThreshold = 4;
 
@@ -42,7 +43,7 @@ function canMoveOnSlide(shape: Fields): boolean {
 
 export function mountSlideKeyboardNudge(signal: AbortSignal, commit: Command) {
   type Projection = { surface: HTMLElement; size: Size; moving: Set<HTMLElement> };
-  type Nudge = { slideId: unknown; ids: string[]; keys: Set<string>; dx: number; dy: number; projection?: Projection };
+  type Nudge = { slideId: string; ids: string[]; keys: Set<string>; dx: number; dy: number; projection?: Projection };
   let nudge: Nudge | undefined;
   const frame = previewFrame(signal);
   const listeners = { capture: true, signal };
@@ -111,7 +112,7 @@ export function mountSlideKeyboardNudge(signal: AbortSignal, commit: Command) {
       if (nudge && (nudge.slideId !== slide.id || ids.length !== nudge.ids.length || ids.some((id, i) => id !== nudge?.ids[i]))) finish();
       if (!nudge) {
         if (event.repeat) return;
-        nudge = { slideId: slide.id, ids, keys: new Set<string>(), dx: 0, dy: 0 };
+        nudge = { slideId: stringValue(slide.id), ids, keys: new Set<string>(), dx: 0, dy: 0 };
       }
       nudge.keys.add(event.code || event.key);
       nudge.dx += dx;
@@ -392,7 +393,7 @@ export function mountSlideMove(node: HTMLElement, surface: HTMLElement, slide: F
           const copying = event.ctrlKey;
           const members = copying ? moving : movable;
           if (members.length && (copying || x || y)) commit({ kind: copying ? 'presentation.duplicateShapes' : 'presentation.nudgeShapes',
-            slideId: slide.id, shapeIds: members.map(item => item.key), dx: x, dy: y });
+            slideId: stringValue(slide.id), shapeIds: members.map(item => item.key), dx: x, dy: y });
         },
       };
     }
@@ -527,7 +528,7 @@ export function mountSlideGrid(surface: HTMLElement, view: Fields, size: Size, s
 export function mountSlideGuides(app: Workbench, surface: HTMLElement, view: Fields, size: Size, signal?: AbortSignal,
   commit?: Command, follow?: () => Fields | undefined): void {
   if (view.showGuides !== true) return;
-  const guides = records(view.guides);
+  const guides = readSlideGuides(view.guides ?? []);
   for (const [index, guide] of guides.entries()) {
     const horizontal = guide.orientation === 'horizontal';
     const limit = horizontal ? size.height : size.width;
@@ -559,7 +560,7 @@ export function mountSlideGuides(app: Workbench, surface: HTMLElement, view: Fie
     const clamp = (value: number) => Math.min(Math.floor(limit / step), Math.max(0, Math.round(value / step))) * step;
     const positionText = (position: number) => (horizontal ? 'Y ' : 'X ') + position / 12_700 + ' pt';
     line.setAttribute('aria-description', positionText(current));
-    const update = (next: Fields[]) => commit({ kind: 'presentation.setViewProperties', ...view, guides: next });
+    const update = (next: typeof guides) => commit({ kind: 'presentation.setViewProperties', ...view, guides: next });
     // Native guide coordinates use eighths of a point. Match edges and centres
     // at that resolution, counting a group only once, at its outer bounds.
     const followers = () => {
@@ -567,7 +568,7 @@ export function mountSlideGuides(app: Workbench, surface: HTMLElement, view: Fie
       const ids = records(slide?.elements).filter(shape => canMoveOnSlide(shape)
         && projectedShape(shape)[horizontal ? 'y' : 'x'].some(point => Math.abs(point - current) <= step / 2))
         .map(shape => stringValue(shape.id));
-      return { slideId: slide?.id, ids };
+      return { slideId: stringValue(slide?.id), ids };
     };
     const apply = (position: number, moving = followers()) => {
       if (position === current) return;

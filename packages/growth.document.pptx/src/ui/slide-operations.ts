@@ -1,4 +1,6 @@
-import { itemAt, isList, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { readTextParagraphs } from './slide-inline-text.js';
+import type { SlideCommand } from './slide-command.js';
+import { numbers, strings, itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
 import type { SlideEditorCursor, SlidePanelState } from './slide-editor-host.js';
 import { blobBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -16,14 +18,14 @@ type Deck = {
   raster(deck: Fields, page: Fields, density: number): Promise<Blob>;
 };
 
-const batch = (commands: Fields[]) => commands.length === 1 ? itemAt(commands, 0) : { kind:'document.batch', commands };
+const batch = (commands: SlideCommand[]) => commands.length === 1 ? itemAt(commands, 0) : { kind:'document.batch', commands };
 
 export function createSlideOperations(context: SlideEditorCursor, deck: Deck) {
   const { app, currentSlide, currentSlideSurface } = context;
   const { id } = deck;
   const local = (caption: Caption) => officeLabel(app, caption);
 
-  async function editSlideRoster(commands: Fields[], expected: string, intent?: SlideNavigationEdit, baseRevision?: number): Promise<boolean> {
+  async function editSlideRoster(commands: SlideCommand[], expected: string, intent?: SlideNavigationEdit, baseRevision?: number): Promise<boolean> {
     await deck.commitInput();
     await context.pendingMutation;
     if (!context.editable) return false;
@@ -86,7 +88,7 @@ export function createSlideOperations(context: SlideEditorCursor, deck: Deck) {
     await context.pendingMutation;
     const plan = await context.read({ view: 'slide-clipboard', token, sameDocument, native: true });
     const { dataBase64, slideNumbers, duplicateIds, clipboardToken } = plan.content;
-    if (sameDocument && isList(duplicateIds)) {
+    if (sameDocument && strings(duplicateIds)) {
       const commands = duplicateIds.map((slideId, index) => ({
         kind: 'presentation.duplicateSlide', slideId, position: position + index,
       }));
@@ -98,7 +100,7 @@ export function createSlideOperations(context: SlideEditorCursor, deck: Deck) {
         theme: 'destination', preferExistingLayout: true }], expected, { kind: 'copy', active, slideIds }, plan.document.revision);
       return;
     }
-    if (typeof dataBase64 !== 'string' || !isList(slideNumbers)) {
+    if (typeof dataBase64 !== 'string' || !numbers(slideNumbers)) {
       throw new Error(local(['复制的页面已失效，请重新复制', 'The copied slides have expired. Copy them again.']));
     }
     await editSlideRoster([{ kind: 'presentation.importSlides', position, dataBase64, slideNumbers,
@@ -108,7 +110,7 @@ export function createSlideOperations(context: SlideEditorCursor, deck: Deck) {
 
   async function copySlideObjects(): Promise<boolean> {
     const page = currentSlide();
-    const slideId = page.id;
+    const slideId = text(page.id);
     const copiedIds = [...context.shapes];
     if (!slideId || !copiedIds.length) return false;
     const value = slideTargets(list(page.elements)).filter(({ shape }) => copiedIds.includes(text(shape.id)))
@@ -135,10 +137,10 @@ export function createSlideOperations(context: SlideEditorCursor, deck: Deck) {
     if (!ids.length) return;
     if (!await copySlideObjects()) return;
     if (context.document?.revision !== revision || currentSlide().id !== item.id) return;
-    await deleteSlideObjects(item.id, ids);
+    await deleteSlideObjects(text(item.id), ids);
   }
 
-  async function deleteSlideObjects(slideId: unknown, ids: readonly string[]): Promise<void> {
+  async function deleteSlideObjects(slideId: string, ids: readonly string[]): Promise<void> {
     if (!ids.length) return;
     await deck.settleDeletion();
     if (!context.editable) return;
@@ -166,7 +168,7 @@ export function createSlideOperations(context: SlideEditorCursor, deck: Deck) {
 
   async function pasteSlideObjects(snapshotData?: SlideClipboardData, mode: SlidePasteMode = 'source'): Promise<void> {
     const page = currentSlide();
-    const slideId = page.id;
+    const slideId = text(page.id);
     const pageChoice = context.pageChoice;
     const current = () => context.editable && !deck.panes.master
       && pageChoice === context.pageChoice && currentSlide().id === slideId;
@@ -210,7 +212,7 @@ export function createSlideOperations(context: SlideEditorCursor, deck: Deck) {
     const { value, paragraphs } = slideClipboardInsertion(source, mode);
     if (!value) { app.alert(local(['剪贴板里没有可粘贴的对象、图片或文字', 'The clipboard has no usable objects, images, or text'])); return }
     await context.edit({ kind: 'presentation.addTextShape', slideId, bounds: centered(width * .55, height * .25),
-      paragraphs: (paragraphs ?? value.split('\n').map(text => [{ text }])).map(runs => ({ runs: runs.length ? runs : [{ text: '' }] })) });
+      paragraphs: readTextParagraphs((paragraphs ?? value.split('\n').map(text => [{ text }])).map(runs => ({ runs: runs.length ? runs : [{ text: '' }] }))) });
   }
 
   return {

@@ -1,3 +1,4 @@
+import type { SlideCommand } from './slide-command.js';
 import { slideValues } from './slide-inputs.js';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { chartElementOptions } from './slide-chart-element-options.js';
@@ -236,7 +237,7 @@ export function openSlideChartTool(app: Workbench, anchor: HTMLElement, tool: Sl
   return () => dismiss?.();
 }
 
-export function slideChartGallery(tools: OfficeTools, chart: Fields, theme: Fields, mode: 'layout' | 'style',
+export function slideChartGallery(tools: OfficeTools<SlideCommand>, chart: Fields, theme: Fields, mode: 'layout' | 'style',
   apply: (field: string, options: Fields) => void) {
   const appearance = object(chart.chartAppearance);
   const layout = object(appearance.layout);
@@ -262,7 +263,7 @@ export function slideChartGallery(tools: OfficeTools, chart: Fields, theme: Fiel
   return strip;
 }
 
-export function slideChartSources(tools: OfficeTools, chart: Fields, selected: number | undefined, apply: (fields:Fields,append?:boolean)=>Promise<void>) {
+export function slideChartSources(tools: OfficeTools<SlideCommand>, chart: Fields, selected: number | undefined, apply: (fields:Fields,append?:boolean)=>Promise<void>) {
   const series = records(chart.series);
   const appearance = object(chart.chartAppearance);
   const rearrange = object(chart.sourceWorkbook).kind==='embedded' && !!chart.editableData && !!appearance.plot

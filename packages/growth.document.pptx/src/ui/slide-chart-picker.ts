@@ -1,3 +1,4 @@
+import type { SlideCommand } from './slide-command.js';
 import { newPptxChartSpec, pptxSeriesColors } from '@mokrew/pptx-shared/pptx-chart-types';
 import { renderOfficeChart } from '@mokrew/document/ui/office-chart';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
@@ -5,14 +6,14 @@ import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
-const kinds: [string, Caption][] = [
+const kinds = [
   ['bar', ['柱状图', 'Column']], ['horizontal', ['条形图', 'Bar']], ['stacked', ['堆积柱形图', 'Stacked column']],
   ['line', ['折线图', 'Line']], ['pie', ['饼图', 'Pie']], ['scatter', ['散点图', 'Scatter']],
   ['area', ['面积图', 'Area']], ['doughnut', ['圆环图', 'Doughnut']], ['radar', ['雷达图', 'Radar']],
   ['bubble', ['气泡图', 'Bubble']], ['surface', ['曲面图', 'Surface']], ['stock', ['股价图', 'Stock']],
-];
+] as const satisfies readonly (readonly [string, Caption])[];
 
-export function openSlideChartPicker(tools: OfficeTools, anchor: HTMLElement, insert: (command: Fields) => void | Promise<void>, theme:Fields) {
+export function openSlideChartPicker(tools: OfficeTools<SlideCommand>, anchor: HTMLElement, insert: (command: SlideCommand) => void | Promise<void>, theme:Fields) {
   const label = (caption: Caption) => tools.label(caption);
   const panel = element('div', 'menu form-popover office-slide-chart-picker');
   panel.setAttribute('aria-label', label(['插入图表', 'Insert chart']));
@@ -39,7 +40,7 @@ export function openSlideChartPicker(tools: OfficeTools, anchor: HTMLElement, in
   const drafts = new Map<string, HTMLInputElement>();
   const parts = (field: HTMLInputElement) => field.value.split(/[,，]/u).map(value => value.trim());
   const numbers = (control: HTMLInputElement) => parts(control).map(value => value === '' ? null : Number(value));
-  let command: () => Fields;
+  let command: () => SlideCommand;
   function render() {
     try {
       const seed = newPptxChartSpec(command(),false);
@@ -61,7 +62,9 @@ export function openSlideChartPicker(tools: OfficeTools, anchor: HTMLElement, in
     }
   }
   function rebuild() {
-    const kind = type.value;
+    const choice = kinds.find(([value]) => value === type.value);
+    if (!choice) throw new Error('Invalid chart type');
+    const [kind] = choice;
     const chartType = kind === 'horizontal' || kind === 'stacked' ? 'bar' : kind;
     const xy = kind === 'bubble' || kind === 'scatter';
     const stock = kind === 'stock';

@@ -1,3 +1,4 @@
+import type { SlideCommand } from './slide-command.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
@@ -64,7 +65,7 @@ function makeCue(id: typeof cues[number][0]): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-export function openTransitionSounds(tools:OfficeTools, anchor:HTMLElement, current:Fields, save:(action:Fields)=>Promise<void>) {
+export function openTransitionSounds(tools:OfficeTools<SlideCommand>, anchor:HTMLElement, current:Fields, save:(action: NonNullable<SlideCommand['action']>)=>Promise<void>) {
   const label = (caption:Caption) => tools.label(caption);
   const panel = element('div','menu form-popover office-slide-cues');
   const title = label(['预设声音','Sound presets']);
@@ -111,7 +112,7 @@ export function openTransitionSounds(tools:OfficeTools, anchor:HTMLElement, curr
   loop.addEventListener('change',()=>{play.loop=loop.checked});
   const apply = button(label(['确定','OK']),()=>{
     const bytes = makeCue(itemAt(cues, selected)[0]);
-    const action = { kind:'start', name:names[selected], mimeType:'audio/wav', dataBase64:encodeBase64(bytes), loop:loop.checked };
+    const action = { kind:'start', name:itemAt(names, selected), mimeType:'audio/wav', dataBase64:encodeBase64(bytes), loop:loop.checked };
     close();
     tools.app.act(()=>save(action));
   },undefined,'primary-button');

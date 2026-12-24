@@ -1,3 +1,4 @@
+import type { SlideCommand } from './slide-command.js';
 import { isSlideGeometrySource } from './slide-geometry-source.js';
 import { childDrawingFrame, pageFrame } from '@mokrew/pptx-shared/drawing-frame';
 import type { DrawingBounds, DrawingFrame, DrawingTransform } from '@mokrew/pptx-shared/drawing-frame';
@@ -31,7 +32,7 @@ type Options = {
   drawings: SlideDrawingLocations;
   active: () => boolean;
   begin: () => void;
-  commit: (commands: Fields) => Promise<void>;
+  commit: (commands: SlideCommand) => Promise<void>;
 };
 
 const degree = Math.PI / 180;
@@ -394,9 +395,9 @@ export function mountSlideSelectionFrame(app: Workbench, paper: HTMLElement, sli
             && (['x','y','width','height'] as const).every(key => before[key] === draft.bounds[key])) return [];
           if (shape.type === 'table' && direction) {
             const edit = slideTableResizeCommand(slide, shape, draft.bounds);
-            return edit.kind === 'document.batch' ? records(edit.commands) : [edit];
+            return edit.kind === 'document.batch' && edit.commands ? edit.commands : [edit];
           }
-          return [{ kind: 'presentation.setShapeTransform', slideId: slide.id, shapeId: shape.id, bounds: draft.bounds,
+          return [{ kind: 'presentation.setShapeTransform', slideId: stringValue(slide.id), shapeId: stringValue(shape.id), bounds: draft.bounds,
             ...(draft.rotation === numeric(shape.rotation) ? {} : { rotation: draft.rotation }),
             ...(draft.flipHorizontal === Boolean(shape.flipHorizontal) ? {} : { flipHorizontal: draft.flipHorizontal }),
             ...(draft.flipVertical === Boolean(shape.flipVertical) ? {} : { flipVertical: draft.flipVertical }),

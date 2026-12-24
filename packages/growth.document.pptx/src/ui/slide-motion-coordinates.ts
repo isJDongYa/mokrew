@@ -26,7 +26,13 @@ export function parseMotionPath(source: string): MotionSegment[] | undefined {
   return segments.length > 1 ? segments : undefined;
 }
 
-export type MotionAxes = { motionOrigin?: unknown; motionAngle?: unknown };
+export type MotionAxes = { motionOrigin?: string; motionAngle?: number };
+export function motionSettings(origin: unknown, angle: unknown): MotionAxes {
+  return {
+    ...(typeof origin === 'string' ? { motionOrigin: origin } : {}),
+    ...(typeof angle === 'number' ? { motionAngle: angle } : {}),
+  };
+}
 
 // CSS translate precedes the target's own transform. Parent groups still turn
 // the displacement, so a slide-layout path needs the inverse group transform.

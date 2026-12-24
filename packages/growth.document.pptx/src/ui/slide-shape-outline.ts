@@ -1,3 +1,4 @@
+import type { SlideCommand } from './slide-command.js';
 import { isSlideLineShape } from './slide-connector-controls.js';
 import { numeric, object, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
@@ -12,7 +13,7 @@ const dashes: readonly [string,Caption][] = [
   ['dashDot',['点划线','Dash dot']],['lgDashDotDot',['长划双点线','Long dash dot dot']],
 ];
 
-export function slideShapeOutline(tools:OfficeTools, shapes:readonly Fields[], apply:(line:Fields)=>Fields|undefined) {
+export function slideShapeOutline(tools:OfficeTools<SlideCommand>, shapes:readonly Fields[], apply:(line:Fields)=>SlideCommand|undefined) {
   const enabled = shapes.length>0 && shapes.every(shape=>isSlideLineShape(shape) && !object(shape.locks).noChangeArrowheads);
   const line = object(shapes[0]?.line);
   const visible = shapes.length===1 && (line.kind==='none' || !shapes[0]?.line)

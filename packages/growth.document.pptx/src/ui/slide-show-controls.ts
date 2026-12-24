@@ -1,3 +1,4 @@
+import type { SlideCommand } from './slide-command.js';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -46,14 +47,14 @@ export function slideDisplayPicker(app: Workbench, signal: AbortSignal) {
   return control;
 }
 
-export function slideCustomShows(tools: OfficeTools, shows: Fields[], slides: Fields[], page: number,
+export function slideCustomShows(tools: OfficeTools<SlideCommand>, shows: Fields[], slides: Fields[], page: number,
   parse: (source: string | undefined) => string[], play: (ids: string[]) => void) {
   const edit = (anchor: HTMLElement, show?: Fields) => tools.app.form(anchor, [
     { id: 'name', label: tools.label(['名称', 'Name']), value: stringValue(show?.name) },
     { id: 'pages', label: tools.label(['页号（逗号分隔）', 'Slides (comma-separated)']),
       value: isList(show?.slideIds) ? show.slideIds.map(id => slides.findIndex(p => p.id === id) + 1).filter(Boolean).join(', ') : String(page) },
   ], values => tools.dispatch({ kind: show ? 'presentation.updateCustomShow' : 'presentation.addCustomShow',
-    ...(show ? { customShowId: show.id } : {}), name: values.name?.trim(), slideIds: parse(values.pages) }));
+    ...(show ? { customShowId: stringValue(show.id) } : {}), name: values.name?.trim() ?? '', slideIds: parse(values.pages) }));
   const create = tools.action(['新建放映方案', 'New custom show'], 'list-video', anchor => edit(anchor), { disabled: !slides.length });
   const update = tools.action(['编辑放映方案', 'Edit custom show'], 'list-ordered', anchor => {
     tools.app.popups.menu(anchor, shows.map(show => ({ label: stringValue(show.name), run: () => edit(anchor, show) })));

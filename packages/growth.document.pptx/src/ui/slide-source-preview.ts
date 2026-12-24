@@ -40,7 +40,7 @@ export async function readSlideSource(read: Read, dataBase64: string, options: F
       const asset = await query({ resource }, child);
       return { mime: stringValue(asset.mime), base64: stringValue(asset.base64) };
     },
-    compare: (offset: number, snapshot: unknown, baselineSnapshot: unknown) =>
+    compare: (offset: number, snapshot: string, baselineSnapshot: string) =>
       query({ reviewComparison: true, offset, snapshot, baselineSnapshot }),
   };
 }

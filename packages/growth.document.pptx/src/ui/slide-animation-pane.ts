@@ -1,3 +1,4 @@
+import type { SlideCommand, SlidePatch } from './slide-command.js';
 import { pptxEffectPreset,pptxEffectPresets } from '@mokrew/pptx-shared/pptx-timeline';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
@@ -49,7 +50,7 @@ const speeds:readonly OfficeOption[]=[
   ['3000',['慢速 · 3 秒','Slow · 3 s']],['2000',['中速 · 2 秒','Medium · 2 s']],
   ['1000',['快速 · 1 秒','Fast · 1 s']],['500',['非常快 · 0.5 秒','Very fast · 0.5 s']],
 ];
-export function animationDirection(tools:OfficeTools,effect:Fields|undefined,change:(patch:Fields)=>void) {
+export function animationDirection(tools:OfficeTools<SlideCommand>,effect:Fields|undefined,change:(patch:Fields)=>void) {
   if (!effect||!['fly-in','crawl-in','fly-out','crawl-out'].includes(String(effect.preset))) return;
   const out=effect.presetClass==='exit';
   return tools.select(out?['飞出方向','Exit direction']:['飞入方向','Entrance direction'],String(effect.presetSubtype),
@@ -76,9 +77,9 @@ export function mountSlideAnimationMarkers(app: Workbench, node: HTMLElement, ef
 }
 
 export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, slide: Fields,
-  preview: (effect?: Fields) => void, dispatch: (command: Fields) => Promise<void>,
+  preview: (effect?: Fields) => void, dispatch: (command: SlideCommand) => Promise<void>,
   options: { signal: AbortSignal; active?: string; select: (effect: Fields) => void; stopPreview: () => void; objects:()=>void }): void {
-  const tools = new OfficeTools(app, dispatch);
+  const tools = new OfficeTools<SlideCommand>(app, dispatch);
   const effects = records(slide.animations);
   if (!effects.length) {
     parent.append(element('p', 'muted', tools.label(['本页没有对象动画', 'No object animations on this slide'])));
@@ -179,7 +180,7 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
     fields.push(field('reverse', ['自动反向', 'Auto-reverse'], effect.autoReverse ? 'yes' : 'no', 'text', [
       ['no', ['否', 'No']], ['yes', ['是', 'Yes']],
     ]));
-    const command = (kind: string, values: Fields = {}): Fields => ({ kind, slideId: slide.id, animationId: id, ...values });
+    const command = (kind: string, values: SlidePatch = {}): SlideCommand => ({ kind, slideId: stringValue(slide.id), animationId: id, ...values });
     row.addEventListener('keydown', event => {
       if (event.defaultPrevented || event.isComposing || event.altKey || !(event.target instanceof Element)
         || event.target.closest('input,textarea,select,[contenteditable=true]')) return;

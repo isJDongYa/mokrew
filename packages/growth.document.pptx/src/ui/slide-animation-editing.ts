@@ -1,3 +1,5 @@
+import { motionSettings } from './slide-motion-coordinates.js';
+import type { SlideCommand } from './slide-command.js';
 import { records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { drawSlideMotion, mountSlideMotionPath, type MotionDrawing } from './slide-motion-path.js';
 import type { createSlideEditorPreview } from './slide-editor-preview.js';
@@ -31,7 +33,7 @@ export function createSlideAnimationEditing(context: SlideEditorCursor, host: An
     target?.focus({ preventScroll: true });
   }
 
-  async function editSlideAnimation(mutation: Fields): Promise<void> {
+  async function editSlideAnimation(mutation: SlideCommand): Promise<void> {
     const active = window.document.activeElement;
     const control = active instanceof HTMLElement && inspector.contains(active) ? active.dataset.animationControl : undefined;
     const before = list(currentSlide().animations);
@@ -61,10 +63,10 @@ export function createSlideAnimationEditing(context: SlideEditorCursor, host: An
     slideMotionPath?.controller.abort();
     slideMotionPath = undefined;
     if (!surface || !target || !source || !context.signal || context.signal.aborted) return;
-    const slideId = currentSlide().id;
+    const slideId = text(currentSlide().id);
     const controller = new AbortController();
     const signal = AbortSignal.any([context.lifetime, context.signal, controller.signal]);
-    const overlay = mountSlideMotionPath(app, surface, target, source, { motionOrigin: effect?.motionOrigin, motionAngle: effect?.motionAngle }, signal, (motionPath, handle) => app.act(async () => {
+    const overlay = mountSlideMotionPath(app, surface, target, source, motionSettings(effect?.motionOrigin, effect?.motionAngle), signal, (motionPath, handle) => app.act(async () => {
       await editSlideAnimation({ kind: 'presentation.updateAnimation', slideId, animationId, motionPath });
       const updated = slideMotionPath;
       if (updated?.animationId === animationId) {
@@ -77,7 +79,7 @@ export function createSlideAnimationEditing(context: SlideEditorCursor, host: An
   function drawMotion(type: MotionDrawing, shapeId: string) {
     const surface = currentSlideSurface();
     const node = surface?.querySelector<HTMLElement>('[data-slide-shape="' + CSS.escape(shapeId) + '"]');
-    const slideId = currentSlide().id;
+    const slideId = text(currentSlide().id);
     if (!node || !surface || !slideId || !context.editable) return;
     const known = new Set(list(currentSlide().animations).map(effect => effect.id));
     preview.stop('animation');

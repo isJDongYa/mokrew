@@ -1,3 +1,4 @@
+import type { SlideCommand } from './slide-command.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { numeric, object, records, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
@@ -113,8 +114,8 @@ function thumbnail(text:boolean,choice:Option) {
   return sample;
 }
 
-export function effectGallery(tools:OfficeTools,shape:Fields, text:boolean, range:SlideTextOffsets|undefined,
-  edit:(kind:string,fields:Fields)=>Fields|undefined, format:(style:Fields)=>Fields|undefined,
+export function effectGallery(tools:OfficeTools<SlideCommand>,shape:Fields, text:boolean, range:SlideTextOffsets|undefined,
+  edit:(kind:string,fields:Fields)=>SlideCommand|undefined, format:(style:Fields)=>SlideCommand|undefined,
   preview:(candidate:Fields)=>void|(()=>void)) {
   const title:Caption=text?['文字效果预设','Text effect presets']:['形状效果预设','Shape effect presets'];
   const plan=({type,settings}:Option)=>{

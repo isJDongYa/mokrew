@@ -1,8 +1,9 @@
+import type { SlideCommand } from './slide-command.js';
 import { optionalField, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { animationPresets } from './slide-animation-pane.js';
 
-export function animationRemoval(tools:OfficeTools,slides:Fields[],current:Fields|undefined,
+export function animationRemoval(tools:OfficeTools<SlideCommand>,slides:Fields[],current:Fields|undefined,
   selectedPages:Fields[],shapeIds:string[],stop:()=>void) {
   const local=tools.label.bind(tools);
   const targets=new Set(shapeIds);
@@ -36,7 +37,7 @@ export function animationRemoval(tools:OfficeTools,slides:Fields[],current:Field
           if (!entries?.length) throw new Error(local(['所选范围内无此效果','No matching effects in this range']));
           stop();
           await tools.dispatch({kind:'document.batch',commands:entries.map(({page,effect})=>({
-            kind:'presentation.removeAnimation',slideId:page.id,animationId:effect.id,
+            kind:'presentation.removeAnimation',slideId:stringValue(page.id),animationId:stringValue(effect.id),
           }))});
         },local(['删除','Remove']),undefined,{label:scope?.label??more});
       };

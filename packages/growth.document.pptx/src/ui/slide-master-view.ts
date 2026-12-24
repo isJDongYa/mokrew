@@ -1,3 +1,4 @@
+import type { SlideCommand, SlidePatch } from './slide-command.js';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import { configureHandoutGrid } from './slide-handout-layout.js';
 import { button, cursor, element } from '@mokrew/workbench/ui/elements';
@@ -67,7 +68,7 @@ function designTarget(presentation: Fields, selection: SlideMasterSelection) {
 }
 
 export function mountSlideMasterView(app: Workbench, presentation: Fields, nav: HTMLElement, target: HTMLElement,
-  selection: SlideMasterSelection, tools: OfficeTools, signal: AbortSignal, render: (item: Fields) => HTMLElement,
+  selection: SlideMasterSelection, tools: OfficeTools<SlideCommand>, signal: AbortSignal, render: (item: Fields) => HTMLElement,
   navigate: (partPath: string) => void, selectPlaceholder: (shapeId: string | undefined) => void): void {
   const { masters, master, layout, part, kind } = designTarget(presentation, selection);
   const local = (caption: Caption) => officeLabel(app, caption);
@@ -183,12 +184,12 @@ export function mountSlideMasterView(app: Workbench, presentation: Fields, nav: 
       { id: 'color', label: local(['背景颜色', 'Background color']), type: 'color', value: initial },
       { id: 'end', label: local(['渐变终点或图案底色', 'Gradient end or pattern base']), type: 'color', value: '#ffffff' },
     ], values => tools.dispatch({ kind: 'presentation.setSlideBackground',
-      ...(layout ? { layoutPartPath: part.partPath } : { masterPartPath: part.partPath }),
+      ...(layout ? { layoutPartPath: stringValue(part.partPath) } : { masterPartPath: stringValue(part.partPath) }),
       background: values.style === 'gradient' ? { kind: 'gradient', angle: 90,
-        stops: [{ position: 0, color: values.color }, { position: 1, color: values.end }] }
+        stops: [{ position: 0, color: stringValue(values.color) }, { position: 1, color: stringValue(values.end) }] }
         : values.style === 'pattern' ? { kind: 'pattern', preset: 'pct20',
-          foreground: { color: values.color }, background: { color: values.end } }
-        : { kind: 'solid', color: values.color },
+          foreground: { color: stringValue(values.color) }, background: { color: stringValue(values.end) } }
+        : { kind: 'solid', color: stringValue(values.color) },
     }), local(['确定', 'OK']), undefined, { label: local(['设置背景格式', 'Format background']) });
   };
   selection.preview = card => {
@@ -240,7 +241,7 @@ export function mountSlideMasterView(app: Workbench, presentation: Fields, nav: 
           if (!active || !to || signal.aborted) return;
           const bounds = rectangle(to);
           if (bounds.width < width * 4 / frame.width || bounds.height < height * 4 / frame.height) return;
-          app.act(() => tools.dispatch({ kind: 'presentation.addLayoutPlaceholder', layoutPartPath: layout.partPath,
+          app.act(() => tools.dispatch({ kind: 'presentation.addLayoutPlaceholder', layoutPartPath: stringValue(layout.partPath),
             type, ...(vertical ? { vertical } : {}), bounds }));
         });
       });
@@ -279,8 +280,8 @@ export function mountSlideMasterView(app: Workbench, presentation: Fields, nav: 
   });
 }
 
-export function slideMasterRibbon(view: OfficeView, presentation: Fields, selection: SlideMasterSelection,
-  close: () => void, exportBackground: (part: Fields) => Promise<void>, preview: (command?: Fields) => void): OfficeTab[] {
+export function slideMasterRibbon(view: OfficeView<SlideCommand>, presentation: Fields, selection: SlideMasterSelection,
+  close: () => void, exportBackground: (part: Fields) => Promise<void>, preview: (command?: SlidePatch) => void): OfficeTab[] {
   const tools = view.tools;
   // Build only from master commands. Normal-slide callbacks and their pinned shortcuts must
   // never survive the change of editing context.
@@ -312,9 +313,9 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
   const position = options.findIndex(part => part.partPath === layout?.partPath);
   const masterPartPath = stringValue(master?.partPath);
   const layoutPartPath = stringValue(layout?.partPath);
-  const kind = (name: string, args: Fields = {}): Fields => ({ kind: 'presentation.' + name, ...args });
-  const masterCommand = (name: string, args: Fields = {}) => kind(name, { masterPartPath, ...args });
-  const layoutCommand = (name: string, args: Fields = {}) => kind(name, { layoutPartPath, ...args });
+  const kind = (name: string, args: SlidePatch = {}): SlideCommand => ({ kind: 'presentation.' + name, ...args });
+  const masterCommand = (name: string, args: SlidePatch = {}) => kind(name, { masterPartPath, ...args });
+  const layoutCommand = (name: string, args: SlidePatch = {}) => kind(name, { layoutPartPath, ...args });
   const schemeGallery = () => {
     const active = object(master?.theme);
     const themes = records(presentation.themes);
@@ -335,7 +336,7 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
           const item = button(label, () => {
             tools.app.popups.closeAll();
             if (!checked) tools.app.act(() => tools.dispatch(masterCommand('setPresentationTheme', {
-              themePartPath: theme.partPath, ...(component === 'theme' ? {} : { component }),
+              themePartPath: stringValue(theme.partPath), ...(component === 'theme' ? {} : { component }),
             })));
           });
           item.dataset.themePart = stringValue(theme.partPath);
@@ -362,7 +363,7 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
           item.replaceChildren(element('span', '', checked ? '✓' : ''), card, element('span', '', label));
           const sample = () => {
             selection.preview?.(card.ownerDocument.importNode(card, true));
-            preview(checked ? undefined : { masterPartPath, themePartPath: theme.partPath,
+            preview(checked ? undefined : { masterPartPath, themePartPath: stringValue(theme.partPath),
               ...(component === 'theme' ? {} : { component }) });
           };
           item.addEventListener('pointerenter', sample);
@@ -389,7 +390,7 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
       gallery('colors', ['颜色', 'Colors'], 'palette'),
     ], [gallery('fonts', ['字体', 'Fonts'], 'type'), gallery('effects', ['效果', 'Effects'], 'sparkles')]));
   };
-  const named = (label: Caption, initial = ''): OfficeField[] => [{ id: 'name', label, value: initial }];
+  const named = (label: Caption, initial = '') => [{ id: 'name', label, value: initial }] as const;
   const masterName = ['母版名称', 'Master name'] as const;
   const layoutName = ['版式名称', 'Layout name'] as const;
   const slides = records(presentation.slides);
@@ -401,10 +402,11 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
   const initialBounds = { x: width * .12, y: height * .24, width: width * .55, height: height * .38 };
   const boundsFields = (bounds: Fields): OfficeField[] => boundsLabels.map(([id, label]) => ({ id, label, type: 'number',
     value: String(Math.round(numeric(bounds[id]) / emuPerPoint * 1000) / 1000) }));
-  const typeField = (value = 'body'): OfficeField => ({ id: 'type', label: ['占位符类型', 'Placeholder type'], value, options: placeholderTypes });
-  const boundsValue = (values: Record<string, string>) => Object.fromEntries(
-    ['x', 'y', 'width', 'height'].map(key => [key, values[key]?.trim() ? Math.round(Number(values[key]) * emuPerPoint) : NaN]),
-  );
+  const typeField = (value = 'body'): OfficeField & { id: 'type' } => ({ id: 'type', label: ['占位符类型', 'Placeholder type'], value, options: placeholderTypes });
+  const boundsValue = (values: Record<string, string>) => {
+    const coordinate = (key: string) => values[key]?.trim() ? Math.round(Number(values[key]) * emuPerPoint) : NaN;
+    return { x: coordinate('x'), y: coordinate('y'), width: coordinate('width'), height: coordinate('height') };
+  };
   if (masterKind !== 'slide') {
     const caption: Caption = masterKind === 'notes' ? ['备注母版', 'Notes Master'] : ['讲义母版', 'Handout Master'];
     const counts: readonly OfficeOption[] = [1, 2, 3, 4, 6, 9].map(count => [
@@ -417,7 +419,7 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
       const visible = shape && shape.hidden !== true && object(master?.headerFooter)[role] !== false;
       const label: Caption = placeholderTypes.find(([key]) => key === role)?.[1] ?? ['占位符', 'Placeholder'];
       return tools.command(label, visible ? 'check-square' : 'square', shape ? masterCommand('setAuxiliaryMasterPlaceholder',
-        { shapeId: shape.id, visible: !visible }) : undefined, { pressed: Boolean(visible) });
+        { shapeId: stringValue(shape.id), visible: !visible }) : undefined, { pressed: Boolean(visible) });
     };
     const activeSize = object(presentation.slideSize);
     const slideSize = tools.menu(['幻灯片大小', 'Slide size'], 'ratio', [
@@ -530,13 +532,13 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
     tools.group(['占位符', 'Placeholder'], tools.rows([
       insert,
       tools.form(['添加占位符', 'Add placeholder'], 'square-dashed', [typeField(), ...boundsFields(initialBounds)], layoutPartPath
-        ? values => layoutCommand('addLayoutPlaceholder', { type: values.type, bounds: boundsValue(values) }) : undefined),
+        ? values => layoutCommand('addLayoutPlaceholder', { type: values.type ?? 'body', bounds: boundsValue(values) }) : undefined),
     ], [
       tools.form(['调整占位符', 'Edit placeholder'], 'move', [
         typeField(stringValue(object(placeholder?.placeholder).type) || 'body'),
         ...boundsFields(numeric(selectedBounds.width) > 0 && numeric(selectedBounds.height) > 0 ? selectedBounds : initialBounds),
       ], placeholder ? values => layoutCommand('setLayoutPlaceholder', {
-        shapeId: String(placeholder.id), type: values.type, bounds: boundsValue(values),
+        shapeId: String(placeholder.id), type: values.type ?? 'body', bounds: boundsValue(values),
       }) : undefined),
     ])),
     tools.group(['关闭', 'Close'], tools.action(['关闭母版视图', 'Close master view'], 'x', () => close())),

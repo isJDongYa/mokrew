@@ -1,3 +1,4 @@
+import type { SlideCommand } from './slide-command.js';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -14,8 +15,8 @@ export function presentationAddress(address:string) {
   return {kind:/^file:/iu.test(target)?'file':'external',target};
 }
 
-export function openDrawingActions(tools:OfficeTools,anchor:HTMLElement,shape:Fields,slide:Fields,pages:Fields[],pageOptions:OfficeOption[],
-  change:(event:string,action:Fields|null)=>Fields) {
+export function openDrawingActions(tools:OfficeTools<SlideCommand>,anchor:HTMLElement,shape:Fields,slide:Fields,pages:Fields[],pageOptions:OfficeOption[],
+  change:(event:string,action:NonNullable<SlideCommand['action']>|null)=>SlideCommand) {
   const label=(caption:Caption)=>tools.label(caption);
   const panel=element('div','menu form-popover');
   panel.setAttribute('aria-label',label(['动作设置','Action settings']));
@@ -104,6 +105,7 @@ export function openDrawingActions(tools:OfficeTools,anchor:HTMLElement,shape:Fi
         if(value==='address'&&!address.value.trim())throw new Error(label(['请输入链接地址','Enter a link address']));
         const action=value==='address'?presentationAddress(address.value):value==='media'?{kind:'media'}
           :pageOptions.some(([id])=>id===value)?{kind:'slide',targetSlideId:value}:{kind:'relative',jump:value};
+        if (!action) return [change(event,null)];
         return [change(event,{...action,...(audio.value!==originalAudio?{soundResourceId:audio.value||null}:{})})];
       },
     };

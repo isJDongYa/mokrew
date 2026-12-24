@@ -1,3 +1,4 @@
+import type { SlideCommand } from './slide-command.js';
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -17,7 +18,7 @@ interface SlideAttachment {
   session(): { mode: string } | undefined;
   activate(): void;
   get(fields: Fields, signal: AbortSignal): Promise<{ content: Fields }>;
-  apply(command: Fields): Promise<void>;
+  apply(command: SlideCommand): Promise<void>;
 }
 
 export function mountSlideEmbeddedObject(options: SlideAttachment): void {
@@ -58,7 +59,7 @@ function openAttachment({ app, anchor, surface, page, shape, signal, isCurrent, 
   const actions = element('div', 'office-slide-embedded-actions');
   const lifetime = new AbortController();
   if (hasSource) actions.append(button(local(['下载附件', 'Download attachment']), () => app.act(async () => {
-    const { content } = await get({ view: 'presentation-attachment', slideId: page.id, shapeId: shape.id }, lifetime.signal);
+    const { content } = await get({ view: 'presentation-attachment', slideId: text(page.id), shapeId: text(shape.id) }, lifetime.signal);
     lifetime.signal.throwIfAborted();
     const bytes = decodeBase64(text(content.base64));
     downloadFile(new Blob([bytes], { type: 'application/octet-stream' }), safeFilename(text(content.name), 'attachment.bin'));
@@ -71,7 +72,7 @@ function openAttachment({ app, anchor, surface, page, shape, signal, isCurrent, 
     input.setAttribute('aria-label', local(['单元格新值', 'New cell value']));
     const note = element('p');
     const controls = element('div', 'office-slide-embedded-actions');
-    let snapshotId: unknown;
+    let snapshotId: string | undefined;
     let cells: Fields[] = [];
     let offset = 0;
     function select() {
@@ -87,19 +88,23 @@ function openAttachment({ app, anchor, surface, page, shape, signal, isCurrent, 
       if (!item || current !== session() || !isCurrent() || lifetime.signal.aborted) return;
       const numeric = typeof item.value === 'number';
       if (numeric && !Number.isFinite(input.valueAsNumber)) throw new Error(local(['请输入有效数字', 'Enter a valid number']));
+      if (typeof item.sheet !== 'string' || typeof item.cell !== 'string'
+        || (item.value !== null && typeof item.value !== 'string' && typeof item.value !== 'number')) {
+        throw new TypeError('Invalid spreadsheet cell');
+      }
       const change = { sheet:item.sheet, cell:item.cell, expected:item.value, value:numeric ? input.valueAsNumber : input.value };
       await apply({ kind: 'presentation.setEmbeddedWorkbookCells',
-        slideId:page.id, shapeId:shape.id, changes:[change] });
+        slideId:text(page.id), shapeId:text(shape.id), changes:[change] });
       close();
     }));
     const back = button(local(['上一组', 'Previous cells']), () => app.act(() => load(offset - 64)));
     const next = button(local(['下一组', 'Next cells']), () => app.act(() => load(offset + 64)));
     controls.append(back, next, submit);
     async function load(start: number) {
-      const selector = { scope:'shape', slideId:page.id, shapeId:shape.id, detail:true, offset:start, limit:64, snapshot:snapshotId };
+      const selector = { scope:'shape', slideId:text(page.id), shapeId:text(shape.id), detail:true, offset:start, limit:64, snapshot:snapshotId };
       const {content} = await get({view:'pptx-agent-ast', selector}, lifetime.signal);
       lifetime.signal.throwIfAborted();
-      snapshotId = content.snapshot;
+      snapshotId = typeof content.snapshot === 'string' ? content.snapshot : undefined;
       const object = obj(obj(obj(content.pptx).shape).embeddedObject);
       const data = obj(obj(object.workbook).cells);
       cells = list(data.items).filter(item => item.writable);
