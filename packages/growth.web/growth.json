@@ -1,6 +1,6 @@
 {
   "id": "mokrew.web",
-  "version": "0.5.0",
+  "version": "0.1.0",
   "entry": "./dist/index.js",
   "browser": {
     "entries": ["dist/ui/web.js"],

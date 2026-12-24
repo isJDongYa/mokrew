@@ -8,7 +8,7 @@
 <p align="center"><strong>墨伴 Mokrew · 与 Agent 共同创作的 AI 工作台</strong></p>
 
 <p align="center">
-  <a href="package.json"><img src="docs/assets/brand/version.svg" alt="源码版本 0.5.0"></a>
+  <a href="package.json"><img src="docs/assets/brand/version.svg" alt="源码版本 0.1.0"></a>
   <a href="LICENSE.zh-CN"><img src="docs/assets/brand/license.svg" alt="Mokrew License 1.0"></a>
   <a href=".github/workflows/build.yml"><img src="docs/assets/brand/build.svg" alt="GitHub Actions 构建流程"></a>
   <a href="docs/zh-CN/guide/start.md"><img src="docs/assets/brand/platforms.svg" alt="macOS、Windows 和 Linux"></a>

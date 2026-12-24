@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import test from 'node:test';
 import { stripHeader } from '../scripts/license-headers.mjs';
-import { digest, read, root, text } from '../scripts/license-policy.mjs';
+import { digest, project, read, root, text } from '../scripts/license-policy.mjs';
 import { collectDistribution, inventoryFile, noticesFile, sbomFile, validateRegistry,
   verifyDistribution, verifyMermaid, writeDistribution } from '../scripts/third-party.mjs';
 import { fileTypeIcon } from '../scripts/file-type-icons.mjs';
@@ -77,7 +77,7 @@ test('replacing the self-reported digest cannot conceal missing W3C notice text'
 });
 test('Windows keeps the node-pty grants without QPDF or GCC runtime sources',t=>{
   const stage=temp(t);
-  const record={version:'0.5.0',product:'sample',target:{platform:'win32'},components:[],bundles:[]};
+  const record={version:project.version,product:'sample',target:{platform:'win32'},components:[],bundles:[]};
   const output=new Map();
   const data=collectDistribution(output,new Set([join(root,'node_modules/node-pty')]),new Map(),record.target,[]);
   assert.ok(data.supplements.some(s=>s.id==='conpty'));

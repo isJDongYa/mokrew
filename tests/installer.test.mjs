@@ -21,7 +21,7 @@ import { fileAssociations } from '../scripts/file-associations.mjs';
 import { checkHeader, nativeNotice, stripHeader } from '../scripts/license-headers.mjs';
 import { cliNames } from '../scripts/cli-registration.mjs';
 
-const version = '0.5.0';
+const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const selections = [['xlsx'], ['docx', 'pptx', 'pdf'], []];
 const hasTool = (file, arg) => spawnSync(file, [arg]).status === 0;
 

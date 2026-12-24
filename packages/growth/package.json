@@ -1,6 +1,6 @@
 {
   "name": "@mokrew/growth",
-  "version": "0.5.0",
+  "version": "0.1.0",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "author": "Chen Jiandong",
@@ -36,13 +36,13 @@
     }
   },
   "dependencies": {
-    "@mokrew/bond": "0.5.0",
-    "@mokrew/trait": "0.5.0"
+    "@mokrew/bond": "0.1.0",
+    "@mokrew/trait": "0.1.0"
   },
   "devDependencies": {
-    "@mokrew/seed": "0.5.0",
-    "@mokrew/soil": "0.5.0",
-    "@mokrew/storage": "0.5.0"
+    "@mokrew/seed": "0.1.0",
+    "@mokrew/soil": "0.1.0",
+    "@mokrew/storage": "0.1.0"
   },
   "files": [
     "LICENSE",

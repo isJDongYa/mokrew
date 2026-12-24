@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import project from '../../package.json' with {type:'json'};
 import { documentCheck } from '../document-check.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -25,7 +26,7 @@ const output = checkFiles.output;
 
 const path = join(fixtureDir, fixtures[0]);
 const source = readFileSync(path);
-const options = { formulaEnvironment: { documentPath: path, release: '0.5.0', openWorksheetCount: () => 2 } };
+const options = { formulaEnvironment: { documentPath: path, release: project.version, openWorksheetCount: () => 2 } };
 const session = open(path, source, options);
 const sheetId = session.ast().workbook.sheets.find(({ name }) => name === scalarSheetName).id;
 const cells = workbook => new Map(workbook.ast().worksheets.get(sheetId).cells.map(cell => [cell.reference, cell]));

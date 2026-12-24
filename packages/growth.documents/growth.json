@@ -1,6 +1,6 @@
 {
   "id": "mokrew.documents",
-  "version": "0.5.0",
+  "version": "0.1.0",
   "entry": "./dist/index.js",
   "provides": [
     {
@@ -59,7 +59,7 @@
       "expose": [{"id": "mokrew.web.module", "key": "documents", "version": 1, "interaction": "call", "operations": ["script"]}],
       "declaration": {
         "id": "mokrew.documents.ui",
-        "version": "0.5.0",
+        "version": "0.1.0",
         "entry": "./dist/ui/index.js",
         "browser": { "clientOnly": true, "entries": ["dist/ui/index.js"], "assets": [] },
         "provides": [{"id": "mokrew.web.module", "key": "documents", "version": 1, "interaction": "call", "operations": ["script"]}],
@@ -73,7 +73,7 @@
       "name": "compatibility",
       "declaration": {
         "id": "mokrew.documents.compatibility",
-        "version": "0.5.0",
+        "version": "0.1.0",
         "entry": "./dist/compatibility/index.js",
         "provides": [
           { "id": "mokrew.documents.reviews", "version": 1, "interaction": "call", "operations": ["inspect"] }
@@ -88,7 +88,7 @@
       "name": "storage",
       "declaration": {
         "id": "mokrew.documents.storage",
-        "version": "0.5.0",
+        "version": "0.1.0",
         "entry": "./dist/storage/index.js",
         "provides": [{"id": "mokrew.documents.storage", "version": 1, "interaction": "call", "operations": ["readVersion", "initializeBackups", "cleanBackups", "stageBackup", "settleBackup", "readBackup", "atomicWrite", "atomicWriteNew", "verifyStaging", "reconcile"]}],
         "needs": [],
@@ -101,7 +101,7 @@
       "name": "tools",
       "declaration": {
         "id": "mokrew.documents.tools",
-        "version": "0.5.0",
+        "version": "0.1.0",
         "entry": "./dist/tools/index.js",
         "provides": [
           { "id": "mokrew.documents.catalogue", "version": 1, "interaction": "call", "operations": ["install"] }

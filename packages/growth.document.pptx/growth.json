@@ -1,6 +1,6 @@
 {
   "id": "mokrew.document.pptx",
-  "version": "0.5.0",
+  "version": "0.1.0",
   "entry": "./dist/index.js",
   "provides": [
     {
@@ -39,7 +39,7 @@
       "expose": [{"id": "mokrew.web.module", "key": "document-pptx", "version": 1, "interaction": "call", "operations": ["script"]}],
       "declaration": {
         "id": "mokrew.document.pptx.ui",
-        "version": "0.5.0",
+        "version": "0.1.0",
         "entry": "./dist/ui/index.js",
         "browser": { "clientOnly": true, "entries": ["dist/ui/index.js"], "assets": [] },
         "provides": [{"id": "mokrew.web.module", "key": "document-pptx", "version": 1, "interaction": "call", "operations": ["script"]}],

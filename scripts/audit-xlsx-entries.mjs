@@ -9,6 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { unsafeSaveFixtures } from './xlsx-differential.mjs';
+import project from '../package.json' with {type:'json'};
 import corpus from './xlsx-corpus.json' with {type:'json'};
 import { installed } from './document-check.mjs';
 import { fixtureFiles, fixtureTools } from './document-service-fixture.mjs';
@@ -187,7 +188,7 @@ if(out && (script==='check-xlsx-dual-routes.mjs' || Object.values(corpus).some(e
       const row={kinds,input:Buffer.from(source),command:structuredClone(command),extension:extname(filePath),
         environment:{calculateOnOpen:options.calculateOnOpen??false,
           ...(this.dual&&command.kind==='sheet.sortRange'?{paged:options.paged}:{}),clock:options.clock??{now:()=>new Date(2026,11,13,12)},random:options.random??(()=>0.5),
-          formulaEnvironment:options.formulaEnvironment??{documentPath:filePath,openWorksheetCount:()=>1,release:'0.5.0'},
+          formulaEnvironment:options.formulaEnvironment??{documentPath:filePath,openWorksheetCount:()=>1,release:project.version},
           layoutMetrics:options.layoutMetrics}};
       if(unsafeSaveFixtures.has(session))controls.push({...row,kinds:[command.kind],control:'unsafe-relationship'});
       else for(const kind of kinds)cases.set(kind,row);

@@ -8,7 +8,7 @@
 <p align="center"><strong>Mokrew · An AI workbench where you and your agents create together</strong></p>
 
 <p align="center">
-  <a href="package.json"><img src="docs/assets/brand/version.svg" alt="Source version 0.5.0"></a>
+  <a href="package.json"><img src="docs/assets/brand/version.svg" alt="Source version 0.1.0"></a>
   <a href="LICENSE"><img src="docs/assets/brand/license.svg" alt="Mokrew License 1.0"></a>
   <a href=".github/workflows/build.yml"><img src="docs/assets/brand/build.svg" alt="Build workflow on GitHub Actions"></a>
   <a href="docs/en/guide/start.md"><img src="docs/assets/brand/platforms.svg" alt="macOS, Windows and Linux"></a>

@@ -20,7 +20,7 @@ const variables = {
   'session.id': { type: 'string', description: ['当前会话 ID', 'Current session ID'], example: 'session-id' },
   'session.language': { type: 'string', description: ['会话语言', 'Session language'], example: 'zh-CN' },
   'session.instructions': { type: 'string | null', description: ['创建会话或子任务时明确给出的专用指令', 'Explicit instructions supplied when creating a session or subtask'], example: 'Review the draft.' },
-  'app.version': { type: 'string', description: ['墨伴应用版本', 'Mokrew application version'], example: '0.5.0' },
+  'app.version': { type: 'string', description: ['墨伴应用版本', 'Mokrew application version'], example: '0.1.0' },
   'runtime.platform': { type: 'string', description: ['运行端操作系统标识', 'Runtime operating system identifier'], example: 'darwin' },
   'runtime.arch': { type: 'string', description: ['运行端 CPU 架构', 'Runtime CPU architecture'], example: 'arm64' },
   'runtime.kernelRelease': { type: 'string', description: ['运行端操作系统内核版本', 'Runtime operating system kernel release'], example: '25.1.0' },

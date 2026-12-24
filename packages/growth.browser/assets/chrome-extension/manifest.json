@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Mokrew",
-  "version": "0.5.0",
+  "version": "0.1.0",
   "description": "Connect Chrome windows, tabs and tab groups to the local Mokrew runtime.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4Zu3qEAvoDT2lLepbqUQF+OfkwssrV8O5UnnvnNFbhqBrl6uZ7u6MxCc5mR/VmoEXY/3Cy3/3LeWpMQjtF80xjEWTGs8gpc+oU6p/fAgeWezUM0sczuL2M07JJmhXYworyDU2rAH/0R5Isj3tHDbv3EgWsyGfqJ93Tnalb6yQMUpqNwwDMkiuV3cMf+VRsFmMHPrJ53W6UmVdPkFEDKDV1Rzn/p4gGbEnuP2bKXhPhEDzfs7hXnS6ZxR17d9uli3hGMsfIKSAPooCsRdlJop/7otBHZeRcgl3OVCaxK4kN6iKzqamiMTdV+pxnGr7oufU3UnxlePXpPVXgiAeBalCwIDAQAB",
   "permissions": ["alarms", "debugger", "nativeMessaging", "tabs", "tabGroups"],

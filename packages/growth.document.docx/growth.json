@@ -1,6 +1,6 @@
 {
   "id": "mokrew.document.docx",
-  "version": "0.5.0",
+  "version": "0.1.0",
   "entry": "./dist/index.js",
   "provides": [
     {
@@ -37,7 +37,7 @@
       "expose": [{"id": "mokrew.web.module", "key": "document-docx", "version": 1, "interaction": "call", "operations": ["script"]}],
       "declaration": {
         "id": "mokrew.document.docx.ui",
-        "version": "0.5.0",
+        "version": "0.1.0",
         "entry": "./dist/ui/index.js",
         "browser": { "clientOnly": true, "entries": ["dist/ui/index.js"], "assets": [] },
         "provides": [{"id": "mokrew.web.module", "key": "document-docx", "version": 1, "interaction": "call", "operations": ["script"]}],
@@ -55,7 +55,7 @@
       ],
       "declaration": {
         "id": "mokrew.document.docx.borders",
-        "version": "0.5.0",
+        "version": "0.1.0",
         "entry": "./dist/borders/index.js",
         "provides": [
           { "id": "mokrew.web.images", "key": "office-art-borders", "version": 1, "interaction": "call", "operations": ["image"] }
