@@ -7,7 +7,7 @@ import { isPdfName, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfUnicodeFromUtf16BeHex } from './pdfUnicodeHex.js';
 import { pdfCmapCodeSpaces, pdfCmapSourceHex } from './pdfCidCmap.js';
 export function parsePdfToUnicodeCMap(stream: PdfStreamValue | null, objects?: ReadonlyMap<string, PdfIndirectObject>, resolveNamed: ((name: string) => PdfToUnicodeMap | null | undefined) | undefined = undefined) {
-    return parseToUnicode(stream,objects,resolveNamed,new Set());
+    return parseToUnicode(stream,objects,resolveNamed,new Set<PdfStreamValue>());
 }
 function parseToUnicode(stream: PdfValue | undefined,objects: ReadonlyMap<string, PdfIndirectObject> | undefined,resolveNamed: Parameters<typeof parsePdfToUnicodeCMap>[2],active: Set<PdfStreamValue>): PdfToUnicodeMap | null {
     if (!isPdfStream(stream) || active.has(stream) || active.size>=12) return null;

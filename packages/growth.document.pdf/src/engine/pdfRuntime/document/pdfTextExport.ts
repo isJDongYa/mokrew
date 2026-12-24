@@ -57,7 +57,7 @@ export async function exportPdfText(ast:Ast,selection:unknown,format:unknown,opt
   options.signal?.throwIfAborted();
   if(format==='structured'){
     const regions=new Map<string,unknown>();
-    const emit=paragraphRegions(false,block=>{regions.set(block.id,block.region);return true},new Map());
+    const emit=paragraphRegions(false,block=>{regions.set(block.id,block.region);return true},new Map<number, Map<string, { level: number; bookmark?: string; }>>());
     for(const data of pages){
       const area=object(data.area);
       const blocks=rows(data.paragraphs).map(row=>({...readBlock(row),id:data.page+'/'+String(row.id)}));

@@ -58,7 +58,7 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
   function visit(resources:Dictionary,page:number,owner?:string) {
     let scope=scopes.get(resources);
     if (!scope) {
-      scope={resources,owners:new Set(),pages:new Set(),used:new Map(),incomplete:false};
+      scope={resources,owners:new Set<string>(),pages:new Set<number>(),used:new Map<Category, Set<string>>(),incomplete:false};
       scopes.set(resources,scope);
     }
     if (owner) scope.owners.add(owner);
@@ -268,7 +268,7 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
   for (const page of model.getPages()) {
     step();
     const root=visit(page.resources,page.pageNumber,asRef(page.inheritance.attributes.Resources.objectRef));
-    const scan:Scan={page:page.pageNumber,streams:new Map(),colors:new Map()};
+    const scan:Scan={page:page.pageNumber,streams:new Map<Scope, Set<Stream>>(),colors:new Map<Scope, Set<PdfValue | undefined>>()};
     // Defaults can also be used implicitly by device-color painting and by image samples.
     keepDefaults(root,scan);
     const contents=resolve(page.dict.entries.Contents);

@@ -169,6 +169,6 @@ export function collectPdfNameTree(document: PdfDocumentModel, value: PdfValue |
         nodes: [],
         entries: [],
     };
-    collectPdfNameTreeInto(document, value, traversal, 0, new Set(), requireStrings);
+    collectPdfNameTreeInto(document, value, traversal, 0, new Set<string>(), requireStrings);
     return traversal;
 }

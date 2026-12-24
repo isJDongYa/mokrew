@@ -9,7 +9,7 @@ export function outlineHeadings(items: Bookmark[]) {
   const walk=(entries:Bookmark[],level:number)=>{
     for (const b of entries) {
       if (b.pageNumber && b.title && b.title.length<=256) {
-        const titles=headings.get(b.pageNumber)??new Map();
+        const titles=headings.get(b.pageNumber)??new Map<string, { level: number; bookmark?: string; }>();
         titles.set(b.title.trim().normalize('NFC'),{level,bookmark:b.id});
         headings.set(b.pageNumber,titles);
       }

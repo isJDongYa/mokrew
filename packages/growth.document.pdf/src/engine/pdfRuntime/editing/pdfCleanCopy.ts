@@ -53,7 +53,7 @@ function inspection(model: PdfDocumentModel) {
     const seen = new Set<PdfStreamValue>();
     for (const stream of payloads) {
         if (seen.has(stream)) continue;
-        const group: AttachmentGroup = { id:'embedded-' + (groups.length+1), streams:new Set(), files:new Set(), names:[] };
+        const group: AttachmentGroup = { id:'embedded-' + (groups.length+1), streams:new Set<PdfStreamValue>(), files:new Set<PdfDictValue>(), names:[] };
         const queue = [stream];
         while (queue.length) {
             const current = queue.pop();

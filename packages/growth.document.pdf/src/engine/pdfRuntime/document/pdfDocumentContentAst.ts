@@ -94,10 +94,10 @@ function getModelContents(model: RefModel): ModelContents {
   let contents = modelContents.get(model);
   if (!contents) {
     contents = {
-      lineage: { nextGeneration:0, nextOperation:0, nextDirectStream:0, directIds:new WeakMap(),
-        parsed:new Map(), bytes:0, evicted:0 },
-      generations: new Map(),
-      edited: new Map(),
+      lineage: { nextGeneration:0, nextOperation:0, nextDirectStream:0, directIds:new WeakMap<object, string>(),
+        parsed:new Map<object, { key: string; ast: ContentAst; bytes: number; }>(), bytes:0, evicted:0 },
+      generations: new Map<string, number>(),
+      edited: new Map<string, ContentAst>(),
     };
     modelContents.set(model, contents);
   }
@@ -373,7 +373,7 @@ function continuedPageStreams(page:number,first:number,head:ContentAst,depth:num
 }
 
 function decodeContentAst(model: RefModel, stream: PdfStream, ref: PdfRef | undefined, nodeId: string, lineage: ContentLineage) {
-  const source: ContentSource = { lineage, origins: new Map() };
+  const source: ContentSource = { lineage, origins: new Map<string, { operation: IdentifiedOperation; leadingStart: number; }>() };
   const meta = createNodeMeta({
     nodeId,
     sourceAnchor: { containerId: 'pdf-file', locator: ref ? `${refKey(ref)} obj stream` : 'direct-content-stream' },
@@ -525,7 +525,7 @@ export function createPdfAuthoredContentStreamAst(model: RefModel, newRef: PdfRe
   }
   const id = `pdf:content:${ref.objectNumber}:${ref.generationNumber}:${++lineage.nextGeneration}`;
   const decoded = prior?.decoded ?? Buffer.alloc(0);
-  const source: ContentSource = { lineage, authored: true, decoded, origins: new Map() };
+  const source: ContentSource = { lineage, authored: true, decoded, origins: new Map<string, { operation: IdentifiedOperation; leadingStart: number; }>() };
   const copiedIds = new Map<string, string>();
   const currentIds = new Set(copiedFrom?.nodes.map(node => node.nodeId));
   const nodes = (prior?.original?.nodes ?? []).map((node, index) => {

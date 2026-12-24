@@ -1,4 +1,4 @@
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -61,9 +61,9 @@ export function pdfStructureControls(tools: OfficeTools, value: unknown): HTMLBu
     tools.app.popups.menu(anchor, cells.map(({ item, table }) => ({ label: name(item), run: () => {
       const choices = headers.filter(header => header !== item && tableOf(header) === table);
       const authored = object(records(item.attributes).findLast(attribute => attribute.owner === 'Table')?.values).Headers;
-      const keys = new Set(Array.isArray(authored) ? authored : []);
+      const keys = new Set<string>(isList(authored) ? authored.filter(id => typeof id === 'string') : []);
       tools.app.form(anchor.getBoundingClientRect(), choices.map(header => ({
-        id: stringValue(header.id), label: name(header), value: keys.has(header.structureId) ? 'yes' : 'no',
+        id: stringValue(header.id), label: name(header), value: typeof header.structureId === 'string' && keys.has(header.structureId) ? 'yes' : 'no',
         options: [{ value:'no', label:tools.label(['不关联', 'Unlinked']) }, { value:'yes', label:tools.label(['关联', 'Linked']) }],
       })), values => tools.dispatch({ operation:'setStructureTableHeaders', elementId:item.id,
         headerIds:choices.filter(header => values[stringValue(header.id)] === 'yes').map(header => header.id) }));

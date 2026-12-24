@@ -37,7 +37,7 @@ export function prepareImportedAcroForm(destination: PdfDocumentModel, source: P
   const sourceFormNames = sourceFields.flatMap(field => field.name ? [field.name] : []);
   const destinationNames = (extractPdfAcroFormFields(destination)).flatMap(field => field.name ? [field.name] : []);
   const reserved = new Set([...sourceFormNames, ...destinationNames]);
-  const collision = (name: string, names: Iterable<string>) => [...names].some(item => under(item,name) || under(name,item));
+  const collision = (name: string, names: Iterable<string, void, void>) => [...names].some(item => under(item,name) || under(name,item));
   const renamed = new Map<string, string>();
   const rootEntries = new Set<Dictionary>();
   const rootNames = new Set<string>();

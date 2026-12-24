@@ -64,12 +64,12 @@ function reverseGraph(model: PdfDocumentModel) {
 }
 
 export function collectPdfImageUses(model: PdfDocumentModel, pages: readonly PdfPageModel[]) {
-    const knownPages = new Set();
-    const resourceOwners = new Set();
-    const xObjectTables = new Set();
-    const knownForms = new Set();
-    const uncertain = new Set();
-    const scopedForms = new Set();
+    const knownPages = new Set<PdfValue | undefined>();
+    const resourceOwners = new Set<Owner>();
+    const xObjectTables = new Set<Owner>();
+    const knownForms = new Set<Owner>();
+    const uncertain = new Set<PdfValue | undefined>();
+    const scopedForms = new Set<PdfStreamValue>();
     const uses: ImageUse[] = [];
     const parsedStreams = new Map<PdfStreamValue,ReturnType<typeof operators>>();
     let operationCount = 0;
@@ -210,7 +210,7 @@ export function collectPdfImageUses(model: PdfDocumentModel, pages: readonly Pdf
         const annotations = model.resolve(page.dict.entries.Annots);
         if (Array.isArray(annotations) && annotations.some(raw=>{
             const annotation=model.resolve(raw);
-            return isPdfDict(annotation) && ambient(annotation.entries.AP,new Set(),true);
+            return isPdfDict(annotation) && ambient(annotation.entries.AP,new Set<object>(),true);
         })) uncertain.add(table);
         body(page.contents,page,effective,{ matrix:identity,visible:normalizedBox(page.mediaBox) ?? fullBounds });
     }
@@ -218,8 +218,8 @@ export function collectPdfImageUses(model: PdfDocumentModel, pages: readonly Pdf
     let incoming: ReturnType<typeof reverseGraph> | undefined;
     function assertOwner(target: PdfStreamValue, maskParents?: ReadonlySet<PdfDictValue>, alternateParents?: ReadonlySet<PdfDictValue>) {
         const graph = incoming ??= reverseGraph(model);
-        const visiting = new Set();
-        const checkedTables = new Set();
+        const visiting = new Set<Owner>();
+        const checkedTables = new Set<Owner>();
         function checkTables(value: Owner, rules: (owner:Owner,key:string | number) => boolean) {
             if (visiting.has(value)) throw imageOwnershipError();
             if (checkedTables.has(value)) return;

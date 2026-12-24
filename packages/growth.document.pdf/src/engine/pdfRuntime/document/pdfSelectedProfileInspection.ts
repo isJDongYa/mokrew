@@ -1,3 +1,4 @@
+import type { PdfAnnotationSnapshot } from '../pdfTypes.js';
 import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { extractPdfLogicalStructure } from './pdfLogicalStructure.js';
@@ -69,7 +70,7 @@ export async function inspectSelectedPdfProfile(document: PdfDocumentModel, labe
     const elements = logical?.elements ?? [];
     const hierarchy = label === 'PDF/UA-2' ? inspectPdfStructureHierarchy(logical) : undefined;
     let checks: ReturnType<typeof pdfDeclaredProfileChecks>;
-    if (label === 'PDF/UA-2') checks = pdfDeclaredProfileChecks(document,[{label}],logical,new Map());
+    if (label === 'PDF/UA-2') checks = pdfDeclaredProfileChecks(document,[{label}],logical,new Map<number, PdfAnnotationSnapshot[]>());
     else {
         const invalid = elements.filter(tag => tag.effectiveRole?.cycle
             || !isStandardPdfStructureRole(tag.effectiveRole?.role ?? '','PDF1.7') || tag.namespace && tag.namespace.standard !== 'PDF1.7');

@@ -125,7 +125,7 @@ type PageObject =
   | { type: 'path'; item: PdfPathHit }
   | { type: 'form'; item: PdfFormHit };
 
-function* pageObjects(page: {images: PdfImageResourceSnapshot[]; pathHits?: PdfPathHit[]; formHits?: PdfFormHit[]}): Generator<PageObject> {
+function* pageObjects(page: {images: PdfImageResourceSnapshot[]; pathHits?: PdfPathHit[]; formHits?: PdfFormHit[]}): Generator<PageObject, void, void> {
   for (const item of page.images) yield {type:'image',item};
   for (const item of page.pathHits ?? []) yield {type:'path',item};
   for (const item of page.formHits ?? []) yield {type:'form',item};
@@ -727,7 +727,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
       }
       if (scope==='selection') return {
         ...(request.point!==undefined ? {hit:pointCandidates(request,selected,runs,annotations,structure.formFields??[],
-          result.hiddenAnnotations??new Set(),matrix,!!options.readOnly)}:{}),pages:[{pageNumber:page,textItems:runs,annotations,images:result.images,
+          result.hiddenAnnotations??new Set<string>(),matrix,!!options.readOnly)}:{}),pages:[{pageNumber:page,textItems:runs,annotations,images:result.images,
         pathHits:result.pathHits,formHits:result.formHits}],formFields:structure.formFields};
       if (sources || scope==='objects') {
         const labels=new Set<string>();

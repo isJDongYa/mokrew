@@ -1,3 +1,4 @@
+import type { PdfAnnotationSnapshot } from '../pdfTypes.js';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { extractPdfMetadata } from './pdfMetadataStructure.js';
 import { extractPdfLogicalStructure } from './pdfLogicalStructure.js';
@@ -6,7 +7,7 @@ import { extractPdfNamedDestinations } from './pdfDestinationStructure.js';
 import { extractPdfPageAnnotations } from './pdfAnnotationStructure.js';
 import { pdfDeclaredProfileChecks } from './pdfProfileChecks.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { isPdfDict, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
+import { isPdfDict, isPdfStream, type PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 
 type TaggedElement = {
@@ -18,7 +19,7 @@ type ProfileFile = { id:string; filename:string; contentType?:string; relationsh
 function inspectEmbeddedFiles(document:PdfDocumentModel, part:number, checks:Check[], signal?:AbortSignal) {
     const files:ProfileFile[]=[];
     const malformed:string[]=[], unknown:string[]=[], prohibited:string[]=[];
-    const seen=new Set();
+    const seen=new Set<PdfDictValue>();
     const contexts=[...collectPdfAttachmentContexts(document), ...collectPdfFileAttachmentAnnotationContexts(document)];
     for(const file of contexts) {
         signal?.throwIfAborted();
@@ -68,7 +69,7 @@ export function inspectArchivalStructure(document:PdfDocumentModel,label:string,
             objects:broken.map(e=>[e.id,e.parentRef,e.treeParentId].filter(Boolean).join(' → '))});
     }
     if (label==='PDF/A-4e' || label==='PDF/A-4f') {
-        const annotations=label.endsWith('e')?extractPdfPageAnnotations(document,extractPdfNamedDestinations(document)):new Map();
+        const annotations=label.endsWith('e')?extractPdfPageAnnotations(document,extractPdfNamedDestinations(document)):new Map<number, PdfAnnotationSnapshot[]>();
         checks.push(...pdfDeclaredProfileChecks(document,[{label}],undefined,annotations));
     }
     const files=inspectEmbeddedFiles(document,part,checks,signal);

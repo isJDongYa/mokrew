@@ -309,14 +309,14 @@ class ParsedPdfPreviewDocumentSource {
     glyphResources = createPdfGlyphResourceRegistry();
     fontResources = new PdfResourceCache<PdfFontResourceBuffer>(32,32*1024*1024);
     imageResources = new PdfResourceCache<PdfImageResourceBuffer>(8,64*1024*1024);
-    sharedImages:ImageCache = new WeakMap();
+    sharedImages:ImageCache = new WeakMap<PdfStreamValue, WeakRef<Buffer>>();
     resourceUsage() {
         return {fonts:this.fontResources.usage(),images:this.imageResources.usage(),glyphs:this.glyphResources.version};
     }
     clearResources() {
         this.fontResources.clear();
         this.imageResources.clear();
-        this.sharedImages = new WeakMap();
+        this.sharedImages = new WeakMap<PdfStreamValue, WeakRef<Buffer>>();
         this.glyphResources=createPdfGlyphResourceRegistry();
     }
     constructor(filePath: string, document: RenderDocument, options: ReadPdfOptions) {

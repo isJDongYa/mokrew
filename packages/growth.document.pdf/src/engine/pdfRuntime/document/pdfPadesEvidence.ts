@@ -86,7 +86,7 @@ export function pdfArchiveChecks(getCovered:(end:number)=>PdfDocumentModel, obse
       if (!snapshot) {
         const native:PdfDssNativeEvidence = {certificates:[],crls:[],ocsp:[]};
         const store = readPdfValidationStore(getCovered(stamp.end),signal,native);
-        snapshot = {store,native,results:new Map()};
+        snapshot = {store,native,results:new Map<Candidate, Assessment>()};
         revisions.set(stamp.end,snapshot);
       }
       const issues = storeIssues(snapshot.store);

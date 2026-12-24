@@ -265,7 +265,7 @@ function loadSystemOutlineFont(fontPath: string, filesystem: FontFileSystem | un
     }
     let cache = SYSTEM_FONT_CACHES.get(filesystem);
     if (!cache) {
-        cache = new Map();
+        cache = new Map<string, ReturnType<typeof loadSystemOutlineFont>>();
         SYSTEM_FONT_CACHES.set(filesystem, cache);
     }
     const preferred=normalizeFontName(fontName);

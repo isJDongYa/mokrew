@@ -87,7 +87,7 @@ async function unsealKey({ value, encrypted }: Bag, password: ArrayBuffer): Prom
   finally { bag.privateKey.valueBlock.valueHexView.fill(0) }
 }
 
-function issuingChain(leaf: AttachedCertificate, available: Iterable<AttachedCertificate>): Certificate[] {
+function issuingChain(leaf: AttachedCertificate, available: Iterable<AttachedCertificate, void, void>): Certificate[] {
   const candidates = [...available];
   const chain = [leaf];
   const included = new Set([leaf.x509.fingerprint256]);

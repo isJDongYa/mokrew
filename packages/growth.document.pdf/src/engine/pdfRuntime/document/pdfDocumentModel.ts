@@ -1,5 +1,5 @@
 import type {
-  PdfCrossReference, PdfDocumentHeader, PdfDocumentParseOptions,
+  PdfCrossReference, PdfXrefEntry, PdfDocumentHeader, PdfDocumentParseOptions,
   PdfIndirectObjectSource, PdfObjectReferenceIndex, PdfSecuritySnapshot,
 } from '../pdfTypes.js';
 import type { PdfDictValue, PdfIndirectObject, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -33,7 +33,7 @@ function recoveryGraph(xref: PdfCrossReference) {
         || xref.ending?.incompleteAt !== undefined || xref.trailer.entries.Encrypt !== undefined) {
         throw new Error('零偏移恢复只支持完整、未加密的单次经典交叉引用表。');
     }
-    const entries: PdfCrossReference['entries'] = new Map();
+    const entries: PdfCrossReference['entries'] = new Map<string, PdfXrefEntry>();
     let isolated = 0;
     for (const [key, entry] of xref.entries) {
         if (entry.kind === 'in-use' && entry.offset === 0) isolated++;
@@ -194,7 +194,7 @@ export class PdfDocumentModel {
     }
 }
 // A newly authored document has no input bytes, xref offsets, or earlier revision.
-export function createAuthoredPdfModel(objects: Iterable<{ref: PdfRefValue; value: PdfValue}>, root: PdfRefValue, info?: PdfRefValue) {
+export function createAuthoredPdfModel(objects: Iterable<{ref: PdfRefValue; value: PdfValue}, void, void>, root: PdfRefValue, info?: PdfRefValue) {
     const graph = new Map<string, PdfIndirectObject>();
     let size = 1;
     for (const {ref,value} of objects) {
@@ -207,8 +207,8 @@ export function createAuthoredPdfModel(objects: Iterable<{ref: PdfRefValue; valu
     }
     const trailer: PdfDictValue = {kind:'dict', entries:{Root:root,...(info ? {Info:info} : {}),Size:size}};
     const model = new PdfDocumentModel({
-        originalBytes:Buffer.alloc(0),header:{version:'1.7'},objects:graph,objectSources:new Map(),
-        trailer,xref:{trailer,entries:new Map(),sections:[],revisions:[],repairs:[]},
+        originalBytes:Buffer.alloc(0),header:{version:'1.7'},objects:graph,objectSources:new Map<string, PdfIndirectObjectSource>(),
+        trailer,xref:{trailer,entries:new Map<string, PdfXrefEntry>(),sections:[],revisions:[],repairs:[]},
         security:createPdfSecurityContext(graph,trailer).snapshot,
         catalog:findPdfCatalog(graph,trailer),objectReferences:indexPdfObjectReferences(graph,trailer),
         dictionaryConflicts:[],

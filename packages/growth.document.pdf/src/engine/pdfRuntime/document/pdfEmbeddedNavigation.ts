@@ -1,5 +1,5 @@
 import { itemAt } from '@mokrew/contracts/field-values';
-import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfStreamData } from '../filters/pdfFilters.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -73,7 +73,7 @@ export function resolvePdfEmbeddedNavigation(document:Model,pageNumber:number,an
     if (!isPdfDict(action) || pdfNameValue(document.resolve(action.entries.S))!=='GoToE'
       || document.resolve(action.entries.F)!=null) return;
     const frames:Frame[]=[{model:document,name:'PDF'}];
-    const visited=new Set();
+    const visited=new Set<PdfDictValue>();
     let remaining=maxPayload;
     let target=action.entries.T;
     let depth=0;

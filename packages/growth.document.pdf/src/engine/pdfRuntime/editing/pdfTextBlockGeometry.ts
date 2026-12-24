@@ -221,7 +221,7 @@ function documentBlocks(model: Model, page: Page, observed: ObservedRun[], sourc
         const key = objectKey(run.stream.objectNumber, run.stream.generationNumber);
         let locations = bySource.get(key);
         if (!locations) {
-            locations = new Map();
+            locations = new Map<number, Run[]>();
             bySource.set(key, locations);
         }
         const runs = locations.get(run.operatorIndex) ?? [];

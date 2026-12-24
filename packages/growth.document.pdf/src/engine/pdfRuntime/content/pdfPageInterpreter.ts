@@ -85,9 +85,9 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
     const markedText = createPdfMarkedTextState();
     const pathHit=textGeometry==='hit' ? createPdfPathHitCollector(document.inspectLayerGeometry===true || document.inspectObjectPaths===true) : undefined;
     const formHits: PdfFormHit[] = [];
-    const sharedTextStreams=new Set();
+    const sharedTextStreams=new Set<string>();
     if (document.canonicalEditTargets) {
-        const seen=new Set();
+        const seen=new Set<string>();
         for (const source of pageContentSources(document,page)) {
             if (seen.has(source.key)) sharedTextStreams.add(source.key);
             seen.add(source.key);
@@ -478,7 +478,7 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
             return;
         }
     };
-    const stencilGlyphs = new WeakSet();
+    const stencilGlyphs = new WeakSet<PdfResourceScope>();
     const processContent = (content: PdfStreamValue | string, source: PdfRefValue | undefined, nestedScope?: PdfResourceScope, resourceRef?: PdfRefValue, invocation?: PdfFormInvocation, glyphWidth?: number) => {
         document.querySignal?.throwIfAborted();
         const ref = source ?? resourceRef;

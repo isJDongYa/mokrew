@@ -202,7 +202,7 @@ function rewriteStream(ast: ContentAst | undefined, text: Map<number, TextEdits>
 function structureAliases(model: PdfDocumentModel, targets: Map<string,Mcids>) {
     const affected = new Set<PdfDictValue>();
     if (!targets.size) return affected;
-    const active = new Set();
+    const active = new Set<PdfDictValue | PdfValue[]>();
     // Propagate the region identities up the structure tree. One semantic
     // alias can describe several MCIDs, possibly from different pages.
     const visit = (raw: PdfValue | undefined, page: string, depth = 0):Set<Group> | undefined => {
@@ -306,7 +306,7 @@ function analyzePage(model: PdfDocumentModel, document: ParsedPdfDocument, page:
         const prior=targetStreams.get(key);
         if (prior) return prior;
         assertExclusive(model,page,stream);
-        const next:StreamChanges={ stream, edits:new Map(), aliases:new Set(), paths:[] };
+        const next:StreamChanges={ stream, edits:new Map<number, TextEdits>(), aliases:new Set<number>(), paths:[] };
         targetStreams.set(key,next);
         return next;
     };

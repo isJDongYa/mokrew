@@ -46,7 +46,7 @@ import { maxPdfObjectNumber as maxObjectNumber, pdfDict as dict, pdfName as name
 import { collectPdfNamedDestinationContexts } from '../document/pdfDestinationStructure.js';
 import { isDestinationCommand, validatePdfNamedDestinationCommand, writePdfNamedDestinations } from './pdfNamedDestinationEditing.js';
 import { addPdfImageObjects, pdfImportedImage, applyPdfPageImageCommand, appendPdfPageImageContent } from './pdfImageReplacement.js';
-import { validatePdfPageSurfaceCommand, writePdfPageSurfaces } from './pdfPageSurfaceEditing.js';
+import { type Background, type Watermark, validatePdfPageSurfaceCommand, writePdfPageSurfaces } from './pdfPageSurfaceEditing.js';
 import { planPdfDeleteVectorPath, planPdfVectorGroup, planPdfVectorMove, planPdfTransformVectorShape, planPdfVectorOrder, planPdfVectorOutline, planPdfVectorVertices, validatePdfVectorShape, writePdfPageVectors } from './pdfPageVectorEditing.js';
 import { planPdfImageDefinition } from './pdfImageDefinition.js';
 import { planPdfFormTextReplacement, planPdfNestedImageReplacement, planPdfAddReusableForm, planPdfDeleteFormInstance, planPdfTransformFormInstance, planPdfDetachFormInstance, planPdfPlaceReusableForm, planPdfSetFormInstanceFill } from './pdfFormObjectEditing.js';
@@ -1146,7 +1146,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
         ? pdfSiblingPageOrder(model,requiredPageTree(),originalPages,virtualPages) : undefined;
     const rebuildPageTree = pageTreeChanged && !siblingOrder;
     let appendedTextFontRef: PdfRefValue | null = null;
-    const pageSurfaceImages:import('./pdfPageSurfaceEditing.js').SurfaceImages = new Map();
+    const pageSurfaceImages:import('./pdfPageSurfaceEditing.js').SurfaceImages = new Map<Background | Watermark, {width:number; height:number; ref:PdfRefValue}>();
     const touchedPages = new Set([...annotations.keys(), ...annotationDeletes.keys(), ...pageGeometry.keys(), ...pagePresentation.keys(), ...pageTabOrders.keys(),
         ...pageText.keys(), ...decorationDeletes.keys(), ...pageImageReplacements, ...pageImageAdditions.keys(), ...pageImageOccurrenceEdits.keys(), ...pageSurfaces.keys(), ...pageVectors.keys()]);
     for (const page of virtualPages) {
