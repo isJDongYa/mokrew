@@ -286,7 +286,7 @@ const selected=()=>rows.filter(row=>row.checked);
       paper.node.style.margin='0';
       paper.node.style.left=(monitor.clientWidth-paper.width*scale)/2+'px';
       paper.node.style.top=(monitor.clientHeight-paper.height*scale)/2+'px';
-    }).catch(error=>{
+    }).catch((error: unknown)=>{
       if(!work.signal.aborted&&source.checked){
         start.disabled=true;
         status.textContent=source.name+' · '+(error instanceof RangeError?t('页码范围无效','Invalid range'):errorText(error));

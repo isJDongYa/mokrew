@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { forgetPlacementEdit } from './wordNativeVersions.js';
@@ -28,14 +29,14 @@ function patchWordDrawingWrap(placement: OoxmlXmlElement, command: import('../..
   const flag = (node: OoxmlXmlElement | undefined, name: string | undefined, value: number|string) => setOoxmlAttribute(node!, ooxmlName('', name!, ''), String(value));
   const tag = (name: string) => ooxmlName(placement.name.prefix, name, wp);
   if (command.wrapSide !== undefined) {
-    if (!['wrapSquare','wrapTight','wrapThrough'].includes(wrap?.name.localName!)
+    if (!['wrapSquare','wrapTight','wrapThrough'].includes(wrap?.name.localName)
         || !['left','right','largest','bothSides'].includes(command.wrapSide))
       throw new TypeError('Invalid DOCX text wrapping side');
     flag(wrap, 'wrapText', command.wrapSide);
   }
   if (command.wrapPolygon !== undefined) {
     const points = command.wrapPolygon;
-    if (!['wrapTight','wrapThrough'].includes(wrap?.name.localName!) || !Array.isArray(points) || points.length < 3
+    if (!['wrapTight','wrapThrough'].includes(wrap?.name.localName) || !isList(points) || points.length < 3
         || points.some(p => !coord(p?.x) || !coord(p?.y))) throw new TypeError('Invalid DOCX text wrapping polygon');
     let polygon = childOoxmlElements(wrap, wp, 'wrapPolygon')[0];
     if (!polygon) { polygon = ooxmlElement(tag('wrapPolygon')); wrap.children.push(polygon); }
@@ -228,7 +229,7 @@ export function moveWordPictureAnchor(context: WordAstContext, command: WordComm
 
 export function shiftWordPictureLayer(context: WordAstContext, command: WordCommand<'word.shiftImageLayer'>) {
   if (!['forward', 'backward'].includes(command.direction)) throw new TypeError('Invalid DOCX drawing layer direction');
-  if (command.peerIds !== undefined && (!Array.isArray(command.peerIds) || command.peerIds.length > 10_000
+  if (command.peerIds !== undefined && (!isList(command.peerIds) || command.peerIds.length > 10_000
       || command.peerIds.some(id => typeof id !== 'string'))) throw new TypeError('Invalid DOCX drawing layer peers');
   const target = requireWordDrawing(context, command.drawingId, 'blip');
   if (!isWordDrawingAnchor(target) || !wordPicturePart(target)) throw new Error('DOCX picture is not floating');

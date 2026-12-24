@@ -270,7 +270,7 @@ function selectCommentAuthor(authorRoot: OoxmlXmlElement | undefined, commentDoc
     { name: ooxmlName('', 'lastIdx', ''), value: '0' },
     { name: ooxmlName('', 'clrIdx', ''), value: String(Number(id) % 10) },
   ]);
-  authorRoot!.children.push(element);
+  authorRoot.children.push(element);
   return { id, element };
 }
 

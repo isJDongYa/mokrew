@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationParagraph } from '../presentation/drawingModel.js';
 import { type PresentationCell, type EditParagraph, type PresentationRow, isPresentationTable } from '../presentationTypes.js';
 import { tableItem } from '../ast/tableStructure.js';
@@ -377,7 +378,7 @@ function replaceText(ast: PresentationSnapshot, command: PresentationEdit) {
   const exact = command.kind === 'presentation.replaceTextMatch';
   const noteMatch = exact && command.target === 'notes';
   const targets = command.targets ?? (noteMatch ? ['notes'] : ['shape', 'cell']);
-  if (!Array.isArray(targets) || !targets.length || targets.some(item => !['shape', 'cell', 'notes'].includes(item))
+  if (!isList(targets) || !targets.length || targets.some(item => !['shape', 'cell', 'notes'].includes(item))
       || exact && command.targets !== undefined || command.target !== undefined &&
         (!exact || command.target !== (noteMatch ? 'notes' : command.cellId === undefined ? 'shape' : 'cell'))) {
     throw new TypeError('Invalid PPTX replacement targets');
@@ -510,7 +511,7 @@ function setSlideSize(ast: PresentationSnapshot, command: PresentationEdit) {
 function setShapeText(ast: PresentationSnapshot, command: PresentationEdit, entries: OoxmlArchiveEntries) {
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  if (!command.paragraphSlice && (!Array.isArray(command.paragraphs) || !command.paragraphs.length)) {
+  if (!command.paragraphSlice && (!isList(command.paragraphs) || !command.paragraphs.length)) {
     throw new TypeError('PPTX paragraphs must be a non-empty array');
   }
   const slide = ast.presentation.slides[slideIndex]!;
@@ -540,7 +541,7 @@ function setShapeAction(ast: PresentationSnapshot, command: PresentationEdit) {
   const action = command.action;
   let value: ShapeAction | undefined;
   if (action !== null) {
-    if (!action || typeof action !== 'object' || Array.isArray(action)) throw new TypeError('PPTX shape action must be an object or null');
+    if (!action || typeof action !== 'object' || isList(action)) throw new TypeError('PPTX shape action must be an object or null');
     const { targetFrame, invalidUrl, history, highlightClick, endSound, sound, tooltip } = previous ?? {};
     value = {
       ...PPTX_DRAWING_ACTION_DEFAULTS,
@@ -807,7 +808,7 @@ function setShapeMetadata(ast: PresentationSnapshot, command: PresentationEdit) 
     if (typeof command.name !== 'string' || !command.name.trim()) throw new TypeError('shape name must be non-empty text');
     field = 'name'; value = command.name; previous = target.element.name;
   } else {
-    if (!command.locks || typeof command.locks !== 'object' || Array.isArray(command.locks) || Object.keys(command.locks).length === 0) {
+    if (!command.locks || typeof command.locks !== 'object' || isList(command.locks) || Object.keys(command.locks).length === 0) {
       throw new TypeError('PPTX locks must contain at least one property');
     }
     checkDrawingLocks(target.element.type, command.locks);
@@ -831,7 +832,7 @@ function setShapeMetadata(ast: PresentationSnapshot, command: PresentationEdit) 
 }
 
 function setShapesHidden(ast: PresentationSnapshot, command: PresentationEdit) {
-  if (!Array.isArray(command.shapeIds) || command.shapeIds.length === 0 || new Set(command.shapeIds).size !== command.shapeIds.length) {
+  if (!isList(command.shapeIds) || command.shapeIds.length === 0 || new Set(command.shapeIds).size !== command.shapeIds.length) {
     throw new TypeError('PPTX shapeIds must contain unique shape identities');
   }
   let next = ast;
@@ -857,7 +858,7 @@ function setTableCellText(ast: PresentationSnapshot, command: PresentationEdit, 
   const previous = findTableCell(target.element, command.cellId);
   if (!previous) throw new Error(`PPTX table cell was not found: ${command.cellId}`);
   if (command.kind === 'presentation.setTableCellCharacters') return setTableCellCharacters(ast, target, previous, command);
-  if (!Array.isArray(command.paragraphs) || command.paragraphs.length === 0) {
+  if (!isList(command.paragraphs) || command.paragraphs.length === 0) {
     throw new TypeError('PPTX table cell paragraphs must be a non-empty array');
   }
   if (target.element.locks?.noSelect || target.element.locks?.noTextEdit || previous.horizontalMerge || previous.verticalMerge) {
@@ -884,7 +885,7 @@ function setTableCellCharacters(ast: PresentationSnapshot, target: ReturnType<ty
     throw new Error(`PPTX table cell text is not editable: ${command.cellId}`);
   }
   const { replacements } = command;
-  if (!Array.isArray(replacements) || !replacements.length) throw new TypeError('PPTX text replacements must be an array');
+  if (!isList(replacements) || !replacements.length) throw new TypeError('PPTX text replacements must be an array');
   const paragraphs = [...(previous.textBody?.paragraphs ?? [])];
   const updated = new Set();
   let changed = false;
@@ -1202,7 +1203,7 @@ function setEmbeddedWorkbookCells(ast: PresentationSnapshot, command: Presentati
     throw new Error('No editable embedded workbook on this drawing');
   }
   const requestedChanges = command.changes ?? [];
-  if (!Array.isArray(command.changes) || !command.changes.length || command.changes.length > 256)
+  if (!isList(command.changes) || !command.changes.length || command.changes.length > 256)
     throw new RangeError('An embedded workbook edit requires 1 to 256 cells');
   const part = chart ? element.sourceWorkbook.partPath : object?.sourcePartPath;
   if (!part) throw new Error('Missing PPTX workbook source part');
@@ -1299,8 +1300,8 @@ function setLiteralPlotValues(ast: PresentationSnapshot, target: ShapeTarget, co
   if (chart.type !== 'chart' || !Number.isSafeInteger(plotIndex) || plotIndex < 0 || !plotsBefore || !plot?.editableValues) {
     throw new Error('PPTX chart plot has no editable literal values');
   }
-  if (command.title !== undefined || command.dataScope !== undefined || !Array.isArray(command.series)
-      || command.series.some((item:NonNullable<PresentationEdit['series']>[number])=>!item || !Array.isArray(item.values)
+  if (command.title !== undefined || command.dataScope !== undefined || !isList(command.series)
+      || command.series.some((item:NonNullable<PresentationEdit['series']>[number])=>!item || !isList(item.values)
         || Object.keys(item).some(key=>key!=='index' && key!=='values'))) {
     throw new Error('PPTX literal plot edits accept only series indices and values');
   }
@@ -1420,7 +1421,7 @@ function editSharedChartOwners(ast: PresentationSnapshot, target: ShapeTarget, c
 
 function editChartOwner(ast: PresentationSnapshot, target: ShapeTarget, command: PresentationEdit, { detached, workbookPart, syncedBook, publication }: ChartOwnerOptions) {
   if (!editableSeriesChart(target.element)) throw new TypeError(`PPTX shape is not a chart: ${command.shapeId}`);
-  if (!Array.isArray(command.series) || command.series.length !== target.element.series.length) {
+  if (!isList(command.series) || command.series.length !== target.element.series.length) {
     throw new TypeError(`PPTX chart data must address every existing series (${target.element.series.length})`);
   }
   if (target.element.editableData === false) throw new Error('PPTX chart requires an editable workbook inside the presentation');
@@ -1901,7 +1902,7 @@ function setNotesText(ast: PresentationSnapshot, command: PresentationEdit, char
   let paragraphs, paragraphOrigins;
   if (plain) {
     const values = command.paragraphTexts ?? [];
-    if (!Array.isArray(command.paragraphTexts) || !values.length || values.some(value => typeof value !== 'string')) {
+    if (!isList(command.paragraphTexts) || !values.length || values.some(value => typeof value !== 'string')) {
       throw new TypeError('PPTX note paragraphs must be a non-empty array of strings');
     }
     const previous = previousParagraphs.map(paragraph => paragraph.text);
@@ -1957,7 +1958,7 @@ function setSlideBackground(ast: PresentationSnapshot, command: PresentationEdit
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   if (command.background !== null
-    && (!command.background || typeof command.background !== 'object' || Array.isArray(command.background))) {
+    && (!command.background || typeof command.background !== 'object' || isList(command.background))) {
     throw new TypeError('PPTX slide background must be an object or null');
   }
   const slide = ast.presentation.slides[slideIndex]!;
@@ -2013,7 +2014,7 @@ function setSlideTransition(ast: PresentationSnapshot, command: PresentationEdit
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   if (command.transition !== null
-    && (!command.transition || typeof command.transition !== 'object' || Array.isArray(command.transition))) {
+    && (!command.transition || typeof command.transition !== 'object' || isList(command.transition))) {
     throw new TypeError('PPTX slide transition must be an object or null');
   }
   const slide = ast.presentation.slides[slideIndex]!;
@@ -2183,7 +2184,7 @@ function setPrintProperties(ast: PresentationSnapshot, command: PresentationEdit
     update('colorMode', values.colorMode);
   }
   for (const [field, label] of printBooleanFields) {
-    const value = values[field!];
+    const value = values[field];
     if (value === undefined) continue;
     if (typeof value !== 'boolean') throw new TypeError('Invalid PPTX print ' + label + ' setting');
     update(field, value);
@@ -2249,7 +2250,7 @@ function replaceSlide(slides: readonly PresentationSlide[], index: number, slide
 }
 
 function freezeBounds(bounds: PresentationDrawing['bounds'] | undefined, flatLine: boolean) {
-  if (!bounds || typeof bounds !== 'object' || Array.isArray(bounds)) throw new TypeError('PPTX bounds must be an object');
+  if (!bounds || typeof bounds !== 'object' || isList(bounds)) throw new TypeError('PPTX bounds must be an object');
   for (const field of ['x', 'y', 'width', 'height'] as const) {
     if (!Number.isFinite(bounds[field])) throw new TypeError(`PPTX bounds ${field} must be finite`);
   }
@@ -2265,10 +2266,13 @@ function freezeBounds(bounds: PresentationDrawing['bounds'] | undefined, flatLin
 function freezeShapePaint<T extends object & {kind?:string}>(value: T) {
   const stop = <T extends object>(item: T) => 'color' in item && typeof item.color === 'string' && /^#[0-9a-f]{6}$/iu.test(item.color)
     ? { ...item, color: item.color.toUpperCase() } : item;
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PPTX style value must be an object or null');
+  if (!value || typeof value !== 'object' || isList(value)) throw new TypeError('PPTX style value must be an object or null');
   const paint = stop(value);
   return freezeStyleValue({ ...paint,
-    ...('stops' in paint && Array.isArray(paint.stops) ? { stops: paint.stops.map((entry:object) => stop(entry)) } : {}),
+    ...('stops' in paint && isList(paint.stops) ? { stops: paint.stops.map(entry => {
+      if (!entry || typeof entry !== 'object') throw new TypeError('Invalid gradient stop');
+      return stop(entry);
+    }) } : {}),
     ...('foreground' in paint && paint.foreground && typeof paint.foreground === 'object' ? { foreground: stop(paint.foreground) } : {}),
     ...('background' in paint && paint.background && typeof paint.background === 'object' ? { background: stop(paint.background) } : {}),
   });
@@ -2278,7 +2282,7 @@ function freezeStyleValue<T extends {kind?:string}>(value: T): Readonly<T>;
 function freezeStyleValue<T extends {kind?:string}>(value: T | null | undefined): Readonly<T> | null;
 function freezeStyleValue<T extends {kind?:string}>(value: T | null | undefined) {
   if (value === null) return null;
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PPTX style value must be an object or null');
+  if (!value || typeof value !== 'object' || isList(value)) throw new TypeError('PPTX style value must be an object or null');
   return Object.freeze(structuredClone({ kind: value.kind ?? 'solid', ...value }));
 }
 
@@ -2353,7 +2357,7 @@ function updateElement(elements: readonly PresentationDrawing[], shapeId: string
 function freezeParagraphs(paragraphs: PresentationEdit['paragraphs']) {
   if (!paragraphs) throw new TypeError('Missing PPTX note paragraphs');
   return Object.freeze(paragraphs.map((paragraph) => {
-    if (!paragraph || typeof paragraph !== 'object' || !Array.isArray(paragraph.runs)) throw new TypeError('PPTX paragraph runs must be an array');
+    if (!paragraph || typeof paragraph !== 'object' || !isList(paragraph.runs)) throw new TypeError('PPTX paragraph runs must be an array');
     const runs = Object.freeze(paragraph.runs.map((run: EditParagraph['runs'][number]) => {
       if (!run || typeof run !== 'object' || typeof run.text !== 'string') throw new TypeError('PPTX run text must be a string');
       return Object.freeze({ ...run });

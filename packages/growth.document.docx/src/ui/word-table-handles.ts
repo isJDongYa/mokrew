@@ -298,7 +298,7 @@ export function mountWordTableHandles(root: HTMLElement, signal: AbortSignal, op
         const right = resizeBounds?.right ?? viewport.right;
         widthScale = Math.max(minimumWidth, Math.min((right - geometry.left) / geometry.width, requestedWidth));
         heightScale = Math.max(minimumHeight, requestedHeight);
-        const { left, top, width, height } = table!.getBoundingClientRect();
+        const { left, top, width, height } = table.getBoundingClientRect();
         const natural = measure?.(widthScale, heightScale);
         if (natural) heightScale = natural.heightScale;
         const visibleWidth = natural?.bounds.width ?? width * widthScale;
@@ -307,7 +307,7 @@ export function mountWordTableHandles(root: HTMLElement, signal: AbortSignal, op
           || visibleHeight > height * heightScale + 1;
         Object.assign(preview.style, { left: left + 'px', top: top + 'px',
           width: visibleWidth + 'px', height: visibleHeight + 'px' });
-        const factor = wordTablePointFactor(table!);
+        const factor = wordTablePointFactor(table);
         preview.toggleAttribute('data-word-table-resize-limit', limited);
         hint.textContent = (visibleWidth * factor).toFixed(1) + ' × ' + (visibleHeight * factor).toFixed(1) + ' pt'
           + (limited ? ' · ' + options.label(['已达限值', 'At limit']) : '');

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { WordSessionSnapshot, WordDocumentEditCommand, WordCommand } from '../wordTypes.js';
 import type { DocxParagraph } from '../ast/documentAst.js';
 import type { OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
@@ -158,7 +159,7 @@ export function editInlineParagraph(ast: WordSessionSnapshot, command: WordDocum
   const effects=['glyphFill','glyphOutline','glyphGlow','glyphDepth','glyphShadow','glyphReflection'] as const;
   const runs = 'runs' in command ? command.runs : undefined;
   const format = 'format' in command ? command.format : undefined;
-  const validRuns:boolean=Array.isArray(runs);
+  const validRuns:boolean=isList(runs);
   if(runs && !validRuns) return;
   if ('defaultTabStop' in command && command.defaultTabStop !== undefined ||
     effects.some(key=>format?.[key]!==undefined || runs?.some(run=>run?.[key]!==undefined))) return;

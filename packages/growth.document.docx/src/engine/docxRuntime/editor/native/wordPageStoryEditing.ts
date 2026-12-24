@@ -448,8 +448,8 @@ function removePageNumbers(root: OoxmlXmlElement, context: WordAstContext, inspe
             } else safe = false;
             depth++;
           } else if (kind === 'end' && depth && --depth === 0) {
-            if (safe && isPage(instruction) && parts.at(-1) === part) {
-              for (const run of pending!) drop.add(run);
+            if (safe && pending && isPage(instruction) && parts.at(-1) === part) {
+              for (const run of pending) drop.add(run);
               removed++;
             }
             pending = undefined;

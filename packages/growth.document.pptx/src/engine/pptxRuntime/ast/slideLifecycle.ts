@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { pptxDictionary } from './dictionary.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { copyCustomXmlOwner, removeCustomXmlOwner } from './customXml.js';
@@ -87,7 +88,7 @@ export function movePptxAstSlides(ast: PresentationSnapshot, command: Presentati
   const { slides, sections } = ast.presentation;
   const single = command.kind === 'presentation.moveSlide';
   const requested = single ? (command.slideId ? [command.slideId] : []) : command.slideIds;
-  if (!Array.isArray(requested) || !requested.length || requested.some(id => typeof id !== 'string' || !id)) {
+  if (!isList(requested) || !requested.length || requested.some(id => typeof id !== 'string' || !id)) {
     throw new TypeError('PPTX slide moves require at least one slide ID');
   }
   const ids: readonly string[] = requested;

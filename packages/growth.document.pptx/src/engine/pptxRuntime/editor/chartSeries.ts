@@ -36,7 +36,7 @@ export type ChartDrawing = Readonly<{
   plots?: import('../presentationTypes.js').PresentationDrawing['plots'];
   series: readonly Series[];
 }>;
-type RowCell = Readonly<{sheet:string;cell:string;expected:null;value:number|string}>;
+type RowCell = NonNullable<import('../presentationTypes.js').PresentationEdit['changes']>[number];
 
 // Allow only new points directly below an existing chart source. Existing
 // cells, formulas and independent columns stay under the normal edit guards.
@@ -498,7 +498,7 @@ function arrangeSeries(chart:ChartDrawing,command:SeriesAction & {slideId:string
   }
   const series=Object.freeze(transposed??rows.map((item,order)=>Object.freeze({...item,order})));
   const styles=Object.freeze(series.map(item=>{
-    const style=appearance.series!.find(entry=>entry.index===item.index);
+    const style=appearance.series.find(entry=>entry.index===item.index);
     return Object.freeze({points:Object.freeze([]),...style,index:item.index,
       indices:transposed?chartPointIndices(item):style!.indices});
   }));

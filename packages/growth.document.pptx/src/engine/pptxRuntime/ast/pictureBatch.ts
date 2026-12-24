@@ -1,3 +1,4 @@
+import { strings } from '@mokrew/contracts/field-values';
 export const PPTX_PICTURE_BATCH_LIMIT = 16;
 export const PPTX_PICTURE_PAYLOAD_LIMIT = 96 * 1024 * 1024;
 export { PPTX_PICTURE_MAXIMUM_AXIS } from '@mokrew/pptx-shared/pptx-picture-effects';
@@ -25,7 +26,7 @@ export function resolvePptxPictureSelection(ast: { readonly presentation: { read
   const slide = ast.presentation.slides.find(item => item.id === selector.slideId);
   if (!slide) throw new Error('PPTX slide was not found: ' + String(selector.slideId));
   const ids = selector.shapeIds;
-  if (!Array.isArray(ids) || !ids.length || ids.length > maximum
+  if (!strings(ids) || !ids.length || ids.length > maximum
     || ids.some(id => typeof id !== 'string' || !id) || new Set(ids).size !== ids.length) {
     throw new TypeError(`Select between 1 and ${maximum} distinct pictures on one slide`);
   }

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type {PresentationSnapshot, PresentationEdit} from './presentationTypes.js';
 import { createInitialPptxAst } from './ast/initial.js';
 import { compileInitialPptx } from './compiler/initial.js';
@@ -13,7 +14,7 @@ type PageGroup = { dataBase64: string; count: number; sections: { name: string; 
 
 export function selectPresentationPages(ast: PresentationSnapshot, entries: Source['entries'], pages: readonly number[], initial: boolean): PageGroup {
   const { slides, sections } = ast.presentation;
-  if (!Array.isArray(pages) || !pages.length || new Set(pages).size !== pages.length
+  if (!isList(pages) || !pages.length || new Set(pages).size !== pages.length
     || pages.some(p => !Number.isInteger(p) || p < 1 || p > slides.length)) throw new Error('请选择有效的演示文稿页码。');
   const ids = pages.map(page=>slides[page-1]!.id);
   const parts = initial ? entries : pptxClipboardParts(ast,entries,ids);
@@ -63,7 +64,7 @@ export function assemblePresentation(groups: readonly PageGroup[], signal?: Abor
 // An explicit picture presentation has its own blank master and transaction history.
 // Never replace the current session's native shapes or retain its hidden text/notes.
 export function picturePresentation(source: PresentationSnapshot, pages: readonly number[], images: readonly string[], signal?: AbortSignal) {
-  if (!Array.isArray(pages) || !pages.length || !Array.isArray(images) || images.length !== pages.length ||
+  if (!isList(pages) || !pages.length || !isList(images) || images.length !== pages.length ||
       pages.some(n=>!Number.isSafeInteger(n) || n<1 || n>source.presentation.slides.length) ||
       images.some(data=>typeof data!=='string' || !data.startsWith('iVBORw0KGgo'))) {
     throw new Error('请选择对应的演示页面与 PNG 图片。');

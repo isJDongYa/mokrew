@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { pptxSlideSchedule } from '@mokrew/pptx-shared/pptx-timeline';
 import type { Shape, Slide } from './agentView.js';
 
@@ -17,7 +18,7 @@ function isEventRecord(value: unknown): value is Fields {
 }
 
 function triggerHistory(events: unknown, at: number, branches: ReadonlySet<string>) {
-  if (!Array.isArray(events) || events.length > 512) throw new TypeError('放映查询需要明确的触发历史，最多 512 项。');
+  if (!isList(events) || events.length > 512) throw new TypeError('放映查询需要明确的触发历史，最多 512 项。');
   const gates = new Map<string,number>([['click:0',0]]);
   const completed = new Map<string,number>();
   const history: Event[] = [];

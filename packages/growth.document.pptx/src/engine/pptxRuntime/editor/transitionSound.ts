@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlPackageRelationship, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { posix } from 'node:path';
@@ -17,7 +18,7 @@ export function editPptxTransitionSound(ast: PresentationSnapshot, command: Pres
   const slide = slides.find(({ id }: { id: string }) => id === command.slideId);
   if (!slide) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const { action } = command;
-  if (action !== null && (!action || typeof action !== 'object' || Array.isArray(action))) {
+  if (action !== null && (!action || typeof action !== 'object' || isList(action))) {
     throw new TypeError('PPTX transition sound action must be an object or null');
   }
   const previous = slide.transitionMarkup ?? emptyPptxTransitionMarkup(ast, slide);

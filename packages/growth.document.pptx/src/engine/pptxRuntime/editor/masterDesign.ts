@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type {DesignPart} from '../presentation/presentationModel.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot, PresentationTheme } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
@@ -548,7 +549,7 @@ const fontTokens = new Map<string, keyof NonNullable<PresentationTheme['fonts']>
 
 export function refreshProjectedFontFaces<T>(value: T, fonts: NonNullable<PresentationTheme['fonts']>): T {
   if (!value || typeof value !== 'object') return value;
-  const clone = () => Array.isArray(value) ? Object.assign([], value) : { ...value };
+  const clone = () => isList(value) ? Object.assign([], value) : { ...value };
   let next: (T & object) | undefined;
   for (const key in value) {
     if (!Object.hasOwn(value, key) || ['meta', 'source', 'placeholderSources'].includes(key)) continue;

@@ -7,7 +7,7 @@ import { rasterizeWordSvg, wordVectorColor } from './word-vector-icon.js';
 import { paintPictureStyle, pictureStyleTool, pictureStyleMenus, pictureCamera } from './word-picture-style.js';
 import { cm, pts, flag, unit, wordCentimeters, wordLauncher, openWordSettings, type Values } from './word-settings.js';
 import { element, icon } from '@mokrew/workbench/ui/elements';
-import { numeric, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import type { WordWorkbench } from './word-workbench.js';
 
@@ -355,7 +355,7 @@ export function wordPictureWrapActions(view: WordWorkbench, picture: Fields, rad
   const tools = view.tools;
   const anchor = object(picture.anchor);
   const drawingId = stringValue(picture.drawingId);
-  const authored = Array.isArray(object(anchor.polygon).points) || !!view.canRestoreWordOutline?.(drawingId);
+  const authored = isList(object(anchor.polygon).points) || !!view.canRestoreWordOutline?.(drawingId);
   const sample=()=>authored?undefined:tightPictureOutline(view.wordPictureImage?.(drawingId),picture);
   const outline = authored || !!sample();
   const modes = [
@@ -884,7 +884,7 @@ export function mountWordDrawingControls(frame: HTMLElement, surface: HTMLElemen
         event.stopPropagation();
         if (moved) preview(event, start, bounds);
         stop();
-        if (moved) void commit().catch(error => { reset(); edit?.failed(error) });
+        if (moved) void commit().catch((error: unknown) => { reset(); edit?.failed(error) });
       }, { signal, capture: true });
       for (const type of ['pointercancel', 'lostpointercapture'] as const) handle.addEventListener(type, abort, { signal });
       window.addEventListener('blur', abort, { signal });

@@ -924,7 +924,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           noteHeight:reserved, collapsed,
         }, style.keepLines === true, delta => {
           const next = index + delta;
-          if (!flow[next] || flow[next]!.before || object(flow[next - 1]!.block.paragraphFormat).keepWithNext !== true) return;
+          if (!flow[next] || flow[next].before || object(flow[next - 1]!.block.paragraphFormat).keepWithNext !== true) return;
           return measure(next);
         });
         if (relaxed !== undefined) decision('keep-next-relaxed',node,relaxed);
@@ -1131,7 +1131,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         // Re-measure edited tables first, including auto-fit widths. If one
         // width changes, all affected group plans become invalid.
         const old=canRestoreRows && !expanded.has(last) && checkpoint('r/'+index+'/'+rowIndex,[
-          Boolean(table),repeat,end,rowSources!.slice(rowIndex,end),
+          Boolean(table),repeat,end,rowSources.slice(rowIndex,end),
           [...measurements.values()].map(rows=>{
             const m=rows[index]!;
             return [m.tableGeometry,m.rows.slice(0,repeat),m.rows.slice(rowIndex,end)];

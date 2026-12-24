@@ -1,5 +1,5 @@
 export { pptxSeriesColors, chartTypes, newPptxChartSpec, type PptxNewChart } from './pptx-chart-specification.js';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { isList, numbers, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 export const pptxChartTypes = ['bar','horizontal','line','radar','stock','area','combo','pie','scatter','bubble'] as const;
 export type PptxChartType = typeof pptxChartTypes[number];
@@ -16,35 +16,43 @@ export function pptxChartType(chart: Fields): string {
 // plot family must not silently drop series or guess which column contains X.
 export function pptxChartRestriction(chart: Fields, target: PptxChartType): ChartTypeRestriction | undefined {
   const appearance = object(chart.chartAppearance);
-  if (Array.isArray(appearance.hiddenSeries) && appearance.hiddenSeries.length) return 'hidden';
+  if (isList(appearance.hiddenSeries) && appearance.hiddenSeries.length) return 'hidden';
   if (!appearance.plot || !chart.canChangeChartType) return 'source';
   if (target === 'bar' || target === 'line') return;
   const series = records(chart.series);
   const raw = series[0]?.categories;
-  const categories: readonly unknown[] = Array.isArray(raw) ? raw : [];
-  if (!categories.length || series.some(s => !Array.isArray(s.values)
-    || s.values.length !== categories.length || !Array.isArray(s.categories)
+  const categories: readonly unknown[] = isList(raw) ? raw : [];
+  if (!categories.length || series.some(s => !isList(s.values)
+    || s.values.length !== categories.length || !isList(s.categories)
     || s.categories.length !== categories.length || s.categories.some((x,i) => x !== categories[i]))) return 'categories';
   const axes = records(chart.axes);
   if (axes.length !== 2 || !axes.some(axis => axis.type === 'category' || axis.type === 'date')
-    || !axes.some(axis => axis.type === 'value') || !Array.isArray(chart.plotAxisIds) || chart.plotAxisIds.length !== 2) return 'source';
+    || !axes.some(axis => axis.type === 'value') || !isList(chart.plotAxisIds) || chart.plotAxisIds.length !== 2) return 'source';
   if (appearance.labels || appearance.dataTable || appearance.hiddenDataTable
     || records(appearance.series).some(item => item.trend || item.complexTrend || item.errors
       || item.complexErrors || item.labels || item.marker || item.pointMarkers || item.pointColors || item.pointPaints)) return 'features';
   if (target === 'combo' && series.length < 2) return 'combo';
   if (target === 'radar' && categories.length < 3) return 'radar';
-  if (target === 'pie' && (series.length !== 1 || !Array.isArray(series[0]?.values)
-    || series[0].values.some(v => !Number.isFinite(v) || v < 0) || !series[0].values.some(v => v > 0))) return 'pie';
+  if (target === 'pie' && (series.length !== 1 || !numbers(series[0]?.values)
+    || series[0].values.some(v => v < 0) || !series[0].values.some(v => v > 0))) return 'pie';
   if (target === 'stock' || target === 'scatter' || target === 'bubble') {
-    if (categories.some(value => !String(value).trim() || !Number.isFinite(Number(value)))
-      || series.some(s => !Array.isArray(s.values) || !s.values.every(Number.isFinite)
-        || !['numRef','numLit'].includes(stringValue(object(object(s.sources).categories).kind)))) return target;
-    if (target === 'stock') {
-      const [high,low,close] = series.map(s => s.values as number[]);
-      if (series.length !== 3 || !high || !low || !close || high.some((v,i) => v < close[i]! || low[i]! > close[i]!)) return 'stock';
+    if (categories.some(value => !String(value).trim() || !Number.isFinite(Number(value)))) return target;
+    const columns: number[][] = [];
+    for (const s of series) {
+      if (!numbers(s.values) || !['numRef','numLit'].includes(stringValue(object(object(s.sources).categories).kind))) return target;
+      columns.push(s.values);
     }
-    if (target === 'bubble' && (series.length !== 2 || !Array.isArray(series[1]?.values)
-      || series[1].values.some(v => v < 0) || !series[1].values.some(v => v > 0))) return 'bubble';
+    if (target === 'stock') {
+      const [high,low,close] = columns;
+      if (columns.length !== 3 || !high || !low || !close) return 'stock';
+      for (const [i,price] of close.entries()) {
+        const upper = high[i], lower = low[i];
+        if (upper === undefined || lower === undefined || upper < price || lower > price) return 'stock';
+      }
+    }
+    const sizes = columns[1];
+    if (target === 'bubble' && (columns.length !== 2 || !sizes
+      || sizes.some(v => v < 0) || !sizes.some(v => v > 0))) return 'bubble';
   }
 }
 
@@ -82,7 +90,8 @@ export function pptxChartPreview(chart: Fields, target: PptxChartType): Fields {
     const sizes = target === 'bubble' ? series[1] : undefined;
     const points = (sizes ? series.slice(0,1) : series).map(s => {
       const { categories, values, ...sources } = object(s.sources);
-      return Object.freeze({ ...s, xValues:Object.freeze((s.categories as string[]).map(Number)),
+      if (!isList(s.categories)) throw new TypeError('Missing chart categories');
+      return Object.freeze({ ...s, xValues:Object.freeze(s.categories.map(Number)),
         ...(sizes ? { bubbleSizes:sizes.values, ...(sizes.valueFormula ? { bubbleFormula:sizes.valueFormula } : {}) } : {}),
         sources:Object.freeze({ ...sources, xValues:categories, yValues:values,
           ...(sizes ? { bubbleSizes:object(sizes.sources).values } : {}) }) });

@@ -65,7 +65,7 @@ export function createSlideTextRecovery(cursor: SlideEditorCursor, host: Recover
         const save = async () => write(draft.paragraphs, { address, key });
         const result = save().then(() => {
           if (initial) forgetSlideTextDraft(initial);
-        }, error => {
+        }, (error: unknown) => {
           // A newer recovery can already exist when a delayed write rejects.
           if (drafts.get(key) === initial) retainDraft(draft);
           throw error;

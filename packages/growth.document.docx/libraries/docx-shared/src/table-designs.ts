@@ -37,7 +37,7 @@ export function resolveTableDesign(rows:number,columns:number,design?:TablePaint
 export function tablePaint({accent,pattern}:TablePaint){
   const rgb=[1,3,5].map(i=>parseInt(accent.slice(i,i+2),16));
   const fade=(strength:number)=>'#'+rgb.map(n=>Math.round(255-(255-n)*strength).toString(16).padStart(2,'0')).join('').toUpperCase();
-  const dark=rgb.reduce((sum,n,i)=>sum+[.2126,.7152,.0722][i]!*(n/255<=.04045?n/3294.6:((n/255+.055)/1.055)**2.4),0)<.18;
+  const dark=rgb.reduce((sum,n,i)=>sum+(i === 0 ? .2126 : i === 1 ? .7152 : .0722)*(n/255<=.04045?n/3294.6:((n/255+.055)/1.055)**2.4),0)<.18;
   const tint=fade(.17),pale=fade(.07);
   const rows=pattern!=='columns',columns=!['rules','header','light','ledger'].includes(pattern);
   const edge=pattern==='matrix'?'#FFFFFF':fade(.58);

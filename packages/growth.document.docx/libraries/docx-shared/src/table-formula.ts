@@ -1,9 +1,10 @@
+import { isList } from './fields.js';
 import { wordNumberPicture, wordResultSwitch } from './field-format.js';
 export { wordNumberPicture, wordResultSwitch } from './field-format.js';
 // Word field expressions use a bounded numeric grammar and read only the supplied AST.
-type Block = {type?:unknown; id?:unknown; text?:unknown; rows?:unknown; columnWidths?:unknown};
-type Cell = { blocks?:Block[]; colSpan?:number; verticalMerge?:string; gridColumnIndex?:number };
-type Row = { cells?:Cell[]; gridBefore?:number; gridAfter?:number };
+type Block = {type?:unknown; id?:unknown; text?:unknown; rows?:readonly Row[]; columnWidths?:unknown};
+type Cell = { blocks?:readonly Block[]; colSpan?:number; verticalMerge?:string; gridColumnIndex?:number };
+type Row = { cells?:readonly Cell[]; gridBefore?:number; gridAfter?:number };
 type Anchor = {cell:Cell; row:number; column:number; right:number; bottom:number};
 type Grid = {rows:Anchor[][]; width:number};
 type Location = Anchor & {grid:Grid};
@@ -12,10 +13,10 @@ const grids=new WeakMap<Block,Grid>();
 // Keep one interval per physical cell. Never allocate a rectangular array
 // from a document's gridSpan. Continuations share their visible anchor and
 // must agree with the previous row's start column and width.
-function logicalGrid(table:Block, rows:Row[]):Grid {
+function logicalGrid(table:Block, rows:readonly Row[]):Grid {
   const cached=grids.get(table);
   if (cached) return cached;
-  let width=Array.isArray(table.columnWidths) ? table.columnWidths.length : 0;
+  let width=isList(table.columnWidths) ? table.columnWidths.length : 0;
   const grid:Anchor[][]=[];
   let previous=new Map<number,Anchor>();
   for (const [row,record] of rows.entries()) {
@@ -55,14 +56,14 @@ function logicalGrid(table:Block, rows:Row[]):Grid {
 
 function locate(blocks:readonly Block[], paragraphId:string):Location|undefined {
   for (const block of blocks) {
-    if (block.type!=='table'||!Array.isArray(block.rows)) continue;
-    const rows=block.rows as Row[];
+    const rows=block.rows;
+    if (block.type!=='table' || !rows || !isList(rows)) continue;
     for (const [r,row] of rows.entries()) for (const [i,cell] of (row.cells??[]).entries()) {
       const children=cell.blocks??[];
       if (children.some(item=>item.id===paragraphId)) {
         const grid=logicalGrid(block,rows);
-        const anchor=grid.rows[r]![i]!;
-        if (anchor.cell!==cell) fail('#REF!'); // hidden continuation is not an editing target
+        const anchor=grid.rows[r]?.[i];
+        if (!anchor || anchor.cell!==cell) fail('#REF!'); // hidden continuation is not an editing target
         return {...anchor,grid};
       }
       const nested=locate(children,paragraphId);
@@ -93,7 +94,8 @@ type Context = {
   paragraph?:(id:string,text:string)=>string;
   bookmark?:(name:string)=>string|undefined;
 };
-type FormulaError = '#DIV/0!' | '#VALUE!' | '#REF!' | '#NUM!' | '#NAME?' | '#CIRC!';
+const errors = ['#DIV/0!', '#VALUE!', '#REF!', '#NUM!', '#NAME?', '#CIRC!'] as const;
+type FormulaError = typeof errors[number];
 class InvalidFormula extends Error {
   readonly code:FormulaError;
   constructor(code:FormulaError) { super(code); this.code=code; }
@@ -102,7 +104,7 @@ function fail(code:FormulaError):never { throw new InvalidFormula(code); }
 function finite(value:number) { return Number.isFinite(value) ? value : fail('#NUM!'); }
 function scalar(value:Result) {
   if (!Array.isArray(value)) return value;
-  return value.length===1 ? value[0]! : fail('#VALUE!');
+  return value.length===1 && value[0]!==undefined ? value[0] : fail('#VALUE!');
 }
 function numeric(text:string) {
   if (!/^[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)$/u.test(text)) return undefined;
@@ -125,11 +127,12 @@ function binary(op:string,a:number,b:number) {
   }
 }
 function calculate(name:string, args:Term[]):number {
-  if (name==='DEFINED' && args.length===1) {
-    try { scalar(args[0]!()); return 1; }
+  const [first, second, third] = args;
+  if (name==='DEFINED' && args.length===1 && first) {
+    try { scalar(first()); return 1; }
     catch (error) { if (error instanceof InvalidFormula) return 0; throw error; }
   }
-  if (name==='IF' && args.length===3) return scalar(args[scalar(args[0]!())?1:2]!());
+  if (name==='IF' && args.length===3 && first && second && third) return scalar(scalar(first()) ? second() : third());
   const values=args.flatMap(arg=>arg());
   const n=values.length;
   if (name==='COUNT') return n;
@@ -143,15 +146,16 @@ function calculate(name:string, args:Term[]):number {
     case 'AND':return Number(values.every(Boolean));
     case 'OR':return Number(values.some(Boolean));
   }
-  const a=values[0]!, b=values[1]!;
+  const [a,b]=values;
+  if (a===undefined) fail('#VALUE!');
   if(n===1) {
     if(name==='ABS') return Math.abs(a);
     if(name==='SIGN') return Math.sign(a);
     if(name==='INT') return Math.trunc(a);
     if(name==='NOT') return Number(!a);
   }
-  if(n===2 && name==='MOD') return b===0 ? fail('#DIV/0!') : a%b;
-  if(n===2 && name==='ROUND') {
+  if(n===2 && b!==undefined && name==='MOD') return b===0 ? fail('#DIV/0!') : a%b;
+  if(n===2 && b!==undefined && name==='ROUND') {
     if (!Number.isInteger(b) || Math.abs(b)>100) fail('#NUM!');
     // Shift the decimal exponent before rounding, including negative ties.
     const shift=(v:number,offset:number)=>{
@@ -165,9 +169,9 @@ function calculate(name:string, args:Term[]):number {
 
 function coordinates(token:string) {
   const match=/^([A-Z]*)([1-9]\d*)?$/u.exec(token);
-  if (!match || !token) fail('#REF!');
+  if (!match || match[1]===undefined || !token) fail('#REF!');
   let column=0;
-  for(const letter of match[1]!) column=column*26+letter.charCodeAt(0)-64;
+  for(const letter of match[1]) column=column*26+letter.charCodeAt(0)-64;
   return {column:column-1,row:match[2]?Number(match[2])-1:-1};
 }
 function bounds(location:Location,from:string,to?:string) {
@@ -205,7 +209,8 @@ export function evaluateWordFormula(blocks:readonly Block[],paragraphId:string,i
     while(pattern.lastIndex<source.length) {
       const item=pattern.exec(source);
       if(!item) return {...answer,unsupportedFormat:true};
-      const value=item[2]?.replace(/\\(["\\])/gu,'$1')??item[3]!;
+      const value=item[2]?.replace(/\\(["\\])/gu,'$1')??item[3];
+      if(value===undefined) return {...answer,unsupportedFormat:true};
       if(item[1]==='#')format=value;
       else modifiers.push(value);
     }
@@ -219,6 +224,7 @@ export function evaluateWordFormula(blocks:readonly Block[],paragraphId:string,i
       if (!location) fail('#REF!');
       scope.target=wordTableCellAddress(location.row,location.column);
     }
+    const owner=location.cell;
     const [r1,c1,r2,c2]=bounds(location,from,to);
     remaining-=(r2-r1+1)*(c2-c1+1);
     if (remaining<0) fail('#NUM!');
@@ -240,7 +246,7 @@ export function evaluateWordFormula(blocks:readonly Block[],paragraphId:string,i
       if (typeof block.id==='string') answer.paragraphs.add(block.id);
     if (cells.size) ranges.push(wordTableCellAddress(r1,c1)+(to||cells.size!==1||/^(ABOVE|BELOW|LEFT|RIGHT)$/u.test(from)?':'+wordTableCellAddress(r2,c2):''));
     return ()=>{
-      if (cells.has(location!.cell)) fail('#CIRC!');
+      if (cells.has(owner)) fail('#CIRC!');
       const values:number[]=[];
       for (const [cell,anchor] of cells) {
         const record=(kind:FormulaCell['kind'])=>{
@@ -251,7 +257,8 @@ export function evaluateWordFormula(blocks:readonly Block[],paragraphId:string,i
           return typeof block.id==='string' && context.paragraph ? context.paragraph(block.id,current) : current;
         }).join(' ').trim();
         if (!content) { record('blank'); scope.blank++; continue; }
-        if (/^#(?:DIV\/0!|VALUE!|REF!|NUM!|NAME\?|CIRC!)$/u.test(content)) {record('error'); fail(content as FormulaError)}
+        const error=errors.find(code=>code===content);
+        if (error) {record('error'); fail(error)}
         const value=numeric(content);
         if (value===undefined) { record('text'); scope.text++ }
         else { record('number'); scope.numeric++; values.push(value); }
@@ -260,12 +267,12 @@ export function evaluateWordFormula(blocks:readonly Block[],paragraphId:string,i
     };
   }
   try {
-    const input=body!.trim(), tokens:string[]=[];
+    const input=body.trim(), tokens:string[]=[];
     const lexer=/\s*(<=|>=|<>|\d+(?:\.\d*)?|\.\d+|[\p{L}_][\p{L}\p{N}_]*|[+*/^%=<>()\-:,;])/uy;
     for(let index=0;index<input.length;index=lexer.lastIndex) {
       const token=lexer.exec(input);
-      if (!token || tokens.length>=512) fail('#VALUE!');
-      tokens.push(token[1]!.toUpperCase());
+      if (!token?.[1] || tokens.length>=512) fail('#VALUE!');
+      tokens.push(token[1].toUpperCase());
     }
     let index=0;
     function consume(token:string) {
@@ -280,7 +287,7 @@ export function evaluateWordFormula(blocks:readonly Block[],paragraphId:string,i
     const describe=(term:Term,token:string,operands:Term[])=>{
       if (!terms) return;
       terms.set(term,nodes.length);
-      nodes.push({token,operands:operands.map(input=>terms.get(input)!)});
+      nodes.push({token,operands:operands.map(input=>terms.get(input)??fail('#VALUE!'))});
     };
     function expression(level:number,depth:number):Term {
       if (depth>48) fail('#NUM!');
@@ -337,7 +344,7 @@ export function evaluateWordFormula(blocks:readonly Block[],paragraphId:string,i
     }
     const term=expression(1,0);
     if (index!==tokens.length) fail('#VALUE!');
-    if (terms) answer.syntax={root:terms.get(term)!,nodes};
+    if (terms) answer.syntax={root:terms.get(term)??fail('#VALUE!'),nodes};
     scope.range=ranges.join(',');
     answer.details=scope;
     const value=scalar(term());

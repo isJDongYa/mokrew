@@ -438,7 +438,7 @@ function chartLabels(host: OoxmlXmlElement) {
         const data: {hidden?: boolean; showValue?:boolean; showCategory?:boolean; showSeries?:boolean; position?:string; separator?:string} = {};
         for (const [field, key] of [['hidden','delete'], ['showValue','showVal'], ['showCategory','showCatName'], ['showSeries','showSerName']] as const) {
             const flag = booleanValue(child(node, key));
-            if (flag !== undefined) data[field!] = flag;
+            if (flag !== undefined) data[field] = flag;
         }
         const position = valueOf(child(node, 'dLblPos'));
         if (position) data.position = position;

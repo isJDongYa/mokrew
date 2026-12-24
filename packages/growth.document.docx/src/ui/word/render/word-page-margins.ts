@@ -1,6 +1,6 @@
 import type { WordPageState } from './word-continuation.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, type Fields } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, type Fields } from '@mokrew/contracts/field-values';
 import { predefinedWordPageBorder } from '../../word-page-art-borders.js';
 
 type Paper = {
@@ -164,7 +164,7 @@ function bodyColumns(paper: Paper, sections: Map<unknown, Fields>): TextColumns[
 
 export function paintWordPageMargins(word: Fields, papers: readonly Paper[], viewport: HTMLElement, loadImage?: BorderImage,
   resume?:WordPageState, checkpoint?:WordPageState): void {
-  const sections = new Map((Array.isArray(word.sections) ? word.sections.map(object) : []).map(section => [section.id, section]));
+  const sections = new Map((isList(word.sections) ? word.sections.map(object) : []).map(section => [section.id, section]));
   const retained=resume?.numbering.lines;
   const countedTables = new Set<string>(retained?.countedTables);
   const section=retained && sections.get(retained.sectionId);

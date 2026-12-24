@@ -1,6 +1,6 @@
 import { element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import { type Fields, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { isList, type Fields, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { cm, openWordSettings, opt, type Values } from './word-settings.js';
 import { wordStyleTemplates } from './word-style-controls.js';
@@ -23,7 +23,7 @@ export function openWordThesis(tools:OfficeTools,anchor:HTMLElement,word:Fields,
     const data=localStorage.getItem(key);
     if(!data)return [];
     const rows:unknown=JSON.parse(data);
-    if(!Array.isArray(rows))throw new Error(label(['本机模板清单无效。','Invalid local template list.']));
+    if(!isList(rows))throw new Error(label(['本机模板清单无效。','Invalid local template list.']));
     return rows.map(row=>{
       const {school,major,style}=object(row);
       if(!valid(school)||!valid(major)||typeof style!=='string')
@@ -96,8 +96,8 @@ function thesisPreview(tools:OfficeTools,word:Fields,sample:ReturnType<typeof wo
   const paragraphs=body.filter(visible);
   const lead=body.slice(0,typeof first?.endBlockIndex==='number'?first.endBlockIndex:body.length).filter(visible);
   const tables=[...records(word.contentsTables),...records(word.manualContents)];
-  const owners=new Set(tables.flatMap(tab=>Array.isArray(tab.ownerParagraphIds)?tab.ownerParagraphIds:
-    Array.isArray(tab.paragraphIds)?tab.paragraphIds:[]));
+  const owners=new Set(tables.flatMap(tab=>isList(tab.ownerParagraphIds)?tab.ownerParagraphIds:
+    isList(tab.paragraphIds)?tab.paragraphIds:[]));
   const contents=paragraphs.filter(b=>owners.has(b.id));
   const headings=paragraphs.filter(b=>!owners.has(b.id)&&typeof b.outlineLevel==='number'&&b.outlineLevel<3);
   const sources=records(object(word.bibliography).sources);

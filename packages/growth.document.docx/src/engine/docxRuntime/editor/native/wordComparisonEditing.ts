@@ -90,17 +90,17 @@ export function writeWordComparisonEdits(context: WordAstContext, edits: WordCom
             }, trackChanges);
             continue;
         }
-        if (edit.start < 0 || edit.end < edit.start || edit.end > wordVisibleTextLength(paragraph!)) {
+        if (edit.start < 0 || edit.end < edit.start || edit.end > wordVisibleTextLength(paragraph)) {
             throw new RangeError('DOCX comparison edit is outside its paragraph');
         }
-        const prefix = splitWordChildrenAtOffset(context, paragraph!.children, edit.start);
+        const prefix = splitWordChildrenAtOffset(context, paragraph.children, edit.start);
         const middle = splitWordChildrenAtOffset(context, prefix.after, edit.end - edit.start);
         const modified = edit.runs.map(run => createEditableRunNode(context, run));
         if (!middle.before.filter(item => item.kind === 'element').every(textOnly)) {
             throw new Error('DOCX comparison replacement overlaps protected content');
         }
         const deleted = trackChanges ? middle.before.filter(textOnly).map(run => deletedWordRun(context, run)) : [];
-        paragraph!.children = [...prefix.before, ...(deleted.length ? [revision('del', deleted)] : []),
+        paragraph.children = [...prefix.before, ...(deleted.length ? [revision('del', deleted)] : []),
             ...(trackChanges && modified.length ? [revision('ins', modified)] : modified), ...middle.after];
     }
 
@@ -118,9 +118,9 @@ export function writeWordComparisonEdits(context: WordAstContext, edits: WordCom
                     const attr = created.attributes.find(a => a.name.localName === 'paraId');
                     if (!attr) throw new Error('Tracked paragraph moves require a stable paragraph ID');
                     attr.value = newId(edit.paragraphId).split(':').at(-1)!;
-                    markParagraph(paragraph!, 'del');
+                    markParagraph(paragraph, 'del');
                 } else {
-                    const source = context.body.children.indexOf(paragraph!);
+                    const source = context.body.children.indexOf(paragraph);
                     if (source < 0) throw new Error('DOCX comparison duplicate move');
                     context.body.children.splice(source, 1);
                     created = paragraph;

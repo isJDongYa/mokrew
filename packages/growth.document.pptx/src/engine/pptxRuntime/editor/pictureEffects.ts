@@ -90,8 +90,8 @@ export function editPptxPictureEffectMarkup(markup: PictureEffectMarkup, command
       setOoxmlAttribute(node, ooxmlName('', key, ''), value ? String(value) : undefined);
     }
     if (values.bright === previous.bright && values.contrast === previous.contrast) return markup;
-    if (existing && node.attributes!.every(({ name }: { name: { namespaceUri: string } }) => name.namespaceUri === OOXML_NAMESPACE.xmlns)
-      && !node.children!.some(({ kind }: { kind: string }) => kind === 'element')) {
+    if (existing && node.attributes.every(({ name }: { name: { namespaceUri: string } }) => name.namespaceUri === OOXML_NAMESPACE.xmlns)
+      && !node.children.some(({ kind }: { kind: string }) => kind === 'element')) {
       replacements.set(existing.node, undefined);
       return updatePptxPictureEffectMarkup(markup, replacements);
     }

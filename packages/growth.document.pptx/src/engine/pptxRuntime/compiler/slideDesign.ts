@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlXmlAttribute, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { posix as path } from 'node:path';
@@ -404,7 +405,7 @@ export function writePptxSlideDesign(previous: Map<string, Uint8Array>, ast: Pre
     const master = required(inspection.parts.slideMasters, command.masterPartPath, 'slide master');
     const theme = rels(master.partPath).find(relation => relation.type === type('theme'));
     if (!theme) throw new Error('PPTX master has no theme palette');
-    if (!command.colors || typeof command.colors !== 'object' || Array.isArray(command.colors)) {
+    if (!command.colors || typeof command.colors !== 'object' || isList(command.colors)) {
       throw new TypeError('PPTX theme colors must be an object');
     }
     const document = load(theme.resolvedTarget);

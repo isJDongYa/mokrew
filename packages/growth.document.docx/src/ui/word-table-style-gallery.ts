@@ -1,7 +1,7 @@
 import { resolveWordThemeColor, type WordThemeColors } from '@mokrew/docx-shared/theme-tone';
 import { tableStylePresets, standardTablePresets, otherTablePresets } from './word-table-presets.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { type Fields, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { isList, type Fields, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type Paint = { fill?: string; edge?: string };
@@ -81,7 +81,7 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
       const rowLook = exception ? object(exception) : undefined;
       items.forEach((cell,x)=>{
         const col=numeric(cell.gridColumnIndex);
-        const last=Array.isArray(table.columnWidths) && table.columnWidths.length
+        const last=isList(table.columnWidths) && table.columnWidths.length
           ? col + (numeric(cell.colSpan) || 1) === table.columnWidths.length
           : x===items.length-1 && !row.gridAfter;
         cells.set(stringValue(cell.id),{cell,paint:paint(y,col,y===rows.length-1,last,rowLook)});

@@ -239,8 +239,8 @@ export function mountSlideMove(node: HTMLElement, surface: HTMLElement, slide: F
       const spacing = object(settings.gridSpacing);
       function layout(members: typeof moving) {
         const edges = (axis: MoveAxis): MoveEdges[MoveAxis] => {
-          const a = Math.min(...members.map(item => item.edges[axis][0]!));
-          const b = Math.max(...members.map(item => item.edges[axis][2]!));
+          const a = Math.min(...members.map(item => item.edges[axis][0]));
+          const b = Math.max(...members.map(item => item.edges[axis][2]));
           return [a, (a + b) / 2, b];
         };
         const selectedEdges: MoveEdges = { x: edges('x'), y: edges('y') };
@@ -329,7 +329,7 @@ export function mountSlideMove(node: HTMLElement, surface: HTMLElement, slide: F
         }
         if (axis) {
           const fixedAxis = axis === 'x' ? 'y' : 'x';
-          const position = (selectedEdges[fixedAxis][1]! + offset[fixedAxis]) / limits[fixedAxis] * 100 + '%';
+          const position = (selectedEdges[fixedAxis][1] + offset[fixedAxis]) / limits[fixedAxis] * 100 + '%';
           axisGuide.dataset.orientation = fixedAxis === 'x' ? 'vertical' : 'horizontal';
           axisGuide.style.left = fixedAxis === 'x' ? position : '';
           axisGuide.style.top = fixedAxis === 'y' ? position : '';
@@ -353,8 +353,8 @@ export function mountSlideMove(node: HTMLElement, surface: HTMLElement, slide: F
         }
         if (!copying) previewFollowingSlideConnectors(surface, movingNodes);
         geometryChanged();
-        const left = points.format((selectedEdges.x[0]! + offset.x) / 12_700);
-        const top = points.format((selectedEdges.y[0]! + offset.y) / 12_700);
+        const left = points.format((selectedEdges.x[0] + offset.x) / 12_700);
+        const top = points.format((selectedEdges.y[0] + offset.y) / 12_700);
         readout.show('X ' + left + ' · Y ' + top + ' pt', event, false, copying);
         if (scrolled) preview(() => paint(event, preview));
       }

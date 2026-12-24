@@ -275,7 +275,7 @@ export function pictureReplacementEdits(ast: PresentationSnapshot, { slideId, sh
   }
   const ref = { slideId, shapeId };
   const edits = [];
-  if (image!.fillMode !== 'stretch') edits.push({ kind:'presentation.setImageFillMode', ...ref, fillMode:'stretch' });
+  if (image.fillMode !== 'stretch') edits.push({ kind:'presentation.setImageFillMode', ...ref, fillMode:'stretch' });
   const crop = { left:0, top:0, right:0, bottom:0 };
   const aspect = (bounds.width / bounds.height) / (naturalSize.width / naturalSize.height);
   if (replacementMode === 'fit') {

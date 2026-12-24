@@ -1,3 +1,4 @@
+import { object, isList } from '@mokrew/contracts/field-values';
 import type { BibliographySource, WordBibliography } from '../wordBibliography.js';
 import { fieldDependencies } from './fieldDependencies.js';
 
@@ -318,12 +319,12 @@ export function readDocxAgentObjects(word: DocxAgentObjectWord, scope: DocxObjec
     }
     const control = requireObject(controls, id, item => item.contentControlId, scope);
     const options = page(control.listItems ?? [], offset, limit);
-    const members = Array.isArray(control.memberIds) ? page(control.memberIds, offset, limit) : undefined;
-    const extension = (control.webExtension as Fields|undefined)?.bindings;
-    const links = Array.isArray(extension) ? page(extension,offset,limit) : undefined;
+    const members = isList(control.memberIds) ? page(control.memberIds, offset, limit) : undefined;
+    const extension = object(control.webExtension).bindings;
+    const links = isList(extension) ? page(extension,offset,limit) : undefined;
     const summary = summarizeControl(control);
     return { control: { ...summary,
-      ...(links ? {webExtension:{...summary.webExtension,bindings:links.items.map(link=>compact(link,['id','type','partPath'])),count:links.total}} : {}),
+      ...(links ? {webExtension:{...summary.webExtension,bindings:links.items.map(link=>compact(object(link),['id','type','partPath'])),count:links.total}} : {}),
       ...(members ? { members } : {}),
       binding: compact(control.dataBinding, ['storeItemId', 'xpath', 'prefixMappings', 'connected', 'matchedNodeCount', 'customXmlPartPath', 'value', 'storeItemChecksum', 'checksumStatus']),
     }, ...options, nextOffset: options.nextOffset ?? members?.nextOffset ?? links?.nextOffset,

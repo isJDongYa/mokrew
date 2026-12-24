@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { compactPptxFields as compact } from '../ast/dictionary.js';
 import type { PresentationTheme, PresentationDrawing } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -177,7 +178,7 @@ function parseTableStyleRegions(style: OoxmlXmlElement, theme: PresentationTheme
       const direct = parseLine(wrapper, themeWithAliases, 'ln', tableContext);
       const reference = readTableStyleReference(wrapper, 'lnRef', themeWithAliases)!;
       const format = themeFormatNodes.get(themeWithAliases);
-      const indexed = reference?.index! > 0 ? elementChildren(firstChild(format?.node, 'lnStyleLst'))[reference.index - 1] : undefined;
+      const indexed = reference?.index > 0 ? elementChildren(firstChild(format?.node, 'lnStyleLst'))[reference.index - 1] : undefined;
       const resolved = indexed && parseLine({ children:[indexed] },
         { ...themeWithAliases, placeholderColor:reference }, 'ln', withPptxPartRelationships(tableContext, format?.partPath));
       if (direct) return [[side, direct]];
@@ -243,7 +244,7 @@ function parseTableStyleFill(container: OoxmlXmlElement, theme: PresentationThem
 function parseTableStyleEffects(container: OoxmlXmlElement, theme: PresentationTheme) {
   const effectReference = readTableStyleReference(container, 'effectRef', theme)!;
   const format = theme && themeFormatNodes.get(theme);
-  const referenced = effectReference?.index! > 0
+  const referenced = effectReference?.index > 0
     ? elementChildren(firstChild(format?.node, 'effectStyleLst'))[effectReference.index - 1] : undefined;
   const direct = firstChild(container, 'effectLst') || firstChild(container, 'effectDag');
   const effectSource = direct ? container : referenced;
@@ -904,7 +905,7 @@ function alternateOlePicture(graphicData: OoxmlXmlElement | undefined, ole: Ooxm
   if (!matches(primary) || !matches(backup)) return;
   const pic = unique(backup, 'pic', p);
   if (!pic) return;
-  const blip = unique(unique(pic, 'blipFill', p), 'blip', graphicData!.name.namespaceUri);
+  const blip = unique(unique(pic, 'blipFill', p), 'blip', graphicData.name.namespaceUri);
   if (!blip || relationshipAttribute(blip, 'link')) return;
   const embed = relationshipAttribute(blip, 'embed');
   const relationship = embed && context.relationshipMap.get(embed);
@@ -1496,7 +1497,7 @@ function schemeFields(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && Reflect.getPrototypeOf(value) === Object.prototype;
 }
 function schemeTransforms(value: unknown): readonly ColorTransform[] {
-  if (!Array.isArray(value)) return [];
+  if (!isList(value)) return [];
   return value.filter((transform: unknown): transform is ColorTransform =>
     schemeFields(transform) && typeof transform.type === 'string' && typeof transform.amount === 'number');
 }
@@ -1504,7 +1505,7 @@ function schemeTransforms(value: unknown): readonly ColorTransform[] {
 export function projectPptxSchemeColors<T>(value: T, theme: PresentationTheme | undefined, placeholder?: string): T;
 export function projectPptxSchemeColors(value: unknown, theme: PresentationTheme | undefined, placeholder?: string): unknown {
   if (!value || typeof value !== 'object') return value;
-  if (Array.isArray(value)) {
+  if (isList(value)) {
     const items: readonly unknown[] = value;
     const next = items.map(item => projectPptxSchemeColors(item, theme, placeholder));
     return next.some((item, index) => item !== items[index]) ? Object.freeze(next) : value;

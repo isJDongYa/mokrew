@@ -1,4 +1,4 @@
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { ChartElement } from '@mokrew/document/drawing/slide-chart-scene';
 import { SelectionHistory } from '@mokrew/document/ui/selection-history';
 import { slideTargets } from './slide-canvas-controls.js';
@@ -34,7 +34,7 @@ function availableSlideSelection(page: Fields, selection: ObjectSelection, inclu
   const cellEnd = slideTableRange(owner, cell, selection.cellEnd) ? selection.cellEnd : undefined;
   let chart = owner?.type === 'chart' ? selection.chart : undefined;
   const appearance = obj(owner?.chartAppearance);
-  if (chart?.seriesIndex !== undefined && Array.isArray(appearance.hiddenSeries) && appearance.hiddenSeries.includes(chart.seriesIndex))
+  if (chart?.seriesIndex !== undefined && isList(appearance.hiddenSeries) && appearance.hiddenSeries.includes(chart.seriesIndex))
     chart = { kind: 'plot' };
   if (chart?.kind === 'legend' && !appearance.legend && !owner?.legend || chart?.kind === 'title' && appearance.titlePresent === false)
     chart = { kind: 'area' };

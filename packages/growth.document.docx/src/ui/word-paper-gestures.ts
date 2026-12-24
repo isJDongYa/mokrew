@@ -1,7 +1,7 @@
 import { wordPageStoryTarget } from './word-page-story.js';
 import { wordFragmentStart } from './word/render/word-paragraph-flow.js';
 import { wordParagraphSelection } from './word-paragraphs.js';
-import { object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
+import { isList, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import { inlineText } from '@mokrew/document/ui/document-inline';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { WordHistorySelection } from './word-paper-input.js';
@@ -37,10 +37,10 @@ export function bindWordGestures(context: WordEditingContext, wordEditing: Retur
     event.preventDefault();
     if (surfaces[from] === documentRoot) {
       const range = currentWordRange();
-      wordFocusBeforeTool = range ? { range, revision: context.document!.revision } : undefined;
+      wordFocusBeforeTool = range ? { range, revision: context.document.revision } : undefined;
     }
     if (next === documentRoot) {
-      const retained = wordFocusBeforeTool?.revision === context.document!.revision ? wordFocusBeforeTool.range : currentWordRange();
+      const retained = wordFocusBeforeTool?.revision === context.document.revision ? wordFocusBeforeTool.range : currentWordRange();
       wordFocusBeforeTool = undefined;
       if (!retained || !context.place(retained, true)) documentRoot.focus({ preventScroll: true });
       return;
@@ -94,8 +94,8 @@ export function bindWordGestures(context: WordEditingContext, wordEditing: Retur
     const paragraphId=target?.dataset.paragraph;
     if(!paragraphId)return;
     const current=context.model;
-    const table=list(current.manualContents).find(item=>Array.isArray(item.paragraphIds)&&item.paragraphIds.includes(paragraphId));
-    if(!table||table.locked||!Array.isArray(table.paragraphIds))return;
+    const table=list(current.manualContents).find(item=>isList(item.paragraphIds)&&item.paragraphIds.includes(paragraphId));
+    if(!table||table.locked||!isList(table.paragraphIds))return;
     const rank=table.paragraphIds.indexOf(paragraphId)+1;
     const content=text(list(current.blocks).find(b=>b.id===paragraphId)?.text);
     const tab=content.indexOf('\t');

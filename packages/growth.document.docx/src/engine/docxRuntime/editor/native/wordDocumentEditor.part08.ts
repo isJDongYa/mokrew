@@ -1,3 +1,4 @@
+import { isList as isArrayValue } from '@mokrew/contracts/field-values';
 import type {
   WordAstContext, WordCommand, WordDocumentEditCommand, WordInkBrushEdit, WordInkTarget, WordInkTraceEdit,
   WordLegacyDrawingTarget, WordPartChanges,
@@ -211,7 +212,7 @@ function updateWordDiagram(documentPartPath: string, context: WordAstContext, co
         changes.write(path,doc);
         return;
     }
-    if (!Array.isArray(command.nodes) || command.nodes.length < 1 || command.nodes.length > 10_000) {
+    if (!isArrayValue(command.nodes) || command.nodes.length < 1 || command.nodes.length > 10_000) {
         throw new TypeError('DOCX diagram edit must contain between 1 and 10,000 nodes');
     }
     const { document, root, dataPartPath } = openWordDiagram(documentPartPath, context, command.drawingId);
@@ -667,7 +668,7 @@ function validateWordInkEdit(brush: WordInkBrushEdit, traces: readonly WordInkTr
 }
 
 function validateInkTraces(traces: readonly WordInkTraceEdit[]) {
-    const isList:boolean = Array.isArray(traces);
+    const isList:boolean = isArrayValue(traces);
     if (!isList || traces.length < 1 || traces.length > 100_000) {
         throw new TypeError('DOCX ink must contain between 1 and 100000 traces');
     }
@@ -679,7 +680,7 @@ function validateInkTraces(traces: readonly WordInkTraceEdit[]) {
             throw new TypeError(`DOCX ink trace id is invalid or duplicated: ${trace.id}`);
         }
         ids.add(id);
-        const pointsList:boolean = Array.isArray(trace.points);
+        const pointsList:boolean = isArrayValue(trace.points);
         if (!pointsList || trace.points.length < 1)
             throw new TypeError('DOCX ink trace must contain at least one point');
         pointCount += trace.points.length;

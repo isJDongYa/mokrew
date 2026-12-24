@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { SlideDrawingTool } from './slide-canvas-controls.js';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { pptxInsertableConnectorPresets, pptxInsertableShapePresets } from '@mokrew/pptx-shared/pptx-drawing-presets';
@@ -133,7 +134,7 @@ const freeformPreview = { freeform: 'M 2,19 L 10,5 L 19,15 L 30,4', curve: 'M 2,
 function recentPresets(): string[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(recentKey) ?? '[]');
-    return Array.isArray(value) ? [...new Set(value.filter((id): id is string => typeof id === 'string' && insertable.has(id)))] : [];
+    return isList(value) ? [...new Set(value.filter((id): id is string => typeof id === 'string' && insertable.has(id)))] : [];
   } catch {
     return [];
   }

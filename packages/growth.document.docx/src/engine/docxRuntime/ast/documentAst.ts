@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { DocumentContent, DocumentContainer } from './wordPackage.js';
 import type { WordBlock, WordParagraph, WordTable, WordCell, WordRow, WordDrawing, WordChunk } from './wordModel.js';
 import type { WordSessionSnapshot } from '../wordTypes.js';
@@ -58,7 +59,7 @@ export function createDocxDocumentAst(container: DocumentContainer, mainPart: Do
 }
 
 export function assertDocxDocumentAst(ast: WordSessionSnapshot) {
-  if (!ast || ast.kind !== DOCX_DOCUMENT_AST_KIND || !ast.word || !Array.isArray(ast.word.blocks)) {
+  if (!ast || ast.kind !== DOCX_DOCUMENT_AST_KIND || !ast.word || !isList(ast.word.blocks)) {
     throw new TypeError('DOCX document AST is invalid');
   }
   assertDocxProjection(ast);

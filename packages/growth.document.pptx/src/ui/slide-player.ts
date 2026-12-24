@@ -1,5 +1,5 @@
 import { button, element, updateIconButton } from '@mokrew/workbench/ui/elements';
-import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { strings, isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 import type { SlideEditorCursor, SlideEditorHost } from './slide-editor-host.js';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
@@ -379,7 +379,7 @@ export function createSlidePlayer(deck: SlideEditorHost, cursor: SlideEditorCurs
         }
         playActionSound(action);
         if (action.kind === 'slide') {
-          if (Array.isArray(action.zoomSlideIds)) {
+          if (isList(action.zoomSlideIds)) {
             // Honor the active custom show's membership and hidden slides.
             const path=action.zoomSlideIds.map(id=>slides.findIndex(item=>item.id===id))
               .filter(index=>index>=0&&index!==current);
@@ -618,7 +618,7 @@ export function createSlidePlayer(deck: SlideEditorHost, cursor: SlideEditorCurs
       paused:()=>paused, pause, end:closeShow, thumbnail,
       nested:()=>!!parentShow, route:switchShow,
       routes:options.rehearsal||options.recording ? [] : list(base.customShows).map(route=>({
-        name:text(route.name),pages:Array.isArray(route.slideIds) ? slideShowPages(base, route.slideIds, cursor.slide) : [],
+        name:text(route.name),pages:strings(route.slideIds) ? slideShowPages(base, route.slideIds, cursor.slide) : [],
       })),
     });
     const saveFrame = button(local(['导出放映帧', 'Export slideshow frame']), () => app.act(async () => {

@@ -807,7 +807,7 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
       if (exportPdf) exportPdf.disabled = busy;
       pdf?.ready(!busy);
       if (exportImages) exportImages.disabled = busy;
-    }).catch(error => {
+    }).catch((error: unknown) => {
       if (source.get(key) === pending) source.delete(key);
       if (controller.signal.aborted || ticket !== generation) return;
       papers = [];

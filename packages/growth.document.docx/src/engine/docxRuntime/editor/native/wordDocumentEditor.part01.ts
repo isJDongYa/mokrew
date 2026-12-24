@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type {
   OpenWordContentControl, WordAltChunkMaterializedBlock, WordAltChunkMaterializedRun,
   WordAltChunkTarget, WordAstContext, WordCommand, WordDocumentEditCommand, WordPartChanges, WordTextRunEdit,
@@ -752,7 +753,7 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
 function materializeWordAltChunk(entries: OoxmlDraftEntries, documentPartPath: string, context: WordAstContext, source: WordCommand<'word.materializeAltChunk'>): void {
     const { altChunkId } = source;
     const target = requireWordAltChunkTarget(entries, documentPartPath, context, altChunkId);
-    if (target.partPath !== source.partPath || !Array.isArray(source.materialized))
+    if (target.partPath !== source.partPath || !isList(source.materialized))
         throw new Error('DOCX altChunk edit does not match the selected import');
     if (source.materialized.length > 100_000) {
         throw new TypeError('DOCX altChunk contains more than 100,000 materialized blocks');
@@ -930,7 +931,7 @@ function insertWordContentControl(entries: OoxmlDraftEntries, documentPart: stri
         }
     }
     else if (command.controlType === 'dropdown' || command.controlType === 'combo-box') {
-        if (!Array.isArray(command.choices) || !command.choices.length || command.choices.length > 128
+        if (!isList(command.choices) || !command.choices.length || command.choices.length > 128
             || command.choices.some(value => typeof value !== 'string' || !value.length || value.length > 255)
             || !command.choices.includes(command.value) || new Set(command.choices).size !== command.choices.length) {
             throw new TypeError('DOCX dropdown options must be unique and include the initial value');
@@ -1111,7 +1112,7 @@ function updateWordContentControlOptions(entries: OoxmlDraftEntries, pkg: Office
     const list = directWordChild(properties,'dropDownList') ?? directWordChild(properties,'comboBox');
     if (!list) throw new Error('DOCX dropdown control was not found');
     const choices = command.options;
-    if (!Array.isArray(choices) || choices.length < 1 || choices.length > 128 || choices.some(choice =>
+    if (!isList(choices) || choices.length < 1 || choices.length > 128 || choices.some(choice =>
         !choice || typeof choice.value !== 'string' || choice.value.length > 255
         || typeof choice.displayText !== 'string' || choice.displayText.length > 255)
         || new Set(choices.map(choice => choice.value)).size !== choices.length
@@ -1431,7 +1432,7 @@ function updateWordContentControlValue(entries: OoxmlDraftEntries, pkg: OfficePa
     if (edit && !showPlaceholder) {
         const { startOffset, endOffset, text } = selection!.range;
         if (typeof text !== 'string') throw new TypeError('Invalid content control text range');
-        if (edit.runs && (type!=='rich-text' || !Array.isArray(edit.runs) || edit.runs.map(run=>run.text).join('')!==text)) {
+        if (edit.runs && (type!=='rich-text' || !isList(edit.runs) || edit.runs.map(run=>run.text).join('')!==text)) {
             throw new Error('The content control does not accept this formatted text');
         }
         const style = edit.runs ? {runs:edit.runs,styleMode:edit.styleMode}

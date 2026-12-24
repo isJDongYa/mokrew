@@ -47,8 +47,8 @@ export function attachWordFontFields(dialog:HTMLDialogElement,tools:OfficeTools,
     active=index;
     for(const [i,b] of choices.entries())b.toggleAttribute('data-active',i===active);
     if(current && choices[index]){
-      current.setAttribute('aria-activedescendant',choices[index]!.id);
-      choices[index]!.scrollIntoView({block:'nearest'});
+      current.setAttribute('aria-activedescendant',choices[index].id);
+      choices[index].scrollIntoView({block:'nearest'});
     }else current?.removeAttribute('aria-activedescendant');
   };
   const position=()=>{

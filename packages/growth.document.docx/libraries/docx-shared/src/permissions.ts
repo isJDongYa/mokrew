@@ -1,10 +1,11 @@
+import { isList, isObject, object } from './fields.js';
 // Document-order ranges are shared by the editor and the native model. A
 // named editor or a column grant never implies unrestricted body access.
 type Point = {paragraphId:string;offset:number};
 type Grant = {start:Point;end:Point};
 type Records = Record<string,unknown>;
 type Word = {blocks?:unknown;editableRanges?:unknown;settings?:unknown};
-const rows = (value:unknown): Records[] => Array.isArray(value) ? value : [];
+const rows = (value:unknown): Records[] => isList(value) ? value.filter(isObject) : [];
 
 export function wordPermissionOrder(word: Word) {
   const order=new Map<string,number>();
@@ -19,8 +20,8 @@ export function wordPermissionOrder(word: Word) {
 }
 
 function point(value:unknown):value is Point {
-  const p=value as Point|undefined;
-  return typeof p?.paragraphId==='string' && Number.isSafeInteger(p.offset) && p.offset>=0;
+  return isObject(value) && typeof value.paragraphId==='string' && typeof value.offset==='number'
+    && Number.isSafeInteger(value.offset) && value.offset>=0;
 }
 
 export function wordPublicRanges(word: Word):Grant[]{
@@ -30,8 +31,7 @@ export function wordPublicRanges(word: Word):Grant[]{
 }
 
 export function wordReadOnlyPermission(word: Word) {
-  const settings=word.settings as {documentProtection?:{edit?:string;enforcement?:boolean;formatting?:boolean}}|undefined;
-  const protection=settings?.documentProtection;
+  const protection=object(object(word.settings).documentProtection);
   if (!protection?.enforcement || protection.edit!=='readOnly') return;
   const order=wordPermissionOrder(word);
   const ranges=wordPublicRanges(word);

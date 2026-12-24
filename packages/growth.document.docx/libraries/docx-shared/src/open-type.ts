@@ -6,7 +6,7 @@ const ligatureFeatures = [
 export const wordLigatures = Array.from({length:16},(_,mask)=>{
   const bits=ligatureFeatures.filter((_,index)=>!!(mask & (1<<index)));
   const value=mask===0?'none':mask===15?'all':bits.map(([name],i)=>
-    i?name[0]!.toUpperCase()+name.slice(1):name).join('');
+    i?name.charAt(0).toUpperCase()+name.slice(1):name).join('');
   return {value,features:bits.map(([,tag])=>tag)};
 });
 export function wordLigatureSettings(value:unknown,enabled:boolean):string|undefined {

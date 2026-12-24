@@ -1,6 +1,6 @@
 import { wordValues } from './word-values.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { renderOfficeChart as renderSlideChart } from '@mokrew/document/ui/office-chart';
 import { chartDateAxis, paintChartEquationLabels, paintLinearTrendline, paintRadarChart, paintStockChart, readChartTrendlines, type ChartSeries } from '@mokrew/document/ui/office-chart-special';
 import { chartDataLabelOptions, chartValueScales, paintChartDataLabels, paintFixedErrorBars } from '@mokrew/document/ui/office-chart-presentation';
@@ -11,7 +11,7 @@ export type OfficeChartRegion = { id: string; parent?: string; kind: 'title' | '
   sector?: { centerX: number; centerY: number; radius: number; start: number; end: number } };
 export const officeChartSize = { width: 640, height: 320 };
 const dataPoints = (value: unknown): unknown[] => {
-  if (Array.isArray(value)) return value.map(point => typeof point === 'object' ? object(point).value ?? object(point).text : point);
+  if (isList(value)) return value.map(point => typeof point === 'object' ? object(point).value ?? object(point).text : point);
   const data = object(value);
   return dataPoints(data.values ?? data.points ?? []);
 };
@@ -34,7 +34,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
   const roles = object(object(chart.stylePart).roles);
   const role = (key: string) => object(roles[key]);
   const cycle = object(chart.colorStyle).cycle;
-  const palette = Array.isArray(cycle) && cycle.length ? cycle.map((color, index) =>
+  const palette = isList(cycle) && cycle.length ? cycle.map((color, index) =>
     stringValue(color) || standardColors[index % standardColors.length]!) : standardColors;
   const source: Fields[] = plots.length ? plots.flatMap(plot => records(plot.series).map(series => ({
     ...series, mode: plot.type, axisIds: plot.axisIds, dataLabels: chartDataLabelOptions(series, plot),
@@ -44,7 +44,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
   const varied = wordValues(chart.pointPalette);
   const series = source.map((item,index) => {
     const points = object(item.pointColors);
-    const raw = dataPoints(Array.isArray(item.yValues) && item.yValues.length ? item.yValues : item.values);
+    const raw = dataPoints(isList(item.yValues) && item.yValues.length ? item.yValues : item.values);
     return {
       index: typeof item.index === 'number' ? item.index : index,
       label: stringValue(item.name ?? item.title),
@@ -53,7 +53,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
       color: stringValue(item.mode === 'line' ? item.line ?? role('dataPointLine').line : item.fill ?? role('dataPoint').fill),
       pointColor: (slot: number) => stringValue(points[slot]) || (varied.length ? stringValue(varied[slot % varied.length]) : ''),
       trendlines: readChartTrendlines(item.trendlines),
-      axisIds: Array.isArray(item.axisIds) ? item.axisIds : [],
+      axisIds: isList(item.axisIds) ? item.axisIds : [],
       errors: records(item.errorBars),
       dataLabels: object(item.dataLabels),
       coordinates: dataPoints(item.xValues ?? item.categories ?? item.categoryValues),

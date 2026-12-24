@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 type Line = { start:number; end:number; paragraph:number; x:number; y:number; width:number };
 export type SlideFrame = {scale:number;displayScale?:number;clipped:boolean;exhausted:boolean;lines:Line[]};
 
@@ -9,7 +10,7 @@ function isLine(line: unknown): line is Line {
 }
 
 export function readSlideFrame(value: unknown): SlideFrame | undefined {
-  if (!value || typeof value !== 'object' || !('lines' in value) || !Array.isArray(value.lines) || !value.lines.every(isLine)
+  if (!value || typeof value !== 'object' || !('lines' in value) || !isList(value.lines) || !value.lines.every(isLine)
     || !('scale' in value) || typeof value.scale !== 'number' || !('clipped' in value) || typeof value.clipped !== 'boolean'
     || !('exhausted' in value) || typeof value.exhausted !== 'boolean') return;
   const displayScale = 'displayScale' in value && typeof value.displayScale === 'number' ? value.displayScale : undefined;

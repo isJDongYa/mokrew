@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { modelPerspective } from './model3d.js';
 import { chartTypes } from './chartSpecification.js';
 import { inspectChartAxisIds } from './chartAxisIds.js';
@@ -13,7 +14,7 @@ const known = new Set(['shape', 'image', 'table', 'chart', 'group', 'connector',
 function chartCapabilities(shape: Shape, options: Fields, blocked: string | undefined,
   offer: (name: string, reason?: string, target?: Fields) => void) {
   const appearance = shape.chartAppearance;
-  const multiple = Array.isArray(shape.plots) && shape.plots.length > 1;
+  const multiple = isList(shape.plots) && shape.plots.length > 1;
   const reason = multiple ? 'multiple-plots' : !appearance ? 'unsupported-plot' : undefined;
   const plotIndex = Number(options.plotIndex ?? 0);
   const plot = shape.plots?.[plotIndex];

@@ -1,4 +1,4 @@
-import { object, records } from '@mokrew/contracts/field-values';
+import { isList, object, records } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { slideClipboardInsertion, slideClipboardTextMarkup } from './slide-clipboard-text.js';
 import type { SlideClipboardText, SlidePasteMode } from './slide-clipboard-text.js';
@@ -38,7 +38,7 @@ function patchRun(run: Fields, style: Fields): Fields {
 export function slideEditableParagraphs(paragraphs: Fields[], value: string): Fields[] {
   if (!paragraphs.length) return [{ runs: [{ text: value }] }];
   return paragraphs.map(paragraph => {
-    if (Array.isArray(paragraph.runs) && paragraph.runs.length) return paragraph;
+    if (isList(paragraph.runs) && paragraph.runs.length) return paragraph;
     return { ...paragraph, runs: [{ ...paragraph.endParagraphRunProperties as Fields, text: runText(paragraph) }] };
   });
 }
@@ -573,7 +573,7 @@ export function editSlideInline(options: Options): SlideInlineEditor | undefined
     if (writing) root.dataset.slideTextCommitting = '';
     const write = writing ? options.commit(result)
       .finally(() => root.removeAttribute('data-slide-text-committing')) : undefined;
-    void write?.catch(error => {
+    void write?.catch((error: unknown) => {
       if (root.isConnected) options.render(paragraphs);
       options.onError(error);
     });

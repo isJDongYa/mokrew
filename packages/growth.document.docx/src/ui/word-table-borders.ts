@@ -1,6 +1,6 @@
 import { wordValues } from './word-values.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 const sides = ['top', 'right', 'bottom', 'left'] as const;
 type Side = typeof sides[number];
@@ -142,7 +142,7 @@ function edgeFor(owner: Owner, side: Side, source: Fields, edges: Edge[]): Edge 
 
 export function resolveWordTableBorders(table: HTMLTableElement, source: Fields, sources: ReadonlyMap<HTMLTableCellElement, WordTableCellBorderSource>, editing = false): void {
   if (!sources.size) return;
-  const columns = Array.isArray(source.columnWidths) ? source.columnWidths.length : 0;
+  const columns = isList(source.columnWidths) ? source.columnWidths.length : 0;
   if (numeric(source.cellSpacing) > 0) {
     // Resolve both sides independently. There is no collapsed shared edge
     // across the gap, but the same style and row exceptions still apply.

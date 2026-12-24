@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationSnapshot, PresentationEdit, PresentationNamespaces, PresentationSlide } from '../presentationTypes.js';
 import type { OoxmlPackageRelationship, OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { posix as path } from 'node:path';
@@ -463,7 +464,7 @@ function partKey(part: string) {
 function selectSlides<T>(slides: readonly T[], numbers?: readonly number[]) {
   if (!slides.length) throw new Error('PPTX source has no slides');
   if (numbers === undefined) return slides;
-  if (!Array.isArray(numbers) || !numbers.length || numbers.some(page => !Number.isSafeInteger(page) || page < 1 || page > slides.length)
+  if (!isList(numbers) || !numbers.length || numbers.some(page => !Number.isSafeInteger(page) || page < 1 || page > slides.length)
       || new Set(numbers).size !== numbers.length) {
     throw new RangeError('PPTX import slide numbers must be unique and within the source presentation');
   }

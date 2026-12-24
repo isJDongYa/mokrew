@@ -1,4 +1,4 @@
-import { numeric, object } from '@mokrew/contracts/field-values';
+import { isList, numeric, object } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { shapePaint } from './slide-shape-geometry.js';
 
@@ -147,7 +147,7 @@ function prepare(effect: Fields): Effect | undefined {
     case 'biLevel':
     case 'duotone': {
       const threshold = effect.kind === 'biLevel' ? numeric(effect.threshold) * 255 / 100 : undefined;
-      const tones = Array.isArray(effect.colors) ? effect.colors.map(color) : [];
+      const tones = isList(effect.colors) ? effect.colors.map(color) : [];
       return (samples, i) => {
         const gray = samples[i]! * .299 + samples[i + 1]! * .587 + samples[i + 2]! * .114;
         if (tones[0] && tones[1]) {

@@ -1,15 +1,15 @@
+import { isList, object as record } from './fields.js';
 type Fields = Record<string, unknown>;
 
 export type WordRevisionPoint = { paragraphId: string; offset: number };
 export type WordRevisionRange = { start: WordRevisionPoint; end: WordRevisionPoint };
 export type WordRevisionScope = { author: string } | { range: WordRevisionRange };
 
-const record = (value: unknown): Fields => value && typeof value === 'object' ? value as Fields : {};
-const records = (value: unknown): Fields[] => Array.isArray(value) ? value.map(record) : [];
+const records = (value: unknown): Fields[] => isList(value) ? value.map(record) : [];
 const string = (value: unknown): string => typeof value === 'string' ? value : '';
 
 export function wordRevisionMembers(revision: Fields): Fields[] {
-  return Array.isArray(revision.moveMembers) ? records(revision.moveMembers) : [revision];
+  return isList(revision.moveMembers) ? records(revision.moveMembers) : [revision];
 }
 
 export function wordRevisionAuthors(revisions: Fields[]): string[] {

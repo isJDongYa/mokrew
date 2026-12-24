@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { percentageNumber, validateColor } from './editorXmlSupport.js';
 
 type Paint = Readonly<{ color: string; transparency?: number; scheme?: string }>;
@@ -11,7 +12,7 @@ export function normalizeSlideBackground(value: unknown): Fill {
   if (paint.kind === 'gradient') {
     if (typeof paint.angle !== 'number' || !Number.isFinite(paint.angle)) throw new TypeError('PPTX background angle must be finite');
     const angle = Math.round((((paint.angle % 360) + 360) % 360) * 60_000) % 21_600_000 / 60_000;
-    if (!Array.isArray(paint.stops) || paint.stops.length < 2 || paint.stops.length > 64) {
+    if (!isList(paint.stops) || paint.stops.length < 2 || paint.stops.length > 64) {
       throw new RangeError('PPTX background requires between 2 and 64 gradient stops');
     }
     const stops = paint.stops.map(item => {
@@ -29,7 +30,7 @@ export function normalizeSlideBackground(value: unknown): Fill {
 }
 
 function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || typeof value !== 'object' || isList(value)) {
     throw new TypeError('PPTX slide background must be an object');
   }
   return value as Record<string, unknown>;

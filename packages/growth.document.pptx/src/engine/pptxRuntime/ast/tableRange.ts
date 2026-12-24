@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { isPresentationTable, type PresentationCell, type PresentationRow, type PresentationDrawing } from '../presentationTypes.js';
 import type { PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -38,7 +39,7 @@ export function pastePptxAstTableRange(ast: PresentationSnapshot, command: Prese
   const nodeId = `pptx:shape:${slide.id}:${table.id}`;
   const slides = [...ast.presentation.slides];
   const nextTable = Object.freeze({ ...table, rows, meta: dirtyNodeMeta(table.meta) });
-  slides[slideIndex] = Object.freeze({ ...withPptxSlideTable(slide!, nextTable), meta: dirtyNodeMeta(slide.meta) });
+  slides[slideIndex] = Object.freeze({ ...withPptxSlideTable(slide, nextTable), meta: dirtyNodeMeta(slide.meta) });
   const fields = targets.map(({ cell }) => `tableCell:${cell.id}`);
   const rootMeta = dirtyNodeMeta(ast.meta);
   const previousValues = values.map((row, rowOffset) => row.map((_, columnOffset) =>
@@ -71,13 +72,13 @@ export function pastePptxAstTableRange(ast: PresentationSnapshot, command: Prese
 }
 
 function validateValues(value: PresentationEdit['values']) {
-  if (!Array.isArray(value) || value.length === 0 || value.length > 1_000) {
+  if (!isList(value) || value.length === 0 || value.length > 1_000) {
     throw new TypeError('PPTX pasted table values must be a non-empty matrix with at most 1000 rows');
   }
   let width: number | undefined;
   let characters = 0;
   return value.map((row: readonly string[], rowIndex) => {
-    if (!Array.isArray(row) || row.length === 0 || row.length > 1_000) {
+    if (!isList(row) || row.length === 0 || row.length > 1_000) {
       throw new TypeError(`PPTX pasted table row ${rowIndex} is invalid`);
     }
     if (width === undefined) width = row.length;

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { ImageData } from '../../wordCommandInputs.js';
 import type { WordPlacement, StoredAnchor } from '../../wordAnchor.js';
 import type { WordAstContext, WordAstView, WordCommand, WordDocumentEditCommand, WordNotesPart, WordPartChanges } from '../../wordTypes.js';
@@ -454,7 +455,7 @@ function patchSectionLayout(context: WordAstContext, command: Extract<WordDocume
         setOoxmlAttribute(columns, wordName(context, 'equalWidth'), items ? '0' : undefined);
         columns.children = columns.children.filter((node) => node.kind !== 'element' || !isWord(node, 'col'));
         if (items) {
-            if (!Array.isArray(items) || items.length !== command.columns.count) throw new TypeError('DOCX column widths must match the column count');
+            if (!isList(items) || items.length !== command.columns.count) throw new TypeError('DOCX column widths must match the column count');
             for (const { width, spacing } of items) {
                 if (width <= 0) throw new TypeError('DOCX column width must be positive');
                 columns.children.push(wordElement(context, 'col', [
@@ -949,7 +950,7 @@ function updateWordNote(entries: OoxmlDraftEntries, documentPartPath: string, co
             const previous = wordVisibleTextLength(paragraph);
             writeWordTextSelectionEdit(story, { expectedLength: previous, ...command, kind }, paragraph);
             if (command.attached !== undefined) {
-                if (command.split || !Array.isArray(command.runs) || !Array.isArray(command.attached) || command.attached.length > 1000)
+                if (command.split || !isList(command.runs) || !isList(command.attached) || command.attached.length > 1000)
                     throw new TypeError('Invalid DOCX note clipboard objects');
                 const end = command.endOffset + wordVisibleTextLength(paragraph) - previous;
                 const position = (offset: number) => Number.isSafeInteger(offset) && offset >= command.startOffset && offset <= end;
@@ -1651,8 +1652,8 @@ export function insertWordChart(documentPartPath: string, context: WordAstContex
         throw new TypeError('The chart title must be valid text with no more than 512 characters');
     }
     const series = command.series;
-    if (!Array.isArray(series) || series.length > 32
-        || series.some(item => !item || !Array.isArray(item.categories) || item.categories.length > 10_000
+    if (!isList(series) || series.length > 32
+        || series.some(item => !item || !isList(item.categories) || item.categories.length > 10_000
             || typeof item.name !== 'string' || item.name.length > 512)) {
         throw new TypeError('The chart must have at most 32 series and 10,000 categories per series');
     }
@@ -1868,7 +1869,7 @@ function updateWordChart(documentPartPath: string, context: WordAstContext, comm
             || root.name.namespaceUri !== chartNamespace || root.name.localName !== 'chartSpace'
             || childOoxmlElements(root, chartNamespace,'chart').length !== 1 || command.chartType !== undefined)
             throw new TypeError('Chart formatting requires a unique classic DOCX chart in the same family');
-        if (Array.isArray(command.formatOptions) && command.formatOptions.some(option=>option?.key==='externalData.autoUpdate')) {
+        if (isList(command.formatOptions) && command.formatOptions.some(option=>option?.key==='externalData.autoUpdate')) {
             const data = childOoxmlElements(root,chartNamespace,'externalData');
             const id = data.length===1 && getOoxmlAttribute(data[0],attrs,'id');
             const rel = id && partRelationshipById(partChanges,chartPartPath,id,true);
@@ -1879,7 +1880,7 @@ function updateWordChart(documentPartPath: string, context: WordAstContext, comm
         if (command.drawingOptions!==undefined) {
             if (Object.keys(command).some(k=>!['kind','drawingId','drawingOptions'].includes(k)))
                 throw new Error('Edit DOCX chart drawing properties separately');
-            if (Array.isArray(command.drawingOptions) && command.drawingOptions.some(item=>
+            if (isList(command.drawingOptions) && command.drawingOptions.some(item=>
                 typeof item?.key==='string' && item.key.startsWith('themeOverride.'))) {
                 const resolve=createOoxmlPartLookup(partChanges);
                 const refs=chartRelationships(partChanges,chartPartPath)
@@ -2082,18 +2083,18 @@ function editWordChartLevel(staged: ReturnType<typeof linkedChartBook>, root: Oo
     const horizontal=cols===count && rows===levels.length;
     if (vertical===horizontal) throw new Error('Ambiguous or unmatched category range dimensions');
     validatedStructureIndex(levelIndex,levels.length,false,'chart category level');
-    validatedStructureIndex(pointIndex,count!,false,'chart category point');
+    validatedStructureIndex(pointIndex,count,false,'chart category point');
     const row=vertical ? range.start.row+pointIndex : range.end.row-levelIndex;
     const column=vertical ? range.end.column-levelIndex : range.start.column+pointIndex;
     const cell=sheetColumn(column)+row;
-    const prior=staged.sheet(range.sheet)(row,column,staged.pending[range.sheet!.toLowerCase()+'!'+cell])?.value;
+    const prior=staged.sheet(range.sheet)(row,column,staged.pending[range.sheet.toLowerCase()+'!'+cell])?.value;
     if (prior!==expected) throw new Error('Stale or non-text category cell '+cell);
     const aliases=new Set(), nodes=[];
     for (const plot of plots) for (const ser of children(plot,'ser')) {
         const ref=children(children(ser,'cat')[0],'multiLvlStrRef')[0];
         if (!ref) continue;
         const f=children(ref,'f')[0], r=f && sheetRange(textContentInEngine(f));
-        if (r?.sheet?.toLowerCase()!==range.sheet!.toLowerCase() || r.start.row!==range.start.row ||
+        if (r?.sheet?.toLowerCase()!==range.sheet.toLowerCase() || r.start.row!==range.start.row ||
             r.end.row!==range.end.row || r.start.column!==range.start.column || r.end.column!==range.end.column) continue;
         const peer=source(ser);
         if (peer.levels.length!==levels.length) throw new Error('Shared category ranges have different level counts');
@@ -2108,7 +2109,7 @@ function editWordChartLevel(staged: ReturnType<typeof linkedChartBook>, root: Oo
     for (const f of descendantElementsByLocalName(root,'f')) {
         if (aliases.has(f)) continue;
         const r=sheetRange(textContentInEngine(f));
-        if (r?.sheet?.toLowerCase()===range.sheet!.toLowerCase() && r.start.column<=column && column<=r.end.column &&
+        if (r?.sheet?.toLowerCase()===range.sheet.toLowerCase() && r.start.column<=column && column<=r.end.column &&
             r.start.row<=row && row<=r.end.row) throw new Error('Category cell overlaps another chart source');
     }
     if (value!==expected) {
@@ -2171,7 +2172,7 @@ function patchWordEmbeddedChartSeries(partChanges: WordPartChanges, part: string
     }
     if (edit.categories !== undefined) {
         const labels=edit.categories;
-        if (edit.values!==undefined || edit.valueFormula!==undefined || !Array.isArray(labels) || labels.length!==count ||
+        if (edit.values!==undefined || edit.valueFormula!==undefined || !isList(labels) || labels.length!==count ||
             labels.some(label=>typeof label!=='string' || label.length>32767 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(label))) {
             throw new TypeError('Enter one text label for each existing chart category');
         }
@@ -2220,9 +2221,9 @@ function patchWordEmbeddedChartSeries(partChanges: WordPartChanges, part: string
     const next = edit.valueFormula === undefined ? previous : edit.valueFormula.trim();
     const sparse = edit.values?.includes(null) ?? false;
     const currentValues = sparse ? readSparseChartValues(staged, next, count, numberReference)
-        : readChartWorkbookValues(staged.sheet, next, count!, staged.pending);
+        : readChartWorkbookValues(staged.sheet, next, count, staged.pending);
     const values = edit.values ?? currentValues;
-    const valueList:boolean = Array.isArray(values);
+    const valueList:boolean = isList(values);
     if (!valueList || values.length !== count || currentValues.some((v, i) =>
         v === null ? values[i] !== null : !Number.isFinite(values[i]))) {
         throw new TypeError('Enter one finite number for each existing category');

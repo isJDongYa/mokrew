@@ -82,7 +82,7 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
   const dialog = element('dialog', 'mcp-dialog slide-compress');
   const header = element('header');
   const title = element('h2', '', label(['图片压缩', 'Compress pictures']));
-  dialog.setAttribute('aria-label', title.textContent!);
+  dialog.setAttribute('aria-label', title.textContent);
   const counter = element('span');
   header.append(title, counter);
   const main = element('div', 'slide-compress-main');

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { WordRunPatch, WordDirectRunPatch } from '../../wordCommandInputs.js';
 import type { WordAstContext } from '../../wordTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -32,7 +33,7 @@ type GlyphPaint = { color:string; angle?:number; endColor?:string; transparency?
 type GlyphEffect = WordRunPatch['glyphShadow'] | WordRunPatch['glyphFill'] | WordRunPatch['glyphOutline'];
 
 export function validateWordRunFormat(format: WordRunPatch | undefined, allowCharacterStyle = false): asserts format is WordDirectRunPatch {
-    if (!format || typeof format !== 'object' || Array.isArray(format) || !Object.keys(format).length) {
+    if (!format || typeof format !== 'object' || isList(format) || !Object.keys(format).length) {
         throw new TypeError('DOCX character format must specify at least one property');
     }
     const validColor = (value: unknown) => typeof value === 'string' && /^#?[\da-f]{6}$/iu.test(value);

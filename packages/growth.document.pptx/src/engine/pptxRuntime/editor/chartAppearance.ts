@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { pptxChartTypes, pptxChartRestriction, pptxChartPreview } from '@mokrew/pptx-shared/pptx-chart-types';
 import {
   canUsePptxLogScale, newPptxChartSeriesFilter, validChartStyle, PPTX_CHART_DATA_TABLE_FLAGS, PPTX_CHART_LABEL_FLAGS, PPTX_CHART_LEGEND_POSITIONS,
@@ -91,7 +92,7 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
   }
   if (drawing.type === 'chart' && command.kind === 'presentation.setChartSeriesFilter') {
     const filter = drawing.chartAppearance ?? drawing.seriesFilter;
-    if (!filter?.canFilterSeries || !Array.isArray(command.hiddenSeries)) throw new Error('PPTX chart does not support series filters');
+    if (!filter?.canFilterSeries || !isList(command.hiddenSeries)) throw new Error('PPTX chart does not support series filters');
     const requested = new Set<number>(command.hiddenSeries);
     const available = new Set(drawing.series.map(item => item.index));
     if (requested.size !== command.hiddenSeries.length || [...requested].some(id => !available.has(id))
@@ -133,7 +134,7 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
         const compatibility = convertedChartCompatibility(drawing,String(preview.chartType));
         return { edit:Object.freeze({ ...target, kind:'chartPlotType' as const, chartType }),
           drawing:Object.freeze({ ...preview, compatibility,
-            ...newPptxChartSeriesFilter(String(preview.chartType), Array.isArray(preview.series) ? preview.series.length : 0,
+            ...newPptxChartSeriesFilter(String(preview.chartType), isList(preview.series) ? preview.series.length : 0,
               !appearance.canFilterSeries, preview.direction === 'bar') }) as ChartDrawing };
       }
       const newPlot = chartType === 'bar' ? 'column' : 'line';
@@ -503,7 +504,7 @@ function editValueScale(drawing: ChartDrawing, command: Extract<PptxChartAppeara
   if (!series) throw new Error('PPTX axis has no editable plot association');
   if (base !== null && (!Number.isFinite(base) || base < 2 || base > 1000)) throw new TypeError('Invalid PPTX logarithmic base');
   const properties = ['minimum','maximum','majorUnit','minorUnit'] as const;
-  if (bounds !== undefined && (!bounds || typeof bounds !== 'object' || Array.isArray(bounds) ||
+  if (bounds !== undefined && (!bounds || typeof bounds !== 'object' || isList(bounds) ||
     Object.keys(bounds).some(k=>!properties.some(name=>name===k)))) throw new TypeError('Invalid PPTX axis bounds');
   const nextAxis = { ...axis };
   for (const key of properties) {

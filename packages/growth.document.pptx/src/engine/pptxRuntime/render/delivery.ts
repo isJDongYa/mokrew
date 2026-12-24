@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PptxDeliveryFormat } from '../ast/deliveryFormat.js';
 import { selectSlideByIdOrPage } from '../ast/agentView.js';
 import { inspectPptxQuality, qualityCodes } from '../ast/quality.js';
@@ -32,7 +33,7 @@ export function deliveryReport(source: Source, saved: Source, options: RenderOpt
   const selected = page === undefined && slideId === undefined ? undefined : selectSlideByIdOrPage(ast.presentation, options).position;
   const visual = options.compareSaved === true;
   const expectedChanges = options.expectedChanges ?? [];
-  if (options.expectedChanges !== undefined && (!visual || !Array.isArray(options.expectedChanges) || options.expectedChanges.length > 32)) {
+  if (options.expectedChanges !== undefined && (!visual || !isList(options.expectedChanges) || options.expectedChanges.length > 32)) {
     throw new Error('请启用保存版本对比，并按页提供至多 32 个预期区域。');
   }
   const allowed = new Map<string, ReturnType<typeof pptxPageRectangle>>();

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns, visitOoxmlElements, updateOoxmlContentTypes, updateOoxmlRelationships,
   type OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/index';
 import { scanWordParagraphFields, wordFieldText, wordFieldValue } from '../wordFieldNodes.js';
@@ -69,7 +70,7 @@ export function checkInspectionCopy(source:Source,cold:Source,clean:boolean){
   if(clean){
     const scope=inspectionScope(cold);
     if(scope.reviewers||scope.anchors||scope.reviewParts||scope.hiddenRuns||scope.metadata.length||scope.external||
-        scope.linkedFields||scope.variables||word.comments.length||word.revisions.length||'commentTasks' in word && Array.isArray(word.commentTasks) && word.commentTasks.length)throw incomplete();
+        scope.linkedFields||scope.variables||word.comments.length||word.revisions.length||'commentTasks' in word && isList(word.commentTasks) && word.commentTasks.length)throw incomplete();
     return;
   }
   const original=source.word;
@@ -174,7 +175,7 @@ export function cleanInspectionParts(source:Source,input:ReadonlyMap<string,Uint
       else if(!/\/(?:comments(?:Extended|Extensible|Ids)?|people|documenttasks|core-properties|extended-properties|custom-properties|thumbnail)$/iu.test(r.type))throw incomplete();
       removeIds.push(r.id);
     }
-    if(removeIds.length)updateOoxmlRelationships(entries,set.sourcePart!,{removeIds},drafts);
+    if(removeIds.length)updateOoxmlRelationships(entries,set.sourcePart,{removeIds},drafts);
   }
   for(const path of drop){
     parts.delete(path);

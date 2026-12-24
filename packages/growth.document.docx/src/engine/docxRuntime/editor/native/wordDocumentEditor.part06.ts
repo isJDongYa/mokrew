@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { WordDirectRunPatch } from '../../wordCommandInputs.js';
 import type {
   WordAstContext, WordAstView, WordCommand, WordMathAstNodeEdit, WordShadingEdit, WordTableBordersEdit, WordTableCellMarginsEdit,
@@ -45,7 +46,7 @@ function importWordMathAstNode(context: WordAstContext, node: WordMathAstNodeEdi
         throw new TypeError('DOCX equation AST element name is invalid');
     }
     const { attributes: sourceAttributes, children } = node;
-    if (!Array.isArray(node.attributes) || node.attributes.length > 256 || !Array.isArray(node.children)) {
+    if (!isList(node.attributes) || node.attributes.length > 256 || !isList(node.children)) {
         throw new TypeError('DOCX equation AST element shape is invalid');
     }
     const name = importedMathQualifiedName(context, node.name, node.namespaceUri);
@@ -840,7 +841,7 @@ function patchWordBorders(context: WordAstContext, properties: OoxmlXmlElement, 
 }
 
 export function patchWordCellBorderEdges(context: WordAstContext, cell: OoxmlXmlElement, edges: WordTableBordersEdit) {
-    if (!edges || typeof edges !== 'object' || Array.isArray(edges) || !Object.keys(edges).length
+    if (!edges || typeof edges !== 'object' || isList(edges) || !Object.keys(edges).length
         || Object.keys(edges).some(side => !['top', 'bottom', 'left', 'right'].includes(side))) {
         throw new TypeError('Select an existing Word table cell edge');
     }

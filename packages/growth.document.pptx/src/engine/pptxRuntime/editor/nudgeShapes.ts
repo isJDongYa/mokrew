@@ -1,3 +1,4 @@
+import { strings, isList } from '@mokrew/contracts/field-values';
 import { isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import type { PptxPresentationSnapshot } from '../ast/model.js';
 import {
@@ -28,11 +29,11 @@ export function pptxShapeNudges(ast: PptxPresentationSnapshot<{ slides: readonly
 export function pptxNestedShapeTranslation(ast: PptxPresentationSnapshot<{ slides: readonly Slide[] }>,
   command: { slideId: unknown; shapeIds: unknown; deltaX: unknown; deltaY: unknown }): ShapeMove[] | undefined {
   const { slideId, shapeIds, deltaX: dx, deltaY: dy } = command;
-  if (!Array.isArray(shapeIds)) return;
+  if (!isList(shapeIds)) return;
   const slide = ast.presentation.slides.find(item => item.id === slideId);
   if (!slide) return;
   const top = new Set(slide.elements.map(item => item.id));
-  if (shapeIds.every(id => top.has(id))) return;
+  if (shapeIds.every(id => typeof id === 'string' && top.has(id))) return;
   const selected = new Set(shapeIds);
   if (shapeIds.length < 2 || selected.size !== shapeIds.length || !dx && !dy) {
     throw new TypeError('PPTX translation requires multiple distinct targets and a non-zero slide offset');
@@ -52,7 +53,7 @@ function drawingPlacements(ast: PptxPresentationSnapshot<{ slides: readonly Slid
   const { slideId, shapeIds, dx, dy } = command;
   const slide = ast.presentation.slides.find(item => item.id === slideId);
   if (!slide) throw new Error('PPTX drawing slide was not found');
-  if (!Array.isArray(shapeIds) || shapeIds.length > (copying ? 500 : 1_000) || shapeIds.some(id => typeof id !== 'string')) {
+  if (!strings(shapeIds) || shapeIds.length > (copying ? 500 : 1_000)) {
     throw new TypeError('PPTX drawing offset requires an array of drawing IDs');
   }
   if (typeof dx !== 'number' || typeof dy !== 'number' || !Number.isSafeInteger(dx) || !Number.isSafeInteger(dy)) {

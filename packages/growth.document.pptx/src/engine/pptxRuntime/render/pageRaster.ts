@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { finishSteps } from '../workSteps.js';
 import { staticModelPreview } from '../ast/model3d.js';
 import { effectLayer } from './effectLayer.js';
@@ -384,7 +385,7 @@ export function* renderPageSteps(source: Source, slide: PresentationSlide, optio
       }
       else if (shape.type === 'chart') {
         const sources = shape.plots?.length ? shape.plots.flatMap(p=>p.series ?? []) : shape.series ?? [];
-        const count = sources.reduce((sum,s)=>sum + Math.max(s.values?.length ?? 0,'yValues' in s && Array.isArray(s.yValues) ? s.yValues.length : 0,s.categories?.length ?? 0),0);
+        const count = sources.reduce((sum,s)=>sum + Math.max(s.values?.length ?? 0,'yValues' in s && isList(s.yValues) ? s.yValues.length : 0,s.categories?.length ?? 0),0);
         if (count > 10000 || sources.length > 256) problem(target,'chart-budget');
         else if (!count || !(w>0 && h>0)) limitations.add('unsupported-chart:' + shape.id);
         else {

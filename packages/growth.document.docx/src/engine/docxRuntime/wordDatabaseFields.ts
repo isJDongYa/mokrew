@@ -108,7 +108,7 @@ export function refreshWordDatabaseValues(code: NonNullable<ReturnType<typeof re
   }
   const listed = parsed.projection!;
   const selected = listed === '*' ? table.columns.map((_, index) => index)
-    : [...listed.matchAll(new RegExp(identifier, 'gu'))].map(match => column(match[0]!));
+    : [...listed.matchAll(new RegExp(identifier, 'gu'))].map(match => column(match[0]));
   if (!selected.length || selected.length > 61 || new Set(selected).size !== selected.length) throw new Error('Choose up to 61 unique Word table columns');
   let rows = table.records;
   if (parsed.condition && parsed.operand && parsed.operator) {

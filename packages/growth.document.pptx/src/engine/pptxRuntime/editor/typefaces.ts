@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { pptxMatchesTypeface, pptxTypefaceAttribute, pptxTypefaceKey, type PptxTypefaceElement } from '../ast/typefaces.js';
 import { retainPptxThemeFormat } from '../presentation/drawingModel.js';
@@ -12,7 +13,7 @@ function isXmlName(value: unknown) {
 
 function isTypefaceElement(value: object): value is Required<PptxTypefaceElement> {
   if (!('kind' in value) || value.kind !== 'element' || !('name' in value) || !isXmlName(value.name)
-    || !('attributes' in value) || !Array.isArray(value.attributes)) return false;
+    || !('attributes' in value) || !isList(value.attributes)) return false;
   const attributes: readonly unknown[] = value.attributes;
   return attributes.every(item => !!item && typeof item === 'object' && 'name' in item && isXmlName(item.name)
     && 'value' in item && typeof item.value === 'string');
@@ -34,7 +35,7 @@ export function replacePptxAstTypefaces(ast: PresentationSnapshot, command: Pres
     if (ArrayBuffer.isView(value)) return value;
     let result = value;
     const replace = (key: string, replacement: string | object) => {
-      if (result === value) result = Object.assign(Array.isArray(value) ? [] : {}, value);
+      if (result === value) result = Object.assign(isList(value) ? [] : {}, value);
       Object.defineProperty(result, key, { value: replacement, enumerable: true, writable: true, configurable: true });
     };
     for (const key in value) {
@@ -70,7 +71,7 @@ export function replacePptxAstTypefaces(ast: PresentationSnapshot, command: Pres
     }
     const ids = slideIds ?? (slideId === undefined ? undefined : [slideId]);
     const deck = ast.presentation;
-    if (slideId !== undefined && slideIds !== undefined || ids !== undefined && (!Array.isArray(ids) || !ids.length ||
+    if (slideId !== undefined && slideIds !== undefined || ids !== undefined && (!isList(ids) || !ids.length ||
       new Set(ids).size !== ids.length || ids.some(id=>typeof id !== 'string' || !deck.slides.some((s: PresentationSlide)=>s.id===id)))) {
       throw new Error('请选择有效且唯一的幻灯片。');
     }

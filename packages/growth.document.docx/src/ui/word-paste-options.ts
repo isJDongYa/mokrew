@@ -63,7 +63,7 @@ export async function openWordPasteMenu(options: PasteMenu) {
   const restore = () => queueMicrotask(() => {
     if (valid() && !chosen) options.restore();
   });
-  const data = await readOfficeClipboard('source').catch(error => { restore(); throw error });
+  const data = await readOfficeClipboard('source').catch((error: unknown) => { restore(); throw error });
   if (!valid()) return;
   const rich = !!data.html && options.allowRichText;
   const formatted = { plain: data.plain, html: data.html };

@@ -1,7 +1,7 @@
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import { configureHandoutGrid } from './slide-handout-layout.js';
 import { button, cursor, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -46,7 +46,7 @@ export type SlideMasterSelection = {
 export type SlideMasterKind = 'slide' | 'notes' | 'handout';
 
 function masterLayouts(presentation: Fields, master: Fields): Fields[] {
-  const order = Array.isArray(master.layoutPartPaths) ? master.layoutPartPaths : [];
+  const order = isList(master.layoutPartPaths) ? master.layoutPartPaths : [];
   const byPart = new Map(records(presentation.layouts).map(layout => [layout.partPath, layout]));
   return order.map(part => byPart.get(part)).filter((layout): layout is Fields => Boolean(layout));
 }

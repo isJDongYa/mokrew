@@ -1,3 +1,4 @@
+import { isList as isArrayValue } from '@mokrew/contracts/field-values';
 import type {
   CommentsExtendedPart, CommentsIdsPart, DocumentTasksPart, WordAstContext, WordCommentTaskUserEdit,
   WordCommand, WordDocumentEditCommand, WordPartChanges,
@@ -508,7 +509,7 @@ function deleteWordComment(documentPartPath: string, context: WordAstContext, co
     const parts = context.partChanges;
     // Table cells can contain both the thread anchor and mirrored reply anchors.
     // Resolve all IDs against the original part and remove the whole set once.
-    const tableRemoval = Array.isArray(commentId);
+    const tableRemoval = isArrayValue(commentId);
     const { commentsPartPath, commentsDocument, commentsRoot, extended, ids: deletedIds, paragraphIdByCommentId } =
         wordCommentSelection(documentPartPath, context, tableRemoval ? commentId : [commentId]);
     if (tableRemoval) {
@@ -1139,7 +1140,7 @@ function validateCommentTaskUser(user: WordCommentTaskUserEdit, field: string): 
 }
 
 function validateCommentTaskUsers(users: readonly WordCommentTaskUserEdit[]): WordCommentTaskUserEdit[] {
-    const isList: boolean = Array.isArray(users);
+    const isList: boolean = isArrayValue(users);
     if (!isList || users.length > 1_000) {
         throw new TypeError('DOCX comment task assignees must be an array with at most 1,000 entries');
     }

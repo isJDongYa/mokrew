@@ -53,7 +53,7 @@ export function pptxTablePaintRegion(matrix: TableMatrix, row: number, column: n
   if (range) return borderRangeSlots(matrix, row, column, borderTarget!, range, rtl);
   const origin = matrix[row]?.[column];
   if (segment) {
-    if (!origin || !borderTarget || !EDGE_TARGETS.slice(1).includes(borderTarget!)) throw new Error('PPTX table border segment requires one cell side');
+    if (!origin || !borderTarget || !EDGE_TARGETS.slice(1).includes(borderTarget)) throw new Error('PPTX table border segment requires one cell side');
     const before = borderTarget === (rtl ? 'right' : 'left');
     const after = borderTarget === (rtl ? 'left' : 'right');
     const covered = before ? origin.horizontalMerge : after ? matrix[row]?.[column + 1]?.horizontalMerge

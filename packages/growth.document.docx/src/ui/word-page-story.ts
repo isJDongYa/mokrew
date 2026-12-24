@@ -608,7 +608,7 @@ function scopedNumbers(word:Fields,index:number,story:string,variant:string,side
   const sections=records(word.sections);
   if(!sections[index]||scope==='following'&&!boundary)return [];
   const split=scope==='following'&&!!boundary?.length;
-  const commands:Fields[]=split?[...boundary!]:[];
+  const commands:Fields[]=split?[...boundary]:[];
   const mirror=side==='inside'||side==='outside';
   const first=scope==='document'?0:index;
   let even=!!word.evenAndOddHeaders;
@@ -647,7 +647,7 @@ function scopedNumbers(word:Fields,index:number,story:string,variant:string,side
     }
   }
   // Do not split a section for a no-op removal.
-  return split&&commands.length===boundary!.length?[]:commands;
+  return split&&commands.length===boundary.length?[]:commands;
 }
 
 // Keep the paper insertion point visible while the user tries positions.

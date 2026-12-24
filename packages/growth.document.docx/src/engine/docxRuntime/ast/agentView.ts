@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { wordReadOnlyPermission } from '@mokrew/docx-shared/permissions';
 import { literalWordSearch, wordSearchRanges } from '@mokrew/docx-shared/search';
 import { checkDocxReadScope,type DocxReadAccess } from './access.js';
@@ -565,7 +566,7 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
     if (selected.length !== 1) throw new Error('Word 对象已失效或标识不唯一');
     const item=selected[0]!;
     const group=item.group as Fields|undefined;
-    if(scope==='drawings' && group && Array.isArray(group.drawingOptions)) {
+    if(scope==='drawings' && group && isList(group.drawingOptions)) {
       return { item:{...item,group:{...group,drawingOptions:arrayPage(group.drawingOptions,offset,limit,value=>value)}} };
     }
     return { item };
@@ -577,7 +578,7 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
     const diagnostics=partDiagnostics?.filter(d=>d.role==='fontTable'||d.role==='font')??[];
     return {themeFonts,fontTable,...(themeOptions?{themeOptions}:{}),...(diagnostics.length?{diagnostics}:{}),...arrayPage(items,offset,limit,item=>({
       id:item.id,name:item.name,alternateName:item.alternateName,
-      embeddingCount:Array.isArray(item.embeddings)?item.embeddings.length:0,
+      embeddingCount:isList(item.embeddings)?item.embeddings.length:0,
     }))};
   }
   return arrayPage(items, offset, limit, item => pickProperties(item, ['id', 'name', 'type', 'mimeType', 'path', 'text', 'placement',
@@ -760,7 +761,7 @@ function overviewFromAst(ast:DocxReadAst, snapshotKey?:string, signal?:AbortSign
   const read = (scope:string):Fields => readDocxAgentView(ast,{scope},snapshotKey,signal,access).word;
   const overview = read('overview'), outline = read('outline'), body = read('body');
   let truncated = [overview,outline,body].some(page => page.nextOffset !== undefined);
-  if (!Array.isArray(body.items)) throw new TypeError('Invalid DOCX body items');
+  if (!isList(body.items)) throw new TypeError('Invalid DOCX body items');
   const blocks = ast.word.blocks.slice(0,body.items.length).map(block => {
     signal?.throwIfAborted();
     if (isParagraph(block)) {
@@ -789,7 +790,7 @@ function overviewFromAst(ast:DocxReadAst, snapshotKey?:string, signal?:AbortSign
 
 export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotKey?: string, signal?:AbortSignal,access?:DocxReadAccess,layoutKey=snapshotKey) {
   signal?.throwIfAborted();
-  if (!selector || typeof selector !== 'object' || Array.isArray(selector)) throw new TypeError('Word 读取范围必须是对象');
+  if (!selector || typeof selector !== 'object' || isList(selector)) throw new TypeError('Word 读取范围必须是对象');
   const request = { ...selector } as Fields;
   checkDocxReadScope(access,request);
   for (const key of Object.keys(request)) {
@@ -854,7 +855,7 @@ export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotK
   const ref = (id:string) => docxNodeReference(snapshotKey!,scope,id,request.storyId as string|undefined,
     request.reviewMode as string|undefined);
   const refs = snapshotKey && typeof request.id === 'string' ? {nodeRef:ref(request.id)}
-    : snapshotKey && scope === 'resources' && Array.isArray(result.items) ? {
+    : snapshotKey && scope === 'resources' && isList(result.items) ? {
       items:result.items.map((item:unknown)=>{
         if (!item||typeof item!=='object'||!('id' in item)||typeof item.id!=='string') throw new Error('Invalid Word resource id');
         return {...item,nodeRef:ref(item.id)};
@@ -899,7 +900,7 @@ export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotK
       output = render(data);
       if (fits(output)) return output;
     }
-  } else if(Array.isArray(data.items)) {
+  } else if(isList(data.items)) {
     while(data.items.length>1){
       data.items.length=Math.floor(data.items.length/2);
       data.nextOffset=offset+data.items.length;
@@ -908,7 +909,7 @@ export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotK
       if(fits(output))return output;
     }
     const row:unknown=data.items[0];
-    const cells=scope==='table' && row && typeof row==='object' && 'cells' in row && Array.isArray(row.cells) ? row.cells : undefined;
+    const cells=scope==='table' && row && typeof row==='object' && 'cells' in row && isList(row.cells) ? row.cells : undefined;
     while(cells && cells.length>1){
       cells.length=Math.floor(cells.length/2);
       data.nextOffset=offset;

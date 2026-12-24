@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type {
   WordAstContext, WordCommand, WordDocumentEditCommand, WordFieldTarget, WordMathExpressionEdit, WordPartChanges,
   WordTextRunEdit,
@@ -426,7 +427,7 @@ function bindWordFieldAnswer(context: WordAstContext, paragraph: OoxmlXmlElement
     const runs = new Set([...results].map(node => findParent(paragraph, node)).filter((node):node is OoxmlXmlElement => !!node && isWord(node, 'r')));
     for (const run of runs) {
         if (!run.children.every(node => node.kind === 'element' && (isWord(node, 'rPr') || isWord(node, 'fldChar') || results.has(node)))) continue;
-        const props = ensureWordChild(context, run!, 'rPr', 0);
+        const props = ensureWordChild(context, run, 'rPr', 0);
         const hidden = ensureWordChild(context, props, 'vanish');
         setOoxmlAttribute(hidden, wordName(context, 'val'), '1');
     }
@@ -815,7 +816,7 @@ function updateWordMathSlot(context: WordAstContext, command: WordCommand<'word.
         return;
     }
     const path = command.path;
-    if (!Array.isArray(path) || !path.length || path.length > 128
+    if (!isList(path) || !path.length || path.length > 128
         || path.some(index => !Number.isSafeInteger(index) || index < 0)) {
         throw new TypeError('Invalid DOCX equation slot address');
     }
@@ -927,13 +928,13 @@ function createWordMathExpression(context: WordAstContext, expression: WordMathE
     if (expression.kind === 'unicodeMath') return createOfficeMath(wordMathNamespace(context), expression.text);
     const argument = (value: string | WordMathExpressionEdit, label: string) => {
         if (typeof value === 'string') return [mathTextRun(context, validatedMathText(value, label))];
-        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Invalid DOCX equation argument');
+        if (!value || typeof value !== 'object' || isList(value)) throw new TypeError('Invalid DOCX equation argument');
         return createWordMathExpression(context, value, depth + 1).children;
     };
     const root = mathElement(context, 'oMath');
     const val=(key: string,value: string)=>mathElement(context,key,[mathAttribute(context,'val',value)]);
     if (expression.kind==='sequence') {
-        if(!Array.isArray(expression.items)||!expression.items.length||expression.items.length>256) throw new TypeError('Invalid formula sequence');
+        if(!isList(expression.items)||!expression.items.length||expression.items.length>256) throw new TypeError('Invalid formula sequence');
         for (const item of expression.items) root.children.push(...argument(item,'sequence'));
     }
     else if (expression.kind === 'text') {
@@ -990,7 +991,7 @@ function createWordMathExpression(context: WordAstContext, expression: WordMathE
     else if (expression.kind === 'fence') {
         const {open,close,items}=expression;
         if (![open,close].every(s=>typeof s==='string'&&['','(',')','[',']','{','}','|','‖','⟨','⟩','⌈','⌉','⌊','⌋','⟦','⟧'].includes(s))
-            || !Array.isArray(items)||!items.length||items.length>16) throw new TypeError('Invalid formula fence');
+            || !isList(items)||!items.length||items.length>16) throw new TypeError('Invalid formula fence');
         root.children.push(mathElement(context,'d',[],[
           mathElement(context,'dPr',[],[val('begChr',open),...(items.length>1?[val('sepChr','|')]:[]),val('endChr',close),val('grow','1')]),
           ...items.map((item: WordMathExpressionEdit)=>mathElement(context,'e',[],argument(item,'fenced expression'))),
@@ -1074,7 +1075,7 @@ function createWordMathExpression(context: WordAstContext, expression: WordMathE
         ]));
     }
     else if (expression.kind === 'equationArray') {
-        if (!Array.isArray(expression.rows) || expression.rows.length < 1 || expression.rows.length > 20) {
+        if (!isList(expression.rows) || expression.rows.length < 1 || expression.rows.length > 20) {
             throw new TypeError('DOCX equation array must contain between 1 and 20 rows');
         }
         root.children.push(mathElement(context, 'eqArr', [], expression.rows.map((row) => mathElement(context, 'e', [], [mathTextRun(context, validatedMathText(row, 'equation array row'))]))));
@@ -1092,12 +1093,12 @@ function createWordMathExpression(context: WordAstContext, expression: WordMathE
 }
 
 function validatedMathMatrix(rows: readonly (readonly string[])[]): readonly (readonly string[])[] {
-    const isMatrix: boolean = Array.isArray(rows);
+    const isMatrix: boolean = isList(rows);
     if (!isMatrix || rows.length < 1 || rows.length > 12) {
         throw new TypeError('DOCX equation matrix must contain between 1 and 12 rows');
     }
     const columnCount = rows[0]?.length ?? 0;
-    if (columnCount < 1 || columnCount > 12 || rows.some((row) => !Array.isArray(row) || row.length !== columnCount)) {
+    if (columnCount < 1 || columnCount > 12 || rows.some((row) => !isList(row) || row.length !== columnCount)) {
         throw new TypeError('DOCX equation matrix must contain between 1 and 12 equally sized columns');
     }
     return rows.map((row: readonly string[]) => row.map(cell => validatedMathText(cell, 'matrix cell')));

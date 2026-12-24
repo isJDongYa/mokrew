@@ -1,4 +1,4 @@
-import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { isList, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
 import type { SlideEditorCursor, SlidePanelState } from './slide-editor-host.js';
 import { blobBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -85,7 +85,7 @@ export function createSlideOperations(context: SlideEditorCursor, deck: Deck) {
     await context.pendingMutation;
     const plan = await context.read({ view: 'slide-clipboard', token, sameDocument, native: true });
     const { dataBase64, slideNumbers, duplicateIds, clipboardToken } = plan.content;
-    if (sameDocument && Array.isArray(duplicateIds)) {
+    if (sameDocument && isList(duplicateIds)) {
       const commands = duplicateIds.map((slideId, index) => ({
         kind: 'presentation.duplicateSlide', slideId, position: position + index,
       }));
@@ -97,7 +97,7 @@ export function createSlideOperations(context: SlideEditorCursor, deck: Deck) {
         theme: 'destination', preferExistingLayout: true }], expected, { kind: 'copy', active, slideIds }, plan.document.revision);
       return;
     }
-    if (typeof dataBase64 !== 'string' || !Array.isArray(slideNumbers)) {
+    if (typeof dataBase64 !== 'string' || !isList(slideNumbers)) {
       throw new Error(local(['复制的页面已失效，请重新复制', 'The copied slides have expired. Copy them again.']));
     }
     await editSlideRoster([{ kind: 'presentation.importSlides', position, dataBase64, slideNumbers,

@@ -30,7 +30,7 @@ export function capturePptxTiming(source: OoxmlXmlElement | undefined, effective
   const bounded = new Set<string>();
   const timing = freezePptxTiming((direct && source && shapes ? readParagraphClicks(source, shapes, bounded) : source)!);
   const activeTiming = direct ? timing : freezePptxTiming(effective!);
-  return { timing, activeTiming, animations: projectPptxAnimations(activeTiming!), timingNodeIds: pptxTimingNodeIds(activeTiming),
+  return { timing, activeTiming, animations: projectPptxAnimations(activeTiming), timingNodeIds: pptxTimingNodeIds(activeTiming),
     ...(bounded.size ? { paragraphClickIds: Object.freeze([...bounded]) } : {}) };
 }
 

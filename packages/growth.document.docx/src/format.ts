@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { recognitionPng, type imageRecognition } from '@mokrew/document/canvas/image-recognition';
 import { docxPolicy } from './engine/docxRuntime/compatibility/profile.js';
 import { NativeFormat, resourceUrl } from '@mokrew/document/native';
@@ -152,14 +153,14 @@ export function create(device?: DocumentDevice, {maxUndoEntries=100, maxUndoReso
         const original = compared();
         const revised = await request.reference();
         const markup = native?.preview({ resourceUrlBuilder: resourceUrl }).word;
-        if (!original || !isRecord(revised) || !Array.isArray(revised.blocks) || !markup) throw new Error('无法读取两份 DOCX 文档');
+        if (!original || !isRecord(revised) || !isList(revised.blocks) || !markup) throw new Error('无法读取两份 DOCX 文档');
         const { edits, ...comparison } = compareWordDocuments(original, revised, markup, request.granularity === 'character' ? 'character' : 'word');
         if (request.view === 'compare-docx') {
           const hasRevisions=Boolean(revised.hasRevisions || native?.ast().word.revisions?.length);
           return { ...comparison, hasRevisions };
         }
         const ids = request.ids;
-        if (!Array.isArray(ids) || !ids.length || ids.length > 10_000 || new Set(ids).size !== ids.length
+        if (!isList(ids) || !ids.length || ids.length > 10_000 || new Set(ids).size !== ids.length
           || ids.some(id => typeof id !== 'string' || !edits.has(id))) throw new Error('请选择可以合并的 DOCX 差异');
         const selected = new Set(ids);
         return { kind: 'word.applyComparisonEdits', edits: [...edits].filter(([id]) => selected.has(id)).map(([, edit]) => edit),

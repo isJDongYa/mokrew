@@ -1,7 +1,7 @@
 import type { OfficeDisplay } from '@mokrew/document/ui/office-workbench';
 import type { SlideEditorDocument as View, SlideEditorCursor, SlideEditorHost, SlidePanelState } from './slide-editor-host.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import { object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { mountSlidePages, type SlideViewport } from './slide-pages.js';
 import type { createSlideSelection, SlideNativeSelection } from './slide-selection.js';
 import type { createSlideOperations } from './slide-operations.js';
@@ -138,7 +138,7 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
     try {
       const stored: unknown = JSON.parse(localStorage.getItem(slideSelectionKey) ?? '{}');
       const selected = obj(stored);
-      if (selected.slideId === target.id && Array.isArray(selected.ids)) {
+      if (selected.slideId === target.id && isList(selected.ids)) {
         const ids = selected.ids.filter((id: unknown): id is string => typeof id === 'string');
         return { ids, cell: text(selected.cell) || undefined, cellEnd: text(selected.cellEnd) || undefined };
       }

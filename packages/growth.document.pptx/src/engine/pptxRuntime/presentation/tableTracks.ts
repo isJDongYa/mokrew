@@ -1,3 +1,4 @@
+import { numbers } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { randomInt } from 'node:crypto';
 import { getOoxmlAttribute, childOoxmlElements, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -90,7 +91,7 @@ export function distributePptxTableTracks(sizes: readonly number[]): number[] {
 }
 
 export function validatePptxTableTrackSizes(sizes: unknown, count: number): number[] {
-  if (!Array.isArray(sizes) || sizes.length !== count
+  if (!numbers(sizes) || sizes.length !== count
     || Array.from(sizes).some(size => !Number.isSafeInteger(size) || size <= 0)) {
     throw new TypeError('PPTX table track sizes must provide a positive integer for each track');
   }

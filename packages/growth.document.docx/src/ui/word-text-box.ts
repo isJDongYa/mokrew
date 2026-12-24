@@ -6,7 +6,7 @@ import { wordShapeOutline } from './word-shape-geometry.js';
 import { wordTextBoxGallery } from './word-text-box-gallery.js';
 import { paintWordParagraphWidth, paintWordRunDirection, wordParagraphInsets } from './word/render/word-paragraph-width.js';
 import { wordCentimeters } from './word-settings.js';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import type { WordWorkbench } from './word-workbench.js';
 import { renderWordArt } from '@mokrew/document/ui/word-art';
@@ -55,7 +55,7 @@ export function wordTextBoxFlows(blocks: Fields[]): TextBoxFlow {
         chain.set(box.story, boxes);
       }
       for (const row of records(block.rows)) for (const cell of records(row.cells)) collect(records(cell.blocks));
-      if (Array.isArray(block.blocks)) collect(records(block.blocks));
+      if (isList(block.blocks)) collect(records(block.blocks));
     }
   }
   collect(blocks);

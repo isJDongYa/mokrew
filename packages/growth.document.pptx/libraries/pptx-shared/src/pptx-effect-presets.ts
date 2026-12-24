@@ -126,16 +126,20 @@ const emphasis:Emphasis[][]=[
     [15,'bold-reveal','加粗展示',{...font,style:['style.fontWeight','bold']}],
   ],
 ];
+function effectGroup(index: number): PptxEffectPreset['group'] {
+  if (index === 0 || index === 1 || index === 2 || index === 3) return index;
+  throw new RangeError('Invalid effect preset group');
+}
 export const pptxEffectPresets:readonly PptxEffectPreset[]=Object.freeze([
   ...(['entr','exit'] as const).flatMap(presetClass=>[basic,subtle,moderate,exciting].flatMap((group,index)=>
     group.map(([presetId,name,entrance,exit,recipe])=>{
       const out=presetClass==='exit';
       const key=out?(name==='appear'?'disappear':name.replace(/(-in|-up)$/u,'')+'-out'):name;
       const tracks=out&&recipe?.tracks?Object.fromEntries(Object.entries(recipe.tracks).map(([id,values])=>[id,[...values].reverse()])):recipe?.tracks;
-      return Object.freeze({...recipe,key,presetClass,presetId,label:out?exit:entrance,tracks,group:index as 0|1|2|3});
+      return Object.freeze({...recipe,key,presetClass,presetId,label:out?exit:entrance,tracks,group:effectGroup(index)});
     }))),
   ...emphasis.flatMap((group,index)=>group.map(([presetId,key,label,recipe])=>Object.freeze({
-    ...recipe,key,label,presetClass:'emph' as const,presetId,group:index as 0|1|2|3,
+    ...recipe,key,label,presetClass:'emph' as const,presetId,group:effectGroup(index),
   }))),
 ]);
 // The counter has no standard preset ID. An ordinary upward wipe is the

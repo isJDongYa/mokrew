@@ -61,7 +61,7 @@ export function editBibliographySource(parts:OoxmlPartDrafts, change:SourceChang
   if(leaf.children.some(c=>c.kind==='element'))throw new Error('Structured source value cannot be overwritten');
   const texts=leaf.children.filter(c=>c.kind==='text'||c.kind==='cdata');
   if(texts.length!==1 || !('value' in texts[0]!))throw new Error('Ambiguous source text');
-  Object.assign(texts[0]!,{kind:'text',value});
+  Object.assign(texts[0],{kind:'text',value});
   parts.write(partPath,doc);
 }
 

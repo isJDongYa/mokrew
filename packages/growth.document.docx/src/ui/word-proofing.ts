@@ -1,7 +1,7 @@
 import { wordLocalChecks, type WordCheck } from './word-proofing-rules.js';
 import type { WordPaperRange } from './word-paper-input.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { wordFragmentEnd, wordFragmentStart, wordTextPoint } from './word/render/word-paragraph-flow.js';
@@ -62,7 +62,7 @@ export function wordSpellingIgnores(app: Workbench) {
     const values=new Set<string>();
     try {
       const data:unknown=JSON.parse(localStorage.getItem(prefix+locale)??'[]');
-      if(Array.isArray(data)) for(const word of data)
+      if(isList(data)) for(const word of data)
         if(typeof word==='string'&&isWord(word)) values.add(word.normalize('NFC'));
     } catch { /* Spell checking also works without local storage. */ }
     dictionaries.set(locale,values);
@@ -173,7 +173,7 @@ export function mountWordSpelling(root: HTMLElement, signal: AbortSignal, getPar
     if (signal.aborted || ticket !== sequence || !root.getBoundingClientRect().height) return;
     highlight.clear();skipped.clear();
     for (const { node, start, end, word, key,skip } of marks) {
-      if (!node.isConnected || !Array.isArray(cached.get(key))) continue;
+      if (!node.isConnected || !isList(cached.get(key))) continue;
       const first = wordTextPoint(node, start), last = wordTextPoint(node, end);
       const range = new Range();
       range.setStart(first.node, first.offset);

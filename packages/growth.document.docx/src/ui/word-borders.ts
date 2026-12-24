@@ -1,6 +1,6 @@
 import { predefinedWordPageBorder } from './word-page-art-borders.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { isObject, isList, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { changes, flag, openWordSettings, opt, unit, type Field, type Values } from './word-settings.js';
@@ -135,7 +135,7 @@ export function openWordBorders(tools:OfficeTools,owner:HTMLElement,sections:Fie
     if(Object.keys(paragraphPatch).length)props.borders=paragraphPatch;
     if(shading.some(field=>dirty.has(field.key)))props.shading=d.pattern==='nil'?{pattern:'nil'}:{pattern:d.pattern,fill:d.fill,color:d.ink};
     const change=Object.keys(props).length?format?.(props):undefined;
-    if(change?.kind==='document.batch' && Array.isArray(change.commands))commands.push(...change.commands);
+    if(change?.kind==='document.batch' && isList(change.commands) && change.commands.every(isObject))commands.push(...change.commands);
     else if(change)commands.push(change);
     return commands.length?changes(commands):undefined;
   },(node,d)=>preview(tools,node,d));

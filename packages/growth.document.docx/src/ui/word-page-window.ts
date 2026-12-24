@@ -170,7 +170,7 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
         request.signal.throwIfAborted();
         entry.face = face;
         document.fonts.add(face);
-      }).catch(error => {
+      }).catch((error: unknown) => {
         if (pageFonts.get(part) === entry) pageFonts.delete(part);
         throw error;
       }),
@@ -333,7 +333,7 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
           if (!pending) {
             pending = Promise.all(imagesIn(pages[index - 1]!).map(image => loadImage(image, printSignal, read, false)))
               .then(() => undefined)
-              .catch(error => { prepared.delete(index); throw error });
+              .catch((error: unknown) => { prepared.delete(index); throw error });
             prepared.set(index, pending);
           }
           return pending;

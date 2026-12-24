@@ -1,7 +1,7 @@
 import { wordDictionary } from './word-values.js';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { openWordSettings } from './word-settings.js';
 import type { WordWorkbench } from './word-workbench.js';
@@ -31,11 +31,11 @@ function readSource(value: Fields): MergeSource {
   const source = object(value.mailMergeSource);
   return {
     kind: stringValue(source.kind), recipientProblem: stringValue(source.recipientProblem), sourceName: stringValue(source.sourceName), partPath: stringValue(source.partPath),
-    columns: Array.isArray(source.columns) ? source.columns.filter(column => typeof column === 'string') : [],
-    rows: Array.isArray(source.records) ? source.records.filter(Array.isArray)
+    columns: isList(source.columns) ? source.columns.filter(column => typeof column === 'string') : [],
+    rows: isList(source.records) ? source.records.filter(isList)
       .map(row => row.map(stringValue)) : [],
     mappings: object(source.mappings),
-    excluded: new Set(Array.isArray(source.excludedRecords) ? source.excludedRecords.filter(Number.isSafeInteger) : []),
+    excluded: new Set(isList(source.excludedRecords) ? source.excludedRecords.filter((index):index is number=>typeof index==='number' && Number.isSafeInteger(index)) : []),
   };
 }
 
@@ -202,7 +202,7 @@ export function createWordMailMerge(view: WordWorkbench, actions: WordMergeActio
     finish: (fillInAnswers?: Record<string,string[]>) => Promise<void>) {
     const prompts = records(word.fields).filter(field => field.sourcePartPath === word.documentPart &&
       object(field.interactive).kind === 'fill' && !field.locked && !field.preserveReason && !field.hiddenByParent &&
-      !(Array.isArray(field.nestedFieldIds) && field.nestedFieldIds.length));
+      !(isList(field.nestedFieldIds) && field.nestedFieldIds.length));
     if (!prompts.length) return tools.app.act(() => finish());
     const repeated = prompts.filter(f => !object(f.interactive).once);
     const total = prompts.length + repeated.length * (rows.length - 1);

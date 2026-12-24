@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { SKRSContext2D } from '@napi-rs/canvas';
 import { pptxGraphemes } from '../ast/textBoundaries.js';
 
@@ -10,7 +11,7 @@ type Line=Readonly<{pieces:readonly Piece[];rtl:boolean;x:number}>;
 // partial or incompatible result rather than guessing at cluster boundaries.
 type TextBackend = SKRSContext2D & { __debugTextLine?:(text:string)=>string };
 function numbers(values:unknown):values is number[] {
-  return Array.isArray(values) && values.every(value=>typeof value==='number' && Number.isFinite(value));
+  return isList(values) && values.every(value=>typeof value==='number' && Number.isFinite(value));
 }
 
 function shapedRun(run:unknown) {
@@ -32,7 +33,7 @@ function shape(ctx:TextBackend,text:string){
     const data:unknown=JSON.parse(source);
     if (!data || typeof data!=='object' || !('width' in data) || !('runs' in data)) return;
     const {width,runs}=data;
-    if(typeof width!=='number'||!Number.isFinite(width)||width<=0||!Array.isArray(runs))return;
+    if(typeof width!=='number'||!Number.isFinite(width)||width<=0||!isList(runs))return;
     let offset=0,bytes=0;
     const logical=new Map<number,number>();
     for(const unit of text){

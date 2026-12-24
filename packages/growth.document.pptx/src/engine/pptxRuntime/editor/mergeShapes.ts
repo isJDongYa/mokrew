@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { pictureDevice } from '../pictureDevice.js';
 import type { Path2D as NativePath } from '@napi-rs/canvas';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -149,7 +150,7 @@ function replaceShape(elements: readonly Shape[], shapeId: string, changes: Part
 
 function planPptxShapeMerge(ast: Parameters<typeof deletePptxAstShape>[0], command: PptxShapeMergeCommand) {
   const ids = command.shapeIds;
-  if (!Array.isArray(ids) || ids.length < 2 || new Set(ids).size !== ids.length
+  if (!isList(ids) || ids.length < 2 || new Set(ids).size !== ids.length
     || !['union', 'intersect', 'subtract', 'combine', 'fragment'].includes(command.operation)) throw new TypeError('Invalid shape merge operation');
   const slide = ast.presentation.slides.find((item: { id: string }) => item.id === command.slideId);
   if (!slide) throw new Error('PPTX slide was not found');

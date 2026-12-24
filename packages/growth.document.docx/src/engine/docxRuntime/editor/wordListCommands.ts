@@ -1,3 +1,4 @@
+import { isList as isArrayValue } from '@mokrew/contracts/field-values';
 import type { ListInstance, ListLevel } from '../parser/model.js';
 import type { DocxParagraph, DocxBlock } from '../ast/documentAst.js';
 import type { WordCommand, WordSessionSnapshot, WordListInstance, WordNumberingChange } from '../wordTypes.js';
@@ -42,7 +43,7 @@ export function applyWordListCommand(ast: WordSessionSnapshot, command: WordComm
     if (command.listType === 'none') {
       edits = selection.filter(block => block.numberingId).map(block => edit(block, '0'));
     } else if (command.levels) {
-      const isList:boolean = Array.isArray(command.levels);
+      const isList:boolean = isArrayValue(command.levels);
       if (!isList || command.levels.length!==9) throw new TypeError('A list needs nine level definitions');
       const formats = ['bullet','decimal','decimalEnclosedCircle','lowerLetter','upperLetter','lowerRoman','upperRoman','chineseCounting','chineseLegalSimplified'];
       const levels = command.levels.map((item,i)=>{
@@ -58,7 +59,7 @@ export function applyWordListCommand(ast: WordSessionSnapshot, command: WordComm
       });
       create={listType:command.listType,levels};
       const { paragraphLevels } = command;
-      const listOfLevels:boolean = Array.isArray(paragraphLevels);
+      const listOfLevels:boolean = isArrayValue(paragraphLevels);
       if (paragraphLevels !== undefined && (command.scope!=='selected' || !listOfLevels
         || paragraphLevels.length!==selection.length || paragraphLevels.some(level=>!Number.isInteger(level)||level<0||level>8))) {
         throw new TypeError('Invalid DOCX paragraph list levels');

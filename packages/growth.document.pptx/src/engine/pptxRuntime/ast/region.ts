@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { childDrawingFrame, convertDrawingPoint, pageFrame, pointInParent } from '@mokrew/pptx-shared/drawing-frame';
 import type { DrawingBounds, DrawingFrame, DrawingPoint as Point } from '@mokrew/pptx-shared/drawing-frame';
 import type { Presentation, Shape, Slide } from './agentView.js';
@@ -13,7 +14,7 @@ type Hit = {
 // Coordinates refer to the page, excluding editor gutters or letterboxing.
 // Pixel input describes the entire raster, not the size of the selection.
 export function pptxPageRectangle(size: Size, value: unknown) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('请提供要反查的矩形区域。');
+  if (!value || typeof value !== 'object' || isList(value)) throw new TypeError('请提供要反查的矩形区域。');
   const { x, y, width, height, pixelWidth, pixelHeight } = value as Record<string, number>;
   const pixels = pixelWidth !== undefined || pixelHeight !== undefined;
   if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)

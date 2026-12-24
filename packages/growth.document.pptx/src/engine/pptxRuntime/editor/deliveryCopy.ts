@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { planFixedText, verifyFixedText, type Draft, type MeasureBoxes } from './fixedTextCopy.js';
 import { planConventionalPaths } from '../ast/conventionalPaths.js';
 import { deliveryChoices as choices, type DeliveryPolicy } from '../ast/deliveryCopy.js';
@@ -11,7 +12,7 @@ import type { PresentationDrawing, PresentationEdit } from '../presentationTypes
 type Picture = { slideId: string; shapeId: string; source?: string; mime?: string; crop: NonNullable<PresentationDrawing['crop']>; shared: boolean };
 
 export function planDeliveryCopy(draft: Draft, snapshot: string, selection: unknown, measure: MeasureBoxes, signal?: AbortSignal) {
-  if (!Array.isArray(selection) || !selection.length || selection.some(k => !choices.includes(k))
+  if (!isList(selection) || !selection.length || selection.some(k => !choices.some(choice => choice === k))
     || new Set(selection).size !== selection.length) throw new TypeError('请选择交付副本的处理范围。');
   const { presentation: deck, source } = draft.ast;
   const paths = selection.includes('conventionalPaths') ? planConventionalPaths(source, deck.slides) : undefined;

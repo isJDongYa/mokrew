@@ -453,7 +453,7 @@ export function parseWordContent(pkg: WordPackage, addResource: AddResource, doc
             && !field.hiddenByParent && !field.locked && !trackChanges && !documentSettings?.documentProtection?.enforcement) {
             const cache=readWordIndexCache(body!,start,field.instruction);
             if (cache?.end===end) {
-                const rows=cache!.rows.map(row=>(row).map(elementText));
+                const rows=cache.rows.map(row=>(row).map(elementText));
                 if ('\n'+rows.map(row=>row.join('')).join('\n')+'\n'===field.result) {
                     field.indexRows=rows;
                     delete field.preserveReason;
@@ -467,7 +467,7 @@ export function parseWordContent(pkg: WordPackage, addResource: AddResource, doc
     }
     attachControlLinks(pkg,documentPart,context.contentControls);
     checkStoreChecksums(context.contentControls,pkg.readXmlPart);
-    const namespaceInfo = namespaceAudit.finish(documentFamily, pkg.relationshipsBySource!, diagnostics);
+    const namespaceInfo = namespaceAudit.finish(documentFamily, pkg.relationshipsBySource, diagnostics);
     return {
         trackChanges,
         documentPart,

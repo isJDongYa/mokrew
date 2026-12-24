@@ -56,7 +56,7 @@ export function moveWordPaperBoundary(root: HTMLElement, event: KeyboardEvent): 
     const destination = selection.focusNode;
     const target = (destination instanceof Element ? destination : destination?.parentElement)?.closest<HTMLElement>('[data-word-paper-text]');
     if (!target) return;
-    revealCaret(root, target, destination!, selection.focusOffset);
+    revealCaret(root, target, destination, selection.focusOffset);
     event.preventDefault();
     return target;
   }

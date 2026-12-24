@@ -175,8 +175,9 @@ export function wordReferenceFieldResult(instruction: string, options: Reference
       if (items.length % 2) return undefined;
       for (let i = 0; i < items.length; i += 2) {
         const level = smallPositiveInteger(items[i + 1], 9);
-        if (!level || !items[i]) return undefined;
-        names.set(lower(items[i]!), level);
+        const name = items[i];
+        if (!level || !name) return undefined;
+        names.set(lower(name), level);
       }
     }
     const styleNames = new Map((options.styles ?? []).map(style => [style.id, lower(style.name)]));
@@ -234,9 +235,9 @@ export function wordReferenceFieldResult(instruction: string, options: Reference
     const range = value(field, 'p');
     if (range) {
       const match = /^([a-z])-([a-z])$/iu.exec(range);
-      if (!match) return undefined;
-      const letter = lower(labels[0]!).slice(0, 1);
-      if (letter < lower(match[1]!) || letter > lower(match[2]!)) continue;
+      if (!match?.[1] || !match[2] || labels[0] === undefined) return undefined;
+      const letter = lower(labels[0]).slice(0, 1);
+      if (letter < lower(match[1]) || letter > lower(match[2])) continue;
     }
     const key = labels.map(lower).join('\u0000');
     const group = groups.get(key) ?? { entry: labels, references: [], crossReferences: [] };
@@ -281,7 +282,9 @@ export function wordReferenceFieldResult(instruction: string, options: Reference
   let priorGroup: string | undefined, previous: string[] = [];
   const runIn = field.switches.has('r');
   for (const group of ordered) {
-    const initial = Array.from(group.entry[0]!)[0]?.toLocaleUpperCase(options.locale);
+    const first = group.entry[0], last = group.entry.at(-1);
+    if (first === undefined || last === undefined) continue;
+    const initial = Array.from(first)[0]?.toLocaleUpperCase(options.locale);
     if (heading !== undefined && initial !== priorGroup) {
       output.push(heading.replace(/[aA]/u, initial ?? ''));
       priorGroup = initial;
@@ -302,7 +305,7 @@ export function wordReferenceFieldResult(instruction: string, options: Reference
         if (keyword==='INDEX' && heading===undefined) options.indexRow?.({indent,label,suffix:tail});
       };
       for (const [index, parent] of parents.entries()) emit(common+index,parent,[]);
-      emit(group.entry.length-1,group.entry.at(-1)!,parts);
+      emit(group.entry.length-1,last,parts);
     }
     previous = group.entry;
   }

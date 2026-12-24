@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { wordPageFieldText } from '@mokrew/docx-shared/pagination';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { storySource } from './wordStories.js';
@@ -24,7 +25,7 @@ function pageMetrics(input:LayoutBox) {
     if(typeof value!=='string'||value.length>512)throw new Error('Word 布局标识无效');
     return value;
   };
-  if (!Array.isArray(input.decisions) || input.decisions.length>128 || !Array.isArray(input.objects) || input.objects.length>256)
+  if (!isList(input.decisions) || input.decisions.length>128 || !isList(input.objects) || input.objects.length>256)
     throw new Error('Word 布局记录无效');
   return {top:measure(input.top),right:measure(input.right),bottom:measure(input.bottom),left:measure(input.left),
     notesHeight:measure(input.notesHeight),bodyHeight:measure(input.bodyHeight),
@@ -82,7 +83,7 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
   const current = views.byId.get(viewId);
   if (current?.closed || current && (current.key===key || current.revision===revision) && current.serial>=serial)
     return false;
-  if (!Array.isArray(pages) || typeof environment !== 'string' || environment.length > 256) return false;
+  if (!isList(pages) || typeof environment !== 'string' || environment.length > 256) return false;
   const foreground=!viewId||input.primary===true;
   const owner=views.byId.get(views.active);
   if (!viewId && owner && owner.serial>=serial) return false;
@@ -105,7 +106,7 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
   const valid = (p: Point) => p && typeof p.paragraphId === 'string' && bounded(p.offset);
   if (selection && !(valid(selection.start) && valid(selection.end))) throw new Error('Word 选区位置无效');
   const normalized:Page[] = pages.map(page => {
-    if (typeof page.label !== 'string' || !Array.isArray(page.spans)) throw new Error('Word 页面信息无效');
+    if (typeof page.label !== 'string' || !isList(page.spans)) throw new Error('Word 页面信息无效');
     const dimensions = Number.isFinite(page.width) && Number.isFinite(page.height) && page.width!>0 && page.height!>0
       ? { width:page.width, height:page.height } : {};
     if (page.storyType !== undefined && !['default','first','even'].includes(page.storyType))
@@ -129,7 +130,7 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
   // every cluster to one selected AST paragraph and validate both endpoints.
   const glyphs:Glyph[]=[];
   if (selection && selection.start.paragraphId===selection.end.paragraphId &&
-      Array.isArray(input.glyphs)&&input.glyphs.length<=128) {
+      isList(input.glyphs)&&input.glyphs.length<=128) {
     const text=findParagraphLocation(ast.word.blocks,selection.start.paragraphId)?.paragraph.text;
     const segments=text&&clusters.segment(text);
     let expected=selection.start.offset;

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { hasPptxStagedResources, readPptxResourceBytes } from './resourceBytes.js';
@@ -52,7 +53,7 @@ const members = (n: Identity) => n.elements ?? n.children ?? [];
 const text = (n: Identity) => n.text ?? n.rows?.flatMap(r => r.cells.map(c => c.text)).join('\n') ?? n.title ?? '';
 const styleKeys = 'fontFamily resolvedFontFamily fontSize fontRoles textPaint color transparency bold italic underline strike baseline spacing language kerning capitalization';
 const semanticPaint = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(semanticPaint);
+  if (isList(value)) return value.map(semanticPaint);
   if (!value || typeof value !== 'object') return value;
   const nested = 'textPaint' in value ? value.textPaint : undefined;
   const alias = ('scheme' in value ? value.scheme : undefined) ??
@@ -364,8 +365,8 @@ export function compareVersions(live: Version, base: Version, selector: Comparis
     if ((scope && kind==='slide-ambiguous') || (selector.shapeId!==undefined && kind==='shape-ambiguous')) {
       // Keep the ambiguity, but do not enumerate candidates outside this query.
       const id = kind==='slide-ambiguous' ? scope : selector.shapeId;
-      const left = Array.isArray(before) ? before.filter(item=>item===id) : [];
-      const right = Array.isArray(after) ? after.filter(item=>item===id) : [];
+      const left = isList(before) ? before.filter(item=>item===id) : [];
+      const right = isList(after) ? after.filter(item=>item===id) : [];
       if (!left.length && !right.length) return;
       before = left;
       after = right;

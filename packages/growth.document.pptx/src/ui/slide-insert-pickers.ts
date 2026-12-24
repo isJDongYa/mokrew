@@ -3,7 +3,7 @@ import { openSlideChartPicker } from './slide-chart-picker.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Anchor } from '@mokrew/workbench/ui/elements';
 import type { PptxPlaceholderContent } from '@mokrew/pptx-shared/pptx-placeholders';
-import { numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -210,7 +210,7 @@ export function openSlideLayoutPicker(tools: OfficeTools, anchor: Anchor, presen
   // declared order, including layouts that no slide has selected yet.
   const order = new Map<unknown, number>();
   for (const master of records(presentation.masters)) {
-    if (!Array.isArray(master.layoutPartPaths)) continue;
+    if (!isList(master.layoutPartPaths)) continue;
     for (const part of master.layoutPartPaths) if (!order.has(part)) order.set(part, order.size);
   }
   const rank = (layout: Fields) => order.get(layout.partPath) ?? order.size;

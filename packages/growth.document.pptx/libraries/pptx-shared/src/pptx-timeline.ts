@@ -1,3 +1,4 @@
+import { isList, object, records } from '@mokrew/contracts/field-values';
 export * from './pptx-effect-presets.js';
 import { pptxEffectPreset } from './pptx-effect-presets.js';
 type Fields = Readonly<Record<string, unknown>>;
@@ -29,7 +30,7 @@ export function pptxEffectTimeline<T extends Fields>(effects:readonly T[], lengt
     const byShape = effect.trigger === 'shapeClick', byMedia = effect.trigger === 'mediaBookmark';
     const trigger = byShape ? effect.sequenceTrigger : effect.trigger;
     if (!byShape && !byMedia && (trigger === 'onClick' || trigger === 'clickEffect')) group++;
-    const bookmark = effect.mediaBookmarkTrigger as Fields | undefined;
+    const bookmark = object(effect.mediaBookmarkTrigger);
     const branch = byShape ? 'trigger:'+String(effect.triggerShapeId ?? '')
       : byMedia ? 'bookmark:'+String(bookmark?.mediaShapeId ?? '')+':'+String(bookmark?.bookmarkName ?? '') : 'click:'+group;
     const at = pptxCueStart(trigger,previous.get(branch));
@@ -45,15 +46,15 @@ export function pptxSlideSchedule(slide:Fields, enabled = true) {
   function visit(shapes:readonly Fields[]) {
     for (const shape of shapes) {
       objects.set(String(shape.id),shape);
-      if (Array.isArray(shape.children)) visit(shape.children);
+      if (isList(shape.children)) visit(records(shape.children));
     }
   }
-  if (Array.isArray(slide.elements)) visit(slide.elements);
+  visit(records(slide.elements));
   const expanded: {effect:Fields; paragraph?:number; warning?:string}[] = [];
-  for (const effect of (Array.isArray(slide.animations) ? slide.animations : []) as Fields[]) {
+  for (const effect of records(slide.animations)) {
     const shape = objects.get(String(effect.targetShapeId));
-    const paragraphs = (shape?.textBody as Fields | undefined)?.paragraphs;
-    const count = Array.isArray(paragraphs) ? paragraphs.length : 0;
+    const paragraphs = object(shape?.textBody).paragraphs;
+    const count = isList(paragraphs) ? paragraphs.length : 0;
     const paragraph = effect.paragraphBuild === 'p' && effect.presetClass === 'entr';
     const start = typeof effect.paragraphStart === 'number' ? effect.paragraphStart : undefined;
     const first = start ?? 0;
@@ -76,7 +77,9 @@ export function pptxSlideSchedule(slide:Fields, enabled = true) {
     return duration+Math.max(0,pptxLetterUnits(text.replace(/[\r\n]/gu,'')).length-1)*effect.textIntervalMs;
   });
   return expanded.map(({effect,paragraph,warning},index)=>{
-    const {branch,start,end,delay,duration} = times[index]!;
+    const timing = times[index];
+    if (!timing) throw new Error('Missing effect timing');
+    const {branch,start,end,delay,duration} = timing;
     // A native no-op fade still consumes its click and interval in the
     // slideshow. Keep those distinct from a skipped, unsupported effect.
     const playback = pptxEffectPlayback(effect);
@@ -131,8 +134,8 @@ export function pptxAdvanceClock(clock:{now:()=>number; set:(run:()=>void,delay:
   function enter(transition:Fields, active:boolean, next:()=>void, paused = false) {
     cancel();
     const settings = pptxAdvanceSettings(transition,active);
-    if (!settings.auto) return;
-    remaining = settings.delay!;
+    if (!settings.auto || settings.delay === undefined) return;
+    remaining = settings.delay;
     finish = next;
     if (!paused) resume();
   }
@@ -161,18 +164,19 @@ export function pptxVideoRoute(source: string, durations: readonly number[], rou
   const clicks: string[] = [];
   for (const line of source.trim().split(/[\r\n;；]+/u)) {
     if (!line.trim()) continue;
-    const [command, ...args] = line.trim().split(/[\s,，]+/u);
+    const [command = '', ...args] = line.trim().split(/[\s,，]+/u);
     const values = args.map(Number);
-    if (/^\d/u.test(command!)) { clicks.push(line); continue }
+    if (/^\d/u.test(command)) { clicks.push(line); continue }
     if (args.some((s,i) => !/^\d+$/u.test(s) || !Number.isSafeInteger(values[i]))) throw new Error('播放事件须使用整数。');
     const [index,at,duration] = values;
     if (command === 'route' || command === '顺序') {
       if (route || !values.length || values.some(x => x < 1 || x > durations.length)) throw new Error('请指定一条有效的放映顺序。');
       route = values;
-    } else if (index && (command === 'pause' || command === '暂停') && values.length === 3 && duration) {
+    } else if (index && (command === 'pause' || command === '暂停') && values.length === 3 && at !== undefined && duration) {
       const list = pauses.get(index) ?? [];
-      if (list.length && at! <= list.at(-1)!.at) throw new Error('暂停时刻须递增。');
-      list.push({at:at!,duration});
+      const previous = list.at(-1);
+      if (previous && at <= previous.at) throw new Error('暂停时刻须递增。');
+      list.push({at,duration});
       pauses.set(index,list);
     } else if (index && (command === 'end' || command === '结束') && values.length === 2 && at && !endings.has(index)) {
       endings.set(index,at);
@@ -184,9 +188,9 @@ export function pptxVideoRoute(source: string, durations: readonly number[], rou
   let total = 0;
   const pages = Array.from({ length: count }, (_,i) => {
     const page = (route?.[i] ?? i+1)-1;
-    const duration = endings.get(i+1) ?? durations[page]!;
+    const duration = endings.get(i+1) ?? durations[page];
     const stops = pauses.get(i+1) ?? [];
-    if (!Number.isSafeInteger(duration) || duration <= 0 || stops.some(x => x.at >= duration)) throw new RangeError('暂停必须落在页面结束之前。');
+    if (duration === undefined || !Number.isSafeInteger(duration) || duration <= 0 || stops.some(x => x.at >= duration)) throw new RangeError('暂停必须落在页面结束之前。');
     const output = stops.reduce((ms,stop) => ms + stop.duration, duration);
     total += output;
     return {page,duration,pauses:stops,output};
@@ -209,8 +213,7 @@ export function pptxInsertAudioPauses(samples: Float32Array, samplesPerMs: numbe
   }
   // Move each uninterrupted interval once, including audio spanning pages.
   let read = content * samplesPerMs, write = samples.length;
-  for (let i = gaps.length - 1; i >= 0; i--) {
-    const gap = gaps[i]!;
+  for (const gap of gaps.reverse()) {
     write -= read - gap.at;
     samples.copyWithin(write, gap.at, read);
     samples.fill(0, write - gap.duration, write);

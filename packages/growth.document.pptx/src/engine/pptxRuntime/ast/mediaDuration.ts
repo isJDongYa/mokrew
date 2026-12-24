@@ -58,10 +58,10 @@ function movie(data:Buffer) {
 function webm(data:Buffer) {
   function read(at:number,end:number,id=false) {
     if (at>=end || !data[at]) return;
-    const width=Math.clz32(data[at]!)-23;
+    const width=Math.clz32(data[at])-23;
     if (at+width>end || id && width>4) return;
     const mask=255>>width;
-    let value=id ? data[at]! : data[at]! & mask;
+    let value=id ? data[at] : data[at] & mask;
     let unknown=!id && value===mask;
     for(let i=1;i<width;i++) {
       value=value*256+data[at+i]!;

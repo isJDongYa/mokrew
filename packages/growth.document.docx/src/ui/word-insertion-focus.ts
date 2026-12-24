@@ -1,4 +1,4 @@
-import { object as obj, records as list, stringValue as text, numeric as number, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object as obj, records as list, stringValue as text, numeric as number, type Fields } from '@mokrew/contracts/field-values';
 import { wordCellRange } from './word-table-selection.js';
 import { wordTableMergeTarget } from './word-table-tools.js';
 import { wordNoteParagraphId, wordBoxParagraphId, wordBodySiblings, wordParagraphSelection } from './word-paragraphs.js';
@@ -170,11 +170,11 @@ export function focusWordMath(context: WordEditingContext, mutation: Fields) {
   const { documentRoot, paragraphs: { wordNodes } } = context;
   if (['word.insertMath', 'word.editMathSlot', 'word.writeMathLinear'].includes(text(mutation.kind))) {
     const paragraph = documentRoot.querySelector<HTMLElement>(`[data-paragraph="${CSS.escape(text(mutation.paragraphId))}"]`);
-    const requestedSlot = mutation.kind === 'word.editMathSlot' && Array.isArray(mutation.path)
+    const requestedSlot = mutation.kind === 'word.editMathSlot' && isList(mutation.path)
       ? paragraph?.querySelector<MathMLElement>(`[data-word-math-ordinal="${number(mutation.ordinal)}"] [data-word-math-slot="${mutation.path.map(number).join('.')}"]`)
       : undefined;
     let insertedSlot: MathMLElement | undefined;
-    if (mutation.kind==='word.editMathSlot' && mutation.expression && Array.isArray(mutation.path)) {
+    if (mutation.kind==='word.editMathSlot' && mutation.expression && isList(mutation.path)) {
       const prefix=mutation.path.slice(0,-2).map(number).join('.');
       const parent=paragraph?.querySelector('[data-word-math-ordinal="'+number(mutation.ordinal)+'"]');
       insertedSlot=[...(parent?.querySelectorAll<MathMLElement>('[data-word-math-slot][tabindex]')??[])].find(item=>

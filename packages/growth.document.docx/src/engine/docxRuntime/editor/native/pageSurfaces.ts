@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlDraftEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { isWordArtBorder } from '@mokrew/docx-shared/word-art-borders';
@@ -176,7 +177,7 @@ export function patchWordSectionPageBorders(context: WordAstContext, command: Wo
     }
     const { edges, display, offsetFrom, zOrder } = command.borders ?? {};
     if (!['allPages','firstPage','notFirstPage'].includes(display) || !['page','text'].includes(offsetFrom)
-        || !['front','back'].includes(zOrder) || !edges || typeof edges !== 'object' || Array.isArray(edges)
+        || !['front','back'].includes(zOrder) || !edges || typeof edges !== 'object' || isList(edges)
         || Object.keys(edges).length === 0 || Object.keys(edges).some(edge => !sides.some(side=>side===edge))) {
         throw new TypeError('Invalid DOCX page border settings');
     }

@@ -3,7 +3,7 @@ import { wordFieldTarget } from '@mokrew/docx-shared/bookmark-fields';
 import { captionReferenceParts, referenceNumber } from '@mokrew/docx-shared/reference-number';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { wordMissingReferences } from './word-formatting-marks.js';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { changes, flag, openWordSettings, opt, type Values } from './word-settings.js';
@@ -170,7 +170,7 @@ export function wordContentsDialog(tools:OfficeTools,anchor:HTMLElement,word:Fie
   const pane=anchor.closest('.document-pane');
   const options = object(table?.headingOptions);
   const ignored = new Set([...records(word.contentsTables),...records(word.manualContents)].flatMap(tab=>
-    Array.isArray(tab.ownerParagraphIds)?tab.ownerParagraphIds:Array.isArray(tab.paragraphIds)?tab.paragraphIds:[]));
+    isList(tab.ownerParagraphIds)?tab.ownerParagraphIds:isList(tab.paragraphIds)?tab.paragraphIds:[]));
   const blocks = records(word.blocks).filter(block=>block.type==='paragraph' && !ignored.has(block.id));
   const used = new Set(blocks.map(block=>block.styleId));
   const mappings = records(options.styles);
@@ -218,7 +218,7 @@ export function wordContentsDialog(tools:OfficeTools,anchor:HTMLElement,word:Fie
       const entry=draft.entryId&&records(word.fields).find(f=>f.paragraphId===block.id&&/^TC\s/iu.test(stringValue(f.instruction))&&
         /\\f\s+"?([a-z])/iu.exec(stringValue(f.instruction))?.[1]?.toUpperCase()===draft.entryId);
       const text=entry?/^TC\s+"([^"]+)"/iu.exec(stringValue(entry.instruction))?.[1]??'':
-        (Array.isArray(block.runs)?records(block.runs).filter(r=>!r.hidden&&!r.noteReference).map(r=>stringValue(r.text)).join(''):
+        (isList(block.runs)?records(block.runs).filter(r=>!r.hidden&&!r.noteReference).map(r=>stringValue(r.text)).join(''):
           stringValue(block.text)).replace(/\s+/gu,' ').trim();
       const level = draft.entryId?entry?1:0:draft.styleOnly?mapped?.level??0:draft.caption ? captionLabel(block)===draft.caption?1:0
         : mapped?.level ?? (typeof block.outlineLevel==='number' && block.outlineLevel<Number(values.depth) ? block.outlineLevel+1 : 0);
@@ -269,7 +269,7 @@ export function sourceTools(tools:OfficeTools,word:Fields,paragraphId:string,loc
   const attached=bookmarks.filter(b=>b.startParagraphId===paragraphId);
   if (!source || !(caption || attached.length && (source.listMarker || typeof source.outlineLevel==='number'))
     || word.trackChanges || object(object(word.settings).documentProtection).enforcement || source.contentControl) return controls;
-  const toc=new Set(records(word.contentsTables).flatMap(t=>Array.isArray(t.paragraphIds)?t.paragraphIds:[]));
+  const toc=new Set(records(word.contentsTables).flatMap(t=>isList(t.paragraphIds)?t.paragraphIds:[]));
   const markers=[...bookmarks,...records(word.comments)];
   if (toc.has(paragraphId) || markers.some(m=>m.startParagraphId!==m.endParagraphId &&
     (m.startParagraphId===paragraphId || m.endParagraphId===paragraphId))) return controls;

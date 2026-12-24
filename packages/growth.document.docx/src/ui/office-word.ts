@@ -17,7 +17,7 @@ import { wordColorPalette } from './word-color-picker.js';
 import { wordParagraphPaint } from './word-paragraph-paint.js';
 import { wordManuscript } from './word-manuscript.js';
 import { wordLineNumberTools, wordPageBorderTools } from './word-page-margin-tools.js';
-import { numeric, object, records, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, records, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeOption, OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import { alignments, officeViewTools, type OfficeFile } from '@mokrew/document/ui/office-workbench';
@@ -626,7 +626,7 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
     op!.parentElement!.hidden=true;step!.disabled=word.trackChanges===true || !!protection.enforcement;
     const buttons=(['set','remove','clear'] as const).map((action,i)=>{
       const b=element('button','',tools.label(([['设置','Set'],['清除','Clear'],['全部清除','Clear all']] as const)[i]!));
-      b.type='button';b.setAttribute('aria-label',b.textContent!);actions.append(b);
+      b.type='button';b.setAttribute('aria-label',b.textContent);actions.append(b);
       b.onclick=()=>{
         const position=Math.round(Number(at!.value)*20)/20;
         if(action==='clear')for(const key of tabDraft.keys())tabDraft.set(key,{position:key,alignment:'clear'});
@@ -833,7 +833,7 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
   ], paragraphId ? values => ({ ...at, kind: 'word.insertField', representation: 'simple', instruction: values.instruction, result: values.text }) : undefined);
   const bibliography = object(word.bibliography);
   const bibliographyStyles = [['APA', ['APA', 'APA']], ['MLA', ['MLA', 'MLA']]] as const;
-  const ambiguousTags = new Set(Array.isArray(bibliography.ambiguousTags) ? bibliography.ambiguousTags : []);
+  const ambiguousTags = new Set(isList(bibliography.ambiguousTags) ? bibliography.ambiguousTags : []);
   const citationOptions = records(bibliography.sources).filter(item => !ambiguousTags.has(item.tag)).map(item => {
     const tag = stringValue(item.tag);
     const title = stringValue(item.title) || tag;
@@ -894,7 +894,7 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
     const label = tools.label(['目录', 'Contents']) + ' ' + (index + 1) + ' · ' + stringValue(item.instruction);
     return [[id, [label, label]] as const];
   });
-  const containsSelection=(item:Fields)=>[item.paragraphIds,item.ownerParagraphIds].some(ids=>Array.isArray(ids)&&ids.includes(paragraphId));
+  const containsSelection=(item:Fields)=>[item.paragraphIds,item.ownerParagraphIds].some(ids=>isList(ids)&&ids.includes(paragraphId));
   const selectedContents = contentsTables.find(containsSelection);
   const manualContents = records(word.manualContents).find(containsSelection);
   const activeContents=selectedContents??manualContents;
@@ -1028,7 +1028,7 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
   const writableIndex=(selectedIndexes.length?selectedIndexes:indexes).filter(f=>!f.locked).map(f=>stringValue(f.id));
   function markConcordance(pairs:{term:string;entry:Record<string,string>}[]) {
     const commands:Fields[]=[];
-    const generated=new Set(contentsTables.flatMap(t=>Array.isArray(t.paragraphIds)?t.paragraphIds:[]));
+    const generated=new Set(contentsTables.flatMap(t=>isList(t.paragraphIds)?t.paragraphIds:[]));
     const fieldById=new Map(records(word.fields).map(field=>[field.id,field]));
     for (const block of bodyBlocks) {
       if (block.type!=='paragraph' || block.parentContentControlId || generated.has(block.id)) continue;

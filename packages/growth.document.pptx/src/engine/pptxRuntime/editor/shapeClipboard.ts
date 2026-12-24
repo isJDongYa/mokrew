@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement, OoxmlPackageRelationship } from '@mokrew/document/opc/ooxml/index';
 import { writeArchiveText, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
@@ -115,7 +116,7 @@ function trackParts(entries: OoxmlArchiveEntries, model: Parameters<typeof pptxR
 export function capturePptxShapes(entries: OoxmlArchiveEntries, ast: PresentationSnapshot, request: { slideId?: string; shapeIds?: readonly string[]; native?: boolean; purpose?: string; includeTiming?: boolean }, preserveParents = false) {
   const slide = ast.presentation.slides.find((item: PresentationSlide) => item.id === request.slideId);
   const shapeIds = request.shapeIds;
-  if (!slide || !Array.isArray(shapeIds) || !shapeIds.length || shapeIds.length > 500
+  if (!slide || !isList(shapeIds) || !shapeIds.length || shapeIds.length > 500
       || shapeIds.some(id => typeof id !== 'string') || new Set(shapeIds).size !== shapeIds.length) {
     throw new TypeError('PPTX object copy requires a slide and selected identities');
   }

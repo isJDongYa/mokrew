@@ -1096,8 +1096,9 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
     replay(record: DocumentFields) {
       if (record.kind !== 'pptx.internal.branch' && record.kind !== 'pptx.internal.clipboard') return mutate(readCommand(record), { recovering: true });
       const { retiredIdentities, trackIds, modificationIds } = record;
+      if (trackIds !== undefined && !integers(trackIds)) throw new TypeError('Invalid PPTX track identity list');
       if (retiredIdentities !== undefined && !retiredNodes(retiredIdentities) ||
-          trackIds !== undefined && !integers(trackIds) || modificationIds !== undefined && !integers(modificationIds)) {
+          modificationIds !== undefined && !integers(modificationIds)) {
         throw new TypeError('Invalid PPTX identity history');
       }
       const command = readCommand(record.command);

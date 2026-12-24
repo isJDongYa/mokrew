@@ -57,7 +57,7 @@ function collect(part:DocxXmlPart,family:Family){
       values.push({path,type,field:name,raw,effective:state==='invalid'?undefined:raw??fallback,state});
     };
     const child=(i:number,subtype:string)=>{
-      if(children[i])inspect(children[i]!,subtype,path+'/'+children[i]!.name!.qualifiedName+'['+(i+1)+']');
+      if(children[i])inspect(children[i],subtype,path+'/'+children[i].name!.qualifiedName+'['+(i+1)+']');
     };
     if(node.name?.namespaceUri===a&&globals.has(node.name.localName)&&host&&
       [a,ns.wordprocessingml,ns.strictWordprocessingml,ns.wordprocessingDrawing,ns.strictWordprocessingDrawing].some(uri=>host.namespaceUri===uri) &&

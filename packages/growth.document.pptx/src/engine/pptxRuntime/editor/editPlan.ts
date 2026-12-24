@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { checkTemplateBounds } from './templateBounds.js';
 import { checkConstraints, continuationPolicy, paragraphPages } from './pageContinuation.js';
 import { stylePlan } from './stylePlan.js';
@@ -48,7 +49,7 @@ function duplicate(slideId: string, position: number, count: number, trial: Tria
 function fill(presentation: Deck, options: EditPlanOptions, trial: Trial) {
   const { slide, position } = selectSlideByIdOrPage(presentation, options);
   const pages = options.pages ?? [];
-  if (!Array.isArray(options.pages) || !pages.length) throw new Error('请指定模板各页要替换的内容。');
+  if (!isList(options.pages) || !pages.length) throw new Error('请指定模板各页要替换的内容。');
   const template = slideTemplate(presentation, slide, options.layoutPartPath, options.masterPartPath);
   if (!template.current) throw new Error('源页与所选母版或版式不一致。');
   const { ids, commands } = duplicate(slide.id, position + 1, pages.length, trial);
@@ -59,7 +60,7 @@ function fill(presentation: Deck, options: EditPlanOptions, trial: Trial) {
   }
   for (const [index, page] of pages.entries()) {
     const bindings = page.bindings;
-    if (!Array.isArray(page.bindings) || !page.bindings.length) throw new Error('每个新页面至少需要一个绑定。');
+    if (!isList(page.bindings) || !page.bindings.length) throw new Error('每个新页面至少需要一个绑定。');
     const bound = new Set<string>();
     for (const input of bindings) {
       const slot = input.slotIndex === undefined ? undefined : template.slots.filter(x => x.index === input.slotIndex);

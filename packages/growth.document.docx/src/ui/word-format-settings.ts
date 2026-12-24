@@ -674,9 +674,9 @@ function gradientStroke(span:HTMLElement,start:string,end:string,width:number,ho
     if(root.childElementCount>64 && !root.hasAttribute('data-purge')) {
       root.setAttribute('data-purge','');
       queueMicrotask(()=>{
-        root!.removeAttribute('data-purge');
+        root.removeAttribute('data-purge');
         const used=new Set(Array.from(doc.querySelectorAll<HTMLElement>('[data-word-outline-filter]'),el=>el.dataset.wordOutlineFilter));
-        for (const child of Array.from(root!.children)) if(child.id!==id && !used.has(child.id)) child.remove();
+        for (const child of Array.from(root.children)) if(child.id!==id && !used.has(child.id)) child.remove();
       });
     }
   }

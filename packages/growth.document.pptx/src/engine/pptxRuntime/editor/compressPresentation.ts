@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { readPptxResourceBytes } from '../ast/resourceBytes.js';
 import { decodePptxStaticPicture, encodePptxPicture, pptxPictureCanvas } from '../presentation/pictureRaster.js';
@@ -19,7 +20,7 @@ function compressionCandidates(ast: Draft['ast'], settings: Settings) {
   const deletions: PresentationEdit[] = [], tasks: Task[] = [];
   let skipped = 0;
   const protectedShapes = (shapes: readonly PresentationDrawing[]) => shapes.some(shape => !['shape','image'].includes(shape.type)
-    || shape.children?.length || ('actions' in shape && Array.isArray(shape.actions) && shape.actions.length) || shape.meta?.extensionSlots?.length);
+    || shape.children?.length || ('actions' in shape && isList(shape.actions) && shape.actions.length) || shape.meta?.extensionSlots?.length);
   for (const slide of deck.slides) {
     const protectedPage = slide.hidden || opaque.has(slide.partPath) || slide.timing || slide.activeTiming
       || slide.animations?.length || slide.comments?.length || slide.modernComments?.length || slide.customerData?.length
@@ -27,7 +28,7 @@ function compressionCandidates(ast: Draft['ast'], settings: Settings) {
     for (const shape of slide.elements) {
       if (shape.hidden) {
         if (settings.hiddenShapes && !protectedPage && shape.type === 'shape' && !shape.placeholder
-          && !Object.values(shape.locks ?? {}).some(Boolean) && !(shape.textBody && 'fields' in shape.textBody && Array.isArray(shape.textBody.fields) && shape.textBody.fields.length)) {
+          && !Object.values(shape.locks ?? {}).some(Boolean) && !(shape.textBody && 'fields' in shape.textBody && isList(shape.textBody.fields) && shape.textBody.fields.length)) {
           deletions.push({ kind: 'presentation.deleteShape', slideId: slide.id, shapeId: shape.id });
         } else skipped++;
         continue;

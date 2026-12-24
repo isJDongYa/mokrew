@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { cropDrawingFrame, localDrawingBounds, validatedDrawingCrop } from './drawingFrame.js';
 import { normalizePictureFillPlacement } from '../ast/pictureFills.js';
@@ -33,7 +34,7 @@ export function editPptxAstImageProperties(ast: PresentationSnapshot, command: P
 
   if (command.kind === 'presentation.setImageFillMode') {
     if (command.fillMode === 'stretch' && command.tile !== undefined) throw new TypeError('PPTX stretch cannot use tile settings');
-    if (command.tile !== undefined && (!command.tile || typeof command.tile!=='object' || Array.isArray(command.tile))) {
+    if (command.tile !== undefined && (!command.tile || typeof command.tile!=='object' || isList(command.tile))) {
       throw new TypeError('PPTX tile settings must be an object');
     }
     const before = {fillMode:image.fillMode,tile:image.tile};

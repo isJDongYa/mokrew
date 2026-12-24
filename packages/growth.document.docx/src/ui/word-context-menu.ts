@@ -1,6 +1,6 @@
 import { wordBackgroundChoice } from './word-background.js';
 import type { Fields } from '@mokrew/contracts/field-values';
-import { object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
+import { isList, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { readOfficeClipboard, type OfficeClipboardData, type OfficePasteMode } from '@mokrew/document/ui/office-clipboard';
 import { cursor, element, icon, type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -160,7 +160,7 @@ export function wordContextMenu(event: MouseEvent, target: Element, ctx: Context
     }
     const contentsParagraph=target.closest<HTMLElement>('[data-paragraph]')?.dataset.paragraph;
     const contents=list(word.contentsTables);
-    const index=contents.findIndex(item=>contentsParagraph && Array.isArray(item.paragraphIds) && item.paragraphIds.includes(contentsParagraph));
+    const index=contents.findIndex(item=>contentsParagraph && isList(item.paragraphIds) && item.paragraphIds.includes(contentsParagraph));
     const table=contents[index];
     if (table) {
       const revision=ctx.revision();

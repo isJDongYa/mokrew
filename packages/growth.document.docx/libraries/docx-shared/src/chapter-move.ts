@@ -91,8 +91,8 @@ export function chapterMoves(word: Structure) {
     if (!block || locked) return;
     const { section, index, level } = block;
     for (let at = index + step; at >= section.startBlockIndex && at < section.endBlockIndex; at += step) {
-      const candidate = blocks[at]!;
-      if (!candidate.id || typeof candidate.outlineLevel !== 'number' || candidate.outlineLevel > level) continue;
+      const candidate = blocks[at];
+      if (!candidate?.id || typeof candidate.outlineLevel !== 'number' || candidate.outlineLevel > level) continue;
       const result = plan(id, candidate.id, step > 0 ? 'after' : 'before');
       if ('command' in result) return result.command;
       return;

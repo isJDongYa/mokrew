@@ -549,7 +549,7 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
         const indexes=pages.flatMap((_,index)=>index%2===(back?1:0)?[index]:[]);
         if (back) indexes.reverse();
         pages=indexes.map(index=>pages[index]!);
-        bitmapSource=indexes.flatMap(index=>source[index]?[source[index]!]:[]);
+        bitmapSource=indexes.flatMap(index=>source[index]?[source[index]]:[]);
         viewport.replaceChildren(...pages.map(({node})=>node));
         sides.title=back ? local(['翻转纸叠，移除无背面的末张纸，再按逆序打印背面。','Flip the stack, remove any unpaired last sheet and print backs in reverse.'])
           : local(['先打印正面，再翻转纸叠并选择背面。','Print the fronts, then flip the stack and select backs.']);

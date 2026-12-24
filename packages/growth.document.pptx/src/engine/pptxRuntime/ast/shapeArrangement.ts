@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { pptxAspectRatioMatches } from '../presentation/aspectRatio.js';
@@ -238,7 +239,7 @@ function assertTransformUnlocked(shape: PresentationDrawing, next: ReturnType<ty
 }
 
 function validatedIds(value: readonly string[] | undefined, minimum: number): readonly string[] {
-  if (!Array.isArray(value) || value.length < minimum || new Set(value).size !== value.length
+  if (!isList(value) || value.length < minimum || new Set(value).size !== value.length
     || value.some((id) => typeof id !== 'string' || id.length === 0)) {
     throw new TypeError(`PPTX shapeIds must contain at least ${minimum} unique identities`);
   }
@@ -246,7 +247,7 @@ function validatedIds(value: readonly string[] | undefined, minimum: number): re
 }
 
 function validatedBounds(value: PresentationEdit['bounds']) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PPTX selection bounds must be an object');
+  if (!value || typeof value !== 'object' || isList(value)) throw new TypeError('PPTX selection bounds must be an object');
   const bounds = {
     x: safeInteger(value.x, 'selection x'), y: safeInteger(value.y, 'selection y'),
     width: safeInteger(value.width, 'selection width'), height: safeInteger(value.height, 'selection height'),

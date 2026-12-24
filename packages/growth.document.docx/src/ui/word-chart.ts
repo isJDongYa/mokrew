@@ -1,7 +1,7 @@
 import { wordValues } from './word-values.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { renderOfficeChart, type OfficeChartRegion } from './word-chart-render.js';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import type { WordWorkbench } from './word-workbench.js';
@@ -11,10 +11,10 @@ import { bindWordChartParts, type WordChartPartOptions } from './word-chart-part
 // only for rendering and the editable grid, never as a workbook write.
 function pointSlots(series:Fields, axis:'category'|'value'|'x'|'y'|'bubbleSize'):unknown[] {
   const raw = series[axis === 'category' ? 'categories' : axis==='value' ? 'values' : axis==='bubbleSize'?'bubbleSizes':axis+'Values'];
-  if (!Array.isArray(raw)) return [];
+  if (!isList(raw)) return [];
   const values = wordValues(raw);
   const indexes = series[axis+'Indexes'];
-  if (!Array.isArray(indexes)) return [...values];
+  if (!isList(indexes)) return [...values];
   const count = Number(series[axis+'PointCount']);
   if (!Number.isSafeInteger(count) || count < 0 || count > 100_000) return [];
   const data = new Array<unknown>(count).fill(null);
@@ -40,7 +40,7 @@ export function renderWordChart(drawing: Fields, unavailable: string, edit?: Wor
   if (edit) frame.contentEditable = 'false';
   frame.style.width = (numeric(drawing.width) || 480) + 'pt';
   frame.style.height = (numeric(drawing.height) || 240) + 'pt';
-  if (supported && records(plots[0]?.series).some(series => xy ? Array.isArray(series.yValues)&&series.yValues.length : Array.isArray(series.values) && series.values.length)) {
+  if (supported && records(plots[0]?.series).some(series => xy ? isList(series.yValues)&&series.yValues.length : isList(series.values) && series.values.length)) {
     const regions: OfficeChartRegion[] | undefined = edit && [];
     const series = records(plots[0]?.series).map(item => {
       const values = pointSlots(item,xy?'y':'value'), categories = pointSlots(item,'category');
@@ -251,7 +251,7 @@ export function wordChartRibbon(view: WordWorkbench, drawing: Fields, readOnly: 
       tools.group(['数据来源', 'Data source'], ...editSeries(true)),
       tools.group(['编辑数据', 'Edit data'], ...editSeries(false),
       ...editableSeries.flatMap(({plotIndex,seriesIndex,series,cached})=>{
-        if(!series.categoryFormula||series.categoryIndexes||!Array.isArray(series.categories)||series.categories.length!==cached.length||
+        if(!series.categoryFormula||series.categoryIndexes||!isList(series.categories)||series.categories.length!==cached.length||
             !series.categories.every(v=>typeof v==='string'&&!/[\r\n]/u.test(v)))return [];
         const title=stringValue(series.name)||String(seriesIndex+1);
         return [tools.form(['分类标签 · '+title,'Categories · '+title],'list-ordered',[

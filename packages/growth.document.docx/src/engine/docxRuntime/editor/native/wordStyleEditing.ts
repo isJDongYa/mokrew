@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand, WordPartChanges } from '../../wordTypes.js';
 import type { OoxmlDraftEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { bandDefaults } from '../../compatibility/tableBands.js';
@@ -211,7 +212,7 @@ function validateFormat(type: string, command: WordCommand<'word.createStyle' | 
         throw new TypeError('DOCX style display priority must be an integer');
     }
     if (command.paragraphFormat !== undefined) {
-        if (type === 'character' || !command.paragraphFormat || typeof command.paragraphFormat !== 'object' || Array.isArray(command.paragraphFormat)) {
+        if (type === 'character' || !command.paragraphFormat || typeof command.paragraphFormat !== 'object' || isList(command.paragraphFormat)) {
             throw new TypeError('DOCX style cannot define paragraph properties');
         }
         const booleans = new Set(['bidi', 'keepWithNext', 'keepLines', 'widowControl', 'pageBreakBefore']);
@@ -230,7 +231,7 @@ function validateFormat(type: string, command: WordCommand<'word.createStyle' | 
         }
     }
     if (command.runFormat !== undefined) {
-        if (!command.runFormat || typeof command.runFormat !== 'object' || Array.isArray(command.runFormat)) throw new TypeError('Invalid DOCX style font properties');
+        if (!command.runFormat || typeof command.runFormat !== 'object' || isList(command.runFormat)) throw new TypeError('Invalid DOCX style font properties');
         const direct = Object.fromEntries(Object.entries(command.runFormat).filter(([key, value]) => value !== null || !runKeys.has(key)));
         if ('clear' in direct) throw new TypeError('DOCX named style changes require specific font properties');
         if (Object.keys(direct).length) validateWordRunFormat(direct);
@@ -248,7 +249,7 @@ function patchStyle(context: WordAstContext, style: OoxmlXmlElement, command: Wo
     }
     for (const [key, name] of [['quickFormat', 'qFormat'], ['hidden', 'hidden'], ['semiHidden', 'semiHidden']] as const) {
         if (command[key] !== undefined) {
-            const before = directWordChild(style, name!);
+            const before = directWordChild(style, name);
             patchToggleChild(context, style, name, command[key]);
             if (!before) reorderStyleChild(style, name);
         }

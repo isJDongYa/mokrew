@@ -467,7 +467,7 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
       for (const [key,field] of [['minimum','min'],['maximum','max'],['majorUnit','majorUnit'],['minorUnit','minorUnit']] as const) {
         const value = edit.bounds?.[key];
         if (value === undefined) continue;
-        const owner = key!.endsWith('Unit') ? axis : scaling;
+        const owner = key.endsWith('Unit') ? axis : scaling;
         if (value !== null) upsert(owner,field,value,owner===axis ? GRID_BEFORE : SCALE_ORDER);
         else if (firstChild(owner,field)) removeNode(owner,firstChild(owner,field));
       }

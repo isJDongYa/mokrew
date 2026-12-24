@@ -30,10 +30,10 @@ export function wordRunningHeading(instruction: string, physical: number,
   headings: readonly {page: number; styleId: string; text: string}[]): string | undefined {
   const match = /^STYLEREF\s+(?:"([^"]+)"|([^\s\\]+))((?:\s+\\(?:l|\*\s+MERGEFORMAT))*)\s*$/iu.exec(instruction);
   if (!match) return;
-  const name = (match[1] ?? match[2])!.toLowerCase();
+  const name = (match[1] ?? match[2] ?? '').toLowerCase();
   const id = styles.find(style => style.name.toLowerCase() === name || style.id.toLowerCase() === name)?.id ?? name;
-  const last = /\\l\b/iu.test(match[3]!);
-  let previous, local;
+  const last = /\\l\b/iu.test(match[3] ?? '');
+  let previous: string | undefined, local: string | undefined;
   for (const h of headings) {
     if (h.styleId.toLowerCase() !== id.toLowerCase()) continue;
     if (h.page < physical) previous = h.text;

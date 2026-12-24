@@ -57,7 +57,7 @@ function processDirection(model: OoxmlXmlElement) {
 // Mirror the card rectangle and the optional text rectangle independently.
 // The glyphs and semantic order themselves must never be reflected.
 export function reflectProcess(drawing: OoxmlXmlElement, viewport: Viewport) {
-  for (const shape of cachedCards(drawing!)) {
+  for (const shape of cachedCards(drawing)) {
     const properties = firstChild(shape, 'spPr');
     for (const frame of [firstChild(properties, 'xfrm'), firstChild(shape, 'txXfrm')]) {
       if (!frame) continue;

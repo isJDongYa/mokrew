@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { WordRun, WordDrawing } from '../ast/wordModel.js';
 import type { WordPageLayout, ParagraphProperties } from '../ast/wordFormatting.js';
 import type { WordFieldChange } from '../wordCommandInputs.js';
@@ -375,7 +376,7 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
     return reparseWordChange(ast, command, `docx:${control.contentControlId}`, 'replace');
   }
   if (command.kind === 'word.applyComparisonEdits') {
-    if (!Array.isArray(command.edits) || !command.edits.length || command.edits.length > 10_000) {
+    if (!isList(command.edits) || !command.edits.length || command.edits.length > 10_000) {
       throw new TypeError('DOCX comparison requires selected edits');
     }
     const changedNodeIds = new Set<string>();
@@ -502,7 +503,7 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
     }
     if (command.kind === 'word.joinParagraphs' && command.deleteTableIds !== undefined) {
       if (ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement
-        || !Array.isArray(command.deleteTableIds) || !command.deleteTableIds.length)
+        || !isList(command.deleteTableIds) || !command.deleteTableIds.length)
         throw new Error('Deleting a DOCX table requires an editable, unprotected range');
       const first = ast.word.blocks.indexOf(found.paragraph);
       const last = ast.word.blocks.findIndex(block =>block.id===command.nextParagraphId);
@@ -1308,7 +1309,7 @@ function setDocumentProtection(ast: WordSessionSnapshot, command: WordCommand<'w
 
 function validatedDocumentProtection(value: WordCommand<'word.setDocumentProtection'>['protection']) {
   if (value === null) return null;
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || typeof value !== 'object' || isList(value)) {
     throw new TypeError('DOCX document protection must be an object or null');
   }
   if (!['comments', 'forms', 'none', 'readOnly', 'trackedChanges'].includes(value.edit)) {
@@ -1471,7 +1472,7 @@ function tablePropertyChange(ast: WordSessionSnapshot, command: TableUpdate,
   target: TableValues & {id:string;meta:{nodeId:string}}, targetKind: 'table'|'row'|'cell',
   allowedFields: readonly TableField[], current:TableValues, inherited:TableValues = {}) {
   const patch:TableValues = command.properties;
-  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+  if (!patch || typeof patch !== 'object' || isList(patch)) {
     throw new TypeError('DOCX table properties must be an object');
   }
   const touched = allowedFields.filter((field) => patch[field] !== undefined);
@@ -1518,7 +1519,7 @@ function mergeTablePropertyLayer(inherited: TableValues, direct: TableValues, ki
 }
 
 function setLastRenderedPageBreaks(ast: WordSessionSnapshot, command: WordCommand<'word.setLastRenderedPageBreaks'>) {
-  const list:boolean = Array.isArray(command.breaks);
+  const list:boolean = isList(command.breaks);
   if (!list || command.breaks.length > 100_000) {
     throw new TypeError('DOCX pagination metadata must be an array of at most 100,000 page breaks');
   }

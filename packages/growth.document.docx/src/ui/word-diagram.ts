@@ -4,7 +4,7 @@ import { renderWordChart } from './word-chart.js';
 import { renderWordInk } from '@mokrew/document/ui/word-ink';
 import { appendWordShapeCaption, wordShapeOutline } from './word-shape-geometry.js';
 import { renderWordPicture } from './word-picture.js';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { WordWorkbench } from './word-workbench.js';
@@ -73,7 +73,7 @@ function surfaces(items: Fields[], extent: Rect, scaleWidth: number, picture?: (
         : renderWordInk({ ...drawing, ink:item.model }, '');
       Object.assign(rendered.style, { width:'100%', height:'100%', inlineSize:'100%', blockSize:'100%' });
       node.append(rendered);
-    } else if (Array.isArray(item.vectorPaths) && item.vectorPaths.length) {
+    } else if (isList(item.vectorPaths) && item.vectorPaths.length) {
       const ns = 'http://www.w3.org/2000/svg';
       const figure = document.createElementNS(ns, 'svg');
       figure.setAttribute('viewBox', '0 0 ' + local.width + ' ' + local.height);

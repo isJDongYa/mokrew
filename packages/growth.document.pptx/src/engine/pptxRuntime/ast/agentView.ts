@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { playbackVisibility } from './agentPlayback.js';
 import { chartSharing } from './chartSharing.js';
 import type { CustomXmlItem } from './customXml.js';
@@ -171,7 +172,7 @@ export type Presentation = {
 type LocatedShape = { shape: Shape; parentShapeId?: string; groupPath: readonly string[]; position: number };
 
 function record(value: unknown): Fields {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('请选择有效的 PPTX AST 查询范围。');
+  if (!value || typeof value !== 'object' || isList(value)) throw new TypeError('请选择有效的 PPTX AST 查询范围。');
   return value as Fields;
 }
 
@@ -631,7 +632,7 @@ export function readPptxSelection(input: unknown, selection: unknown) {
   const { presentation } = input as PptxPresentationSnapshot<Presentation>;
   const anchor = record(selection);
   const unavailable = () => new Error('文档选区已失效，请重新选择');
-  if (anchor.format !== 'pptx' || typeof anchor.slideId !== 'string' || !Array.isArray(anchor.shapes)
+  if (anchor.format !== 'pptx' || typeof anchor.slideId !== 'string' || !isList(anchor.shapes)
       || !anchor.shapes.length || new Set(anchor.shapes).size !== anchor.shapes.length
       || !anchor.shapes.every((id: unknown): id is string => typeof id === 'string' && !!id) || anchor.cell && anchor.range) throw unavailable();
   const pages = presentation.slides.filter(page => page.id === anchor.slideId);
@@ -907,7 +908,7 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   }
   const shapeId = identifier(options.shapeId, '需要有效的 PPTX 形状 ID。');
   const located = locateShape(slide.elements, shapeId);
-  if (options.groupPath !== undefined && (!Array.isArray(options.groupPath)
+  if (options.groupPath !== undefined && (!isList(options.groupPath)
     || options.groupPath.length !== located.groupPath.length
     || options.groupPath.some((id, i) => id !== located.groupPath[i]))) {
     throw new Error('PPTX 形状的组合路径不匹配，请重新读取幻灯片。');

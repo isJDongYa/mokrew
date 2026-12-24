@@ -345,7 +345,7 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
       if (!command) { dialog.close(); return }
       ok.disabled = cancel.disabled = true;
       if(extra)extra.disabled=true;
-      Promise.resolve(command).then(value=>tools.dispatch(value)).then(()=>{dialog.close();committed?.(draft)},error=>{
+      Promise.resolve(command).then(value=>tools.dispatch(value)).then(()=>{dialog.close();committed?.(draft)},(error: unknown)=>{
         cancel.disabled = false;
         refresh();
         feedback.textContent = String(error instanceof Error ? error.message : error);

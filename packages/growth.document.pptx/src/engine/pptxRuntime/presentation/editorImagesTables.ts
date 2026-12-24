@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import type { OoxmlElementSource } from '@mokrew/document/opc/ooxml/index';
@@ -150,8 +151,8 @@ export function applyPptxTableCellStyleEdit(entries: Map<string, Uint8Array>, co
     ['marginLeft', 'marL'], ['marginRight', 'marR'], ['marginTop', 'marT'], ['marginBottom', 'marB'],
   ] as const) {
     if (command[field] === undefined) continue;
-    const value = command[field] === null ? undefined : String(pptxTableMarginInEmu(command[field], field!));
-    setOoxmlAttribute(properties, ooxmlName('', attributeName!, ''), value);
+    const value = command[field] === null ? undefined : String(pptxTableMarginInEmu(command[field], field));
+    setOoxmlAttribute(properties, ooxmlName('', attributeName, ''), value);
   }
   if (command.verticalAlignment !== undefined) {
     const values = { top: 't', middle: 'ctr', bottom: 'b', justified: 'just', distributed: 'dist' };
@@ -255,13 +256,17 @@ export function writePptxTableCellPaint(entries: Map<string, Uint8Array>, edit: 
       if (previous) for (const id of referencedPptxRelationshipIds(previous)) {
         if (id.startsWith('rIdMokrewTable')) previousIds.add(id);
       }
-      if (fill?.kind === 'image' && !picture) {
-        picture = preparePptxPictureFill(context, previous, fill, asset, relationships);
-        setOoxmlAttribute(picture, ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), profile.relationshipAttributes);
+      if (fill?.kind === 'image') {
+        if (!picture) {
+          picture = preparePptxPictureFill(context, previous, fill, asset, relationships);
+          setOoxmlAttribute(picture, ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), profile.relationshipAttributes);
+        }
+        remove(properties, PPTX_TABLE_FILLS);
+        insertBeforeNamedChildren(properties, declareDrawing(cloneOoxmlNode(picture)), ['extLst']);
+      } else {
+        remove(properties, PPTX_TABLE_FILLS);
+        if (fill) insertBeforeNamedChildren(properties, declareDrawing(fillElement(fill)), ['extLst']);
       }
-      remove(properties, PPTX_TABLE_FILLS);
-      if (fill) insertBeforeNamedChildren(properties, declareDrawing(
-        fill.kind === 'image' ? cloneOoxmlNode(picture!) : fillElement(fill)), ['extLst']);
     }
     for (const [side, line] of lines) {
       const local = PPTX_TABLE_CELL_LINES[side as keyof typeof PPTX_TABLE_CELL_LINES];
@@ -325,7 +330,7 @@ export function applyPptxTableStyleEdit(entries: Map<string, Uint8Array>, comman
   }
   for (const [field, attributeName] of options) {
     if (command[field] === undefined) continue;
-    setOoxmlAttribute(properties, ooxmlName('', attributeName!, ''), requiredBoolean(command[field], field!) ? '1' : '0');
+    setOoxmlAttribute(properties, ooxmlName('', attributeName, ''), requiredBoolean(command[field], field) ? '1' : '0');
   }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
@@ -379,13 +384,13 @@ function tableCellIsMerged(cell: OoxmlXmlElement | undefined) {
 }
 
 function validateTablePasteValues(value: PresentationEdit['values']) {
-  if (!Array.isArray(value) || value.length === 0 || value.length > 1_000) {
+  if (!isList(value) || value.length === 0 || value.length > 1_000) {
     throw new TypeError('PPTX pasted table values must be a non-empty matrix with at most 1000 rows');
   }
   let width: number | undefined;
   let characters = 0;
   return value.map((row: readonly string[], rowIndex) => {
-    if (!Array.isArray(row) || row.length === 0 || row.length > 1_000) throw new TypeError(`PPTX pasted table row ${rowIndex} is invalid`);
+    if (!isList(row) || row.length === 0 || row.length > 1_000) throw new TypeError(`PPTX pasted table row ${rowIndex} is invalid`);
     if (width === undefined) width = row.length;
     else if (row.length !== width) throw new TypeError('PPTX pasted table values must be rectangular');
     return row.map((cell: string, columnIndex) => {

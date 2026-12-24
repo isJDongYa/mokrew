@@ -1,3 +1,4 @@
+import { numbers } from '@mokrew/contracts/field-values';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 import type { WordMailMergeSource } from './ast/mailMerge.js';
 
@@ -44,7 +45,7 @@ export function wordMailMergeRows(source: MergeTable, requested: unknown): numbe
   if (source.recipientProblem) throw new Error('Invalid DOCX recipient data relationship: ' + source.recipientProblem);
   const excluded = new Set(source.excludedRecords);
   if (requested === undefined) return source.records.flatMap((_, index) => excluded.has(index) ? [] : [index]);
-  if (!Array.isArray(requested) || requested.length > source.records.length || new Set(requested).size !== requested.length
+  if (!numbers(requested) || requested.length > source.records.length || new Set(requested).size !== requested.length
     || requested.some(index => !Number.isSafeInteger(index) || index < 0 || index >= source.records.length)) {
     throw new Error('Invalid DOCX mail merge recipient selection');
   }

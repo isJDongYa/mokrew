@@ -90,7 +90,7 @@ export function editPptxDiagramAst(ast: PresentationSnapshot, slide: Presentatio
         if (typeof text !== 'string') throw new TypeError('PPTX diagram text must be a string');
         const blank = command.emptyNode === true && text === '';
         const previous = blank && new Set(modelRecords(data).map(item => item.id));
-        editProcess(() => insertProcessNode(data, drawing!, blank ? '[Text]' : text,
+        editProcess(() => insertProcessNode(data, drawing, blank ? '[Text]' : text,
           { id: nodeId, before: command.position === 'before' }));
         if (previous) {
           const records = modelRecords(data);

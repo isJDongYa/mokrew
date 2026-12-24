@@ -13,7 +13,7 @@ import { element, type Anchor } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openSelectionReview } from '@mokrew/document/ui/office-selection-review';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
-import { object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { chartElementKey, type ChartElement } from '@mokrew/document/drawing/slide-chart-scene';
 import { pointerSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture';
 import { officeArchive } from '@mokrew/document/ui/office-print';
@@ -773,7 +773,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
           throw new Error(local(['请重新打开打印预览', 'Reopen print preview']));
         }
         return { base64: text(content.base64), hash: text(content.layoutHash),
-          limitations: Array.isArray(content.limitations) ? content.limitations.map(String) : [] };
+          limitations: isList(content.limitations) ? content.limitations.map(String) : [] };
       },
       name: document.name, presentation, renderSlide: slide => slideSurface(presentation, slide, 'print'),
       ...(document.mode === 'edit' ? { writeSettings: async (printSettings) => {

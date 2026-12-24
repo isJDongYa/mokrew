@@ -10,7 +10,7 @@ import { wordTableCellAddress, wordTableFormula, wordTableFormulaDetails } from 
 import { element } from '@mokrew/workbench/ui/elements';
 import { wordTableMergeTarget } from './word-table-tools.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import { type Fields, object, records, numeric, stringValue } from '@mokrew/contracts/field-values';
+import { isList, type Fields, object, records, numeric, stringValue } from '@mokrew/contracts/field-values';
 import type { OfficeTools, OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import type { WordSelection } from './word-workbench.js';
 import { cm, pts, wordCentimeters, openWordSettings, changes, unit, flag, opt, type Field } from './word-settings.js';
@@ -23,7 +23,7 @@ function cellMetrics(target:WordSelection) {
   const tableId = table.id, rowId = row.id, cellId = cell.id;
   const metrics = target.tableMetrics;
   const height = numeric(row.height) || metrics?.autoHeights?.[stringValue(rowId)] || metrics?.rows.find(r=>r.rowId===rowId)?.height || 0;
-  const columns = metrics?.columns ?? (Array.isArray(table.columnWidths) ? table.columnWidths.map(numeric) : []);
+  const columns = metrics?.columns ?? (isList(table.columnWidths) ? table.columnWidths.map(numeric) : []);
   const column = numeric(cell.gridColumnIndex);
   const width = columns[column] ?? 0;
   const setRow = (properties:Fields) => ({kind:'word.setTableRowProperties',tableId,rowId,properties});

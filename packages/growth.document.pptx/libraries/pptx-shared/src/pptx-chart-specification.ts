@@ -97,10 +97,15 @@ export function newPptxChartSpec(command: Input, strict: boolean) {
     firstCategories ??= categories;
     return Object.freeze({ name: input.name, categories, values, ...(sizes ? { bubbleSizes: sizes } : {}) });
   }));
-  if (stock) for (let i = 0; i < series[0]!.values.length; i++) {
-    const [high, low, close] = series.slice(-3).map(row => Number(row.values[i]));
-    const open = series.length === 4 ? Number(series[0]!.values[i]) : close!;
-    if (high! < Math.max(open, close!) || low! > Math.min(open, close!)) throw new RangeError('Invalid stock high/low range');
+  if (stock) {
+    const [highest, lowest, closing] = series.slice(-3);
+    if (!highest || !lowest || !closing) throw new RangeError('Missing stock prices');
+    for (const [i, value] of closing.values.entries()) {
+      const close = Number(value), open = series.length === 4 ? Number(series[0]?.values[i]) : close;
+      if (Number(highest.values[i]) < Math.max(open, close) || Number(lowest.values[i]) > Math.min(open, close)) {
+        throw new RangeError('Invalid stock high/low range');
+      }
+    }
   }
   const direction = chartType === 'bar' ? choice(command.direction, ['bar','col'] as const, 'col') : undefined;
   const grouping = chartType === 'bar' ? choice(command.grouping, ['clustered','stacked','percentStacked','standard'] as const, 'clustered')

@@ -523,9 +523,9 @@ function setAnimationPacing(node: OoxmlXmlElement, settings: EffectSettings) {
     setOoxmlAttribute(node, ooxmlName('', 'autoRev', ''), settings.autoReverse === null ? undefined : settings.autoReverse ? '1' : '0');
   }
   for (const [field, attributeName] of [['repeatTimes', 'repeatCount'], ['accelerate', 'accel'], ['decelerate', 'decel']] as const) {
-    const value = settings[field!];
+    const value = settings[field];
     if (value === undefined) continue;
-    setOoxmlAttribute(node, ooxmlName('', attributeName!, ''), value === null ? undefined : String(Math.round(value * 1000)));
+    setOoxmlAttribute(node, ooxmlName('', attributeName, ''), value === null ? undefined : String(Math.round(value * 1000)));
   }
 }
 

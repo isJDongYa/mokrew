@@ -34,7 +34,7 @@ const wordSlotNames: Record<string, string> = {
 };
 
 export function wordThemeSlotName(token: string): string {
-  return Object.hasOwn(wordSlotNames,token) ? wordSlotNames[token]! : token;
+  return Object.hasOwn(wordSlotNames,token) ? wordSlotNames[token] ?? token : token;
 }
 
 export type WordThemeColors = {

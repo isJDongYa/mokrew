@@ -184,7 +184,7 @@ export function planWordFragment(fragment:Fragment,mode:'source'|'destination',s
     },0);
   });
   const position=(index:number,offset:number)=>Number.isInteger(index)&&Number.isInteger(offset)
-    && index>=0 && index<lengths.length && offset>=0 && offset<=lengths[index]!;
+    && index>=0 && index<lengths.length && offset>=0 && offset<=(lengths[index]??-1);
   const commands:PasteCommand[]=[],items:ClipboardRun[]=[],ids=[selection.paragraphId];
   const used=new Set(bookmarkNames.map(name=>name.toLowerCase()));
   const names=new Map<string,string>();

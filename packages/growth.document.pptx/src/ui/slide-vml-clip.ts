@@ -1,4 +1,4 @@
-import { numeric, object, records } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, records } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 
 const namespace = 'http://www.w3.org/2000/svg';
@@ -10,7 +10,7 @@ export function slideVmlClipRegion(shape: Fields, region: Region): Region {
     const box = object(clip.bounds);
     const width = numeric(box.width), height = numeric(box.height);
     const x = numeric(box.x), y = numeric(box.y);
-    if (!(width > 0 && height > 0) || !Array.isArray(clip.outlines) || !clip.outlines.length) continue;
+    if (!(width > 0 && height > 0) || !isList(clip.outlines) || !clip.outlines.length) continue;
     const wrapper = document.createElement('div');
     wrapper.dataset.legacyVmlGroupClip = '';
     const id = 'vml-clip-' + crypto.randomUUID();

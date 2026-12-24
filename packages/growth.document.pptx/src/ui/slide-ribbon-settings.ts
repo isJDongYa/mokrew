@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { button, element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { SlideEditorHost } from './slide-editor-host.js';
 
@@ -26,7 +27,7 @@ export function attachSlideRibbon(commands: SlideEditorHost['commands'], publish
         names=saved.names===true;
         centered=saved.centered!==false;
         compact=saved.compact!==false;
-        const ids=(v:unknown)=>Array.isArray(v)?v.filter((id):id is string=>typeof id==='string'&&defaults.includes(id)):[];
+        const ids=(v:unknown)=>isList(v)?v.filter((id):id is string=>typeof id==='string'&&defaults.includes(id)):[];
         hidden=ids(saved.hidden);
         order=[...new Set([...ids(saved.order),...defaults])];
       }catch{ /* Keep the default ribbon when preferences are unavailable. */ }

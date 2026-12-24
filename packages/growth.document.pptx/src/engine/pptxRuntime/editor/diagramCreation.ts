@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { mapPptxDiagramSlots } from '../ast/diagramCreation.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
@@ -25,11 +26,11 @@ export function createPptxAstDiagram(ast: PresentationSnapshot, command: Present
   const directIds = new Set(direct.map(shape => shape.id));
   const picture = command.kind === 'presentation.convertPicturesToDiagram';
   const placement = command.placeholderId === undefined ? undefined : pptxContentPlacement(ast,slide,command,'diagram');
-  if (placement && (picture || !Array.isArray(command.labels) || command.labels.some(text => typeof text !== 'string' || !label(text)))) {
+  if (placement && (picture || !isList(command.labels) || command.labels.some(text => typeof text !== 'string' || !label(text)))) {
     throw new TypeError('Choose a text diagram and provide a label for every placeholder node');
   }
   const ids = picture ? command.shapeIds : [placement?.id ?? command.shapeId];
-  if (!Array.isArray(ids) || ids.length < (picture ? 2 : 1) || ids.length > 12 || new Set(ids).size !== ids.length) {
+  if (!isList(ids) || ids.length < (picture ? 2 : 1) || ids.length > 12 || new Set(ids).size !== ids.length) {
     throw new Error('Select a text list or between two and twelve embedded pictures');
   }
   const selected = slide.elements.filter((shape: PresentationDrawing) => ids.includes(shape.id));

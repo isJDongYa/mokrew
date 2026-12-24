@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { tableStylePartPath, type RecentColor } from '../ast/documentDefaults.js';
 
@@ -46,7 +47,7 @@ export function editDocumentDefaults<T extends Snapshot>(ast:T, command:{recentC
     }
   }
   if (command.recentColors !== undefined) {
-    if (!Array.isArray(command.recentColors)) throw new TypeError('PPTX recent colors must be an array');
+    if (!isList(command.recentColors)) throw new TypeError('PPTX recent colors must be an array');
     const ordered = Array.from(command.recentColors, color => {
       if (typeof color !== 'string' || !/^#[a-f0-9]{6}$/iu.test(color)) throw new TypeError('Expected PPTX recent color #RRGGBB');
       return Object.freeze({ kind:'srgbClr' as const, components:Object.freeze({val:color.slice(1).toUpperCase()}), transforms:Object.freeze([]) });

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationParagraph } from '../presentation/drawingModel.js';
 import { isPresentationTable, type PresentationTable, type PresentationRow, type PresentationCell } from '../presentationTypes.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
@@ -331,7 +332,7 @@ export function withPptxSlideTable(slide: PresentationSlide, table: Presentation
 function restoreSnapshot(ast: PresentationSnapshot, command: PresentationEdit) {
   const context = tableContext(ast, command.slideId, command.shapeId);
   if (!command.table || command.table.type !== 'table' || command.table.id !== context.table.id
-    || !Array.isArray(command.tableEdits)) {
+    || !isList(command.tableEdits)) {
     throw new TypeError('PPTX table structure snapshot is invalid');
   }
   return tableChange(ast, context, command.table, undefined, {

@@ -1,14 +1,23 @@
+import { isObject, isList } from './fields.js';
 type Paragraph = { numberingId?: unknown; numberingLevel?: unknown; listMarker?: unknown };
-type Marker = { numberFormat?: string; text?: string; label?: string; fieldCounters?: number[]; referenceNumbers?: string[] };
+function listMarker(value: unknown) {
+  if (!isObject(value)) return;
+  const {numberFormat, text, label, fieldCounters, referenceNumbers} = value;
+  return {
+    numberFormat, text: typeof text === 'string' ? text : undefined, label: typeof label === 'string' ? label : undefined,
+    fieldCounters: isList(fieldCounters) ? fieldCounters : undefined,
+    referenceNumbers: isList(referenceNumbers) && referenceNumbers.every(item => typeof item === 'string') ? referenceNumbers : undefined,
+  };
+}
 
 /** REF n uses the displayed number, w includes the hierarchy, r omits shared ancestors. */
 export function referenceNumber(source: Paragraph | undefined, destination: Paragraph | undefined, mode: 'n'|'r'|'w') {
-  const marker = source?.listMarker as Marker | undefined;
+  const marker = listMarker(source?.listMarker);
   if (!marker || marker.numberFormat === 'bullet') return;
   const displayed = (marker.text ?? marker.label)?.replace(/[.。]$/u, '');
   if (mode === 'n' || !marker.referenceNumbers?.length) return displayed;
   let first = 0;
-  const other = destination?.listMarker as Marker | undefined;
+  const other = listMarker(destination?.listMarker);
   if (mode === 'r' && source?.numberingId && source.numberingId === destination?.numberingId && other?.fieldCounters) {
     const depth = Math.min(Number(source.numberingLevel ?? 0), Number(destination.numberingLevel ?? 0) + 1);
     while (first < depth && marker.fieldCounters?.[first] !== undefined

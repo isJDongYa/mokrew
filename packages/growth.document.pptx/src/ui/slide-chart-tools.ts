@@ -2,7 +2,7 @@ import { slideValues } from './slide-inputs.js';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { chartElementOptions } from './slide-chart-element-options.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { renderOfficeChart } from '@mokrew/document/ui/office-chart';
@@ -73,7 +73,7 @@ export function openSlideChartTool(app: Workbench, anchor: HTMLElement, tool: Sl
     choices.append(element('legend', '', label(['显示的系列', 'Visible series'])));
     const filter = object(chart.seriesFilter);
     const prior = filter.hiddenSeries ?? appearance.hiddenSeries;
-    const hidden = new Set(Array.isArray(prior) ? prior : []);
+    const hidden = new Set(isList(prior) ? prior : []);
     const series = records(chart.series);
     const checks = series.map(item => {
       const name = stringValue(item.name) || label(['系列 ', 'Series ']) + (numeric(item.index) + 1);
@@ -148,7 +148,7 @@ export function openSlideChartTool(app: Workbench, anchor: HTMLElement, tool: Sl
       case 'point':
       case 'label': {
         const point = records(seriesAppearance?.points).find(item => item.index === target.pointIndex);
-        const indices = Array.isArray(seriesAppearance?.indices) ? seriesAppearance.indices : [];
+        const indices = isList(seriesAppearance?.indices) ? seriesAppearance.indices : [];
         const index = indices.indexOf(target.pointIndex);
         const initial = stringValue(point?.text) || stringValue(slideValues(series?.categories)?.[index]);
         if (series && index >= 0) editText(['数据标签文字', 'Data label text'], initial, text =>
@@ -265,7 +265,7 @@ export function slideChartSources(tools: OfficeTools, chart: Fields, selected: n
   const series = records(chart.series);
   const appearance = object(chart.chartAppearance);
   const rearrange = object(chart.sourceWorkbook).kind==='embedded' && !!chart.editableData && !!appearance.plot
-    && !(Array.isArray(appearance.hiddenSeries) && appearance.hiddenSeries.length);
+    && !(isList(appearance.hiddenSeries) && appearance.hiddenSeries.length);
   const caption: Caption = ['选择数据', 'Select data'];
   const control = tools.action(caption, 'table-2', anchor => {
     const panel = element('div', 'menu office-chart-source-menu');
@@ -276,7 +276,7 @@ export function slideChartSources(tools: OfficeTools, chart: Fields, selected: n
     for (const item of series) choose.append(new Option(stringValue(item.name) || String(numeric(item.index) + 1), stringValue(item.index)));
     const area = element('div');
     const value = (formula: unknown, values: unknown) => stringValue(formula)
-      || (Array.isArray(values) ? values.map(stringValue).join(', ') : '') || '—';
+      || (isList(values) ? values.map(stringValue).join(', ') : '') || '—';
     const actions=element('div');
     const feedback=element('output');
     feedback.setAttribute('aria-live','polite');
@@ -331,7 +331,7 @@ export function slideChartSources(tools: OfficeTools, chart: Fields, selected: n
     const validate=()=>{
       const area=sheetRange(range.value);
       const categories=series[choose.selectedIndex]?.categories;
-      const expected=Array.isArray(categories)?categories.length:0;
+      const expected=isList(categories)?categories.length:0;
       const labels=sheetRange(category.value);
       const extending=category.value!==stringValue(series[choose.selectedIndex]?.categoryFormula);
       const valid=area?.sheet && (extending ? labels?.sheet===area.sheet && labels.start.column===labels.end.column &&

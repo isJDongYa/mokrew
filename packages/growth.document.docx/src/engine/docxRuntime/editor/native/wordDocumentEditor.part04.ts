@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type {
   WordAstContext, WordAstView, WordDocumentEditCommand, WordMoveRange, WordPartChanges, WordSettingsPart,
   WordTextRunEdit,
@@ -274,7 +275,7 @@ function retainedWordMoveChildren(context: WordAstView, member: OoxmlXmlElement 
 function resolveWordCrossParagraphMove(context: WordAstView, range: WordMoveRange, removesRange: boolean) {
     removeNode(context.root, range.start);
     removeNode(context.root, range.end);
-    for (const { node } of [...range.members!].reverse()) {
+    for (const { node } of [...range.members].reverse()) {
         const parent = findParent(context.root, node);
         if (!parent) continue;
         if (removesRange && isWord(parent, 'rPr')) {
@@ -394,7 +395,7 @@ function setWordDocumentProtection(documentPartPath: string, context: WordAstCon
         writeWordSettingsPart(context, settings);
         return;
     }
-    if (!protection || typeof protection !== 'object' || Array.isArray(protection))
+    if (!protection || typeof protection !== 'object' || isList(protection))
         throw new TypeError('DOCX document protection must be an object or null');
     const editModes = new Set(['comments', 'forms', 'none', 'readOnly', 'trackedChanges']);
     if (!editModes.has(protection.edit))

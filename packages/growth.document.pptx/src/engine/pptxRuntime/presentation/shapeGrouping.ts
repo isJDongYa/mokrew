@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlQualifiedName, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -10,7 +11,7 @@ export function groupTopLevelPptxShapes({ slideRoot, shapeTree, shapes, profile,
     profile: Pick<PresentationNamespaces, 'presentationml' | 'drawingml'>;
     command: PresentationEdit; allocateShapeId: (root: OoxmlXmlElement) => string;
 }) {
-    if (!Array.isArray(command.shapeIds) || command.shapeIds.length < 2) {
+    if (!isList(command.shapeIds) || command.shapeIds.length < 2) {
         throw new TypeError('PPTX grouping requires at least two shape identities');
     }
     const requested = command.shapeIds.map((shapeId: string) => validatedId(shapeId, 'shapeId'));

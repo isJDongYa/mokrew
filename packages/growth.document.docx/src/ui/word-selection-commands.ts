@@ -163,7 +163,7 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
     const guarded = protection.enforcement === true;
     if (!ranges.length || !context.document || !wordEditable() || word.trackChanges === true ||
       guarded && (protection.edit !== 'readOnly' || action !== 'delete' && action!=='replace' && protection.formatting)) return;
-    const revision = context.document!.revision;
+    const revision = context.document.revision;
     const target=collectedWordTarget(ranges);
     if (!target) return;
     const {parts,captured}=target;

@@ -1,6 +1,6 @@
 import { paintSlideText, paintSlideTable, type SlideTextPage } from './slide-text-painter.js';
 import { element, icon } from '@mokrew/workbench/ui/elements';
-import { object as obj, numeric as number, records as list, stringValue as text, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object as obj, numeric as number, records as list, stringValue as text, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, officeLinkTarget, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { renderWordMath, wordMathNode, wordMathSlot } from '@mokrew/document/ui/office-math';
@@ -232,7 +232,7 @@ export function createSlidePainter(host: Page) {
       : text(shape.resourceId ?? shape.imageResourceId ?? obj(shape.image).resourceId ?? obj(shape.image).src);
     if (picture && model.preview) {
       node.dataset.modelPreview = text(model.preview);
-      const issues = Array.isArray(model.issues) ? model.issues : [];
+      const issues = isList(model.issues) ? model.issues : [];
       if (issues.length) {
         node.dataset.modelIssues = issues.join(' ');
         node.title = issues.map(issue => issue === 'missing-model'

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand, WordTextRunEdit } from '../../wordTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { isDeepStrictEqual } from 'node:util';
@@ -226,7 +227,7 @@ function replacePayload(context: WordAstContext, command: Pick<WordCommand<'word
   const inherited = (inside?.kind==='element' ? childOoxmlElements(inside).filter(plainRun).at(range.selection.length ? 0 : -1) : undefined)
     ?? nearest(range.selection) ?? nearest(range.before, true) ?? nearest(range.after);
   const base = inherited && directWordChild(inherited, 'rPr');
-  if (pasted !== undefined && (!Array.isArray(pasted) || pasted.length < 1 || pasted.length > 5000
+  if (pasted !== undefined && (!isList(pasted) || pasted.length < 1 || pasted.length > 5000
     || !command.styleMode || !['source','destination'].includes(command.styleMode))) throw new TypeError('Invalid Word rich text selection');
   // Clearing a whole paragraph keeps the first run's direct formatting for
   // the next insertion. Do not carry links, field data or selected text.
@@ -297,7 +298,7 @@ function spliceSingleText(paragraph: OoxmlXmlElement, range: ReturnType<typeof s
 
 function replaceFoundRanges(context: WordAstContext, command: WordCommand<'word.replaceFoundRanges'>) {
   const { ranges, replacement } = command;
-  if (!Array.isArray(ranges) || !ranges.length || ranges.length > 20_000
+  if (!isList(ranges) || !ranges.length || ranges.length > 20_000
       || typeof replacement !== 'string' || replacement.length > 100_000) {
     throw new TypeError('Invalid Word replacement preview');
   }
@@ -381,9 +382,9 @@ function phoneticGuide(context: WordAstContext, source: OoxmlXmlElement, props: 
     const next=directWordChild(ruby,'rubyPr');
     for(const [field,key] of [['alignment','rubyAlign'],['fontSize','hps'],['raise','hpsRaise'],['baseFontSize','hpsBaseText'],['language','lid']] as const){
       if(command[field]===undefined)continue;
-      const prop=directWordChild(current,key!);
+      const prop=directWordChild(current,key);
       if(!prop)throw new Error('注音属性不完整');
-      const value=getOoxmlAttribute(directWordChild(next!,key!),context.wordNamespace,'val');
+      const value=getOoxmlAttribute(directWordChild(next!,key),context.wordNamespace,'val');
       setOoxmlAttribute(prop,ooxmlName(context.wordPrefix,'val',context.wordNamespace),value);
     }
     target.children=[{kind:'text' as const,value:guide}];
@@ -734,7 +735,7 @@ export function moveWordParagraphRange(context: WordAstContext, command: WordCom
   const siblings = childOoxmlElements(parent);
   const from = siblings.indexOf(first), to = siblings.indexOf(last);
   const ids = command.newParagraphIds;
-  if (from < 0 || to <= from || !Array.isArray(ids) || ids.length !== to - from || ids.some(id => typeof id !== 'string')) {
+  if (from < 0 || to <= from || !isList(ids) || ids.length !== to - from || ids.some(id => typeof id !== 'string')) {
     throw new Error('段落范围已改变，请重新选择。');
   }
   const paragraphs = siblings.slice(from, to + 1);
@@ -787,7 +788,7 @@ export function moveWordParagraphRange(context: WordAstContext, command: WordCom
 function removeInterveningTables(context: WordAstContext, parent: OoxmlXmlElement, first: OoxmlXmlElement, last: OoxmlXmlElement, ids: string[]) {
   const siblings = childOoxmlElements(parent);
   const from = siblings.indexOf(first), to = siblings.indexOf(last);
-  if (from < 0 || to <= from || !Array.isArray(ids) || ids.length !== to - from - 1)
+  if (from < 0 || to <= from || !isList(ids) || ids.length !== to - from - 1)
     throw new Error('Word paragraphs must be adjacent');
   if (!ids.length) return;
   if (!isWord(parent,'body')) throw new Error('Cannot remove tables across cell boundaries');

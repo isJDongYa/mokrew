@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { DocxBlock } from './ast/documentAst.js';
 import type { WordAstContext, WordSessionSnapshot } from './wordTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
@@ -94,7 +95,7 @@ async function separateWithReport(ast: WordSessionSnapshot,entries: OoxmlArchive
   const {rows,source}=wordMailMergeSelection(ast,request);
   if(rows.length>1000)throw new RangeError('Choose at most 1,000 DOCX mail merge recipients');
   const existing=request.existingNames??[];
-  if(!Array.isArray(existing)||existing.length>10000||existing.some(s=>typeof s!=='string'||s.length>512))
+  if(!isList(existing)||existing.length>10000||existing.some(s=>typeof s!=='string'||s.length>512))
     throw new TypeError('Invalid occupied output names');
   const key=(name: string)=>name.normalize('NFC').toLowerCase();
   const occupied=new Set(existing.map(key));
