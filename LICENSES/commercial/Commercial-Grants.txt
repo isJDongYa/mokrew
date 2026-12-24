@@ -1,6 +1,12 @@
 Mokrew License 1.0
 Commercial grants and order record
-Effective 22 December 2026 for designated releases.
+Applies to business grants issued under the Mokrew License.
+
+A, B and AB apply to business orders issued under this License. An independent
+commercial license under §12.3 is agreed separately and requires none of these
+forms. Signing this schedule, paying a fee or receiving a zero-fee credential
+does not by itself displace this License. The limits in §§11.6, 12.4 and B.4
+continue to apply to exceptions made under this schedule.
 
 A  Business use grant
 

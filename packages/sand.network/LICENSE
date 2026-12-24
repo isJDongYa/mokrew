@@ -1,7 +1,8 @@
 Mokrew License
 Version 1.0
 Copyright © 2026 Chen Jiandong. All rights reserved.
-Effective 22 December 2026 for designated releases.
+Applies to materials the Licensor supplies under or expressly designates as
+subject to this License.
 
 1. Scope and parties
 
@@ -17,7 +18,11 @@ Effective 22 December 2026 for designated releases.
      portions designated in a release notice and within the Licensor’s authority
      to license.
      A release notice in Schedule D or an equivalent record identifies the
-     license version, first covered commit, paths, builds and exclusions.
+     license version, covered commits or other verifiable identifiers, paths,
+     builds and exclusions. This License, origin notices and manifests supplied
+     by the Licensor with the materials may together serve as that record.
+     Express designation determines coverage regardless of any particular
+     calendar date or Software version number.
      Development branches, previews, standalone components and automatically
      fetched materials are covered only to the extent designated. Lack of
      designation does not confer free use or sublicensing rights.
@@ -97,6 +102,9 @@ Effective 22 December 2026 for designated releases.
      Separate grants operate only within their stated scope. The license back
      in C2.7 and valid sublicenses under it operate on their own terms. Section
      12.4 governs exceptions varying general duties.
+     An independent commercial license under §12.3 may set entirely different
+     terms for the same Software. A business order issued under this License
+     does not by itself confer such a grant.
 
 2.6  When supplying covered changes externally, grant every lawful direct and
      downstream recipient the Section 2 rights in the additions you control on
@@ -707,6 +715,61 @@ Effective 22 December 2026 for designated releases.
       the verification channel specified in the release notice when issuing
       authority changes or is revoked.
 
+      (a) To the fullest extent permitted by applicable law, Chen Jiandong
+          alone has full authority and absolute discretion to revise any part
+          of the official text of this License and its schedules. At any time
+          he may add, delete, rewrite or replace any provision, including this
+          clause, the scope of grants, conditions for free use, fees,
+          restrictions, exceptions and version rules. He may replace or rename
+          the entire License, cease offering new grants under a given text
+          or adopt another license. He alone determines how to publish the
+          revised text, when it takes effect and what it covers. Using, buying,
+          distributing or contributing to the Software confers no right to
+          approve or veto those decisions.
+
+      (b) Within the rights he controls, Chen Jiandong alone decides whether,
+          to whom and on what terms to grant an independent commercial license.
+          Even where the same code, component, build or release is available
+          under this License, he may concurrently license all or part of it to
+          specified individuals, companies or other organizations on different
+          terms. The parties may agree on fees or a free grant, exclusivity or
+          non-exclusivity, seat and gross receipts terms, and rights to modify,
+          deploy privately, offer cloud services, embed, white-label, distribute
+          in closed-source form, relicense or sublicense.
+
+      (c) The grantee and Chen Jiandong (or his expressly authorized
+          representative acting under written authority) must sign a separate
+          written agreement. A legally valid, verifiable electronic agreement
+          is sufficient. The agreement must identify
+          the parties, covered Software and versions, rights granted, purposes,
+          territory, duration and other applicable terms. It must expressly
+          grant independent rights and exclude the application of this License
+          within that scope. The parties need not first accept this License,
+          complete A, B or AB, or list excluded provisions individually under
+          §12.4.
+
+      (d) Within the express scope of that agreement, it alone governs the
+          parties’ licensing rights and obligations. The grantee need not comply
+          with any provision of this License even if a copy accompanies the
+          Software. Except as expressly incorporated, no provision of this
+          License applies or supplies missing terms, including those on use,
+          gross receipts, seats, fees, replication, same licensing terms,
+          source delivery, attribution, the official URL or change notices.
+          Ungranted rights remain reserved. The grant does not automatically
+          extend to affiliates, customers, downstream recipients or other
+          versions. Acts outside its scope or term require a separate lawful
+          basis.
+
+      (e) Revising the official text or granting a separate license does not
+          by itself revoke rights already granted or retroactively change
+          binding contracts, independent undertakings or accrued liabilities.
+          Changing those arrangements requires a legal or contractual basis.
+          Mandatory law, third-party rights and license terms, rights retained
+          by contributors and the license back in C2.7 remain unaffected.
+          An independent commercial license gives others no right to the same
+          terms and does not reduce duties when exercising rights under this
+          License.
+
 12.4  Each release is governed by the version of the Mokrew License expressly
       designated at release. New terms apply to the releases expressly
       designated. Updates do not automatically replace earlier terms unless
@@ -732,6 +795,11 @@ Effective 22 December 2026 for designated releases.
       exception. An order cannot use this general exception process to waive
       true origin, the sole official URL or required change notices preserved by
       §11.6 and B.4.
+      The clause-by-clause procedure applies to variations of duties under
+      this License. Revising the official text for new grants and granting
+      independent commercial licenses under §12.3 fall outside that procedure.
+      Orders, payments, credentials or exceptions under this License do not
+      by themselves constitute independent commercial licenses.
 
 12.5  Separate terms for third-party services, models, dependencies and hosting
       platforms apply independently. This License does not itself revoke rights

@@ -81,7 +81,7 @@ export function stageLicenses(directory, packages, { target, selection, vendors 
     return { name,version:meta.version,license:meta.license,path:relative(directory,path).split(sep).join('/') || '.' };
   });
   const record = { product:pkg.name, version:pkg.version, license:policy.name, licenseVersion:policy.version,
-    termsId:termsId(), status:policy.status, effectiveDate:policy.effectiveDate, firstRelease:policy.firstRelease,
+    termsId:termsId(), status:policy.status,
     repository:policy.repository, source:sourceUrl(ref), sourceType:ref ? 'archive' : 'working-copy', commit:ref ?? null, contact:policy.contact, issuers:policy.issuers,
     target, selection, components, bundles, notices:[...output.keys()].sort() };
   writeDistribution(directory,record,details,output);

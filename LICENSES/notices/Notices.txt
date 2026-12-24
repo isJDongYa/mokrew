@@ -1,6 +1,6 @@
 Mokrew License 1.0
 D  Copyright and origin notices
-Effective 22 December 2026 for designated releases.
+Use these notices to identify covered materials and their origin.
 
 D.1  Official release notice
 
@@ -12,7 +12,8 @@ Official URL
     [Full HTTPS URL of the sole official GitHub repository]
 
 Scope
-    [First release, current build, commit, covered files and effective date]
+    [Covered release or build, commit or other verifiable identifier,
+    covered files and exclusions]
 
 Channels
     [Matching source, third-party notices and licensing contact]
@@ -21,8 +22,8 @@ Samples
     [Separately permitted files, versions, uses and terms, or none]
 
 Version identification
-    [Dates and text identifiers for both languages, schedules and manifest.
-    First covered commit and paths with continuing coverage. Coverage of
+    [Versions and text identifiers for both languages, schedules and manifest.
+    Relevant commits and paths with continuing coverage. Coverage of
     development branches, previews, standalone components and fetched materials]
 
 Rights inventory

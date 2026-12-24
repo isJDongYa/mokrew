@@ -74,11 +74,8 @@ export function notice(manifest, directory, ref) {
   const active = policy.status === 'effective';
   const path = local(directory) || '.';
   const details = active
-    ? ['适用 Mokrew License ' + policy.version + '。自 ' + policy.effectiveDate + ' 起适用于指定发行版。',
-       'Covered by the Mokrew License ' + policy.version + ' for designated releases from ' + policy.effectiveDate + '.',
-       '首次适用版本 / First covered release   ' + policy.firstRelease,
-       '仅适用于明确附有本许可的版本。',
-       'Only releases expressly carrying these terms are covered.']
+    ? ['本声明所标识的自有材料适用随附的 Mokrew License ' + policy.version + '。另有明确标注的部分除外。',
+       'The identified first-party materials are covered by the accompanying Mokrew License ' + policy.version + ', except where separately marked.']
     : ['Mokrew License ' + policy.version + ' · 审阅稿，尚未生效，不授予权利。',
        'Review only. This draft is not in effect and grants no rights.'];
   return [
@@ -108,9 +105,7 @@ export function validatePolicy(release = false) {
   }
   if (release && policy.status !== 'effective') throw new Error('审阅稿不得作为正式版本发行，请核对 LICENSES/policy.json');
   if (policy.status === 'effective') {
-    if (!/^\d+\.\d+\.\d+$/u.test(policy.firstRelease) || !/^\d{4}-\d{2}-\d{2}$/u.test(policy.effectiveDate)
-      || new Date(policy.effectiveDate).toISOString().slice(0,10) !== policy.effectiveDate
-      || !/^https:\/\/\S*\{commit\}\S*$/u.test(policy.sourceArchive)) throw new Error('缺少首版、日期或绑定提交的源码地址');
+    if (!/^https:\/\/\S*\{commit\}\S*$/u.test(policy.sourceArchive)) throw new Error('缺少绑定提交的源码地址');
     if (release && (!cleanRevision() || !Object.keys(policy.issuers).length)) throw new Error('正式发行需要干净的 Git 工作区及签发公钥，请先将待发布源码纳入版本控制');
   }
   const [en, zh] = languages.map(name => text(join(root,name)));

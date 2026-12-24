@@ -6,6 +6,14 @@ This License applies to designated releases. Sections 1 to 14 contain the
 License. Schedules A to D contain related terms and forms. The guide, examples
 and checklist are for reference only.
 
+Official revisions and independent commercial licenses
+    Chen Jiandong alone may revise any part of the official license text and
+    separately license the same release. Where an independent agreement
+    expressly excludes the Mokrew License, that agreement alone sets licensing
+    terms within its scope. The order and exception procedures below concern
+    rights under the Mokrew License. Neither a revision nor a separate grant
+    by itself changes binding agreements. See §§2.5 and 12.3–12.5.
+
 Personal, community and teaching
     Qualifying uses are free under §4.
 
@@ -60,8 +68,8 @@ of mainland China, subject to applicable mandatory rules.
 
 Complete before release
 
-Confirm the sole official GitHub URL, source and licensing contacts, first
-covered version and effective date. Verify title, patent scope, third-party
+Confirm the sole official GitHub URL, source and licensing contacts, covered
+materials and license text identifier. Verify title, patent scope, third-party
 notices and local law. Orders set price, term, settlement and special scope.
 Blanks do not add rights or displace express defaults.
 

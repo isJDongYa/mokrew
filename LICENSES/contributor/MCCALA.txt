@@ -1,6 +1,6 @@
 Mokrew Contributor Copyright Assignment and License Agreement (MCCALA)
 Schedule C to the Mokrew License 1.0
-Effective 22 December 2026 for designated releases.
+This agreement governs signature, acceptance and when rights take effect.
 
 C1  Contributors, scope and signatures
 
@@ -141,6 +141,16 @@ C2.6  The contributor acknowledges that Chen Jiandong, in his personal capacity,
       exercises and grants only rights actually obtained. Delegated operations,
       later incorporation or management changes do not automatically transfer
       rights under this agreement.
+      The contributor acknowledges that Chen Jiandong alone decides how to
+      revise any part of the project’s official license text. Within the rights
+      actually obtained under C2.1–C2.4 and the terms of C3, he may include
+      accepted contributions in an independent commercial license for the same
+      release or any part of it, granted to specified individuals, companies or
+      other organizations, without requiring compliance with the Mokrew License
+      within that scope. Contributing confers no right to approve or veto those
+      decisions. A revision or separate grant does not by itself change this
+      signed agreement, restrictions or consideration in C3, the license back
+      in C2.7 or any consent required by law.
 
 C2.7  License back to the contributor
 

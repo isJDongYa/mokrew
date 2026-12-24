@@ -63,6 +63,26 @@ test('workspace terms match the release, including nested libraries and notices'
   verifyTreeLicenses('dist/tree', JSON.parse(read('dist/tree/tree-lock.json')));
 });
 
+test('the release carries the bilingual revision and independent licensing provisions with no fixed release cutoff',()=>{
+  assert.equal(release.version,packages()[0].manifest.version);
+  assert.ok(!('firstRelease' in release) && !('effectiveDate' in release));
+  for (const lang of ['en','zh-CN']) {
+    const license = licenseText(lang);
+    const grant = license.slice(license.indexOf('\n12.3  '),license.indexOf('\n12.4  '));
+    assert.deepEqual([...grant.matchAll(/^      \(([a-e])\) /gmu)].map(match=>match[1]),['a','b','c','d','e']);
+    assert.match(grant,lang==='en' ? /absolute discretion/u : /绝对决定权/u);
+    for (const text of [grant, ...['Commercial-Grants','MCCALA','Guide'].map(name=>licenseText(name+'-'+lang))]) {
+      assert.match(text.replace(/\s+/gu,''), lang==='en' ? /independentcommerciallicense/iu : /独立商业许可/u);
+    }
+    for (const text of [license,...['Commercial-Grants','MCCALA','Notices'].map(name=>licenseText(name+'-'+lang))]) {
+      assert.doesNotMatch(text,/^(?:Effective \d+ \w+ \d{4}|自 \d{4} 年 \d+ 月 \d+ 日起)/mu);
+    }
+  }
+  for (const {directory} of packages()) {
+    assert.doesNotMatch(read(join(directory,'NOTICE')), /First covered release|from \d{4}-\d{2}-\d{2}/u);
+  }
+});
+
 test('the threshold includes exactly USD 500,000 and free seats never imply an order',()=>{
   assert.deepEqual(quote(50_000_000,21),{receiptsUsdCents:50_000_000,seats:21,free:20,paid:1,requiresOrder:true});
   assert.equal(quote(50_000_001,3).paid,3);
