@@ -30,7 +30,7 @@ interface MarkdownOptions {
 const plugins = window;
 const outlineMarkers = new Set(['[toc]', '[[toc]]', '[目录]', '[[目录]]']);
 const mermaidUrl = '/preview-mermaid/mermaid.esm.min.mjs';
-type Mermaid = typeof import('mermaid').default;
+type Mermaid = Pick<typeof import('mermaid').default, 'initialize' | 'render'>;
 let mermaid: Promise<Mermaid> | undefined;
 let diagramStyle: { size: number; theme: Theme } | undefined;
 let diagramQueue: Promise<unknown> = Promise.resolve();
@@ -67,8 +67,18 @@ function diagramColors(theme: Theme) {
   };
 }
 
+function isMermaid(value: unknown): value is Mermaid {
+  return isObject(value) && typeof value.initialize === 'function' && typeof value.render === 'function';
+}
+
+async function importMermaid(): Promise<Mermaid> {
+  const module: unknown = await import(mermaidUrl);
+  if (!isObject(module) || !isMermaid(module.default)) throw new TypeError('Invalid Mermaid renderer');
+  return module.default;
+}
+
 function loadMermaid(): Promise<Mermaid> {
-  mermaid ??= import(mermaidUrl).then(({ default: engine }: { default: Mermaid }) => engine).catch((error: unknown) => {
+  mermaid ??= importMermaid().catch((error: unknown) => {
     mermaid = undefined;
     throw error;
   });

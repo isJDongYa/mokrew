@@ -412,13 +412,16 @@ function createObjectNodes(model: PdfDocumentModel) {
 }
 
 const immutableValues = new WeakSet<object>();
+function isMap(value: unknown): value is ReadonlyMap<unknown, unknown> {
+  return value instanceof Map;
+}
 function freezeMapContents<K,V>(map: ReadonlyMap<K,V>) {
   for (const entry of map.values()) freezePdfStructure(entry);
 }
 function freezePdfStructure<T>(value: T): T {
   if (!value || typeof value !== 'object' || ArrayBuffer.isView(value) || immutableValues.has(value)) return value;
   immutableValues.add(value);
-  if (value instanceof Map) {
+  if (isMap(value)) {
     if (frozenMaps.has(value)) return value;
     freezeMapContents(value);
     return value;
@@ -433,7 +436,7 @@ function freezePdfStructure<T>(value: T): T {
       if (key==='data' && isPdfStream(value)) markPdfStreamDataFrozen(value);
       const bytes=Buffer.from(property);
       Object.defineProperty(value,key,{enumerable:true,get:()=>Buffer.from(bytes)});
-    } else if (property instanceof Map && descriptor.writable) {
+    } else if (isMap(property) && descriptor.writable) {
       freezePdfStructure(property);
       Object.defineProperty(value,key,{...descriptor,value:readonlyMap(property)});
     } else if (property && typeof property==='object') freezePdfStructure(property);

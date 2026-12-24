@@ -737,9 +737,10 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const styledRuns=target.textStyleRanges ?? (canStyle && target.text ? [{text:target.text,start:textSelection.start,end:textSelection.end}] : []);
   const styleTargets=styledRuns.every(({text})=>!pdfNativeEditNotice(text) && !text.ocrBlock && Object.keys(object(text.editTarget)).length>0)
     ? styledRuns.map(({text,start,end})=>({pageNumber,target:object(text.editTarget),start,end})) : [];
-  const styleEdit=(operation:'setTextStyle'|'clearTextStyle',style?:Fields)=>{
+  const styleEdit=(operation:'setTextStyle'|'clearTextStyle',style?:Fields): Fields | undefined=>{
     const edits=styleTargets.map(target=>({operation,...target,...(style ? {style} : {})}));
-    return edits.length>1 ? {operation:'batch',edits} : itemAt(edits, 0);
+    // The ribbon also builds these commands with no editable selection.
+    return edits.length>1 ? {operation:'batch',edits} : edits[0];
   };
   const styleSummary=styledRuns.length ? element('div','pdf-text-appearance-summary') : undefined;
   if (styleSummary) {

@@ -489,6 +489,9 @@ export async function checkDocumentWorkspace(web, project, navigation, specimens
       const pagePreview = async () => (await runtime.dispatch('document.preview', { id: activeId, page: 1 })).content;
       const rotation = async () => (await pagePreview()).pageSizes[0].rotation ?? 0;
       const squares = async () => (await pagePreview()).pages[0].annotations.filter(item => item.subtype === 'Square').length;
+      await openRibbon('编辑');
+      const clearStyle = docView('button[aria-label="清除文字直接式样"]');
+      await until(() => evaluate(clearStyle + '?.disabled === true'), 'PDF text formatting stays disabled without a text selection');
       const originalRotation = await rotation();
       await openRibbon('页面');
       const organize = docView('.office-nav button[aria-label="组织页面"]');

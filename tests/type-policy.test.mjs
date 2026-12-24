@@ -12,11 +12,13 @@ import { workspacePackages } from '../scripts/workspace-packages.mjs'
 const root = fileURLToPath(new URL('../', import.meta.url))
 const checker = resolve(root, 'scripts/check-types.mjs')
 
-function check(text) {
+function check(text, { libraries = false } = {}) {
   const file = 'fixture.ts'
-  const options = { strict: true, noEmit: true, noLib: true, types: [] }
+  const options = { target: ts.ScriptTarget.ES2024, strict: true, noUncheckedIndexedAccess: true, noEmit: true, noLib: !libraries, types: [] }
   const host = ts.createCompilerHost(options, true)
-  host.getSourceFile = path => path === file ? ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true) : undefined
+  const load = host.getSourceFile.bind(host)
+  host.getSourceFile = (path, ...args) => path === file ? ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
+    : libraries ? load(path, ...args) : undefined
   const program = ts.createProgram([file], options, host)
   return inspectTypes(program)
 }
@@ -72,6 +74,65 @@ test('type violations are reported individually even on the same line', () => {
   assert.equal(new Set(findings.map(item => item.column)).size, 3)
 })
 
+test('inference cannot smuggle untyped collections or fields through strict builds', () => {
+  const violations = check(`
+    let evolving
+    const rows = []
+    rows.push(1)
+    const index = new Map()
+    const mixed = Math.random() ? 'x' : new Map()
+    const failure = () => JSON.parse('3')
+    const { value } = JSON.parse('{}')
+    class Missing { name!: string }
+    let later!: number
+    declare const maybe: string | undefined
+    const definite = maybe!
+    declare const input: unknown
+    const forged = input as { name: string }
+    const read = (items: unknown) => Array.isArray(items) ? items[0] : 1
+    class Unchecked { declare value: number }
+  `, { libraries: true })
+  const lines = rule => violations.filter(item => item.rule === rule).map(item => item.line)
+  assert.deepEqual(lines('implicit-any'), [2, 3, 5, 6, 8])
+  assert.deepEqual(lines('unsafe-return'), [7, 15])
+  assert.deepEqual(lines('definite-assignment'), [9, 10])
+  assert.deepEqual(lines('non-null-assertion'), [12])
+  assert.deepEqual(lines('unvalidated-assertion'), [14])
+  assert.deepEqual(lines('unchecked-field'), [16])
+})
+
+test('checks nested generics, dictionaries and narrowed array uses without banning DOM objects', () => {
+  const violations = check(`
+    const blank = new Set()
+    const nested = Promise.resolve(new Map())
+    declare const raw: unknown
+    if (Array.isArray(raw)) raw.map(String)
+    declare const data: object
+    const dictionary = Object.fromEntries(Object.entries(data))
+    const form = document.createElement('form')
+  `, { libraries: true })
+  const lines = rule => violations.filter(item => item.rule === rule).map(item => item.line)
+  assert.deepEqual(lines('untyped-collection'), [2, 3])
+  assert.deepEqual(lines('implicit-any'), [3, 7])
+  assert.deepEqual(lines('untyped-array-use'), [5])
+  assert.ok(lines('unsafe-value').includes(7))
+  assert.ok(!violations.some(item => item.line === 8))
+})
+
+test('typed inputs, checks, literal constants and ordinary negation remain available', () => {
+  assert.deepEqual(check(`
+    const data: unknown = JSON.parse('[]')
+    const bucket = new Map<string, number>()
+    const entries: number[] = []
+    const ready = !entries.length
+    function read(raw: unknown) {
+      if (typeof raw !== 'string') return
+      return { value: raw } as const
+    }
+    if (typeof data === 'number') entries.push(data)
+  `, { libraries: true }), [])
+})
+
 test('all independent packages and private libraries resolve and check their dependencies', () => {
   for (const { manifest, directory } of workspacePackages(join(root, 'packages')).values()) {
     const config = ts.getParsedCommandLineOfConfigFile(join(directory, 'tsconfig.json'), {}, {
@@ -79,6 +140,8 @@ test('all independent packages and private libraries resolve and check their dep
     })
     assert.deepEqual(config.errors, [], manifest.name)
     assert.equal(config.options.strict, true, manifest.name)
+    assert.equal(config.options.noUncheckedIndexedAccess, true, manifest.name)
+    assert.ok(!config.options.allowJs, manifest.name)
     assert.equal(config.options.noEmitOnError, true, manifest.name)
     assert.ok(!config.options.noCheck && !config.options.noResolve && !config.options.noEmit, manifest.name)
     const [runtime, script, mode] = manifest.scripts.build.split(' ')
@@ -94,7 +157,7 @@ test('a local build rejects incorrect imports and new any types before changing 
   mkdirSync(join(cwd, 'src'))
   writeFileSync(join(cwd, 'tsconfig.json'), JSON.stringify({
     compilerOptions: {
-      strict: true, noEmitOnError: true, rootDir: 'src', outDir: 'dist', types: [], skipLibCheck: true,
+      target: 'ES2024', strict: true, noUncheckedIndexedAccess: true, noEmitOnError: true, rootDir: 'src', outDir: 'dist', types: [], skipLibCheck: true,
     },
     include: ['src/**/*.ts'],
   }))
@@ -110,6 +173,9 @@ test('a local build rejects incorrect imports and new any types before changing 
     ["export const page = '2'", /TS2322/],
     ['export const page: any = 3', /explicit-any/],
     ["export const page = JSON.parse('3')", /unsafe-value/],
+    ['const table = new Map(); export const page = table.size', /implicit-any/],
+    ['declare const n: number | undefined; export const page = n!', /non-null-assertion/],
+    ['declare const input: unknown; export const page = input as number', /unvalidated-assertion/],
     ['export const page = ([] as unknown[]).length', /opaque-assertion/],
   ]) {
     writeFileSync(source, code)
@@ -118,5 +184,15 @@ test('a local build rejects incorrect imports and new any types before changing 
     assert.match(rejected.stderr, expected)
     assert.equal(readFileSync(output, 'utf8'), original)
     assert.ok(existsSync(join(cwd, 'dist/index.js')))
+  }
+  writeFileSync(source, 'export const page = 5')
+  const file = join(cwd, 'tsconfig.json')
+  const config = JSON.parse(readFileSync(file, 'utf8'))
+  for (const option of ['noImplicitAny', 'strictPropertyInitialization', 'strictNullChecks', 'noUncheckedIndexedAccess']) {
+    writeFileSync(file, JSON.stringify({ ...config, compilerOptions: { ...config.compilerOptions, [option]: false } }))
+    const rejected = build()
+    assert.notEqual(rejected.status, 0)
+    assert.match(rejected.stderr, /must check types and dependencies/)
+    assert.equal(readFileSync(output, 'utf8'), original)
   }
 })

@@ -26,7 +26,7 @@ export class DesktopBrowser implements BrowserHost {
     } });
     view.setBounds({ x: 0, y: 0, width: 1024, height: 768 });
     const contents = view.webContents;
-    let inputSurface: Promise<unknown> | undefined;
+    let inputSurface: Promise<void> | undefined;
     this.pages.set(id, view);
     const changed = () => events.changed(contents.getTitle(), contents.getURL());
     contents.on('did-navigate', () => { inputSurface = undefined; changed() });
@@ -56,7 +56,7 @@ export class DesktopBrowser implements BrowserHost {
           // Chromium needs a composited frame before it can hit-test a page opened in the background.
           inputSurface ??= contents.debugger.sendCommand('Page.captureScreenshot', {
             format: 'png', fromSurface: true, clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 },
-          }).catch((error: unknown) => { inputSurface = undefined; throw error });
+          }).then(() => {}, (error: unknown) => { inputSurface = undefined; throw error });
           await inputSurface;
         }
         const reply: unknown = await contents.debugger.sendCommand(method, params);

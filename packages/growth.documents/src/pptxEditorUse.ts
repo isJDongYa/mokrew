@@ -7,6 +7,10 @@ export function presentationClient(value: unknown): string {
   return value;
 }
 
+function pendingOperation<T>(result: T | Promise<T>): result is Promise<T> {
+  return result instanceof Promise;
+}
+
 interface Users { clients: Set<string>; busy: number; idle?: () => void }
 export class PptxEditorUse {
   private readonly users = new Map<string, Users>();
@@ -48,8 +52,8 @@ export class PptxEditorUse {
   }
 
   hold<T>(args: Record<string, unknown>, run: () => Promise<T>): Promise<T>;
-  hold(args: Record<string, unknown>, run: () => unknown): unknown;
-  hold(args: Record<string, unknown>, run: () => unknown) {
+  hold<T>(args: Record<string, unknown>, run: () => T): T;
+  hold<T>(args: Record<string, unknown>, run: () => T | Promise<T>): T | Promise<T> {
     const primary = typeof args.id === 'string' ? this.users.get(args.id) : undefined;
     const assembly = args.copy === 'pptx-assembly' && isList(args.sources) ? args.sources : undefined;
     if (!primary && !assembly) return run();
@@ -70,7 +74,7 @@ export class PptxEditorUse {
     };
     try {
       const value = run();
-      if (value instanceof Promise) return value.finally(release);
+      if (pendingOperation(value)) return value.finally(release);
       release();
       return value;
     } catch (error) {

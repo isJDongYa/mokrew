@@ -25,6 +25,34 @@ function opaqueAssertion(type) {
 export function inspectTypes(program, files = program.getRootFileNames()) {
   const checker = program.getTypeChecker()
   const findings = []
+  // TypeScript permits evolving variables and defaults some library type
+  // parameters to any even with noImplicitAny. Inspect the inferred type at
+  // its declaration, before control flow narrows individual uses.
+  const checked = new Map()
+  function unsafeIndex(type) {
+    // Built-in DOM objects such as HTMLFormElement have a named indexer.
+    // Only inspect the index signatures of records and inferred literals here.
+    if (!(type.flags & ts.TypeFlags.Object)
+        || !(type.objectFlags & (ts.ObjectFlags.Anonymous | ts.ObjectFlags.Mapped))) return false
+    return [ts.IndexKind.String, ts.IndexKind.Number].some(kind => {
+      const indexed = checker.getIndexTypeOfType(type, kind)
+      return indexed && unsafe(indexed)
+    })
+  }
+  function leaksAny(type) {
+    if (unsafe(type)) return true
+    if (checked.has(type)) return checked.get(type)
+    // Recursive aliases such as a JSON value may contain themselves.
+    checked.set(type, false)
+    const leaks = type.isUnionOrIntersection() ? type.types.some(leaksAny)
+      : unsafeIndex(type) || Boolean(type.flags & ts.TypeFlags.Object && type.objectFlags & ts.ObjectFlags.Reference)
+        && checker.getTypeArguments(type).some(leaksAny)
+    checked.set(type, leaks)
+    return leaks
+  }
+  function unsafeArray(type) {
+    return checker.isArrayType(type) && checker.getTypeArguments(type).some(unsafe)
+  }
   for (const path of files) {
     const source = program.getSourceFile(path)
     if (!source) throw new Error('Missing TypeScript input ' + path)
@@ -35,25 +63,57 @@ export function inspectTypes(program, files = program.getRootFileNames()) {
     }
     function visit(node) {
       const start = () => node.getStart(source)
+      if (ts.isNewExpression(node) && !node.arguments?.length && !node.typeArguments?.length
+          && ts.isIdentifier(node.expression) && ['Map', 'Set', 'WeakMap', 'WeakSet', 'Array'].includes(node.expression.text))
+        report('untyped-collection', start())
+      // Array.isArray can erase the element type even if the original binding
+      // was a readonly tuple or a checked external input.
+      if (ts.isIdentifier(node) && node.parent.name !== node && unsafeArray(checker.getTypeAtLocation(node)))
+        report('untyped-array-use', start())
       if (node.kind === ts.SyntaxKind.AnyKeyword) report('explicit-any', start())
       if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && node.typeName.text === 'Function')
         report('untyped-function', start())
+      if (ts.isVariableDeclaration(node) || ts.isPropertyDeclaration(node) || ts.isPropertySignature(node)
+          || ts.isParameter(node) || ts.isBindingElement(node)) {
+        if (ts.isPropertyDeclaration(node) && !source.isDeclarationFile && !node.questionToken
+            && node.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.DeclareKeyword))
+          report('unchecked-field', start())
+        if (node.exclamationToken) report('definite-assignment', node.exclamationToken.getStart(source))
+        // Explicit any and Function already have dedicated syntax diagnostics.
+        if (ts.isIdentifier(node.name) && node.type?.kind !== ts.SyntaxKind.AnyKeyword
+            && !(node.type && ts.isTypeReferenceNode(node.type) && ts.isIdentifier(node.type.typeName)
+              && node.type.typeName.text === 'Function') && leaksAny(checker.getTypeAtLocation(node.name)))
+          report('implicit-any', node.name.getStart(source))
+      }
+      if (ts.isFunctionLike(node) && node.body && node.type?.kind !== ts.SyntaxKind.AnyKeyword) {
+        const signature = checker.getSignatureFromDeclaration(node)
+        if (signature && leaksAny(checker.getReturnTypeOfSignature(signature))) report('unsafe-return', start())
+      }
       if (cast(node)) {
         const expression = ts.skipParentheses(node.expression)
         if (cast(expression) && (explicitUnknown(expression.type) || expression.type.kind === ts.SyntaxKind.AnyKeyword))
           report('double-assertion', start())
+        const from = checker.getTypeAtLocation(expression)
+        if (from.flags & ts.TypeFlags.Unknown) report('unvalidated-assertion', start())
+        if (unsafe(from) || unsafeArray(from)) report('unsafe-assertion', start())
         if (opaqueAssertion(node.type)) report('opaque-assertion', start())
         if (node.type.kind === ts.SyntaxKind.NeverKeyword) report('assert-never', start())
       }
-      if (ts.isNonNullExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'undefined')
-        report('assert-undefined', start())
+      if (ts.isNonNullExpression(node)) {
+        const missing = ts.isIdentifier(node.expression) && node.expression.text === 'undefined'
+        report(missing ? 'assert-undefined' : 'non-null-assertion', start())
+      }
       if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isAwaitExpression(node)
           || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
         // Assigning external data to an explicitly opaque input is safe. All
         // subsequent reads require a guard before it can enter a typed model.
         const parent = node.parent
         const quarantined = ts.isVariableDeclaration(parent) && parent.initializer === node && explicitUnknown(parent.type)
-        if (!quarantined && unsafe(checker.getTypeAtLocation(node))) report('unsafe-value', start())
+        const type = checker.getTypeAtLocation(node)
+        if (!quarantined && (unsafe(type) || unsafeArray(type)
+            || (ts.isCallExpression(node) || ts.isNewExpression(node))
+              && (unsafeIndex(type) || checker.isArrayType(type) && leaksAny(type))))
+          report('unsafe-value', start())
       }
       ts.forEachChild(node, visit)
     }
@@ -99,9 +159,11 @@ export function checkProject(directory, { emit = false, workspaceOutput } = {}) 
   if (!config) throw new Error('Missing TypeScript project in ' + directory)
   requireClean(config.errors)
   const { strict, noCheck, noResolve, noEmitOnError, noEmit } = config.options
-  const weakened = ['noImplicitAny', 'strictNullChecks', 'strictFunctionTypes', 'useUnknownInCatchVariables']
+  const weakened = ['noImplicitAny', 'noImplicitThis', 'strictBindCallApply', 'strictBuiltinIteratorReturn',
+    'strictNullChecks', 'strictPropertyInitialization', 'strictFunctionTypes', 'useUnknownInCatchVariables']
     .some(key => config.options[key] === false)
-  if (!strict || weakened || noCheck || noResolve || !noEmitOnError || (emit && noEmit)) {
+  if (!strict || weakened || !config.options.noUncheckedIndexedAccess || config.options.allowJs
+      || noCheck || noResolve || !noEmitOnError || (emit && noEmit)) {
     throw new Error('TypeScript project must check types and dependencies before emitting ' + directory)
   }
   const program = ts.createProgram(config.fileNames, config.options)

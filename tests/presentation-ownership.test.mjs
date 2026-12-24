@@ -3,6 +3,23 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { PptxEditorUse, presentationClient } from '../dist/tree/node_modules/@mokrew/growth.documents/dist/pptxEditorUse.js';
 
+test('holding a presentation preserves synchronous results and releases pending operations on rejection', async () => {
+  const owners = new PptxEditorUse();
+  const client = presentationClient(randomUUID());
+  await owners.acquire('doc', client, async () => {});
+  const result = { pages: 3 };
+  assert.equal(owners.hold({ id: 'doc' }, () => result), result);
+  assert.throws(() => owners.hold({ id: 'doc' }, () => { throw new Error('edit') }), /edit/);
+  const pending = Promise.withResolvers();
+  const held = owners.hold({ id: 'doc' }, () => pending.promise);
+  let released = 0;
+  assert.equal(owners.detach('doc', client, () => released++), false);
+  assert.equal(released, 0);
+  pending.reject(new Error('preview'));
+  await assert.rejects(held, /preview/);
+  assert.equal(released, 1);
+});
+
 test('a failed second window does not cancel the final release, a successful one succeeds the original window', async () => {
   const owners = new PptxEditorUse();
   for (const value of [null, undefined, '', 'x', '-'.repeat(36)]) assert.throws(() => presentationClient(value));
