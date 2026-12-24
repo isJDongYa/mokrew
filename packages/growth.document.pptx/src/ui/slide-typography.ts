@@ -13,7 +13,7 @@ export async function readSlideTypography(fonts: readonly Fields[], read: (resou
       return typeof variant.resourceId === 'string' ? [{ style, partPath: variant.resourceId }] : [];
     }),
   }));
-  return { ...await readOfficeTypography(normalized,read,'Slide'), substitutions: new Map() };
+  return { ...await readOfficeTypography(normalized,read,'Slide'), substitutions: new Map<string, string>() };
 }
 
 const substitutions=new WeakMap<HTMLElement,SlideTypography>();

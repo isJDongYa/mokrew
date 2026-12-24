@@ -234,7 +234,8 @@ export async function previewSlideAnimations(surface: HTMLElement, effects: Fiel
   const length = (effect: Fields) => Math.max(1, reducedMotion ? 1 : numeric(effect.durationMs))
     * Math.max(1, numeric(effect.repeatTimes)) * (effect.autoReverse === true ? 2 : 1);
   const timing = slideAnimationTimeline(ordinary, effect => {
-    const target = targets.get(effect)!;
+    const target = targets.get(effect);
+    if (!target) return length(effect);
     return length(effect) * (target.byParagraph ? target.targets.length : 1)+target.interval*(target.targets.length-1);
   });
   const groups = new Map<string, number>();
@@ -253,7 +254,9 @@ export async function previewSlideAnimations(surface: HTMLElement, effects: Fiel
   }, { once: true });
   function play(effect: Fields, start: number, mode: 'sequence' | 'preview'): Promise<unknown> {
     if (signal.aborted) return Promise.resolve();
-    const { targets: nodes, byParagraph, interval } = targets.get(effect)!;
+    const target = targets.get(effect);
+    if (!target) return Promise.resolve();
+    const { targets: nodes, byParagraph, interval } = target;
     const active = nodes.flatMap((target, paragraph) => playSlideEffect(target, surface, effect,
       start + paragraph * (byParagraph ? length(effect) : interval), reducedMotion, mode));
     for (const animation of active) animations.add(animation);
@@ -345,7 +348,7 @@ function motionFrames(surface: HTMLElement, node: HTMLElement, effect: Fields): 
   if (/^M\s/u.test(rawPath) && !/[Cc]|[mMl]/u.test(rawPath.slice(1))) {
     const coords=rawPath.replace(/\s*Z$/iu,'').split(/[ML]/iu).slice(1).map(part=>part.trim().split(/\s+/u).map(Number));
     if(coords.length>1 && coords.length<=2048 && coords.every(pair=>pair.length===2&&pair.every(Number.isFinite))) {
-      const points=coords.map(([x,y])=>({x:x!*rect.width,y:y!*rect.height}));
+      const points = coords.map(pair => ({ x: itemAt(pair, 0) * rect.width, y: itemAt(pair, 1) * rect.height }));
       if(/Z$/iu.test(rawPath))points.push(itemAt(points, 0));
       const distances=points.map((point,i)=>i?Math.hypot(point.x-itemAt(points, i-1).x,point.y-itemAt(points, i-1).y):0);
       const total=distances.reduce((sum,step)=>sum+step,0);

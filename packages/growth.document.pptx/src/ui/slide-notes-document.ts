@@ -6,7 +6,7 @@ type SlideNotes = { number: number; title: string; outline: Fields[]; notes: str
 
 function escapeXml(value: string): string {
   return value.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/gu, '').replace(/[&<>"']/gu, character =>
-    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[character]!);
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[character] ?? character);
 }
 function paragraph(text: string, style = ''): string {
   return '<w:p>' + (style ? '<w:pPr><w:pStyle w:val="' + style + '"/></w:pPr>' : '')

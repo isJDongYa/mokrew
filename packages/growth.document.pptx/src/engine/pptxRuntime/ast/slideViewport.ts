@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 
-export function allocateViewPropertiesPath(presentation:string, paths:Iterable<string>) {
+export function allocateViewPropertiesPath(presentation:string, paths:Iterable<string, void, void>) {
   const used=new Set([...paths].map(path=>path.toLowerCase()));
   for(let index=1; ; index++) {
     const candidate=posix.join(posix.dirname(presentation),'viewProps'+(index===1?'':index)+'.xml');

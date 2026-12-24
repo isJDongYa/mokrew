@@ -123,7 +123,7 @@ function nativeIndex(part:DocxXmlPart) {
 
 // The same rId in a header and in the main story denotes two independent relationships.
 // An authored defect may survive a round trip but must not multiply or move to a new owner.
-export function docxReferenceProblems(parts: Iterable<DocxXmlPart>, sets:readonly LinkSet[], registry:readonly Registration[] = []) {
+export function docxReferenceProblems(parts: Iterable<DocxXmlPart, void, void>, sets:readonly LinkSet[], registry:readonly Registration[] = []) {
   const relationships = new Map(sets.map(set => [set.sourcePart,new Map(set.relationships.map(r => [r.id,r.type]))]));
   const problems = new Map<string,ReferenceProblem>();
   for (const part of parts) {
@@ -162,7 +162,7 @@ export function docxReferenceProblems(parts: Iterable<DocxXmlPart>, sets:readonl
   return Object.freeze([...problems.values()]);
 }
 
-export function assertDocxReferences(parts:Iterable<DocxXmlPart>, sets:readonly LinkSet[], original:readonly ReferenceProblem[] = [],
+export function assertDocxReferences(parts:Iterable<DocxXmlPart, void, void>, sets:readonly LinkSet[], original:readonly ReferenceProblem[] = [],
   registry:readonly Registration[] = []) {
   const key = ({part,kind,id,owner,retainedDigest}:ReferenceProblem) => JSON.stringify([part,kind,id,owner,retainedDigest]);
   const known = new Map(original.map(problem => [key(problem),problem.count]));

@@ -22,7 +22,8 @@ const lastDelay = new WeakMap<OfficeTools, Map<string, number>>();
 function transitionNumber(tools: OfficeTools, caption: Caption, value: number, step: number,
   change?: (value: number) => void) {
   const wrap = slideNumber(tools, caption, seconds, value, change);
-  const field = wrap.querySelector('input')!;
+  const field = wrap.querySelector('input');
+  if (!field) return wrap;
   const group = element('span', 'office-slide-number-control');
   const arrows = element('span', 'office-slide-number-steps');
   field.replaceWith(group);
@@ -82,7 +83,7 @@ export function transitionClock(tools: OfficeTools, slideId: string, transition:
   const automatic = transition.advanceAfterMs != null;
   const duration = type === 'none' && transition.durationMs == null ? 1500 : pptxTransitionDuration(transition);
   let delays = lastDelay.get(tools);
-  if (!delays) { delays = new Map(); lastDelay.set(tools, delays) }
+  if (!delays) { delays = new Map<string, number>(); lastDelay.set(tools, delays) }
   if (automatic) delays.set(slideId, numeric(transition.advanceAfterMs));
   const after = delays.get(slideId) ?? 0;
   return tools.group(['换片方式', 'Advance slide'],

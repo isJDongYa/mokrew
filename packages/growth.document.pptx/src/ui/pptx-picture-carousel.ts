@@ -63,7 +63,8 @@ export function openPictureCarousel(app: Workbench, page: {width:number;height:n
     const items=id==='stack'?styles.slice(0,2):styles.slice(2);
     settings.style=itemAt(items, 0)[0];
     gallery.replaceChildren(choices(label('样式','Style'),items,settings.style,value=>{
-      settings.style=items.find(([id])=>id===value)![0];
+      const style=items.find(([id])=>id===value);
+      if(style)settings.style=style[0];
     }));
   }
   showGroup('stack');

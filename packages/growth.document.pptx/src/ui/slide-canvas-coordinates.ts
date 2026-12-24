@@ -10,7 +10,7 @@ export function slideDrawingTransform(degrees: number, axisRatio: number, horizo
   return new DOMMatrix([cos * flipX, sin * flipX / axisRatio, -sin * flipY * axisRatio, cos * flipY, 0, 0]).toString();
 }
 
-export function slidePointerCoordinates(node: HTMLElement, surface: HTMLElement): DOMMatrix {
+export function slidePointerCoordinates(node: HTMLElement | null, surface: HTMLElement): DOMMatrix {
   let matrix = new DOMMatrix();
   for (let current: HTMLElement | null = node; current && current !== surface; current = current.parentElement) {
     const transform = getComputedStyle(current).transform;

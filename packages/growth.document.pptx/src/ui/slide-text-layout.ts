@@ -27,7 +27,7 @@ const bodyAnchors: Record<string, string> = {
 
 export function configureSlideTextBox(box: HTMLElement, layout: Fields, pointSize: (value: number) => string) {
   const direction = typeof layout.vertical === 'string' && Object.hasOwn(textWritingModes,layout.vertical) ? layout.vertical : 'horizontal';
-  const [writingMode, orientation] = textWritingModes[direction]!;
+  const [writingMode, orientation] = textWritingModes[direction] ?? ['horizontal-tb', 'mixed'];
   const columns = typeof layout.columns === 'number' && Number.isInteger(layout.columns) ? Math.max(1, Math.min(16, layout.columns)) : 1;
   const verticalColumns = columns > 1 && direction !== 'horizontal';
   const anchor = typeof layout.anchor === 'string' ? bodyAnchors[layout.anchor] : undefined;
@@ -72,7 +72,7 @@ export function configureSlideTextBox(box: HTMLElement, layout: Fields, pointSiz
 
 export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fields,
   configured: ReturnType<typeof configureSlideTextBox>, showClipping?: (clipped: boolean) => void, signal?: AbortSignal,
-  paragraphTabs: ReadonlyMap<Element, SlideTabLayout> = new Map(), measured?: unknown, source = '') {
+  paragraphTabs: ReadonlyMap<Element, SlideTabLayout> = new Map<Element, SlideTabLayout>(), measured?: unknown, source = '') {
   let pending:Promise<unknown>|undefined;
   const initialFrame = readSlideFrame(measured);
   let frame=initialFrame;

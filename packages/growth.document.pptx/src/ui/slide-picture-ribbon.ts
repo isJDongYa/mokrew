@@ -36,11 +36,12 @@ export function pictureStyleTools(tools: OfficeTools, shape: Fields, command: Pi
     tools.item(['蓝色相框与阴影', 'Blue frame and shadow'], preset('#407CAA', 3, 4)),
   ]);
   const commands: Fields[] = [];
-  if (shape.line) commands.push(command('setShapeStyle', { line: null })!);
-  if (numeric(shape.transparency)) commands.push(command('setImageTransparency', { transparency: 0 })!);
+  const resetCommand = (action: Fields | undefined) => { if (action) commands.push(action) };
+  if (shape.line) resetCommand(command('setShapeStyle', { line: null }));
+  if (numeric(shape.transparency)) resetCommand(command('setImageTransparency', { transparency: 0 }));
   for (const { type } of records(shape.effects)) {
     if (['outerShdw', 'softEdge', 'glow', 'reflection'].includes(String(type))) {
-      commands.push(command('setPictureEffect', { effect: type, settings: null })!);
+      resetCommand(command('setPictureEffect', { effect: type, settings: null }));
     }
   }
   const reset = tools.command(['重设样式', 'Reset picture style'], 'rotate-ccw',

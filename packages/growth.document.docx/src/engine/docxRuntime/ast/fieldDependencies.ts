@@ -26,7 +26,7 @@ type Node = { sources:Dependency[]; inputs:string[]; consumers:string[]; dirty:b
 type Plan = { nodes: Map<string, Node>; order: string[] };
 const plans = new WeakMap<Projection,Plan>();
 
-function *paragraphs(blocks: readonly Block[]): Generator<Block> {
+function *paragraphs(blocks: readonly Block[]): Generator<Block, void, void> {
   for (const block of blocks) {
     if (block.runs && block.id) yield block;
     for (const row of block.rows ?? []) for (const cell of row.cells ?? []) yield* paragraphs(cell.blocks);

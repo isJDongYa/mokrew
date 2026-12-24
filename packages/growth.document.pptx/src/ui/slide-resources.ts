@@ -25,7 +25,10 @@ function createSlideAssets(signal: AbortSignal, read: (resource: string) => Prom
     const url = await read(resource);
     verify();
     cache.set(resource, url);
-    if (cache.size > 48) cache.delete(cache.keys().next().value!);
+    if (cache.size > 48) {
+      const oldest = cache.keys().next();
+      if (!oldest.done) cache.delete(oldest.value);
+    }
     return url;
   };
   const track = (request: Promise<unknown>) => { requests.push(request) };
@@ -81,7 +84,7 @@ export function previewSlideAssets(signal: AbortSignal, read: (resource: string)
     const url = URL.createObjectURL(blob);
     signal.addEventListener('abort', () => URL.revokeObjectURL(url), { once: true });
     return url;
-  }, () => signal.throwIfAborted(), new Map());
+  }, () => signal.throwIfAborted(), new Map<string, string>());
 }
 
 export function createSlideResources(host: SlideResources, local: (text: Caption) => string) {
@@ -125,7 +128,10 @@ export function createSlideResources(host: SlideResources, local: (text: Caption
       adjusted.catch(() => {
         if (pictureVariants.get(key) === adjusted) pictureVariants.delete(key);
       });
-      if (pictureVariants.size > 12) pictureVariants.delete(pictureVariants.keys().next().value!);
+      if (pictureVariants.size > 12) {
+      const oldest = pictureVariants.keys().next();
+      if (!oldest.done) pictureVariants.delete(oldest.value);
+    }
       return adjusted;
     };
     const set = (url: string) => { if (!signal.aborted) image.src = place?.(url) || url };

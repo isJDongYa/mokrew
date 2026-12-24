@@ -45,7 +45,7 @@ export async function openSlideQualityReview(app: Workbench, signal: AbortSignal
     if (issue.excess) {
       const directions: Record<string, Caption> = { left: ['左', 'Left'], right: ['右', 'Right'], top: ['上', 'Top'], bottom: ['下', 'Bottom'] };
       return Object.entries(object(issue.excess)).filter(([, amount]) => Number(amount) > 0)
-        .map(([side, value]) => t(directions[side]!) + ' ' + (Number(value) / 360000).toFixed(2) + ' cm').join(' · ');
+        .map(([side, value]) => t(directions[side] ?? [side, side]) + ' ' + (Number(value) / 360000).toFixed(2) + ' cm').join(' · ');
     }
     return stringValue(issue.resourceId || issue.targetSlideId || issue.trigger) || (issue.count ? String(issue.count) : '');
   };

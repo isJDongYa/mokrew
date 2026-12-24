@@ -391,7 +391,7 @@ function removePartRelationship(partChanges: WordPartChanges, sourcePartPath: st
     partChanges.write(relationshipsPath, document);
 }
 
-function nextWordStoryPartPath(entries: { has(path: string): boolean; keys(): Iterable<string> }, documentPartPath: string, story: 'header' | 'footer'): string {
+function nextWordStoryPartPath(entries: { has(path: string): boolean; keys(): Iterable<string, void, void> }, documentPartPath: string, story: 'header' | 'footer'): string {
     const directory = path.posix.dirname(documentPartPath);
     const lookup = createOoxmlPartLookup(entries);
     let suffix = 1;
@@ -714,7 +714,7 @@ function sanitizeImageName(value: string | undefined, extension: string): string
     return base.toLowerCase().endsWith(`.${extension}`) ? base : `${base.replace(/\.[^.]+$/u, '')}.${extension}`;
 }
 
-function uniquePartPath(entries: { has(path: string): boolean; keys(): Iterable<string> }, directory: string, fileName: string): string {
+function uniquePartPath(entries: { has(path: string): boolean; keys(): Iterable<string, void, void> }, directory: string, fileName: string): string {
     const lookup = createOoxmlPartLookup(entries);
     let candidate = path.posix.join(directory, fileName);
     if (!lookup(candidate))

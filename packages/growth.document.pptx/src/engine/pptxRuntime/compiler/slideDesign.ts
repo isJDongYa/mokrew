@@ -196,7 +196,7 @@ export function writePptxSlideDesign(previous: Map<string, Uint8Array>, ast: Pre
     const nodeId = typeof design === 'string' && design.startsWith('pptx:') ? design : 'pptx:design:' + design;
     changes.push(Object.freeze({ kind, nodeId, ...(property ? { property } : {}) }));
   }
-  function removeParts(parts: Iterable<string>) {
+  function removeParts(parts: Iterable<string, void, void>) {
     for (const part of parts) {
       deletePart(entries, part);
       contentTypes[part] = null;

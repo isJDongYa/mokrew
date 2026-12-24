@@ -50,7 +50,7 @@ export function slideTableRange(shape: Fields | undefined, anchor: string | unde
 export function paintSlideTableRange(table: Element, range: SlideTableRange | undefined, preview = false): void {
   const selected = new Set(range?.cells.map(cell => stringValue(cell.id)));
   for (const cell of table.querySelectorAll<HTMLElement>('[data-slide-cell]')) {
-    const match = selected.has(cell.dataset.slideCell!);
+    const match = cell.dataset.slideCell !== undefined && selected.has(cell.dataset.slideCell);
     if (preview) cell.toggleAttribute('data-slide-cell-range-preview', match);
     else {
       cell.toggleAttribute('data-slide-cell-range', match);

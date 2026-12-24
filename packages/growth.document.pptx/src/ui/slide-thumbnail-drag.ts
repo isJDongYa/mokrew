@@ -76,9 +76,10 @@ export function mountSlideThumbnailDrag(app: Workbench, pane: HTMLElement, signa
       marker.dataset.slideDropEffect = copy ? 'copy' : 'move';
     }
     const action = copy ? local('复制', 'Copy') : local('移动', 'Move');
-    const count = drag.ids.length;
+    const ids = drag.ids;
+    const count = ids.length;
     const before = target && (copy ? target.position : options.slideIds.slice(0, target.position)
-      .filter(id => !drag!.ids.includes(id)).length);
+      .filter(id => !ids.includes(id)).length);
     const where = before === undefined ? '' : local(' · 第 ' + (before + 1) + ' 页位置', ' · Position ' + (before + 1));
     const caption = local(action + ' ' + count + ' 页', action + ' ' + count + (count === 1 ? ' slide' : ' slides'))
       + where + (target?.sectionName ? ' · ' + target.sectionName : '');

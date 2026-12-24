@@ -158,7 +158,7 @@ export function createSlideCanvasMenus(selection: SlideEditorCursor, state: Canv
         menu.unshift(
           {label:local(plot?['设置绘图区格式','Format plot area']:['设置图表区格式','Format chart area']),icon:'paint-bucket',
             run:()=>app.form(anchor,[{id:'color',label:local(plot?['绘图区填充','Plot fill']:['图表区填充','Chart fill']),
-              type:'color',value:fill||'#ffffff'}],async values=>change(values.color!))},
+              type:'color',value:fill||'#ffffff'}],async values=>{if(values.color)await change(values.color)})},
           {label:local(['重设以匹配样式','Reset to match style']),icon:'rotate-ccw',disabled:!fill,run:()=>app.act(()=>change(null))});
       }
     }

@@ -22,10 +22,11 @@ export function offerPresentationRecovery(app:Workbench, name:string, source:str
   const hint=label(['可尝试从完整部件重建 ZIP 目录。检查通过后只写入新副本，不改动原件。',
     'Try rebuilding the ZIP directory from intact entries. Only a verified new copy will be written. The original stays unchanged.']);
   const cancel=textButton(label(['取消','Cancel']),dismiss,'x');
-  const save=textButton(label(['恢复并另存副本','Recover a copy']),()=>{
+  const saveLabel=label(['恢复并另存副本','Recover a copy']);
+  const save=textButton(saveLabel,()=>{
     const workspace=typeof scope.workspace==='string'?scope.workspace:undefined;
     let result:{path:string;parts:number;slides:number}|undefined;
-    openPathPicker(app,{kind:'save',title:save.getAttribute('aria-label')!,accept:app.tr('save'),workspace,
+    openPathPicker(app,{kind:'save',title:saveLabel,accept:app.tr('save'),workspace,
       name:name.replace(/\.pptx$/iu,label(['-恢复副本.pptx','-recovered.pptx'])),path:source,
       confirm:async ([path])=>{ result=readRecoveredPresentation(await app.api('document.recoverPptx',{...scope,source,path})); },
       accepted:async()=>{

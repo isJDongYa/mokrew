@@ -1,3 +1,4 @@
+import { setFieldsHidden } from './pptx-field-visibility.js';
 import { stampPicture } from '@mokrew/pptx-shared/pptx-picture-effects';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeArchive } from '@mokrew/document/ui/office-print';
@@ -113,9 +114,9 @@ export function openPageImages(app: Workbench, options: Options): void {
     if (mark && !(opacity > 0 && opacity <= 100)) throw new Error(local('请输入有效的不透明度', 'Enter a valid opacity'));
     const mime = format.value === '1' ? 'image/jpeg' : 'image/png';
     const ext = mime === 'image/jpeg' ? '.jpg' : '.png';
-    const scale = scales[density.selectedIndex]!;
+    const scale = scales[density.selectedIndex] ?? 1;
     const clearBackground = transparent.checked && mime === 'image/png';
-    const where = [97, 50, 3][position.selectedIndex]!;
+    const where = [97, 50, 3][position.selectedIndex] ?? 50;
     let strip: CanvasRenderingContext2D | undefined;
     const files: Record<string, Uint8Array> = {};
     const base = name.slice(0, 96);
@@ -174,11 +175,12 @@ export function openPageImages(app: Workbench, options: Options): void {
     clear();
     const token = ++version;
     clearTimeout(timer);
-    hint.hidden = range.parentElement!.hidden = output.value === '0';
-    gap.parentElement!.hidden = margin.parentElement!.hidden = output.value !== '2';
-    transparent.parentElement!.hidden = format.value !== '0';
-    background.parentElement!.hidden = format.value === '0' && (output.value !== '2' || transparent.checked);
-    color.parentElement!.hidden = position.parentElement!.hidden = alpha.parentElement!.hidden = !watermark.value.trim();
+    hint.hidden = output.value === '0';
+    setFieldsHidden(hint.hidden, range);
+    setFieldsHidden(output.value !== '2', gap, margin);
+    setFieldsHidden(format.value !== '0', transparent);
+    setFieldsHidden(format.value === '0' && (output.value !== '2' || transparent.checked), background);
+    setFieldsHidden(!watermark.value.trim(), color, position, alpha);
     status.textContent = local('生成预览…', 'Rendering…');
     timer = window.setTimeout(() => build(token).catch((error: unknown) => {
       if (token !== version) return;

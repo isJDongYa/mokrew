@@ -7,7 +7,7 @@ export type RecentColor = Readonly<{
   transforms: readonly Readonly<{ name: string; value?: string }>[];
 }>;
 
-export function tableStylePartPath(mainPart: string, occupied: Iterable<string>) {
+export function tableStylePartPath(mainPart: string, occupied: Iterable<string, void, void>) {
   const used = new Set([...occupied].map(name => name.toLowerCase()));
   for (let n = 0; ; n++) {
     const name = posix.join(posix.dirname(mainPart), 'tableStyles' + (n || '') + '.xml');

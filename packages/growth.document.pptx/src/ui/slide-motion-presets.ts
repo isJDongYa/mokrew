@@ -19,7 +19,7 @@ function add(group:MotionGroup,id:string,label:Caption,points:Point[],closed:boo
   const span=Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys));
   const [left,top]=itemAt(points, 0);
   const normalized=points.map(([x,y]):Point=>[(x-left)/span,(y-top)/span]);
-  const [lastX,lastY]=normalized.at(-1)!;
+  const [lastX,lastY]=itemAt(normalized, normalized.length - 1);
   if(closed&&Math.hypot(lastX,lastY)<1e-6)normalized.pop();
   all.push({id,label,group,closed,points:normalized});
 }

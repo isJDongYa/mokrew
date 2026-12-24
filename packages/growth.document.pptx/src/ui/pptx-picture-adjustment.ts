@@ -1,3 +1,4 @@
+import { setFieldsHidden } from './pptx-field-visibility.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -61,7 +62,7 @@ export function openPictureAdjustment(app: Workbench, mode: AdjustmentMode, slid
     return control;
   };
   function show(control: HTMLElement, visible: boolean) {
-    control.parentElement!.hidden = !visible;
+    setFieldsHidden(!visible, control);
   }
   const range = pictureScope(app,settings,slides,slideId,selected,mode === 'turn' ? 'turn' : 'edit');
   const page = select(t('预览图片', 'Preview picture'), []);
@@ -137,7 +138,7 @@ export function openPictureAdjustment(app: Workbench, mode: AdjustmentMode, slid
       settings.append(swap);
       const lock = check(t('等比适应指定范围', 'Fit within these dimensions'), true);
       settings.append(element('small', '', t('按 96 像素/英寸换算，最长边 4096 像素。', '96 px/in. Up to 4096 px per side.')));
-      const ratio = () => [1, 96 / 2.54, 96 / 25.4, 96][unit.selectedIndex]!;
+      const ratio = () => [1, 96 / 2.54, 96 / 25.4, 96][unit.selectedIndex] ?? 1;
       let previous = ratio();
       unit.addEventListener('input', () => {
         for (const size of [width, height]) size.value = String(Number((size.valueAsNumber * previous / ratio()).toFixed(4)));
@@ -200,7 +201,7 @@ export function openPictureAdjustment(app: Workbench, mode: AdjustmentMode, slid
       if (!picture && !text.value.trim()) throw new Error(t('请输入文字', 'Enter text'));
       return { mode: 'stamp', size: size.valueAsNumber, angle: angle.valueAsNumber, opacity: opacity.valueAsNumber,
         x: index === 9 ? x.valueAsNumber : index % 3 * 50, y: index === 9 ? y.valueAsNumber : Math.floor(index / 3) * 50,
-        tile: !!tile?.checked, gap: gap.valueAsNumber, ...(picture ? { image: await file!.read() }
+        tile: !!tile?.checked, gap: gap.valueAsNumber, ...(picture && file ? { image: await file.read() }
           : { text: text.value, color: color.value, font: font.value }) };
     };
   }
@@ -240,7 +241,9 @@ export function openPictureAdjustment(app: Workbench, mode: AdjustmentMode, slid
       try {
         const adjustment = await read();
         if (next !== generation) return;
-        const result = await actions.preview(range.pictures()[page.selectedIndex]!,adjustment);
+        const selected = range.pictures()[page.selectedIndex];
+        if (!selected) return;
+        const result = await actions.preview(selected,adjustment);
         if (next !== generation) return;
         const url = 'data:image/png;base64,' + result.base64;
         photo.alt = itemAt(page.selectedOptions, 0).text;

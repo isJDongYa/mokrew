@@ -74,7 +74,7 @@ function registered(shape: Element, host: Element, list: Element, slot: Element,
   return false;
 }
 
-export function* unregisteredDrawingPayloads<T extends Element>(shape: T, host: T, list: T): Iterable<T> {
+export function* unregisteredDrawingPayloads<T extends Element>(shape: T, host: T, list: T): Iterable<T, void, void> {
   for (const slot of childOoxmlElements(list)) {
     if (slot.name.localName !== 'ext') { yield slot as T & typeof slot; continue; }
     for (const child of childOoxmlElements(slot))

@@ -7,7 +7,7 @@ export type SlideTextOffsets = { start: number; end: number };
 export type SlideTextEntry = SlideTextOffsets & { insert?: string };
 
 const runText = (run: Fields) => typeof run.text === 'string' ? run.text : '';
-const paragraphRuns = (paragraph: Fields) => paragraph.runs as Fields[];
+const paragraphRuns = (paragraph: Fields) => records(paragraph.runs);
 const paragraphText = (paragraph: Fields) => paragraphRuns(paragraph).map(runText).join('');
 const bodyText = (paragraphs: Fields[]) => paragraphs.map(paragraphText).join('\n');
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -39,13 +39,13 @@ export function slideEditableParagraphs(paragraphs: Fields[], value: string): Fi
   if (!paragraphs.length) return [{ runs: [{ text: value }] }];
   return paragraphs.map(paragraph => {
     if (isList(paragraph.runs) && paragraph.runs.length) return paragraph;
-    return { ...paragraph, runs: [{ ...paragraph.endParagraphRunProperties as Fields, text: runText(paragraph) }] };
+    return { ...paragraph, runs: [{ ...object(paragraph.endParagraphRunProperties), text: runText(paragraph) }] };
   });
 }
 
 export function slideAuthoredParagraphs(paragraphs: Fields[]): Fields[] {
   return paragraphs.map(paragraph => {
-    const bullet = paragraph.bullet as Fields | undefined;
+    const bullet = object(paragraph.bullet);
     return bullet?.kind === 'number' && bullet.explicitStart === undefined
       ? { ...paragraph, bullet: { ...bullet, startAt: undefined } } : paragraph;
   });
@@ -132,7 +132,8 @@ export function slideTextFormats(paragraphs: Fields[], range?: SlideTextOffsets,
   if (!paragraphs.length) return [];
   const lines = locateParagraphs(slideEditableParagraphs(paragraphs, ''));
   const caret = range?.start ?? 0;
-  const line = lines.find(line => caret <= line.end) ?? lines.at(-1)!;
+  const line = lines.find(line => caret <= line.end) ?? lines.at(-1);
+  if (!line) return [];
   const insertion = () => slideRunFormat(line.paragraph,
     insertionRun(line.paragraph,locateRun(line.paragraph,caret-line.start).run,caret===line.end),inherited);
   if (range && range.start === range.end) return [insertion()];
@@ -150,8 +151,9 @@ export function slideTextFormats(paragraphs: Fields[], range?: SlideTextOffsets,
 
 function replaceText(paragraphs: Fields[], range: SlideTextOffsets, value: string, style?: Fields, pasted?: Fields[][]): Fields[] {
   const lines = locateParagraphs(paragraphs);
-  const first = lines.find(line => range.start <= line.end)!;
-  const last = lines.find(line => range.end <= line.end)!;
+  const first = lines.find(line => range.start <= line.end);
+  const last = lines.find(line => range.end <= line.end);
+  if (!first || !last) return paragraphs;
   const left = range.start - first.start;
   const right = range.end - last.start;
   const firstRuns = paragraphRuns(first.paragraph);
@@ -188,7 +190,7 @@ function replaceText(paragraphs: Fields[], range: SlideTextOffsets, value: strin
     const runs = [...(isFirst ? prefix : []), ...additions,
       ...(isLast ? suffix : [])];
     const base = !isFirst && isLast ? last.paragraph : first.paragraph;
-    const bullet = base.bullet as Fields | undefined;
+    const bullet = object(base.bullet);
     const continues = !isFirst && (!isLast || first === last) && bullet?.kind === 'number';
     return { ...base, ...(continues ? { bullet: { ...bullet, explicitStart: undefined, startAt: undefined } } : {}),
       runs: runs.length ? runs : [{ ...insertionFormat, text: '' }] };

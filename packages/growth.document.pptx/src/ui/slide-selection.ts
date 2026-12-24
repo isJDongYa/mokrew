@@ -136,12 +136,13 @@ export function createSlideSelection(cursor: SlideEditorCursor, host: SelectionH
       scheduleRibbon();
     }
     if (selection.thumbnails) restoreSlideThumbnails(selection.thumbnails);
-    if (reveal && ids.length) {
+    const lastId = ids.at(-1);
+    if (reveal && lastId !== undefined) {
       const choice = cursor.selectionChoice;
       requestAnimationFrame(() => {
         if (cursor.lifetime.aborted || choice !== cursor.selectionChoice || surface !== currentSlideSurface()) return;
         const target = surface.querySelector<HTMLElement>(cell ? `[data-slide-cell="${CSS.escape(cell)}"]`
-          : `[data-slide-shape="${CSS.escape(ids.at(-1)!)}"]`);
+          : `[data-slide-shape="${CSS.escape(lastId)}"]`);
         if (!target) return;
         const object = target.getBoundingClientRect();
         const viewport = documentRoot.getBoundingClientRect();

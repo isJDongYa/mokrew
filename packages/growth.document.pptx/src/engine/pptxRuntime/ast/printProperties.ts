@@ -36,7 +36,7 @@ export function pptxHandoutPrintLayout(properties: PptxPrintProperties | undefin
   });
 }
 
-export function allocatePptxPresentationPropertiesPath(presentationPart: string, paths: Iterable<string>): string {
+export function allocatePptxPresentationPropertiesPath(presentationPart: string, paths: Iterable<string, void, void>): string {
   const occupied = new Set(Array.from(paths, path => path.toLowerCase()));
   const directory = posix.dirname(presentationPart);
   for (let index = 0; ; index += 1) {

@@ -78,8 +78,8 @@ export function openSlideImportPicker(app: Workbench, options: {
       control.setAttribute('aria-pressed', String(selected.has(index + 1)));
       const page = itemAt(options.pages, index);
       const match = theme.value === 'source' ? page.sourceLayout : page.destinationLayout;
-      const description = control.querySelector<HTMLElement>('[data-import-layout]')!;
-      description.textContent = match;
+      const description = control.querySelector<HTMLElement>('[data-import-layout]');
+      if (description) description.textContent = match;
       control.title = match;
       control.disabled = applying;
     }
@@ -216,7 +216,7 @@ export function openSlideLayoutPicker(tools: OfficeTools, anchor: Anchor, presen
   const rank = (layout: Fields) => order.get(layout.partPath) ?? order.size;
   for (const layout of [...layouts].sort((a, b) => rank(a) - rank(b))) {
     const part = stringValue(layout.partPath);
-    if (part) cards.push(card(layout, part, stringValue(layout.name) || part.split('/').at(-1)!));
+    if (part) cards.push(card(layout, part, stringValue(layout.name) || part.split('/').at(-1) || part));
   }
   mountSlideStyleGallery(tools.app, panel, grid, cards, 9);
   const source = (label: string, choose?: () => void) => {
@@ -232,12 +232,13 @@ export function openSlideLayoutPicker(tools: OfficeTools, anchor: Anchor, presen
   source(tools.label(['从文稿插入幻灯片', 'Insert slides from presentation']), options.fromFile);
   panel.addEventListener('keydown', event => {
     const entries = [...panel.querySelectorAll<HTMLButtonElement>('[role=menuitem]:not([hidden])')];
-    const index = entries.indexOf(document.activeElement as HTMLButtonElement);
+    const index = entries.findIndex(entry => entry === document.activeElement);
     const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
     const offsets: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns };
-    if (!(event.key in offsets) && event.key !== 'Home' && event.key !== 'End') return;
+    const offset = offsets[event.key];
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? entries.length - 1 : offset !== undefined ? index + offset : undefined;
+    if (next === undefined) return;
     event.preventDefault();
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? entries.length - 1 : index + offsets[event.key]!;
     entries[Math.min(entries.length - 1, Math.max(0, next))]?.focus();
   });
   tools.app.popups.open(anchor, panel, !options.nested, false, 'bottom', options.onClose);

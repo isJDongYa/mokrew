@@ -41,7 +41,7 @@ export function pptxNativeId(value: string, minimum: number, maximum: number): n
   if (number >= minimum && number <= maximum) return number;
 }
 
-export function allocatePptxNativeId(usedIds: Iterable<string>, minimum: number, maximum: number, preferred?: string): string {
+export function allocatePptxNativeId(usedIds: Iterable<string, void, void>, minimum: number, maximum: number, preferred?: string): string {
   let largest = minimum - 1;
   const used = new Set<number>();
   for (const id of usedIds) {
@@ -72,7 +72,7 @@ function shapeIds(elements: readonly Shape[], ids = new Set<string>()): Readonly
   return ids;
 }
 
-function collectRetired(existing: readonly string[], previous: readonly string[], active: ReadonlySet<string>, former: Iterable<string>) {
+function collectRetired(existing: readonly string[], previous: readonly string[], active: ReadonlySet<string>, former: Iterable<string, void, void>) {
   const next = new Set(existing.filter(id => !active.has(id)));
   for (const candidates of [previous, former]) {
     for (const id of candidates) if (!active.has(id)) next.add(id);

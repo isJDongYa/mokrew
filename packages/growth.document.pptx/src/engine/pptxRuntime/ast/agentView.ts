@@ -242,7 +242,7 @@ function drawingReferences(elements: readonly Shape[], extension: import('./draw
   return {...summary,references};
 }
 
-function* shapes(elements: readonly Shape[], groupPath: readonly string[] = []): Generator<LocatedShape> {
+function* shapes(elements: readonly Shape[], groupPath: readonly string[] = []): Generator<LocatedShape, void, void> {
   for (const [position, shape] of elements.entries()) {
     yield { shape, parentShapeId: groupPath.at(-1), groupPath, position };
     if (shape.children) yield* shapes(shape.children, [...groupPath, shape.id]);

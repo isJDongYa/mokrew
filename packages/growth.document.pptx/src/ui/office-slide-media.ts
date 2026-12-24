@@ -328,13 +328,13 @@ export function mountSlideFade(media:HTMLMediaElement, trim:SlideMediaRange, sta
   let gain:GainNode|undefined;
   const adjust=()=>{
     if (signal.aborted || !Number.isFinite(media.duration) || media.paused || media.playbackRate<=0) return;
-    if (!context) {
+    if (!context || !gain) {
       context=new AudioContext();
       gain=context.createGain();
       context.createMediaElementSource(media).connect(gain).connect(context.destination);
     }
     if (context.state==='suspended') void context.resume();
-    const now=context.currentTime, param=gain!.gain;
+    const now=context.currentTime, param=gain.gain;
     const first=trim.startMs/1000, last=media.duration-trim.endMs/1000;
     const at=Math.max(first,Math.min(media.currentTime,last)), speed=media.playbackRate;
     const rise=Math.min(last,first+startMs/1000), fall=Math.max(rise,last-endMs/1000);

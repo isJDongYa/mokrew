@@ -25,8 +25,10 @@ export function openPictureLayout(app: Workbench, page: { width: number; height:
   const reverse = input(label('反转顺序', 'Reverse order'), '', 'checkbox');
   const gap = input(label('间距（页面短边 %）', 'Spacing (% of short side)'), '2', 'number');
   gap.min = '0'; gap.max = '10'; gap.step = '0.25';
-  count.setAttribute('aria-label', label('使用前几张图片', 'Pictures from selection'));
-  columns.setAttribute('aria-label', label('排列方式', 'Arrangement'));
+  const countLabel = label('使用前几张图片', 'Pictures from selection');
+  count.setAttribute('aria-label', countLabel);
+  const columnsLabel = label('排列方式', 'Arrangement');
+  columns.setAttribute('aria-label', columnsLabel);
   for (let i = 2; i <= selected.length; i++) count.add(new Option(String(i), String(i)));
   count.value = String(selected.length);
   const choices = () => {
@@ -49,10 +51,10 @@ export function openPictureLayout(app: Workbench, page: { width: number; height:
   stitchDirection.add(new Option(label('垂直', 'Vertical'), 'vertical'));
   const name = input(label('新图片名称', 'New picture name'), label('拼接图片', 'Stitched pictures'));
   name.maxLength = 120;
-  controls.append(field(count.getAttribute('aria-label')!, count));
+  controls.append(field(countLabel, count));
   if (stitchSizes) controls.append(field(label('拼接方向', 'Stitch direction'), stitchDirection), field(name.placeholder, name), direction,
     element('small', '', label('按图片源像素生成新的 PNG，保留所有原图。', 'Create a PNG from source pixels and keep the original pictures.')));
-  else controls.append(field(columns.getAttribute('aria-label')!, columns),
+  else controls.append(field(columnsLabel, columns),
     field(gap.placeholder, gap), direction,
     element('small', '', label('按选择顺序调整位置和大小，图片仍可单独编辑。', 'Resize and move in selection order. Each picture stays editable.')));
   const view = element('div', 'office-picture-background-canvas');

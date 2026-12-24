@@ -60,7 +60,8 @@ function withChartPosition(chart: Fields, target: ChartElement, position: ChartP
       break;
     }
     case 'axis-title': {
-      const axes = object(appearance.axisTitleLayouts), axis = target.axis!;
+      const axes = object(appearance.axisTitleLayouts), axis = target.axis;
+      if (!axis) return chart;
       next = { axisTitleLayouts: { ...axes, [axis]: move(axes[axis]) } };
       break;
     }

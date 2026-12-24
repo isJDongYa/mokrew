@@ -1,3 +1,4 @@
+import { setFieldsHidden } from './pptx-field-visibility.js';
 import { choice, finite, isObject, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
@@ -90,9 +91,9 @@ export function openPresentationCompression(app: Workbench, scope: { id: string;
     delete dialog.dataset.after;
     delete dialog.dataset.state;
     const target = mode.value === 'target', custom = mode.value === 'custom';
-    ppi.parentElement!.hidden = !custom;
-    quality.parentElement!.hidden = target;
-    size.parentElement!.hidden = unit.parentElement!.hidden = !target;
+    setFieldsHidden(!custom, ppi);
+    setFieldsHidden(target, quality);
+    setFieldsHidden(!target, size, unit);
     status.textContent = t('设置已更改，请重新试算。','Settings changed. Recalculate to continue.');
     serial++;
   };
@@ -143,7 +144,7 @@ export function openPresentationCompression(app: Workbench, scope: { id: string;
       const {content, document} = readCompression(await app.api('document.preview',
         {...scope,view:'presentation-compression',...plan,output},signal));
       if (!dialog.open || signal.aborted) return;
-      if (output==='apply') await apply!(content.commands,document.revision);
+      if (output==='apply' && apply) await apply(content.commands,document.revision);
       else download(new Blob([decodeBase64(content.base64)],{
         type:'application/vnd.openxmlformats-officedocument.presentationml.presentation',
       }),content.name);

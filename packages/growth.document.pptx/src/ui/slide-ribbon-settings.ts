@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { isList, isObject } from '@mokrew/contracts/field-values';
 import { button, element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { SlideEditorHost } from './slide-editor-host.js';
 
@@ -15,15 +15,15 @@ export function attachSlideRibbon(commands: SlideEditorHost['commands'], publish
       undo: commands.undo,
       redo: commands.redo,
     };
-    const controls = Object.entries(buttons).map(([id, node]) => ({ id, node, label: node.getAttribute('aria-label')! }));
+    const controls = Object.entries(buttons).map(([id, node]) => ({ id, node, label: node.getAttribute('aria-label') ?? id }));
     const defaults = Object.keys(buttons);
     let names=false,centered=true,compact=true,hidden:string[]=[],order=[...defaults];
     let modal:HTMLDialogElement|undefined;
     function load(){
       try {
         const source:unknown=JSON.parse(localStorage.getItem(key)??'{}');
-        if(!source||typeof source!=='object')return;
-        const saved=source as Record<string,unknown>;
+        if(!isObject(source))return;
+        const saved=source;
         names=saved.names===true;
         centered=saved.centered!==false;
         compact=saved.compact!==false;
@@ -38,7 +38,8 @@ export function attachSlideRibbon(commands: SlideEditorHost['commands'], publish
       body.toggleAttribute('data-slide-labels',names);
       body.toggleAttribute('data-slide-scroll',!compact);
       order.forEach((id,i)=>{
-        const node=controls.find(item=>item.id===id)!.node;
+        const node=controls.find(item=>item.id===id)?.node;
+        if(!node)return;
         node.toggleAttribute('data-quick-hidden',hidden.includes(id));
         if (actions.children[i] !== node) actions.insertBefore(node, actions.children[i] ?? null);
       });
@@ -58,8 +59,9 @@ export function attachSlideRibbon(commands: SlideEditorHost['commands'], publish
       dialog.setAttribute('aria-label',title);
       const list=element('div','office-slide-command-list');
       const paint=(focus?:string)=>{
-        list.replaceChildren(...sequence.map((id,i)=>{
-          const item=controls.find(n=>n.id===id)!;
+        list.replaceChildren(...sequence.flatMap((id,i)=>{
+          const item=controls.find(n=>n.id===id);
+          if(!item)return [];
           const row=element('div','office-row');
           row.dataset.quickId=id;
           const text=element('label','office-row');
@@ -79,7 +81,7 @@ export function attachSlideRibbon(commands: SlideEditorHost['commands'], publish
             return move;
           };
           row.append(text,arrow(-1,label('上移','Move up')),arrow(1,label('下移','Move down')));
-          return row;
+          return [row];
         }));
         if(focus)list.querySelector<HTMLInputElement>('[data-quick-id="'+focus+'"] input')?.focus();
       };

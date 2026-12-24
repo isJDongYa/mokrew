@@ -66,7 +66,7 @@ export function mountSlideKeyboardNudge(signal: AbortSignal, commit: Command) {
     const paper = surface.getBoundingClientRect();
     if (!paper.width || !paper.height) return;
     for (const item of moving) {
-      const basis = slidePointerCoordinates(item.parentElement!, surface);
+      const basis = slidePointerCoordinates(item.parentElement, surface);
       const offset = new DOMPoint(nudge.dx * paper.width / size.width, nudge.dy * paper.height / size.height, 0, 0)
         .matrixTransform(basis);
       item.style.translate = `${offset.x}px ${offset.y}px`;
@@ -80,7 +80,8 @@ export function mountSlideKeyboardNudge(signal: AbortSignal, commit: Command) {
     const ids = new Set(slideSelectionRoots(items, nudge.ids));
     const models = new Map(slideTargets(items).map(item => [stringValue(item.shape.id), item.shape]));
     const moving = new Set([...surface.querySelectorAll<HTMLElement>('[data-slide-shape]')].filter(item => {
-      const id = item.dataset.slideShape!;
+      const id = item.dataset.slideShape;
+      if (id === undefined) return false;
       const shape = models.get(id);
       return ids.has(id) && shape && canPositionOnSlide(shape) && !object(shape.locks).noMove;
     }));
@@ -201,10 +202,11 @@ export function mountSlideMove(node: HTMLElement, surface: HTMLElement, slide: F
         return { x: [x, x + w / 2, x + w], y: [y, y + h / 2, y + h] };
       }
       const moving = elements.flatMap(item => {
-        const key = item.dataset.slideShape!;
+        const key = item.dataset.slideShape;
+        if (key === undefined) return [];
         const model = shapes.get(key);
         if (!model || !ids.has(key) || !canPositionOnSlide(model)) return [];
-        return [{ item, key, edges: anchors(item, model), basis: slidePointerCoordinates(item.parentElement!, surface),
+        return [{ item, key, edges: anchors(item, model), basis: slidePointerCoordinates(item.parentElement, surface),
           movable: canMoveOnSlide(model), translate: item.style.translate, ghost: undefined as HTMLElement | undefined }];
       });
       if (!moving.length) return;
@@ -212,7 +214,8 @@ export function mountSlideMove(node: HTMLElement, surface: HTMLElement, slide: F
       const movingNodes = new Set(movable.map(item => item.item));
       const siblings = new Set(moving.map(({ item }) => item.parentElement));
       const peers = elements.flatMap(item => {
-        const model = shapes.get(item.dataset.slideShape!);
+        if (item.dataset.slideShape === undefined) return [];
+        const model = shapes.get(item.dataset.slideShape);
         return siblings.has(item.parentElement) && model && item.getClientRects().length
           && ![...movingNodes].some(node => node.contains(item) || item.contains(node))
           ? [anchors(item, model)] : [];
@@ -407,7 +410,7 @@ function slideCopyGhost(source: HTMLElement): HTMLElement {
   ghost.classList.add('office-slide-copy-ghost');
   ghost.setAttribute('aria-hidden', 'true');
   ghost.inert = true;
-  source.parentElement!.append(ghost);
+  source.parentElement?.append(ghost);
   return ghost;
 }
 
@@ -438,7 +441,7 @@ export function mountSlideRotate(app: Workbench, node: HTMLElement, surface: HTM
     if (pending || start.button !== 0) return;
     start.preventDefault();
     start.stopPropagation();
-    const basis = slidePointerCoordinates(node.parentElement!, surface);
+    const basis = slidePointerCoordinates(node.parentElement, surface);
     const heading = (event: PointerEvent) => {
       const rect = node.getBoundingClientRect();
       const point = new DOMPoint(event.clientX - rect.left - rect.width / 2,
@@ -591,7 +594,7 @@ export function mountSlideGuides(app: Workbench, surface: HTMLElement, view: Fie
       const grip = start[axis] - initial[leading] - current / limit * initial[length];
       const moving = followers();
       const nodes = new Set([...surface.querySelectorAll<HTMLElement>('[data-slide-shape]')]
-        .filter(node => moving.ids.includes(node.dataset.slideShape!)));
+        .filter(node => node.dataset.slideShape !== undefined && moving.ids.includes(node.dataset.slideShape)));
       const position = (event: PointerEvent) => {
         const rect = surface.getBoundingClientRect();
         return rect[length] ? clamp((event[axis] - rect[leading] - grip) / rect[length] * limit) : current;

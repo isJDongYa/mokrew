@@ -53,7 +53,7 @@ function reviewValue(item: Fields, side: 'before' | 'after', t: (caption: Captio
     return ['master', 'layout', 'theme'].map(key => {
       const flag = old[key] === current[key] ? '' : t(['（已变更）', ' (changed)']);
       const path = stringValue(object(value)[key]) || t(['未设置', 'Not set']);
-      return t(reviewHosts[key]!) + flag + ' · ' + path;
+      return t(reviewHosts[key] ?? [key, key]) + flag + ' · ' + path;
     }).join('\n');
   }
   if (value == null) return t(['未设置', 'Not set']);
@@ -155,16 +155,16 @@ export function compareSlideText(app: Workbench, local: Fields, source: Fields, 
       const matches = page && id ? slideTargets(records(pages[page - 1]?.elements)).filter(({ shape }) => shape.id === id) : [];
       const shape = matches[0]?.shape;
       const resourceKey = field === 'resourceId' && (item.beforeIsFallback || item.afterIsFallback) ? 'fallbackResourceId' : field;
-      const role = Object.hasOwn(reviewResources, resourceKey) ? translate(reviewResources[resourceKey]!) : translate(['资源', 'Resource']);
+      const role = translate(reviewResources[resourceKey] ?? ['资源', 'Resource']);
       const title = ambiguous ? translate(['无法唯一匹配', 'Ambiguous match'])
         : kind === 'link' ? translate(['外部矢量图链接 · 地址摘要', 'External vector link · target digest'])
         : kind === 'resource-path' ? role + translate([' · 路径变化', ' · path change'])
         : kind === 'resource-content' ? role + translate([' · 内容变化', ' · content change'])
         : kind === 'transform' ? translate(['位置、大小与旋转', 'Position, size and rotation'])
         : kind === 'inheritance' ? translate(['继承关系', 'Inheritance'])
-        : Object.hasOwn(reviewFields, field) ? translate(reviewFields[field]!)
+        : Object.hasOwn(reviewFields, field) ? translate(reviewFields[field] ?? [field, field])
         : kind === 'extension' && ['a16:creationId', 'p14:creationId'].includes(stringValue(item.name))
-          ? translate(reviewFields.creationId!) : field || translate(['扩展属性', 'Extension']);
+          ? translate(reviewFields.creationId ?? ['创建标识', 'Creation ID']) : field || translate(['扩展属性', 'Extension']);
       const label = element('div');
       if (page && !ambiguous && (!id || matches.length === 1)) {
         row.dataset.slideId = stringValue(item.slideId);
@@ -176,7 +176,7 @@ export function compareSlideText(app: Workbench, local: Fields, source: Fields, 
         label.append(button(scope, () => { dialog.close(); jump(page, id || 'page') }));
       } else {
         const scope = host === 'slide' ? translate(['幻灯片', 'Slide']) : Object.hasOwn(reviewHosts, host)
-          ? translate(reviewHosts[host]!) : host;
+          ? translate(reviewHosts[host] ?? [host, host]) : host;
         const owner = stringValue(item.hostShapeId ?? item.shapeId);
         label.append(element('strong', '', scope + (owner ? ' · #' + owner : '')));
         if (item.partPath) label.append(element('div', 'muted', stringValue(item.partPath)));

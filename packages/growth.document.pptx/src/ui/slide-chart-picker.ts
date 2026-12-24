@@ -92,9 +92,9 @@ export function openSlideChartPicker(tools: OfficeTools, anchor: HTMLElement, in
     command = () => {
       const labels = parts(categories);
       const name = names?.value || title.value || label(['系列 1', 'Series 1']);
-      const series = stock ? stockRows.filter((row,i) => i !== 0 || row.value.trim()).map(row =>
+      const series = !values ? stockRows.filter((row,i) => i !== 0 || row.value.trim()).map(row =>
         ({ name: row.placeholder, categories: labels, values: numbers(row) }))
-        : [{ name, ...(xy ? { xValues: numbers(categories) } : { categories: labels }), values: numbers(values!),
+        : [{ name, ...(xy ? { xValues: numbers(categories) } : { categories: labels }), values: numbers(values),
           ...(sizes ? { bubbleSizes: numbers(sizes) } : {}) },
           ...(extra ? [{ name: label(['系列 2', 'Series 2']), categories: labels, values: numbers(extra) }] : [])];
       return { kind: 'presentation.addChart', chartType, title: title.value, series,

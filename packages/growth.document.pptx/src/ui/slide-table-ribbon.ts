@@ -25,7 +25,7 @@ export function tableSelectionTools(tools: OfficeTools, shape: Fields, pivot: st
   const cells = records(shape.rows).flatMap(row => records(row.cells)).filter(item => !item.horizontalMerge && !item.verticalMerge);
   const active = cells.find(item => item.id === pivot);
   const choose = (matches: Fields[]) => {
-    if (matches.length) select(stringValue(itemAt(matches, 0).id), stringValue(matches.at(-1)!.id));
+    if (matches.length) select(stringValue(itemAt(matches, 0).id), stringValue(itemAt(matches, matches.length - 1).id));
   };
   const contains = (cell: Fields, key: 'row' | 'column') => numeric(active?.[key]) >= numeric(cell[key])
     && numeric(active?.[key]) < numeric(cell[key]) + Math.max(1, numeric(cell[key + 'Span']));

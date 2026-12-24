@@ -77,7 +77,7 @@ type XmlNode = { kind: string; name?: { qualifiedName: string; namespaceUri: str
 type OpaqueNode = { kind:'opaque-xml'; name:string; namespace:string; path:readonly number[]; sourceSpan?: { start:number; end:number } };
 function *opaqueNodes(part: DocxXmlPart) {
   const locations = docxXmlPartLocations(part);
-  function *walk(node: XmlNode, path: readonly number[]): Generator<OpaqueNode> {
+  function *walk(node: XmlNode, path: readonly number[]): Generator<OpaqueNode, void, void> {
     if (node.kind === 'element' && node.name && !knownNamespaces.has(node.name.namespaceUri)) {
       yield { kind: 'opaque-xml', name: node.name.qualifiedName, namespace: node.name.namespaceUri,
         path, sourceSpan: locations?.get(node) };

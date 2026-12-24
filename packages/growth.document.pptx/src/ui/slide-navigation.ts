@@ -37,7 +37,7 @@ export function slideSectionGroups(slideIds: readonly string[], sections: readon
   for (const [index, id] of slideIds.entries()) {
     const section = membership.get(id);
     if (!current || current.section !== section) {
-      if (section) while (empty.length && itemAt(empty, 0).order < section.order) groups.push({ section: empty.shift()!, indexes: [] });
+      if (section) while (empty.length && itemAt(empty, 0).order < section.order) groups.push({ section: empty.shift(), indexes: [] });
       current = { section, indexes: [] };
       groups.push(current);
     }
@@ -144,6 +144,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
   target.append(modes, rows);
   const slides = records(presentation.slides);
   const slideIds = slides.map(slide => stringValue(slide.id));
+  const currentSlideId = () => slideIds[options.current()] ?? '';
   const edit = options.edit;
   const selection = edit?.selection;
   const layouts = records(presentation.layouts);
@@ -165,13 +166,13 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
   function paintSelection() {
     for (const row of rows.querySelectorAll<HTMLButtonElement>('[data-slide-number]')) {
       if (selection && mode === 'thumbnails') row.setAttribute('aria-pressed',
-        String(selection.ids.size ? selection.ids.has(row.dataset.slideId!) : Number(row.dataset.slideNumber) === options.current() + 1));
+        String(selection.ids.size ? selection.ids.has(stringValue(row.dataset.slideId)) : Number(row.dataset.slideNumber) === options.current() + 1));
     }
   }
   function pick(index: number, event: Pick<MouseEvent, 'shiftKey' | 'metaKey' | 'ctrlKey'>): void {
     if (selection && mode === 'thumbnails') {
       selection.pivot ??= slideIds[options.current()];
-      selectSlidePages(selection, visibleRows().map(row => row.dataset.slideId!), itemAt(slideIds, index), event);
+      selectSlidePages(selection, visibleRows().map(row => row.dataset.slideId).filter(id => id !== undefined), itemAt(slideIds, index), event);
     }
     selecting = index;
     options.jump(index + 1);
@@ -215,12 +216,13 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
     target.append(add);
   }
   function duplicate(ids: readonly string[], active: string): void {
-    const last = ids.at(-1)!;
+    const last = ids.at(-1);
+    if (last === undefined) return;
     dropSlides(insertionPoint(slideIds.indexOf(last) + 1, sectionBySlide.get(last)), ids, active, true);
   }
   function deleteSlides(ids: readonly string[]): void {
     if (ids.length >= slides.length) return;
-    const active = slideIds[options.current()]!;
+    const active = currentSlideId();
     const position = slideIds.slice(0, options.current()).filter(id => !ids.includes(id)).length;
     run(ids.map(slideId => ({ kind: 'presentation.deleteSlide', slideId })), { kind: 'delete', active, position });
   }
@@ -230,7 +232,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
     const current = slides.filter(slide => ids.includes(stringValue(slide.id))).map(slide => stringValue(object(slide.layout).partPath));
     openSlideLayoutPicker(layoutTools, anchor, presentation, layouts, layoutPartPath => run(
       ids.map(slideId => ({ kind: 'presentation.setSlideLayout', slideId, layoutPartPath })),
-      { kind: 'retain', active: slideIds[options.current()]! }),
+      { kind: 'retain', active: currentSlideId() }),
     { current: current.every(path => path === current[0]) ? current[0] : undefined });
   }
   function newSlideAfter(index: number): void {
@@ -256,7 +258,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
       .map(slide => ({ kind: 'presentation.setSlideHidden', slideId: slide.id, hidden }));
     const menuItem = (caption: Caption, glyph: string, commands: Fields[]) => ({
       label: officeLabel(app, caption), icon: glyph, disabled: !commands.length,
-      run: () => run(commands, { kind: 'retain', active: slideIds[options.current()]! }),
+      run: () => run(commands, { kind: 'retain', active: currentSlideId() }),
     });
     app.popups.menu(event && (event.clientX || event.clientY) ? cursor(event) : row, [
       { label: local('新建幻灯片', 'New slide'), icon: 'plus',
@@ -266,7 +268,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
         shortcut: shortcut + 'X', run: () => app.act(() => edit.cut(ids, id)) },
       { label: local('粘贴', 'Paste'), icon: 'clipboard-paste', shortcut: shortcut + 'V', run: () => app.act(() => edit.paste(index + 1)) },
       { label: picked.length === 1 ? local('复制幻灯片', 'Duplicate slide') : local('复制所选幻灯片', 'Duplicate selected slides'),
-        icon: 'copy', run: () => duplicate(ids, ids.includes(slideIds[options.current()]!) ? slideIds[options.current()]! : id) },
+        icon: 'copy', run: () => duplicate(ids, ids.includes(currentSlideId()) ? currentSlideId() : id) },
       { label: local('版式', 'Layout'), icon: 'layout-template', disabled: !layouts.length, run: () => setLayout(row, ids) },
       menuItem(['重设幻灯片', 'Reset slide'], 'rotate-ccw', picked.filter(slide => object(slide.layout).partPath)
         .map(slide => ({ kind: 'presentation.resetSlidePlaceholders', slideId: slide.id }))),
@@ -275,7 +277,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
       menuItem(['隐藏幻灯片', 'Hide slides'], 'eye-off', changeVisibility(true)),
       menuItem(['取消隐藏幻灯片', 'Unhide slides'], 'eye', changeVisibility(false)),
       { label: local('更换背景图片', 'Change background picture'), icon: 'image-plus', separated: true,
-        run: () => edit.replaceBackground(row, ids, slideIds[options.current()]!) },
+        run: () => edit.replaceBackground(row, ids, currentSlideId()) },
       menuItem(['删除背景图片', 'Remove background picture'], 'image-off',
         picked.filter(page => object(object(page.directBackground).fill).kind === 'image')
           .map(page => ({ kind: 'presentation.setSlideBackgroundImage', slideId: page.id, background: null }))),
@@ -388,7 +390,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
         const command = action.kind === 'create'
           ? { kind: 'presentation.addSection', startSlideId: action.slideId, name: name.value.trim() }
           : { kind: 'presentation.updateSection', sectionId, name: name.value.trim() };
-        run([command], { kind: 'retain', active: slideIds[options.current()]! });
+        run([command], { kind: 'retain', active: currentSlideId() });
       }
     });
     document.body.append(dialog);
@@ -403,7 +405,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
     if (!source || source.id !== section.id || !isList(source.slideIds)) return;
     event?.preventDefault();
     event?.stopPropagation();
-    const active = slideIds[options.current()]!;
+    const active = currentSlideId();
     const ids = new Set(source.slideIds.map(String));
     const members = slideIds.filter(id => ids.has(id));
     const previous = sections[section.order - 1];
@@ -559,7 +561,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
       slideIds, targetAt, drop: dropSlides,
       pickUp: id => {
         const ids = choosePages(id);
-        const active = slideIds[options.current()]!;
+        const active = currentSlideId();
         return { ids, active: ids.includes(active) ? active : id };
       },
     }) : undefined;
@@ -569,7 +571,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
       const label = local('插入到第 ' + page + ' 页位置', 'Insert at slide position ' + page);
       const entry = button(label + (point.sectionName ? ' · ' + point.sectionName : ''), () => insertSlide(entry, point),
         'plus', 'office-slide-insert-position');
-      entry.title = entry.getAttribute('aria-label')!;
+      entry.title = entry.getAttribute('aria-label') ?? label;
       entry.dataset.slideInsertPosition = String(point.position);
       entry.dataset.slideInsertSection = point.sectionId ?? '';
       entry.setAttribute('aria-haspopup', 'menu');
@@ -683,7 +685,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
           }
           if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') {
             event.preventDefault();
-            for (const item of visibleRows()) selection.ids.add(item.dataset.slideId!);
+            for (const item of visibleRows()) if (item.dataset.slideId !== undefined) selection.ids.add(item.dataset.slideId);
             paintSelection();
             return;
           }
@@ -697,7 +699,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
             event.preventDefault();
             event.stopPropagation();
             const ids = choosePages(id);
-            const active = slideIds[options.current()]!;
+            const active = currentSlideId();
             duplicate(ids, ids.includes(active) ? active : id);
             return;
           }
@@ -722,11 +724,11 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
         entry.append(row, retry);
         group.append(entry);
         function paint(): void {
-          if (signal.aborted || !entry.isConnected) return;
+          if (signal.aborted || !entry.isConnected || !thumbnail) return;
           retry.hidden = true;
           entry.dataset.thumbnailStatus = 'loading';
-          thumbnail!.paper.replaceChildren();
-          void thumbnail!.render(signal).then(() => {
+          thumbnail.paper.replaceChildren();
+          void thumbnail.render(signal).then(() => {
             if (!signal.aborted) entry.dataset.thumbnailStatus = 'ready';
           }, () => {
             if (signal.aborted) return;
