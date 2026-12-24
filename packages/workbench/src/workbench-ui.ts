@@ -260,7 +260,7 @@ export const words = {
   approvalFocusWindow: ['切换前台窗口', 'Focus window'], approvalDesktopInput: ['操作桌面键鼠', 'Control the desktop'],
   approvalComputerWindow: ['授权桌面控制', 'Allow desktop control'],
   approvalBrowserTab: ['操作此浏览器标签页', 'Control this browser tab'],
-  approvalClosedTab: ['标签页已关闭', 'Tab closed'], approvalOldRule: ['旧版规则', 'Previous rule'],
+  approvalClosedTab: ['标签页已关闭', 'Tab closed'],
   approvalComputerWindowHelp: ['允许在所列桌面范围内操作。切换授权目标或重启运行端后，需要重新授权。', 'Allow desktop actions on the listed target. Changing the target or restarting the runtime requires a new grant.'],
   approvalBrowserTabHelp: ['允许在此标签页导航、点击、输入和上传下载。关闭后打开的新标签页需要单独授权。', 'Allow navigation, clicks, typing, uploads, and downloads in this tab. A newly opened tab needs its own grant.'],
   browserAction: ['操作网页', 'Interact with webpage'],

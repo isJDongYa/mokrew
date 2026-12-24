@@ -58,9 +58,7 @@ export function createApprovalsPanel(app: Workbench, tab: Tab, host: HTMLElement
     const { target } = rule;
     const capability = approvalCapability(target);
     const expiredTab = target.capability === 'browser.tab' && !app.state?.browser.some(tab => tab.id === target.value);
-    const oldRule = !target.capability && target.kind === 'operation' && /^(?:browser|computer)_/u.test(rule.tool);
-    const title = capability ? app.tr(capability[0])
-      : oldRule ? app.tr('approvalOldRule') + ' · ' + toolTitle(app, rule.tool) : toolTitle(app, rule.tool);
+    const title = capability ? app.tr(capability[0]) : toolTitle(app, rule.tool);
     const name = target.kind === 'operation' ? target.label ?? title : workspacePathLabel(target.value, root);
     const row = element('div', 'approval-rule');
     row.dataset.approvalRule = rule.id;
