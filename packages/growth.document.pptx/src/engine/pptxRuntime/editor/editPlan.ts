@@ -55,7 +55,7 @@ function fill(presentation: Deck, options: EditPlanOptions, trial: Trial) {
   const { ids, commands } = duplicate(slide.id, position + 1, pages.length, trial);
   const targets: PlanTarget[] = [];
   const required = options.requiredShapeIds ?? [];
-  if (options.requiredShapeIds !== undefined && !Array.isArray(options.requiredShapeIds) || required.some(id => typeof id !== 'string' || !id) || new Set(required).size !== required.length) {
+  if (options.requiredShapeIds !== undefined && !isList(options.requiredShapeIds) || required.some(id => typeof id !== 'string' || !id) || new Set(required).size !== required.length) {
     throw new Error('必填对象必须是唯一的对象 ID。');
   }
   for (const [index, page] of pages.entries()) {

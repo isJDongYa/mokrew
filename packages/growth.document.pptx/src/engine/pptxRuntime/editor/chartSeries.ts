@@ -161,11 +161,12 @@ export function editPptxAstChartSeries(chart: ChartDrawing, command: ChartSource
     const labels:string[]=[], values:(number|'')[]=[];
     for (let row=a.start.row;row<=a.end.row;row++) {
       const label=get(row,a.start.column),cell=get(row,b.start.column);
-      if (typeof label?.value!=='string' || !label.value.trim() || cell && !Number.isFinite(cell.value)) {
+      const value = cell?.value;
+      if (typeof label?.value!=='string' || !label.value.trim() || cell && (typeof value !== 'number' || !Number.isFinite(value))) {
         throw new Error('The chart range requires text labels and numeric or empty values');
       }
       labels.push(label.value);
-      values.push(cell ? cell.value as number : '');
+      values.push(typeof value === 'number' ? value : '');
     }
     const names=Object.freeze(labels), data=Object.freeze(values);
     const next=Object.freeze({...previous,categories:names,values:data,categoryFormula,valueFormula:formula,

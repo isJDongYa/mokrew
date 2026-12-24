@@ -1,3 +1,4 @@
+import { isSlideGeometrySource } from './slide-geometry-source.js';
 import { previewFrame, pointerSurfaceDeactivated, trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { isStraightDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
@@ -473,7 +474,7 @@ export function mountSlideResizeHandles(app: Workbench, node: HTMLElement, surfa
       const flipX = shape.flipHorizontal ? -1 : 1;
       const flipY = shape.flipVertical ? -1 : 1;
       const { x: xSign, y: ySign } = resizeAxes(direction);
-      const initialStyle = [node.style.left, node.style.top, node.style.width, node.style.height];
+      const initialStyle = [node.style.left, node.style.top, node.style.width, node.style.height] as const;
       const initialTransform = node.style.transform;
       const children = shape.type === 'group' ? [...node.querySelectorAll<HTMLElement>('[data-slide-text-object^="slide:"]')]
         .filter(child => child.style.transform).map(child => ({ child, transform: child.style.transform })) : [];
@@ -557,7 +558,7 @@ export function mountSlideResizeHandles(app: Workbench, node: HTMLElement, surfa
         reflow();
       };
       const restore = () => {
-        [node.style.left, node.style.top, node.style.width, node.style.height] = initialStyle as [string, string, string, string];
+        [node.style.left, node.style.top, node.style.width, node.style.height] = initialStyle;
         node.style.transform = initialTransform;
         scaleAxes(1);
         if (measure) textBox?.dispatchEvent(new CustomEvent('slide-resize-frame'));
@@ -631,9 +632,9 @@ export async function mountSlideAdjustmentHandles(app: Workbench, node: HTMLElem
   const { width, height } = slideShapeBounds(shape);
   if (!(width > 0 && height > 0)) return;
   const model = object(shape.geometry);
-  const geometry = model as DrawingGeometrySource;
   const points = records(model.handles);
-  if (!points.length || !Array.isArray(geometry.adjustments)) return;
+  if (!points.length || !isSlideGeometrySource(model)) return;
+  const geometry = model;
   const { drawingShapeHandleAxes, resolveDrawingShapeGeometry, solveDrawingShapeHandle } = await import('@mokrew/document/drawing/shape-geometry-core');
   if (signal.aborted) return;
   const handles = element('div','office-slide-adjustment-handles');

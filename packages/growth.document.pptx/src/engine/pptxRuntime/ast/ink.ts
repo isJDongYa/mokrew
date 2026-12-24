@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlXmlAttribute, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { INKML_NAMESPACE } from '@mokrew/document/opc/ooxml/ink-ml';
@@ -15,7 +16,7 @@ export function createPptxInkSyntax(input: import('../presentationTypes.js').Pre
   if (!Number.isInteger(transparency) || transparency < 0 || transparency > 100) {
     throw new TypeError('PPTX ink transparency must be a percentage between 0 and 100');
   }
-  if (!Array.isArray(input)) throw new TypeError('PPTX ink requires 2 to 8192 normalized pen points');
+  if (!isList(input)) throw new TypeError('PPTX ink requires 2 to 8192 normalized pen points');
   const points: NonNullable<import('../presentationTypes.js').PresentationEdit['points']> = input;
   if (points.length < 2 || points.length > 8192 || points.some(point =>
     !point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1

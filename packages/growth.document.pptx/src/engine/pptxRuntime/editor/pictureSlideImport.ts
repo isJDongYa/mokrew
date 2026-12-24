@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { addPptxAstSlide } from '../ast/slideLifecycle.js';
 import type { PresentationSnapshot, PresentationEdit } from '../presentationTypes.js';
 import { editPptxAstPictureSources } from './pictureSources.js';
@@ -18,7 +19,7 @@ function validateAsset(image: Asset): void {
 
 export function importPptxPictureSlides(ast: PresentationSnapshot, command: Command, sourceEntries: ReadonlyMap<string, Uint8Array>) {
   const images = command.images ?? [];
-  if (!Array.isArray(command.images) || !images.length || images.length > maxImages) throw new RangeError('Select 1 to 16 pictures');
+  if (!isList(command.images) || !images.length || images.length > maxImages) throw new RangeError('Select 1 to 16 pictures');
   images.forEach(validateAsset);
   if (images.reduce((size,image) => size + image.dataBase64.length,0) > maxPayload) {
     throw new RangeError('The selected pictures exceed the presentation import limit');

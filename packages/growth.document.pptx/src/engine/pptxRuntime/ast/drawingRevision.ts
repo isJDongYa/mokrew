@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import { randomInt } from 'node:crypto';
 
 import type { PresentationDrawing as Shape, PresentationSlide as Slide, PresentationSnapshot as State } from '../presentationTypes.js';
@@ -12,7 +12,7 @@ function freshId(occupied: Set<number>) {
 
 // Recovery replays a committed revision, not a fresh modification.
 export function drawingRevisionJournal(replay?: readonly number[]) {
-  if (replay !== undefined && !Array.isArray(replay)) throw new TypeError('Invalid PPTX modification IDs');
+  if (replay !== undefined && !isList(replay)) throw new TypeError('Invalid PPTX modification IDs');
   const recorded: readonly number[] | undefined = replay;
   const values: number[] = [];
   return {

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { setImmediate } from 'node:timers/promises';
 import type { createPptxPageCache } from './pageCache.js';
 import type { Source } from './pageRaster.js';
@@ -19,7 +20,7 @@ export function createPptxExportQueue(cache: Cache, rules?: SlideRules) {
     signal.throwIfAborted();
     if (source.snapshot !== request.snapshot) throw new Error('导出快照已过期，请重新读取。');
     if (running >= 3) throw new Error('导出任务已满，请在当前任务结束后重试。');
-    if (!Array.isArray(request.slideIds) || !request.slideIds.length || request.slideIds.length > 10000 ||
+    if (!isList(request.slideIds) || !request.slideIds.length || request.slideIds.length > 10000 ||
         request.slideIds.some(id => typeof id !== 'string' || !id) || typeof write !== 'function')
       throw new TypeError('需要提供有效的导出页面和接收端。');
     const ids = [...request.slideIds], width = request.width;

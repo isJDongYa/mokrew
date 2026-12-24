@@ -3,7 +3,7 @@
 type Fields = Record<string, unknown>;
 
 export function isObject(value: unknown): value is Fields {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
+  return !!value && typeof value === 'object' && !isList(value);
 }
 
 export function isList<T extends readonly unknown[]>(value: T | undefined): value is T;

@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { relativePptxShapePosition } from '../presentation/shapeOrder.js';
@@ -117,7 +117,7 @@ function setConnectorConnections(ast: PresentationSnapshot, command: Presentatio
 
 function validatedConnection(elements: readonly PresentationDrawing[], connectorId: string, value: PresentationEdit['startConnection'], field: string) {
   if (value === null) return undefined;
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || typeof value !== 'object' || isList(value)) {
     throw new TypeError(`PPTX ${field} must be a connection object or null`);
   }
   if (typeof value.shapeId !== 'string' || value.shapeId.length === 0) {

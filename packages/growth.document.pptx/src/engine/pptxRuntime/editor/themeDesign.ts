@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type {DesignPart} from '../presentation/presentationModel.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot, PresentationTheme } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
@@ -79,7 +80,7 @@ export function editPptxAstThemeDesign(ast: PresentationSnapshot, command: Prese
   if (!master) throw new Error('PPTX slide master was not found: ' + command.masterPartPath);
   const theme = presentation.themes.find((part) => part.partPath === master.theme?.partPath);
   if (!theme?.partPath) throw new Error('PPTX master has no theme palette');
-  if (!command.colors || typeof command.colors !== 'object' || Array.isArray(command.colors)) {
+  if (!command.colors || typeof command.colors !== 'object' || isList(command.colors)) {
     throw new TypeError('PPTX theme colors must be an object');
   }
   const colors = Object.fromEntries(Object.entries(command.colors).flatMap(([role, value]) => {

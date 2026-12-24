@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 const keyboard = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 function singleGrapheme(text: string) {
   return keyboard.segment(text).containing(0)?.segment === text;
@@ -19,7 +20,7 @@ export function typingRun(command:Fields, id:unknown, revision:number, output:nu
   if (typeof startOffset!=='number' || endOffset!==startOffset || !Number.isSafeInteger(startOffset)
     || !command.paragraphId || command.beforeInlinePictureId || command.expectedLength !== undefined) return;
   const run = runs?.length===1 ? runs[0] : undefined;
-  if (runs !== undefined && !Array.isArray(runs)) return;
+  if (runs !== undefined && !isList(runs)) return;
   const value=run?.text ?? text;
   const burst=typingCount && typingCount > 1 && typeof value === 'string' && value.length === typingCount
     && /^[\p{L}\p{N}]{2,64}$/u.test(value) && command.kind === 'word.editTextSelection' && !run;

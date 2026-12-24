@@ -2330,7 +2330,7 @@ function noChange(ast: PresentationSnapshot) {
   return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
 }
 
-function* editableTextElements(elements: readonly PresentationDrawing[]): IterableIterator<PresentationDrawing> {
+function* editableTextElements(elements: readonly PresentationDrawing[]): IterableIterator<PresentationDrawing, void, void> {
   for (const element of elements) {
     if (element.locks?.noSelect || element.locks?.noTextEdit) continue;
     yield element;

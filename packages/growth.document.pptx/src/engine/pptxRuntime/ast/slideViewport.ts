@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { posix } from 'node:path';
 
 export function allocateViewPropertiesPath(presentation:string, paths:Iterable<string, void, void>) {
@@ -58,7 +59,7 @@ export function currentPptxView(previous: View, input: { zoomPercent?: number; p
   }
   if (paneLayout !== undefined) {
     const allowed = ['left','top','horizontalSplitter','verticalSplitter'];
-    if (!paneLayout || typeof paneLayout !== 'object' || Array.isArray(paneLayout)
+    if (!paneLayout || typeof paneLayout !== 'object' || isList(paneLayout)
       || !Object.keys(paneLayout).length || Object.keys(paneLayout).some(key => !allowed.includes(key))) {
       throw new TypeError('Invalid PPTX pane layout');
     }

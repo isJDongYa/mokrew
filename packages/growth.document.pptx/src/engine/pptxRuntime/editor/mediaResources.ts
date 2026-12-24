@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { localPptxFileAction } from '../ast/drawingAction.js';
 import { randomUUID } from 'node:crypto';
@@ -190,7 +190,7 @@ function editPoster(ast: PresentationSnapshot, slide: PresentationSlide, shape: 
       properties: { posterResourceId: undefined, posterMimeType: undefined, posterRelationshipId: undefined, posterExternalSource: undefined },
     };
   }
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('PPTX media poster must be an image object or null');
+  if (!input || typeof input !== 'object' || isList(input)) throw new TypeError('PPTX media poster must be an image object or null');
   const bytes = imageBytes(input);
   const extension = Object.entries(IMAGE_FORMATS).find(([mime]) => mime === input.mimeType)?.[1];
   if (!extension) throw new TypeError('Unsupported PPTX media poster');

@@ -10,7 +10,7 @@ import type { createPresentationMedia } from './slide-media-frame.js';
 import { slideDimensions } from './slide-player.js';
 import type { SlideAssetScope } from './slide-resources.js';
 import { slideBackgroundPattern } from './slide-shape-geometry.js';
-import { openSlideShapeMerge, type SlideMergeOperation, type SlideMergePreview } from './slide-shape-merge.js';
+import { openSlideShapeMerge, type SlideMergeOperation, readSlideMergePreview } from './slide-shape-merge.js';
 import { playSlideTransition, previewUsesPreviousSlide } from './slide-transition-player.js';
 
 type SlidePreviewHost = {
@@ -148,7 +148,7 @@ export function createSlideEditorPreview(context: SlideEditorCursor, host: Slide
       await context.pendingMutation;
       signal.throwIfAborted();
       const { content } = await read({ view: 'presentation-shape-merge', ...spec }, signal);
-      return content as SlideMergePreview;
+      return readSlideMergePreview(content);
     }, async revision => {
       await context.pendingMutation;
       if (!context.editable || pageChoice !== context.pageChoice || selectionChoice !== context.selectionChoice

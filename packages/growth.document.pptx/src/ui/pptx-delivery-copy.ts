@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { finite, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
 import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
@@ -94,8 +95,8 @@ export function openSlideDeliveryCopy(app: Workbench, scope: { id: string; works
       if (version !== serial || signal.aborted || !dialog.open) return;
       for (const {field,check,count} of picks) if (check.checked) {
         const value = content.impact[field];
-        const amount = Array.isArray(value) ? value.length : value;
-        count.textContent = label('涉及 ','Affected ') + amount + (Array.isArray(value) && value.length ? ' · ' + value.join(', ') : '');
+        const amount = isList(value) ? value.length : value;
+        count.textContent = label('涉及 ','Affected ') + amount + (isList(value) && value.length ? ' · ' + value.join(', ') : '');
       }
       const shared = content.impact.retainedSharedPictures;
       status.textContent = content.blockers.length ? content.blockers.join(' · ') :

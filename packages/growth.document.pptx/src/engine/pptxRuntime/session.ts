@@ -1078,7 +1078,7 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
     async exportPages(request: Parameters<typeof exports.stream>[2], write: Parameters<typeof exports.stream>[3]) {
       if (!active) throw new Error('PPTX session is closed');
       const source = { ast: currentDocument().documentAst, entries: sourceEntries, snapshot: sessionId + '@' + revision };
-      if(!readHidden && Array.isArray(request.slideIds)) for(const slideId of request.slideIds)
+      if(!readHidden && list(request.slideIds)) for(const slideId of request.slideIds)
         checkAgentScope(currentDocument().documentAst,{view:'pptx-agent-page',selector:{slideId}});
       return exports.stream(source, revision, request, write);
     },

@@ -4,7 +4,8 @@ import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { parsedDocxXmlPart, type DocxArchiveReader, type DocxXmlPart } from '../ast/xmlPart.js';
 
-type AttributeLocations = WeakMap<object, { start: number; valueStart: number; valueEnd: number }>;
+type AttributeLocation = { start: number; valueStart: number; valueEnd: number };
+type AttributeLocations = WeakMap<object, AttributeLocation>;
 const attributes = new WeakMap<DocxXmlPart['tree'], AttributeLocations>();
 export const sourceAttributeLocations = (part: DocxXmlPart) => attributes.get(part.tree);
 
@@ -22,7 +23,7 @@ export function readDocxXmlPart(path: string, entries: DocxArchiveReader, maxSou
   if (maxSourceCharacters !== undefined && (!source || source.length > maxSourceCharacters)) return undefined;
   const locations = new WeakMap<object, { start: number; end: number }>();
   docxStage('read-xml', path);
-  const attributeLocations: AttributeLocations = new WeakMap();
+  const attributeLocations = new WeakMap<object, AttributeLocation>();
   const tree = parseOoxmlXml(source, path, { locations, attributeLocations });
   attributes.set(tree, attributeLocations);
   sourceCharacters.set(tree, source.length);

@@ -106,7 +106,7 @@ export const PPTX_STANDARD_COLOR_MAP: Readonly<Record<string, string>> = Object.
 export function pptxTableThemeColors(theme: PresentationTheme | undefined) {
   const colors: Readonly<Record<string, string | undefined>> = theme?.colors ?? {};
   return Object.freeze({ ...colors, ...Object.fromEntries(Object.entries(theme?.colorMap ?? PPTX_STANDARD_COLOR_MAP)
-    .map(([role, key]) => [role, colors[key as string]])) });
+    .map(([role, key]) => [role, colors[key]])) });
 }
 
 export function pptxTableStyleThemeKey(theme: PresentationTheme | undefined) {
@@ -998,7 +998,7 @@ function parseGraphicFrame(node: OoxmlXmlElement, context: DrawingContext) {
   const tableNode = uri === tableNamespace || uri === 'http://schemas.openxmlformats.org/drawingml/2006/table'
     ? childrenIn(graphicData, 'tbl', drawingNamespace) : undefined;
   if (tableNode) {
-    const table = parseTable(tableNode, context.theme, identity.id as string, context.relationshipMap, context.addResource, context);
+    const table = parseTable(tableNode, context.theme, identity.id, context.relationshipMap, context.addResource, context);
     return Object.freeze({ type: 'table', ...common, ...table });
   }
   const model = elementChildren(graphicData).find((child: OoxmlXmlElement) => child.name.namespaceUri === pptxModel3dNamespace && child.name.localName === 'model3d');

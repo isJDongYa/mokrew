@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import { pointInParent } from '@mokrew/pptx-shared/drawing-frame';
 import type { DrawingBounds, DrawingTransform } from '@mokrew/pptx-shared/drawing-frame';
 
@@ -6,8 +7,8 @@ export * from '@mokrew/pptx-shared/drawing-frame';
 export type DrawingCrop = Readonly<Record<'left' | 'right' | 'top' | 'bottom', number>>;
 
 export function validatedDrawingCrop(value: unknown): DrawingCrop {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PPTX image crop must be an object');
-  const sides = value as Record<string, unknown>;
+  if (!isObject(value)) throw new TypeError('PPTX image crop must be an object');
+  const sides = value;
   const percent = (side: string) => {
     const candidate = sides[side];
     if (typeof candidate !== 'number' || !Number.isFinite(candidate) || candidate < -2_147_483.648 || candidate > 100) {

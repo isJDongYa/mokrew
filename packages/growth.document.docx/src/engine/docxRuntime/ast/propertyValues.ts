@@ -198,21 +198,21 @@ export function docxPropertyView(part:DocxXmlPart,family:Family,contentType:stri
       case 'data':{
         if(!parent){attributes(['itemID']);lexical('clsid','itemID');branches(names('schemaRefs'),'data',0,1)}
         else if(name==='schemaRefs'){attributes([]);branches(names('schemaRef'))}
-        else {attributes(['uri']);branches(new Set())}
+        else {attributes(['uri']);branches(new Set<string>())}
         return;
       }
       case 'library':{
         if(!parent){attributes([]);branches(names('schema'));return}
         attributes([],['uri','manifestLocation','schemaLocation','schemaLanguage']);
         if(attribute('uri')===undefined){item.attributes.uri='';item.defaulted=['uri']}
-        branches(new Set());return;
+        branches(new Set<string>());return;
       }
       case 'characteristics':{
         if(!parent){attributes([]);branches(names('characteristic'));return}
         attributes(['name','relation','val'],['vocabulary']);
         const relation=attribute('relation');
         if(relation!==undefined&&!names('ge le gt lt eq').has(relation))problem('invalid-relation',relation);
-        branches(new Set());return;
+        branches(new Set<string>());return;
       }
       case 'bibliography':{
         attributes([],parent?[]:['SelectedStyle','StyleName','URI']);

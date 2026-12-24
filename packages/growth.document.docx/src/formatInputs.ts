@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import type { WordPageMap } from '@mokrew/docx-shared/pagination';
 import type { WordCommand } from './engine/docxRuntime/wordTypes.js';
@@ -10,7 +11,7 @@ type Composition = Parameters<Session['composePages']>[0];
 type Compression = Parameters<Session['compressCopy']>[0];
 
 export function isRecord(value: unknown): value is DocumentFields {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return value !== null && typeof value === 'object' && !isList(value);
 }
 
 export function isPublisher(value: unknown): value is (bytes: Uint8Array) => void {
@@ -18,7 +19,7 @@ export function isPublisher(value: unknown): value is (bytes: Uint8Array) => voi
 }
 
 function list(value: unknown): value is unknown[] {
-  return Array.isArray(value);
+  return isList(value);
 }
 
 function strings(value: unknown): value is string[] {

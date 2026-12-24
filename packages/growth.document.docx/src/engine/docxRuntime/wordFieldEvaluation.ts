@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isObject, isList, itemAt } from '@mokrew/contracts/field-values';
 import { wordSymbolField } from './wordIntrinsicFields.js';
 import { metadataFields, namedProperties } from './wordPropertyFields.js';
 import { wordStatistics } from '@mokrew/docx-shared/word-statistics';
@@ -138,7 +138,7 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
   let statistics = prepared;
   const bodyFields = ast.word.fields.filter(field => field.sourcePartPath === ast.container.documentPart);
   const requested = options.fieldIds;
-  if (requested !== undefined && (!Array.isArray(requested) || requested.length === 0 || requested.length > 10_000
+  if (requested !== undefined && (!isList(requested) || requested.length === 0 || requested.length > 10_000
     || new Set(requested).size !== requested.length || requested.some(id => typeof id !== 'string'))) {
     throw new Error('DOCX field refresh requires a valid field selection');
   }
@@ -155,7 +155,7 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
   const problems = new Map<string, FieldProblem>();
   if (options.changedParagraphIds !== undefined) {
     const changed = options.changedParagraphIds;
-    if (requested || !Array.isArray(changed) || !changed.length || changed.length>10_000 ||
+    if (requested || !isList(changed) || !changed.length || changed.length>10_000 ||
         changed.some(id=>typeof id!=='string' || !positions.has(id))) {
       throw new Error('DOCX field refresh requires current source paragraphs or an explicit field selection');
     }
@@ -522,8 +522,8 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
 
 function fieldUserProfile(input: unknown): { name?: string; initials?: string; address?: string } {
   if (input === undefined) return {};
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('Invalid DOCX field user profile');
-  const values = input as Record<string, unknown>;
+  if (!isObject(input)) throw new TypeError('Invalid DOCX field user profile');
+  const values = input;
   const clean = (key: string, limit: number, controls: RegExp) => {
     const raw = values[key];
     if (raw === undefined) return undefined;

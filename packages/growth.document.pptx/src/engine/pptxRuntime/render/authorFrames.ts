@@ -54,7 +54,7 @@ export function createFrameProjection() {
     const current=localFontGeneration();
     if (source.ast!==key?.deref() || generation!==current || environment!==options?.renderTarget) {
       key=new WeakRef(source.ast); generation=current; environment=options?.renderTarget;
-      measurements=new WeakMap();
+      measurements=new WeakMap<PresentationSlide,Frames>();
     }
     const {slides:input,...deck}=presentation;
     const slides=input.map((slide,index): {id?:string;textFrames?:Frames}=>{

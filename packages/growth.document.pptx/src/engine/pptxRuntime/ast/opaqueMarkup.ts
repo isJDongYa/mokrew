@@ -13,10 +13,10 @@ import { OOXML_NAMESPACE as ns, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/docume
 import { serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
 type Name = { qualifiedName: string; localName: string; namespaceUri: string };
-type Attribute = { name: Name; value?: string };
+export type MarkupAttribute = { name: Name; value?: string };
 type Node = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 type Range = { start: number; end: number };
-type AttributeRange = { start: number; valueStart: number; valueEnd: number };
+export type AttributeRange = { start: number; valueStart: number; valueEnd: number };
 export type PptxMarkupSite = Readonly<{ nativeWriter?: true; previewShapeId?: string }>;
 export type PptxOpaqueMarkup = PptxMarkupSite & Readonly<{
   kind: 'unsupported-element' | 'unsupported-attribute' | 'inactive-compatibility-branch';
@@ -52,7 +52,7 @@ function nativeId(node: Node) {
 // Both source capture and the explicit output check use the same lexical
 // addresses. Namespace bindings are shared between siblings and immutable.
 export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: string, partPath: string,
-  locations: WeakMap<Node, Range>, attributes: WeakMap<Attribute, AttributeRange>, inactive: WeakSet<Node>,
+  locations: WeakMap<Node, Range>, attributes: WeakMap<MarkupAttribute, AttributeRange>, inactive: WeakSet<Node>,
   emit: (record: PptxOpaqueMarkup) => void, site?: (node: object) => PptxMarkupSite | undefined) {
   const scopes: Readonly<Record<string, string>> = Object.freeze({});
   const root = document.children.find(node => node.kind === 'element');
@@ -95,7 +95,7 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
         if (scope[prefix] !== attr.value) scope = Object.freeze({ ...scope, [prefix]: attr.value ?? '' });
       }
       const alternate = inactive.has(node);
-      function preserve(attribute?: Attribute, position = index) {
+      function preserve(attribute?: MarkupAttribute, position = index) {
         const attr = attribute && attributes.get(attribute);
         const range = attr ? { start: attr.start, end: attr.valueEnd + 1 } : locations.get(node);
         if (!range || attribute && !attr) throw new Error('Missing source location for ' + path);

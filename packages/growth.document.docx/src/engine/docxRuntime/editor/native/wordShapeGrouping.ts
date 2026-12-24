@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { wordShapeTextNode } from '../../ast/shapeLabel.js';
 import { drawingIdentity } from './wordNativeVersions.js';
@@ -288,7 +288,7 @@ function editMembers(context:Context,drawings:Xml[],command:Command) {
       n.name.namespaceUri===ns.wordprocessingCanvas&&n.name.localName==='wpc'&&elements.length===1&&attr(data,'uri')===ns.wordprocessingCanvas);
   });
   const path=command.parentIds??[];
-  if(targets.length!==1||!Array.isArray(path)||path.length>64||path.some(id=>!nativeId(id)))
+  if(targets.length!==1||!isList(path)||path.length>64||path.some(id=>!nativeId(id)))
     throw new Error('请选择当前文稿内的单一图形组及其父级路径');
   let scope=itemAt(targets, 0);
   for(const id of [...path,undefined]){
@@ -304,7 +304,7 @@ function editMembers(context:Context,drawings:Xml[],command:Command) {
 
 function transformChildren(parts:Xml[],command:Command) {
   const ids=command.drawingIds;
-  if (!Array.isArray(ids) || !ids.length || ids.length!==new Set(ids).size || ids.some(id=>typeof id!=='string'||!id))
+  if (!isList(ids) || !ids.length || ids.length!==new Set(ids).size || ids.some(id=>typeof id!=='string'||!id))
     throw new Error('请选择要修改的组内对象');
   const members=ids.map(id=>{
     const matching=parts.filter(part=>attr(leafIdentity(part),'id')===id);
@@ -371,7 +371,7 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
   };
   if (command.kind === grouped) {
     const ids=command.drawingIds;
-    if (!Array.isArray(ids) || ids.length<2 || ids.length>64 || new Set(ids).size!==ids.length || ids.some(id=>!nativeId(id))) {
+    if (!isList(ids) || ids.length<2 || ids.length>64 || new Set(ids).size!==ids.length || ids.some(id=>!nativeId(id))) {
       throw new TypeError('请选择至少两个不同的浮动图形');
     }
     const members = inCommonSpace(ids.map(find).sort((first,last)=>first.z-last.z || drawings.indexOf(first.drawing)-drawings.indexOf(last.drawing)),command);

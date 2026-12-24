@@ -1,9 +1,10 @@
+import { object, isObject } from '@mokrew/contracts/field-values';
 const gridTypes = new Set(['default', 'lines', 'linesAndChars', 'snapToChars']);
 
 function manuscriptSettings(value: unknown, type: string) {
   if (value === undefined) return undefined;
   const {rows, columns, color, previousOrientation, previousDirection} =
-    (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+    object(value);
   if (type !== 'linesAndChars'
     || typeof rows !== 'number' || !Number.isInteger(rows) || rows < 1 || rows > 100
     || typeof columns !== 'number' || !Number.isInteger(columns) || columns < 1 || columns > 100
@@ -16,8 +17,8 @@ function manuscriptSettings(value: unknown, type: string) {
 }
 
 export function normalizeWordDocumentGrid(value: unknown) {
-  if (!value || typeof value !== 'object') throw new TypeError('DOCX document grid settings must be an object');
-  const { type, linePitch, characterSpace } = value as Record<string, unknown>;
+  if (!isObject(value)) throw new TypeError('DOCX document grid settings must be an object');
+  const { type, linePitch, characterSpace } = value;
   if (typeof type !== 'string' || !gridTypes.has(type)) throw new TypeError('Invalid DOCX document grid type');
   const twips = typeof linePitch === 'number' ? Math.round(linePitch * 20) : 0;
   if (linePitch !== undefined && (!Number.isSafeInteger(twips) || twips <= 0 || twips > 2_147_483_647)) {
@@ -27,7 +28,7 @@ export function normalizeWordDocumentGrid(value: unknown) {
     || characterSpace < -2_147_483_648 || characterSpace > 2_147_483_647)) {
     throw new TypeError('DOCX document grid character space must fit a 32-bit integer');
   }
-  const manuscript = manuscriptSettings((value as Record<string, unknown>).manuscript, type);
+  const manuscript = manuscriptSettings(value.manuscript, type);
   return { type, ...(manuscript ? { manuscript } : {}), ...(linePitch === undefined ? {} : { linePitch: twips / 20 }),
     ...(typeof characterSpace === 'number' ? { characterSpace } : {}) };
 }

@@ -1,8 +1,8 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import { allocatePptxTableTrackId } from '../presentation/tableTracks.js';
 
 export function tableTrackJournal(replay?: readonly number[]) {
-  if (replay !== undefined && !Array.isArray(replay)) throw new TypeError('Invalid PPTX track identity list');
+  if (replay !== undefined && !isList(replay)) throw new TypeError('Invalid PPTX track identity list');
   const recorded: readonly number[] | undefined = replay;
   const values: number[] = [];
   return {

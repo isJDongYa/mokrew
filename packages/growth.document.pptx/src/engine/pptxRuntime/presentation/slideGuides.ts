@@ -1,3 +1,4 @@
+import { isObject, isList } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import {
@@ -113,21 +114,22 @@ export function readPptxSlideGuides(root: OoxmlXmlElement | undefined, legacyLis
 }
 
 export function validatePptxSlideGuides(source: unknown): PptxSlideGuide[] {
-  if (!Array.isArray(source)) throw new TypeError('PPTX guides must be an array');
+  if (!isList(source)) throw new TypeError('PPTX guides must be an array');
   if (source.length > maxPptxSlideGuides) throw new RangeError(`PPTX guides cannot exceed ${maxPptxSlideGuides}`);
-  const guides = source.map((guide: Partial<PptxSlideGuide>, index): PptxSlideGuide => {
-    if (!guide || typeof guide !== 'object' || Array.isArray(guide)) throw new TypeError(`PPTX guide ${index} must be an object`);
+  const guides = source.map((guide, index): PptxSlideGuide => {
+    if (!isObject(guide)) throw new TypeError(`PPTX guide ${index} must be an object`);
     if (guide.orientation !== 'horizontal' && guide.orientation !== 'vertical') throw new TypeError('Invalid PPTX guide orientation');
     if (typeof guide.position !== 'number' || !Number.isSafeInteger(guide.position * 2)) {
       throw new RangeError('PPTX guide position must be a whole or half EMU');
     }
-    for (const id of [guide.id, guide.colorSourceId]) {
-      if (id !== undefined && guideId(id) === undefined) throw new RangeError('PPTX guide ID must be an unsigned integer');
+    const id = guideId(guide.id), colorSourceId = guideId(guide.colorSourceId);
+    if (guide.id !== undefined && id === undefined || guide.colorSourceId !== undefined && colorSourceId === undefined) {
+      throw new RangeError('PPTX guide ID must be an unsigned integer');
     }
     if (guide.color !== undefined && (typeof guide.color !== 'string' || !/^#[\da-f]{6}$/iu.test(guide.color))) {
       throw new TypeError('PPTX guide color must be a six-digit RGB color');
     }
-    if (guide.transparency !== undefined && (!Number.isFinite(guide.transparency) || guide.transparency < 0 || guide.transparency > 100)) {
+    if (guide.transparency !== undefined && (typeof guide.transparency !== 'number' || !Number.isFinite(guide.transparency) || guide.transparency < 0 || guide.transparency > 100)) {
       throw new RangeError('PPTX guide transparency must be between 0 and 100');
     }
     if ((guide.locked !== undefined && typeof guide.locked !== 'boolean')
@@ -135,12 +137,12 @@ export function validatePptxSlideGuides(source: unknown): PptxSlideGuide[] {
       || (guide.name !== undefined && typeof guide.name !== 'string')) throw new TypeError('Invalid PPTX guide metadata');
     return {
       orientation: guide.orientation, position: guidePosition(Math.round(guide.position / step)),
-      ...(guide.id !== undefined ? { id: guide.id } : {}),
+      ...(id !== undefined ? { id } : {}),
       ...(guide.name !== undefined ? { name: guide.name } : {}),
       ...(guide.userDrawn !== undefined ? { userDrawn: guide.userDrawn } : {}),
       ...(guide.color !== undefined ? { color: guide.color.toUpperCase() } : {}),
       ...(guide.transparency !== undefined ? { transparency: guide.transparency } : {}),
-      ...(guide.colorSourceId !== undefined ? { colorSourceId: guide.colorSourceId } : {}),
+      ...(colorSourceId !== undefined ? { colorSourceId } : {}),
       ...(guide.locked ? { locked: true } : {}),
     };
   });

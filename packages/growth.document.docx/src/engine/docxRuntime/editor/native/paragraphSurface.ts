@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { WordAstContext } from '../../wordTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -15,7 +16,7 @@ export function patchWordParagraphBorders(context: WordAstContext, properties: O
         if (existing) removeNode(properties, existing);
         return;
     }
-    if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).some(side => !borderSides.includes(side))) {
+    if (!patch || typeof patch !== 'object' || isList(patch) || Object.keys(patch).some(side => !borderSides.includes(side))) {
         throw new TypeError('DOCX paragraph borders must specify known sides');
     }
     const group = existing ?? wordElement(context, 'pBdr');

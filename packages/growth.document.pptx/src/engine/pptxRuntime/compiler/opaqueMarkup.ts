@@ -1,8 +1,9 @@
+import { type OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { modelPerspective, type PptxModel3d } from '../ast/model3d.js';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
-import { capturePptxOpaqueMarkup, inactivePptxBranches, type PptxOpaqueMarkup } from '../ast/opaqueMarkup.js';
+import { capturePptxOpaqueMarkup, inactivePptxBranches, type PptxOpaqueMarkup, type MarkupAttribute, type AttributeRange } from '../ast/opaqueMarkup.js';
 
 function key(record: PptxOpaqueMarkup) {
   // Introducing an Office transition or timing choice wraps the native owner.
@@ -57,9 +58,9 @@ export function restorePptxOpaqueMarkup(output: Map<string, Uint8Array>, origina
     const sourceBytes = original.get(part);
     if (sourceBytes && Buffer.compare(bytes, sourceBytes) === 0) continue;
     const raw = decodeOoxmlXmlSource(bytes);
-    const locations: Parameters<typeof capturePptxOpaqueMarkup>[3] = new WeakMap();
-    const attributeLocations: Parameters<typeof capturePptxOpaqueMarkup>[4] = new WeakMap();
-    const inactive: Parameters<typeof capturePptxOpaqueMarkup>[5] = new WeakSet();
+    const locations = new WeakMap<OoxmlXmlElement, { start: number; end: number }>();
+    const attributeLocations = new WeakMap<MarkupAttribute, AttributeRange>();
+    const inactive = new WeakSet<OoxmlXmlElement>();
     const document = parseOoxmlXml(raw, part, { locations, attributeLocations });
     processMarkupCompatibility(document, SUPPORTED_PPTX_NAMESPACES, { onAlternate: inactivePptxBranches(inactive) });
     const byKey = new Map<string, PptxOpaqueMarkup[]>();

@@ -97,12 +97,12 @@ export function writeDeliveryCopy(entries: Archive, policy: DeliveryPolicy) {
   if (removed.size) updateOoxmlContentTypes(entries, { overrides: Object.fromEntries([...removed].map(p => [p,null])) });
   discardUnreferencedPptxAssets(entries, assets);
   if (policy.personalProperties && propertyParts.core) {
-    stripNodes(entries, propertyParts.core, new Set(), new Set(['creator','lastModifiedBy','lastPrinted']));
+    stripNodes(entries, propertyParts.core, new Set<string>(), new Set(['creator','lastModifiedBy','lastPrinted']));
   }
   const fields = new Set(policy.personalProperties ? ['Company','Manager','HyperlinkBase'] : []);
   if (policy.notes) fields.add('Notes');
   if (policy.hiddenSlides) for (const field of ['Slides','HiddenSlides','HeadingPairs','TitlesOfParts']) fields.add(field);
   if (policy.externalLinks) for (const field of ['HyperlinkBase','HLinks','HyperlinksChanged']) fields.add(field);
-  if (fields.size && propertyParts.extended) stripNodes(entries, propertyParts.extended, new Set(), fields);
+  if (fields.size && propertyParts.extended) stripNodes(entries, propertyParts.extended, new Set<string>(), fields);
   if (policy.conventionalPaths && policy.pathChanges) useConventionalPaths(entries, policy.pathChanges);
 }

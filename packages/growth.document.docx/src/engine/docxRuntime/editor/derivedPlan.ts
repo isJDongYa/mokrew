@@ -18,7 +18,7 @@ type DerivedKind = typeof references[number] | 'word.applyFieldEdits' | 'word.ap
 
 export function bindDerivedPlan<T extends { kind: DerivedKind }>(ast: object, command: T) {
   let current = plans.get(ast);
-  if (!current) plans.set(ast, current = new WeakSet());
+  if (!current) plans.set(ast, current = new WeakSet<object>());
   if (referencePlans.has(command.kind)) freezeDocxTree(command);
   if (command.kind === 'word.writeHeadingContents') contentsVersions.set(command, docxPaginationVersion(ast as DocxReadAst));
   current.add(command);

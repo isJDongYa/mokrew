@@ -24,7 +24,7 @@ function definition(path: string) {
   const cached = definitions.get(path);
   if (cached) return cached;
   const [schema] = children(parseOoxmlXml(readOoxmlSchemaDefinition(path), path));
-  const result: Definition = { imports: new Set(), globals: new Set() };
+  const result: Definition = { imports: new Set<string>(), globals: new Set<string>() };
   for (const item of schema ? children(schema) : []) {
     if (item.name.namespaceUri !== xsd) continue;
     const name = getOoxmlAttribute(item, '', 'name');

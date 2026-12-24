@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { drawingShapeHandleAxes, editDrawingCustomPath, resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry-core';
 import type { DrawingGeometrySource, DrawingPathEdit, Guide } from '@mokrew/document/drawing/shape-geometry-core';
 
@@ -60,7 +61,7 @@ export function editPptxShapeGeometry(shape: Shape, command: Change) {
 
 function adjustedGeometry(geometry: DrawingGeometrySource, width: number, height: number, command: Adjustment) {
   const { handle, values } = command;
-  if (!Number.isSafeInteger(handle) || handle < 0 || !values || typeof values !== 'object' || Array.isArray(values)) {
+  if (!Number.isSafeInteger(handle) || handle < 0 || !values || typeof values !== 'object' || isList(values)) {
     throw new TypeError('Invalid shape adjustment');
   }
   const axes = drawingShapeHandleAxes(geometry, width, height, handle);

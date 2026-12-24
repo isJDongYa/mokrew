@@ -72,7 +72,7 @@ export async function slideSpelling(app: Workbench, options: SpellingScope, lang
   scope.add(new Option(local('全部幻灯片','All slides'),'all'));
   let turn=0;
   const close=()=>dialog.close();
-  const stop=()=>{turn++;underline(null,new Set());dialog.remove();signal.removeEventListener('abort',close)};
+  const stop=()=>{turn++;underline(null,new Set<string>());dialog.remove();signal.removeEventListener('abort',close)};
   dialog.addEventListener('close',stop,{once:true});
   signal.addEventListener('abort',close,{once:true});
   const check=async()=>{

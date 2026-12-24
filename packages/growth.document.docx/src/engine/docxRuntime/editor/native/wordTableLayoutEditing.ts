@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand, WordTableBorderEdit } from '../../wordTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
 import { nextDocumentIdentifierBytes, reidentifyWordText } from './wordIdentifiers.js';
@@ -416,7 +416,7 @@ function moveTable(context: WordAstContext, table: OoxmlXmlElement, paragraphId:
 
 function resizeTable(context: WordAstContext, table: OoxmlXmlElement, { measuredColumns, measuredRows, widthScale, heightScale }: WordCommand<'word.resizeTable'>) {
   if (![widthScale, heightScale].every(value => Number.isFinite(value) && value > 0 && value <= 100)
-    || !Array.isArray(measuredColumns) || !Array.isArray(measuredRows)) throw new Error('Invalid DOCX table dimensions');
+    || !isList(measuredColumns) || !isList(measuredRows)) throw new Error('Invalid DOCX table dimensions');
   const columns = childOoxmlElements(ensureWordTableGrid(context, table)).filter(node => isWord(node, 'gridCol'));
   const widths = measuredColumns.map(value => measurementTwips(value * widthScale));
   if (widths.length !== columns.length || !widths.every(positiveTwips)) throw new Error('Invalid DOCX table widths');
@@ -467,7 +467,7 @@ function distributeRows(context: WordAstContext, table: OoxmlXmlElement, command
   const high = Math.max(first, last);
   if (high === low) throw new Error('Select at least two DOCX rows to distribute');
   const items = tableRows(table).slice(low, high + 1);
-  const measurements = new Map(Array.isArray(command.measuredRows) ? command.measuredRows.map(entry => [entry.rowId, entry.height]) : []);
+  const measurements = new Map(isList(command.measuredRows) ? command.measuredRows.map(entry => [entry.rowId, entry.height]) : []);
   const read = (row: OoxmlXmlElement) => readValue(directWordChild(directWordChild(row, 'trPr') ?? row, 'trHeight'), 'val');
   const authored = items.map(row => directWordChild(directWordChild(row, 'trPr') ?? row, 'trHeight'));
   const heights = items.map((row, index) => {
@@ -514,7 +514,7 @@ function resizeColumn(context: WordAstContext, table: OoxmlXmlElement, { column,
   const grid = ensureWordTableGrid(context, table);
   const columns = childOoxmlElements(grid).filter(node => isWord(node, 'gridCol'));
   if (!Number.isSafeInteger(column) || column < 0 || column >= columns.length
-    || !Number.isFinite(delta) || !Array.isArray(measuredColumns) || measuredColumns.length !== columns.length) {
+    || !Number.isFinite(delta) || !isList(measuredColumns) || measuredColumns.length !== columns.length) {
     throw new TypeError('Invalid DOCX column resize');
   }
   const widths = measuredColumns.map(measurementTwips);
@@ -564,7 +564,7 @@ function writeColumnWidths(context: WordAstContext, table: OoxmlXmlElement, colu
 function autoFit(context: WordAstContext, table: OoxmlXmlElement, mode: string, measuredColumns: number[] | undefined) {
   if (!['contents', 'window', 'fixed'].includes(mode)) throw new TypeError('Invalid DOCX AutoFit mode');
   const columns = childOoxmlElements(ensureWordTableGrid(context, table)).filter(node => isWord(node, 'gridCol'));
-  const measured = Array.isArray(measuredColumns) ? measuredColumns.map(measurementTwips) : [];
+  const measured = isList(measuredColumns) ? measuredColumns.map(measurementTwips) : [];
   const valid = (values: (number | undefined)[]): values is number[] => values.length > 0 && values.length === columns.length && values.every(positiveTwips);
   if (mode === 'fixed') {
     if (!valid(measured)) throw new Error('Measure the entire table before fixing column widths');

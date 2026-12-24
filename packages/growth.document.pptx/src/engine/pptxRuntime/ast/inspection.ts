@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { object as fields, isList } from '@mokrew/contracts/field-values';
 import { modelPerspective } from './model3d.js';
 import { chartTypes } from './chartSpecification.js';
 import { inspectChartAxisIds } from './chartAxisIds.js';
@@ -7,7 +7,6 @@ import { pptxLayoutBindings, type PptxPlaceholder } from './placeholder.js';
 import type { Shape, Slide, Presentation } from './agentView.js';
 
 type Fields = Readonly<Record<string, unknown>>;
-const fields = (value: unknown): Fields => value && typeof value === 'object' ? value as Fields : {};
 const strings = (value: unknown) => typeof value === 'string' && value ? value : undefined;
 const known = new Set(['shape', 'image', 'table', 'chart', 'group', 'connector', 'diagram', 'ink', 'video', 'audio']);
 

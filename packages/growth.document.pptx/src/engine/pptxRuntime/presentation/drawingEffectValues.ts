@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { validateColor } from './editorXmlSupport.js';
 
 export const pptxDrawingEffectOrder = Object.freeze(['blur', 'fillOverlay', 'glow', 'innerShdw', 'outerShdw', 'prstShdw', 'reflection', 'softEdge']);
@@ -14,7 +15,7 @@ function effectNumber(value: number | undefined, minimum: number, maximum: numbe
 
 export function normalizePptxDrawingEffect(effect: string, settings: NonNullable<import('../presentationTypes.js').PresentationEdit['settings']>) {
   if (!isPptxDrawingEffect(effect)) throw new TypeError('Unsupported PPTX drawing effect');
-  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new TypeError('PPTX drawing effect settings are required');
+  if (!settings || typeof settings !== 'object' || isList(settings)) throw new TypeError('PPTX drawing effect settings are required');
   const unit = (value: number | undefined, max: number, label: string) => Math.round(effectNumber(value,0,max,label)*12700);
   const percentage = (value: number | undefined, label: string) => Math.round(effectNumber(value,0,100,label)*1000);
   const radius = unit(settings.radius,100,'blur radius');

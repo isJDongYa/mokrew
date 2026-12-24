@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import type { BibliographySource, WordBibliography, WordBibliographyStyle } from './wordBibliography.js';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 
@@ -20,7 +20,7 @@ function sourceTag(tag: unknown): string {
 }
 
 export function citationInstruction(selections: SourceSelection[]): string {
-  if (!Array.isArray(selections) || !selections.length) throw new TypeError('Select a citation source');
+  if (!isList(selections) || !selections.length) throw new TypeError('Select a citation source');
   const references = new Map<string,string>();
   for (const item of selections) {
     const tag = sourceTag(item?.tag);
@@ -36,7 +36,7 @@ export function citationInstruction(selections: SourceSelection[]): string {
 
 export function bibliographyInstruction(tags?: string[]): string {
   if (tags === undefined) return 'BIBLIOGRAPHY';
-  if (!Array.isArray(tags) || !tags.length) throw new TypeError('Select a bibliography source');
+  if (!isList(tags) || !tags.length) throw new TypeError('Select a bibliography source');
   return 'BIBLIOGRAPHY' + [...new Set(tags)].map(tag => ' \\m ' + JSON.stringify(sourceTag(tag))).join('');
 }
 

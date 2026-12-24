@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-core';
@@ -234,7 +234,7 @@ export function diagramDefinition(root:Element|undefined,source:Source,namespace
 }
 
 export function editDiagramDefinition(root:Element,source:Source,namespace:string,changes:Change[]) {
-  if (!Array.isArray(changes) || !changes.length || changes.length>256) throw new Error('Specify 1–256 diagram options');
+  if (!isList(changes) || !changes.length || changes.length>256) throw new Error('Specify 1–256 diagram options');
   if (!root || root.name.namespaceUri!==namespace || root.name.localName!==source.root)
     throw new Error('Invalid diagram definition root');
   const targets=new Map(bindings(root,source).map(b=>[b.key,b]));

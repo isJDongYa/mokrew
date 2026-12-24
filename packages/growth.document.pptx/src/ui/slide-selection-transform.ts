@@ -1,8 +1,8 @@
+import { isSlideGeometrySource } from './slide-geometry-source.js';
 import { childDrawingFrame, pageFrame } from '@mokrew/pptx-shared/drawing-frame';
 import type { DrawingBounds, DrawingFrame, DrawingTransform } from '@mokrew/pptx-shared/drawing-frame';
 import { fitDrawingLine, isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry-core';
-import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -157,11 +157,11 @@ function painter(member: Member) {
   const { left, top, width, height, transform, transformOrigin } = node.style;
   const vector = node.querySelector<SVGSVGElement>(':scope > .office-slide-geometry');
   const paths = [...vector?.querySelectorAll<SVGPathElement>(':scope > path') ?? []];
-  const source = object(shape.geometry) as DrawingGeometrySource;
+  const source = isSlideGeometrySource(shape.geometry) ? shape.geometry : undefined;
   const viewBox = vector?.getAttribute('viewBox') ?? '';
   const outlines = paths.map(path => path.getAttribute('d') ?? '');
   const textBox = node.querySelector<HTMLElement>(':scope > .slide-text-box');
-  const textRect = textBox && [textBox.style.left, textBox.style.top, textBox.style.width, textBox.style.height];
+  const textRect = textBox && [textBox.style.left, textBox.style.top, textBox.style.width, textBox.style.height] as const;
   const rotation = numeric(shape.rotation);
   let paintedWidth = before.width, paintedHeight = before.height;
   const refreshText = () => textBox?.dispatchEvent(new Event('slide-text-layout'));
@@ -175,7 +175,7 @@ function painter(member: Member) {
       node.style.transform = draft.rotation === rotation && draft.flipHorizontal === Boolean(shape.flipHorizontal)
         && draft.flipVertical === Boolean(shape.flipVertical) ? transform
         : slideDrawingTransform(draft.rotation, axisRatio, draft.flipHorizontal, draft.flipVertical);
-      if (vector && (next.width !== paintedWidth || next.height !== paintedHeight)) {
+      if (vector && source && (next.width !== paintedWidth || next.height !== paintedHeight)) {
         const geometry = resolveDrawingShapeGeometry(source, next.width, next.height);
         if ('paths' in geometry && geometry.paths) {
           const w = line ? Math.max(geometry.view.width, parent.width * .002) : geometry.view.width;
@@ -201,8 +201,7 @@ function painter(member: Member) {
       Object.assign(node.style, { left, top, width, height, transform, transformOrigin });
       vector?.setAttribute('viewBox', viewBox);
       paths.forEach((path, index) => path.setAttribute('d', itemAt(outlines, index)));
-      if (textBox && textRect) [textBox.style.left, textBox.style.top, textBox.style.width, textBox.style.height] = textRect as
-        [string, string, string, string];
+      if (textBox && textRect) [textBox.style.left, textBox.style.top, textBox.style.width, textBox.style.height] = textRect;
       refreshText();
     },
   };
@@ -392,7 +391,7 @@ export function mountSlideSelectionFrame(app: Workbench, paper: HTMLElement, sli
           const draft = itemAt(values, index);
           if (draft.rotation === numeric(shape.rotation) && draft.flipHorizontal === Boolean(shape.flipHorizontal)
             && draft.flipVertical === Boolean(shape.flipVertical)
-            && Object.keys(before).every(key => before[key as keyof Box] === draft.bounds[key as keyof Box])) return [];
+            && (['x','y','width','height'] as const).every(key => before[key] === draft.bounds[key])) return [];
           if (shape.type === 'table' && direction) {
             const edit = slideTableResizeCommand(slide, shape, draft.bounds);
             return edit.kind === 'document.batch' ? records(edit.commands) : [edit];

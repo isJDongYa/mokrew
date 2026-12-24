@@ -13,7 +13,7 @@ function scopeOf(node: Element, ancestors: Ancestors, uri?: string) {
     for (const {name,value} of scope.attributes) {
       if (name.namespaceUri===ns.xmlns && name.prefix==='xmlns') names.set(name.localName,value);
     }
-    const list = getOoxmlAttribute(scope,ns.markupCompatibility,'Ignorable') as string|undefined;
+    const list = getOoxmlAttribute(scope,ns.markupCompatibility,'Ignorable');
     if (uri && list?.split(/\s+/u).some(key=>names.get(key)===uri)) ignored=true;
   }
   return {names,ignored};

@@ -50,7 +50,7 @@ export function readPptxCustomXml(entries: Source, model: Model,
       const target = itemAt(link.resolvedTarget.split(/[?#]/u,1), 0);
       for (const lookup of roles.has(link.type) ? [incoming,customOwners] : [incoming]) {
         let owners = lookup.get(target);
-        if (!owners) lookup.set(target,owners = new Set());
+        if (!owners) lookup.set(target,owners = new Set<string>());
         owners.add(sourcePart);
       }
     }

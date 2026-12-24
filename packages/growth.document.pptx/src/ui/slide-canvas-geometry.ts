@@ -111,7 +111,7 @@ export function mountSlideKeyboardNudge(signal: AbortSignal, commit: Command) {
       if (nudge && (nudge.slideId !== slide.id || ids.length !== nudge.ids.length || ids.some((id, i) => id !== nudge?.ids[i]))) finish();
       if (!nudge) {
         if (event.repeat) return;
-        nudge = { slideId: slide.id, ids, keys: new Set(), dx: 0, dy: 0 };
+        nudge = { slideId: slide.id, ids, keys: new Set<string>(), dx: 0, dy: 0 };
       }
       nudge.keys.add(event.code || event.key);
       nudge.dx += dx;

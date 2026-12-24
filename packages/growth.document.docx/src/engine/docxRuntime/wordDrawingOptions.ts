@@ -1,3 +1,5 @@
+import { isList } from '@mokrew/contracts/field-values';
+import { shape, text } from '@mokrew/contracts/response-checks';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { NativeElement as Element } from './ast/wordNodes.js';
@@ -240,7 +242,7 @@ function project(binding:Binding,strict:boolean):DrawingOption {
 
 type Change={key:string; expected:string; value:string};
 function apply(targets:Target[],namespace:string,changes:Change[]) {
-  if(!Array.isArray(changes)||!changes.length||changes.length>256)throw new TypeError('Specify 1–256 drawing properties');
+  if(!isList(changes)||!changes.length||changes.length>256)throw new TypeError('Specify 1–256 drawing properties');
   const fields=collect(targets,namespace);
   const map=new Map<string,Binding|undefined>();
   for(const b of fields)map.set(b.key,map.has(b.key)?undefined:b);
@@ -320,18 +322,19 @@ export function editChartDrawingOptions(root:Element,changes:Change[]) {
   apply(targets,drawing,changes);
 }
 
-type ThemeNode = {name:Element['name']};
-function themeHost(node:ThemeNode) {
+function themeHost(node:Element) {
   const name=node.name.localName;
   if(name!=='theme'&&name!=='themeOverride')throw new Error('Expected a DrawingML theme definition');
-  return [{root:node as Element,type:name==='theme'?'OfficeStyleSheet':'BaseStylesOverride',key:name}];
+  return [{root:node,type:name==='theme'?'OfficeStyleSheet':'BaseStylesOverride',key:name}];
 }
-export function themeDrawingOptions(root:ThemeNode) {
+export function themeDrawingOptions(root:Element) {
   const uri=root.name.namespaceUri;
   return collect(themeHost(root),uri).map(item=>project(item,uri===ns.strictDrawingml));
 }
-export function editThemeDrawingOptions(root:ThemeNode,changes:unknown) {
-  if(!Array.isArray(changes))throw new TypeError('Expected an array of theme properties');
+const drawingChange = shape<Change>({ key: text, expected: text, value: text });
+export function editThemeDrawingOptions(root:Element,changes:unknown) {
+  if(!isList(changes))throw new TypeError('Expected an array of theme properties');
+  if(!changes.every(drawingChange))throw new TypeError('Invalid theme drawing property');
   apply(themeHost(root),root.name.namespaceUri,changes);
 }
 

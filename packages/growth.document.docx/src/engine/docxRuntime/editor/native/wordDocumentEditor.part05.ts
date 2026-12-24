@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import type { NumberingLevel } from '../../wordTypes.js';
 import type {
   WordAstContext, WordListDefinitionEdit, WordMathAstExpressionEdit, WordParagraphFormatEdit,
@@ -391,7 +391,7 @@ function patchTabStops(context: WordAstContext, properties: OoxmlXmlElement, tab
         return;
     removeDirectWordChild(properties, 'tabs');
     if (tabStops === null) return;
-    if (!Array.isArray(tabStops) || tabStops.length > 1_000) throw new TypeError('DOCX tab stops must be an array of at most 1000 positions');
+    if (!isList(tabStops) || tabStops.length > 1_000) throw new TypeError('DOCX tab stops must be an array of at most 1000 positions');
     if (!tabStops.length) return;
     const alignments = new Set(['left', 'start', 'center', 'right', 'end', 'decimal', 'bar', 'num', 'clear']);
     const leaders = new Set(['none', 'dot', 'hyphen', 'underscore', 'heavy', 'middleDot']);

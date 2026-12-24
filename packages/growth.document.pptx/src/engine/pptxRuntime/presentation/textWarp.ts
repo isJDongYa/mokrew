@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlXmlAttribute, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { drawingTextWarpNames } from '@mokrew/document/drawing/shape-geometry';
@@ -15,7 +16,7 @@ export function setPptxTextWarp(layout: OoxmlXmlElement | undefined, change: imp
   const current = child(layout, 'prstTxWarp');
   const unchangedPreset = attribute(current, 'prst') === preset;
   if (unchangedPreset && adjustments === undefined) return false;
-  if (adjustments !== undefined && (!Array.isArray(adjustments) || adjustments.length > 32
+  if (adjustments !== undefined && (!isList(adjustments) || adjustments.length > 32
     || adjustments.some((guide: {name:string; value:number}) => !guide || typeof guide.name !== 'string' || !/^[A-Za-z]\w{0,31}$/u.test(guide.name)
       || !Number.isInteger(guide.value) || guide.value < -2_147_483_648 || guide.value > 2_147_483_647)
     || new Set(adjustments.map((guide: {name:string; value:number}) => guide.name)).size !== adjustments.length)) {

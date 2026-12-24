@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry-core';
@@ -86,7 +87,7 @@ export function createPptxPresetShapeMarkup(profile: Pick<PresentationNamespaces
 
 function createPptxFreeformMarkup(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, shapeId: string, bounds: PresentationDrawing['bounds'], command: PresentationEdit) {
   const { commands, closed } = command.path ?? {};
-  if (!Array.isArray(commands) || commands.length < (closed ? 3 : 2) || commands.length > 2048 || typeof closed !== 'boolean')
+  if (!isList(commands) || commands.length < (closed ? 3 : 2) || commands.length > 2048 || typeof closed !== 'boolean')
     throw new TypeError('Specify a valid freeform path');
   const a = (name: string, pairs: [string, string | number][] = [], children: OoxmlXmlElement[] = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml),
     pairs.map(([key, value]) => ({ name: plain(key), value: String(value) })), children);
@@ -94,7 +95,7 @@ function createPptxFreeformMarkup(profile: Pick<PresentationNamespaces, 'drawing
   const endpoints = new Set<string>();
   const path = commands.map((part, index) => {
     const kind = part?.kind;
-    if ((index === 0) !== (kind === 'moveTo') || !Object.hasOwn(sizes, kind) || !Array.isArray(part.points)
+    if ((index === 0) !== (kind === 'moveTo') || !Object.hasOwn(sizes, kind) || !isList(part.points)
       || part.points.length !== sizes[kind]) throw new TypeError('Invalid freeform path segment');
     const points = part.points.map(point => {
       if (!point || !Number.isSafeInteger(point.x) || !Number.isSafeInteger(point.y)

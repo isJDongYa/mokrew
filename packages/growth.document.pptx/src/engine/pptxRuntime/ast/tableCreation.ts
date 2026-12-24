@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 const transitionalTableUri = 'http://schemas.openxmlformats.org/drawingml/2006/table';
 const strictTableUri = 'http://purl.oclc.org/ooxml/drawingml/table';
 const defaultTableStyle = '{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}';
@@ -40,11 +40,11 @@ export function createPptxTableShape(
 
 function validateCells(value: unknown, rows: number, columns: number): string[][] {
   if (value === undefined) return Array.from({ length: rows }, () => Array<string>(columns).fill(''));
-  if (!Array.isArray(value) || value.length !== rows) {
+  if (!isList(value) || value.length !== rows) {
     throw new TypeError(`PPTX table cells must contain exactly ${rows} rows`);
   }
   return Array.from(value, (row: unknown, rowIndex) => {
-    if (!Array.isArray(row) || row.length !== columns) {
+    if (!isList(row) || row.length !== columns) {
       throw new TypeError(`PPTX table cells row ${rowIndex} must contain exactly ${columns} columns`);
     }
     return Array.from(row, (cell: unknown, columnIndex) => {

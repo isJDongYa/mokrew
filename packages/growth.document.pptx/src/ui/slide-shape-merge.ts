@@ -1,3 +1,4 @@
+import { finite, list, optional, reader, shape, strings } from '@mokrew/contracts/response-checks';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -6,7 +7,13 @@ import type { Workbench } from '@mokrew/growth.web/ui/web';
 type Frame = { x: number; y: number; width: number; height: number };
 export type SlideMergeOperation = 'union' | 'intersect' | 'subtract' | 'combine' | 'fragment';
 type Outline = { bounds:Frame; view:Pick<Frame,'width'|'height'>; paths:string[] };
-export type SlideMergePreview = Outline & { revision:number; fragments?:Outline[] };
+type SlideMergePreview = Outline & { revision:number; fragments?:Outline[] };
+
+const frame = shape<Frame>({ x:finite, y:finite, width:finite, height:finite });
+const outline = { bounds:frame, view:shape({ width:finite, height:finite }), paths:strings };
+export const readSlideMergePreview = reader(shape<SlideMergePreview>({
+  ...outline, revision:finite, fragments:optional(list(shape<Outline>(outline))),
+}), 'PPTX shape merge preview');
 
 export function openSlideShapeMerge(app: Workbench, anchor: HTMLElement, operation: Caption, parent: HTMLElement, frame: Frame,
   signal: AbortSignal, request: () => Promise<SlideMergePreview>, commit: (revision: number) => Promise<void>, close: () => void): void {

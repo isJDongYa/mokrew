@@ -1,5 +1,5 @@
 import { itemAt } from '@mokrew/contracts/field-values';
-import type { CommentRange, WordPackage, ParseContext, ParseLocation, SourceNodes, LegacyRevision, Revision, WordBlock, WordRun, WordRelationships, ParagraphInput, InlineLiteral } from './model.js';
+import type { CommentRange, WordPackage, ParseContext, ParseLocation, SourceNodes, SourceLocation, FieldScan, ScannedField, WordField, LegacyRevision, Revision, WordBlock, WordRun, WordRelationships, ParagraphInput, InlineLiteral } from './model.js';
 import type { AddResource, ParagraphProperties, RunProperties, CellProperties, ListAbstract, ListContext, ListInstance, ListLevel, ListPicture, StyleProperties, TableProperties, TableStyle, WordDiagnostic, WordStyle, WordTheme } from './model.js';
 import type { OfficeWordInfrastructureElement, OfficePackage, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent, Relationship } from '@mokrew/document/opc/ooxml/index';
 import { resolveWordThemeColor } from '@mokrew/docx-shared/theme-tone';
@@ -269,7 +269,7 @@ export function parseWordContent(pkg: WordPackage, addResource: AddResource, doc
     type Compatibility = NonNullable<Parameters<typeof parsePart>[3]>;
     const alternateContent: Parameters<NonNullable<Compatibility['onAlternate']>>[0][] = [];
     const unrecognizedMarkup = new Map<string,{kind:string;namespace:string;localName:string}>();
-    const sourceNodes: SourceNodes = new WeakMap();
+    const sourceNodes = new WeakMap<OoxmlXmlElement, SourceLocation>();
     const document = parsePart(pkg, documentPart, schemaFamilies, {
         sourceNodes,
         onAlternate: (choice) => alternateContent.push(choice),
@@ -331,13 +331,13 @@ export function parseWordContent(pkg: WordPackage, addResource: AddResource, doc
             altChunkTargets ??= wordAltChunkTargets(original);
             return altChunkTargets.get(source)?.id;
         },
-        nativeParagraphIds: new WeakMap(),
+        nativeParagraphIds: new WeakMap<OoxmlXmlElement, string>(),
         tableIndex: 0,
         rowIndex: 0,
         cellIndex: 0,
         fieldIndex: 0,
-        fieldScans: new WeakMap(),
-        fieldSourceIds: new WeakMap(),
+        fieldScans: new WeakMap<OoxmlXmlElement, FieldScan>(),
+        fieldSourceIds: new WeakMap<ScannedField, string>(),
         fieldSpans: [],
         fieldDiagnostics: [],
         mathIndex: 0,
@@ -354,10 +354,10 @@ export function parseWordContent(pkg: WordPackage, addResource: AddResource, doc
         restartAfterSection: numbering.restartAfterSection,
         listCounters: new Map<string, (number | undefined)[]>(),
         contentControls: [],
-        hiddenFieldText: new WeakSet(),
-        fieldResultNodes: new WeakMap(),
-        simpleFieldNodes: new WeakMap(),
-        emptyFieldBoundaries: new WeakMap(),
+        hiddenFieldText: new WeakSet<OoxmlXmlElement>(),
+        fieldResultNodes: new WeakMap<OoxmlXmlElement, { field: WordField; continuation: boolean }>(),
+        simpleFieldNodes: new WeakMap<OoxmlXmlElement, WordField>(),
+        emptyFieldBoundaries: new WeakMap<OoxmlXmlElement, WordField>(),
         contentControlIds: new Map<string, number>(),
         customXmlStores, bindingPaths,
         bookmarks: [],
@@ -1494,8 +1494,8 @@ export function projectEditedInlineParagraph(source: OoxmlXmlElement, input: Par
     const inline = parseInlineNodes(source.children, {
         paragraphRun, relationships,
         hardBreaks: new Map(wordHardBreaks(source).map(({ node }, index) => [node, index])),
-    }, { documentPart, styles, themeFonts, hiddenFieldText: new WeakSet(), fieldResultNodes: new WeakMap(),
-        emptyFieldBoundaries: new WeakMap(), simpleFieldNodes: new WeakMap() });
+    }, { documentPart, styles, themeFonts, hiddenFieldText: new WeakSet<OoxmlXmlElement>(), fieldResultNodes: new WeakMap<OoxmlXmlElement, { field: WordField; continuation: boolean }>(),
+        emptyFieldBoundaries: new WeakMap<OoxmlXmlElement, WordField>(), simpleFieldNodes: new WeakMap<OoxmlXmlElement, WordField>() });
     inlineIds.set(source, input.id);
     bindParagraphInputs(inline.runs, { source, input });
     const result = { runs: inline.runs, text: inline.runs.map((run) => run.text).join(''),

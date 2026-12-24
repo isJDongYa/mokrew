@@ -31,7 +31,7 @@ type Scan = {
 };
 type Sequence = { stack:Pending[]; scans:WeakMap<WordFieldElement,Scan> };
 // Avoid retaining a set and three maps for every ordinary paragraph in a large story.
-const emptyScan:Scan={fields:[],issues:[],hiddenText:new Set(),ordinals:new Map<WordFieldElement, number>(),starts:new Map<WordFieldElement, number>(),completion:new Map<WordFieldElement, number>()};
+const emptyScan:Scan={fields:[],issues:[],hiddenText:new Set<WordFieldElement>(),ordinals:new Map<WordFieldElement, number>(),starts:new Map<WordFieldElement, number>(),completion:new Map<WordFieldElement, number>()};
 
 function unclosed(scan:Scan,field:Pending) {
   const index=field.instructionParts.every(p=>p.kind!=='complex')
