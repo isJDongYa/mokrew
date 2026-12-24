@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { digest } from '@mokrew/trait';
+import { traitValue, digest } from '@mokrew/trait';
 import type { BondKind, CompatibilityReceipt, Expression, Requirement, Selection } from '@mokrew/trait';
 import type { ActivationPermit, BondProposal, BondRecord, EndpointDescription, Seed } from '@mokrew/seed';
 
@@ -23,7 +23,7 @@ export class Endpoint<T extends object> {
   private unsubscribe?: () => void;
   private expiry?: ReturnType<typeof setTimeout>;
 
-  constructor(private readonly provider: object, readonly requirement: Requirement, readonly expression: Expression,
+  constructor(private readonly provider: object, readonly requirement: Requirement<T>, readonly expression: Expression,
     transport: EndpointDescription['transport']) {
     const operations = requirement.need.trait.operations;
     this.description = Object.freeze({ id: randomUUID(), transport, operations: Object.freeze([...operations]) });
@@ -42,7 +42,7 @@ export class Endpoint<T extends object> {
       };
       return [name, invoke] as const;
     });
-    return Object.freeze(Object.fromEntries(endpoints)) as T;
+    return traitValue(Object.freeze(Object.fromEntries(endpoints)), this.requirement.need.trait);
   }
   async validate<R>(seed: Seed, permit: ActivationPermit, inspect: (endpoint: T) => Promise<R>): Promise<R> {
     if (this.validating || this.lifetime.signal.aborted || this.permit || permit.endpoint !== digest(this.description)
@@ -99,7 +99,7 @@ export interface StagedBond<T extends object> {
 export interface CandidateBond<T extends object> extends StagedBond<T> {
   validate<R>(inspect: (endpoint: T) => Promise<R>): Promise<R>;
 }
-export function stageEndpoint<T extends object>(seed: Seed, value: object, requirement: Requirement, expression: Expression,
+export function stageEndpoint<T extends object>(seed: Seed, value: object, requirement: Requirement<T>, expression: Expression,
   receipt: CompatibilityReceipt, selection: Selection, scope: BondKind,
   options: Pick<BondProposal, 'lease' | 'peer' | 'upstream'> = {}) {
   const transport = scope === 'peer' ? 'peer' : expression.provider.isolation === 'process' ? 'process' : 'local';
@@ -136,7 +136,7 @@ export function stageEndpoint<T extends object>(seed: Seed, value: object, requi
   }
 }
 
-export function bindEndpoint<T extends object>(seed: Seed, value: object, requirement: Requirement, expression: Expression,
+export function bindEndpoint<T extends object>(seed: Seed, value: object, requirement: Requirement<T>, expression: Expression,
   receipt: CompatibilityReceipt, selection: Selection, scope: BondKind) {
   return stageEndpoint<T>(seed, value, requirement, expression, receipt, selection, scope).activate();
 }

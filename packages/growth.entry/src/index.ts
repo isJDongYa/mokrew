@@ -1,11 +1,10 @@
 import { accountEvents, browser, diagnosticReader, documentState, environment, extensions, fileChanges, mcp, modelSnapshot, peers, resources, session, settings, templates, terminals, toolkit, workspace } from '@mokrew/contracts/domain';
 import { record } from '@mokrew/contracts/schema';
-import type { Operation } from '@mokrew/contracts/operations';
+import { type Operation, operationAt } from '@mokrew/contracts/operations';
 import type { EntryName, EventCursor } from '@mokrew/contracts/entries';
 import type { Peers } from '@mokrew/growth.peers/peers';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import type { Store } from '@mokrew/storage';
-import type { Trait } from '@mokrew/trait';
 import type { Tree, Wiring } from '@mokrew/growth';
 import type { EntryContext } from '@mokrew/growth/module';
 
@@ -66,10 +65,10 @@ export function start(wiring: Wiring, { tree, store, version }: EntryContext): E
   const clientBound = new Set(['message.send', 'message.retry', 'goal.set', 'draft.submit', 'tool.catalog', 'tool.invoke']);
   const snapshot = (fileObserver?: unknown) => ({ ...project(owner, version, store, tree, [...actions.keys()], true, fileObserver), cursor: cursor() });
   for (const { trait: contract } of wiring.declaration.needs.filter(item => item.trait.id.endsWith('.operations'))) {
-    const bound = wiring.use(contract as Trait<Record<string, Operation>>);
+    const bound = wiring.use(contract);
     for (const action of contract.operations) {
       if (actions.has(action)) throw new Error('入口动作重复 ' + action);
-      const operation = bound[action];
+      const operation = operationAt(bound, action);
       if (!operation) throw new Error('未绑定入口动作 ' + action);
       actions.set(action, operation);
     }

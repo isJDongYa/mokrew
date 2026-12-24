@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ActivityScope, type Activities, bindEndpoint } from '@mokrew/bond';
 import type { Seed } from '@mokrew/seed';
-import { compatible, declarationCheck, digest } from '@mokrew/trait';
+import { traitValue, compatible, declarationCheck, digest } from '@mokrew/trait';
 import type { Component, Declaration, ReceiptIssuer, Requirement, Selection, Trait } from '@mokrew/trait';
 
 export interface SandContext extends Activities {
@@ -35,7 +35,7 @@ export class Soil {
   declarations(): Declaration[] { return [...this.definitions.values()].map(entry => entry.declaration) }
   checkpoint(): Set<string> { return new Set(this.mounted.keys()) }
 
-  bind<T extends object>(seed: Seed, issuer: ReceiptIssuer, requirement: Requirement, optional = false): T | undefined {
+  bind<T extends object>(seed: Seed, issuer: ReceiptIssuer, requirement: Requirement<T>, optional = false): T | undefined {
     const { need } = requirement;
     const configured = need.provider ?? this.choices[need.trait.id];
     const candidates = [...this.definitions.values()].flatMap(sand => {
@@ -69,10 +69,10 @@ export class Soil {
       const use = <T extends object>(contract: Trait<T>): T => {
         const need = sand.declaration.environment.find(item => digest(item.trait) === digest(contract));
         if (!need) throw new Error('Sand 未声明环境 Trait ' + contract.id);
-        const endpoint = (bound.get(contract.id) as T | undefined) ?? this.bind<T>(seed, issuer, { consumer: component, need });
+        const endpoint = bound.get(contract.id) ?? this.bind(seed, issuer, { consumer: component, need });
         if (!endpoint) throw new Error('Sand 无法取得环境 Trait ' + contract.id);
         bound.set(contract.id, endpoint);
-        return endpoint;
+        return traitValue(endpoint, contract);
       };
       for (const { trait, optional } of sand.declaration.environment) if (!optional) use(trait);
       const opened = { sand, instance: component, activity, value: sand.open({ use, shared: activity.shared, hold: activity.hold }) };

@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import type { Declaration, Trait, Wiring } from '@mokrew/growth';
+import type { Declaration, Wiring } from '@mokrew/growth';
 import { packageEvidence } from '@mokrew/growth/manifest';
 import { localMaterial, publicPackage } from '@mokrew/growth/catalogue';
 import type { GrowthPackage } from '@mokrew/growth/catalogue';
@@ -15,7 +15,7 @@ import { definition } from '@mokrew/growth/module';
 import type { ExtensionContext } from '@mokrew/growth/module';
 import type { FileEnvironment, NetworkEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import type { Environment } from '@mokrew/growth.environment/environment';
-import type { Operations } from '@mokrew/contracts/operations';
+import { operationAt, type Operations } from '@mokrew/contracts/operations';
 import { createHash } from 'node:crypto';
 import { errorText, record, string, strings } from '@mokrew/contracts/schema';
 import { tool } from '@mokrew/contracts/tool';
@@ -23,9 +23,6 @@ import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 import { activationTools } from './activation.js';
 import { DevelopmentFolders } from './development.js';
 
-type Command = (input: unknown, signal?: AbortSignal) => Promise<unknown>;
-type Interface = Record<string, Command>;
-type Facade = Record<string, (input: unknown) => unknown>;
 type ExternalTool = { name: string; operation: string; description: string; parameters: Record<string, unknown>; readOnly: boolean };
 type ExternalView = { id: string; operation: string; label: string; module?: string; shortcut?: string; placement?: string; extensions?: string[] };
 type External = { exports: { operation: string; capability: string }[]; pack: GrowthPackage; declaration: Declaration; directory: string; file: string; tools: ExternalTool[]; views: ExternalView[] };
@@ -95,7 +92,7 @@ class ExtensionProcess {
   private readonly pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   private sequence = 0;
   private readonly lifetime = new AbortController();
-  constructor(readonly entry: External, readonly dependencies: Map<string, Facade>, readonly files: FileEnvironment,
+  constructor(readonly entry: External, readonly dependencies: Map<string, object>, readonly files: FileEnvironment,
     readonly processes: ProcessEnvironment, readonly environment: Pick<Environment, 'resolveProgram' | 'track'>, readonly version: string) {}
   connection(): Promise<void> {
     try { this.lifetime.signal.throwIfAborted() } catch (error) { return Promise.reject(error) }
@@ -164,7 +161,7 @@ class ExtensionProcess {
     try {
       const endpoints = this.dependencies.get(String(request.trait));
       const operation = String(request.operation);
-      const call = endpoints && Object.hasOwn(endpoints, operation) ? endpoints[operation] : undefined;
+      const call = endpoints && operationAt(endpoints, operation);
       if (!call) throw new Error('Growth 未取得此能力');
       const value = await call(request.value);
       if (child.stdin.writable) child.stdin.write(JSON.stringify({ id: request.id, value }) + '\n');
@@ -242,9 +239,9 @@ export class Extensions {
     let worker: ExtensionProcess | undefined;
     this.context.tree.register({
       declaration: entry.declaration, start: (wiring: Wiring) => {
-        const dependencies = new Map<string, Facade>();
+        const dependencies = new Map<string, object>();
         for (const need of entry.declaration.needs) {
-          const contract = need.trait as Trait<Interface>;
+          const contract = need.trait;
           const endpoints = need.optional ? wiring.optional(contract, need.provider) : wiring.use(contract, need.provider);
           if (endpoints) dependencies.set(contract.id + '|' + (need.provider ?? ''), endpoints);
         }
@@ -450,12 +447,12 @@ export class Extensions {
   }
   private call(entry: External, operation: string, input: unknown, signal: AbortSignal): Promise<unknown> {
     if (this.services.get(entry.declaration.id) !== entry) throw new Error('扩展已退出');
-    const contract = entry.declaration.provides.find(trait => trait.operations.includes(operation)) as Trait<Interface> | undefined;
+    const contract = entry.declaration.provides.find(trait => trait.operations.includes(operation));
     if (!contract) throw new Error('Growth 动作不可用 ' + operation);
     const target = this.importTrait(contract, entry.declaration.id);
-    const invoke = target[operation];
+    const invoke = operationAt(target, operation);
     if (!invoke) throw new Error('Growth 动作不可用 ' + operation);
-    return invoke.call(target, input, signal);
+    return Promise.resolve(invoke.call(target, input, signal));
   }
 }
 

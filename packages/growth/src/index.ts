@@ -3,7 +3,7 @@ import { ActivityScope, type Activities, stageEndpoint } from '@mokrew/bond';
 import type { CandidateBond, StagedBond } from '@mokrew/bond';
 import type { Seed } from '@mokrew/seed';
 import type { Soil } from '@mokrew/soil';
-import { allowsImport, compatible, composition, declarationCheck, digest, localProvider, visible } from '@mokrew/trait';
+import { traitValue, allowsImport, compatible, composition, declarationCheck, digest, localProvider, visible } from '@mokrew/trait';
 import type { Component, Declaration, Need, Placement, ReceiptIssuer, Selection, Trait } from '@mokrew/trait';
 
 export { trait } from '@mokrew/trait';
@@ -77,7 +77,7 @@ export class Tree {
       if (!child || slot.parent && digest(child.declaration) !== digest(slot.declaration)) {
         throw new Error('Growth 组成入口与声明不符 ' + slot.position);
       }
-      pending.set(slot.position, child as Growth<object>);
+      pending.set(slot.position, child);
     }
     this.seed.register(definition.declaration);
     for (const slot of plan) {
@@ -141,10 +141,10 @@ export class Tree {
   instances(): Component[] {
     return [...this.running.values()].filter(item => !item.component.parent).map(item => ({ ...item.component }));
   }
-  startById<T extends object>(id: string): T {
+  startById(id: string): object {
     const selected = this.definitions.get(id);
     if (!selected || this.positions.get(id)?.parent) throw new Error('找不到已装配的 Growth ' + id);
-    return this.start(selected) as T;
+    return this.start(selected);
   }
   private provider(consumer: Component, need: Need, choice?: string, key?: string) {
     const installed = this.options.installed;
@@ -194,12 +194,13 @@ export class Tree {
     return stageEndpoint<object>(this.seed, value, requirement, expression, receipt, selection, 'intra-tree');
   }
 
-  start<T extends object>(definition: Growth<T>): T {
+  start<T extends object>(definition: Growth<T>): T;
+  start(definition: Growth<object>): object {
     const id = definition.declaration.id;
     if (this.definitions.get(id) !== definition || this.positions.get(id)?.parent) throw new Error('Growth 未登记 ' + id);
     const value = this.startAt(id);
     this.mounted(id).pinned = true;
-    return value as T;
+    return value;
   }
   private mounted(position: string): Mounted {
     const active = this.running.get(position);
@@ -233,21 +234,21 @@ export class Tree {
       };
       const endpoints = new Map<string, object>();
       const links = new Map<string, Link>();
-      const prepare = <V extends object>(need: Need, environment: boolean): V | undefined => {
+      const prepare = (need: Need, environment: boolean): object | undefined => {
         // Release hooks may use an existing bond to close their own sessions.
         // They may not open a new one once shutdown has begun.
         const id = digest(need);
         if (!environment) {
           const active = links.get(id);
-          if (active) return active.value as V;
+          if (active) return active.value;
           check();
           const link = this.connect(component, need);
           if (link) links.set(id, link);
-          return link?.value as V | undefined;
+          return link?.value;
         }
-        if (endpoints.has(id)) return endpoints.get(id) as V;
+        if (endpoints.has(id)) return endpoints.get(id);
         check();
-        const endpoint = this.options.soil.bind<V>(this.seed, this.issuer, { consumer: component, need }, need.optional);
+        const endpoint = this.options.soil.bind(this.seed, this.issuer, { consumer: component, need }, need.optional);
         if (endpoint) endpoints.set(id, endpoint);
         return endpoint;
       };
@@ -261,7 +262,8 @@ export class Tree {
         const environment = declaration.environment.find(match);
         const need = business ?? environment;
         if (!need) throw new Error('未声明 Trait ' + contract.id);
-        return prepare<V>(need, Boolean(environment));
+        const value = prepare(need, Boolean(environment));
+        return value && traitValue(value, contract);
       };
       const value = definition.start({
         declaration: structuredClone(declaration), shared: activity.shared, hold: activity.hold,
@@ -295,11 +297,11 @@ export class Tree {
           if (!need || !/^[a-z][a-z0-9-]{0,63}$/u.test(key)) throw new Error('未声明的按键选配 ' + contract.id);
           const id = digest([need, key]);
           const current = links.get(id);
-          if (current) return current.value as V;
+          if (current) return traitValue(current.value, contract);
           check();
           const link = this.connect(component, need, key);
           if (link) links.set(id, link);
-          return link?.value as V | undefined;
+          return link && traitValue(link.value, contract);
         },
         import: <V extends object>(contract: Trait<V>, id: string) => {
           id = localProvider(position, id);
@@ -308,9 +310,9 @@ export class Tree {
           if (!target || !allowsImport(declaration, need, {
             id, isolation: target.isolation ?? 'local',
           })) throw new Error('提供方超出 Growth 的 Trait 导入范围 ' + id);
-          const endpoint = prepare<V>(need, false);
+          const endpoint = prepare(need, false);
           if (!endpoint) throw new Error('缺少 Trait 提供方 ' + contract.id);
-          return endpoint;
+          return traitValue(endpoint, contract);
         },
         load: id => {
           check();
@@ -423,7 +425,8 @@ export class Tree {
       offering = this.seed.enroll(provider, 'growth');
       const need = consumer.needs[0], trait = provider.provides[0];
       if (!need || !trait) throw new Error('对等连接缺少 Trait 声明');
-      const demand = { consumer: using, need };
+      if (digest(need.trait) !== digest(contract)) throw new Error('对等连接与请求的 Trait 不符');
+      const demand = { consumer: using, need: { ...need, trait: contract } };
       const expression = { provider: offering, trait };
       const receipt = this.issuer.issue(demand, expression);
       const selection: Selection = { id: randomUUID(), candidates: [provider.id], provider: provider.id, reason: 'peer-agreement', receipt: receipt.id };
