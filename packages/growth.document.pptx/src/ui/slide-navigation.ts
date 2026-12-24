@@ -330,7 +330,8 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
     const open = !collapsed.has(id);
     for (const header of rows.querySelectorAll<HTMLButtonElement>('[data-slide-section]')) if (header.dataset.slideSection === id) {
       header.setAttribute('aria-expanded', String(open));
-      (header.nextElementSibling as HTMLElement).hidden = !open;
+      const content = header.nextElementSibling;
+      if (content instanceof HTMLElement) content.hidden = !open;
     }
     localStorage.setItem(collapseKey, JSON.stringify([...collapsed]));
   }

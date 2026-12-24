@@ -55,7 +55,7 @@ export function slideFramePainter(box:HTMLElement, shape:HTMLElement, frame:Slid
           const run=itemAt(runs, index);
           const next=offset+run.textContent.length;
           const end=Math.min(next,line.end);
-          const copy=run.cloneNode(false) as HTMLElement;
+          const copy=run.ownerDocument.importNode(run, false);
           if (copy.dataset.slideTextOffset!==undefined) {
             copy.dataset.slideTextOffset=String(pos);
             copy.dataset.slideTextLength=String(end-pos);

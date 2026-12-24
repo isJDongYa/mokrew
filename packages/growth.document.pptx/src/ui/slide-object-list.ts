@@ -217,8 +217,8 @@ export function mountSlideObjectList(app: Workbench, target: HTMLElement, slide:
     row.append(label, rename, lock, visibility);
     const restricted = restrictions.filter(([key]) => locks[key] === true);
     if (restricted.length) {
-      const detail = button(restricted.map(([, caption]) => local(caption)).join(' · '), event =>
-        app.popups.menu(event.currentTarget as HTMLElement, restricted.map(([key, , unlock]) => ({
+      const detail = button(restricted.map(([, caption]) => local(caption)).join(' · '), () =>
+        app.popups.menu(detail, restricted.map(([key, , unlock]) => ({
           label: local(unlock), icon: 'lock-open', run: () => app.act(() => native('setShapeLocks', { locks: { [key]: false } })),
         }))), undefined, 'office-slide-lock-detail');
       detail.setAttribute('aria-haspopup', 'menu');

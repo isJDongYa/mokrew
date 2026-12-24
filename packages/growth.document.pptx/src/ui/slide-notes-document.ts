@@ -42,5 +42,5 @@ export function slideNotesDocument(title: string, slides: SlideNotes[], summary:
     'word/document.xml': encoder.encode(`<w:document xmlns:w="${word}"><w:body>${paragraph(title, 'Heading1')}${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080" w:header="480" w:footer="480" w:gutter="0"/></w:sectPr></w:body></w:document>`),
     'word/styles.xml': encoder.encode(`<w:styles xmlns:w="${word}">${heading(1, 36)}${heading(2, 30)}${heading(3, 24)}</w:styles>`),
   });
-  return new Blob([entries.buffer as ArrayBuffer], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+  return new Blob([new Uint8Array(entries)], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }

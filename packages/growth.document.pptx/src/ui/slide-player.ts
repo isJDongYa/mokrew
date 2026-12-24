@@ -1,5 +1,5 @@
 import { button, element, updateIconButton } from '@mokrew/workbench/ui/elements';
-import { itemAt, strings, isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { isObject, itemAt, strings, isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 import type { SlideEditorCursor, SlideEditorHost } from './slide-editor-host.js';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
@@ -496,7 +496,9 @@ export function createSlidePlayer(deck: SlideEditorHost, cursor: SlideEditorCurs
           const actions = targets.map((target, index) => () => play(target, authoredDelay + (index ? index * (byParagraph ? duration : interval) : 0)));
           events.set(key, actions);
           frame.addEventListener(slideMediaReady, event => {
-            const { media, signal } = (event as CustomEvent<{ media: HTMLMediaElement; signal: AbortSignal }>).detail;
+            if (!('detail' in event) || !isObject(event.detail)) return;
+            const { media, signal } = event.detail;
+            if (!(media instanceof HTMLMediaElement) || !(signal instanceof AbortSignal)) return;
             const trim = obj(bookmark.shape.mediaTrim);
             observeSlideMediaBookmark(media, bookmark.timeMs, AbortSignal.any([signal, playback]), () => {
               history.run(key, actions);
@@ -715,7 +717,7 @@ export function createSlidePlayer(deck: SlideEditorHost, cursor: SlideEditorCurs
       if (kiosk && event.key !== 'Escape') { event.preventDefault(); return }
       if (event.defaultPrevented || event.isComposing || navigation.onKey(event)) return;
       if (event.key === 'Escape') { event.preventDefault(); if (pens.escape()) return; if (parentShow) switchShow(); else closeShow(); return }
-      const target = event.target as Element | null;
+      const target = event.target instanceof Element ? event.target : null;
       if (target?.closest?.('select, input, textarea, [contenteditable=true]') || event.altKey) return;
       const key = event.key.toLowerCase();
       if (event.ctrlKey || event.metaKey) {

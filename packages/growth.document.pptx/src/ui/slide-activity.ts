@@ -24,7 +24,7 @@ export function createSlideActivity(session: SlideEditorHost, cursor: SlideEdito
   summary.hidden = activity.hidden = true;
   activity.setAttribute('role', 'status');
   const dirty = element('span', 'slide-dirty-status');
-  const drafts = button(local(['恢复文字草稿', 'Recover text drafts']), event => recovery.show(event.currentTarget as HTMLElement),
+  const drafts = button(local(['恢复文字草稿', 'Recover text drafts']), () => recovery.show(drafts),
     'rotate-ccw', 'slide-draft-status');
   dirty.setAttribute('role', 'status');
   dirty.textContent = local(['未保存', 'Unsaved']);

@@ -62,6 +62,9 @@ export async function slideSvgPaintTargets(source: Uint8Array, paint: SlideSvgPa
 }
 
 function resolvePaint(root: SVGSVGElement, win: Window, ordinals: Map<SVGElement, number>, paint: SlideSvgPaint): number[] {
+  // The SVG lives in a separate preview document. Use its own constructor
+  // when visiting children, including descendants of referenced symbols.
+  const Svg = root.ownerDocument.defaultView?.SVGElement ?? SVGElement;
   const selected = new Set<SVGElement>();
   const protectedNodes = new Set<SVGElement>();
   const ids = new Map<string, SVGElement | undefined>();
@@ -78,7 +81,7 @@ function resolvePaint(root: SVGSVGElement, win: Window, ordinals: Map<SVGElement
       const target = reference(node);
       if (target) reserve(target);
     }
-    for (const child of node.children as HTMLCollectionOf<SVGElement>) reserve(child);
+    for (const child of node.children) if (child instanceof Svg) reserve(child);
   }
   for (const node of root.querySelectorAll<SVGElement>('clipPath,mask,marker,pattern,linearGradient,radialGradient,filter')) reserve(node);
 
@@ -88,7 +91,7 @@ function resolvePaint(root: SVGSVGElement, win: Window, ordinals: Map<SVGElement
     const style = win.getComputedStyle(node);
     if (style.display === 'none' || Number(style.opacity) === 0) return;
     if ((geometry.has(name) || name === 'use') && style.visibility === 'visible') list.push(node);
-    for (const child of node.children as HTMLCollectionOf<SVGElement>) visibleGeometry(child, list);
+    for (const child of node.children) if (child instanceof Svg) visibleGeometry(child, list);
   }
 
   const fillable = (node: SVGElement, style: CSSStyleDeclaration) => node.localName !== 'line'
@@ -96,7 +99,7 @@ function resolvePaint(root: SVGSVGElement, win: Window, ordinals: Map<SVGElement
   const eligible = (node: SVGElement, style: CSSStyleDeclaration) => paint.channel === 'fill' ? fillable(node, style)
     : Number(style.strokeOpacity) > 0 && (style.stroke !== 'none' || fillable(node, style));
 
-  function scopeProperties(parent: SVGElement, properties: readonly (readonly [string, string])[], run: () => void) {
+  function scopeProperties(parent: Element & ElementCSSInlineStyle, properties: readonly (readonly [string, string])[], run: () => void) {
     const original = parent.getAttribute('style');
     for (const [name, value] of properties) parent.style.setProperty(name, value, 'important');
     try { run(); } finally {
@@ -112,7 +115,7 @@ function resolvePaint(root: SVGSVGElement, win: Window, ordinals: Map<SVGElement
   let instances = 0;
   function inspectInstance(use: SVGElement) {
     const target = reference(use);
-    const parent = target?.parentElement as SVGElement | null | undefined;
+    const parent = target?.parentElement;
     if (!target || !parent || activeReferences.has(target) || activeReferences.size >= 64) return;
     if (++instances > 2048) throw new RangeError('SVG picture has too many instances to recolor');
     const host = win.getComputedStyle(use);
@@ -123,7 +126,7 @@ function resolvePaint(root: SVGSVGElement, win: Window, ordinals: Map<SVGElement
       scopeProperties(parent, inherited, () => {
         const branches: SVGElement[] = [];
         if (target.localName === 'symbol') {
-          for (const child of target.children as HTMLCollectionOf<SVGElement>) visibleGeometry(child, branches);
+          for (const child of target.children) if (child instanceof Svg) visibleGeometry(child, branches);
         } else visibleGeometry(target, branches);
         const leaves = branches.filter(node => node.localName !== 'use');
         const candidates = new Set(leaves.filter(node => eligible(node, win.getComputedStyle(node))));

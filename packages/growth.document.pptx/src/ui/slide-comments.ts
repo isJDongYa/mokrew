@@ -300,8 +300,8 @@ export function mountSlideComments(app: Workbench, root: HTMLElement, slides: re
     }
     if (editable) {
       const write = (kind: string, more: Fields = {}) => app.act(() => actions.write({ kind, slideId, commentId, ...more }));
-      const more = button(local(['更多批注操作', 'More comment actions']), event => {
-        const anchor = event.currentTarget as HTMLElement;
+      const more = button(local(['更多批注操作', 'More comment actions']), () => {
+        const anchor = more;
         const position = anchor.getBoundingClientRect();
         const items: MenuAction[] = [];
         if (modern && !closed) items.push({ label: local(['回复批注', 'Reply to comment']), icon: 'reply',

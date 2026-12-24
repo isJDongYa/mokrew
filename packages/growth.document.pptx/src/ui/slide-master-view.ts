@@ -361,7 +361,7 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
           card.append(heading, body, palette);
           item.replaceChildren(element('span', '', checked ? '✓' : ''), card, element('span', '', label));
           const sample = () => {
-            selection.preview?.(card.cloneNode(true) as HTMLElement);
+            selection.preview?.(card.ownerDocument.importNode(card, true));
             preview(checked ? undefined : { masterPartPath, themePartPath: theme.partPath,
               ...(component === 'theme' ? {} : { component }) });
           };
@@ -372,7 +372,7 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
           return item;
         });
         list.addEventListener('keydown', event => {
-          const i = items.indexOf(document.activeElement as HTMLButtonElement);
+          const i = items.findIndex(node => node === document.activeElement);
           const target = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: items.length - 1 }[event.key];
           if (target === undefined) return;
           event.preventDefault();

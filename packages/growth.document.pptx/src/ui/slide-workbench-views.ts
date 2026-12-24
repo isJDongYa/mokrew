@@ -265,7 +265,7 @@ export function openSlideSorter(app: Workbench, options: {
       for (const { target, isIntersecting } of changes) {
         if (!isIntersecting || target.closest('.office-slide-sorter-cards[hidden]')) continue;
         painted.unobserve(target);
-        const index = Number((target as HTMLElement).dataset.sorterIndex);
+        const index = Number(target.getAttribute('data-sorter-index') ?? undefined);
         if (!target.childElementCount && Number.isInteger(index)) target.append(options.render(index));
       }
     }, { root: grid, rootMargin: '120px' });

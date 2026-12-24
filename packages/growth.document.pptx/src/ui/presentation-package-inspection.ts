@@ -1,3 +1,4 @@
+import { tableKeys } from '@mokrew/contracts/field-values';
 import { choice, either, finite, flag, list, nullable, optional, reader, shape, strings, text, valuesOf } from '@mokrew/contracts/response-checks';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -139,7 +140,8 @@ export function openPresentationPackageInspection(app: Workbench, scope: Fields,
   const remove = () => { lifetime.abort(); dialog.remove() };
   parent.addEventListener('abort', remove, { once: true });
   dialog.addEventListener('close', () => { parent.removeEventListener('abort', remove); remove() }, { once: true });
-  const tabs = (Object.entries(sections) as [Section, Caption][]).map(([access, caption]) => {
+  const tabs = tableKeys(sections).map(access => {
+    const caption = sections[access];
     const tab = button(local(caption), () => { section = access; query.value = ''; void load() }, undefined, 'text-button');
     tab.dataset.presentationPackageSection = access;
     nav.append(tab);

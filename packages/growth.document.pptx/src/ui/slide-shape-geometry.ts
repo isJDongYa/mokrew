@@ -1,7 +1,7 @@
 import { lineMarker, svg } from '@mokrew/document/ui/office-svg';
 import { isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { pptxBayer as bayer, pptxHatchPaths as hatchPaths } from '@mokrew/pptx-shared/pptx-table-style';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { hasKey, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { slideGradientPaint } from './slide-gradient.js';
 
@@ -149,7 +149,7 @@ export function slideShapeGeometry(shape: Fields, effectiveFill: Fields, pointSi
   for (const path of paths) {
     const outline = svg('path', { d: stringValue(path.d) });
     const fillMode = stringValue(path.fill);
-    const tint = shade[fillMode as keyof typeof shade];
+    const tint = hasKey(shade, fillMode) ? shade[fillMode] : undefined;
     outline.style.fill = fillMode === 'none' ? 'none'
       : tint && fill.startsWith('#') ? 'color-mix(in srgb, ' + fill + ', ' + tint[0] + ' ' + tint[1] + '%)' : fill;
     if (path.stroke !== false && stroke !== 'none') {

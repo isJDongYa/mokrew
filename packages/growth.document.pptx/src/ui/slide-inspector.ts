@@ -208,7 +208,8 @@ export function createSlideInspector(cursor: SlideEditorCursor, host: InspectorH
           const slideId = text(current.id);
           const shapeId = useSelection && cursor.shapes.length === 1 ? cursor.shapes[0] : undefined;
           if (!slideId || useSelection && (!shapeId || !slideTargets(list(current.elements)).some(({ shape }) => shape.id === shapeId))) return;
-          composeSlideComment(app, event.currentTarget as HTMLElement, slideId, { shapeId }, cursor.edit);
+          if (!(event.currentTarget instanceof HTMLElement)) return;
+          composeSlideComment(app, event.currentTarget, slideId, { shapeId }, cursor.edit);
         }, 'message-square-plus');
         const page = add(['新建页批注', 'New slide comment']);
         const object = add(['为所选对象添加批注', 'Comment on selected object'], true);

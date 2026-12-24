@@ -52,7 +52,8 @@ export function showPens(stage: HTMLElement, local:(caption: Caption)=>string, s
     const data=page();
     if (layer.style.visibility==='hidden') return;
     for (let i=data.strokes.length-1;i>=0;i--) {
-      const mark=layer.children[i] as SVGGeometryElement;
+      const mark=layer.children[i];
+      if (!(mark instanceof SVGGeometryElement)) continue;
       const inverse=mark.getScreenCTM()?.inverse();
       if (!inverse) continue;
       for (const [dx,dy] of [[0,0],[3,0],[-3,0],[0,3],[0,-3]] as const) {
@@ -126,19 +127,19 @@ export function showPens(stage: HTMLElement, local:(caption: Caption)=>string, s
   // Image and path geometry stays in slide units until the final local zoom.
   function moveFocus(marker: HTMLElement,surface: HTMLElement,x:number,y:number) {
     if (mode!=='magnifier') return;
-    let copy=marker.firstElementChild as HTMLElement|null;
-    if (!copy) {
-      copy=surface.cloneNode(true) as HTMLElement;
+    const existing = marker.firstElementChild;
+    const copy = existing instanceof HTMLElement ? existing : surface.ownerDocument.importNode(surface, true);
+    if (copy !== existing) {
       copy.inert=true;
       copy.classList.add('office-show-lens-copy');
       copy.querySelector('.office-slide-focus-marker')?.remove();
       // An inert audio or video can still play. Snapshot its pixels instead.
       copy.querySelectorAll('audio').forEach(audio=>audio.remove());
       const originals=surface.querySelectorAll<HTMLVideoElement|HTMLCanvasElement>('video,canvas');
-      copy.querySelectorAll('video,canvas').forEach((item,i)=>{
+      copy.querySelectorAll<HTMLVideoElement | HTMLCanvasElement>('video,canvas').forEach((item,i)=>{
         const canvas=marker.ownerDocument.createElement('canvas');
         canvas.className=item.className;
-        canvas.style.cssText=(item as HTMLElement).style.cssText;
+        canvas.style.cssText=item.style.cssText;
         const source=itemAt(originals, i);
         canvas.width='videoWidth' in source?source.videoWidth:source.width;
         canvas.height='videoHeight' in source?source.videoHeight:source.height;

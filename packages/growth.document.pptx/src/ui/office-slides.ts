@@ -37,7 +37,7 @@ import { slideTextOutlineWidth } from './slide-text-paint.js';
 import { slideShapeOutline } from './slide-shape-outline.js';
 import { type SlideColor } from './slide-color-picker.js';
 import { pptxPlaceholderContent, type PptxPlaceholderContent } from '@mokrew/pptx-shared/pptx-placeholders';
-import { itemAt, isList, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { tableKeys, itemAt, isList, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import { encodeBase64, type Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption, OfficeTab } from '@mokrew/document/ui/office-ribbon';
@@ -189,7 +189,7 @@ function openTransitionGallery(anchor: HTMLElement, tools: OfficeView['tools'], 
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
     const available = cards.filter(card => !card.hidden);
-    const here = available.indexOf(document.activeElement as HTMLButtonElement);
+    const here = available.findIndex(node => node === document.activeElement);
     const column = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
     const offset = { ArrowLeft:-1, ArrowRight:1, ArrowUp:-column, ArrowDown:column }[event.key] ?? 0;
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? available.length - 1 : Math.max(0, Math.min(available.length - 1, here + offset));
@@ -2379,7 +2379,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
             ['notesView', ['备注页', 'Notes page']], ['outlineView', ['大纲', 'Outline']],
             ['sldThumbnailView', ['缩略图', 'Thumbnails']], ['sldMasterView', ['幻灯片母版', 'Slide master']],
             ['notesMasterView', ['备注母版', 'Notes master']], ['handoutView', ['讲义母版', 'Handout master']],
-          ] as [string,Caption][]).map(([lastView,label]) => ({
+          ] satisfies [string,Caption][]).map(([lastView,label]) => ({
             label: tools.label(['文件默认视图 · '+label[0], 'File view · '+label[1]]),
             checked: viewProperties.lastView === lastView, checkedRole: 'menuitemradio' as const,
             run: () => runCommand({kind:'presentation.setViewProperties',lastView}),
@@ -2674,7 +2674,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
           run: () => exportPictures(anchor, 'rename') },
         { label: tools.label(['压缩体积','Compress to size']), disabled: !canRasterEdit,
           run: () => canvas.compressPictures(slideId, keys.map(stringValue), true) },
-        ...(Object.keys(pictureModes) as AdjustmentMode[]).map(mode => ({
+        ...tableKeys(pictureModes).map(mode => ({
           label: tools.label(pictureModes[mode]),
           disabled: !canRasterEdit || mode === 'turn' && target.shapes.some(item => object(item.locks).noRot === true),
           run: () => tools.app.act(() => canvas.adjustPictures(slideId, target.shapes, mode)),
@@ -3106,8 +3106,8 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       const supported = Boolean(appearance.plot);
       const chartEdit = (kind: string, fields: Fields) => runCommand(shapeCommand(kind,fields));
       const labelPositions: OfficeOption[] = [['ctr',['居中','Center']], ...(appearance.plot === 'column'
-        ? [['outEnd',['外侧末端','Outside end']],['inEnd',['内侧末端','Inside end']],['inBase',['内侧基部','Inside base']]] as OfficeOption[]
-        : [['t',['上方','Above']],['b',['下方','Below']],['l',['左侧','Left']],['r',['右侧','Right']]] as OfficeOption[])];
+        ? [['outEnd',['外侧末端','Outside end']],['inEnd',['内侧末端','Inside end']],['inBase',['内侧基部','Inside base']]] satisfies OfficeOption[]
+        : [['t',['上方','Above']],['b',['下方','Below']],['l',['左侧','Left']],['r',['右侧','Right']]] satisfies OfficeOption[])];
       const presentationSeries = records(appearance.series);
       const markerChoices: OfficeOption[] = [
         ['circle',['圆形','Circle']],['triangle',['三角形','Triangle']],['diamond',['菱形','Diamond']],
@@ -3135,7 +3135,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         const pointIndex = slideValues(indices)?.[index] ?? index;
         const name = (stringValue(item.name) || 'Series ' + (numeric(item.index)+1)) + ' · '
           + (isList(item.categories) ? stringValue(slideValues(item.categories)?.[index]) : String(index+1));
-        return [String(item.index) + ':' + pointIndex,[name,name]] as OfficeOption;
+        return [String(item.index) + ':' + pointIndex,[name,name]] satisfies OfficeOption;
       }) : []);
       const axisTitle = (axis: 'category' | 'value', caption: Caption) => tools.form(caption,'type',[
         field('text',['标题内容','Title text'],stringValue(titles[axis])),
@@ -3211,7 +3211,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
             && layout.width === .65 && layout.height === .48 ? 'compact' : 'manual',
           [['automatic',['自动布局','Automatic']],['compact',['紧凑绘图区','Compact plot']],
             ...(appearance.layout && !(layout.x === .20 && layout.y === .25 && layout.width === .65 && layout.height === .48)
-              ? [['manual',['手动布局','Manual layout']] as OfficeOption] : [])],
+              ? [['manual',['手动布局','Manual layout']] satisfies OfficeOption] : [])],
           supported ? mode => chartEdit('setChartLayout',{mode}) : undefined),
           tools.select(['图表预设样式','Chart style preset'],stringValue(appearance.style),[
             ['10',['样式 10 · 实色','Style 10 · Solid']],['26',['样式 26 · 渐变','Style 26 · Gradient']],

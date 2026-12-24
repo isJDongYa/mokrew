@@ -211,9 +211,11 @@ export function mountSlidePages(app: Workbench, viewport: HTMLElement, toolbar: 
       for (const mounted of Array.from(stack.children)) {
         if (mounted === view || !(mounted instanceof HTMLElement)) continue;
         if (mounted.contains(viewport.ownerDocument.activeElement)) viewport.focus({ preventScroll: true });
-        const page = options.slideWorkspace ? mounted.firstElementChild as HTMLElement : mounted;
-        observer.unobserve(page);
-        cancel(page, true);
+        const page = options.slideWorkspace ? mounted.firstElementChild : mounted;
+        if (page instanceof HTMLElement) {
+          observer.unobserve(page);
+          cancel(page, true);
+        }
         mounted.remove();
       }
       if (view && view.parentElement !== stack) stack.append(view);

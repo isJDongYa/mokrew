@@ -199,9 +199,8 @@ export function mountSlideScene(surface:HTMLElement, size:{width:number;height:n
         node.setAttribute('aria-label', text(shape.name) || local(['内容占位符', 'Content placeholder']));
         for (const kind of kinds) {
           const { caption, icon: glyph } = slideContentInsertions[kind];
-          const insert = button(local(['在占位符中插入' + caption[0], 'Insert ' + caption[1].toLowerCase() + ' into placeholder']), event => {
-            const anchor = event.currentTarget as HTMLButtonElement;
-            bind?.insert(target, anchor, kind);
+          const insert = button(local(['在占位符中插入' + caption[0], 'Insert ' + caption[1].toLowerCase() + ' into placeholder']), () => {
+            bind?.insert(target, insert, kind);
           }, glyph);
           insert.dataset.slidePlaceholderInsert = kind;
           actions.append(insert);

@@ -79,7 +79,8 @@ export function presentationSystemMenu(app:Workbench,host:HTMLElement,context:Co
       const view=(zh:string,en:string,id:string=en)=>route(local(zh,en),'view',id);
       const align=(zh:string,en:string,id=en)=>route(local(zh,en),'home',id,true,undefined,true);
       const baseline=(zh:string,en:string,value:string)=>{
-        const control=commands('home').controls.get('Font alignment') as HTMLSelectElement|undefined;
+        const field=commands('home').controls.get('Font alignment');
+        const control=field instanceof HTMLSelectElement ? field : undefined;
         return action(local(zh,en),()=>{
           if(!control||control.disabled)return;
           control.value=value;

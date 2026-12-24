@@ -161,7 +161,7 @@ export function mountSlideThumbnailDrag(app: Workbench, pane: HTMLElement, signa
       preview.dataset.slideDragCount = String(ids.length);
       preview.setAttribute('aria-hidden', 'true');
       preview.inert = true;
-      const picture = thumbnail.cloneNode(true) as HTMLElement;
+      const picture = thumbnail.ownerDocument.importNode(thumbnail, true);
       picture.removeAttribute('id');
       for (const node of picture.querySelectorAll('[id]')) node.removeAttribute('id');
       const count = element('span', 'office-slide-drag-count', String(ids.length));
