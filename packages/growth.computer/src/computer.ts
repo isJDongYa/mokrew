@@ -88,7 +88,7 @@ export class ComputerUse implements ToolSource {
   private readonly windowLists = new Map<string, { turn: string; windows: Map<string, WindowTarget> }>();
   private readonly incarnation = randomUUID();
   private work: Promise<unknown> = Promise.resolve();
-  private capabilities?: { status: Data; expires: number };
+  private capabilities: { status: Data; expires: number } | undefined;
   private changingPermissions = false;
 
   constructor(private readonly driver: Driver, private readonly tools: Pick<ToolKit, 'plan' | 'scope'>,

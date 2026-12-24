@@ -1,4 +1,4 @@
-import { strings, stringFields, isObject, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, strings, stringFields, isObject, isList } from '@mokrew/contracts/field-values';
 import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import { randomUUID } from 'node:crypto';
 import { ProtocolError, SdkErrorCode, SdkHttpError, type ElicitResult } from '@modelcontextprotocol/client';
@@ -82,7 +82,7 @@ function credentialIds(config: McpServer): string[] {
 
 export class Mcp {
   private readonly instances = new Map<string, Instance>();
-  private warming?: Promise<void>;
+  private warming: Promise<void> | undefined;
   private readonly listeners = new Set<() => void>();
   private readonly interactions = new Map<string, { view: Interaction; finish(result: ElicitResult): void }>();
   private readonly closing = new AbortController();
@@ -126,7 +126,7 @@ export class Mcp {
     const status: ServerStatus = fixedStatus(config) ?? instance?.status ?? 'disconnected';
     const displayUrl = url && this.redact(config, url);
     const displayArgs = args?.map(value => this.redact(config, value));
-    return { id, title, transport, version, url: displayUrl, command, args: displayArgs, cwd, revision: digest(config.revision),
+    return omitUndefined({ id, title, transport, version, url: displayUrl, command, args: displayArgs, cwd, revision: digest(config.revision),
       enabled: enabled !== false, timeout, oauth, oauthClientId, includeTools, excludeTools, readOnlyTools,
       headerNames: Object.keys(config.headers ?? {}), envNames: Object.keys(config.environment ?? {}),
       hasCredential: Boolean(config.secret || config.oauthRef || Object.keys(config.headers ?? {}).length),
@@ -135,7 +135,7 @@ export class Mcp {
       capabilities: instance?.connection?.client.getServerCapabilities(),
       tools: instance?.valid ? instance.tools.filter(item => this.toolEnabled(config, item.remote.name)).length : 0,
       unavailableTools: instance?.rejected ?? [], error: instance?.error,
-    };
+    });
   }
 
   list() {
@@ -227,7 +227,7 @@ export class Mcp {
   private async retire(instance: Instance) {
     if (this.instances.get(instance.registration.id) === instance) this.instances.delete(instance.registration.id);
     const connection = instance.connection;
-    instance.connection = undefined;
+    delete instance.connection;
     instance.lifetime.abort(new Error('MCP 连接已更新或关闭'));
     await Promise.allSettled([connection?.close(), instance.job]);
   }
@@ -281,7 +281,7 @@ export class Mcp {
       },
       closed: () => {
         if (!this.current(instance)) return;
-        instance.connection = undefined;
+        delete instance.connection;
         instance.status = 'disconnected';
         instance.valid = false;
         this.emit();
@@ -327,7 +327,7 @@ export class Mcp {
     instance.rejected = compiled.rejected;
     instance.valid = stamp === instance.changed;
     instance.status = 'ready';
-    instance.error = undefined;
+    delete instance.error;
     instance.failures = 0;
     instance.retryAt = 0;
     instance.expires = Date.now() + (typeof result.ttlMs === 'number' ? Math.min(result.ttlMs, 300_000) : 60_000);
@@ -356,11 +356,11 @@ export class Mcp {
     active.job = this.refresh(active).catch(async (error: unknown) => {
       this.failed(active, error);
       const connection = active.connection;
-      active.connection = undefined;
+      delete active.connection;
       if (connection) await connection.close().catch(() => {});
       if (error instanceof StaleToolError) throw error;
       throw new Error(this.redact(active.registration, errorText(error)), { cause: error });
-    }).finally(() => { active.job = undefined });
+    }).finally(() => { delete active.job });
     return active.job;
   }
 
@@ -483,14 +483,14 @@ export class Mcp {
         const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
         if (this.current(instance) && (instance.authentication || /HTTP 404|returned 404|sending message.*404/iu.test(errorText(error)))) {
           const connection = instance.connection;
-          instance.connection = undefined;
+          delete instance.connection;
           await connection.close().catch(() => {});
           this.failed(instance, error);
         }
         const safe = new Error(this.redact(instance.registration, errorText(error)), { cause: error });
         if (code === SdkErrorCode.RequestTimeout) safe.name = 'TimeoutError';
         throw safe;
-      } finally { instance.inputContext = undefined }
+      } finally { delete instance.inputContext }
     });
     instance.queue = job;
     return this.waitFor(job, signal);

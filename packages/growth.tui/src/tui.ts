@@ -153,26 +153,26 @@ class Tui {
   private remoteOffline = false;
   private readonly treeCache = new Map<TreePage, TreeCache>();
   private view?: View;
-  private referenceView?: View;
-  private editing?: Editing;
-  private openingField?: string;
-  private pageFocus?: string;
-  private preferenceTimer?: ReturnType<typeof setTimeout>;
+  private referenceView: View | undefined;
+  private editing: Editing | undefined;
+  private openingField: string | undefined;
+  private pageFocus: string | undefined;
+  private preferenceTimer: ReturnType<typeof setTimeout> | undefined;
   private serial = Promise.resolve();
-  private snapshotRequest?: Promise<void>;
+  private snapshotRequest: Promise<void> | undefined;
   private stopped = false;
   private exit?: () => void;
-  private pending?: 'sending' | 'stopping';
-  private steerTurnId?: string;
+  private pending: 'sending' | 'stopping' | undefined;
+  private steerTurnId: string | undefined;
   private checkingReferences = 0;
   private status = '';
   private statusTone: 'danger' | 'warning' | 'muted' = 'muted';
   private statusTimer?: ReturnType<typeof setTimeout>;
   private readonly diagnostics = new SessionDiagnosticView();
   private localAccount?: AccountStatus;
-  private retryAttempt?: { session: string; turnId: string; requestId: string };
-  private resumeEditing?: string;
-  private mcpInputShown?: string;
+  private retryAttempt: { session: string; turnId: string; requestId: string } | undefined;
+  private resumeEditing: string | undefined;
+  private mcpInputShown: string | undefined;
   private nextLayer = 0;
 
   constructor(readonly client: Client, private data: Snapshot, readonly path: string, drafts: WorkbenchRecord[],
@@ -1282,7 +1282,7 @@ class Tui {
     command.editor.value = value;
     command.editor.setCursor(value.length);
     command.selection.id = undefined;
-    command.error = undefined;
+    delete command.error;
   }
 
   private async command(palette: CommandPalette, candidate?: string): Promise<void> {
@@ -1533,7 +1533,7 @@ class Tui {
     const previous = editor.value;
     if (editor.edit(input, false) && editor.value !== previous) {
       selection.id = undefined;
-      palette.error = undefined;
+      delete palette.error;
     }
   }
 
@@ -1739,7 +1739,7 @@ class Tui {
     return rows;
   }
 
-  private activityTimer?: ReturnType<typeof setTimeout>;
+  private activityTimer: ReturnType<typeof setTimeout> | undefined;
 
   private activity(session?: Session): string {
     if (!session) return '';
@@ -2023,7 +2023,7 @@ class Tui {
     const headerHeight = rows >= (session ? 6 : 8) ? 2 : 1;
     const content = { x: Math.floor((columns - limit) / 2) + margin, y: headerHeight, width: limit - margin * 2,
       height: rows - headerHeight - 1 };
-    if (this.preference.page === 'conversation' && !current && this.preference.session) this.preference.session = undefined;
+    if (this.preference.page === 'conversation' && !current && this.preference.session) delete this.preference.session;
     const page = this.preference.page;
     const label = pageLabels.find(([id]) => id === page);
     if (!label) return;
@@ -2142,7 +2142,7 @@ class Tui {
     modal.list(layer.id, list, items, pages, '', region => this.horizontal(region));
     if (status) modal.text(list.x, area.y + area.height - 2, status, list.width, 'muted');
     modal.finish(layer.preferred, active, active ? this.pageFocus : undefined);
-    layer.preferred = undefined;
+    delete layer.preferred;
     return modal;
   }
 

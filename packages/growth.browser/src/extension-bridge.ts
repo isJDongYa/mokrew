@@ -63,7 +63,7 @@ export class ExtensionBridge {
         timer = setTimeout(resolve, 12_000);
       }), signal);
       return queued();
-    } finally { peer.waiting = undefined; clearTimeout(timer); }
+    } finally { delete peer.waiting; clearTimeout(timer); }
   }
   reply(id: string, message: unknown): void {
     const reply = obj(message);

@@ -37,7 +37,7 @@ function canonical(path: string, files: Pick<FileEnvironment, 'realpathSync'>): 
 export class ToolKit {
   private readonly tools = new Map<string, Tool>();
   private readonly sources = new Set<ToolSource>();
-  onOutput?: (context: ToolContext, channel: 'stdout' | 'stderr', chunk: Buffer) => void;
+  onOutput: ((context: ToolContext, channel: 'stdout' | 'stderr', chunk: Buffer) => void) | undefined;
 
   constructor(private readonly store: Store, readonly catalog: Pick<Catalog, 'workspace'>,
     readonly resources: Pick<Resources, 'create' | 'capture'>,

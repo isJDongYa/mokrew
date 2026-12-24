@@ -159,7 +159,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
   const form = (caption: Caption, glyph: string, fields: OfficeField[], run: Parameters<typeof tools.form>[3]) =>
     tools.form(caption, glyph, fields, run, 'position');
   const dispatch = (kind: string, fields: Fields, pageNumber = target.page) => tools.dispatch({ operation: kind, pageNumber, ...fields });
-  const field = (id: string, label: Caption, value = '', type = 'text', options?: OfficeOption[]): OfficeField => ({ id, label, value, type, options });
+  const field = (id: string, label: Caption, value = '', type = 'text', options?: OfficeOption[]): OfficeField => ({ id, label, value, type, ...(options && { options }) });
   const annotation = object(target.annotation);
   const subtype = stringValue(annotation.subtype);
   const selected = pdfEditableAnnotation(annotation);

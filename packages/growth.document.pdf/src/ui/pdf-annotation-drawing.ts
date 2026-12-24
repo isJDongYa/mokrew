@@ -263,7 +263,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
       work.pointer = event.pointerId;
       work.origin = { x:event.clientX, y:event.clientY };
       work.dragging = false;
-      work.last=undefined;
+      delete work.last;
     }
     append(work.calibration && event.altKey && target.snap ? target.snap(target.point) : inkPoint(target.point,event));
     if (multiPoint(work.mode)) {
@@ -349,7 +349,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
     if (event.key === 'Escape') end(true);
     else if (event.key==='Backspace') {
       work.points.pop();
-      if (!work.points.length) { work.target=undefined; overlay.remove(); hint.remove() }
+      if (!work.points.length) { delete work.target; overlay.remove(); hint.remove() }
       else { hint.textContent=labels.instructions; paint(work.points) }
     } else finish();
   }, { capture: true, signal });

@@ -186,7 +186,7 @@ function revealActiveTab(strip: HTMLElement): void {
 
 export type { Popups } from './dom.js';
 export class Workbench {
-  documents?: typeof import('@mokrew/growth.documents/ui');
+  documents: typeof import('@mokrew/growth.documents/ui') | undefined;
 
   private rememberWorkbook(tab: Tab) {
     if (workbookTab(tab) && tab.localFile && !tab.readOnly) {
@@ -194,33 +194,33 @@ export class Workbench {
     }
   }
   private token = '';
-  private timer?: number;
-  private noticeError?: Error;
-  private updating?: Promise<void>;
+  private timer: number | undefined;
+  private noticeError: Error | undefined;
+  private updating: Promise<void> | undefined;
   private refreshAgain = false;
   private eventSignal?: AbortController;
   private readonly fileObserver = crypto.randomUUID();
   private readonly pptxEditors = new Map<string, string>();
   private pptxNavigation = 0;
-  private cancelPptxOpen?: () => void;
+  private cancelPptxOpen: (() => void) | undefined;
   private readonly pptxOpenFailures = new WeakSet<Error>();
-  private pptxOpenNotice?: number;
+  private pptxOpenNotice: number | undefined;
   private readonly fileObservers = new Map<HTMLElement, FileObservation[]>();
-  private observationTimer?: number;
+  private observationTimer: number | undefined;
   private observationRegistration = '';
   private observing = Promise.resolve();
   private offline = false;
-  private clientScope?: string;
+  private clientScope: string | undefined;
   private target?: RuntimeConnection['target'];
   private desktopLocal = false;
-  officeWindow?:OfficeWindow<Tab>;
+  officeWindow:OfficeWindow<Tab> | undefined;
   wordWindows:WordWindow[]=[];
   private wordBinding='';
   private movingWord=false;
   get sheetWindow(){return this.officeWindow?.kind==='sheet'?this.officeWindow:undefined}
   private openingFiles = Promise.resolve();
   localRuntime = false;
-  private browserHostToken?: string;
+  private browserHostToken: string | undefined;
   get nativeBrowser() { return Boolean(!this.target && this.browserHostToken && window.mokrew?.presentBrowser) }
   private get entry() { return window.mokrew ? 'desktop' : 'web' }
   async licenseAction(request: Record<string,unknown>, signal: AbortSignal) {
@@ -243,20 +243,20 @@ export class Workbench {
   }
   state?: Snapshot;
   readonly sessionDiagnostics = new SessionDiagnosticView();
-  private composerScope?: string;
+  private composerScope: string | undefined;
   private layout: WindowLayout = graphicalLayout();
   private content: WindowContent = { editors: {} };
   language: Language = initialLanguage();
   theme: 'dark' | 'light' = initialTheme();
   private themePreference: Preferences['theme'] = this.theme;
   readonly account = new AccountControl(this);
-  private railMore?: ReturnType<typeof createRailMore>;
+  private railMore: ReturnType<typeof createRailMore> | undefined;
   private railKey = '';
   private readonly railControls = new Map<WindowKind, HTMLButtonElement>();
   private readonly initialFonts = readTypography({ conversationSize: Number(retained('mokrew-conversation-size') ?? defaultAppearance.conversationSize) });
   private savedFonts = this.initialFonts;
   private typography = this.initialFonts;
-  private pendingFonts?: Promise<void>;
+  private pendingFonts: Promise<void> | undefined;
   private fontRevision = 0;
   private editorModes: ReturnType<typeof readEditorModes> = {};
   private pendingEditorModes?: Promise<unknown>;
@@ -285,13 +285,13 @@ export class Workbench {
   private readonly storedValues = new Map<string, string>();
   private readonly pendingDrafts = new Map<string, number>();
   folds = new Set<string>();
-  private draggedWindow?: WindowKind;
-  private draggedFile?: string;
-  private preview?: HTMLElement;
-  private dividerDrag?: AbortController;
-  private management?: ReturnType<typeof createManagement>;
-  private managementReturn?: HTMLElement;
-  private restoreWordSettings?: () => void;
+  private draggedWindow: WindowKind | undefined;
+  private draggedFile: string | undefined;
+  private preview: HTMLElement | undefined;
+  private dividerDrag: AbortController | undefined;
+  private management: ReturnType<typeof createManagement> | undefined;
+  private managementReturn: HTMLElement | undefined;
+  private restoreWordSettings: (() => void) | undefined;
   private terminalShow = 0;
   private readonly terminalPopups = new Map<string, Window>();
   private compact = false;
@@ -897,7 +897,7 @@ export class Workbench {
     await window.mokrew?.fileWindowReady?.(this.localRuntime);
     this.offerGrowthRestart();
   }
-  private restartPrompt?: string;
+  private restartPrompt: string | undefined;
   private promptingRestart = false;
   offerGrowthRestart(manual = false): void {
     if (!this.state) return;
@@ -2785,7 +2785,7 @@ export class Workbench {
     }
     if (window === 'growth' && this.content.extension) {
       if (this.growthViews().some(view => view.resource === this.content.extension?.resource)) return this.content.extension;
-      this.content.extension = undefined;
+      delete this.content.extension;
     }
     return { type: window, name: this.windowLabel(window) };
   }

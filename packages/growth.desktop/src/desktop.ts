@@ -199,7 +199,7 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
     const {x,y,width,height}=area;
     if(action==='reset'){
       if(view.original)owner.setBounds(view.original);
-      view.original=undefined;
+      delete view.original;
       child.setBounds({x:x+Math.round(width*.22),y:y+45,width:Math.round(width*.66),height:Math.max(340,height-100)});
     }else if(action==='tile'||action==='stack'||action==='cascade'){
       view.original??=owner.getBounds();

@@ -277,7 +277,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     } catch (error) {
       await markInvalid(value);
       showFeedback(diagnosticMessage(error));
-    } finally { draft.pending = undefined; draft.update?.(); editorText.focus() }
+    } finally { delete draft.pending; draft.update?.(); editorText.focus() }
   }
 
   function setLongForm(active: boolean): void {
@@ -413,7 +413,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
       accepted();
       if (id) await app.refresh();
       else await app.openSentSession(result.sessionId, key, submittedFrom);
-    } finally { draft.pending = undefined; draft.update?.() }
+    } finally { delete draft.pending; draft.update?.() }
   }
 
   async function stopTurn(turnId: string): Promise<void> {
@@ -426,7 +426,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
       await app.refresh();
     } catch (error) {
       showFeedback(diagnosticMessage(error));
-    } finally { draft.pending = undefined; draft.update?.() }
+    } finally { delete draft.pending; draft.update?.() }
   }
 
   function showTurnActions(): void {

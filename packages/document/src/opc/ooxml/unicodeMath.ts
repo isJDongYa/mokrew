@@ -127,7 +127,7 @@ export function readUnicodeMath(source: string): MathSequence {
         sup = argument(depth + 1);
       }
     }
-    return { sub, sup };
+    return { ...(sub && { sub }), ...(sup && { sup }) };
   }
   function matrix(depth: number): MathTerm {
     while (space()) { /* Permit the Word AutoCorrect separator. */ }
@@ -174,7 +174,7 @@ export function readUnicodeMath(source: string): MathSequence {
     if (operators.has(value)) {
       const { sub, sup } = scriptArgs(depth + 1);
       if (!space()) throw new Error('Separate a UnicodeMath large operator from its operand with a space');
-      return { kind: 'operator', symbol: value, lower: sub, upper: sup, body: argument(depth + 1, true) };
+      return { kind: 'operator', symbol: value, ...(sub && { lower: sub }), ...(sup && { upper: sup }), body: argument(depth + 1, true) };
     }
     if (value === '□') return undefined;
     if (syntax.test(value) || words.has(value.slice(1)) || markToWord.has(value) || value === '█')

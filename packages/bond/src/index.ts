@@ -18,7 +18,7 @@ export class Endpoint<T extends object> {
   readonly description: EndpointDescription;
   readonly value: T;
   private readonly lifetime = new AbortController();
-  private permit?: ActivationPermit;
+  private permit: ActivationPermit | undefined;
   private validating = false;
   private unsubscribe?: () => void;
   private expiry?: ReturnType<typeof setTimeout>;

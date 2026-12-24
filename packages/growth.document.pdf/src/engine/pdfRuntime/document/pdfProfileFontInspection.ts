@@ -132,7 +132,7 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
                         const selected = value(settings,'Font');
                         if (isList(selected)) {
                             state.font = selected[0];
-                            state.fontName = undefined;
+                            delete state.fontName;
                         }
                         const mask = value(settings,'SMask');
                         scanForm(value(mask,'G'),resources,state);
@@ -141,8 +141,8 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
                         const pattern = value(value(resources,'Pattern'),pdfNameValue(operands.at(-1)));
                         if (operator === 'scn') state.fillPattern = pattern;
                         else state.strokePattern = pattern;
-                    } else if (['cs','rg','g','k','sc'].includes(operator)) state.fillPattern = undefined;
-                    else if (['CS','RG','G','K','SC'].includes(operator)) state.strokePattern = undefined;
+                    } else if (['cs','rg','g','k','sc'].includes(operator)) delete state.fillPattern;
+                    else if (['CS','RG','G','K','SC'].includes(operator)) delete state.strokePattern;
                     else if (showText.has(operator) && state.mode !== 3) {
                         const operandsForText = operator === 'TJ' ? pdfArrayValue(operands[0]) : operands;
                         if (operandsForText.some(item=>typeof item==='string' && item.length)) {

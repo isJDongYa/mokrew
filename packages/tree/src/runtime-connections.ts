@@ -86,7 +86,7 @@ export class RuntimeConnectionRegistry implements RuntimeConnections {
         attempt.link.answer(String(args.prompt), args.response);
         break;
       case 'runtime.ssh.cancel':
-        scope.attempt = undefined;
+        delete scope.attempt;
         this.release(attempt.link);
         if (!scope.active) this.scopes.delete(key);
         break;
@@ -98,7 +98,7 @@ export class RuntimeConnectionRegistry implements RuntimeConnections {
         atomicWrite(this.file, JSON.stringify(next) + '\n');
         this.hosts = next;
         const previous = scope.active;
-        scope.attempt = undefined;
+        delete scope.attempt;
         scope.active = { id: randomUUID(), link: attempt.link, lifetime: new AbortController() };
         previous?.lifetime.abort();
         this.release(previous?.link);

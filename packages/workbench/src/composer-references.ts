@@ -78,7 +78,7 @@ function skillsFor(skills: SkillItem[], query: string): ReferenceCandidate[] {
 }
 
 export class ComposerReferences {
-  private source?: Source;
+  private source: Source | undefined;
   private group = '';
   private key = '';
   private scope: Scope = 'workspace';

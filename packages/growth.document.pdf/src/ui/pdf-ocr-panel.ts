@@ -308,7 +308,7 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
     };
     for (const result of targets) {
       result.status='queued';
-      result.error=undefined;
+      delete result.error;
       show(result);
     }
     progress();

@@ -464,11 +464,11 @@ type StorageEdit = [start: number, end: number, value: string];
 class FormulaParser {
     readonly source: string;
     readonly tokens: readonly FormulaToken[];
-    readonly storageEdits?: StorageEdit[];
-    readonly functionNamespaces?: ReadonlyMap<string, string>;
-    rangeStarts?: WeakMap<object, number>;
+    readonly storageEdits: StorageEdit[] | undefined;
+    readonly functionNamespaces: ReadonlyMap<string, string> | undefined;
+    rangeStarts: WeakMap<object, number> | undefined;
     closes?: Map<number, number>;
-    localBindings?: Set<string>;
+    localBindings: Set<string> | undefined;
     declaration?: FormulaToken;
     nameVisitor?: (token: FormulaToken, scope: FormulaScope, call: boolean, bindings?: ReadonlySet<string>) => void;
     declarationVisitor?: (token: FormulaToken) => void;

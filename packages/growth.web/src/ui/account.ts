@@ -16,14 +16,14 @@ const issues: Record<AccountIssue, Label> = {
 
 export class AccountControl {
   private readonly control: HTMLButtonElement;
-  private state?: AccountStatus;
+  private state: AccountStatus | undefined;
   private stamp = '';
-  private avatarUrl?: string;
-  private center?: HTMLElement;
+  private avatarUrl: string | undefined;
+  private center: HTMLElement | undefined;
   private onboarding = false;
   private setupLogin = false;
   private busy = false;
-  private feedback?: Label;
+  private feedback: Label | undefined;
 
   constructor(private readonly app: Workbench) {
     this.control = button(app.tr('management'), () => {

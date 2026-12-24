@@ -23,12 +23,12 @@ export class Account implements AccountEvents {
   private readonly listeners = new Set<() => void>();
   private readonly lifetime = new AbortController();
   private session = new AbortController();
-  private attempt?: Attempt;
+  private attempt: Attempt | undefined;
   private timer?: ReturnType<typeof setTimeout>;
-  private syncing?: Promise<AccountStatus>;
-  private access?: Pick<AccountTokens, 'expiresAt' | 'access'>;
+  private syncing: Promise<AccountStatus> | undefined;
+  private access: Pick<AccountTokens, 'expiresAt' | 'access'> | undefined;
   private offline = true;
-  private issue?: AccountIssue;
+  private issue: AccountIssue | undefined;
 
   constructor(private readonly store: Store, private readonly credentials: ManagedCredentialEnvironment,
     private readonly service?: AccountService) {

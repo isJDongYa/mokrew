@@ -10,7 +10,7 @@ export function waylandSession(env: NodeJS.ProcessEnv): boolean {
 }
 
 export class WaylandComputer {
-  private child?: ReturnType<WaylandComputer['start']>;
+  private child: ReturnType<WaylandComputer['start']> | undefined;
   private queue: Promise<unknown> = Promise.resolve();
   private closing = false;
 

@@ -41,8 +41,8 @@ export function pdfColorFallbacks(diagnostics:unknown[],pageNumber:number,state:
     else append(event,'affected',at);
   }
   function before(op:string,textMode:number) {
-    if(op==='cs'||op==='g'||op==='rg'||op==='k'||op==='sc'||op==='scn')state.fillColorIssue=undefined;
-    if(op==='CS'||op==='G'||op==='RG'||op==='K'||op==='SC'||op==='SCN')state.strokeColorIssue=undefined;
+    if(op==='cs'||op==='g'||op==='rg'||op==='k'||op==='sc'||op==='scn')delete state.fillColorIssue;
+    if(op==='CS'||op==='G'||op==='RG'||op==='K'||op==='SC'||op==='SCN')delete state.strokeColorIssue;
     const mode=glyph.has(op)?(textMode??0)%4:-1;
     if(state.fillColorIssue && (fill.has(op)||mode===0||mode===2))append(state.fillColorIssue,'affected',location());
     if(state.strokeColorIssue && (stroke.has(op)||mode===1||mode===2))append(state.strokeColorIssue,'affected',location());

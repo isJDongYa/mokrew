@@ -157,12 +157,12 @@ export function changeWindowLayout(layout: WindowLayout, action: WindowAction): 
       target.window = action.window;
       next.assignments[action.window] = target.id;
       next.focus = target.id;
-      next.maximized = undefined;
+      delete next.maximized;
       break;
     }
   }
   if (next.focus === undefined || !slot(next.focus).window) next.focus = next.docks.find(dock => dock.window)?.id;
-  if (next.maximized !== undefined && !slot(next.maximized).window) next.maximized = undefined;
+  if (next.maximized !== undefined && !slot(next.maximized).window) delete next.maximized;
   else if (next.maximized !== undefined && next.focus !== layout.focus) next.maximized = next.focus;
   if (!validWindowLayout(next)) throw new Error('Dock 布局无效，保留原布局');
   return next;

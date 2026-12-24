@@ -39,7 +39,7 @@ export interface SettingsHost {
 
 export class SettingsPage {
   section: 'general' | 'providers' = 'general';
-  providerId?: string;
+  providerId: string | undefined;
   private catalog?: ProviderCatalog;
   constructor(private readonly host: SettingsHost) {}
 

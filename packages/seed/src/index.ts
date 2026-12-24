@@ -104,7 +104,7 @@ export class Seed {
   private readonly listeners = new Map<string, Set<Listener>>();
   private generation = 0;
   private epoch = 0;
-  private root?: Component;
+  private root: Component | undefined;
   private closed = false;
 
   constructor(readonly tree: string, readonly evidence: string, private readonly verifier: Pick<ReceiptIssuer, 'verify'>,

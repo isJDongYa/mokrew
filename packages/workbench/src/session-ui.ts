@@ -326,9 +326,9 @@ export type DiagnosticSource = Pick<Snapshot, 'cursor' | 'diagnostics'>;
 export type TurnDiagnostic = Pick<DiagnosticNotice, 'level' | 'message' | 'action'>;
 
 export class SessionDiagnosticView {
-  private sessionId?: string;
-  private tree?: string;
-  private boot?: string;
+  private sessionId: string | undefined;
+  private tree: string | undefined;
+  private boot: string | undefined;
   private after = 0;
   private observed?: DiagnosticSnapshot;
   private observedLocally = 0;

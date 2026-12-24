@@ -216,7 +216,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const cropBox = isBox(size.cropBox) ? size.cropBox : mediaBox;
   const defaultPoint = target.point ?? { x: cropBox[0] + 28, y: cropBox[3] - 44 };
   const box = target.box ?? { ...defaultPoint, width: 128, height: 30 };
-  const field = (id: string, label: Caption, value = '', type = 'text', options?: readonly OfficeOption[]) => ({ id, label, value, type, options });
+  const field = (id: string, label: Caption, value = '', type = 'text', options?: readonly OfficeOption[]) => ({ id, label, value, type, ...(options && { options }) });
   const action = (operation: string, details: Fields = {}) => ({ operation, pageNumber, ...details });
   const vectorWidth = Math.min(80, cropBox[2] - cropBox[0]);
   const vectorHeight = Math.min(48, cropBox[3] - cropBox[1]);

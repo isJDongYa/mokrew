@@ -103,7 +103,7 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
     start.disabled=true;
     for(const item of items) {
       if(item.plan) item.status.textContent='';
-      item.plan=undefined;
+      delete item.plan;
     }
     info.textContent=t('检查输出后再写入文件。','Review output names before writing files.');
   }
@@ -205,7 +205,7 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
     values.addEventListener('change',invalidate);
     async function retryItem() {
       if(operation || !dialog.open)return;
-      item.source=undefined;item.marks=undefined;
+      delete item.source;delete item.marks;
       clearPlans();busy(true);
       operation=new AbortController();
       try {await load(operation.signal,true)} finally {operation=undefined;busy(false)}
@@ -433,7 +433,7 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
             await prepare(item,item.source,used,signal);
           } else if(item.plan) {
             const plan=item.plan;
-            item.plan=undefined;
+            delete item.plan;
             item.status.textContent=(watermark?t('正在处理水印 · ','Processing watermark · '):
               ocr?t('正在识别 · ','Recognizing · '):t('正在转换 · ','Converting · '))+plan.path;
             if(ocr)await recognize(item,item.source,plan,signal);
@@ -445,7 +445,7 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
           }
           if(item.plan || item.finished)completed++;
         } catch(e) {
-          item.plan=undefined;item.failed=true;failed++;
+          delete item.plan;item.failed=true;failed++;
           if(watermark)item.retry.hidden=false;
           item.status.textContent=signal.aborted?t('已停止，请检查输出位置。','Stopped. Check the output folder.'):outputFailure(e,item)+
             (watermark?t(' · 未写入页 ',' · Not written ')+selectedPages(item).join(', '):'');

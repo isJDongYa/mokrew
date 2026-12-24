@@ -54,7 +54,7 @@ export function createPdfFreeTextEditor(viewport:HTMLElement,signal:AbortSignal,
       draft.textarea.focus({preventScroll:true});
       throw error;
     }).finally(()=>{
-      draft.pending=undefined;
+      delete draft.pending;
       draft.accept.disabled=false;
     });
     return draft.pending;
@@ -86,7 +86,7 @@ export function createPdfFreeTextEditor(viewport:HTMLElement,signal:AbortSignal,
     textarea.addEventListener('compositionstart',()=>{ draft.composition=Promise.withResolvers() });
     textarea.addEventListener('compositionend',()=>{
       const barrier=draft.composition;
-      draft.composition=undefined;
+      delete draft.composition;
       queueMicrotask(()=>barrier?.resolve());
     });
     textarea.addEventListener('input',()=>{

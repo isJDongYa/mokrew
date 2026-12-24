@@ -380,7 +380,7 @@ function closeServer(server: Server): Promise<void> {
 
 class RuntimeServer implements ServerEntry {
   private opening?: Promise<ServerConnection>;
-  private listening?: { address: ServerAddress; servers: Server[]; temp?: string };
+  private listening: { address: ServerAddress; servers: Server[]; temp?: string } | undefined;
   private closing = false;
   private closeTask?: Promise<void>;
 

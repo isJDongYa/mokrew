@@ -1,4 +1,4 @@
-import { evictOldest } from '@mokrew/contracts/field-values';
+import { omitUndefined, evictOldest } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -38,7 +38,7 @@ export class TerminalSession {
   private initialized = false;
   private data = '';
   private offset = 0;
-  private job?: Run;
+  private job: Run | undefined;
   private ownExit?: Exit;
   closed = false;
   cwd: string;
@@ -79,10 +79,10 @@ export class TerminalSession {
   get runningPermission(): PermissionMode | undefined { return this.job?.permission }
 
   describe() {
-    return { id: this.id, ...this.owner, workspaceId: this.workspaceId, cwd: this.cwd,
+    return omitUndefined({ id: this.id, ...this.owner, workspaceId: this.workspaceId, cwd: this.cwd,
       ...this.location, title: this.title, pid: this.pid, shell: this.prepared.shell.path, active: this.active && !this.closed, exit: this.ownExit,
       status: this.closed ? 'closed' : !this.active ? 'exited' : this.job ? 'running' : this.idle ? 'idle' : this.initialized ? 'busy' : 'starting',
-      runId: this.closed ? undefined : this.job?.id, columns: this.columns, rows: this.rows, offset: this.offset };
+      runId: this.closed ? undefined : this.job?.id, columns: this.columns, rows: this.rows, offset: this.offset });
   }
   transcript() { return { ...this.describe(), data: this.data } }
 

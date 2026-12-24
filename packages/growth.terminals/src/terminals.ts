@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import { createHash, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
@@ -378,7 +378,7 @@ export class Terminals {
   }
   private describe(item: TerminalSession) {
     return { ...item.describe(), host: this.host, attached: item.active && !item.closed && this.external.attached(item.id),
-      show: this.shows.get(item.id) };
+      ...optionalField('show', this.shows.get(item.id)) };
   }
   list(owner?: TerminalOwner, kind?: Target) {
     return [...this.terminals.values()].filter(item => !item.closed && matches(item, owner) && (

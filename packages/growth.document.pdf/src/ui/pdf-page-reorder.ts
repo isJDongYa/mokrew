@@ -64,7 +64,7 @@ export function enablePdfPageReorder(list: HTMLElement, scroll: HTMLElement, sig
       const first = selected[0];
       if (first !== undefined && first <= gesture.boundary && gesture.boundary <= first + selected.length &&
         selected.every((page,index) => page === first + index)) {
-        gesture.boundary = undefined;
+        delete gesture.boundary;
         next = undefined;
       }
     }

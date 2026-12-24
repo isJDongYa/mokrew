@@ -5,7 +5,7 @@ import { parseJSONRPCMessage, type JSONRPCMessage, type Transport } from '@model
 type OpenPipe = ProcessEnvironment['openPipe'];
 
 export class StdioTransport implements Transport {
-  private pipe?: ReturnType<OpenPipe>;
+  private pipe: ReturnType<OpenPipe> | undefined;
   private buffer = '';
   onclose?: () => void;
   onerror?: (error: Error) => void;

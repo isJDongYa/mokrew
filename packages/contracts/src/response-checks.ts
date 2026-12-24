@@ -9,8 +9,11 @@ export type Checks<T> = { [K in keyof T]-?: Check<T[K]> };
 export function text(value: unknown): value is string { return typeof value === 'string' }
 export function flag(value: unknown): value is boolean { return typeof value === 'boolean' }
 
-export function optional<T>(check: Check<T>): Check<T | undefined> {
-  return (value): value is T | undefined => value === undefined || check(value);
+type OptionalCheck<T> = Check<T | undefined> & { readonly optional: true };
+
+export function optional<T>(check: Check<T>): OptionalCheck<T> {
+  const accepts = (value: unknown): value is T | undefined => value === undefined || check(value);
+  return Object.assign(accepts, { optional: true as const });
 }
 
 export function nullable<T>(check: Check<T>): Check<T | null> {
@@ -29,8 +32,16 @@ export function list<T>(check: Check<T>): Check<T[]> {
   };
 }
 
+type Projection<C> = {
+  [K in keyof C as C[K] extends OptionalCheck<unknown> ? never : K]: Result<C[K]>
+} & {
+  [K in keyof C as C[K] extends OptionalCheck<unknown> ? K : never]?: Exclude<Result<C[K]>, undefined>
+};
+
 // Validate only the requested projection. Keep the object (including fields
 // offered by newer or independently installed Growth versions) intact.
+export function shape<C extends Record<string, Check<unknown>>>(fields: C): Check<Projection<C>>;
+export function shape<T extends object>(fields: Checks<T>): Check<T>;
 export function shape<T extends object>(fields: Checks<T>): Check<T> {
   return (value): value is T => {
     if (!isObject(value)) return false;

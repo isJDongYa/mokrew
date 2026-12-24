@@ -1,3 +1,7 @@
+import type {
+    WorkbookSignature as PackageSignature, WorkbookSignatureCertificate as SignatureCertificate,
+    WorkbookSignatureReference as SignatureReference,
+} from '@mokrew/contracts/spreadsheet-package';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   OoxmlDraftEntries, OoxmlEntrySource, OoxmlPackageModel, OoxmlXmlDocument, OoxmlXmlElement,
@@ -127,8 +131,7 @@ export function inspectOoxmlDigitalSignatures(entries: OoxmlEntrySource, model =
         .map(rel => partPathWithoutSuffix(rel.resolvedTarget));
     const origins = internal('', 'origin');
     const seen = new Set<string>();
-    const signatures: ((ReturnType<typeof inspectSignature> & { origin: string })
-        | { origin?: string; part?: string; status: 'invalid' | 'unavailable'; reason: string })[] = [];
+    const signatures: PackageSignature[] = [];
     for (const origin of origins) {
         const parts = entries.has(origin) ? internal(origin, 'signature') : [];
         if (!parts.length) signatures.push({ origin, status: 'unavailable', reason: 'missing-signature' });
@@ -153,7 +156,7 @@ export function inspectOoxmlDigitalSignatures(entries: OoxmlEntrySource, model =
     return { origins, signatures };
 }
 
-function inspectSignature(entries: OoxmlEntrySource, model: OoxmlPackageModel, part: string, certificateParts: string[]) {
+function inspectSignature(entries: OoxmlEntrySource, model: OoxmlPackageModel, part: string, certificateParts: string[]): PackageSignature {
     const document = parseOoxmlXml(readArchiveText(entries, part), part, { maxSourceCharacters: 8_000_000 });
     const root = element(document, 'Signature');
     const signedInfo = element(root, 'SignedInfo');
@@ -222,12 +225,14 @@ function inspectSignature(entries: OoxmlEntrySource, model: OoxmlPackageModel, p
     const status = results.includes('mismatch') ? 'invalid'
         : results.every(result => result === 'match') ? 'integrity-valid' : 'unavailable';
     return {
-        part, signingTime, timeFormat, coverage, status,
+        part, coverage, status,
+        ...(signingTime !== undefined && { signingTime }),
+        ...(timeFormat !== undefined && { timeFormat }),
         certificates: certificates.map(({ certificate, ...details }) => details),
     };
 }
 
-function certificateRecord(part: string, bytes: Uint8Array | undefined, encoded?: string) {
+function certificateRecord(part: string, bytes: Uint8Array | undefined, encoded?: string): SignatureCertificate & { certificate?: X509Certificate } {
     try {
         const certificate = new X509Certificate(bytes ?? Buffer.alloc(0));
         return { part, certificate, subject: certificate.subject, issuer: certificate.issuer,
@@ -247,18 +252,18 @@ function referenceTransforms(node: OoxmlXmlElement) {
     return transforms ? childOoxmlElements(transforms, XML_SIGNATURE, 'Transform') : [];
 }
 
-function inspectPartReference(entries: OoxmlEntrySource, model: OoxmlPackageModel, node: OoxmlXmlElement, lookup: ReturnType<typeof createOoxmlPartLookup>, transformed: Set<string>) {
+function inspectPartReference(entries: OoxmlEntrySource, model: OoxmlPackageModel, node: OoxmlXmlElement, lookup: ReturnType<typeof createOoxmlPartLookup>, transformed: Set<string>): SignatureReference {
     const uri = attribute(node, 'URI');
     const match = /^\/([^?#]+)\?ContentType=([^#]+)$/u.exec(uri ?? '');
     const transforms = referenceTransforms(node);
     const methods = transforms.map(algorithm);
+    const listed = methods.filter(method => method !== undefined);
     const relTransform = methods.findIndex(method => method !== undefined && relationshipTransforms.has(method));
     let part: string | undefined;
-    let selectedIds: (string | undefined)[] | undefined;
-    let selectedTypes: (string | undefined)[] | undefined;
-    let status = 'unavailable';
+    let selection: Pick<SignatureReference, 'selectedIds' | 'selectedTypes'> = {};
+    let status: SignatureReference['status'] = 'unavailable';
     try {
-        if (!match) return { uri, status: 'mismatch', transforms: methods };
+        if (!match) return { ...(uri !== undefined && { uri }), status: 'mismatch', transforms: listed };
         assertOpcPartName('/' + match[1]);
         part = lookup(match[1]);
         const actualType = part && ooxmlContentTypeForPart(model.contentTypes, part);
@@ -266,11 +271,12 @@ function inspectPartReference(entries: OoxmlEntrySource, model: OoxmlPackageMode
         else if (relTransform === 0 && methods.length === 2 && canonicalMethod(methods[1])
             && actualType.toLowerCase() === 'application/vnd.openxmlformats-package.relationships+xml' && part.toLowerCase().endsWith('.rels')) {
             const transform = itemAt(transforms, 0);
-            selectedIds = childOoxmlElements(transform, PACKAGING_SIGNATURE, 'RelationshipReference')
+            const selectedIds = childOoxmlElements(transform, PACKAGING_SIGNATURE, 'RelationshipReference')
                 .map(node => attribute(node, 'SourceId'));
-            selectedTypes = childOoxmlElements(transform, PACKAGING_SIGNATURE, 'RelationshipsGroupReference')
+            const selectedTypes = childOoxmlElements(transform, PACKAGING_SIGNATURE, 'RelationshipsGroupReference')
                 .map(node => attribute(node, 'SourceType'));
             const selectors = [...selectedIds, ...selectedTypes];
+            selection = { selectedIds: selectedIds.filter(id => id !== undefined), selectedTypes: selectedTypes.filter(type => type !== undefined) };
             const present = (id: string | undefined): id is string => !!id;
             if (transformed.has(part) || !selectors.length || !selectedIds.every(present) || !selectedTypes.every(present)
                 || selectors.length !== childOoxmlElements(transform).length) status = 'mismatch';
@@ -282,10 +288,10 @@ function inspectPartReference(entries: OoxmlEntrySource, model: OoxmlPackageMode
             status = checkDigest(node, canonicalDocument(doc, methods[0] === C14N_WITH_COMMENTS));
         }
     } catch { status = 'mismatch'; }
-    return { uri, part, status, transforms: methods, ...(selectedIds ? { selectedIds, selectedTypes } : {}) };
+    return { ...(uri !== undefined && { uri }), ...(part !== undefined && { part }), status, transforms: listed, ...selection };
 }
 
-function checkDigest(node: OoxmlXmlElement, bytes: string | Uint8Array | undefined) {
+function checkDigest(node: OoxmlXmlElement, bytes: string | Uint8Array | undefined): SignatureReference['status'] {
     const method = algorithm(element(node, 'DigestMethod'));
     const digest = method && digestAlgorithms.get(method);
     const expected = decodeBase64(textValue(element(node, 'DigestValue')));

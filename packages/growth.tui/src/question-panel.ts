@@ -13,7 +13,7 @@ export class QuestionPanel {
   private inputPages: Pages = { v: 0, h: 0 };
   private showing = '';
   private busy = false;
-  editor?: TuiTextEditor;
+  editor: TuiTextEditor | undefined;
 
   constructor(readonly forms: QuestionForms, private tr: (key: Label, values?: Record<string, number>) => string,
     private submit: (form: QuestionForm, skip: boolean) => Promise<void>) {}

@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import { decodeJson } from '@mokrew/contracts/json-values';
 import { scopedEnvironment } from './scoped-environment.js';
@@ -87,8 +87,8 @@ function external(pack: GrowthPackage): External {
 const worker = fileURLToPath(new URL('./extension-worker.js', import.meta.url));
 const packageFile = fileURLToPath(new URL('../package.json', import.meta.url));
 class ExtensionProcess {
-  private child?: ChildProcessWithoutNullStreams;
-  private connected?: Promise<void>;
+  private child: ChildProcessWithoutNullStreams | undefined;
+  private connected: Promise<void> | undefined;
   private readonly pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   private sequence = 0;
   private readonly lifetime = new AbortController();
@@ -313,13 +313,13 @@ export class Extensions {
       .filter(id => catalogue.live.get(id) !== catalogue.selected(id)).sort() : [];
     return {
       revision: catalogue.revision,
-      restart: ids.length ? { ids,
+      ...(ids.length && { restart: { ids,
         key: createHash('sha256').update(JSON.stringify(ids.map(id => [id, catalogue.selected(id)?.evidence]))).digest('hex'),
-      } : undefined,
+      } }),
       ...(updates.length ? { updates } : {}),
       errors: [...this.context.catalogue.errors, ...this.errors],
       entries: [...this.services.values()].map(({ pack, declaration: { id, version, actions }, views }) => ({
-        id, version, actions, evidence: pack.evidence, views,
+        id, version, ...optionalField('actions', actions), evidence: pack.evidence, views,
       })),
     };
   }
@@ -345,7 +345,7 @@ export class Extensions {
         const owns = (key: string) => key === id || key.startsWith(id + '/');
         const live = catalogue.live.get(id) === pack;
         return {
-          ...publicPackage(pack), live, running: live && active.has(id), instanceId: live ? active.get(id) : undefined,
+          ...publicPackage(pack), live, running: live && active.has(id), ...optionalField('instanceId', live ? active.get(id) : undefined),
           selected: catalogue.selected(id) === pack,
           locked: catalogue.protected(id),
           needs: declaration.needs, provides: declaration.provides, environment: declaration.environment,
@@ -361,7 +361,7 @@ export class Extensions {
     const pack = await this.context.catalogue.inspect(string(args.path, 'Growth 来源'), args.development === true, signal, this.network.request);
     external(pack);
     const { needs, provides, environment } = pack.declaration;
-    return { ...publicPackage(pack), needs, provides, environment, conflict: this.context.catalogue.selected(pack.id)?.evidence };
+    return { ...publicPackage(pack), needs, provides, environment, ...optionalField('conflict', this.context.catalogue.selected(pack.id)?.evidence) };
   }
   private async scan(args: Record<string, unknown>, signal: AbortSignal) {
     this.errors.length = 0;

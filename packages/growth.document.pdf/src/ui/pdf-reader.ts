@@ -3192,7 +3192,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     return nearest?.stage ?? fallback;
   }
   function paintTextDrag(drag: TextDrag, now: number): void {
-    drag.frame = undefined;
+    delete drag.frame;
     if (textDrag !== drag || !drag.anchor.node.isConnected) return;
     const bounds = viewport.getBoundingClientRect();
     const speed = (point: number, from: number, to: number) => {
@@ -3698,14 +3698,14 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         const problem = element('div', 'pdf-page-error muted');
         const retry = button(app.tr('retryDocumentPage'), () => {
           retry.disabled = true;
-          target.snapshot = undefined;
-          target.drawn = undefined;
+          delete target.snapshot;
+          delete target.drawn;
           pump();
         });
-        target.snapshot=undefined;
+        delete target.snapshot;
         problem.append(element('span','',local(['第 '+target.number+' 页','Page '+target.number])+' · '+app.tr('pdfPageUnavailable')),retry);
         target.tiles?.dispose();
-        target.tiles=undefined;
+        delete target.tiles;
         target.surface.replaceChildren(problem);
       }).finally(() => {
         loading?.remove();
@@ -3714,7 +3714,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
           target.drawn = scale;
           target.drawnRatio = ratio;
         }
-        target.render = undefined;
+        delete target.render;
         queue--;
         pump();
       });
@@ -3732,8 +3732,8 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     if (page.surface.querySelector('.pdf-widget-transform,.pdf-annotation-transform')) clearAnnotationFrame();
     page.render?.abort();
     page.tiles?.dispose();
-    page.tiles=undefined;
-    page.drawn = undefined;
+    delete page.tiles;
+    delete page.drawn;
     const layer = page.surface.querySelector('.pdf-text');
     const selection = window.getSelection();
     if (!page.stage.hidden && layer && (textDrag?.stage === page.stage
@@ -3743,7 +3743,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       return;
     }
     retainedTextPages.delete(page);
-    page.snapshot = undefined;
+    delete page.snapshot;
     page.surface.replaceChildren();
   }
   const retainedTextPages = new Set<Page>();

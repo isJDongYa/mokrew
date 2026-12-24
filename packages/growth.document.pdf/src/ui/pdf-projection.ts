@@ -93,7 +93,7 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
       drawingChanged:ended=>{
         if (ended) {
           const origin=tools.mode.annotationOrigin;
-          tools.mode.annotationOrigin=undefined;
+          delete tools.mode.annotationOrigin;
           if (ended==='escape' && origin && !session.lifetime.aborted) session.activate(origin,true);
         }
         scheduleRibbon();
@@ -179,13 +179,13 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
           if (page === session.page) {
             if (edits.pending.target?.page === page) {
               session.selection = restorePdfSelection(edits.pending.target, projection, snapshot.formFields) ?? session.selection;
-              edits.pending.target = undefined;
+              delete edits.pending.target;
             }
             scheduleRibbon();
           }
         },
         picked: value => {
-          edits.pending.target=undefined;
+          delete edits.pending.target;
           session.select(value);
           session.reader?.updateObjectClipOutline();
           tools.applyBrush(value);
@@ -296,7 +296,7 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
         return 'data:' + asset.mime + ';base64,' + asset.base64;
       },
     });
-    edits.pending.location = undefined;
+    delete edits.pending.location;
     if (!editable) {
       const signatures = element('div', 'page-controls');
       signatures.append(button(local(['数字签名', 'Digital signatures']), () => app.act(files.signatures), 'signature'));

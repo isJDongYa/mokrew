@@ -68,9 +68,9 @@ export interface BoxOptions {
 
 export class Box implements Widget {
   private readonly border: boolean;
-  private readonly title?: string;
+  private readonly title: string | undefined;
   private readonly boxStyle: Style;
-  private readonly child?: Widget;
+  private readonly child: Widget | undefined;
 
   constructor(options: BoxOptions = {}) {
     this.border = Boolean(options.border);

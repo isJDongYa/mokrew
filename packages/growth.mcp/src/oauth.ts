@@ -35,7 +35,7 @@ function savedCredentials(value:unknown):value is Credentials {
 class Login implements OAuthClientProvider {
   readonly id = randomBytes(32).toString('base64url');
   readonly expires = Date.now() + 10 * 60_000;
-  private verifier?: string;
+  private verifier: string | undefined;
   url?: string;
 
   constructor(readonly registration: McpServer, readonly challenge: AuthChallenge, readonly data: Credentials) {}
@@ -72,10 +72,10 @@ class Login implements OAuthClientProvider {
   saveDiscoveryState(state: OAuthDiscoveryState) { this.data.discovery = state }
   discoveryState() { return this.data.discovery }
   invalidateCredentials(scope: 'all' | 'client' | 'tokens' | 'verifier' | 'discovery') {
-    if (scope === 'all' || scope === 'client') this.data.client = undefined;
-    if (scope === 'all' || scope === 'tokens') this.data.tokens = undefined;
+    if (scope === 'all' || scope === 'client') delete this.data.client;
+    if (scope === 'all' || scope === 'tokens') delete this.data.tokens;
     if (scope === 'all' || scope === 'verifier') this.verifier = undefined;
-    if (scope === 'all' || scope === 'discovery') this.data.discovery = undefined;
+    if (scope === 'all' || scope === 'discovery') delete this.data.discovery;
   }
 }
 

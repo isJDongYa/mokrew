@@ -87,7 +87,7 @@ export function evictPdfContentCache(model:RefModel) {
   const {lineage}=contents;
   lineage.parsed.clear();
   lineage.bytes=0;
-  contents.refs=undefined;
+  delete contents.refs;
 }
 
 function getModelContents(model: RefModel): ModelContents {

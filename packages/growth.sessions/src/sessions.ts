@@ -1284,7 +1284,7 @@ export class Sessions {
     };
     const reply = await this.agent.request(() => this.live(session.id), selection, signal, context => {
       stream.text = '';
-      stream.reasoning = undefined;
+      delete stream.reasoning;
       reasoningStartedAt = undefined;
       delete stream.reasoningDurationMs;
       this.streams.set(session.id, stream);

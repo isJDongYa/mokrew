@@ -25,9 +25,9 @@ export class PdfLiveAccess {
   private readonly lifetime=new AbortController();
   get signal() {return this.lifetime.signal}
   get protectedSource() {return !!this.proof}
-  private readonly proof?:Buffer;
+  private readonly proof:Buffer | undefined;
   private readonly certificate:boolean;
-  private timer?:ReturnType<typeof setTimeout>;
+  private timer:ReturnType<typeof setTimeout> | undefined;
   constructor(private readonly id:string,password:string|undefined,recipient:Recipient,private readonly expire:()=>void) {
     this.proof=binding(id,password,recipient);
     this.certificate=!!recipient;

@@ -1,4 +1,4 @@
-import { evictOldest, itemAt, isList, isObject } from '@mokrew/contracts/field-values';
+import { optionalField, evictOldest, itemAt, isList, isObject } from '@mokrew/contracts/field-values';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -72,12 +72,12 @@ export class Browser {
   private readonly pages = new Map<string, Target>();
   private readonly grants = new Map<string, BrowserGrant>();
   private readonly attachJobs = new Map<string, Promise<Target>>();
-  private wire?: Wire;
-  private extension?: string;
-  private pairing?: Promise<void>;
-  private pairRetry?: NodeJS.Timeout;
-  private address?: string;
-  private pending?: { controller: AbortController; result: Promise<void> };
+  private wire: Wire | undefined;
+  private extension: string | undefined;
+  private pairing: Promise<void> | undefined;
+  private pairRetry: NodeJS.Timeout | undefined;
+  private address: string | undefined;
+  private pending: { controller: AbortController; result: Promise<void> } | undefined;
   private readonly lifetime = new AbortController();
   private readonly bridge = new ExtensionBridge(() => {
     if (!this.bridge.has(this.extension)) this.extension = undefined;
@@ -99,8 +99,8 @@ export class Browser {
   private publicPage(target: Target) {
     const external = target.driver.kind === 'external';
     return { id: target.id, title: target.title, url: target.url, backend: external ? chromeId : 'embedded',
-      externalBrowser: external ? chromeId : undefined, managed: !external,
-      sessionId: target.sessionId, homeWorkspaceId: target.homeWorkspaceId };
+      ...(external && { externalBrowser: chromeId }), managed: !external,
+      ...optionalField('sessionId', target.sessionId), ...optionalField('homeWorkspaceId', target.homeWorkspaceId) };
   }
   list(owner?: Owner) {
     return [...this.pages.values()].filter(page => !owner || sameOwner(page, owner)).map(page => this.publicPage(page));
@@ -165,7 +165,7 @@ export class Browser {
   }
   private candidate(): boolean { return this.bridge.ready || Boolean(this.window.chromeEndpoint()) || this.window.chromeCandidate(); }
   externalBrowsers() {
-    return [{ id: chromeId, name: 'Chrome', settingsUrl: 'chrome://inspect/#remote-debugging', minimumVersion: 144, address: this.address,
+    return [{ id: chromeId, name: 'Chrome', settingsUrl: 'chrome://inspect/#remote-debugging', minimumVersion: 144, ...optionalField('address', this.address),
       status: this.wire?.connected ? 'connected' as const : this.pending ? 'connecting' as const : 'disconnected' as const,
       available: this.candidate(), extension: this.bridge.has(this.extension) }];
   }

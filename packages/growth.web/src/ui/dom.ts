@@ -30,7 +30,7 @@ type PopupOptions = {
 export class Popups {
   private readonly layers: Layer[] = [];
   private readonly hintRenderers = new WeakMap<HTMLElement, () => HTMLElement>();
-  private hintAnchor?: HTMLElement;
+  private hintAnchor: HTMLElement | undefined;
   private hintTimer?: number;
   constructor(readonly host: HTMLElement) {
     let dismissedAtRest = false;
