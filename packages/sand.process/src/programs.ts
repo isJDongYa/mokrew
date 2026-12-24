@@ -10,10 +10,9 @@
  */
 import { execFile } from 'node:child_process';
 import { accessSync, constants, readdirSync, realpathSync, statSync } from 'node:fs';
-import { homedir, hostname, release } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, normalize } from 'node:path';
 import { promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
 import type { ProgramKind, ProgramLocation, ProgramProbe, ProgramSource, ShellKind, ShellLaunch } from '@mokrew/contracts/programs';
 import { processes } from './processes.js';
 
@@ -101,15 +100,6 @@ export function programCandidates(kind: ProgramKind): ProgramLocation[] {
       for (const directory of systemBins) for (const name of shellNames) add(join(directory, name), 'system');
       onPath(shellNames);
     }
-  } else if (kind === 'qpdf') {
-    const binary = windows ? 'qpdf.exe' : 'qpdf';
-    add(process.env.MOKREW_QPDF, 'environment');
-    onPath([binary]);
-    for (const directory of systemBins) add(join(directory,binary),'system');
-    if (process.platform === 'linux' || mac && Number.parseInt(release(), 10) >= 24) {
-      add(fileURLToPath(new URL('../qpdf/bin/qpdf', import.meta.url)), 'runtime');
-    }
-    if (windows) add(fileURLToPath(new URL('../qpdf/qpdf.exe', import.meta.url)), 'runtime');
   } else if (kind === 'verapdf') {
     const names = windows ? ['verapdf.exe', 'verapdf.bat', 'verapdf.cmd'] : ['verapdf'];
     add(process.env.MOKREW_VERAPDF, 'environment');
@@ -261,11 +251,6 @@ async function chromeInfo(path: string, signal: AbortSignal): Promise<Omit<Progr
   return version ? { version } : { problem: 'unrecognized' };
 }
 
-async function qpdfInfo(path: string, signal: AbortSignal): Promise<Omit<ProgramProbe,'path'>> {
-  const version = /^qpdf version (\d+\.\d+\.\d+)\b/u.exec(await probe(path,['--version'],signal))?.[1];
-  return version ? {version} : {problem:'unrecognized'};
-}
-
 async function veraPdfInfo(path:string,signal:AbortSignal):Promise<Omit<ProgramProbe,'path'>> {
   const javaHome=process.env.JAVA_HOME;
   const environment=javaHome?{JAVA_HOME:javaHome}:undefined;
@@ -279,8 +264,7 @@ export async function inspectProgram(kind: ProgramKind, path: string, signal: Ab
   try { statSync(path) } catch { return { path, problem: 'missing' } }
   if (!executable(path)) return { path, problem: 'notExecutable' };
   try {
-    const info = kind === 'qpdf' ? await qpdfInfo(path,signal)
-      : kind === 'verapdf' ? await veraPdfInfo(path,signal)
+    const info = kind === 'verapdf' ? await veraPdfInfo(path,signal)
       : await (kind === 'node' ? nodeInfo(path, signal) : kind === 'shell' ? shellInfo(path, signal) : chromeInfo(path, signal));
     const nodeCommand = kind === 'node' && (windows ? /^node\.exe$/iu.test(basename(path)) : basename(path) === 'node')
       && !dirname(path).includes(delimiter);

@@ -1,6 +1,6 @@
-The unmodified upstream TypeScript source is distributed in mtx.tar.gz.
+The source link above points to the unmodified upstream TypeScript revision.
 MPL-2.0 applies to the covered files, including any changes to those files.
-Obtain the same source directly from the pinned revision above.
+下载上方固定版本的 TypeScript 源码。相关文件适用 MPL-2.0。
 
 Mozilla Public License Version 2.0
 ==================================

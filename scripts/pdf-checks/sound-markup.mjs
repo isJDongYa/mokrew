@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { installed, packageFile, buildId } from '../document-check.mjs';
+import { installed, buildId, testQpdf as qpdf } from '../document-check.mjs';
 import { engine, out as output, sha as digest } from './support/runtime.mjs';
 import { archive } from './support/arlington-fixtures.mjs';
 import { inspectUi } from './support/inspect-ui.mjs';
@@ -26,7 +26,6 @@ const {effectivePdfVersion}=await installed('document/dist/pdf/document/pdfVersi
 const {decodePdfEmbeddedStreamData}=await engine('filters/pdfEmbeddedStreamData');
 const {createPdfIncrementalUpdate}=await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
 const driver=create({context:async()=>({createCanvas,DOMMatrix,Image})},{existsSync,readFileSync},{spawn});
-const qpdf=process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf');
 const manifest=JSON.parse(readFileSync(join(input,'sound-markup-source.json'),'utf8'));
 const {refs,rate,duration,pitches,background,ink,stripe,rect,move}=manifest;
 const source=join(input,manifest.filename);

@@ -14,8 +14,6 @@ Editor fonts / 编辑器字体
     growth.web/assets/editor-fonts (Fira Code and Sarasa)
 Web assets / 网页资源
     Material Icon Theme, Mermaid and browser bundle license files
-QPDF / PDF 工具
-    scripts/qpdf-licenses in source, sand.process/qpdf/licenses when packaged
 
 Independent rights / 独立权利
     Mokrew License and commercial grants govern the applicable Mokrew code.
@@ -28,11 +26,7 @@ Independent rights / 独立权利
     仅在相应授权范围内使用。
 
 Source access / 对应源码
-    See components.json in this directory for individual upstream downloads
-    and checksums. For official releases, use the third-party-sources.zip
-    attachment on the same release page as the installer. For offline
-    redistribution, supply the matching archive with the product.
-    本目录的 components.json 列出上游下载地址及校验值。正式发行的对应源码包
-    与安装程序在同一发行页面提供。离线分发请一并交付相应源码包。
-    https://github.com/isJDongYa/mokrew/releases
+    The component notices below and components.json list links for the
+    versions in this build, including applicable patches and build files.
+    各组件声明和 components.json 列出此版本的上游源码、适用补丁及构建文件链接。
     jidon.j.chen@gmail.com

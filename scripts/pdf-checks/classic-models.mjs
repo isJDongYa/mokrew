@@ -14,12 +14,11 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { canvas as surfaceKit } from './support/raster.mjs';
-import { installed, packageFile, buildId } from '../document-check.mjs';
+import { installed, buildId, testQpdf as qpdf } from '../document-check.mjs';
 import { engine, out as resultsRoot, sha as digest } from './support/runtime.mjs';
 import { original as registered, archive } from './support/arlington-fixtures.mjs';
 
 const { createCanvas, DOMMatrix, Image, loadImage } = surfaceKit;
-const qpdf=process.env.MOKREW_TEST_QPDF??packageFile('sand.process/qpdf/bin/qpdf');
 const poppler=process.env.MOKREW_TEST_PDFTOPPM??'pdftoppm';
 const {create}=await installed('growth.document.pdf/dist/format.js');
 const {parsePdfDocumentModel}=await engine('document/pdfDocumentModel');

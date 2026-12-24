@@ -83,14 +83,21 @@ export function validateRegistry() {
     paths.add(folder+'/'+row.notice);
     ids.add(row.id);
     for (const subject of row.usedBy) {
-      if (subject.startsWith('@mokrew/') || subject==='runtime:qpdf') continue;
+      if (subject.startsWith('@mokrew/')) continue;
       if (!Object.entries(lock).some(([path,pkg])=>path.endsWith('node_modules/'+subject.slice(0,subject.lastIndexOf('@')))
           && subject.endsWith('@'+pkg.version))) throw new Error('第三方登记与 npm 版本不符 '+subject);
     }
   }
   for (const entry of archives) {
-    if (!ids.has(entry.component) || !/^[\w.+-]+$/u.test(entry.file) || !/^[a-f0-9]{64}$/u.test(entry.sha256)
-      || !entry.url.startsWith('https://') || !entry.size) throw new Error('无效的源码记录 '+entry.file);
+    // Generated archives vary by timestamp. Identify them by upstream revision.
+    const url = new URL(entry.url);
+    const pinned = entry.revision
+      ? url.pathname.split('/').some(part=>part===entry.revision || part===entry.revision+'.tar.gz')
+        && /^(?:[a-f0-9]{40}|v?\d+(?:\.\d+){2,3})$/u.test(entry.revision)
+        && entry.sha256===undefined && entry.size===undefined
+      : /^[a-f0-9]{64}$/u.test(entry.sha256) && Number.isSafeInteger(entry.size) && entry.size>0;
+    if (!ids.has(entry.component) || !/^[\w.+-]+$/u.test(entry.file) || url.protocol!=='https:'
+      || url.username || url.password || !pinned) throw new Error('无效的源码记录 '+entry.file);
   }
   if (new Set(archives.map(a=>a.file)).size!==archives.length) throw new Error('重复的源码文件');
   for (const [path,hash] of Object.entries(assets)) checkFile(path,hash);
@@ -177,10 +184,19 @@ export function readBundle(path,vendors) {
   for (const dir of modules) vendors.add(dir);
 }
 
+export function sourceLine(entry) {
+  const pin=entry.revision ? 'Revision '+entry.revision : 'SHA-256 '+entry.sha256;
+  return [entry.file, entry.url, pin].join('  ');
+}
+
+function componentNotice(item,sources) {
+  const links=sources.filter(a=>a.component===item.id).map(sourceLine).join('\n');
+  return [item.name+' '+item.version,item.license,item.source,links,normalized(text(file(item.notice)))].filter(Boolean).join('\n\n');
+}
+
 export function collectDistribution(output,vendors,packages,target,bundles) {
   const platform=target?.platform;
   const labels=new Set([...packages.keys(),...bundles.map(b=>b.name)]);
-  if (target) labels.add('runtime:qpdf');
   const web=packages.get('@mokrew/growth.web');
   if (web && existsSync(join(web,'assets/preview-mermaid/mermaid.esm.min.mjs'))) vendors.add(join(root,'node_modules/mermaid'));
   if (web && existsSync(join(web,'assets/file-icons/theme.json'))) vendors.add(join(root,'node_modules/material-icon-theme'));
@@ -195,9 +211,7 @@ export function collectDistribution(output,vendors,packages,target,bundles) {
   const supplements=registry.components.filter(item=>matches(item,labels,platform));
   const sources=archives.filter(a=>supplements.some(s=>s.id===a.component));
   for (const item of supplements) {
-    const id='third-party/'+item.id;
-    const source=sources.filter(a=>a.component===item.id).map(a=>a.file+'  '+a.url+'  SHA-256 '+a.sha256).join('\n');
-    output.set(id,[item.name+' '+item.version,item.license,item.source,source,normalized(text(file(item.notice)))].filter(Boolean).join('\n\n'));
+    output.set('third-party/'+item.id,componentNotice(item,sources));
   }
   return { npm:[...deps.values()], supplements,sources, resources:resourceInventory(packages) };
 }
@@ -240,7 +254,6 @@ export function verifyDistribution(get,record) {
       JSON.stringify(inventory.target)!==JSON.stringify(record.target) ||
       JSON.stringify(Object.keys(inventory.notices).sort())!==JSON.stringify(record.notices)) throw new Error('第三方目录与发行身份不一致');
   const labels=new Set([...record.components,...record.bundles].map(c=>c.name));
-  if (record.target) labels.add('runtime:qpdf');
   for (const item of inventory.npm) {
     if (typeof item.path!=='string' || !Object.hasOwn(lock,item.path) || !lock[item.path].integrity) throw new Error('无效的 npm 路径');
     const {id,info,body}=vendor(join(root,item.path));
@@ -257,7 +270,7 @@ export function verifyDistribution(get,record) {
       JSON.stringify(archives.filter(a=>expected.some(c=>c.id===a.component)))!==JSON.stringify(inventory.sources))
     throw new Error('组件与第三方权利或源码清单不一致');
   for (const c of expected) {
-    if (!notices.includes('third-party/'+c.id+'\n\n') || !notices.includes(normalized(text(file(c.notice)))))
+    if (!notices.includes('third-party/'+c.id+'\n\n'+componentNotice(c,inventory.sources)))
       throw new Error('缺少第三方声明 '+c.name);
   }
   if (get(sbomFile)!==json(makeBom(record,inventory))) throw new Error('SBOM 与实际清单不一致');

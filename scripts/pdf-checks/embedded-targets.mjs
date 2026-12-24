@@ -13,7 +13,7 @@ import * as processes from 'node:child_process';
 import * as files from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import { compareEdit, comparePage } from './support/compare-render.mjs';
 import { blue, green, labels, navigation, tagged, title, unused } from './support/embedded-fixtures.mjs';
 import { canvas } from './support/raster.mjs';
@@ -57,7 +57,7 @@ test('Page index and named GoToE select the same nested page before and after mo
     const path = join(out, name);
     files.writeFileSync(path, bytes);
     assert.deepEqual(compile(parse(bytes)), bytes);
-    processes.execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), ['--check', path], { timeout: 30000 });
+    processes.execFileSync(testQpdf, ['--check', path], { timeout: 30000 });
   }
   const calibration = await comparePage(join(out, 'calibration-source.bin'), parse(leaf), 'calibration', undefined, 2);
   for (const surface of [calibration.native, calibration.reference]) assert.deepEqual(corner(surface), blue);
@@ -131,7 +131,7 @@ test('Tagged Form resolves embedded operators and retains OBJR through a Figure 
     const ast = parse(data);
     assert.deepEqual(compile(ast), data);
     const elementId = figure(ast.model, refs, label);
-    processes.execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), ['--check', path], { timeout: 30000 });
+    processes.execFileSync(testQpdf, ['--check', path], { timeout: 30000 });
     await open(driver, id, name, data);
     const raster = await driver.render(id, 1, AbortSignal.timeout(8000));
     const page = await image(raster.bytes, id + '-first');

@@ -13,7 +13,7 @@ import * as processes from 'node:child_process';
 import * as files from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import { compareFileEdit, comparePage } from './support/compare-render.mjs';
 import { checkedEdit } from './support/history.mjs';
 import { canvas, environmentBonds } from './support/raster.mjs';
@@ -25,7 +25,7 @@ const { createPdf2DocumentSession: open } = await engine('editing/pdfDocumentSes
 const { extractPdfAttachments, readPdfFileAttachmentBytes } = await engine('document/pdfAttachmentStructure');
 const { applyPdfDocumentAstMutation: mutate } = await engine('document/pdfDocumentAst');
 const { pdfRef: ref, pdfName: n, pdfDict: d } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
-const qpdf = (...args) => processes.execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), args, { timeout: 30000 });
+const qpdf = (...args) => processes.execFileSync(testQpdf, args, { timeout: 30000 });
 
 function fixture(folder, manifestFile, build) {
   const manifest = JSON.parse(sample(folder + '/' + manifestFile));

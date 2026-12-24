@@ -13,7 +13,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { canvas as surfaceKit, environmentBonds } from './support/raster.mjs';
-import { installed, tree, packageFile } from '../document-check.mjs';
+import { installed, tree, testQpdf as qpdf } from '../document-check.mjs';
 import { engine, out as output, sample as fixture, sha as digest } from './support/runtime.mjs';
 import { archive } from './support/arlington-fixtures.mjs';
 
@@ -320,7 +320,6 @@ async function verify() {
   const historical = readFileSync(historicalSource);
   assert.equal(sha(original),manifest.sha256);
   assert.equal(sha(historical),manifest.historical.sha256);
-  const qpdf = process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf');
   execFileSync(qpdf,['--check',source]);
   const editor = createPdf2DocumentSession(file,original);
   for (const [fieldName,value] of [['Verified','1'],['Gate','0'],['Vessel','ECHO-07']]) {

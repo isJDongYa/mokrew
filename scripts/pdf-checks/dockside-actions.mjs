@@ -13,7 +13,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import { compareFileEdit, comparePage } from './support/compare-render.mjs';
 import { dockside } from './support/dockside-fixtures.mjs';
 import { checkedEdit } from './support/history.mjs';
@@ -29,7 +29,7 @@ const { records } = JSON.parse(sample(folder + 'review-actions-source.json'));
 const id = number => 'annot:' + number + ':0';
 const raw = (model, key) => model.objects.get(key + ' 0').value.entries;
 const annotation = (preview, key) => preview.pages[0].annotations.find(row => row.id === id(key));
-const syntax = path => execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), ['--check', path], { timeout: 15000 });
+const syntax = path => execFileSync(testQpdf, ['--check', path], { timeout: 15000 });
 
 function sequence(root) {
   const actions = new Map(root.linkedActions.map(item => [item.id, item]));

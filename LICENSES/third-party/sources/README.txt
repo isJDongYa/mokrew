@@ -1,67 +1,41 @@
-Mokrew third-party sources / 第三方对应源码
+Mokrew third-party source links / 第三方源码链接
 
-Use the archive matching your release. The source for Mokrew itself is in
-the separately supplied project archive. archives.json records each source,
-URL, length and SHA-256. For Gitiles, the recorded checksum is for the
-included .tar file. The downloader normalizes changing timestamps without
-changing file contents, modes or paths. Keep each upstream license and
-notice. No Mokrew commercial grant is needed to exercise the rights granted
-by those third-party licenses.
+Each entry in archives.json links to an upstream file for a specific build.
+The packaged notices and components.json include only the selected components.
+Check direct downloads with SHA-256 where provided. Generated tar archives
+can vary by timestamp or directory layout. Use their pinned source revisions.
+Third-party terms and notices apply independently of the Mokrew License.
 
-请选择与发行版本相同的源码包。Mokrew 自身源码另行提供。archives.json 逐项
-记录来源、长度、下载地址及 SHA-256。Gitiles 归档使用去除可变时间戳后的 tar
-校验值，保留文件内容、权限及路径。请保留各组件的许可和署名。用户行使第三方
-许可授予的权利无需另购 Mokrew 商业授权。
+archives.json 列出上游文件的下载链接。包内声明和 components.json 按实际组件
+选取链接。固定文件可用 SHA-256 核验。动态生成的 tar 包可能包含不同的时间戳或
+目录结构，请核对清单所列的源代码修订。第三方许可与署名要求独立适用。
 
-ffmpeg/
+FFmpeg
 
 Electron 45.2.3 uses Chromium 156.0.8078.80 and FFmpeg revision
-9db86ce5b5b454dfc96c435f9f0723012980c37f. Extract electron-build.tar
-and consult DEPS, patches/ffmpeg/.patches, build/args/all.gn and
-build/args/release.gn. Chromium inputs include chromium-DEPS, the build/
-and media/ffmpeg/ source trees and media/media_options.gni. ffmpeg.tar is
-the original Chromium third_party/ffmpeg tree, with configure, generated
-platform settings, source lists and BUILD.gn. The file named ffmpeg records
-the four upstream patch names in order.
+9db86ce5b5b454dfc96c435f9f0723012980c37f. The FFmpeg links include the
+Chromium source, DEPS, build files and media configuration. The Electron
+tag contains DEPS, build/args and patches/ffmpeg/.patches. Follow Electron's
+build instructions for the same tag and target. A synchronized Electron
+checkout already applies the patches. For standalone FFmpeg source, apply
+the four linked patches once in the order recorded in .patches.
 
-Use Electron's source build procedure for this tag and target architecture.
-In a synchronized Electron checkout the patches are applied automatically.
-For a fresh extraction of ffmpeg.tar, run git apply on the four adjacent
-.patch files in the listed order from its root. Do not apply a patch twice.
-Use the Electron release configuration with is_component_ffmpeg = true.
-Build the ffmpeg target using the matching GN and Ninja toolchain.
-https://www.electronjs.org/docs/latest/development/build-instructions-gn
+Users may replace the shared library with an interface-compatible build
+and debug their changes. Local re-signing may be needed on macOS.
 
-The runtime uses a shared library. For local testing, close the application,
-work on a private copy and use a compatible library for the same ABI and
-architecture. The library is ffmpeg.dll on Windows, libffmpeg.so on Linux
-or Contents/Frameworks/Electron Framework.framework/Libraries/libffmpeg.dylib
-on macOS. A changed bundle may need to be re-signed locally, including its
-nested code. The publisher's signature cannot authenticate a modified copy.
+FFmpeg 条目列出 Chromium 中的源代码、依赖、编译配置和 Electron 补丁。
+按对应版本和目标架构构建。已同步的 Electron 工作区会自动应用补丁。
+单独下载原始源码时，按 patches/ffmpeg/.patches 的顺序应用四个补丁。
+用户可以替换接口兼容的动态库并调试修改。macOS 用户可能需要在本地重新签名。
 
-ffmpeg.tar 为未打补丁的源文件。按 ffmpeg 清单顺序应用四个补丁，已同步并打过
-补丁的 Electron 工作区无需重复操作。使用同一目标架构及发布配置构建 ffmpeg。
-用户可以依法在自己的副本中替换接口兼容的动态库并进行调试。变更后的程序可能
-需要由用户重新签名。原发行签名不适用于用户修改后的副本。
+MTX and Canvas
 
-mtx/ and canvas/
+The links cover the unmodified TypeScript source for mtx-decompressor and
+the MPL-2.0 Rust crates in the Canvas supplier's inventory. A .crate is a
+gzip-compressed tar archive. The inventory includes build tools and macros.
 
-mtx.tar.gz contains the TypeScript source of mtx-decompressor 1.9.0.
-The four .crate files are original Rust source archives for the MPL-2.0
-entries in the native canvas supplier's build inventory. A .crate is a
-gzip-compressed tar file. Build tools and macros in the inventory may not
-be linked into the application. The source archives retain upstream terms.
-MPL-covered files were not edited by Mokrew.
-演示文稿字体解压器及画布构建清单中的四个 MPL 组件均提供上游源码。构建清单
-包含工具和宏，不代表其中每一项都链接在程序中。
+链接指向未经修改的演示文稿字体解压器源码和画布构建清单中的 MPL-2.0 组件。
+.crate 文件为 gzip 压缩的 tar 包。供应商清单包含构建工具和宏。
 
-win-gcc/
-
-The Windows QPDF build uses the MSYS2 16.2.0-4 libgcc and libstdc++ DLLs.
-The MSYS2 source package includes PKGBUILD, original sources and patches.
-Use the MINGW64 environment and that recipe to build the libraries.
-Windows 运行库源码包包括 MSYS2 构建配方、源码和补丁，适用于 QPDF 的两个
-GCC 动态库。其他平台不携带这两个动态库。
-
-For a missing source file contact jidon.j.chen@gmail.com.
-如有源码缺失，请联系 jidon.j.chen@gmail.com。
+Source inquiries / 源码咨询
+jidon.j.chen@gmail.com

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { installed } from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -144,7 +144,7 @@ for (const kind of ['motion', 'print', 'shadow']) test('Preserve the authored pa
       },
     });
     for (const path of [source, output])
-      execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), ['--check', path], { timeout: 15000 });
+      execFileSync(testQpdf, ['--check', path], { timeout: 15000 });
     assert.deepEqual(after.rendered, before.rendered);
     for (const frame of [before, after]) {
       assert.equal(effectivePdfVersion(frame.model), manifest.version);

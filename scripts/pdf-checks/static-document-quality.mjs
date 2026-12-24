@@ -13,7 +13,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { canvas as surfaceKit } from './support/raster.mjs';
-import { installed, packageFile, buildId } from '../document-check.mjs';
+import { installed, buildId, testQpdf as qpdf } from '../document-check.mjs';
 import { engine, out as output, sample, sha as digest } from './support/runtime.mjs';
 import { archive } from './support/arlington-fixtures.mjs';
 import { openssl, withSigningFixture } from './support/identity.mjs';
@@ -48,7 +48,6 @@ const operator = / BX 1 ([a-z]+FutureMark) EX$/u.exec(unknown.resolve(ref(4)).da
 const issuer=join(stage,'trust.pem');
   const roots=[sample('test-30-signature-root.pem').toString('utf8'),root];
   writeFileSync(issuer,roots.join('\n'));
-  const qpdf = process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf');
   const password = 'synthetic-static-signature-99';
 
   function run(binary, argumentsList) {

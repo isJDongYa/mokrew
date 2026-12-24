@@ -15,7 +15,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canvas as surfaceKit } from './support/raster.mjs';
-import { installed, packageFile, buildId } from '../document-check.mjs';
+import { installed, buildId, testQpdf as qpdf } from '../document-check.mjs';
 import { engine, out as output, sample, sha as digest, verifier } from './support/runtime.mjs';
 import { archive } from './support/arlington-fixtures.mjs';
 import { openssl, withSigningFixture } from './support/identity.mjs';
@@ -33,7 +33,6 @@ const { pdfSigningTargets, signPdf } = await engine('editing/pdfSigning');
 const { inspectPdfSigningIdentities } = await engine('editing/pdfSigningIdentity');
 const { pdfDict: d, pdfName: n, pdfRef: r, pdfStream } = await installed('document/dist/pdf/syntax/pdfObjectValues.js');
 
-const qpdf = process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf');
 await withSigningFixture(async (scratch, root) => {
   const rootPem=join(scratch,'trusted.pem');
   const anchors = [sample('test-30-signature-root.pem').toString('utf8'),root];

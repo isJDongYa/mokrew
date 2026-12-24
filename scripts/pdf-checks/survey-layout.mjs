@@ -14,7 +14,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { inflateSync } from 'node:zlib';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf as qpdf } from '../document-check.mjs';
 import { buildSurvey } from './support/survey-fixtures.mjs';
 import { checkedEdit } from './support/history.mjs';
 import { canvas, environmentBonds, paintPage } from './support/raster.mjs';
@@ -27,7 +27,6 @@ const { extractPdfLogicalStructure } = await engine('document/pdfLogicalStructur
 const folder = 'arlington-layout-navigation';
 const { records, standards } = JSON.parse(sample(folder + '/layout-navigation-source.json'));
 const generated = join(out, 'generated');
-const qpdf = packageFile('sand.process/qpdf/bin/qpdf');
 const group = id => 'ocg:' + id + ':0';
 const object = (model, number) => model.objects.get(number + ' 0').value;
 const description = 'Completed handover checklist';

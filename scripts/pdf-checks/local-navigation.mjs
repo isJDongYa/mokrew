@@ -13,7 +13,7 @@ import {spawnSync} from 'node:child_process';
 import {existsSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import test from 'node:test';
-import {installed,packageFile} from '../document-check.mjs';
+import { installed, testQpdf as qpdf } from '../document-check.mjs';
 import {manifest,registered as original} from './support/author-navigation.mjs';
 import {inspectUi} from './support/inspect-ui.mjs';
 import {canvas} from './support/raster.mjs';
@@ -26,7 +26,6 @@ const {decodePdfTextString}=await installed('document/dist/pdf/syntax/pdfTextStr
 const {resolvePdfEmbeddedNavigation}=await engine('document/pdfEmbeddedNavigation');
 const {readPdfInitialModelSource}=await engine('document/pdfSpecialAnnotationStructure');
 const {renderPdfPageToCanvas}=await installed('document/dist/canvas/pdfCanvasDevice.js');
-const qpdf=packageFile('sand.process/qpdf/bin/qpdf');
 const source=join(output,manifest.filename);
 const {refs}=manifest;
 const reopened=join(output,manifest.filename.replace('.pdf','-native-reopened.pdf'));

@@ -13,7 +13,7 @@ import * as processes from 'node:child_process';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf as qpdf } from '../document-check.mjs';
 import { fontBook, metrics, offsets, panose, proportional } from './support/font-book.mjs';
 import { dict as d } from './support/model-file.mjs';
 import { canvas } from './support/raster.mjs';
@@ -22,7 +22,6 @@ import { compile, engine, fixtures, out, parse, sample, save, sha } from './supp
 const { create } = await installed('growth.document.pdf/dist/format.js');
 const { applyPdfDocumentAstMutation: mutate } = await engine('document/pdfDocumentAst');
 const { extractPdfFontStructures } = await engine('document/pdfFontStructure');
-const qpdf = packageFile('sand.process/qpdf/bin/qpdf');
 const dir = 'arlington-v002-font-atlas/';
 const Title = 'Embedded font atlas revision';
 

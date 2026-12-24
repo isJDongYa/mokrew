@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import {installed, packageFile} from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import {witness} from './support/standard-sources.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -72,7 +72,7 @@ for(const [label,substitute,expected,error] of [
   assert.equal(entries(d,10).A,undefined);
   const same=compile(d);
   assert.deepEqual(same,bytes);
-  execFileSync(process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf'),['--check',path]);
+  execFileSync(testQpdf,['--check',path]);
   results.push({label,version:d.source.effectiveVersion,digest:sha(bytes),record,editorRejected:!!error,
     stream:d.objectNodes.get('5 0').source,operation:content(d,ref5).nodes[13].sourceSpan});
 }

@@ -20,7 +20,6 @@ import { managedPrograms } from '@mokrew/contracts/domain';
 import { join } from 'node:path';
 import type { Wiring } from '@mokrew/growth';
 import type { StorageContext } from '@mokrew/growth/module';
-import { pdfFastWebCopy } from './fast-web-copy.js';
 import { pdfConformanceCopy } from './pdf-conformance-copy.js';
 
 export function start(wiring: Wiring, { store, version }: StorageContext) {
@@ -31,9 +30,8 @@ export function start(wiring: Wiring, { store, version }: StorageContext) {
   const files=wiring.use({...file,operations:['existsSync','readFileSync','mkdirSync','atomicWrite','rmSync']});
   const processes=wiring.use({...processSand,operations:['spawn','openPipe']});
   const programs=wiring.use(managedPrograms);
-  const fastWeb=pdfFastWebCopy(files,processes.spawn,programs,join(temporary,'fast-web'));
   const conformance=pdfConformanceCopy(files,processes.openPipe,programs,join(temporary,'pdfa'));
-  return Object.assign(create(canvas,files,processes,fastWeb,conformance),scanComposer(canvas), { createBlankPdf, createPdfFromTemplate, inspectPdfSigningIdentities, pdfSigningTargets,
+  return Object.assign(create(canvas,files,processes,conformance),scanComposer(canvas), { createBlankPdf, createPdfFromTemplate, inspectPdfSigningIdentities, pdfSigningTargets,
       signPdf: (...args: Parameters<import('@mokrew/contracts/document-engine').PdfSigningEngine['signPdf']>) =>
         signPdf(args[0], args[1], args[2], args[3], args[4], network.request),
       appendPdfDocumentTimestamp: (source: Uint8Array, authority: string, signal?: AbortSignal) =>

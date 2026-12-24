@@ -14,7 +14,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { zipSync } from 'fflate';
 import { attachments, digest, legalFiles, policy, read, root, termsId, text } from './license-policy.mjs';
-import { distributionFiles, inventoryFile, sbomFile, validateRegistry, verifyDistribution } from './third-party.mjs';
+import { distributionFiles, inventoryFile, sbomFile, sourceLine, validateRegistry, verifyDistribution } from './third-party.mjs';
 import { cliNames } from './cli-registration.mjs';
 import { checkHeader, isOwnedCode, nativeNotice } from './license-headers.mjs';
 import { verifyTreeLicenses } from './stage-licenses.mjs';
@@ -162,7 +162,7 @@ for (const input of targets) {
       '本次校验覆盖包内声明、许可摘要与来源映射。','Checks cover packaged notices, license digests and source mappings.',
       '不构成对所有地区的权利保证。','No finding of worldwide legal clearance is implied.','',
       JSON.stringify(summary,null,2),'','第三方源码 / Third-party sources',
-      ...inventory.sources.map(s=>s.file+'  '+s.url+'  SHA-256 '+s.sha256),''].join('\n');
+      ...inventory.sources.map(sourceLine),''].join('\n');
     emit('audit.txt',report);
     if (action==='release') {
       emit('sbom.cdx.json',get(sbomFile));

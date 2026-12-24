@@ -16,7 +16,7 @@ import {canvas} from './raster.mjs';
 const {create} = await installed('growth.document.pdf/dist/format.js');
 
 export function pdfDriver(processes = {spawn}, validator) {
-  return create({context:async () => canvas}, {existsSync, readFileSync}, processes, undefined, validator);
+  return create({context:async () => canvas}, {existsSync, readFileSync}, processes, validator);
 }
 
 export function documentSource(id, name, bytes) {

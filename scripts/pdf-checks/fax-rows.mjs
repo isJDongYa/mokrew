@@ -14,7 +14,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import { compareFileEdit } from './support/compare-render.mjs';
 import { faxChart } from './support/fax-fixture.mjs';
 import { checkedEdit } from './support/history.mjs';
@@ -107,7 +107,7 @@ function equivalent(path, _model, label) {
 }
 
 async function observe(path, frame, label, edited) {
-  execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), ['--check', path], { timeout: 30000 });
+  execFileSync(testQpdf, ['--check', path], { timeout: 30000 });
   assert.ok(target(frame.page));
   const decoded = checkStreams(frame.model, edited);
   const native = scan(frame.native, edited), repaired = scan(frame.reference, edited);

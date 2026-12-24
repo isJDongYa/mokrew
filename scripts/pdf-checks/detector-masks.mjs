@@ -14,7 +14,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { packageFile } from '../document-check.mjs';
+import { testQpdf } from '../document-check.mjs';
 import { compareFileEdit } from './support/compare-render.mjs';
 import { calibration } from './support/detector-fixtures.mjs';
 import { checkedEdit } from './support/history.mjs';
@@ -29,7 +29,7 @@ const manifest = JSON.parse(sample(directory + 'manifest.json'));
 const authored = [calibration('1.4', false), calibration('2.0', false), calibration('2.0', true)];
 
 function inspect(path, { model, page }, record, edited) {
-  execFileSync(process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf'), ['--check', path], { timeout: 30000 });
+  execFileSync(testQpdf, ['--check', path], { timeout: 30000 });
   assert.ok(target(page));
   assert.equal(model.header.version, record.version);
   assert.equal(model.getPages().length, 1);

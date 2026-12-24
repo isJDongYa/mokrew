@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { installed } from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
@@ -118,7 +118,7 @@ test('the two embedded Multiple Master instances retain distinct glyph outlines 
   const proof = [];
   for (const [index, frame] of [before, after].entries()) {
     const path = index ? join(out, 'instances-saved.pdf') : join(fixtures, root, info.filename);
-    execFileSync(process.env.MOKREW_QPDF ?? 'qpdf', ['--check', path]);
+    execFileSync(testQpdf, ['--check', path]);
     assert.deepEqual(frame.page.textItems.map(item => [item.text, item.fontSource, item.glyphOutlineStatus]),
       [['HH', 'embedded', 'rendered'], ['HH', 'embedded', 'rendered']]);
     const model = frame.model;

@@ -39,7 +39,6 @@ export function bundleVendors(metafile, vendors) {
 }
 
 function notices(packages, vendors, target, bundles) {
-  const platform=target?.platform;
   const output = new Map();
   const add = (folder, prefix) => {
     if (!existsSync(folder)) return;
@@ -54,15 +53,7 @@ function notices(packages, vendors, target, bundles) {
     for (const part of ['assets','dist']) add(join(folder,part),name + '/' + part);
     if (policy.exceptions[name]) for (const file of packageNotices(name)) output.set(name+'/'+file,text(join(folder,file)));
   }
-  if (platform) {
-    if (packages.has('@mokrew/growth.desktop')) vendors.add(join(root,'node_modules/electron'));
-    const qpdf = join(root,'scripts/qpdf-licenses');
-    for (const part of ['QPDF-LICENSE.txt', ...(platform === 'linux' ?
-      ['linux/libjpeg-turbo-README.ijg','linux/libjpeg-turbo-LICENSE.md'] : ['libjpeg-turbo-README.ijg','libjpeg-turbo-LICENSE.md']),
-      ...(platform === 'darwin' ? ['OpenSSL-LICENSE.txt','THIRD-PARTY-NOTICES.txt'] : [])]) {
-      output.set('qpdf/'+part,text(join(qpdf,part)));
-    }
-  }
+  if (target && packages.has('@mokrew/growth.desktop')) vendors.add(join(root,'node_modules/electron'));
   const details=collectDistribution(output,vendors,packages,target,bundles);
   return {output,details};
 }

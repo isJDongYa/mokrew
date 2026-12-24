@@ -8,15 +8,14 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdirSync,rmSync,writeFileSync,readdirSync,mkdtempSync,readFileSync,renameSync,existsSync} from 'node:fs';
+import {writeFileSync,readFileSync,renameSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
-import {spawn,execFileSync} from 'node:child_process';
+import {execFileSync} from 'node:child_process';
 import {out,engine,parse,read,compile,sha,save,sample,setup} from './support/runtime.mjs';
 
-const helper=process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf');
 const vector='pdf-50-canal-native-links-bookmarks-and-text.pdf';
 const font='pdf-60-native-cid-vertical-and-cff-fonts.pdf';
 const image='pdf-57-canal-shared-image-occurrences.pdf';
@@ -41,7 +40,7 @@ function nextDocument(label) {
   doc.close();
   const reopened=open(vector,readFileSync(path));
   assert.equal(text(reopened.ast()).text,'OK');
-  execFileSync(helper,['--check',path]);
+  execFileSync(testQpdf,['--check',path]);
   reopened.close();
   return sha(readFileSync(path));
 }
@@ -97,46 +96,29 @@ test('PDF-K-219 isolated font, image, decoded memory and cancellation failures d
   save('resources',report);
 });
 
-test('PDF-K-219 terminated helper emits no partial file, failed work can be retried from the same committed AST',async()=>{
+test('PDF-K-219 cancelled linearization can be retried from the same committed AST',()=>{
   const source=sample(vector),doc=open(vector,source),base=doc.ast();
   doc.apply(replace(base,'NEW'));
   const active=doc.ast(),bytes=doc.serialize(),signal=new AbortController().signal;
-  const root=mkdtempSync(join(out,'helper-'));
-  const files={mkdirSync,rmSync,atomicWrite:(file,raw)=>writeFileSync(file,raw,{flag:'wx'})};
-  let jobs=0,child;
-  const programs={resolveProgram:async()=>({path:helper,version:'12.4.2',source:'runtime'}),
-    track:()=>{jobs++;return ()=>jobs--;}};
-  const interrupted=pdfFastWebCopy(files,(_command,_args,options)=>{
-    child=spawn(process.execPath,['-e',"process.stdout.write('%PDF-1.7\\n',()=>process.kill(process.pid,'SIGTERM'));"],options);
-    return child;
-  },programs,root);
-  let diagnostic;
-  await assert.rejects(interrupted.copy(active,signal),error=>{
-    const {code,stage,helper,exitCode,termination,recovery,message}=error;
-    diagnostic={code,stage,helper,exitCode,termination,recovery,message,pid:child.pid};
-    return code==='PDF_HELPER_FAILED' && recovery==='retry-copy' && termination==='SIGTERM' && stage==='check-linearization';
-  });
-  assert.deepEqual(readdirSync(root),[]);
-  assert.equal(jobs,0);
+  const cancel=new AbortController();
+  cancel.abort();
+  assert.throws(()=>pdfFastWebCopy(active,cancel.signal),{name:'AbortError'});
   assert.equal(doc.ast(),active);
   assert.deepEqual(doc.serialize(),bytes);
-  const output=await pdfFastWebCopy(files,spawn,programs,root).copy(active,signal);
+  const output=pdfFastWebCopy(active,signal);
   const linearized=Buffer.from(output.base64,'base64');
   const path=join(out,'retry-web.pdf');
   writeFileSync(path,linearized);
-  execFileSync(helper,['--check-linearization',path]);
+  execFileSync(testQpdf,['--check-linearization',path]);
   assert.equal(text(parse(readFileSync(path))).text,'NEW');
   assert.equal(doc.ast(),active);
   assert.deepEqual(doc.serialize(),bytes);
-  assert.equal(jobs,0);
-  assert.deepEqual(readdirSync(root),[]);
-  rmSync(root,{recursive:true});
   doc.undo();
   assert.equal(doc.ast(),base);
   doc.redo();
   assert.deepEqual(doc.serialize(),bytes);
   doc.close();
-  save('helper',{vector,original:sha(source),active:sha(bytes),diagnostic,retried:sha(linearized),next:nextDocument('helper')});
+  save('linearization',{vector,original:sha(source),active:sha(bytes),cancelled:cancel.signal.aborted,retried:sha(linearized),next:nextDocument('linearization')});
 });
 
 test('PDF-K-219 a missing path cannot turn an in-memory edit into an unsolicited new file',()=>setup(async ctx=>{

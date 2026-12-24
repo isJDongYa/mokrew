@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { packageFile } from '../document-check.mjs';
+import { testQpdf } from '../document-check.mjs';
 import { comparePage } from './support/compare-render.mjs';
 import { checkedEdit } from './support/history.mjs';
 import { environmentBonds } from './support/raster.mjs';
@@ -55,7 +55,7 @@ async function roundTrip(file, digest, edit, inspectPage, checkSyntax = false) {
   assert.equal(after.pages.length, before.pages.length);
   const stages = [[path, before, 'source'], [target, after, 'saved']];
   for (const [name, ast] of stages) {
-    if (checkSyntax) execFileSync(process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf'), ['--check', name]);
+    if (checkSyntax) execFileSync(testQpdf, ['--check', name]);
     const snapshot = await preview(name, ast, { environmentBonds }).createPreviewSnapshot(id => id, { pageOffset: 0, pageLimit: 1 });
     assert.deepEqual(snapshot.documentParts, parts(ast));
   }

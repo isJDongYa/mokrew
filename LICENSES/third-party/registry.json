@@ -3,9 +3,9 @@
   "files": {
     "software/mermaid.json": "d87c6ee5c5758f2f1b8dcf87ef1eb9336e4f33a9a7bb73ca1466b0db6ad0c526",
     "native/canvas.json": "c3a8b3c0998503d94acbce08a279af9400ce6dd151376c245398646afb0006d2",
-    "sources/archives.json": "1e6b40391f970d4a744043984a073a2de19fb226ea81c00053a9dedf943c777f",
+    "sources/archives.json": "1ada09299229f1fdcf5280c300f4eb194c4ed2c661a35bd3eea0d89fc1fdcd3e",
     "assets.json": "0136bb02cc4526b391c3726ce7a7b7507114574d1e3473e1588264a124785a2d",
-    "sources/README.txt": "daa9069a2ac62e3203f575ab71530adc9e4eacdacbc5c51b183d82fec1df2ec3"
+    "sources/README.txt": "740139fba36fdb80dbba4e973d52c3b4629f3eb41ea02c9123909e4699a9a192"
   },
   "components": [
     {
@@ -301,7 +301,7 @@
       ],
       "source": "https://github.com/ChristopherVR/mtx-decompressor/tree/bb0e738720f36828aedb14c26667bdde0740355c",
       "notice": "software/mtx.txt",
-      "sha256": "30ca69d67e2fc83f422414295a7672b942c99ae5623cabdaa1553d45005e9aaf",
+      "sha256": "10f60402222cb10c33492dd97d505f8bc93f7a4e3f9f69f66de7f6b4d8de5c78",
       "sourceRequired": true
     },
     {
@@ -328,7 +328,7 @@
       ],
       "source": "https://codeload.github.com/Brooooooklyn/canvas/tar.gz/040880ce4d72e7353319657d816536878fd478f8",
       "notice": "native/canvas.txt",
-      "sha256": "4bb585f820a9fff3194a9b071df25b21f0c18213e788d5ec78a343265ccec045",
+      "sha256": "7148c3603faffc06396cc691fa0bc3bb12f75d3fe7ce26341cc9f8f88991a70e",
       "sourceRequired": true
     },
     {
@@ -386,34 +386,6 @@
       "platform": "win32"
     },
     {
-      "id": "qpdf",
-      "name": "QPDF and Independent JPEG Group",
-      "version": "12.4.2",
-      "license": "Apache-2.0 AND LicenseRef-IJG",
-      "category": "native",
-      "usedBy": [
-        "runtime:qpdf"
-      ],
-      "source": "https://github.com/qpdf/qpdf/releases/tag/v12.4.2",
-      "notice": "native/qpdf.txt",
-      "sha256": "0c2a15382da4182cfa7dd853b32287402a0bc8561748d3a3c5d4109e5b7580e0"
-    },
-    {
-      "id": "win-gcc",
-      "name": "MinGW-w64 libgcc, libstdc++ and winpthreads",
-      "version": "MSYS2 GCC 16.2.0-4",
-      "license": "GPL-3.0-or-later WITH GCC-exception-3.1 AND MIT",
-      "category": "runtime",
-      "usedBy": [
-        "runtime:qpdf"
-      ],
-      "source": "https://repo.msys2.org/mingw/sources/mingw-w64-gcc-16.2.0-4.src.tar.zst",
-      "notice": "runtime/win-gcc.txt",
-      "sha256": "818036337050b74c441728258cce3d3715fead70dd6c732ede972eb425cd3ecb",
-      "platform": "win32",
-      "sourceRequired": true
-    },
-    {
       "id": "ffmpeg",
       "name": "FFmpeg in Electron 45.2.3",
       "version": "9db86ce5b5b454dfc96c435f9f0723012980c37f",
@@ -424,7 +396,7 @@
       ],
       "source": "https://chromium.googlesource.com/chromium/third_party/ffmpeg/+archive/9db86ce5b5b454dfc96c435f9f0723012980c37f.tar.gz",
       "notice": "runtime/ffmpeg.txt",
-      "sha256": "9a4677112673b416bfb7a45b54f94420e3483f8f7aed4e615a2ce9ac0713ec00",
+      "sha256": "0d6ba076435466fe02d8bc30a584d16b012f08d37b935264b497c7f41ba85078",
       "sourceRequired": true
     }
   ]

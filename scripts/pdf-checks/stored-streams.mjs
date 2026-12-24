@@ -14,7 +14,7 @@ import {execFileSync} from 'node:child_process';
 import {existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join,basename} from 'node:path';
 import test from 'node:test';
-import {installed,packageFile} from '../document-check.mjs';
+import { installed, testQpdf as qpdf } from '../document-check.mjs';
 import {original as registered} from './support/arlington-fixtures.mjs';
 import {canvas} from './support/raster.mjs';
 import {dict,name,ref} from './support/standard-session.mjs';
@@ -23,7 +23,6 @@ import {engine,out,save as report,sha as sha256,verifier as python} from './supp
 const {createCanvas,DOMMatrix,Image,loadImage}=canvas;
 const {create}=await installed('growth.document.pdf/dist/format.js');
 const {createPdfFile,createPdfIncrementalUpdate}=await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
-const qpdf=packageFile('sand.process/qpdf/bin/qpdf');
 const { parsePdfDocumentModel } = await engine('document/pdfDocumentModel');
 const { loadProtectedPdfForReading } = await engine('document/pdfDocumentAccess');
 const { extractPdfMetadata } = await engine('document/pdfMetadataStructure');
@@ -420,7 +419,7 @@ with open(sys.argv[1], 'rb') as source:
       await open(driver, handle, source, original, owner);
       const first = await render(driver, handle, source, `${handle}-before`, 1, owner);
       const title = 'Signal flag protection checked';
-      // The bundled qpdf applies default stream decryption to explicitly named Identity
+      // The test qpdf applies default stream decryption to explicitly named Identity
       // entries. Poppler and the native engine both decode the stream in this profile.
       const { destination, bytes } = await save(driver, handle, source, { Title: title }, { password: owner, check: withMac });
       const reopened = loadProtectedPdfForReading(bytes, owner);

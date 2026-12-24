@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { testQpdf } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -77,7 +78,7 @@ export async function checkPdfCoreStandardDesktop(ctx){
     await saveDocument();
     const saved=readFileSync(file);
     assert.ok(saved.length>original.length && saved.subarray(0,original.length).equals(original));
-    execFileSync(process.env.MOKREW_TEST_QPDF,['--check',file]);
+    execFileSync(testQpdf,['--check',file]);
     writeFileSync(join(dest,'checked-'+name),saved);
     await reopenSavedOffice(name,page(1));
     assert.deepEqual(await stateOf(ctx,1),changed);

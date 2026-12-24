@@ -13,7 +13,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { canvas as surfaceKit } from './support/raster.mjs';
-import { installed, packageFile, buildId } from '../document-check.mjs';
+import { installed, buildId, testQpdf as qpdf } from '../document-check.mjs';
 import { engine, out as output, sha as digest } from './support/runtime.mjs';
 import { archive } from './support/arlington-fixtures.mjs';
 import { inspectUi } from './support/inspect-ui.mjs';
@@ -26,7 +26,6 @@ const {createPdfIncrementalUpdate}=await installed('document/dist/pdf/document/p
 const {createPdfPreviewDocumentSource}=await engine('pdfEngine');
 const {renderPdfPageToCanvas}=await installed('document/dist/canvas/pdfCanvasDevice.js');
 const driver=create({context:async()=>({createCanvas,DOMMatrix,Image})},{existsSync,readFileSync},{spawn:undefined});
-const qpdf=process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf');
 const hash = digest;
 const manifest=JSON.parse(readFileSync(join(input,'rich-screen-source.json'),'utf8'));
 const {refs,attachments,art,bg}=manifest;

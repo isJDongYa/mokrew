@@ -13,7 +13,7 @@ import * as processes from 'node:child_process';
 import * as files from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import { canvas } from './support/raster.mjs';
 import { compile, engine, out, parse, sample, save, sha } from './support/runtime.mjs';
 import { clips, ffmpeg, settings, soundLibrary } from './support/sampled-sounds.mjs';
@@ -64,7 +64,7 @@ async function inspect(driver, id, path, moved) {
   const bytes = files.readFileSync(path), ast = parse(bytes), { model } = ast;
   assert.deepEqual(compile(ast), bytes);
   assert.equal(effectivePdfVersion(model), '1.7');
-  processes.execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), ['--check', path], { timeout: 15000 });
+  processes.execFileSync(testQpdf, ['--check', path], { timeout: 15000 });
   await driver.open({ id, name: manifest.filename, path, bytes, history: [], cursor: 0, cleanCursor: 0 });
   const view = await driver.project(id, { page: 1 });
   const sounds = view.annotationIndex.filter(item => item.subtype === 'Sound');

@@ -1,11 +1,13 @@
 Electron 45.2.3 uses Chromium 156.0.8078.80. Electron supplies a shared
 FFmpeg library. See LICENSES.chromium.html and LICENSE in the application
 resources. The upstream FFmpeg source, four Electron patches, configuration
-and build scripts are available in the accompanying source distribution.
+and build scripts are linked above. Apply patches in the order shown in
+Electron’s patches/ffmpeg/.patches when building from the Chromium source.
+上方列出了对应版本的 FFmpeg 源码、构建文件和 Electron 补丁链接。
 Mokrew makes no further modifications to the library. The applicable LGPL
 permits use of compatible modified versions, modification for your own use
 and reverse engineering to debug those modifications. A modified application
-may need a new local signature. See the build notes in the source archive.
+may need a new local signature.
 
                   GNU LESSER GENERAL PUBLIC LICENSE
                        Version 2.1, February 1999

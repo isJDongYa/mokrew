@@ -14,7 +14,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildId, installed, packageFile } from '../document-check.mjs';
+import { buildId, installed, testQpdf as qpdf } from '../document-check.mjs';
 import { compile, engine, parse, read, save, sha, verifier } from './support/runtime.mjs';
 import { environmentBonds, raster } from './support/raster.mjs';
 
@@ -143,7 +143,6 @@ if (selectedCase) {
     }
     writeFileSync(join(work,'holdout.json'),JSON.stringify({manifest:digest,measures}));
     const check=fileURLToPath(new URL('./support/blind-readback.py',import.meta.url));
-    const qpdf=process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf');
     execFileSync(verifier,[check,dir,work,qpdf],{timeout:120000,stdio:'pipe'});
     const report=JSON.parse(readFileSync(join(work,'checked.json')));
     assert.equal(report.rows.length,selected.length);

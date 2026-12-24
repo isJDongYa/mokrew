@@ -12,7 +12,7 @@ import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
-type Options={name:string;revision:number;available:boolean;checkVersion?:string};
+type Options={name:string;revision:number;available:boolean};
 
 export function showPdfFastWebCopy(app:Workbench,options:Options,signal:AbortSignal,download:(cancel:AbortSignal)=>Promise<void>) {
   const local=(zh:string,en:string)=>officeLabel(app,[zh,en]);
@@ -36,9 +36,7 @@ export function showPdfFastWebCopy(app:Workbench,options:Options,signal:AbortSig
   message.hidden=true;
   body.append(message);
   const footer=element('footer','pdf-clean-copy-footer');
-  footer.append(element('span','muted',options.checkVersion
-    ? local('重新打开副本并用 QPDF '+options.checkVersion+' 独立复核','Reopen and check independently with QPDF '+options.checkVersion)
-    : local('导出前重新打开并校验副本','Reopen and check before exporting')));
+  footer.append(element('span','muted',local('导出前重新打开并校验副本','Reopen and check before exporting')));
   const cancellation=new AbortController();
   const cancel=AbortSignal.any([signal,cancellation.signal]);
   const exportLabel=local('下载优化的 PDF','Download optimized PDF');

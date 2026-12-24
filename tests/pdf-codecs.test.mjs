@@ -17,6 +17,31 @@ import { installed, packageFile } from '../scripts/document-check.mjs';
 const engine = name => installed('growth.document.pdf/dist/engine/pdfRuntime/' + name + '.js');
 const environmentBonds = { requireById: id => id === 'mokrew.trait.environment.filesystem' ? fs : undefined };
 
+test('Fast Web View exports and validates a standalone PDF without a helper', async t => {
+  const { createBlankPdf } = await installed('growth.document.pdf/dist/blank-pdf.js');
+  const { create } = await installed('growth.document.pdf/dist/format.js');
+  const { parsePdfDocumentAst } = await engine('document/pdfDocumentAst');
+  const { planPdfLinearizedFirstWindow } = await engine('document/pdfLinearizedWindow');
+  const driver = create({ context: () => import('@napi-rs/canvas') }, fs, {
+    spawn() { assert.fail('native export must not start a process'); },
+  });
+  t.after(() => driver.release());
+  await driver.open({ id: 'blank', name: 'blank.pdf', bytes: createBlankPdf(), history: [], cursor: 0, cleanCursor: 0 });
+  const options = await driver.project('blank', { view: 'fast-web-options' });
+  assert.deepEqual(options, { available: true, source: 'native' });
+  const copy = await driver.project('blank', { view: 'fast-web-copy' });
+  const bytes = Buffer.from(copy.base64, 'base64');
+  assert.equal(copy.size, bytes.length);
+  assert.equal(copy.pages, 1);
+  const reopened = parsePdfDocumentAst(bytes, { strictLinearization: true });
+  assert.equal(reopened.source.linearization.status, 'valid');
+  // Tiny first pages can end before the parser’s minimum header window.
+  const prefix = bytes.subarray(0, Math.max(1024, copy.firstPageBytes));
+  const first = planPdfLinearizedFirstWindow(prefix, bytes.length);
+  assert.equal(first.kind, 'first-page');
+  assert.equal(first.end, copy.firstPageBytes);
+});
+
 test('the shipping PDF engine can open, project and save without the reference viewer', async t => {
   const attempts = [];
   const hook = registerHooks({

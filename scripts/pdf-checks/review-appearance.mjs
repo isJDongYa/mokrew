@@ -13,7 +13,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import { compareFileEdit, comparePage } from './support/compare-render.mjs';
 import { checkedEdit } from './support/history.mjs';
 import { canvas, environmentBonds, paintPage } from './support/raster.mjs';
@@ -31,7 +31,7 @@ const { createCanvas, Image, DOMMatrix } = canvas;
 const browserRuntime = { window: { DOMException, Image, DOMMatrix }, document: { createElement: () => createCanvas(1, 1) } };
 const id = n => 'annot:' + n + ':0';
 const annotation = (page, number) => page.annotations.find(item => item.id === id(number));
-const checkSyntax = path => execFileSync(process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf'),
+const checkSyntax = path => execFileSync(testQpdf,
   ['--check', path], { timeout: 30000, stdio: 'pipe' });
 const pixel = (surface, x, y) => [...surface.getContext('2d').getImageData(x, surface.height - y, 1, 1).data].slice(0, 3);
 const surfaces = frame => [frame.native, frame.reference];

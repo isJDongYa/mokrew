@@ -75,7 +75,6 @@ jobs:
           npm run license:check -- --tree dist/tree --release
           npm run license:release
           if [[ "$RUNNER_OS" == Linux ]]; then
-            npm run license:sources
             git archive --format=zip --prefix=mokrew-"$GITHUB_REF_NAME"/ -o dist/mokrew-"$GITHUB_REF_NAME"-source.zip HEAD
           fi
       - name: Prepare Linux native tool tests
@@ -208,9 +207,7 @@ jobs:
         if: github.ref_type == 'tag' && runner.os == 'Linux'
         with:
           name: mokrew-source
-          path: |
-            dist/mokrew-*-source.zip
-            dist/compliance/*-third-party-sources.zip
+          path: dist/mokrew-*-source.zip
           if-no-files-found: error
 
   publish:
@@ -234,7 +231,6 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           packages=("mokrew-$version-macos-arm64.dmg" "mokrew-$version-windows-x64-setup.exe" "mokrew-$version-linux-x64.deb" "mokrew-$GITHUB_REF_NAME-source.zip")
           mv installers/* compliance/* .
-          packages+=("mokrew-$version-third-party-sources.zip")
           for target in darwin-arm64 win32-x64 linux-x64; do
             stem="mokrew-$version-$target-full"
             packages+=("$stem-third-party-notices.zip" "$stem-sbom.cdx.json" "$stem-audit.txt")

@@ -82,8 +82,7 @@ export function createPdfCopies(host: CopyHost) {
     const copy = copyTarget(host, ['当前 PDF 已修改，请重新打开快速 Web 查看。', 'The PDF changed. Reopen Fast Web View.']);
     const options = await copy.read({ view: 'fast-web-options' });
     const filename = copy.stem + '-web.pdf';
-    showPdfFastWebCopy(app, { name: copy.name, revision: copy.revision, available: options.available === true,
-      checkVersion: text(options.checkVersion) }, copy.signal, async cancel => {
+    showPdfFastWebCopy(app, { name: copy.name, revision: copy.revision, available: options.available === true }, copy.signal, async cancel => {
       const result = await copy.read({ view: 'fast-web-copy' }, cancel);
       copy.download(filename, text(result.base64));
     });

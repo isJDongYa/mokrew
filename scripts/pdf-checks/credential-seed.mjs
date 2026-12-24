@@ -14,7 +14,7 @@ import { createHash, X509Certificate } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { canvas as surfaceKit } from './support/raster.mjs';
-import { installed, packageFile, buildId } from '../document-check.mjs';
+import { installed, buildId, testQpdf as qpdf } from '../document-check.mjs';
 import { engine, out as output, sample, sha as digest } from './support/runtime.mjs';
 import { original as registered, archive } from './support/arlington-fixtures.mjs';
 import { openssl, withSigningFixture } from './support/identity.mjs';
@@ -31,7 +31,6 @@ const {derContents}=await engine('document/pdfSignatureAsn1');
 const {pdfSigningTargets,signPdf}=await engine('editing/pdfSigning');
 const {inspectPdfSigningIdentities}=await engine('editing/pdfSigningIdentity');
 const {pdfDict:d,pdfName:n,pdfRef:r,pdfStream}=await installed('document/dist/pdf/syntax/pdfObjectValues.js');
-const qpdf=process.env.MOKREW_TEST_QPDF??packageFile('sand.process/qpdf/bin/qpdf');
 await withSigningFixture(async (stage) => {
   const rootPem=join(stage,'root.pem');
   const root=new X509Certificate(readFileSync(rootPem));

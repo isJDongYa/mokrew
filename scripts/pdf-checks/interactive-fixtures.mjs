@@ -13,7 +13,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { packageFile } from '../document-check.mjs';
+import { testQpdf } from '../document-check.mjs';
 import { comparePage } from './support/compare-render.mjs';
 import { annotationAtlas, chainedActions, earlyPlan, passiveActions } from './support/interactive-fixtures.mjs';
 import { compile, fixtures, out, parse, sample, save, sha } from './support/runtime.mjs';
@@ -51,7 +51,7 @@ for (const [file, build, count] of [
   checkBytes(archive, bytes, current);
   const path = join(destination, file), label = file.slice(0, -4);
   writeFileSync(path, bytes);
-  const syntax = execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), ['--check', path], { encoding: 'utf8', timeout: 30000 });
+  const syntax = execFileSync(testQpdf, ['--check', path], { encoding: 'utf8', timeout: 30000 });
   const pages = [];
   for (let i = 1; i <= count; i++) {
     const expected = await comparePage(join(fixtures, file), old, label + '-archive-' + i, undefined, i);

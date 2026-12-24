@@ -11,7 +11,6 @@
 import { chmodSync, cpSync, existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { windowsQpdfFiles } from './stage-qpdf.mjs';
 import { omittedDependencies } from './runtime-vendors.mjs';
 import { transformSync } from 'esbuild';
 
@@ -137,10 +136,6 @@ const helpers = {
   'sand.file/dist/trash-macos': 'darwin',
   'sand.file/dist/trash-windows.ps1': 'win32',
   'tree/dist/ssh-askpass-windows.exe': 'win32',
-  'sand.process/qpdf/qpdf.exe': 'win32',
-  'sand.process/qpdf/lib/libqpdf.30.dylib': 'darwin',
-  'sand.process/qpdf/lib/libqpdf.so.30': 'linux',
-  'sand.process/qpdf/lib/libjpeg.so.8': 'linux',
 };
 
 const documentHelpers = new Map([
@@ -156,7 +151,7 @@ export function includeHelper(path, target, selection) {
 export function verifyPlatformContents(program, target) {
   const modules = join(program, 'node_modules');
   const { packages, selection } = JSON.parse(readFileSync(join(program, 'tree-lock.json'), 'utf8'));
-  for (const name of ['pdfjs-dist', 'jpeg2000']) {
+  for (const name of ['pdfjs-dist', 'jpeg2000', '@mokrew/sand.process/qpdf']) {
     if (existsSync(join(modules, name))) throw new Error('安装程序包含不应随附的 PDF 依赖 ' + name);
   }
   const pdf = '@mokrew/growth.document.pdf';
@@ -181,9 +176,6 @@ export function verifyPlatformContents(program, target) {
     for (const name of ['LICENSE-winpty.txt','LICENSE-ConPTY.txt']) {
       if (!existsSync(join(terminal,name))) throw new Error('Windows 终端缺少许可 '+name);
     }
-    const qpdf=join(modules,'@mokrew/sand.process/qpdf');
-    const binaries=readdirSync(qpdf).filter(name=>/\.(?:exe|dll)$/iu.test(name));
-    if (binaries.sort().join()!==[...windowsQpdfFiles].sort().join()) throw new Error('Windows QPDF 运行库与分发清单不一致');
   }
   const takes = windows ? 'conpty.node' : 'pty.node';
   if (!['prebuilds/' + platform, 'build/Release', 'build/Debug'].some(directory => existsSync(join(terminal, directory, takes)))) {

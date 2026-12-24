@@ -55,7 +55,7 @@ import { attachmentResources, bindPdfPreviewAttachments } from './engine/pdfRunt
 import { readPdfCollectionFolderThumbnail } from './engine/pdfRuntime/document/pdfAttachmentCollection.js';
 import { readPdfEmbeddedMediaResource } from './engine/pdfRuntime/document/pdfSpecialAnnotationStructure.js';
 import { readPdfAlternatePresentation } from './engine/pdfRuntime/document/pdfAlternatePresentation.js';
-import type { pdfFastWebCopy } from './fast-web-copy.js';
+import { pdfFastWebCopy } from './fast-web-copy.js';
 import type { pdfConformanceCopy } from './pdf-conformance-copy.js';
 import { pdfEditorIntent } from './engine/pdfRuntime/editing/pdfDocumentEditor.js';
 
@@ -111,7 +111,7 @@ class PdfFormat extends NativeFormat {
 }
 
 export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 'existsSync' | 'readFileSync'>,
-  processes: Pick<ProcessEnvironment, 'spawn'>, fastWeb?:ReturnType<typeof pdfFastWebCopy>,
+  processes: Pick<ProcessEnvironment, 'spawn'>,
   conformance?:ReturnType<typeof pdfConformanceCopy>, profiles:readonly PdfDisplayProfile[]=[]) {
   const displayProfiles=pdfDisplayProfiles(profiles);
   const engineOptions = { clock:{now:()=>new Date()}, environmentBonds: {
@@ -389,12 +389,13 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           : createPdfResourceCleanupCopy(ast, signal);
       }
       if (request.view === 'fast-web-options' || request.view === 'fast-web-copy') {
-        if (!ast || !native || !fastWeb || protectedPdf || certification || signedPdf) throw new Error('请打开未加密的可编辑 PDF 以生成快速 Web 查看副本。');
+        if (!ast || !native || protectedPdf || certification || signedPdf) throw new Error('请打开未加密的可编辑 PDF 以生成快速 Web 查看副本。');
         const cancel=signal ?? new AbortController().signal;
-        if(request.view==='fast-web-options')return fastWeb.options(cancel);
-        const copy=await fastWeb.copy(ast,cancel);
-        if(native.ast?.()!==ast)throw new Error('PDF 已修改，请重新生成快速 Web 副本。');
-        return copy;
+        if (request.view === 'fast-web-options') {
+          cancel.throwIfAborted();
+          return { available: true, source: 'native' };
+        }
+        return pdfFastWebCopy(ast, cancel);
       }
       if(request.view==='conformance-copy-options' || request.view==='conformance-copy') {
         if(!ast||!conformance||protectedPdf||certification) throw new Error('请打开未加密的可编辑 PDF 以保存归档副本。');

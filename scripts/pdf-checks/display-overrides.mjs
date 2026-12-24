@@ -22,7 +22,7 @@ const base={product:'standard',version:'1',purpose:'display',platform:'macos',la
 const custom={...base,product:'local-proof'};
 const pack={target:custom,missingFont:'reject-substitution',transparency:'compose-page',
   output:'transparent-paper',evidence:'local display specimen, no external application tested'};
-const app=profiles=>create({context:async()=>canvas},files,processes,undefined,undefined,profiles);
+const app=profiles=>create({context:async()=>canvas},files,processes,undefined,profiles);
 assert.throws(()=>app([{...pack,target:base}]));
 assert.throws(()=>app([pack,pack]));
 assert.throws(()=>app([{...pack,evidence:''}]));

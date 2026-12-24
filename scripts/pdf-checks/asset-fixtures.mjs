@@ -13,13 +13,12 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { packageFile } from '../document-check.mjs';
+import { testQpdf as qpdf } from '../document-check.mjs';
 import { alternateImages, alternateStencils, sharedResources } from './support/asset-fixtures.mjs';
 import { comparePage } from './support/compare-render.mjs';
 import { compile, engine, fixtures, out, parse, sample, save, sha } from './support/runtime.mjs';
 
 const { inspectPdfResourceCleanup: plan } = await engine('editing/pdfResourceCleanup');
-const qpdf = packageFile('sand.process/qpdf/bin/qpdf');
 const cleanup = 'pdf-72-unused-resource-witness.pdf';
 
 function compareObjects(file, source, current) {

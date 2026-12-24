@@ -35,19 +35,10 @@
     "size": 70602
   },
   {
-    "component": "win-gcc",
-    "file": "mingw-w64-gcc-16.2.0-4.src.tar.zst",
-    "url": "https://repo.msys2.org/mingw/sources/mingw-w64-gcc-16.2.0-4.src.tar.zst",
-    "sha256": "a1792a44764405bc365746e0e60f0daa122076cec0dddd35a781d141f94273cf",
-    "size": 107228968
-  },
-  {
     "component": "ffmpeg",
-    "file": "ffmpeg.tar",
+    "file": "ffmpeg.tar.gz",
     "url": "https://chromium.googlesource.com/chromium/third_party/ffmpeg/+archive/9db86ce5b5b454dfc96c435f9f0723012980c37f.tar.gz",
-    "sha256": "8951b814b2e38524467a5004d225976befa73c26082ecda0ed86efbb416fc1fe",
-    "size": 106526720,
-    "normalize": "gitiles-tar"
+    "revision": "9db86ce5b5b454dfc96c435f9f0723012980c37f"
   },
   {
     "component": "ffmpeg",
@@ -58,19 +49,15 @@
   },
   {
     "component": "ffmpeg",
-    "file": "chromium-build.tar",
+    "file": "chromium-build.tar.gz",
     "url": "https://chromium.googlesource.com/chromium/src/+archive/refs/tags/156.0.8078.80/build.tar.gz",
-    "sha256": "1bcbcffcd3924d1e857dfbf5bcff4dc646aa2854e2b736f5a5fd93c7390fbf37",
-    "size": 9707520,
-    "normalize": "gitiles-tar"
+    "revision": "156.0.8078.80"
   },
   {
     "component": "ffmpeg",
-    "file": "chromium-ffmpeg.tar",
+    "file": "chromium-ffmpeg.tar.gz",
     "url": "https://chromium.googlesource.com/chromium/src/+archive/refs/tags/156.0.8078.80/media/ffmpeg.tar.gz",
-    "sha256": "8c85c2a415a2a62092c725497dc5cd52edb68567ac281fd876aca02b2cd9d195",
-    "size": 419840,
-    "normalize": "gitiles-tar"
+    "revision": "156.0.8078.80"
   },
   {
     "component": "ffmpeg",
@@ -81,11 +68,9 @@
   },
   {
     "component": "ffmpeg",
-    "file": "electron-build.tar",
+    "file": "electron-build.tar.gz",
     "url": "https://codeload.github.com/electron/electron/tar.gz/refs/tags/v45.2.3",
-    "sha256": "11d0158d70f116bb6b14d93de6fd12cad23c5d4e672a8fe70a1f1b6f8bff59a1",
-    "size": 4853760,
-    "normalize": "electron-build"
+    "revision": "v45.2.3"
   },
   {
     "component": "ffmpeg",

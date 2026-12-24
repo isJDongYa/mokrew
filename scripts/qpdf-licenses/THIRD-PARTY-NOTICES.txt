@@ -1,8 +1,0 @@
-QPDF 12.4.2 official macOS portable distribution
-https://github.com/qpdf/qpdf/releases/tag/v12.4.2
-Copyright 2005–2021 Jay Berkenbilt
-Copyright 2022–2026 Jay Berkenbilt and Manfred Holger
-Apache License 2.0
-
-The portable distribution statically links OpenSSL 3.6.4 and libjpeg-turbo 3.2.0.
-Their license texts and the Independent JPEG Group attribution accompany this file.

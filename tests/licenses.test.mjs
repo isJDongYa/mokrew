@@ -54,7 +54,7 @@ test('workspace terms match the release, including nested libraries and notices'
   for (const file of ['LICENSE','LICENSE.zh-CN']) assert.equal(read(join('dist/tree',tui.path,file)),read(file));
   assert.doesNotMatch(licenseText('third-party'),/echo[- ]tui/iu);
   assert.doesNotMatch(read(join('dist/tree',tui.path,'THIRD-PARTY-NOTICES.md')),/echo[- ]tui/iu);
-  assert.ok(release.notices.includes('qpdf/QPDF-LICENSE.txt'));
+  assert.equal(release.notices.some(name=>/qpdf|win-gcc/iu.test(name)),false);
   assert.equal(release.notices.some(name=>/\.(?:js|svg)$/u.test(name)),false);
   assert.equal(licenseText('zh-CN'),read('LICENSE.zh-CN'));
   assert.equal(licenseText('en'),read('LICENSE'));

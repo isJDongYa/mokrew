@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { testQpdf } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,readFileSync,existsSync,mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -997,7 +998,7 @@ export async function checkPdfLocalMarkedDesktop(ctx){
   console.log('mark glyphs',drawn);
   assert.ok(beforeExport.content.matches.some(m=>m.page===1));
   assert.ok(drawn.includes('STRUCTURE ONLY SENSITIVE-26'));
-  const decode=file=>execFileSync(process.env.MOKREW_TEST_QPDF,['--warning-exit-0','--qdf','--object-streams=disable','--stream-data=uncompress',file,'-'],{maxBuffer:128*1024*1024});
+  const decode=file=>execFileSync(testQpdf,['--warning-exit-0','--qdf','--object-streams=disable','--stream-data=uncompress',file,'-'],{maxBuffer:128*1024*1024});
   const reference=decode(join(project,marked));
   for(const expected of ['SECRET MID-26','ARRAY SENSITIVE-26','STRUCTURE ONLY SENSITIVE-26','TAGGED ALIAS SENSITIVE-26','RIGHT SURVIVES']){
     assert.ok(reference.includes(Buffer.from(expected)),expected+' in independently decoded original');

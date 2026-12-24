@@ -13,7 +13,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf as qpdf } from '../document-check.mjs';
 import { rgbCharts } from './support/jpeg-charts.mjs';
 import { checkedEdit } from './support/history.mjs';
 import { comparePage } from './support/compare-render.mjs';
@@ -24,7 +24,6 @@ import { compile, engine, parse, sample, save, sha } from './support/runtime.mjs
 const { createPdf2DocumentSession: open } = await engine('editing/pdfDocumentSession');
 const { createPdfIncrementalUpdate } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
 const { createPdfContentRedactedCopy, pdfTextRedactionOptions } = await engine('editing/pdfRedactedCopy');
-const qpdf = process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf');
 const check = path => execFileSync(qpdf, ['--check', path], { timeout: 30000 });
 const folder = 'arlington-dct-color-transform';
 const base = JSON.parse(sample(join(folder, 'manifest.json')).toString()).find(item => item.version === '2.0');

@@ -14,7 +14,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { inflateSync } from 'node:zlib';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import { compareEdit, comparePage } from './support/compare-render.mjs';
 import { canvas, environmentBonds } from './support/raster.mjs';
 import { compile, engine, fixtures, out, parse, sample, save, sha } from './support/runtime.mjs';
@@ -29,7 +29,7 @@ const browserRuntime = { window: { Image, DOMMatrix, DOMException }, document: {
 const point = (surface, x, y) => [...surface.getContext('2d').getImageData(x, surface.height - y, 1, 1).data].slice(0, 3);
 const near = (pixel, expected, limit = 8) => pixel.every((v, i) => Math.abs(v - expected[i]) <= limit);
 const resource = (model, page, category, key) => model.resolve(model.getPages()[page - 1].resources.entries[category]).entries[key];
-const check = path => execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), ['--check', path], { timeout: 15000 });
+const check = path => execFileSync(testQpdf, ['--check', path], { timeout: 15000 });
 
 async function layerFrame(path, ast, stage, layers) {
   const source = reader(path, ast, { environmentBonds, layers });

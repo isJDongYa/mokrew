@@ -13,7 +13,7 @@ import { execFileSync } from 'node:child_process';
 import * as files from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf as qpdf } from '../document-check.mjs';
 import { canvas as rasterCanvas } from './support/raster.mjs';
 import { engine, fixtures, out as output, sample, sha } from './support/runtime.mjs';
 
@@ -22,7 +22,6 @@ const { createPdfIncrementalUpdate } = await installed('document/dist/pdf/docume
 const { parsePdfDocumentModel } = await engine('document/pdfDocumentModel');
 const { readFileSync, writeFileSync } = files;
 const { createCanvas, loadImage } = rasterCanvas;
-const qpdf = process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf');
 
 test('Alternate SVG projections use a presentation ID and respect permissions and version on reopen', async t => {
   const format = create({ context: async () => rasterCanvas }, files, { spawn: undefined });

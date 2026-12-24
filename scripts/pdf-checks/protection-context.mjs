@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { testQpdf as qpdf } from '../document-check.mjs';
 import { engine, out, parse, sample, save, setup, sha } from './support/runtime.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,7 +22,6 @@ const standard='pdf-34-calibration-packet-protection.pdf';
 const explicit='comparison-34-r6-explicit-crypt-filters.pdf';
 const mixed='comparison-34-r6-mixed-crypt-filters.pdf';
 const owner='synthetic-owner-34',user='synthetic-reader-34';
-const qpdf=process.env.MOKREW_TEST_QPDF??'qpdf';
 const status=(ctx,id)=>ctx.send('document.status',{id});
 const digest=data=>sha(Buffer.from(data));
 const secret=/synthetic-(?:owner|reader)-34|incorrect-synthetic|fileKey|privateKey|BEGIN [A-Z ]*PRIVATE KEY|"standardSecurity"|"fileIds"|"recipients"|"password"|"OE"|"UE"|"Perms"/iu;

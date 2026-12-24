@@ -13,7 +13,7 @@ import * as processes from 'node:child_process';
 import * as files from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import { records, taggedBooklet, uri } from './support/booklet-tags.mjs';
 import { canvas } from './support/raster.mjs';
 import { compile, out, parse, sample, save, sha } from './support/runtime.mjs';
@@ -78,7 +78,7 @@ async function redactions(driver, id) {
 async function inspect(driver, id, bytes, key) {
   const path = join(out, id + '.pdf');
   files.writeFileSync(path, bytes, { flag: 'wx' });
-  processes.execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), ['--check', path], { timeout: 15000 });
+  processes.execFileSync(testQpdf, ['--check', path], { timeout: 15000 });
   const input = files.readFileSync(path), ast = parse(input);
   assert.deepEqual(compile(ast), bytes);
   assert.equal(ast.source.effectiveVersion, '2.0');

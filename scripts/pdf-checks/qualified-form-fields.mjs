@@ -13,7 +13,7 @@ import {execFileSync, spawnSync} from 'node:child_process';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import test from 'node:test';
-import {installed, packageFile} from '../document-check.mjs';
+import { installed, testQpdf as qpdf } from '../document-check.mjs';
 import {original} from './support/arlington-fixtures.mjs';
 import {canvas, paintPage} from './support/raster.mjs';
 import {dict, name, ref, open} from './support/standard-session.mjs';
@@ -26,7 +26,6 @@ const {extractPdfAcroFormFields} = await engine('document/pdfAcroformStructure')
 const {parsePdfXfdfFields, serializePdfXfdfFields} = await engine('document/pdfXfdf');
 const {pdfHelveticaWinAnsiWidths} = await engine('font/pdfFontMetrics');
 const {pdfPredefinedEncodingNames} = await engine('font/pdfStandardEncodingTables');
-const qpdf=packageFile('sand.process/qpdf/bin/qpdf');
 const stream = (data, entries = {}) => ({ kind: 'stream', dict: dict(entries), data: Buffer.from(data) });
 const ink = '.12 .22 .30';
 const paper = '.94 .96 .97';

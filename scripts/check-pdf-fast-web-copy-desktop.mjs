@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { testQpdf } from './document-check.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {copyFileSync,existsSync,mkdirSync,readFileSync} from 'node:fs';
@@ -26,7 +27,7 @@ export async function checkPdfFastWebDesktop(context) {
   const original=readFileSync(source);
   const exports=project;
   const environment=await host.runtime.dispatch('environment.list',{});
-  const versions=environment.groups.find(group=>group.kind==='qpdf')?.programs.map(p=>p.version)??[];
+  assert.ok(!environment.groups.some(group=>group.kind==='qpdf'));
   await resize(1540,950);
   await openOffice(file,canvas);
   await hit('edit native source','button.document-mode[aria-label="编辑"]');
@@ -39,8 +40,7 @@ export async function checkPdfFastWebDesktop(context) {
   const {content:options}=await host.runtime.dispatch('document.preview',{id:doc,view:'fast-web-options'});
   assert.equal(options.available,true);
   assert.equal(options.source,'native');
-  if(options.checkVersion)assert.ok(versions.includes(options.checkVersion));
-  if(process.env.MOKREW_PDF_NO_CHECKER==='1')assert.equal(options.checkVersion,undefined);
+  assert.ok(!Object.hasOwn(options, 'checkVersion'));
   console.log('native compilation options',options);
   await hit('open PDF conversion tab',ribbon+'[role=tab][aria-label="转换"]');
   await hit('show fast web settings',ribbon+'button[aria-label="快速 Web 查看"]');
@@ -99,7 +99,7 @@ export async function checkWebOutput(ctx) {
   assert.ok(+hints[1]>0 && +hints[1]+ +hints[2]<out.length);
   assert.ok(field('E')>0 && field('E')<out.length && field('T')>0 && field('T')<out.length);
   console.log('linearization header',region.slice(0,200));
-  console.log(execFileSync(process.env.MOKREW_TEST_QPDF,['--check-linearization',path],{encoding:'utf8'}));
+  console.log(execFileSync(testQpdf,['--check-linearization',path],{encoding:'utf8'}));
   copyFileSync(path,join(savedChecklistSamples,dest));
   await ctx.toggleMax(false);
   await evaluate(ui('.file-list')+'.dispatchEvent(new KeyboardEvent("keydown",{key:"F10",shiftKey:true,bubbles:true}))');

@@ -14,6 +14,8 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
+// Independent PDF checks use a developer-supplied tool outside the application.
+export const testQpdf = process.env.MOKREW_TEST_QPDF || 'qpdf';
 export const treeLock = join(tree, 'tree-lock.json');
 export const packageFile = file => join(tree, 'node_modules/@mokrew', file);
 export const installed = file => import(pathToFileURL(packageFile(file)));

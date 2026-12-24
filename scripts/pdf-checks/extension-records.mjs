@@ -13,7 +13,7 @@ import * as processes from 'node:child_process';
 import * as files from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf as qpdf } from '../document-check.mjs';
 import { dispatch, inspection, keywords, labels, packet, portfolio } from './support/extension-records.mjs';
 import { canvas } from './support/raster.mjs';
 import { compile, engine, fixtures, out, parse, sample, save, sha } from './support/runtime.mjs';
@@ -22,7 +22,6 @@ const { create } = await installed('growth.document.pdf/dist/format.js');
 const { collectPdfNameTree } = await engine('document/pdfDocumentStructureHelpers');
 const { readPdfAstContentStream } = await engine('document/pdfDocumentAst');
 const { decodePdfEmbeddedStreamData: decode } = await engine('filters/pdfEmbeddedStreamData');
-const qpdf = packageFile('sand.process/qpdf/bin/qpdf');
 const prefix = 'arlington-v002-';
 const info = model => model.resolve(model.trailer.entries.Info).entries;
 

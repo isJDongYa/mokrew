@@ -13,7 +13,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import { checkedEdit } from './support/history.mjs';
 import { overlays, traps, externalPlates, plates } from './support/press-fixtures.mjs';
 import { canvas, environmentBonds } from './support/raster.mjs';
@@ -39,7 +39,7 @@ function sampleAt(surface, x, y, expected, tolerance = 4) {
 }
 
 async function frames(path, ast, stage, proofPage) {
-  execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), ['--check', path], { timeout: 15000 });
+  execFileSync(testQpdf, ['--check', path], { timeout: 15000 });
   const hashes = {};
   function record(label, png) {
     hashes[label] = sha(png);

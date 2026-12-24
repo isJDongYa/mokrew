@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { canvas as surfaceKit } from './support/raster.mjs';
 import { fromBER, ObjectIdentifier, OctetString, Sequence } from 'asn1js';
 import { ContentInfo, SignedData } from 'pkijs';
-import { installed, packageFile, buildId } from '../document-check.mjs';
+import { installed, buildId, testQpdf as qpdf } from '../document-check.mjs';
 import { engine, out as output, sample as fixture, sha as digest } from './support/runtime.mjs';
 import { archive } from './support/arlington-fixtures.mjs';
 import { openssl, withSigningFixture } from './support/identity.mjs';
@@ -39,7 +39,6 @@ await withSigningFixture(async (signerRoot) => {
   const rootPem = join(signerRoot, 'root.pem');
   const signerPem = join(signerRoot, 'signer.pem');
   const signerKey = join(signerRoot, 'signer.key');
-  const qpdf = process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf');
   const policyOid = '1.3.6.1.4.1.32473.107.1';
   const proofOfApproval = '1.2.840.113549.1.9.16.6.5';
   const proofOfCreation = '1.2.840.113549.1.9.16.6.6';

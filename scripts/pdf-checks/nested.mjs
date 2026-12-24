@@ -26,7 +26,7 @@ function verify(file,desktop=false){
 import json,sys,os,subprocess,pikepdf,pymupdf
 from PIL import Image,ImageChops
 src,path,desktop=sys.argv[1:]
-subprocess.run([os.environ['MOKREW_QPDF'],'--check',path],check=True,capture_output=True)
+subprocess.run([os.environ.get('MOKREW_TEST_QPDF', 'qpdf'),'--check',path],check=True,capture_output=True)
 def pixels(page):
  p=page.get_pixmap(matrix=pymupdf.Matrix(2,2),alpha=False)
  return Image.frombytes("RGB",(p.width,p.height),p.samples)

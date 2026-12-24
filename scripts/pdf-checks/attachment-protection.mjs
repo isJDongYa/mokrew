@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canvas as surfaceKit } from './support/raster.mjs';
-import { installed, packageFile, buildId } from '../document-check.mjs';
+import { installed, buildId, testQpdf as qpdf } from '../document-check.mjs';
 import { engine, out as output, sha as digest, verifier } from './support/runtime.mjs';
 import { original as registered, archive } from './support/arlington-fixtures.mjs';
 
@@ -26,7 +26,6 @@ const helper = fileURLToPath(new URL('./support/attachment-protection.py',import
 const generated = join(output, 'generated');
 const {create} = await installed('growth.document.pdf/dist/format.js');
 const {parsePdfDocumentModel} = await engine('document/pdfDocumentModel');
-const qpdf = process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf');
 const owner = 'synthetic-survey-owner-96', reader = 'synthetic-survey-reader-96';
 const appended = 'Owner recorded a new inspection';
 const title = 'Protected survey ledger - updated';

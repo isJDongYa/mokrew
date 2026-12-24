@@ -13,7 +13,7 @@ import * as processes from 'node:child_process';
 import * as files from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import { gaugeInputs, geometryDigest, views } from './support/gauge-model.mjs';
 import { checkModelViews } from './support/model-file.mjs';
 import { canvas } from './support/raster.mjs';
@@ -70,7 +70,7 @@ async function check(driver, path, manifest, output, id, script) {
   const bytes = files.readFileSync(path), ast = parse(bytes), { model } = ast;
   assert.equal(model.header.version, '2.0');
   assert.deepEqual(compile(ast), bytes);
-  processes.execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), ['--check', path], { timeout: 15000 });
+  processes.execFileSync(testQpdf, ['--check', path], { timeout: 15000 });
   assert.equal(object(model, manifest.assetRef).dict.entries.ColorSpace.value, 'DeviceRGB');
   assert.deepEqual(object(model, manifest.initRef).data, script);
   const signal = AbortSignal.timeout(30000);

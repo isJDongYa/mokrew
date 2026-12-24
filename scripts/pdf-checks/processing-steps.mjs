@@ -10,7 +10,7 @@
  */
 import {engine, fixtures as root, out as output, sha, parse, sample} from './support/runtime.mjs';
 import {canvas as surfaceKit, paintPage} from './support/raster.mjs';
-import {buildId, installed, packageFile} from '../document-check.mjs';
+import { buildId, installed, testQpdf as qpdf } from '../document-check.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 
@@ -21,7 +21,6 @@ import {join, resolve} from 'node:path';
 const {createCanvas,loadImage}=surfaceKit;
 const {writePdfWithFullCrossReference}=await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
 const {createPdf2DocumentSession}=await engine('editing/pdfDocumentSession');
-const qpdf=process.env.MOKREW_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf');
 const fixtures=join(root,'arlington-authored-processing');
 const name=value=>({kind:'name',value});
 const dict=entries=>({kind:'dict',entries});

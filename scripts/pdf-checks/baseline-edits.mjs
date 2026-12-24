@@ -10,7 +10,7 @@
  */
 import { environmentBonds, raster } from './support/raster.mjs';
 import { engine, out, parse, sample, sha, save, read, fixtures, verifier, compile } from './support/runtime.mjs';
-import { packageFile } from '../document-check.mjs';
+import { testQpdf as qpdf } from '../document-check.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -149,7 +149,6 @@ test('PDF-K-221/222/223/226/227/229 frozen denominators across baseline files an
   save('cohort',rows);
   save('annotation',annotations);
   const inspect=file=>fileURLToPath(new URL('./support/'+file,import.meta.url));
-  const qpdf=process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf');
   execFileSync(verifier,[inspect('baseline-output.py'),fixtures,out,qpdf],{timeout:90000});
   const oracle=JSON.parse(readFileSync(join(out,'oracle.json')));
   const metrics={};

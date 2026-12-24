@@ -13,13 +13,12 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { packageFile } from '../document-check.mjs';
+import { testQpdf as qpdf } from '../document-check.mjs';
 import { comparePage } from './support/compare-render.mjs';
 import { printOrder } from './support/print-orders.mjs';
 import { compile, engine, fixtures, out, parse, sample, save, sha } from './support/runtime.mjs';
 
 const { pdfDocumentPartIndex } = await engine('document/pdfDocumentPartStructure');
-const qpdf = packageFile('sand.process/qpdf/bin/qpdf');
 const dir = 'arlington-authored-cip4';
 const issuer = metadata => metadata.CIP4_Root.CIP4_Metadata.CIP4_Creator;
 

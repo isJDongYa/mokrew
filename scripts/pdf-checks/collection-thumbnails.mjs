@@ -14,7 +14,7 @@ import * as files from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import { associatedFiles, folderTree } from './support/collection-fixtures.mjs';
 import { comparePage } from './support/compare-render.mjs';
 import { canvas } from './support/raster.mjs';
@@ -229,7 +229,7 @@ for (const [kind, build, edit, rgba] of [
       assert.equal(tree.model.header.version, '2.0');
       assert.deepEqual(compile(tree), data);
       assert.deepEqual(tree.diagnostics, []);
-      processes.execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), ['--check', name], { timeout: 30000 });
+      processes.execFileSync(testQpdf, ['--check', name], { timeout: 30000 });
     }
     const saved = await editor(t, label + '-saved', output, reopened);
     await validate(saved, result, t, output);

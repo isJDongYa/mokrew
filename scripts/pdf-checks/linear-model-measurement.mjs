@@ -13,7 +13,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { canvas as surfaceKit } from './support/raster.mjs';
-import { installed, packageFile, buildId } from '../document-check.mjs';
+import { installed, buildId, testQpdf as qpdf } from '../document-check.mjs';
 import { engine, out as output, sample as fixture, sha as digest } from './support/runtime.mjs';
 import { original as registered, archive } from './support/arlington-fixtures.mjs';
 
@@ -26,7 +26,6 @@ const {createPdfIncrementalUpdate}=await installed('document/dist/pdf/document/p
 const {readPdfInitialModelSource}=await engine('document/pdfSpecialAnnotationStructure');
 const driver=create({context:async()=>({createCanvas,DOMMatrix,Image})},{existsSync,readFileSync},{spawn});
 const signal=new AbortController().signal;
-const qpdf=process.env.MOKREW_TEST_QPDF??packageFile('sand.process/qpdf/bin/qpdf');
 const file='pdf20-u3d-linear-measurement.pdf';
 const source=join(fixtures,file);
 const hash = digest;

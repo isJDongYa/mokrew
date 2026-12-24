@@ -2,8 +2,9 @@ The upstream native build SBOM includes build tools and procedural macros.
 The following notices are preserved conservatively. Inclusion does not
 assert that every build dependency is linked into the runtime.
 This software is based in part on the work of the FreeType Team and the
-Independent JPEG Group. For MPL-2.0 files see the source archives for
+Independent JPEG Group. The links above provide the MPL-2.0 source files for
 cssparser, cssparser-macros, dtoa-short and selectors.
+上方链接提供四个 MPL-2.0 组件对应版本的源码。
 
 Skia
 Copyright (c) 2011 Google Inc. All rights reserved.

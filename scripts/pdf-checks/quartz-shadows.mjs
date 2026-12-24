@@ -13,7 +13,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { canvas as surfaceKit, environmentBonds } from './support/raster.mjs';
-import { installed, packageFile, buildId } from '../document-check.mjs';
+import { installed, buildId, testQpdf as qpdf } from '../document-check.mjs';
 import { engine, out as output, sha as digest } from './support/runtime.mjs';
 import { archive } from './support/arlington-fixtures.mjs';
 
@@ -23,7 +23,6 @@ const {parsePdfDocumentModel}=await engine('document/pdfDocumentModel');
 const {createPdf2DocumentSession}=await engine('editing/pdfDocumentSession');
 const {createPdfPreviewDocumentSource}=await engine('pdfEngine');
 const {renderPdfPageToCanvas}=await installed('document/dist/canvas/pdfCanvasDevice.js');
-const qpdf=process.env.MOKREW_TEST_QPDF??packageFile('sand.process/qpdf/bin/qpdf');
 const hash = digest;
 const browserRuntime={window:{Image,DOMException,DOMMatrix},document:{createElement:()=>createCanvas(1,1)}};
 const manifest=JSON.parse(readFileSync(join(directory,'manifest.json'),'utf8')).find(row=>row.filename==='pdf12-quartz-drop-shadow.pdf');

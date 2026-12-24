@@ -10,7 +10,7 @@
  */
 import { environmentBonds, raster } from './support/raster.mjs';
 import { engine, parse, sample, read, sha, save, out, fixtures, verifier } from './support/runtime.mjs';
-import { packageFile } from '../document-check.mjs';
+import { testQpdf } from '../document-check.mjs';
 import { desktopOutputs } from './support/desktop-outputs.mjs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
@@ -83,7 +83,7 @@ test('PDF-K-223/230 original files and minimal missing-resource sibling through 
     assert.notDeepEqual(before,after);
     for(const [label,data] of [['before.png',before],['after.png',after],['saved.pdf',saved]])
       writeFileSync(join(out,name+'.'+label),data);
-    execFileSync(process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf'),['--check',join(out,name+'.saved.pdf')]);
+    execFileSync(testQpdf,['--check',join(out,name+'.saved.pdf')]);
     results.push({name,fromText,toText,source:sha(bytes),desktop:sha(desktop),native:sha(saved),plan:p.objects,repair});
   }
   save('reopened',results);

@@ -39,7 +39,7 @@ def tagged_children(node):
 
 def inspect(path, expected):
     assert digest(path.read_bytes()) == expected
-    run = subprocess.run([os.environ['MOKREW_QPDF'], '--check', str(path)],
+    run = subprocess.run([os.environ.get('MOKREW_TEST_QPDF', 'qpdf'), '--check', str(path)],
                          capture_output=True, text=True, timeout=30)
     warnings = [s.split(': ', 2)[-1] for s in run.stderr.splitlines() if s.startswith('WARNING:')]
     assert run.returncode in (0, 3) and (run.returncode == 3) == bool(warnings)

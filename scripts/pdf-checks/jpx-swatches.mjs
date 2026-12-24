@@ -14,7 +14,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { canvas as surfaceKit, environmentBonds } from './support/raster.mjs';
 import { pdfjsReference } from './support/pdfjs-reference.mjs';
-import { installed, packageFile, buildId } from '../document-check.mjs';
+import { installed, buildId, testQpdf as qpdf } from '../document-check.mjs';
 import { engine, out as output, sha as digest } from './support/runtime.mjs';
 import { original as registered, archive } from './support/arlington-fixtures.mjs';
 
@@ -28,7 +28,6 @@ const {createPdf2DocumentSession}=await engine('editing/pdfDocumentSession');
 const {createPdfPreviewDocumentSource}=await engine('pdfEngine');
 const {renderPdfPageToCanvas}=await installed('document/dist/canvas/pdfCanvasDevice.js');
 const {replacePdfImageUrls}=await installed('document/dist/canvas/images.js');
-const qpdf=process.env.MOKREW_TEST_QPDF??packageFile('sand.process/qpdf/bin/qpdf');
 const poppler=process.env.MOKREW_TEST_PDFTOPPM??'pdftoppm';
 const sha = digest;
 const browserRuntime={window:{Image,DOMException,DOMMatrix},document:{createElement:()=>createCanvas(1,1)}};

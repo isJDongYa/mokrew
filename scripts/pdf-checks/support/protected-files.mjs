@@ -16,14 +16,14 @@ import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:
 import {join} from 'node:path';
 
 import {engine, fixtures, sha} from './runtime.mjs';
-import {installed, packageFile} from '../../document-check.mjs';
+import { installed, testQpdf } from '../../document-check.mjs';
 import {dict, name, ref} from './standard-session.mjs';
 
 const {parsePdfDocumentModel} = await engine('document/pdfDocumentModel');
 const {loadProtectedPdfForReading} = await engine('document/pdfDocumentAccess');
 const {createPdfProtectedIncrementalUpdate} = await engine('document/pdfProtectedIncrementalUpdate');
 const {createPdfIncrementalUpdate,writePdfWithFullCrossReference} = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
-export const qpdf = process.env.MOKREW_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf');
+export const qpdf = testQpdf;
 const stream = (data,entries={})=>({kind:'stream',data,dict:dict(entries)});
 export const user = 'synthetic-protected-edit-reader';
 export const owner = 'synthetic-protected-edit-owner';

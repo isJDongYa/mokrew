@@ -21,7 +21,7 @@ const readEnvironment = reader(shape({
   host: shape({name: text, platform: text, arch: text}), workspaceId: optional(text), revision: finite,
   generation: finite,
   groups: list(shape({
-    kind: choice('chrome', 'node', 'shell', 'qpdf', 'verapdf'),
+    kind: choice('chrome', 'node', 'shell', 'verapdf'),
     preference: optional(shape({path: text, scope: choice('workspace', 'runtime')})),
     programs: list(shape({
       registered: optional(flag), path: text,
@@ -33,7 +33,7 @@ const readEnvironment = reader(shape({
   })),
 }), 'environment');
 
-const kinds: Record<ProgramKind, string> = { node: 'Node.js', shell: 'Shell', chrome: 'Chrome / Chromium', qpdf: 'QPDF', verapdf:'veraPDF' };
+const kinds: Record<ProgramKind, string> = { node: 'Node.js', shell: 'Shell', chrome: 'Chrome / Chromium', verapdf:'veraPDF' };
 const sources: Record<ProgramSource, Label> = {
   path: 'environmentSourcePath', system: 'environmentSourceSystem', environment: 'environmentSourceEnv',
   runtime: 'environmentSourceRuntime', manual: 'environmentSourceManual',
@@ -82,7 +82,7 @@ export function createEnvironmentPanel(app: Workbench, host: HTMLElement): Panel
     header.append(element('h3', '', kinds[kind]));
     const defaultScope = scope.value ? 'workspace' : 'runtime';
     const localDefault = preference?.scope === defaultScope;
-    const canSet = !scope.value || kind !== 'chrome' && kind !== 'qpdf' && kind !== 'verapdf';
+    const canSet = !scope.value || kind !== 'chrome' && kind !== 'verapdf';
     if (canSet && localDefault) header.append(control(scope.value ? 'environmentInherit' : 'environmentAuto',
       () => { void save('default', kind, null) }, kind + '-auto'));
     header.append(control('environmentFindProgram', () => openPathPicker(app, {

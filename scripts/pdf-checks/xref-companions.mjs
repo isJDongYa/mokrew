@@ -13,7 +13,7 @@ import * as processes from 'node:child_process';
 import * as files from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import { fixtureFiles } from '../document-service-fixture.mjs';
 import { checkedEdit } from './support/history.mjs';
 import { canvas } from './support/raster.mjs';
@@ -85,7 +85,7 @@ for (const version of ['1.5', '1.6', '1.7']) test('PDF ' + version + ' retains t
   const inline = await edit('inline', fixture.normalized(side), {});
   assert.equal(inline.page, external.page);
   const reference = path => {
-    processes.execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), ['--check', path], { timeout: 15000 });
+    processes.execFileSync(testQpdf, ['--check', path], { timeout: 15000 });
     return processes.execFileSync(process.env.MOKREW_TEST_PDFTOPPM ?? 'pdftoppm',
       ['-r', '72', '-singlefile', '-png', path], { timeout: 15000 });
   };
@@ -214,7 +214,7 @@ test('Stale linearization length and first-page hints cannot override page order
       const output = join(out, status + '.pdf');
       files.writeFileSync(output, doc.serialize());
       const saved = files.readFileSync(output);
-      processes.execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), ['--check', output], { timeout: 15000 });
+      processes.execFileSync(testQpdf, ['--check', output], { timeout: 15000 });
       assert.deepEqual(saved, compile(ast));
       const result = parse(saved);
       assert.deepEqual(titles(result), moved);

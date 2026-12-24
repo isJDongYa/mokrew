@@ -15,7 +15,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { deflateSync, inflateSync } from 'node:zlib';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import { compareEdit } from './support/compare-render.mjs';
 import { engine, fixtures, out, sample, save, sha } from './support/runtime.mjs';
 
@@ -98,7 +98,7 @@ function inspectStream(model, pointer, embedded, expected) {
   assert.deepEqual(clear, Buffer.from(expected));
 }
 
-const checkFile = path => execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), ['--check', path]);
+const checkFile = path => execFileSync(testQpdf, ['--check', path]);
 const pixel = (surface, x, y) => [...surface.getContext('2d').getImageData(x, y, 1, 1).data];
 const inline = 'arlington-xmp-storage/pdf15-inline-xmp-and-calculator.pdf';
 

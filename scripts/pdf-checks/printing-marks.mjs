@@ -14,7 +14,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { inflateSync } from 'node:zlib';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import { comparePage } from './support/compare-render.mjs';
 import { checkedEdit } from './support/history.mjs';
 import { rebuild, referenceSheet, tiff } from './support/printing-samples.mjs';
@@ -171,7 +171,7 @@ function verifyPixels(record, { native, reference }) {
 }
 
 async function inspect(record, path, ast, stage) {
-  execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), ['--check', path], { timeout: 15000 });
+  execFileSync(testQpdf, ['--check', path], { timeout: 15000 });
   const result = await comparePage(path, ast, stage);
   assert.equal(result.model.header.version, record.version);
   if (record.witnesses[0] === 'AnnotTrapNetwork') {

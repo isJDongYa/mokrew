@@ -15,7 +15,7 @@ import {createHash} from 'node:crypto';
 import {writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import test from 'node:test';
-import {installed, packageFile} from '../document-check.mjs';
+import { installed, testQpdf as qpdf } from '../document-check.mjs';
 import {original as registered} from './support/arlington-fixtures.mjs';
 import {pressJob} from './support/press-job.mjs';
 import {canvas} from './support/raster.mjs';
@@ -25,7 +25,6 @@ import {engine, out as proof, save, sha as digest} from './support/runtime.mjs';
 const {createCanvas, loadImage} = canvas;
 const {parsePdfDocumentModel} = await engine('document/pdfDocumentModel');
 const {writePdfWithFullCrossReference} = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
-const qpdf=packageFile('sand.process/qpdf/bin/qpdf');
 
 const {decodePdfEmbeddedStreamData}=await engine('filters/pdfEmbeddedStreamData');
 const hex = data => ({ kind: 'hex-bytes', data });

@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { inflateSync } from 'node:zlib';
-import { packageFile } from '../document-check.mjs';
+import { testQpdf as qpdf } from '../document-check.mjs';
 import { compareFileEdit } from './support/compare-render.mjs';
 import { checkedEdit } from './support/history.mjs';
 import { paintPage } from './support/raster.mjs';
@@ -19,7 +19,6 @@ import { cmykCharts, rgbCharts } from './support/jpeg-charts.mjs';
 import { engine, save, sha } from './support/runtime.mjs';
 
 const { decodePdfDctData } = await engine('codec/pdfDct');
-const qpdf = process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf');
 // Build the independent reference using cc support/jpeg-reference.c -ljpeg -o /tmp/jpeg-reference.
 const libjpeg = process.env.MOKREW_TEST_JPEG_WITNESS;
 assert.ok(libjpeg, 'Set MOKREW_TEST_JPEG_WITNESS to the compiled jpeg-reference.c test program.');

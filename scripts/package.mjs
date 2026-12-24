@@ -11,7 +11,6 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { release } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { refreshSignedTree } from './signed-tree.mjs';
 import { parseArgs } from 'node:util';
@@ -25,7 +24,6 @@ import { nativeTarget } from './native-target.mjs';
 import { createInstaller } from './release-installers.mjs';
 import { macIcon, setWindowsIcon } from './app-icons.mjs';
 import { fileAssociations } from './file-associations.mjs';
-import { qpdfVersion, smokeQpdf, stageQpdf } from './stage-qpdf.mjs';
 import { copyTerminalRuntime, runtimeDependencies, verifyPlatformContents } from './package-runtime.mjs';
 import { copyVendorFiles, writeRuntimeManifest } from './runtime-vendors.mjs';
 
@@ -147,13 +145,13 @@ async function assemble(app) {
     : windows ? 'ffmpeg.dll' : 'libffmpeg.so';
   if (!existsSync(join(app,ffmpeg))) throw new Error('Electron 缺少共享 FFmpeg 库');
   const program = join(resources, 'app');
-  await stageProgram(program);
+  stageProgram(program);
   addCommands(app);
   if (mac) await finishMacApp(app, program);
   run(executable, [join(program, 'cli.js'), 'version', '--json'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
 }
 
-async function stageProgram(program) {
+function stageProgram(program) {
   cpSync(tree, program, { recursive: true });
   // The build stages use private directories. An installed application needs traversable resources.
   chmodSync(program, 0o755);
@@ -181,21 +179,8 @@ async function stageProgram(program) {
     else copyVendorFiles(directory, destination, installed);
     writeRuntimeManifest(destination, installed);
   }
-  await stageQpdf(root, program, target.platform, path => run('codesign', ['--force', '--sign', '-', path]));
   verifyPlatformContents(program, target);
   verifyTreeLicenses(program,built);
-  if (!mac || Number.parseInt(release(), 10) >= 24) {
-    const qpdf = join(dependencies, '@mokrew/sand.process/qpdf', windows ? 'qpdf.exe' : 'bin/qpdf');
-    if (run(qpdf, ['--version'], { timeout: 10_000 }).split(/\r?\n/u)[0] !== 'qpdf version ' + qpdfVersion) {
-      throw new Error('安装包内的 qpdf 无法运行');
-    }
-    // Run the packaged binary in an empty directory. Exercise real PDF
-    // operations and Unicode paths without relying on a developer's PATH.
-    const cwd=mkdtempSync(join(stage,'qpdf-'));
-    try {
-      smokeQpdf(qpdf,cwd,run,windows ? {...process.env,PATH:join(process.env.SystemRoot,'System32')} : process.env);
-    } finally { rmSync(cwd,{recursive:true,force:true}) }
-  }
 }
 
 mkdirSync(output, { recursive: true });
@@ -232,7 +217,7 @@ function publish(products, setup) {
 try {
   if (headless) {
     const program = join(stage, values.tree);
-    await stageProgram(program);
+    stageProgram(program);
     installation(program);
     run(process.execPath, [join(program, 'cli.js'), 'version', '--json'], { cwd: program });
     publish([program]);

@@ -44,8 +44,8 @@ const usage=new Map<string,Caption>([
     '选定允许提取的页面，选择文字来源和顺序，检查后下载 UTF-8 文本。TXT 不含图片或原版式。无文字层的扫描页需要先识别。',
     'Choose pages allowing extraction, the text source and order, then review and download UTF-8 text. TXT has no images or layout. Scans need a text layer.']],
   ['Fast Web View',[
-    '仅适用于允许完整重写的 PDF。先保存更改，再下载独立的快速查看副本。本机需要已配置的 qpdf 执行线性化。保留原签名时不可重写。',
-    'Save changes before downloading a separate optimized PDF. The file must allow a full rewrite. A configured local qpdf performs linearization. Signed originals cannot be rewritten while preserving their signatures.']],
+    '仅适用于允许完整重写的 PDF。先保存更改，再下载独立的快速查看副本。Mokrew 会校验副本并确认首页可以独立读取。保留原签名时不可重写。',
+    'Save changes before downloading a separate optimized PDF. The file must allow a full rewrite. Mokrew verifies the copy and checks that the first page can be read independently. Signed originals cannot be rewritten while preserving their signatures.']],
 ]);
 
 export function markPdfHelp(app:Workbench,tabs:OfficeTab[]):OfficeTab[] {

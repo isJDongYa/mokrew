@@ -25,7 +25,6 @@
     "license:audit": "node scripts/license-audit.mjs audit",
     "license:verify": "node scripts/license-audit.mjs verify",
     "license:sbom": "node scripts/license-audit.mjs sbom",
-    "license:sources": "python3 scripts/license-sources.py",
     "license:report": "node scripts/check-licenses.mjs --report",
     "license:report:distribution": "node scripts/license-audit.mjs report",
     "license:release": "node scripts/license-audit.mjs release",

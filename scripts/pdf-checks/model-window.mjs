@@ -14,7 +14,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { buildId, installed, packageFile } from '../document-check.mjs';
+import { buildId, installed, packageFile, testQpdf as qpdf } from '../document-check.mjs';
 import { engine, parse, sha as hash } from './support/runtime.mjs';
 import { canvas as drawingCanvas } from './support/raster.mjs';
 import { checkModelViews } from './support/model-file.mjs';
@@ -31,7 +31,6 @@ const { create } = await installed('growth.document.pdf/dist/format.js');
 await checkModelViews(buildModel(), 4, check);
 
 async function check(source, bytes, manifest, output) {
-  const qpdf = process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf');
   const chrome = process.env.MOKREW_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
   const driver = create(drawing, { existsSync, readFileSync }, { spawn });
 

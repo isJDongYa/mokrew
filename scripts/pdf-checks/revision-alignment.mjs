@@ -10,7 +10,7 @@
  */
 import { raster, environmentBonds } from './support/raster.mjs';
 import { setup, sample, save, sha, out, parse, read, verifier, engine } from './support/runtime.mjs';
-import { installed, packageFile } from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -78,7 +78,7 @@ test('PDF-K-207 comparison freezes saved and active ASTs, pairs inserts and move
   assert.ok(annotated.alignment.pair.objectNodes.some(o=>o.after));
   await undo();
   const recompressed=join(project,'recompressed.pdf');
-  execFileSync(process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf'),['--stream-data=uncompress','--object-streams=disable',path,recompressed]);
+  execFileSync(testQpdf,['--stream-data=uncompress','--object-streams=disable',path,recompressed]);
   const other=await send('document.open',{path:recompressed,editor:true});
   const another=await send('document.status',{id:other.id});
   const repacked=await check('reencoded',0,{referenceId:other.id});

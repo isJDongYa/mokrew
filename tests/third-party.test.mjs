@@ -18,7 +18,6 @@ import { stripHeader } from '../scripts/license-headers.mjs';
 import { digest, read, root, text } from '../scripts/license-policy.mjs';
 import { collectDistribution, inventoryFile, noticesFile, sbomFile, validateRegistry,
   verifyDistribution, verifyMermaid, writeDistribution } from '../scripts/third-party.mjs';
-import { windowsQpdfFiles } from '../scripts/stage-qpdf.mjs';
 import { fileTypeIcon } from '../scripts/file-type-icons.mjs';
 import { GrowthCatalogue, inspectPackage } from '@mokrew/growth/catalogue';
 import { packageEvidence } from '@mokrew/growth/manifest';
@@ -42,18 +41,33 @@ test('third-party materials match the prebuilt graph, platform and source pins',
   assert.equal(bom.components.filter(c=>c['bom-ref'].startsWith('canvas-build:')).length,143);
   const notices=get(noticesFile);
   for (const name of ['Ebrahim Byagowi','Junyoung Choi','Andrew Maney','Ryan Day','Design Science','Daniel Martí',
-    'W3C Software and Document License','opencc-data','GCC RUNTIME LIBRARY EXCEPTION']) {
-    assert.equal(notices.includes(name),name!=='GCC RUNTIME LIBRARY EXCEPTION' || process.platform==='win32',name);
+    'W3C Software and Document License','opencc-data']) {
+    assert.ok(notices.includes(name),name);
   }
   assert.equal(inventory.sources.filter(a=>a.file.endsWith('.patch')).length,4);
   assert.equal(inventory.sources.filter(a=>a.file.endsWith('.crate')).length,4);
-  assert.ok(inventory.sources.some(a=>a.file==='ffmpeg.tar'));
+  assert.ok(inventory.sources.some(a=>a.file==='ffmpeg.tar.gz' && a.url.includes(a.revision)));
+  assert.ok(inventory.sources.some(a=>a.component==='mtx'));
+  for (const item of inventory.sources) {
+    assert.ok(notices.includes(item.url),item.file);
+    assert.match(item.url,/^https:\/\//u);
+    assert.ok(item.revision ? item.url.includes(item.revision) : /^[a-f0-9]{64}$/u.test(item.sha256));
+  }
+  assert.doesNotMatch(notices,/third-party-sources\.zip|GCC RUNTIME LIBRARY EXCEPTION|SHA-256 undefined/u);
   for (const id of ['node-addon-api','cfb-crc32']) {
     assert.ok(inventory.supplements.some(item=>item.id===id),id);
     assert.ok(notices.includes('third-party/'+id),id);
   }
   assert.equal(inventory.supplements.some(c=>c.id==='winpty'),process.platform==='win32');
-  assert.equal(inventory.supplements.some(c=>c.id==='win-gcc'),process.platform==='win32');
+  assert.ok(!inventory.supplements.some(c=>['win-gcc','qpdf'].includes(c.id)));
+});
+test('replacing a pinned source link in the notices fails even when the digest is updated',()=>{
+  const {sources}=JSON.parse(get(inventoryFile));
+  const patch=sources.find(s=>s.file.endsWith('.patch'));
+  const altered=get(noticesFile).replace(patch.url,'https://example.invalid/incorrect.patch');
+  const record=structuredClone(release);
+  record.materials[noticesFile]=digest(altered);
+  assert.throws(()=>verifyDistribution(path=>path===noticesFile?altered:get(path),record),/FFmpeg/u);
 });
 test('replacing the self-reported digest cannot conceal missing W3C notice text',()=>{
   const altered=get(noticesFile).replace('W3C Software and Document License (2023)','removed');
@@ -61,15 +75,15 @@ test('replacing the self-reported digest cannot conceal missing W3C notice text'
   record.materials[noticesFile]=digest(altered);
   assert.throws(()=>verifyDistribution(path=>path===noticesFile?altered:get(path),record),/W3C/u);
 });
-test('Windows QPDF has an exact closure and node-pty requires its own winpty grant',t=>{
-  assert.deepEqual(windowsQpdfFiles,['qpdf.exe','qpdf30.dll','libgcc_s_seh-1.dll','libstdc++-6.dll','libwinpthread-1.dll']);
+test('Windows keeps the node-pty grants without QPDF or GCC runtime sources',t=>{
   const stage=temp(t);
   const record={version:'0.5.0',product:'sample',target:{platform:'win32'},components:[],bundles:[]};
   const output=new Map();
   const data=collectDistribution(output,new Set([join(root,'node_modules/node-pty')]),new Map(),record.target,[]);
   assert.ok(data.supplements.some(s=>s.id==='conpty'));
   assert.ok(data.supplements.some(s=>s.id==='winpty'));
-  assert.ok(data.sources.some(s=>s.component==='win-gcc'));
+  assert.ok(!data.supplements.some(s=>['win-gcc','qpdf'].includes(s.id)));
+  assert.deepEqual(data.sources,[]);
   output.delete('third-party/winpty');
   record.notices=[...output.keys()].sort();
   mkdirSync(join(stage,'LICENSES/third-party'),{recursive:true});

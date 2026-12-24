@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { installed } from '../document-check.mjs';
+import { installed, testQpdf } from '../document-check.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import * as files from 'node:fs';
@@ -144,7 +144,7 @@ function graph(ast, sidecars, expected) {
 }
 
 async function paint(path, ast, bonds, stage) {
-  execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), ['--check', path], { timeout: 15000 });
+  execFileSync(testQpdf, ['--check', path], { timeout: 15000 });
   const { canvas: native } = await paintPage(path, ast, 1, 1, bonds);
   const result = spawnSync(process.env.MOKREW_TEST_PDFTOPPM ?? 'pdftoppm',
     ['-r', '72', '-singlefile', '-png', path], { timeout: 15000 });
