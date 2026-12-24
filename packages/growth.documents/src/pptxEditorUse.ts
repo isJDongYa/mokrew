@@ -1,3 +1,4 @@
+import { isList, isObject } from '@mokrew/contracts/field-values';
 import type { State } from '@mokrew/contracts/schema';
 
 export function presentationClient(value: unknown): string {
@@ -50,12 +51,12 @@ export class PptxEditorUse {
   hold(args: Record<string, unknown>, run: () => unknown): unknown;
   hold(args: Record<string, unknown>, run: () => unknown) {
     const primary = typeof args.id === 'string' ? this.users.get(args.id) : undefined;
-    const assembly = args.copy === 'pptx-assembly' && Array.isArray(args.sources) ? args.sources : undefined;
+    const assembly = args.copy === 'pptx-assembly' && isList(args.sources) ? args.sources : undefined;
     if (!primary && !assembly) return run();
     const held = new Set<Users>();
     if (primary) held.add(primary);
     for (const source of assembly ?? []) {
-      const user = source && typeof source.id === 'string' && this.users.get(source.id);
+      const user = isObject(source) && typeof source.id === 'string' && this.users.get(source.id);
       if (user) held.add(user);
     }
     for (const user of held) user.busy++;
@@ -103,10 +104,10 @@ export class PptxEditorUse {
 export function hasPresentationReferences(state: State, id: string) {
   for (const entry of state.workbench ?? []) {
     if (entry.kind !== 'editors' && entry.kind !== 'composer') continue;
-    const view = entry.value as { files?: unknown; references?: unknown } | null;
+    const view = isObject(entry.value)?entry.value:undefined;
     const rows = entry.kind === 'editors' ? view?.files : view?.references;
     if (rows == null) continue;
-    if (!Array.isArray(rows) || rows.some(row => row?.resource === id || row?.documentId === id)) return true;
+    if (!isList(rows) || rows.some(row => isObject(row) && (row.resource === id || row.documentId === id))) return true;
   }
   return state.sessions.some(session => session.turns.some(turn =>
     [turn.input, ...turn.steps.flatMap(step => step.kind === 'supplement' ? [step.input] : [])]

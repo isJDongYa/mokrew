@@ -1,11 +1,12 @@
+import { finite, isList, isObject } from '@mokrew/contracts/field-values';
 type Fields = Record<string,unknown>;
 type Point = { paragraphId:string; offset:number; fragmentEnd?:boolean; repeatedOnPage?:number };
 type Range = {start:Point; end:Point; backward?:boolean};
 export type DocxSelection = {before?:Range; after?:Range};
 
 function point(value:unknown):Point|undefined {
-  if (!value || typeof value!=='object') return;
-  const {paragraphId,offset,fragmentEnd,repeatedOnPage}=value as Fields;
+  if (!isObject(value)) return;
+  const {paragraphId,offset,fragmentEnd,repeatedOnPage}=value;
   if (typeof paragraphId!=='string' || !paragraphId || paragraphId.length>1024 ||
       typeof offset!=='number' || !Number.isSafeInteger(offset) || offset<0) return;
   return {paragraphId,offset,...(fragmentEnd===true?{fragmentEnd}:{}),
@@ -13,10 +14,19 @@ function point(value:unknown):Point|undefined {
 }
 
 function range(value:unknown):Range|undefined {
-  if (!value || typeof value!=='object') return;
-  const {start,end,backward}=value as Fields;
+  if (!isObject(value)) return;
+  const {start,end,backward}=value;
   const a=point(start),b=point(end);
   return a && b ? {start:a,end:b,...(backward===true?{backward}:{})} : undefined;
+}
+
+type TextChange={paragraphId:string;start:number;end:number} & (
+  {kind:'text';inserted:number}|{kind:'split';nextParagraphId:string}
+);
+
+function textChange(item:unknown):item is TextChange {
+  return isObject(item)&&typeof item.paragraphId==='string'&&finite(item.start)&&finite(item.end)
+    && (item.kind==='text'&&finite(item.inserted)||item.kind==='split'&&typeof item.nextParagraphId==='string');
 }
 
 // Keep the cursor trail separate from replayable commands. An agent operation
@@ -26,10 +36,11 @@ export function docxSelection(command:Fields, beforeInput:unknown, afterInput:un
   // Only infer a range from a complete series of text steps. A partial map
   // from a mixed batch cannot tell us which paragraphs still exist.
   const commands=command.kind==='document.batch' ? command.commands : [command];
-  if (Array.isArray(commands) && Array.isArray(changes) && commands.length && commands.length===changes.length &&
-      commands.every((item,i)=>item.kind==='word.editTextSelection' && changes[i]?.kind==='text' ||
-        item.kind==='word.splitAtSelection' && changes[i]?.kind==='split')) {
-    const first=changes[0],last=changes.at(-1);
+  const steps=isList(changes)&&changes.every(textChange)?changes:[];
+  const first=steps[0],last=steps.at(-1);
+  if (first && last && isList(commands) && commands.length===steps.length &&
+      commands.every((item,i)=>isObject(item) && (item.kind==='word.editTextSelection' && steps[i]?.kind==='text' ||
+        item.kind==='word.splitAtSelection' && steps[i]?.kind==='split'))) {
     before??=range({start:{paragraphId:first.paragraphId,offset:first.start},
       end:{paragraphId:first.paragraphId,offset:first.end},
       backward:command.kind==='word.splitAtSelection' && Number(command.startOffset)>Number(command.endOffset)});
@@ -43,7 +54,7 @@ export function docxSelection(command:Fields, beforeInput:unknown, afterInput:un
     before??=range({start:{paragraphId,offset:startOffset},end:{paragraphId,offset:endOffset}});
     if (!after && command.kind==='word.setRunFormat') after=before;
     if (!after && typeof startOffset==='number') {
-      const inserted=typeof text==='string'?text:Array.isArray(runs)?runs.map(run=>run?.text??'').join(''):'';
+      const inserted=typeof text==='string'?text:isList(runs)?runs.map(run=>isObject(run)&&typeof run.text==='string'?run.text:'').join(''):'';
       const pos={paragraphId,offset:startOffset+inserted.length};
       after=range({start:pos,end:pos});
     }

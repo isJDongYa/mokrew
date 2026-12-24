@@ -1,3 +1,4 @@
+import { isObject, strings } from '@mokrew/contracts/field-values';
 import { wordReadSelectorSchema } from '@mokrew/contracts/docx-read';
 import { tool, validateToolInput, type Tool } from '@mokrew/contracts/tool';
 import { commandKind, pdfReadSelectorSchema, type DocumentHandlers } from '@mokrew/contracts/document-tools';
@@ -233,12 +234,16 @@ type Field = Record<string, unknown>;
 function publicField(field: Field): Field {
   const { description, properties, ...shape } = field;
   if (!properties) return shape;
-  const fields = properties as Record<string, Field>;
-  const required = Array.isArray(field.required) ? field.required : [];
-  const keys = Object.hasOwn(fields, 'scope') ? ['scope'] : required;
+  if(!isObject(properties))throw new Error('Invalid document tool fields');
+  const required = strings(field.required) ? field.required : [];
+  const keys = Object.hasOwn(properties, 'scope') ? ['scope'] : required;
   return {
     type: 'object', additionalProperties: true,
-    properties: Object.fromEntries(keys.map(key => [key, { type: fields[key]!.type }])),
+    properties: Object.fromEntries(keys.map(key => {
+      const schema=properties[key];
+      if(!isObject(schema))throw new Error('Unknown document tool field '+key);
+      return [key, { type:schema.type }];
+    })),
     ...(required.length ? { required } : {}),
   };
 }

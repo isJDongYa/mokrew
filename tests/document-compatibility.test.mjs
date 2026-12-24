@@ -111,6 +111,8 @@ test('read-only reviews reject output stages, mismatched reports and fabricated 
   assert.throws(()=>reviewRequest({stage:'copy',targets:[target]}),TypeError);
   for(const changed of [{...report,copy:{}},{...report,origin:{...origin,version:'other'}},
     {...report,stage:'inspect'},{...report,protocol:'unknown'},{...report,results:[]},
+    {...report,results:[{...report.results[0],issues:[{code:'x',effect:'loss'}]}]},
+    {...report,results:[{...report.results[0],decisions:[{rule:'fit',behavior:'scale',basis:'invented'}]}]},
     {...report,results:[{...report.results[0],target:{...target,product:'different'}}]}]){
     assert.throws(()=>service.inspect(origin,review,changed),{code:'DOCUMENT_REVIEW_UNAVAILABLE'});
   }

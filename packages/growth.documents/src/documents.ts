@@ -1,3 +1,4 @@
+import { isList, isObject, numbers, strings } from '@mokrew/contracts/field-values';
 import { labelPrintedPdf } from '@mokrew/document/pdf/printed-pages';
 import { projectDocument, reviewDocument } from './read-projection.js';
 import type { DocumentReviews } from './compatibility/index.js';
@@ -74,7 +75,7 @@ function nativeDocumentCommand(value: unknown): NativeDocumentCommand {
   if (typeof command.kind !== 'string' || !commandKind.test(command.kind)) {
     throw new Error('编辑命令必须包含有效的 kind，例如 word.setRunFormat');
   }
-  return command as NativeDocumentCommand;
+  return {...command,kind:command.kind};
 }
 const wordTrackedCommands = new Set([
   'word.setParagraph', 'word.setParagraphs', 'word.setParagraphFormat', 'word.setRunFormat',
@@ -98,6 +99,17 @@ function withWordCommandDates(command: Fields, fromAgent: boolean): Fields {
     operation && typeof operation === 'object' && !Array.isArray(operation) ? stamp(operation as Fields) : operation) };
 }
 
+function batchedCommands(command:Fields):Fields[] {
+  if(command.kind!=='document.batch'||!isList(command.commands))return [command];
+  return command.commands.map(value=>record(value,'批量编辑命令'));
+}
+
+function replayResource(item:unknown, field:PdfReplayResource['field']) {
+  if(!isObject(item))return;
+  if(field==='dataBase64')return item.dataBase64;
+  return isObject(item.replacement)?item.replacement.fontBase64:undefined;
+}
+
 type RelocatedWorkbook={bytes:Uint8Array;baseline?:Uint8Array;history:Fields[]};
 type PdfReplayResource={operation:number;field:'dataBase64'|'fontBase64';sha256:string};
 type PdfTransaction = {
@@ -117,10 +129,10 @@ function pdfReplayDigest(id:string, index:number, command:Fields) {
 
 function pdfReplayReceipt(id:string,index:number,command:Fields):NonNullable<PdfTransaction['replay']> {
   const resources:PdfReplayResource[]=[];
-  const commands=Array.isArray(command.commands) ? command.commands : [command];
+  const commands=isList(command.commands) ? command.commands : [command];
   for (const [operation,item] of commands.entries()) {
     for (const field of ['dataBase64','fontBase64'] as const) {
-      const value=field==='fontBase64' ? item.replacement?.fontBase64 : item.dataBase64;
+      const value=replayResource(item,field);
       if (typeof value==='string' && value) {
         resources.push({operation,field,sha256:createHash('sha256').update(value,'base64').digest('hex')});
       }
@@ -145,12 +157,12 @@ function verifyPdfHistory(entry:DocumentEntry) {
       continue;
     }
     if (receipt.version===1 && Array.isArray(receipt.resources)) {
-      const commands=Array.isArray(command?.commands) ? command.commands : [command];
+      const commands=isList(command?.commands) ? command.commands : [command];
       const unavailable=receipt.resources.flatMap(resource=>{
         if (!resource || !Number.isSafeInteger(resource.operation) || resource.operation<0 || resource.operation>=1000 ||
           !['dataBase64','fontBase64'].includes(resource.field) || !/^[0-9a-f]{64}$/u.test(resource.sha256)) return [];
         const item=commands[resource.operation];
-        const value=resource.field==='fontBase64' ? item?.replacement?.fontBase64 : item?.dataBase64;
+        const value=replayResource(item,resource.field);
         const missing=typeof value!=='string' || !value;
         if (!missing && createHash('sha256').update(value,'base64').digest('hex')===resource.sha256) return [];
         return [{operation:resource.operation+1,field:resource.field,sha256:resource.sha256,missing}];
@@ -174,8 +186,8 @@ function pdfRequestIdentity(args:Fields, actor:PdfTransaction['actor']) {
   if (typeof args.requestId!=='string' || !/^[a-zA-Z0-9._:-]{1,128}$/u.test(args.requestId)) {
     throw new Error('PDF 编辑请求标识无效');
   }
-  const digest=versionOf(Buffer.from(JSON.stringify([actor,args.revision,args.edit,args.command],(_,value)=>
-    value && typeof value==='object' && !Array.isArray(value)
+  const digest=versionOf(Buffer.from(JSON.stringify([actor,args.revision,args.edit,args.command],(_,value:unknown)=>
+    isObject(value)
       ? Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])) : value)));
   return {id:versionOf(Buffer.from(args.requestId)),digest};
 }
@@ -376,10 +388,14 @@ export class Documents {
       return entry.history;
     }
     const description = entry.format === 'docx' ? '受保护的 Word 编辑历史' : entry.format === 'pdf' ? '受保护的 PDF 编辑历史' : '受保护的文档编辑历史';
-    const saved = sealed && record(JSON.parse(this.credentials.get(sealed.credential)), description);
-    if (sealed && (!saved || saved.id !== entry.id || !Array.isArray(saved.commands) || saved.commands.length !== sealed.length))
-      throw new Error(description + '无效');
-    const commands = (saved ? saved.commands : entry.history) as Fields[];
+    let commands = entry.history;
+    if (sealed) {
+      const raw:unknown=JSON.parse(this.credentials.get(sealed.credential));
+      const saved=record(raw,description);
+      if(saved.id!==entry.id || !isList(saved.commands) || saved.commands.length!==sealed.length || !saved.commands.every(isObject))
+        throw new Error(description + '无效');
+      commands=saved.commands;
+    }
     if (entry.format==='xlsx' && entry.xlsxJournal) {
       const journal=entry.xlsxJournal;
       if (journal.version!==1 || journal.digest!==this.xlsxDigest(entry.id,journal.baseline,entry.cursor,commands)
@@ -405,7 +421,7 @@ export class Documents {
       ...(entry.pdfInstance ? {pdfInstance:entry.pdfInstance} : {}),
       password: suppliedPassword ?? (entry.password ? this.credentials.get(entry.password) : undefined),
       ...(entry.modifyPasswordCredential ? {
-        modifyPassword: documentPassword(JSON.parse(this.credentials.get(entry.modifyPasswordCredential))),
+        modifyPassword: storedDocumentPassword(this.credentials.get(entry.modifyPasswordCredential)),
       } : {}),
       ...(entry.pdfXrefCompanions ? { pdfExternalXrefFiles: new Map(entry.pdfXrefCompanions.map(item => {
         const bytes = this.readPdfXrefCompanion(join(this.folder, item.id));
@@ -929,9 +945,12 @@ export class Documents {
         sourceState = 'changed';
         if(stored.format==='pdf') {
           const stamp=this.sourceStamps.get(id);
-          const [,dev,ino]=stamp ? JSON.parse(stamp) as [string,number,number] : [];
           const stat=this.files.statSync(stored.path);
-          pdfSourceChange=stamp && (stat.dev!==dev || stat.ino!==ino) ? 'replaced':'modified';
+          pdfSourceChange='modified';
+          if(stamp){
+            const source:unknown=JSON.parse(stamp);
+            if(isList(source) && (stat.dev!==source[1] || stat.ino!==source[2]))pdfSourceChange='replaced';
+          }
         }
       }
       if (!sourceState && stored.format==='pdf') for(const companion of stored.pdfXrefCompanions??[]) {
@@ -1908,7 +1927,7 @@ export class Documents {
 
   private async legacyEdit(entry: DocumentEntry, input: unknown, fromAgent: boolean): Promise<Fields> {
     const supplied = nativeDocumentCommand(input);
-    const nested = supplied.kind === 'document.batch' && Array.isArray(supplied.commands) ? supplied.commands : [supplied];
+    const nested = batchedCommands(supplied);
     if (nested.some(item => item && typeof item === 'object' && item.kind === 'word.applyComparisonEdits')) {
       throw new Error('请从文档比对中选择要合并的差异');
     }
@@ -2047,16 +2066,14 @@ export class Documents {
       if (entry.format === 'xlsx' && interaction && typeof interaction === 'object' && 'replace' in interaction
           && interaction.replace === true && args.revision !== entry.revision) throw new Error('请先读取当前工作簿版本');
       if (entry.format === 'xlsx' && args.revision === undefined) {
-        const operations = change.kind === 'document.batch' && Array.isArray(change.commands) ? change.commands : [change];
+        const operations = batchedCommands(change);
         if (operations.some(item=>item?.kind === 'sheet.mergeCells' && item.discardCoveredContent === true))
           throw Object.assign(new Error('请读取当前工作簿版本再确认合并范围'),{code:'XLSX_STALE_REVISION',currentRevision:entry.revision});
       }
       // The transfer may have awaited another provider. Verify both
       // endpoints again immediately before publishing the destination.
       const suppliedEdit=entry.format==='xlsx'?record(args.command,'工作簿命令'):undefined;
-      const transfers:Fields[]=suppliedEdit?.kind==='document.batch'&&Array.isArray(suppliedEdit.commands)?
-        suppliedEdit.commands.filter(item=>item?.kind==='workbook.copyWorksheetFrom'):
-        suppliedEdit?.kind==='workbook.copyWorksheetFrom'?[suppliedEdit]:[];
+      const transfers=suppliedEdit ? batchedCommands(suppliedEdit).filter(item=>item.kind==='workbook.copyWorksheetFrom') : [];
       for(const request of transfers){
         const from=this.get(string(request.sourceId,'来源工作簿 ID'));
         if (from.revision!==request.sourceRevision || from.sessionId!==entry.sessionId ||
@@ -2097,11 +2114,11 @@ export class Documents {
       if (entry.format === 'pptx' && result && typeof result === 'object') {
         const { changed, changedNodeIds, affectedSlideIds, resourceChanges, transactionId, structuralChanges, quality } = result as Fields;
         // Return semantic locations, never old/new text, undo snapshots or embedded files.
-        const changes = (Array.isArray(structuralChanges) ? structuralChanges : []).flatMap(item => {
-          if (!item || typeof item.nodeId !== 'string' || typeof item.kind !== 'string') return [];
+        const changes = (isList(structuralChanges) ? structuralChanges : []).flatMap(item => {
+          if (!isObject(item) || typeof item.nodeId !== 'string' || typeof item.kind !== 'string') return [];
           return [{ kind: item.kind, nodeId: item.nodeId, ...(typeof item.field === 'string' ? { field: item.field } : {}) }];
         });
-        const nodes = new Set<string>(Array.isArray(changedNodeIds) ? changedNodeIds : []);
+        const nodes = new Set(strings(changedNodeIds) ? changedNodeIds : []);
         for (const change of changes) nodes.add(change.nodeId);
         receipt = { changed, baseRevision: entry.revision, revision: entry.revision + (changed ? 1 : 0),
           changedNodeIds: [...nodes], changes, affectedSlideIds, resourceChanges, transactionId };
@@ -2130,7 +2147,7 @@ export class Documents {
       if (entry.format === 'docx') {
         // A salted proof permits recovery of a successful stop-protection edit.
         // Never put that command in the ordinary workspace history or its WAL.
-        const commands = change.kind === 'document.batch' && Array.isArray(change.commands) ? change.commands : [change];
+        const commands = batchedCommands(change);
         if (commands.some(item => item?.kind === 'word.setDocumentProtection' && item.editRestrictionProof !== undefined))
           protectHistory = true;
       }
@@ -2147,7 +2164,7 @@ export class Documents {
         replay = result && typeof result === 'object' && 'replayCommand' in result
           ? nativeDocumentCommand(result.replayCommand) : change;
         if (entry.format==='pdf') {
-          const operations=(Array.isArray(replay.commands) ? replay.commands : [replay]).map(item=>String(item.kind));
+          const operations=(isList(replay.commands) ? replay.commands : [replay]).map(item=>String(record(item,'PDF 编辑命令').kind));
           transaction={actor,operations,revision:entry.revision+1,...(request?{request}:{}),
             ...(!protectHistory ? {replay:pdfReplayReceipt(id,cursor,replay)} : {})};
         }
@@ -2377,7 +2394,7 @@ export class Documents {
     const source=this.get(id);
     const root=source.path;
     const zip=request.archive===true;
-    if(!root||source.format!=='pptx'||source.revision!==request.revision||!Array.isArray(request.paths)||
+    if(!root||source.format!=='pptx'||source.revision!==request.revision||!strings(request.paths)||
       (zip&&!/\.zip$/i.test(target))||!basename(target))throw new Error('请重新确认打包位置、稿件和相对链接。');
     const engine=await this.engine(source);
     const paths=request.paths;
@@ -2734,7 +2751,7 @@ export class Documents {
     const pages=request.pages;
     const languages=request.languages;
     const {provider,id,verify}=reader;
-    if(!Array.isArray(pages) || !pages.length || pages.length>200 || new Set(pages).size!==pages.length
+    if(!numbers(pages) || !pages.length || pages.length>200 || new Set(pages).size!==pages.length
       || pages.some(page=>!Number.isSafeInteger(page)||page<1) || !Array.isArray(languages)
       || languages.length>1 || languages.some(value=>typeof value!=='string'||!value.trim())) {
       throw new Error('请选择有效的页码和本机识别语言。');
@@ -2744,8 +2761,8 @@ export class Documents {
       throw new Error('受保护的 PDF 不能批量改写。');
     }
     const proposals=request.proposals;
-    if(!Array.isArray(proposals) || proposals.length!==pages.length
-      || proposals.some((proposal,i)=>!proposal || proposal.pageNumber!==pages[i])) {
+    if(!isList(proposals) || proposals.length!==pages.length
+      || proposals.some((proposal,i)=>!isObject(proposal) || proposal.pageNumber!==pages[i])) {
       throw new Error('请重新识别已选择的全部页面。');
     }
     verify();
@@ -3887,6 +3904,11 @@ export class Documents {
   }
 }
 
+function storedDocumentPassword(encoded:string):string {
+  const value:unknown=JSON.parse(encoded);
+  return documentPassword(value);
+}
+
 function documentPassword(value: unknown): string {
   if (typeof value !== 'string' || value.length > 4096) throw new Error('文档密码格式无效');
   return value;
@@ -3903,15 +3925,16 @@ function isWordPasteEdit(command: Fields): boolean {
   if (typeof command.wordPasteId !== 'string' || !/^[a-f0-9-]{36}$/u.test(command.wordPasteId)) return false;
   const insertionAllowed = (value:Fields) => value.kind === 'word.editTextSelection' || !value.split && !value.format &&
     (value.kind==='word.editTextBoxParagraph' || value.kind==='word.editNoteRange' || value.kind==='word.editPageStory' && value.action==='editRange'
-      || value.kind==='word.updateContentControl' && typeof value.range==='object' && value.range!==null && typeof (value.range as Fields).text==='string');
+      || value.kind==='word.updateContentControl' && isObject(value.range) && typeof value.range.text==='string');
   if (insertionAllowed(command)) return true;
   const actions = command.commands;
-  if (command.kind !== 'document.batch' || !Array.isArray(actions)) return false;
+  if (command.kind !== 'document.batch' || !isList(actions) || !actions.every(isObject)) return false;
   // Only changes confined to one text paste may replace its history entry.
   let n = 0;
   const start = actions.find(item => item?.kind === 'word.joinParagraphs')?.paragraphId;
   while (start && n < actions.length) {
-    const drop = actions[n]?.kind === 'word.editTextSelection' && actions[n].text === '' ? actions[n] : undefined;
+    const action = actions[n];
+    const drop = action?.kind === 'word.editTextSelection' && action.text === '' ? action : undefined;
     const join = actions[n + (drop ? 1 : 0)];
     if (join?.kind !== 'word.joinParagraphs') break;
     if (join.paragraphId !== start || drop && (drop.paragraphId !== join.nextParagraphId || drop.startOffset !== 0)) return false;
@@ -3921,11 +3944,12 @@ function isWordPasteEdit(command: Fields): boolean {
   const insertion = actions[n++];
   if (!insertion || !insertionAllowed(insertion) || start && insertion.paragraphId !== start) return false;
   if (insertion.kind !== 'word.editTextSelection') return !start && n===actions.length;
+  if(typeof insertion.paragraphId!=='string')return false;
   let id = insertion.paragraphId;
   const paragraphs = [id];
   for (; n < actions.length && actions[n]?.kind==='word.splitAtSelection'; n++) {
     const split = actions[n];
-    if (split?.kind !== 'word.splitAtSelection' || split.paragraphId !== id || !split.newParagraphId) return false;
+    if (split?.kind !== 'word.splitAtSelection' || split.paragraphId !== id || typeof split.newParagraphId!=='string' || !split.newParagraphId) return false;
     id = split.newParagraphId;
     paragraphs.push(id);
   }
@@ -3935,9 +3959,10 @@ function isWordPasteEdit(command: Fields): boolean {
     const list=actions[n];
     // A structured paste may only attach its objects and marks to paragraphs
     // created by this insertion, or the insertion's own starting paragraph.
-    if (list?.kind==='word.pasteTable' && paragraphs.includes(list.afterParagraphId)) continue;
-    if (list?.kind==='word.insertImage' && paragraphs.includes(list.paragraphId)) continue;
-    if (list?.kind==='word.insertBookmark' && paragraphs.includes(list.startParagraphId)
+    if (list?.kind==='word.pasteTable' && typeof list.afterParagraphId==='string' && paragraphs.includes(list.afterParagraphId)) continue;
+    if (list?.kind==='word.insertImage' && typeof list.paragraphId==='string' && paragraphs.includes(list.paragraphId)) continue;
+    if(typeof list?.startParagraphId!=='string'||typeof list.endParagraphId!=='string')return false;
+    if (list.kind==='word.insertBookmark' && paragraphs.includes(list.startParagraphId)
       && paragraphs.includes(list.endParagraphId)) continue;
     if (list?.kind!=='word.editList' || list.action!=='set' || list.scope!=='selected'
       || !Array.isArray(list.levels) || !Array.isArray(list.paragraphLevels)) return false;

@@ -1,3 +1,4 @@
+import { isBox, isMatrix } from '@mokrew/contracts/pdf-values';
 import {randomUUID} from 'node:crypto';
 import type {DocumentEngine,OpenDocument} from '@mokrew/contracts/document-engine';
 
@@ -84,7 +85,7 @@ function horizontalRules(paper:Fields){
     } else if (op.type==='setGraphicsAlpha' && typeof op.fillAlpha==='number')state.visible=op.fillAlpha>0;
     else if (op.type==='transform'){
       const m=op.matrix;
-      if (!Array.isArray(m) || m.length!==6 || !m.every(Number.isFinite) || m[1]!==0 || m[2]!==0) state.sx=state.sy=0;
+      if (!isMatrix(m) || m[1]!==0 || m[2]!==0) state.sx=state.sy=0;
       else {
         state.x+=state.sx*m[4]; state.y+=state.sy*m[5];
         state.sx*=m[0]; state.sy*=m[3];
@@ -175,7 +176,7 @@ function flowLines(blocks:Fields[],owners:Map<string,string>){
       current=previous=undefined;lines.push(block);continue;
     }
     const rect=first.rect,end=previous?.rect;
-    if (current && Array.isArray(rect) && Array.isArray(end) && Math.abs(end[1]-rect[1])<.35 &&
+    if (current && isBox(rect) && isBox(end) && Math.abs(end[1]-rect[1])<.35 &&
         Math.abs(end[3]-rect[3])<.5 && (Math.abs(end[2]-rect[0])<.5 ||
           /^\s+$/u.test(str(previous?.text)) && Math.abs(end[0]-rect[0])<.1)) {
       const offset=current.text.length;

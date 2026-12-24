@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import { createHash, randomUUID } from 'node:crypto';
 import type { DocumentEngine, DocumentFields, Format } from '@mokrew/contracts/document-engine';
 
@@ -19,7 +20,7 @@ type Replay = { fingerprint: string; response: Promise<unknown> };
 // Object key order can change during transport. Keep list order, including
 // the sequence of commands in a batch, as part of the request identity.
 export function editFingerprint(value: unknown): string {
-  const json = JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
+  const json = JSON.stringify(value, (_, item:unknown) => isObject(item)
     ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
   return createHash('sha256').update(json).digest('hex');
 }

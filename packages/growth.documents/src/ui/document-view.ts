@@ -6,7 +6,7 @@ import { downloadFile } from '@mokrew/workbench/ui/download';
 import type { documentImages } from '@mokrew/document/ui/office-images';
 
 import { encodeBase64, decodeBase64 } from '@mokrew/workbench/ui/values';
-import { object as obj, numeric as number, type Fields } from '@mokrew/contracts/field-values';
+import { isObject, object as obj, numeric as number, type Fields } from '@mokrew/contracts/field-values';
 
 import type { WordFileAction, WordTextUpdate, WordHistorySelection, WordPositionChange, WordPaperChange, createWordEditor } from '@mokrew/growth.document.docx/ui';
 import type { createWorkbookSurface, WorkbookEdit } from '@mokrew/growth.document.xlsx/ui';
@@ -83,7 +83,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
   findField.append(icon('search'), find);
   const displayKey = app.storage(':office-display:' + id);
   const display: Partial<Record<OfficeDisplay, boolean>> = {};
-  try { Object.assign(display, JSON.parse(localStorage.getItem(displayKey) ?? '{}')) } catch { /* Default editor panels. */ }
+  try {
+    const saved:unknown=JSON.parse(localStorage.getItem(displayKey) ?? '{}');
+    if(isObject(saved)) {
+      const areas:OfficeDisplay[]=['navigation','properties','ruler','guides','grid','marks','fieldShading','layers','notes'];
+      for(const area of areas)if(typeof saved[area]==='boolean')display[area]=saved[area];
+    }
+  } catch { /* Default editor panels. */ }
   const scope = { id, workspace: tab.workspaceId, ...toolOwnerArgs(tab) };
   let document: View | undefined;
   let snapshot: Fields = {};
