@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import type { PdfObjectReference, PdfOutlineItemSnapshot, PdfPageModel } from '../pdfTypes.js';
 import type { PdfRefValue, PdfValue, PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -140,7 +140,7 @@ export function editablePageTreeContext(model: PdfDocumentModel, pages: readonly
             }
             indirectKids.set(refKey(kidsRef),key);
         }
-        nodes.set(key, { ref: nodeRef, value, kidsRef });
+        nodes.set(key, { ref: nodeRef, value, ...(kidsRef !== undefined && { kidsRef }) });
         let count = 0;
         for (const kid of kids) count += walk(kid, nodeRef, depth + 1);
         const declared=model.resolve(value.entries.Count);
@@ -217,7 +217,7 @@ export function pdfSiblingPageOrder(model: PdfDocumentModel,tree: PageTree,origi
 export function describePageReferences(model: PdfDocumentModel, page: PdfPageModel, incoming: readonly PdfObjectReference[]=[]) {
     const target=pdfStructureRefKey(page.pageRef);
     if (!target) throw new Error('PDF page does not have an editable indirect object');
-    const matches=(item?: { pageRef?: string; structureDestination?: { pageRef?: string } })=>item?.pageRef===target || item?.structureDestination?.pageRef===target;
+    const matches=(item?: { pageRef?: string; structureDestination?: { pageRef?: string } | undefined })=>item?.pageRef===target || item?.structureDestination?.pageRef===target;
     const references: { kind:string; id?:string; source?:number; label:string }[]=[];
     const named=extractPdfNamedDestinations(model);
     for (const entry of named) if(matches(entry))
@@ -225,7 +225,7 @@ export function describePageReferences(model: PdfDocumentModel, page: PdfPageMod
     if (matches(extractPdfOpenDestination(model,named))) references.push({kind:'open',label:'打开视图'});
     const walk=(items: PdfOutlineItemSnapshot[])=>{
         for(const item of items) {
-            if (matches(item)) references.push({kind:'outline',id:item.id,label:'书签 '+item.title});
+            if (matches(item)) references.push({kind:'outline',...optionalField('id', item.id),label:'书签 '+item.title});
             if (item.items?.length) walk(item.items);
         }
     };

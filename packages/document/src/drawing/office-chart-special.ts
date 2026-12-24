@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import type { ChartCanvas } from './slide-chart-scene.js';
-import { itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { addChartSeriesRegion } from './slide-chart-scene.js';
 import type { ChartBox, ChartScene } from './slide-chart-scene.js';
 
@@ -20,7 +20,7 @@ export type ChartSeries = { index: number; label: string; labels: string[]; valu
 
 export function readChartTrendlines(value: unknown): Trendline[] {
   return records(value).map(line => ({ type: stringValue(line.type), displayEquation: line.displayEquation === true,
-    equationLabel: stringValue(line.equationLabel), intercept: typeof line.intercept === 'number' ? line.intercept : undefined }));
+    equationLabel: stringValue(line.equationLabel), ...(typeof line.intercept === 'number' ? { intercept: line.intercept } : {}) }));
 }
 
 export function paintLinearTrendline(context: ChartCanvas, series: ChartSeries, number: (index: number) => number,
@@ -169,7 +169,7 @@ export function paintRadarChart(context: ChartCanvas, width: number, height: num
       if (scene) {
         const box = { x: x - 3.5, y: y - 3.5, width: 7, height: 7 };
         boxes.push(box);
-        scene.push({ target: { kind: 'point', seriesIndex: item.index, pointIndex }, box, label: item.labels[pointIndex] });
+        scene.push({ target: { kind: 'point', seriesIndex: item.index, pointIndex }, box, ...optionalField('label', item.labels[pointIndex]) });
       }
     }
     if (scene) addChartSeriesRegion(scene, item.index, item.label, boxes);
@@ -199,7 +199,7 @@ export function paintStockChart(context: ChartCanvas, width: number, height: num
   context.strokeStyle = '#4279b5'; context.lineWidth = 2;
   const open = chart.plotOptions && series.length === 4 ? series[0] : undefined;
   const rows = open ? [high, low, close, open] : [high, low, close];
-  const boxes = rows.map(() => [] as ChartBox[]);
+  const boxes = rows.map<ChartBox[]>(() => []);
   for (let index = 0; index < length; index++) {
     const label = high.labels[index];
     const x = left + 20 + (right - left - 40) * (dates?.ratio(label) ?? (index + .5) / length);
@@ -218,7 +218,7 @@ export function paintStockChart(context: ChartCanvas, width: number, height: num
     if (scene) for (const [position, item] of rows.entries()) {
       const box = { x:x - 3, y:y(itemAt(item.values, index)) - 3, width:position === 2 ? 12 : 6, height:6 };
       itemAt(boxes, position).push(box);
-      scene.push({ target: { kind: 'point', seriesIndex: item.index, pointIndex: index }, box, label: item.labels[index] });
+      scene.push({ target: { kind: 'point', seriesIndex: item.index, pointIndex: index }, box, ...optionalField('label', item.labels[index]) });
     }
   }
   if (scene) for (const [position, item] of rows.entries()) addChartSeriesRegion(scene, item.index, item.label, itemAt(boxes, position));

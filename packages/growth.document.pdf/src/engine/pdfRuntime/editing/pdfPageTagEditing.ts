@@ -60,7 +60,7 @@ function selectedPainting(page: Page, model: PdfDocumentModel, target: ContentTa
     for (const source of references) {
         const stream = model.resolve(source);
         if (!isPdfStream(stream) || stream.dict.entries.F !== undefined) throw new Error('PDF content tagging requires local editable content streams');
-        const ast = readPdfDocumentContentStreamAst(model, stream, { ref: isPdfRef(source) ? source : undefined });
+        const ast = readPdfDocumentContentStreamAst(model, stream, { ...((isPdfRef(source)) && { ref: source }) });
         const properties = model.resolve(page.resources?.entries.Properties);
         for (const [index,node] of ast.nodes.entries()) {
             if (samePdfRef(source,reference) && index === target.operatorIndex) {

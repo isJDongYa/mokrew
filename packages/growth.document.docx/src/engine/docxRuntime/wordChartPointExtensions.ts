@@ -114,6 +114,7 @@ function property(node:Element,chart:string,point?:number):string|undefined {
     const color=children(single(node,ns,'solidFill')).find(n=>n.name.namespaceUri===ns&&['srgbClr','schemeClr'].includes(keyName(n)));
     return value(color)??children(node).filter(n=>n.name.namespaceUri===ns).map(keyName).join(',');
   }
+  return undefined;
 }
 
 // The two editions use different identities. The 2012 exception targets a

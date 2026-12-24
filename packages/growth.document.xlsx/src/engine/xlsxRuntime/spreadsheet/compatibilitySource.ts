@@ -8,15 +8,12 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { decodeOoxmlXmlSource, parseOoxmlXml, serializeOoxmlXml, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 
-type Name = { qualifiedName: string; namespaceUri: string; localName: string };
-type Attribute = { name: Name; value: string };
-type Element = { name: Name; attributes: Attribute[] };
+import type { OoxmlXmlElement as Element, OoxmlXmlAttribute as Attribute } from '@mokrew/document/opc/ooxml/index';
 type Range = { start: number; end: number };
 type Slot = Range & { key: string };
 const compatibility = OOXML_NAMESPACE.markupCompatibility;
@@ -42,7 +39,7 @@ function sourceSlots(text: string, part: string): Slot[] {
     const range=locations.get(element);
     if(!range)throw new Error('Unknown XLSX compatibility source location');
     return { ...range,
-    key: 'element:' + serializeOoxmlXml({ kind: 'document', children: [element as OoxmlXmlNode] }) }; });
+    key: 'element:' + serializeOoxmlXml({ kind: 'document', children: [element] }) }; });
   for (const [attribute, owner] of opaqueAttributes) {
     const range = attributeLocations.get(attribute);
     if (!range) continue;

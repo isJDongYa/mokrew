@@ -18,7 +18,8 @@ export function documentMatch(root: Node, query: string, exact?: { offset: numbe
       ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
   });
   while (walker.nextNode()) {
-    const node = walker.currentNode as Text;
+    const node = walker.currentNode;
+    if (!(node instanceof (owner.defaultView?.Text ?? Text))) continue;
     chunks.push({ node, start: plain.length });
     plain += node.data;
   }

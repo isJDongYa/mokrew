@@ -266,6 +266,10 @@ export interface OfficeWordDocumentSettings {
     cryptAlgorithmType?: string;
     cryptAlgorithmSid?: number;
     cryptSpinCount?: number;
+    algorithmName?: string;
+    hashValue?: string;
+    saltValue?: string;
+    spinCount?: number;
     hash?: string;
     salt?: string;
   };

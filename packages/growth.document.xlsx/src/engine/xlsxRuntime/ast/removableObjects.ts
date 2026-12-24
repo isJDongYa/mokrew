@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import type { OoxmlXmlElement, OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import { sheetAxes,sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
@@ -109,7 +109,7 @@ export function removableObjects(ast:Workbook,request:{sheetId:string;ranges:str
   const embedded=embeddedShapes(tree),pending=new Set(embedded.keys());
   let axes:ReturnType<typeof sheetAxes>|undefined;
   const absolute=(x:number,y:number)=>{
-    axes??=sheetAxes({...sheet.layout,rows:sheet.rows.map(row=>({row:row.index,hidden:row.hidden,height:row.height})),columns:sheet.columnRanges});
+    axes??=sheetAxes({...sheet.layout,rows:sheet.rows.map(row=>omitUndefined({row:row.index,hidden:row.hidden,height:row.height})),columns:sheet.columnRanges});
     return {row:axes.rows.at(y),column:axes.columns.at(x)};
   };
   for(const drawing of sheet.drawings??[]){

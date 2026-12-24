@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 // Native animation identifiers are scoped to their presetClass. Motion is
 // expressed relative to the shape's own bounds, in degrees and unit opacity.
 // Each track has evenly spaced keyframes. Missing tracks keep the source style.
@@ -29,7 +30,7 @@ export interface PptxEffectPreset {
 }
 type Recipe = Pick<PptxEffectPreset,'filter'|'tracks'|'presetSubtype'|'textOnly'>;
 type Reveal = [number,string,string,string,Recipe?];
-const clip = (filter:string,presetSubtype?:number):Recipe => ({filter,presetSubtype});
+const clip = (filter:string,presetSubtype?:number):Recipe => ({filter,...optionalField('presetSubtype', presetSubtype)});
 const move = (tracks:PptxEffectTracks,textOnly=false):Recipe => ({tracks,textOnly});
 const scale = (...values:number[]) => ({scaleX:values,scaleY:values});
 const fade=[0,1];
@@ -146,7 +147,7 @@ export const pptxEffectPresets:readonly PptxEffectPreset[]=Object.freeze([
       const out=presetClass==='exit';
       const key=out?(name==='appear'?'disappear':name.replace(/(-in|-up)$/u,'')+'-out'):name;
       const tracks=out&&recipe?.tracks?Object.fromEntries(Object.entries(recipe.tracks).map(([id,values])=>[id,[...values].reverse()])):recipe?.tracks;
-      return Object.freeze({...recipe,key,presetClass,presetId,label:out?exit:entrance,tracks,group:effectGroup(index)});
+      return Object.freeze({...recipe,key,presetClass,presetId,label:out?exit:entrance,...(tracks ? { tracks } : {}),group:effectGroup(index)});
     }))),
   ...emphasis.flatMap((group,index)=>group.map(([presetId,key,label,recipe])=>Object.freeze({
     ...recipe,key,label,presetClass:'emph' as const,presetId,group:effectGroup(index),

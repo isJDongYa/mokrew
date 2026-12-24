@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 export type TimelineRole = 'user' | 'assistant' | 'system' | 'tool' | string;
 
 export interface TimelineItem {
@@ -35,7 +36,7 @@ export function groupTimelineItems(items: TimelineItem[]): TimelineGroup[] {
     } else {
       groups.push({
         role: item.role,
-        actorName: item.actorName,
+        ...optionalField('actorName', item.actorName),
         items: [cloneItem(item)],
       });
     }
@@ -47,6 +48,6 @@ export function groupTimelineItems(items: TimelineItem[]): TimelineGroup[] {
 function cloneItem(item: TimelineItem): TimelineItem {
   return {
     ...item,
-    metadata: item.metadata ? { ...item.metadata } : undefined,
+    ...(item.metadata && { metadata: { ...item.metadata } }),
   };
 }

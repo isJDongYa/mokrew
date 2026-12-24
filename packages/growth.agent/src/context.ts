@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isObject, isList } from '@mokrew/contracts/field-values';
+import { optionalField, isObject, isList } from '@mokrew/contracts/field-values';
 import type { ContextOptions, HistorySummary, ImagePart, MediaCapabilities, MediaInput, Input, ModelMessage, ModelReply, ModelSelection, PermissionMode, Session, ToolDescription, Turn } from '@mokrew/contracts/schema';
 import { defaultPromptId, sessionPermissionMode } from '@mokrew/contracts/schema';
 import { DiagnosticError, diagnosticMessage } from '@mokrew/contracts/diagnostics';
@@ -35,12 +35,12 @@ export class ContextBuilder {
   private inputMessage(session: Session, input: Input, includeImages: boolean, mode?: PermissionMode): ModelMessage {
     const parts: ImagePart[] = [];
     if (includeImages) for (const id of resourceReferenceIds(input.references)) {
-      const scope = { workspaceId: session.workspaceId, sessionId: session.id };
+      const scope = { ...optionalField('workspaceId', session.workspaceId), sessionId: session.id };
       const asset = this.resources.get(id, scope);
       if (!asset.mediaOrigin && images.has(asset.mime)) parts.push({ mime: asset.mime, data: this.resources.bytes(id, scope).toString('base64') });
     }
     const text = mode ? `${input.prompt}\n\n[CURRENT PERMISSION MODE]\n${mode}\n[/CURRENT PERMISSION MODE]` : input.prompt;
-    return { role: 'user', text, images: parts.length ? parts : undefined };
+    return { role: 'user', text, ...(parts.length && { images: parts }) };
   }
 
   private history(session: Session, select: ModelSelection,
@@ -87,14 +87,14 @@ export class ContextBuilder {
         messages.push({
           role: 'assistant', text: item.content?.map(part => part.type === 'text' ? part.text :
             `[${part.type} resource=${part.resource} ${part.name}]${part.transcript ?? ''}`).join('\n') || item.text, calls: item.tools.map(({ id, name, input }) => ({ id, name, input })),
-          continuation,
+          ...(continuation !== undefined && { continuation }),
         });
         const previews = new Map<string, boolean>();
         const media: MediaInput[] = [];
         let inputBytes = 0;
         const mediaLimit = capabilities?.maxInputBytes ?? 14 * 1024 * 1024;
         for (const call of item.tools) {
-          const scope = { sessionId: session.id, workspaceId: session.workspaceId };
+          const scope = { sessionId: session.id, ...optionalField('workspaceId', session.workspaceId) };
           const original = call.result;
           let note = '';
           const selectedMedia = ['audio_listen', 'video_watch', 'image_view'].includes(call.name);
@@ -125,7 +125,7 @@ export class ContextBuilder {
                 continue;
               }
               inputBytes += bytes.length;
-              media.push({ type, mime: asset.mime, data: bytes.toString('base64'), duration: asset.duration });
+              media.push({ type, mime: asset.mime, data: bytes.toString('base64'), ...optionalField('duration', asset.duration) });
             }
             if (note) {
               for (const skipped of media.splice(previous)) inputBytes -= Buffer.byteLength(skipped.data, 'base64');
@@ -152,14 +152,14 @@ export class ContextBuilder {
         }
         if (media.length) messages.push({ role: 'user', text: '本轮工具选取的媒体片段，按调用顺序排列。', media });
         if (previews.size) {
-          const scope = { sessionId: session.id, workspaceId: session.workspaceId };
+          const scope = { sessionId: session.id, ...optionalField('workspaceId', session.workspaceId) };
           const visuals = [...previews].flatMap(([id, desktop]): ImagePart[] => {
             const image = this.resources.get(id, scope);
             if (!images.has(image.mime)) return [];
             const bytes = this.resources.bytes(id, scope);
             const dimensions = desktop && image.mime === 'image/png' && bytes.length >= 24
               ? { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) } : undefined;
-            return [{ mime: image.mime, data: bytes.toString('base64'), dimensions }];
+            return [{ mime: image.mime, data: bytes.toString('base64'), ...(dimensions !== undefined && { dimensions }) }];
           });
           if (visuals.length) messages.push({ role: 'user', text: '本轮工具生成的图像预览。', images: visuals });
         }
@@ -184,22 +184,22 @@ export class ContextBuilder {
     }
     const active = session.turns.find(turn => turn.id === session.activeTurnId);
     const turn = active ?? session.turns.at(-1);
-    const current = { turn, input: turn?.steps.findLast(step => step.kind === 'supplement')?.input ?? turn?.input,
+    const current = { ...(turn !== undefined && { turn }), ...optionalField('input', turn?.steps.findLast(step => step.kind === 'supplement')?.input ?? turn?.input),
       mode: sessionPermissionMode(session) };
     const { model } = target;
     const sizeOf = (messages: ModelMessage[]) => Math.ceil(estimate(system, messages, tools) * estimates.conversation);
     const requestBudget = (messages: ModelMessage[], outputTokens?: number) => {
       const inputTokens = sizeOf(messages);
-      return { estimate: inputTokens, ...target.budget({ inputTokens, outputTokens }) };
+      return { estimate: inputTokens, ...target.budget({ inputTokens, ...(outputTokens !== undefined && { outputTokens }) }) };
     };
     if (session.goalChecker && active) {
-      const messages = this.history({ ...session, turns: [active] }, select, { ...current, input: undefined }, false, () => {})
+      const messages = this.history({ ...session, turns: [active] }, select, { turn: active, mode: current.mode }, false, () => {})
         .flatMap(block => block.messages);
       return { system, messages, ...requestBudget(messages, output), summaries: [], warnings: [] };
     }
     const vision = model.media?.imageInput ?? model.vision;
     if (vision === false) {
-      const scope = { workspaceId: session.workspaceId, sessionId: session.id };
+      const scope = { ...optionalField('workspaceId', session.workspaceId), sessionId: session.id };
       const inputs = active ? [active.input, ...active.steps.flatMap(step => step.kind === 'supplement' ? [step.input] : [])] : [];
       if (inputs.some(input => resourceReferenceIds(input.references).some(id => {
         const asset = this.resources.get(id, scope);

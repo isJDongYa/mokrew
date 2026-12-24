@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isObject, itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, isObject, itemAt, isList } from '@mokrew/contracts/field-values';
 import { wordReadOnlyPermission } from '@mokrew/docx-shared/permissions';
 import { literalWordSearch, wordSearchRanges } from '@mokrew/docx-shared/search';
 import { checkDocxReadScope,type DocxReadAccess } from './access.js';
@@ -36,7 +36,7 @@ function fieldsOf(value: unknown) { return isObject(value) ? value : undefined }
 type Run = Fields & { text: string; ruby?:import('./wordModel.js').Ruby; image?: DocxAgentDrawing; revision?: { id?: string; type?: string } };
 type ListLevel = Fields & {index:number};
 type ListSource = {
-  partPath?:string;
+  partPath:string|undefined;
   instances:readonly {id:string;abstractId:string;linkedNumberingId?:string;
     overrides:readonly {index:number;level?:ListLevel;startOverride?:number}[]}[];
   abstracts:readonly {id:string;levels:readonly ListLevel[];numberingStyleLink?:string}[];
@@ -137,7 +137,7 @@ function *walkBody(word: DocxReadAst['word']): Generator<LocatedNode, void, void
   let sectionIndex = 0;
   for (const [index, block] of word.blocks.entries()) {
     while (sectionIndex < word.sections.length - 1 && index >= sectionEnd(word, sectionIndex)) sectionIndex++;
-    yield* walkBlock(block, { sectionId: word.sections[sectionIndex]?.id });
+    yield* walkBlock(block, { ...optionalField('sectionId', word.sections[sectionIndex]?.id) });
   }
 }
 
@@ -225,7 +225,7 @@ function textRestriction(node:Paragraph, word:DocxReadAst['word'], reviewMode:un
   return undefined;
 }
 
-function firstEditablePosition(word:DocxReadAst['word'], reviewMode:unknown, signal?:AbortSignal) {
+function firstEditablePosition(word:DocxReadAst['word'], reviewMode:unknown, signal?:Pick<AbortSignal,'throwIfAborted'>) {
   for (const entry of walkBody(word)) {
     signal?.throwIfAborted();
     if (entry.kind === 'paragraph' && !textRestriction(entry.node,word,reviewMode))
@@ -234,7 +234,7 @@ function firstEditablePosition(word:DocxReadAst['word'], reviewMode:unknown, sig
   return undefined;
 }
 
-function *matches(nodes: Iterable<LocatedNode, void, void>, word:DocxReadAst['word'], request: Fields, signal?: AbortSignal) {
+function *matches(nodes: Iterable<LocatedNode, void, void>, word:DocxReadAst['word'], request: Fields, signal?: Pick<AbortSignal,'throwIfAborted'>) {
   const permissions=wordReadOnlyPermission(word);
   const exactWidth = request.exactWidth !== false;
   if (typeof request.query !== 'string') throw new TypeError('Word 搜索需要 query');
@@ -292,7 +292,7 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number, expl
     cursor += run.text.length;
     if (!run.text.length && start>=offset && (start<endOffset || start===endOffset && endOffset===text.length)
       && (run.image || run.noteReference || run.math || run.equation || run.fieldId)) {
-      if(objects.length<64) objects.push({ offset:start, runIndex:index, drawingId:run.image?.drawingId,
+      if(objects.length<64) objects.push({ offset:start, runIndex:index, ...optionalField('drawingId', run.image?.drawingId),
         resourceId:run.image?.resourceId, noteReference:run.noteReference, fieldId:run.fieldId,
         kind:run.image?'drawing':run.noteReference?'note':run.fieldId?'field':'equation' });
       else objectsTruncated = true;
@@ -316,7 +316,7 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number, expl
       ...(run.ruby?{ruby:rubySummary(run.ruby)}:{}),
       formatSources: wordFormatSources(paragraph, run, textProperties),
       fontReferences: run.fontReferences, language: run.language, fieldId: run.fieldId,
-      drawingId: run.image?.drawingId, noteReference: run.noteReference, revision: run.revision && { id: run.revision.id, type: run.revision.type },
+      ...optionalField('drawingId', run.image?.drawingId), noteReference: run.noteReference, ...optionalField('revision', run.revision && { ...optionalField('id', run.revision.id), ...optionalField('type', run.revision.type) }),
     });
   }
   return {
@@ -330,7 +330,7 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number, expl
     ...(paragraph.numberingId!==undefined?{numberingId:paragraph.numberingId,numberingLevel:paragraph.numberingLevel,
       listMarker:pickProperties(fieldsOf(paragraph.listMarker),['kind','text','numberFormat','customNumberFormat','referenceNumbers','chapterNumber'])}:{}),
     paragraphFormat: pickProperties(paragraph.paragraphFormat, paragraphProperties),
-    formatSources: wordFormatSources(paragraph, undefined, paragraphProperties),
+    ...optionalField('formatSources', wordFormatSources(paragraph, undefined, paragraphProperties)),
   };
 }
 
@@ -415,7 +415,7 @@ type Lookup = Map<string,LocatedNode | null>;
 // Header/footer blocks can be shared across many immutable body edits. Their
 // lookup locations depend on the part and story ID, never on the body version.
 const addresses = new WeakMap<object,Map<string,Lookup>>();
-function lookup(ast:DocxReadAst, storyId:string | undefined, kind:string, normalized:string, signal?:AbortSignal) {
+function lookup(ast:DocxReadAst, storyId:string | undefined, kind:string, normalized:string, signal?:Pick<AbortSignal,'throwIfAborted'>) {
   const storyKey = storyId ?? '';
   const parts = storyId && /^word:story:(header|footer):/u.test(storyId) ? storyIndex(ast).blocks.get(storyId) : undefined;
   const owner = parts && Object.isFrozen(parts) ? parts : ast;
@@ -608,7 +608,7 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
 
 const styleHashes = new WeakMap<object, string>();
 const digests = new WeakMap<DocxReadAst, Fields>();
-function digest(ast: DocxReadAst,signal?:AbortSignal) {
+function digest(ast: DocxReadAst,signal?:Pick<AbortSignal,'throwIfAborted'>) {
   const prior = digests.get(ast);
   if (prior) return prior;
   const paragraphs: [string | undefined, string][] = [];
@@ -642,7 +642,7 @@ function digest(ast: DocxReadAst,signal?:AbortSignal) {
   return result;
 }
 
-function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[number], snapshotKey?: string, signal?: AbortSignal,access?:DocxReadAccess): Fields {
+function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[number], snapshotKey?: string, signal?: Pick<AbortSignal,'throwIfAborted'>,access?:DocxReadAccess): Fields {
   const { word } = ast;
   const { id, query, storyId } = request;
   const viewId=typeof request.viewId === 'string' ? request.viewId : undefined;
@@ -773,14 +773,14 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
 
 // Keep the blocks/sections shape used by older callers while bounding the
 // initial read. Every continuation is a regular, revision-bound AST query.
-export function readDocxAgentOverview(ast:DocxReadAst, snapshotKey?:string, signal?:AbortSignal, access?:DocxReadAccess) {
+export function readDocxAgentOverview(ast:DocxReadAst, snapshotKey?:string, signal?:Pick<AbortSignal,'throwIfAborted'>, access?:DocxReadAccess) {
   return docxRead('default', () => {
     assertDocxProjection(ast);
     return overviewFromAst(ast, snapshotKey, signal,access);
   });
 }
 
-function overviewFromAst(ast:DocxReadAst, snapshotKey?:string, signal?:AbortSignal,access?:DocxReadAccess) {
+function overviewFromAst(ast:DocxReadAst, snapshotKey?:string, signal?:Pick<AbortSignal,'throwIfAborted'>,access?:DocxReadAccess) {
   const read = (scope:string):Fields => readDocxAgentView(ast,{scope},snapshotKey,signal,access).word;
   const overview = read('overview'), outline = read('outline'), body = read('body');
   let truncated = [overview,outline,body].some(page => page.nextOffset !== undefined);
@@ -811,7 +811,7 @@ function overviewFromAst(ast:DocxReadAst, snapshotKey?:string, signal?:AbortSign
   }};
 }
 
-export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotKey?: string, signal?:AbortSignal,access?:DocxReadAccess,layoutKey=snapshotKey) {
+export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotKey?: string, signal?:Pick<AbortSignal,'throwIfAborted'>,access?:DocxReadAccess,layoutKey=snapshotKey) {
   signal?.throwIfAborted();
   if (!isObject(selector)) throw new TypeError('Word 读取范围必须是对象');
   const request = { ...selector };
@@ -847,7 +847,7 @@ export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotK
     signal={throwIfAborted(){
       outer?.throwIfAborted();
       if(performance.now()>=end)throw Object.assign(new Error('Word 读取超时，请缩小读取范围'),{code:'docx-read-timeout',retryable:true});
-    }} as AbortSignal;
+    }};
   }
   let cellOffset=0;
   const cursorFor = (offset: number,cell=0) => String(offset) + (cell?'.'+cell:'') + '.' + sha256Hex(Buffer.from(JSON.stringify([

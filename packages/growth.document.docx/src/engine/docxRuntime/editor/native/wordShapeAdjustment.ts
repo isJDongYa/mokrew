@@ -121,13 +121,13 @@ function patchWordConnectorAttachment(context: ShapeContext, drawing: OoxmlXmlEl
     return;
   }
   const matches = descendantElementsByLocalName(context.root, 'docPr').filter(node => attr(node, 'id') === targetId);
-  const target = matches.length === 1 && findParent(context.root, itemAt(matches, 0));
+  const target = matches.length === 1 ? findParent(context.root, itemAt(matches, 0)) : undefined;
   const other = target && target !== drawing && descendantElementsByLocalName(target, 'wsp')[0];
   const otherProps = other && childOoxmlElements(other, OOXML_NAMESPACE.wordprocessingShape, 'spPr')[0];
   const extent = target && childOoxmlElements(target, target.name.namespaceUri, 'extent')[0];
-  const width = Number(attr(extent as OoxmlXmlElement, 'cx')), height = Number(attr(extent as OoxmlXmlElement, 'cy'));
-  const model = (otherProps && width > 0 && height > 0 && readDrawingShapeGeometry(otherProps, width, height)) as { connections?: readonly unknown[] } | undefined;
-  if (typeof targetId !== 'string' || !/^\d+$/u.test(targetId) || !Number.isSafeInteger(index) || index < 0 || !model?.connections?.[index]) {
+  const width = Number(attr(extent, 'cx')), height = Number(attr(extent, 'cy'));
+  const model = (otherProps && width > 0 && height > 0 && readDrawingShapeGeometry(otherProps, width, height));
+  if (typeof targetId !== 'string' || !/^\d+$/u.test(targetId) || !Number.isSafeInteger(index) || index < 0 || !model || !('connections' in model) || !model.connections?.[index]) {
     throw new Error('The DOCX connector attachment site is unavailable');
   }
   const endpoint = prior ?? ooxmlElement(ooxmlName(geometryName.prefix, name, namespace));

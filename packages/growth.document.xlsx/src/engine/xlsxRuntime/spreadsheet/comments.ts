@@ -210,8 +210,8 @@ function parseVmlNotePresentations(entries: OoxmlArchiveEntries, partPath: strin
     return output;
 }
 // P4 §19.4.2.42, .59, .65. Absence and an empty element have opposite meanings.
-function vmlFlag(client: OoxmlXmlParent, name: string) {
-    const children = childOoxmlElements(client, (client as OoxmlXmlElement).name.namespaceUri, name);
+function vmlFlag(client: OoxmlXmlElement, name: string) {
+    const children = childOoxmlElements(client, client.name.namespaceUri, name);
     if (!children.length) return false;
     const raw = elementText(itemAt(children, 0));
     if (children.length === 1 && !childOoxmlElements(itemAt(children, 0)).length) {

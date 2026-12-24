@@ -33,7 +33,7 @@ export type WordAuxiliary = {
   subdocuments: Reference[]; frameset: (FrameSet & {
     part: string;
   }) | undefined; characteristics: {
-    part: string; key: string; value: string; relation: string; vocabulary?: string;
+    part: string; key: string; value: string; relation: string; vocabulary: string | undefined;
   }[]; attachments: {
     kind: 'package' | 'control' | 'oleObject' | 'audio' | 'video' | 'printerSettings'; sourcePart: string;
     relationshipPart: string; id: string; target: string; targetMode: 'Internal' | 'External';

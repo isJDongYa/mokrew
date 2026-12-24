@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import type { PdfFormValue } from '../pdfTypes.js';
 import type { FormCommand, FormChange, FormImport } from './pdfFormEditingValues.js';
 
@@ -52,7 +52,7 @@ function inspectPdfFormImport(model: PdfDocumentModel, command: FormImport) {
         if(selected && !selected.includes(name))continue;
         const matches = fields.filter(field => field.terminal && field.name === name);
         const [field] = matches;
-        const row: ImportRow={name,values,current:field?.value,masked:field?.type==='Tx' && Boolean((field.flags ?? 0)&(1<<13))};
+        const row: ImportRow={name,values,...optionalField('current', field?.value),masked:field?.type==='Tx' && Boolean((field.flags ?? 0)&(1<<13))};
         rows.push(row);
         if (matches.length>1) {
             row.problem=new TypeError(`${format} field matches multiple PDF fields: ${name}`);

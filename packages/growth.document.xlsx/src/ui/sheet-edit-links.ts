@@ -10,7 +10,7 @@
  */
 import type {WorkbookDataSourceRecord as Link} from '@mokrew/contracts/spreadsheet-package';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
-import { itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { invoke } from '@mokrew/workbench/ui/panel-tools';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
@@ -88,7 +88,7 @@ export function openEditLinks(tools:OfficeTools,context:DataContext,initial:Link
     if(busy||!links[selected])return;
     const row=itemAt(links, selected);
     let file='';
-    openPathPicker(app,{kind:'file',title:caption,workspace,accept:app.tr('confirm'),extensions,
+    openPathPicker(app,{kind:'file',title:caption,...optionalField('workspace', workspace),accept:app.tr('confirm'),extensions,
       confirm:async ([value])=>{current();file=value},
       accepted:()=>run(async active=>{if(row!==active)throw Error(stale);await callback(active,file)})});
   }
@@ -117,7 +117,7 @@ export function openEditLinks(tools:OfficeTools,context:DataContext,initial:Link
     const row=links[selected];
     for(const [i,node] of Array.from(list.children).entries()){
       node.setAttribute('aria-selected',String(i===index));
-      (node as HTMLElement).tabIndex=i===index?0:-1;
+      if(node instanceof HTMLElement)node.tabIndex=i===index?0:-1;
     }
     path.textContent=t('位置：','Location: ')+(row?directory(location(row))||row.title:'');
     path.title=row?location(row):'';
@@ -132,7 +132,8 @@ export function openEditLinks(tools:OfficeTools,context:DataContext,initial:Link
     event.preventDefault();
     const index=event.key==='Home'?0:event.key==='End'?links.length-1:selected+(event.key==='ArrowUp'?-1:1);
     select(Math.max(0,Math.min(links.length-1,index)));
-    (list.children[selected] as HTMLElement)?.focus();
+    const active=list.children[selected];
+    if(active instanceof HTMLElement)active.focus();
   };
 
   async function updateLink(row:Link,path:string,replace:boolean){
@@ -253,5 +254,6 @@ export function openEditLinks(tools:OfficeTools,context:DataContext,initial:Link
   if(links.length&&initialMode==='remind')message.textContent=t('请选择本地源文件，再更新值。','Select a local source to update values.');
   if(links.length&&initialMode==='ask')message.textContent=t('是否更新链接？关闭窗口会保留已保存的值。','Update links? Close this window to keep saved values.');
   app.popups.closeAll();document.body.append(dialog);dialog.showModal();
-  (list.children[0] as HTMLElement|undefined)?.focus();
+  const first=list.children[0];
+  if(first instanceof HTMLElement)first.focus();
 }

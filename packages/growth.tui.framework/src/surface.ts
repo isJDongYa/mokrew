@@ -36,14 +36,15 @@ export class Surface implements TuiSurface {
   columns = textColumnWindow;
   page = pageWindow;
   navigation() { return new FocusManager() }
-  editor(value: string, cursor?: number) { return new TextareaModel({ value, cursor }) }
+  editor(value: string, cursor?: number) { return new TextareaModel({ value, ...(cursor !== undefined && { cursor }) }) }
   overlay(...[viewport, anchor, width, preferredHeight, minHeight]: Parameters<TuiSurface['overlay']>) {
     return resolveAnchoredOverlayRect(viewport, anchor, { width, preferredHeight, minHeight, placement: 'auto' }).rect;
   }
   markdown(value: string, width: number): TuiMarkdownRow[] {
     return renderMarkdown(value, { width, keepWide: true, blockLabel: language => language }).lines
-      .map(({ plainText, spans, wide }) => ({ text: plainText, wide, spans: spans.map(({ text, style }) => ({
-        text, style: { bold: style.bold, italic: style.italic, dim: style.dim, underline: style.underline }, code: style.fg === 'cyan',
+      .map(({ plainText, spans, wide }) => ({ text: plainText, ...(wide !== undefined && { wide }), spans: spans.map(({ text, style }) => ({
+        text, style: { ...(style.bold !== undefined && {bold: style.bold}), ...(style.italic !== undefined && {italic: style.italic}),
+          ...(style.dim !== undefined && {dim: style.dim}), ...(style.underline !== undefined && {underline: style.underline}) }, code: style.fg === 'cyan',
       })) }));
   }
   lineViewport<T>() { return new LineViewport<T>() }

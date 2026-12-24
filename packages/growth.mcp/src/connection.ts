@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import { pathToFileURL } from 'node:url';
 import { basename, resolve } from 'node:path';
 import { homedir } from 'node:os';
@@ -79,7 +80,7 @@ export async function connect(config: McpServer, hooks: Hooks): Promise<Connecti
       lastStatus = response.status;
       if (response.status === 401 || response.status === 403) {
         const { resourceMetadataUrl, scope, error } = extractWWWAuthenticateParams(response);
-        if (response.status === 401 || error === 'insufficient_scope') hooks.challenged({ resourceMetadataUrl, scope });
+        if (response.status === 401 || error === 'insufficient_scope') hooks.challenged(omitUndefined({ resourceMetadataUrl, scope }));
       }
       return response;
     });
@@ -109,7 +110,7 @@ export async function connect(config: McpServer, hooks: Hooks): Promise<Connecti
     }
     client.onclose = hooks.closed;
     return { client, async close() {
-      client.onclose = undefined;
+      delete client.onclose;
       if (transport instanceof StreamableHTTPClientTransport && transport.sessionId) {
         await transport.terminateSession().catch(() => {});
       }

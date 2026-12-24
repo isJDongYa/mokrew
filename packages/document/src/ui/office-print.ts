@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { downloadFile } from '@mokrew/workbench/ui/download';
 import type { PrintablePage } from '@mokrew/workbench/ui/values';
 import { zipSync } from 'fflate';
@@ -50,7 +50,7 @@ export function createPrintPreviews(app: Workbench) {
       button(app.tr('close'), () => { cancel(); dialog.close() }, 'x'));
     dialog.append(toolbar, sheets);
     const closed = new Promise<void>(resolve => own(dialog, {
-      detach: events.detach,
+      ...optionalField('detach', events.detach),
       close(active) {
         cancel();
         dialog.remove();
@@ -119,7 +119,10 @@ const printableCss = `
 `;
 
 export function printableClone(source: HTMLElement): HTMLElement {
-  const clone = source.cloneNode(true) as HTMLElement;
+  const clone = source.cloneNode(true);
+  if (!(clone instanceof (source.ownerDocument.defaultView?.HTMLElement ?? HTMLElement))) {
+    throw new TypeError('Expected an HTML print surface');
+  }
   clone.hidden = false;
   const sourceCanvases = [...source.querySelectorAll('canvas')];
   clone.querySelectorAll('canvas').forEach((canvas, index) => {

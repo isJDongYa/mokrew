@@ -129,6 +129,7 @@ function parseEnvelope(bytes: Buffer) {
     const info = new ContentInfo({ schema:parsed.result });
     if (info.contentType === envelopeOid) return new EnvelopedData({ schema:cmsContent(info) });
   } catch { /* A malformed envelope does not authorize any recipient. */ }
+  return undefined;
 }
 
 function matchesRecipient(recipient: KeyTransRecipientInfo, certificate: Certificate) {
@@ -183,6 +184,7 @@ function openCmsPayload(cms: EnvelopedData, identities: readonly PdfRecipientMat
       finally { sessionKey?.fill(0) }
     }
   }
+  return undefined;
 }
 
 function recipientPermissions(payload: Buffer, modern: boolean) {
@@ -207,6 +209,7 @@ function firstCmsRecipientPayload(envelopes: readonly Buffer[], identities: read
     const payload = cms && openCmsPayload(cms, identities, payloadLength);
     if (payload) return payload;
   }
+  return undefined;
 }
 
 function legacyPdfRecipient(model: PdfDocumentModel, settings: Record<string, unknown>, identities: readonly PdfRecipientMaterial[]): PdfRecipientKey | undefined {

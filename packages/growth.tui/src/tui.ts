@@ -12,7 +12,7 @@
 import { readPartialSnapshot, readSnapshot } from '@mokrew/workbench/action-results';
 import { readAccountStatus, readConversationReferences, readMessageQueue, readMessageReceipt, readReceipt, readRuntimeConnection, readSession, readTemplate, readWorkbenchRecord, readWorkbenchRecords, readWorkspace } from '@mokrew/contracts/action-results';
 import { optional, reader, shape, text } from '@mokrew/contracts/response-checks';
-import { itemAt, finite, isList, isObject, strings } from '@mokrew/contracts/field-values';
+import { setOptionalField, omitUndefined, optionalField, itemAt, finite, isList, isObject, strings } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -36,7 +36,7 @@ import { withTuiFramework } from '@mokrew/tree/startup';
 import { activeTurn, canSteer, editQueuedDraft, keepQueueEdit, pendingLabels, queueEditCommand, staleQueueEdit,
   composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
   composerPermissions, confirmSubmission, goalStateLabel, hasComposerContent, prepareSubmission, readSystemPrompt, resolveSessionHome,
-  readComposerDraft, selectedSystemPrompt, sessionInputs, SessionDiagnosticView, submittingDraft, systemPromptOption } from '@mokrew/workbench/session-ui';
+  clearDraftRequest, editDraft, readComposerDraft, selectedSystemPrompt, sessionInputs, SessionDiagnosticView, submittingDraft, systemPromptOption } from '@mokrew/workbench/session-ui';
 import type { DiagnosticSource, DraftInput, SendMode } from '@mokrew/workbench/session-ui';
 import { archivedSessionTreeRows, followEvents, sessionDraftKey, sessionTreeRows } from '@mokrew/workbench/workbench';
 import type { SessionTreeRow } from '@mokrew/workbench/workbench';
@@ -128,7 +128,9 @@ type SshControls = { client: Client; state: RuntimeConnection };
 type TreeCache = { sessions: Snapshot['sessions']; workspaces: Snapshot['workspaces']; folds: string[]; rows: SessionTreeRow[] };
 const textRows = (lines: string[]): Choice[] => lines.map((label, i) => ({ id: 'text:' + i, label, disabled: true, use() {} }));
 
-const directions = new Set(['up', 'down', 'left', 'right']);
+function direction(name: string): name is TuiDirection {
+  return name === 'up' || name === 'down' || name === 'left' || name === 'right';
+}
 const newDraft = (): DraftInput => ({ text: '', references: [] });
 
 function tagName(ref: ConversationReference, full = false): string {
@@ -161,26 +163,26 @@ class Tui {
   private remoteOffline = false;
   private readonly treeCache = new Map<TreePage, TreeCache>();
   private view?: View;
-  private referenceView?: View;
-  private editing?: Editing;
-  private openingField?: string;
-  private pageFocus?: string;
-  private preferenceTimer?: ReturnType<typeof setTimeout>;
+  private referenceView: View | undefined;
+  private editing: Editing | undefined;
+  private openingField: string | undefined;
+  private pageFocus: string | undefined;
+  private preferenceTimer: ReturnType<typeof setTimeout> | undefined;
   private serial = Promise.resolve();
-  private snapshotRequest?: Promise<void>;
+  private snapshotRequest: Promise<void> | undefined;
   private stopped = false;
   private exit?: () => void;
-  private pending?: 'sending' | 'stopping';
-  private steerTurnId?: string;
+  private pending: 'sending' | 'stopping' | undefined;
+  private steerTurnId: string | undefined;
   private checkingReferences = 0;
   private status = '';
   private statusTone: 'danger' | 'warning' | 'muted' = 'muted';
   private statusTimer?: ReturnType<typeof setTimeout>;
   private readonly diagnostics = new SessionDiagnosticView();
   private localAccount?: AccountStatus;
-  private retryAttempt?: { session: string; turnId: string; requestId: string };
-  private resumeEditing?: string;
-  private mcpInputShown?: string;
+  private retryAttempt: { session: string; turnId: string; requestId: string } | undefined;
+  private resumeEditing: string | undefined;
+  private mcpInputShown: string | undefined;
   private nextLayer = 0;
 
   constructor(readonly client: Client, private data: Snapshot, readonly path: string, drafts: WorkbenchRecord[],
@@ -252,7 +254,7 @@ class Tui {
     return this.data.sessions.find(item => item.id === this.preference.session && !item.archive);
   }
   private home() {
-    return resolveSessionHome(this.data.workspaces, this.data.defaultWorkspaceId, { workspace: this.preference.workspace });
+    return resolveSessionHome(this.data.workspaces, this.data.defaultWorkspaceId, { ...optionalField('workspace', this.preference.workspace) });
   }
   private draftKey(): string { return this.currentSession()?.id ?? sessionDraftKey(this.home()) }
   private draft(): DraftInput { return this.drafts.get(this.draftKey()) ?? newDraft() }
@@ -341,7 +343,7 @@ class Tui {
   }
   private draftWrite(value = this.draft()): DraftWrite {
     const session = this.currentSession()?.id;
-    return { slot: this.draftKey(), session, workspace: session ? undefined : this.home().workspace,
+    return { slot: this.draftKey(), ...(session !== undefined && { session }), ...optionalField('workspace', session ? undefined : this.home().workspace),
       value: { ...structuredClone(value), references: parseReferences(value.references) } };
   }
   private writeDraft(write: DraftWrite, signal?: AbortSignal, guard = !!write.value.queueEdit): Promise<WorkbenchRecord> {
@@ -544,7 +546,7 @@ class Tui {
       }, signal).then(readReceipt), async signal => (await this.call('message.receipt',
         { requestId: submission.requestId, optional: true }, signal).then(readMessageReceipt))?.receipt, { reconcile: Boolean(value.pendingRequestId) });
       if (value.pendingRequestId && result.submissionId !== submission.submissionId) {
-        this.setDraft({ ...value, submission: undefined, pendingRequestId: undefined }, false);
+        this.setDraft(clearDraftRequest(value), false);
         this.notify(this.tr('previousDraftAccepted'));
         return;
       }
@@ -605,14 +607,14 @@ class Tui {
   }
   menu = (title: string, choices: Choice[], preferred?: string, anchor?: string, search?: MenuSearch): void => {
     if (anchor || search) {
-      const dropdown: Dropdown = { choices, selection: new PanelSelection(preferred), current: preferred,
-        filter: search ? { editor: this.surface.editor(''), mode: search } : undefined };
+      const dropdown: Dropdown = omitUndefined({ choices, selection: new PanelSelection(preferred), current: preferred,
+        filter: search ? { editor: this.surface.editor(''), mode: search } : undefined });
       const layer = this.layer(title, () => this.dropdownChoices(dropdown));
       layer.dropdown = dropdown;
-      layer.anchor = anchor;
+      setOptionalField(layer, 'anchor', anchor);
     } else {
       const layer = this.layer(title, () => choices.length ? choices : [{ id: 'empty', label: this.tr('none'), disabled: true, use() {} }]);
-      layer.preferred = preferred;
+      setOptionalField(layer, 'preferred', preferred);
     }
   };
   private dropdownChoices(dropdown: Dropdown, value = dropdown.filter?.editor.value): Choice[] {
@@ -639,7 +641,7 @@ class Tui {
         return { id, label, close: false, use: () => {
           if (field.options) this.menu(field.label, field.options.map(option => ({ id: option.value, label: option.label,
             use: () => { values[field.id] = option.value } })), value, id);
-          else this.editing = { id, model: this.surface.editor(value), multiline: Boolean(field.multiline), secret: field.secret,
+          else this.editing = { id, model: this.surface.editor(value), multiline: Boolean(field.multiline), ...optionalField('secret', field.secret),
             change: next => { values[field.id] = next } };
         } };
       }),
@@ -680,20 +682,20 @@ class Tui {
       if (!this.data.sessions.some(item => item.id === id && !item.archive)) throw new Error(this.tr('sessionUnavailable'));
     }
     this.preference.session = id;
-    this.preference.workspace = this.currentSession()?.workspaceId ?? this.preference.workspace;
+    setOptionalField(this.preference, 'workspace', this.currentSession()?.workspaceId ?? this.preference.workspace);
     this.diagnostics.open(id, this.data, submittedFrom);
     this.openPage('conversation');
   }
   private newSession(workspace?: string): void {
     const selected = workspace ?? (this.preference.page === 'tree' ? this.home().workspace : this.currentSession()?.workspaceId) ?? this.home().workspace;
     delete this.preference.session;
-    this.preference.workspace = resolveSessionHome(this.data.workspaces, this.data.defaultWorkspaceId, { workspace: selected }).workspace;
+    setOptionalField(this.preference, 'workspace', resolveSessionHome(this.data.workspaces, this.data.defaultWorkspaceId, { ...optionalField('workspace', selected) }).workspace);
     this.openPage('conversation');
     this.openingField = 'composer';
   }
   private chooseWorkspace(apply: (workspace: Workspace) => unknown | Promise<unknown>, excluded?: string, anchor?: string): void {
     this.menu(this.tr('chooseWorkspace'), this.data.workspaces.filter(item => item.id !== excluded).map(workspace => ({
-      id: workspace.id, label: workspace.name, detail: workspace.path, use: () => apply(workspace),
+      id: workspace.id, label: workspace.name, ...optionalField('detail', workspace.path), use: () => apply(workspace),
     })), this.home().workspace, anchor, 'field');
   }
   private workspacePicker(): void {
@@ -706,14 +708,14 @@ class Tui {
     if (this.currentSession() || this.pending === 'sending') return;
     const apply = (template?: string) => {
       if (!this.currentSession() && this.pending !== 'sending' && this.draft().template !== template) {
-        this.setDraft({ ...this.draft(), template, submission: undefined });
+        this.setDraft(editDraft(this.draft(), { template }));
       }
     };
     const locale = this.language();
     const selected = this.draft().template ?? defaultPromptId;
     const defaultEntry = this.data.templates.find(item => item.id === defaultPromptId);
     this.menu(this.tr('systemPrompt'), [
-      { id: defaultPromptId, label: this.tr('defaultSystemPrompt'), detail: defaultEntry?.name, use: () => apply() },
+      { id: defaultPromptId, label: this.tr('defaultSystemPrompt'), ...optionalField('detail', defaultEntry?.name), use: () => apply() },
       ...this.data.templates.filter(item => item.id !== defaultPromptId).map(item => {
         const { available } = systemPromptOption(item, locale);
         const detail = available ? [item.category, item.id].filter(Boolean).join(' · ') : this.tr('tuiPromptLanguageUnavailable');
@@ -842,6 +844,7 @@ class Tui {
         if (!models.length) { this.configureProvider(); return }
         if (models.length === 1) return this.chooseModel({ providerId: item.id, modelId: itemAt(models, 0).id });
         this.modelMenu(item.id);
+        return undefined;
       },
     }));
     choices.push({ id: 'configure', label: this.tr('tuiNoProvider'), use: () => this.configureProvider() });
@@ -855,7 +858,7 @@ class Tui {
     const selection = provider?.id === current.provider?.id ? current.selection : undefined;
     if (!provider || !choices.length) { this.providerMenu(); return }
     this.menu(this.tr('chooseModel'), choices.map(model => ({
-      id: model.id, label: model.label, detail: model.label === model.id ? undefined : model.id,
+      id: model.id, label: model.label, ...optionalField('detail', model.label === model.id ? undefined : model.id),
       use: async () => {
         await this.chooseModel({ providerId: provider.id, modelId: model.id });
         if (providerId) this.closeLayers();
@@ -872,7 +875,7 @@ class Tui {
       && option.thinking?.level === selection.thinking?.level));
     this.menu(this.tr('thinkingOptions'), options.map((option, index) => ({
       id: 'thinking:' + index, label: option.label,
-      use: () => this.chooseModel({ ...selection, thinking: option.thinking }),
+      use: () => this.chooseModel(omitUndefined({ ...selection, thinking: option.thinking })),
     })), 'thinking:' + selected, 'thinking');
   }
   private permissionMenu(): void {
@@ -881,7 +884,8 @@ class Tui {
     this.menu(this.tr('permissionMode'), composerPermissions.map(([mode, label]) => ({
       id: mode, label: this.tr(label), use: () => {
         if (session) return this.call('session.permissionMode', { id: session.id, mode });
-        this.setDraft({ ...this.draft(), permissionMode: mode, submission: undefined });
+        this.setDraft(editDraft(this.draft(), { permissionMode: mode }));
+        return undefined;
       },
     })), current, 'permission');
   }
@@ -943,8 +947,8 @@ class Tui {
       if (selection && model && this.editing?.model === model && model.value === previous) {
         model.value = selection.text;
         model.setCursor(selection.caret);
-        this.setDraft({ ...draft, text: selection.text, references, submission: undefined });
-      } else this.setDraft({ ...draft, references, submission: undefined });
+        this.setDraft(editDraft(draft, { text: selection.text, references }));
+      } else this.setDraft(editDraft(draft, { references }));
     } finally { this.checkingReferences-- }
   }
   private async chooseReference(item?: ReferenceCandidate): Promise<void> {
@@ -957,15 +961,15 @@ class Tui {
       this.editing.model.setCursor(picked.caret);
       const session = this.currentSession();
       if (session?.goal) {
-        this.setDraft({ ...this.draft(), text: picked.text, directive: undefined, submission: undefined });
+        this.setDraft(editDraft(this.draft(), { text: picked.text, directive: undefined }));
         this.goalMenu(session);
-      } else this.setDraft({ ...this.draft(), text: picked.text, directive: picked.reference.directive, replace: undefined, submission: undefined });
+      } else this.setDraft(editDraft(this.draft(), { text: picked.text, directive: picked.reference.directive, replace: undefined }));
       return;
     }
     await this.addReferences([picked.reference], picked);
   }
   private removeDirective(): void {
-    this.setDraft({ ...this.draft(), directive: undefined, submission: undefined });
+    this.setDraft(editDraft(this.draft(), { directive: undefined }));
   }
   private goalMenu(session: Session): void {
     const goal = session.goal;
@@ -989,7 +993,7 @@ class Tui {
     const model = this.editing?.composer ? this.editing.model : undefined;
     if (!model || this.pending || this.pendingReview()) { this.completion.close(); return }
     const id = this.currentSession()?.id;
-    this.completion.update(model.value, model.selection.start, model.selection.end, id ? { session: id } : { workspace: this.home().workspace });
+    this.completion.update(model.value, model.selection.start, model.selection.end, id ? { session: id } : { ...optionalField('workspace', this.home().workspace) });
   }
   private removeReferences(selected = 0): void {
     this.menu(this.tr('tuiRemoveReferences'), this.draft().references.map((ref, index) => ({
@@ -997,7 +1001,7 @@ class Tui {
       use: () => {
         const key = referenceKey(ref);
         this.invalidTags.delete(key);
-        this.setDraft({ ...this.draft(), references: this.draft().references.filter(item => referenceKey(item) !== key), submission: undefined });
+        this.setDraft(editDraft(this.draft(), { references: this.draft().references.filter(item => referenceKey(item) !== key) }));
       },
     })), 'reference:' + selected, selected ? 'reference:' + selected : 'reference-summary');
   }
@@ -1090,7 +1094,7 @@ class Tui {
     const { turnId, menu, disabled, busy, stopLabel } = this.composerState(session);
     const actions: Choice[] = [];
     if (turnId && menu.includes('steer') && !disabled) {
-      const send = (mode: SendMode) => { if (this.composerState().turnId === turnId) return this.send(mode) };
+      const send = (mode: SendMode) => this.composerState().turnId === turnId ? this.send(mode) : undefined;
       actions.push({ id: 'queue-send', label: this.tr('queueMessage'), use: () => send('send') },
         { id: 'steer', label: this.tr('steer'), use: () => send('steer') });
     }
@@ -1114,7 +1118,7 @@ class Tui {
     if (!draft.replace && !draft.submission && !draft.queueEdit && !session?.parentId) {
       actions.push({ id: 'goal', label: this.tr('goal'), use: () => {
         if (session?.goal) this.goalMenu(session);
-        else { this.setDraft({ ...draft, directive: draft.directive ? undefined : 'goal' }); this.openingField = 'composer' }
+        else { this.setDraft(omitUndefined({ ...draft, directive: draft.directive ? undefined : 'goal' as const })); this.openingField = 'composer' }
       } });
     }
     actions.push(
@@ -1150,7 +1154,7 @@ class Tui {
     region.pages[key] = next;
     if (!horizontal && region.id.startsWith('timeline:')) {
       region.pages.follow = next === count - 1;
-      delete (region.pages as Position).anchor;
+      if ('anchor' in region.pages) delete region.pages.anchor;
     }
     if (region.field && !horizontal) region.pages.follow = false;
     this.remember();
@@ -1167,7 +1171,7 @@ class Tui {
   private startEditing(): void {
     if (this.pendingReview()) { this.approval(); return }
     this.editing = { id: 'composer', model: this.composerEditor(), multiline: true, composer: true,
-      change: text => this.setDraft({ ...this.draft(), text, submission: undefined }) };
+      change: text => this.setDraft(editDraft(this.draft(), { text })) };
     this.nav('conversation').focus('composer');
   }
   private composerEditor(): TuiTextEditor {
@@ -1233,7 +1237,7 @@ class Tui {
   }
   private searchSessions() {
     this.menu(this.tr('tuiSwitch'), this.data.sessions.filter(item => !item.archive).map(session => ({
-      id: session.id, label: session.name, detail: this.data.workspaces.find(item => item.id === session.workspaceId)?.name,
+      id: session.id, label: session.name, ...optionalField('detail', this.data.workspaces.find(item => item.id === session.workspaceId)?.name),
       use: () => this.openSession(session.id),
     })), this.preference.session, undefined, 'field');
   }
@@ -1273,7 +1277,7 @@ class Tui {
     this.completion.close(true);
     const command: CommandPalette = { editor: this.surface.editor(initial), selection: new PanelSelection() };
     const layer = this.layer(this.tr('tuiCommands'), () => this.commandChoices(command.editor.value).map(choice => ({
-      id: choice.value, label: choice.label, detail: choice.detail, close: false, use: () => this.completeCommand(command, choice.value),
+      id: choice.value, label: choice.label, ...optionalField('detail', choice.detail), close: false, use: () => this.completeCommand(command, choice.value),
     })));
     layer.command = command;
     const ssh = this.ssh;
@@ -1288,7 +1292,7 @@ class Tui {
     command.editor.value = value;
     command.editor.setCursor(value.length);
     command.selection.id = undefined;
-    command.error = undefined;
+    delete command.error;
   }
 
   private async command(palette: CommandPalette, candidate?: string): Promise<void> {
@@ -1481,9 +1485,9 @@ class Tui {
     }
     if (!layer && event.text === 'n') { this.newSession(); return }
     if (!layer && event.text === 'i' && this.preference.page === 'conversation') { this.startEditing(); return }
-    if (directions.has(event.name)) {
+    if (direction(event.name)) {
       const previous = nav.activeId;
-      if (nav.direction(event.name as TuiDirection) === previous && (event.name === 'up' || event.name === 'down')) {
+      if (nav.direction(event.name) === previous && (event.name === 'up' || event.name === 'down')) {
         const region = view.regionForFocus();
         if (region) this.turnPage(region, event.name === 'down' ? 1 : -1);
       }
@@ -1539,7 +1543,7 @@ class Tui {
     const previous = editor.value;
     if (editor.edit(input, false) && editor.value !== previous) {
       selection.id = undefined;
-      palette.error = undefined;
+      delete palette.error;
     }
   }
 
@@ -1745,7 +1749,7 @@ class Tui {
     return rows;
   }
 
-  private activityTimer?: ReturnType<typeof setTimeout>;
+  private activityTimer: ReturnType<typeof setTimeout> | undefined;
 
   private activity(session?: Session): string {
     if (!session) return '';
@@ -1933,7 +1937,7 @@ class Tui {
     const range = view.page(regionId, area, viewport.length + leading, horizontal, pages, '', region => this.horizontal(region), 0);
     range.start = Math.max(0, Math.min(range.start - leading, viewport.length - area.height));
     range.end = Math.min(viewport.length, range.start + area.height);
-    if (!pages.follow && !pages.anchor) pages.anchor = viewport.locate(range.start);
+    if (!pages.follow && !pages.anchor) setOptionalField(pages, 'anchor', viewport.locate(range.start));
     let titleWidth = range.headerWidth;
     if (!pages.follow && range.end < viewport.length && titleWidth > 0) {
       const label = this.tr('jumpLatest');
@@ -2029,7 +2033,7 @@ class Tui {
     const headerHeight = rows >= (session ? 6 : 8) ? 2 : 1;
     const content = { x: Math.floor((columns - limit) / 2) + margin, y: headerHeight, width: limit - margin * 2,
       height: rows - headerHeight - 1 };
-    if (this.preference.page === 'conversation' && !current && this.preference.session) this.preference.session = undefined;
+    if (this.preference.page === 'conversation' && !current && this.preference.session) delete this.preference.session;
     const page = this.preference.page;
     const label = pageLabels.find(([id]) => id === page);
     if (!label) return;
@@ -2135,7 +2139,7 @@ class Tui {
       const choice = items.find(item => item.id === editing.id);
       if (!choice) return modal;
       const editor = { x: area.x + 1, y: area.y + 1, width: area.width - 2, height: area.height - 3 };
-      modal.field(editor, choice, editing.model, this.pageState(editing.id), { editing: true, secret: editing.secret,
+      modal.field(editor, choice, editing.model, this.pageState(editing.id), { editing: true, ...optionalField('secret', editing.secret),
         label: choice.label, prefix: editing.multiline ? '' : '› ' });
       modal.text(editor.x + 1, area.y + area.height - 2, this.tr('tuiFieldKeys'), editor.width - 2, 'muted');
       modal.finish(editing.id, active);
@@ -2148,7 +2152,7 @@ class Tui {
     modal.list(layer.id, list, items, pages, '', region => this.horizontal(region));
     if (status) modal.text(list.x, area.y + area.height - 2, status, list.width, 'muted');
     modal.finish(layer.preferred, active, active ? this.pageFocus : undefined);
-    layer.preferred = undefined;
+    delete layer.preferred;
     return modal;
   }
 
@@ -2203,7 +2207,7 @@ class Tui {
     view.clear(area);
     const list = { x: area.x + 1, y: area.y + chrome - 1, width: area.width - 2, height: Math.max(1, area.height - chrome) };
     view.box(area, layer.title, 'muted', choices.length > list.height ? 10 : 0);
-    view.panelRows(layer.id, list, choices, dropdown.selection.index(choices), { current: dropdown.current, headerY: area.y, active });
+    view.panelRows(layer.id, list, choices, dropdown.selection.index(choices), { ...optionalField('current', dropdown.current), headerY: area.y, active });
     let focus = dropdown.selection.selected(choices)?.id;
     if (filter) {
       focus = layer.id + ':filter';
@@ -2236,7 +2240,7 @@ class Tui {
     view.box(area, title);
     const inner = { x: area.x + 2, y: area.y + 2, width: area.width - 4, height: Math.max(1, area.height - chrome) };
     const choices = this.completion.items.map((item, index): Choice => ({ id: 'candidate:' + index,
-      label: item.name, detail: item.detail === item.name ? undefined : item.detail,
+      label: item.name, ...optionalField('detail', item.detail === item.name ? undefined : item.detail),
       use: () => this.chooseReference(item),
     }));
     view.panelRows('reference-menu', inner, choices, this.completion.selection, { showKeys: false });

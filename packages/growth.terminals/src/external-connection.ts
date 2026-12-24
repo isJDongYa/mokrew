@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ProcessEnvironment } from '@mokrew/contracts/environment';
@@ -26,8 +27,8 @@ type Attachment = { terminal: TerminalSession; handle?: string; ticket?: string;
   connected?: () => void };
 
 export class ExternalTerminals {
-  private grant?: Grant;
-  private request?: Request;
+  private grant: Grant | undefined;
+  private request: Request | undefined;
   private readonly attachments = new Map<string, Attachment>();
   private applications: Application[] = [];
   private detectedAt = -Infinity;
@@ -55,10 +56,10 @@ export class ExternalTerminals {
   status(refresh = false) {
     if (refresh) this.detectedAt = -Infinity;
     const candidate = ({ id, name, placements }: Application) => ({ id, name, placements });
-    return { candidates: this.detect().map(candidate), connection: this.grant && {
+    return omitUndefined({ candidates: this.detect().map(candidate), connection: this.grant && {
       id: this.grant.id, application: candidate(this.grant.application),
-    }, pending: this.request && { id: this.request.id, application: candidate(this.request.application), source: this.request.source,
-      sessionId: this.request.sessionId, homeWorkspaceId: this.request.homeWorkspaceId } };
+    }, pending: this.request && omitUndefined({ id: this.request.id, application: candidate(this.request.application), source: this.request.source,
+      sessionId: this.request.sessionId, homeWorkspaceId: this.request.homeWorkspaceId }) });
   }
   ask(application: unknown, owner: TerminalOwner, source: Request['source'] = 'user'): Request {
     if (this.grant) throw new Error('外部终端已经连接');
@@ -158,7 +159,7 @@ export class ExternalTerminals {
     terminal.exitWaiters.add(exited);
     try {
       const release = await this.bridge.launchExternalTerminal(grant.application, { ticket,
-        directory: this.store.directory, title: terminal.title ?? 'Mokrew', placement, windowId });
+        directory: this.store.directory, title: terminal.title ?? 'Mokrew', placement, ...(windowId !== undefined && { windowId }) });
       if (this.attachments.get(terminal.id) !== attachment) { release(); throw new Error('外部终端连接已断开') }
       attachment.release = release;
       await Promise.race([ready, delay(18_000, undefined, { signal, ref: false })]);
@@ -175,7 +176,7 @@ export class ExternalTerminals {
     const attachment = [...this.attachments.values()].find(item => item.ticket === ticket);
     if (!attachment || !attachment.terminal.active) throw new Error('终端接入凭证无效或已使用');
     this.require(attachment.terminal.location.connectionId);
-    attachment.ticket = undefined;
+    delete attachment.ticket;
     attachment.handle = randomUUID();
     attachment.connected?.();
     this.changed();

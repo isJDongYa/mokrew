@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { diagnosticIsLive, diagnosticLifetimeMs, diagnosticMessage } from '@mokrew/contracts/diagnostics';
 import type { DiagnosticNotice, DiagnosticPublisher, DiagnosticReader, DiagnosticScope, LiveDiagnostic } from '@mokrew/contracts/diagnostics';
 
@@ -32,7 +33,7 @@ class Diagnostics implements DiagnosticPublisher, DiagnosticReader {
       && previous.untilCleared === notice.untilCleared) return;
     if (previous) this.notices = this.notices.filter(item => item !== previous);
     this.notices = [...this.notices, { ...notice, message, scope: { ...notice.scope },
-      sequence: ++this.sequence, expiresAt: notice.untilCleared ? undefined : instant + diagnosticLifetimeMs }].slice(-capacity);
+      sequence: ++this.sequence, ...optionalField('expiresAt', notice.untilCleared ? undefined : instant + diagnosticLifetimeMs) }].slice(-capacity);
     this.changed();
   }
 

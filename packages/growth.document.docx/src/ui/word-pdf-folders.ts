@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
@@ -58,7 +59,7 @@ export function wordPdfFolders(app:Workbench,owner:HTMLDialogElement,source:Word
   const useCustom=input(title('自定义文件夹','Custom folder'),'custom','radio');
   useOriginal.name=useCustom.name='word-pdf-folder';useOriginal.checked=true;
   const pick=()=>openPathPicker(app,{
-    workspace:target.workspace,kind:'directory',title:title('选择 PDF 输出目录','Choose PDF output folder'),
+    ...optionalField('workspace', target.workspace),kind:'directory',title:title('选择 PDF 输出目录','Choose PDF output folder'),
     accept:title('选择目录','Choose folder'),initialDirectory:custom??folder(target.path),
     confirm:async([path])=>{if(path&&root.open){custom=path;useCustom.checked=true;sync()}},
   });

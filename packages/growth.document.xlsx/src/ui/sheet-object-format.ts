@@ -18,7 +18,7 @@ import type { SheetWorkbench } from './sheet-workbench.js';
 import { element, button, input, field } from '@mokrew/workbench/ui/elements';
 import {sheetFormatPicker} from './sheet-format-pickers.js';
 import { fontSizes, typefaces } from '@mokrew/document/ui/office-workbench';
-import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type Edit=(v:Fields)=>void;
@@ -39,16 +39,16 @@ export function objectFonts(tools:OfficeTools,paragraphs:Fields[],range:Fields,d
   const points=(value:string)=>({label:value,value,paint:{fontSize:Number(value)}});
   const family=sheetFormatPicker(tools,{caption:['对象字体','Object font'],value:font,mixed:mixed('fontFamily'),
     choices:[...new Set([font,...typefaces.map(([v])=>v)])].map(face),
-    parse:raw=>raw.trim()&&raw.trim().length<=128?face(raw.trim()):undefined,apply:disabled?undefined:value=>edit({font:value})});
+    parse:raw=>raw.trim()&&raw.trim().length<=128?face(raw.trim()):undefined,...optionalField('apply', disabled?undefined:(value:string)=>edit({font:value}))});
   const sizes=sheetFormatPicker(tools,{caption:['对象字号','Object font size'],value:size,mixed:mixed('fontSize'),
     choices:[...new Set([size,...fontSizes.map(([v])=>v)])].sort((a,b)=>Number(a)-Number(b)).map(points),
-    parse:raw=>Number(raw)>=1&&Number(raw)<=4000?points(raw):undefined,apply:disabled?undefined:value=>edit({size:Number(value)})});
+    parse:raw=>Number(raw)>=1&&Number(raw)<=4000?points(raw):undefined,...optionalField('apply', disabled?undefined:(value:string)=>edit({size:Number(value)}))});
   return [family,sizes];
 }
 
 export function effectMenu(tools:OfficeTools,text:boolean,disabled:boolean,edit:Edit,picture=false,preview?:(value:Fields)=>(active:boolean)=>void){
   const name=picture?tools.label(['图片效果','Picture effects']):text?tools.label(['文字效果','Text effects']):tools.label(['形状效果','Shape effects']);
-  const change=(patch:Fields)=>({run:()=>edit(patch),preview:preview?.(patch)});
+  const change=(patch:Fields)=>({run:()=>edit(patch),...optionalField('preview', preview?.(patch))});
   const menu=button(name,()=>{
     const choices=([['outerShdw','阴影','Shadow'],['reflection','倒影','Reflection'],['glow','发光','Glow'],
       ['softEdge','柔化边缘','Soft edges']] as const).filter(([kind])=>!text||kind!=='softEdge');

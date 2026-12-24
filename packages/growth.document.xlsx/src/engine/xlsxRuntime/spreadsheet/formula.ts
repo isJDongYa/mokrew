@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxCellFormulaModel, XlsxDynamicArrayMetadataModel, XlsxFormulaEdit, XlsxFormulaResolution,
@@ -69,10 +70,10 @@ export function parseXlsxCellFormula(element: OoxmlXmlElement, cellReference: st
             throw new Error(`XLSX dynamic-array metadata on ${cellReference} requires an array formula`);
         return Object.freeze({
             kind: 'normal', ...common,
-            ...inactiveFormulaAttributes({
+            ...inactiveFormulaAttributes(omitUndefined({
                 range: reference, sharedIndex, alwaysCalculateArray, twoDimensional, rowInput,
                 input1Deleted, input2Deleted, inputCell1, inputCell2,
-            }),
+            })),
         });
     }
     if (type === 'shared') {
@@ -80,10 +81,10 @@ export function parseXlsxCellFormula(element: OoxmlXmlElement, cellReference: st
             throw new Error('XLSX shared formula si is required');
         if (dynamicMetadata)
             throw new Error(`XLSX dynamic-array metadata on ${cellReference} requires an array formula`);
-        const inactive = inactiveFormulaAttributes({
+        const inactive = inactiveFormulaAttributes(omitUndefined({
             alwaysCalculateArray, twoDimensional, rowInput,
             input1Deleted, input2Deleted, inputCell1, inputCell2,
-        });
+        }));
         if (reference) {
             requireFormulaText(text, 'shared master');
             assertRangeContains(reference, cellReference, 'shared formula');
@@ -96,10 +97,10 @@ export function parseXlsxCellFormula(element: OoxmlXmlElement, cellReference: st
             throw new Error('XLSX array formula ref is required');
         requireFormulaText(text, 'array');
         assertRangeContains(reference, cellReference, 'array formula');
-        const inactive = inactiveFormulaAttributes({
+        const inactive = inactiveFormulaAttributes(omitUndefined({
             sharedIndex, twoDimensional, rowInput,
             input1Deleted, input2Deleted, inputCell1, inputCell2,
-        });
+        }));
         if (dynamicMetadata) {
             return Object.freeze({
                 kind: 'dynamicArray', range: reference,
@@ -143,7 +144,7 @@ export function parseXlsxCellFormula(element: OoxmlXmlElement, cellReference: st
         input1Deleted: isInput1Deleted,
         input2Deleted: isInput2Deleted,
         ...common,
-        ...inactiveFormulaAttributes({ sharedIndex, alwaysCalculateArray, rowInput: isTwoDimensional ? rowInput : undefined }),
+        ...inactiveFormulaAttributes(omitUndefined({ sharedIndex, alwaysCalculateArray, rowInput: isTwoDimensional ? rowInput : undefined })),
     });
 }
 export function validateXlsxFormulaEdit(edit: XlsxFormulaEdit, cellReference: string): void {
@@ -158,6 +159,7 @@ export function validateXlsxFormulaEdit(edit: XlsxFormulaEdit, cellReference: st
         if (value !== undefined && typeof value !== 'boolean')
             throw new TypeError(`XLSX formula ${name} must be a boolean`);
     }
+    const { kind } = edit;
     if (edit.kind === 'normal') {
         validateEditText(edit.text, 'normal');
         return;
@@ -212,7 +214,7 @@ export function validateXlsxFormulaEdit(edit: XlsxFormulaEdit, cellReference: st
         }
         return;
     }
-    throw new TypeError(`XLSX formula edit kind is invalid: ${(edit as {kind: string}).kind}`);
+    throw new TypeError(`XLSX formula edit kind is invalid: ${kind}`);
 }
 export function createXlsxCellFormulaElement(prefix: string, namespaceUri: string, cellReference: string, edit: XlsxFormulaEdit): OoxmlXmlElement {
     validateXlsxFormulaEdit(edit, cellReference);
@@ -349,18 +351,7 @@ function rangesOverlap(left: XlsxCellRangeReference, right: XlsxCellRangeReferen
     return left.start.row <= right.end.row && right.start.row <= left.end.row
         && left.start.column <= right.end.column && right.start.column <= left.end.column;
 }
-function inactiveFormulaAttributes(values: Readonly<{
-    range?: XlsxCellRangeReference;
-    sharedIndex?: number;
-    alwaysCalculateArray?: boolean;
-    twoDimensional?: boolean;
-    rowInput?: boolean;
-    inputCell1?: string;
-    inputCell2?: string;
-    input1Deleted?: boolean;
-    input2Deleted?: boolean;
-  }>): Readonly<{ inactiveAttributes?: XlsxInactiveFormulaAttributes }> {
-    const inactive = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
+function inactiveFormulaAttributes(inactive: XlsxInactiveFormulaAttributes): Readonly<{ inactiveAttributes?: XlsxInactiveFormulaAttributes }> {
     return Object.keys(inactive).length === 0
         ? Object.freeze({})
         : Object.freeze({ inactiveAttributes: Object.freeze(inactive) });

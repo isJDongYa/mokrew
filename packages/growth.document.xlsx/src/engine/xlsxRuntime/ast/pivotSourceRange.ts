@@ -61,5 +61,6 @@ export function effectivePivotSource(ast:XlsxReadAst,cache:Cache) {
     area=block;
   }
   const reference=formatXlsxCellReference(area.start)+':'+formatXlsxCellReference(area.end);
-  return {...source,sheetName:sheet.name,reference,definedName:undefined};
+  const {definedName: _definedName, ...resolved} = source;
+  return {...resolved,sheetName:sheet.name,reference};
 }

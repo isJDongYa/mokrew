@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { readSheetMatches } from './sheet-action-results.js';
-import { itemAt, records as list, stringValue as text } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import { locateDocumentMatch, selectMatch } from '@mokrew/document/ui/document-search';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openSheetFindReplace, type SheetFindSnapshot } from './sheet-find-replace.js';
@@ -43,7 +43,7 @@ export function createSheetSearch(context:SearchHost, navigation:Navigation) {
       initial: find.value,
       special:(mode,type)=>context.grid?.selectCellsByCondition(mode,type,true),
       switchMode:openSheetSearch,
-      selection: restored?.selection ?? context.selection,
+      ...optionalField('selection', restored?.selection ?? context.selection),
       async search(criteria) {
         await context.commitInput();
         await context.pending;
@@ -81,7 +81,7 @@ export function createSheetSearch(context:SearchHost, navigation:Navigation) {
         await context.write(commands.length === 1 ? itemAt(commands, 0) : {kind:'document.batch',commands});
         return context.document.revision!==revision;
       },
-    },restored && restored.revision!==context.document.revision ? {...restored,revision:-1,matches:[],selected:undefined,truncated:false} : restored);
+    },restored && restored.revision!==context.document.revision ? omitUndefined({...restored,revision:-1,matches:[],selected:undefined,truncated:false}) : restored);
     activeDialog = controller;
     if(special)controller.goToSpecial();
     const {dialog}=controller;

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList, numbers } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList, numbers } from '@mokrew/contracts/field-values';
 import type { PdfSelection } from './pdf-selection.js';
 import { numeric, object, stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -169,7 +169,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
   const form = (caption: Caption, glyph: string, fields: OfficeField[], run: Parameters<typeof tools.form>[3]) =>
     tools.form(caption, glyph, fields, run, 'position');
   const dispatch = (kind: string, fields: Fields, pageNumber = target.page) => tools.dispatch({ operation: kind, pageNumber, ...fields });
-  const field = (id: string, label: Caption, value = '', type = 'text', options?: OfficeOption[]): OfficeField => ({ id, label, value, type, options });
+  const field = (id: string, label: Caption, value = '', type = 'text', options?: OfficeOption[]): OfficeField => ({ id, label, value, type, ...(options && { options }) });
   const annotation = object(target.annotation);
   const subtype = stringValue(annotation.subtype);
   const selected = pdfEditableAnnotation(annotation);
@@ -192,7 +192,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
   const once=tools.label(['放置一次后退出，Esc 取消','Places one annotation. Press Esc to cancel.']);
   const repeating=tools.label(['连续批注，Esc 退出','Repeat until Esc']);
   const continuous=tools.action(['连续批注','Keep tool active'],'repeat',()=>review?.setContinuous?.(!review.continuous),
-    {pressed:review?.continuous,disabled:!review?.setContinuous || !review.draw});
+    {...optionalField('pressed', review?.continuous),disabled:!review?.setContinuous || !review.draw});
   continuous.title=tools.label(['连续使用画笔、文字标注或形状工具，按 Esc 结束。','Keep ink, markup and shape tools active until Esc.']);
   const unavailable=tools.label(['当前 PDF 或模式不允许放置此批注','The current PDF or mode does not allow this annotation']);
   const canPlace=(kind:string)=>Boolean(review?.placeAnnotation || (kind==='FreeText' && review?.placeFreeText));
@@ -461,7 +461,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
     },
   },{
     label:tools.label(['彻底移除内容请用「保护」中的「导出脱敏副本」','Use Protect → Export redacted copy to remove content']),disabled:true,run:()=>{},
-  }]),{disabled:!review?.eraseInkPath,pressed:review?.drawingMode?.()?.startsWith('ink-erase')});
+  }]),{disabled:!review?.eraseInkPath,...optionalField('pressed', review?.drawingMode?.()?.startsWith('ink-erase'))});
   eraseInk.title=tools.label(selected&&subtype==='Ink'?['仅擦除当前墨迹批注','Erase this ink annotation only']
     :['请先选择可编辑的墨迹批注，不能擦除正文和图片。','Select an editable ink annotation. Text and images cannot be erased.']);
   inkEraser.setAttribute('aria-haspopup','menu');

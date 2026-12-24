@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isObject, itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, isObject, itemAt, isList } from '@mokrew/contracts/field-values';
 import { finite, shape, text, choice } from '@mokrew/contracts/response-checks';
 import { wordPageFieldText } from '@mokrew/docx-shared/pagination';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
@@ -103,7 +103,7 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
   if (!key || !Number.isSafeInteger(serial) || serial < 0) return false;
   let views=layouts.get(ast);
   if (views?.revision!==undefined && (revision===undefined || revision<views.revision)) return false;
-  if (!views || revision!==views.revision) views={byId:new Map<string, Publication>(),active:'',revision};
+  if (!views || revision!==views.revision) views={byId:new Map<string, Publication>(),active:'',...optionalField('revision', revision)};
   const current = views.byId.get(viewId);
   if (current?.closed || current && (current.key===key || current.revision===revision) && current.serial>=serial)
     return false;
@@ -114,7 +114,7 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
   if (!current && views.byId.size>=256) throw new Error('Word 同一修订的布局任务过多');
   const publish=(layout?:Layout)=>{
     const closed=input.close===true;
-    views.byId.set(viewId,{key,serial,revision,layout,closed,primary:foreground});
+    views.byId.set(viewId,{key,serial,...optionalField('revision', revision),...optionalField('layout', layout),closed,primary:foreground});
     if (closed && views.active===viewId) {
       // A late close signal must not hide another view's live selection.
       views.active=[...views.byId].filter(([,v])=>v.primary && !v.closed && v.layout)
@@ -146,7 +146,7 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
       const {paragraphId,start,end,repeated} = span;
       if (typeof paragraphId !== 'string' || !bounded(start) || end !== undefined && (!bounded(end) || end < start))
         throw new Error('Word 分页片段无效');
-      return { paragraphId, start, end, repeated: repeated === true };
+      return { paragraphId, start, ...optionalField('end', end), repeated: repeated === true };
     }) };
   });
   const counts=new Map<string,number>();
@@ -154,7 +154,10 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
     page.sectionPage=(counts.get(page.sectionId) ?? 0)+1;
     counts.set(page.sectionId,page.sectionPage);
   }
-  if (complete) for (const page of normalized) if (page.sectionId)page.sectionPages=counts.get(page.sectionId);
+  if (complete) for (const page of normalized) {
+    const count = page.sectionId ? counts.get(page.sectionId) : undefined;
+    if (count !== undefined) page.sectionPages = count;
+  }
   const point = ({paragraphId,offset}:Point) => Object.freeze({paragraphId,offset});
   const range = selection && Object.freeze({start:point(selection.start),end:point(selection.end),backward:!!selection.backward});
   // Optional device observations never provide document content. Restrict
@@ -181,7 +184,7 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
   const missingFonts=input.missingFonts===true||glyphs.some(g=>g.source==='missing'||g.source==='fallback');
   const paperOverride=purpose==='print' && input.paperOverride===true;
   const fingerprint = sha256Hex(Buffer.from(JSON.stringify([environment, profile, purpose, normalized, complete, missingFonts, paperOverride])));
-  return publish({key,complete,viewId:viewId||undefined,profile,purpose,paperOverride,
+  return publish({key,complete,...optionalField('viewId', viewId||undefined),profile,purpose,paperOverride,
     missingFonts, ...(glyphs.length?{glyphs}:{}), pages: normalized, environment, fingerprint, serial,
     ...(range ? { selection:range } : {}) });
 }
@@ -228,7 +231,7 @@ function pageStories(ast:DocxReadAst,page:Page,layout?:Layout,physical?:number) 
       layout.fingerprint,physical,storyId,page.storyType,sourceSectionId,references]))) : undefined;
     stories.push({kind,sourceSectionId,storyId,partPath:value.partPath,
       inherited:value.inherited===true,slot:page.storyType,
-      ...(layout&&references?{references,shared,scope,
+      ...(layout&&references?{references,...optionalField('shared', shared),...optionalField('scope', scope),
         pageInstance:{physical,viewId:layout.viewId,layoutId:layout.fingerprint,storyId}}:{})});
   }
   return {storyType:page.storyType,stories};
@@ -236,10 +239,10 @@ function pageStories(ast:DocxReadAst,page:Page,layout?:Layout,physical?:number) 
 
 // An edit addressed to a displayed instance is bound to the current layout.
 // Callers using a logical source address can continue to edit without a view.
-export function checkDocxPageInstance(ast:DocxReadAst,command:Record<string,unknown>) {
+export function checkDocxPageInstance(ast:DocxReadAst,command:import('../wordTypes.js').WordCommand<'word.editPageStory'>) {
   if (command.pageInstance===undefined) return;
-  const instance=command.pageInstance as {physical:number;viewId?:string;layoutId:string;storyId:string};
-  if(!instance || !Number.isSafeInteger(instance.physical) || instance.physical<1 ||
+  const instance=command.pageInstance;
+  if(!isObject(instance) || typeof instance.physical!=='number' || !Number.isSafeInteger(instance.physical) || instance.physical<1 ||
       (instance.viewId!==undefined && typeof instance.viewId!=='string') || command.action!=='editRange')
     throw new Error('Word 页眉页脚显示实例无效');
   const layout=latestDocxLayout(ast,instance.viewId);
@@ -299,7 +302,7 @@ export function readDocxLayout(ast: DocxReadAst, layout: Layout, scope: 'page' |
         if (count++ >= offset) {
           if (items.length >= limit) { nextOffset = offset + items.length; break outer }
           items.push({ paragraphId, startOffset: start, endOffset: stop, text: text.slice(start, stop),
-            ...(location?.cellId ? {tableId:location.tableId,rowId:location.rowId,cellId:location.cellId} : {}),
+            ...(location?.cellId ? {...optionalField('tableId', location.tableId),...optionalField('rowId', location.rowId),cellId:location.cellId} : {}),
             physical: selected ? i + 1 : page, label: sheet.label, repeated: span.repeated });
         }
         start = stop;
@@ -338,7 +341,7 @@ export function readDocxPageFields(ast:DocxReadAst,layout:Layout,physical:number
     group.push(span);
     spans.set(span.paragraphId,group);
   }
-  const properties=ast.container.properties as {extended?:{Pages?:number}}|undefined;
+  const properties=ast.container.properties;
   const stable=layout.complete;
   const items: { storyId?: string; slot?: string; sourceSectionId?: string; reason: string; candidate?: string; id: string;
     sourcePartPath: string; paragraphId: string; instruction: string; cached: string; locked: boolean }[]=[];
@@ -375,7 +378,7 @@ export function readDocxPageFields(ast:DocxReadAst,layout:Layout,physical:number
       ...(candidate!==undefined?{candidate}:{}),
       reason:field.locked?'field-locked':!stable?'pending-pagination':layout.missingFonts?'font-substitution':
         candidate===undefined?'source-unavailable':use?'shared-instance':'calculated',
-      ...(use?{storyId:use.storyId,slot:use.slot,sourceSectionId:use.sourceSectionId}:{})});
+      ...(use?{storyId:use.storyId,slot:use.slot,...optionalField('sourceSectionId', use.sourceSectionId)}:{})});
   }
   return {physical,label:page.label,sectionId:page.sectionId,laidOutPages:layout.pages.length,
     ...(layout.complete?{pageCount:layout.pages.length}:{}),storedPageCount:properties?.extended?.Pages,

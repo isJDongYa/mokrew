@@ -189,4 +189,5 @@ export function adjacentWordNote(pages:HTMLElement[],type:'footnote'|'endnote',d
     const back=page.querySelector<HTMLElement>('[data-word-note-back="'+CSS.escape(next.key)+'"]');
     if(back)return {back,page:index+1,id:next.key.slice(type.length+1)};
   }
+  return undefined;
 }

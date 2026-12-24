@@ -48,8 +48,8 @@ export function createSlideViewControls(app: Workbench, view: OfficeView, panes:
   const slideStatusTools = element('div', 'slide-status-tools office-page-tools');
   slideStatusTools.hidden = true;
   const slidePrintButton = button(app.tr('printPreview'), () => app.act(() => printDocument()), 'printer');
-  const presentationFind = button(local(['全稿查找', 'Find in presentation']), event => {
-    const anchor = event.currentTarget as HTMLElement;
+  const presentationFind = button(local(['全稿查找', 'Find in presentation']), () => {
+    const anchor = presentationFind;
     if (find.value.trim()) app.act(() => search.show(anchor, find.value.trim()));
     else search.prompt(anchor, find);
   }, 'list-filter');
@@ -63,8 +63,8 @@ export function createSlideViewControls(app: Workbench, view: OfficeView, panes:
   const slideProtectedCopy = button(local(['另存受保护副本', 'Save protected copy as']), saveCurrentAs, 'save-all');
   const slideCopyReads = button(local(['按阅读顺序复制', 'Copy in reading order']), copySlideReadingOrder, 'copy');
   const slideStatusSorter = button(local(['幻灯片浏览', 'Slide sorter']), showSlideSorter, 'layout-grid');
-  const slideStatusStart = button(local(['放映起点', 'Start show options']), event =>
-    app.popups.menu(event.currentTarget as HTMLElement, [
+  const slideStatusStart = button(local(['放映起点', 'Start show options']), () =>
+    app.popups.menu(slideStatusStart, [
       { label: local(['从头放映', 'From beginning']), icon: 'play', run: () => presentSlides('beginning') },
       { label: local(['从当前页放映', 'From current slide']), icon: 'presentation', run: () => presentSlides('current') },
     ]), 'chevron-down');

@@ -165,7 +165,7 @@ export function borderControl(tools:OfficeTools,command:StyleCommand,storage:str
   main.replaceChildren(mark);
   if (mixed) main.setAttribute('aria-pressed','mixed');
   const arrow=tools.menu(['边框预设','Border presets'],'chevron-down',[...choices.map(([id,label])=>({
-    label:tools.label(label),icon:selected[0]===id?'check':undefined,run:()=>apply(id),
+    label:tools.label(label),...(selected[0]===id && {icon:'check'}),run:()=>apply(id),
   })),...extra],true,'position');
   arrow.disabled=main.disabled;
   return splitTool(main,arrow);

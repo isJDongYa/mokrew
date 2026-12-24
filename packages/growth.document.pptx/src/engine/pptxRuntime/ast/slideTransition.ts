@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, isList } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { type ProjectedTransition as Transition, copyPptxTransitionMarkup, emptyPptxTransitionMarkup, projectPptxTransitionMarkup } from './transitionMarkup.js';
@@ -42,20 +42,20 @@ export function applyPptxAstSlideTransition(ast: PresentationSnapshot, command: 
     dirtyNodeIds.add(nodeId);
     dirtyFields = addDirtyFields(dirtyFields, nodeId, ['transition']);
     changes.push(Object.freeze({
-      kind: 'property', nodeId, property: 'transition', before: previous, after: transition,
+      kind: 'property', nodeId, property: 'transition', ...optionalField('before', previous), ...optionalField('after', transition),
     }));
     inverseCommands.push(Object.freeze({
       kind: 'presentation.setSlideTransition',
       slideId: slide.id,
       transition: previous ? structuredClone(previous) : null,
     }));
-    return Object.freeze({
+    return Object.freeze(omitUndefined({
       ...slide,
       transitionMarkup,
       transition,
       transitionFallback,
       meta: dirtyNodeMeta(slide.meta),
-    });
+    }));
   });
   if (changes.length === 0) return noChange(ast);
 

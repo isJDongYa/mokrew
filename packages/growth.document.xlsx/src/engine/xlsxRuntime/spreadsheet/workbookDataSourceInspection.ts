@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import { optionalField, omitUndefined } from '@mokrew/contracts/field-values';
 import { localQueryTitle, readLocalQuery } from './localQuery.js';
 import type { WorkbookDataSourceRecord, WorkbookPackagePart, WorkbookPackageRelationship } from '@mokrew/contracts/spreadsheet-package';
 import { childOoxmlElements, decodeOoxmlXmlSource, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -22,8 +22,7 @@ type Entries = ReadonlyMap<string, Uint8Array>;
 type Relationship = WorkbookPackageRelationship;
 type Profile = { spreadsheetml: string; relationshipAttributes: string; documentRelationships: string };
 type Layout = { workbook: string; sheets: readonly { partPath: string; name: string }[] };
-type XmlNode = { kind: string; value?: string };
-type XmlElement = XmlNode & { kind: 'element'; name: { localName: string; namespaceUri: string }; children: XmlNode[] };
+import type { OoxmlXmlNode as XmlNode, OoxmlXmlElement as XmlElement } from '@mokrew/document/opc/ooxml/index';
 
 const schemaNamespace = 'http://www.w3.org/2001/XMLSchema';
 const mashupNamespace = 'http://schemas.microsoft.com/DataMashup';
@@ -72,7 +71,7 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
       signal?.throwIfAborted();
       const bytes = entries.get(part);
       const document = bytes && parseOoxmlXml(decodeOoxmlXmlSource(bytes),part);
-      const contents = document ? processMarkupCompatibility(document,SUPPORTED_XLSX_NAMESPACES) as { children: XmlNode[] } : undefined;
+      const contents = document ? processMarkupCompatibility(document,SUPPORTED_XLSX_NAMESPACES) : undefined;
       const candidate = contents?.children.find(isElement);
       rootCache.set(part,candidate?.name.namespaceUri === ns ? candidate : undefined);
     }
@@ -82,8 +81,8 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
   const child = (node: XmlElement | undefined, name: string) => kids(node,name)[0];
   const binding = (node: XmlElement, part: string, title: string, sheet: string | undefined, reference: string | undefined) => {
     const xpath = attr(node,'xpath');
-    if (xpath !== undefined) rows.push({ kind:'xml-binding',part,title,sheet,reference,value:xpath,
-      dataType:attr(node,'xmlDataType'),connection:attr(node,'mapId') });
+    if (xpath !== undefined) rows.push({ kind:'xml-binding',part,...omitUndefined({title,sheet,reference,value:xpath,
+      dataType:attr(node,'xmlDataType'),connection:attr(node,'mapId') })});
   };
 
   function mapInfo(part: string) {
@@ -95,15 +94,15 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
     const contents = native.children.find(node => isElement(node) && node.name.namespaceUri === ns && node.name.localName === 'MapInfo');
     if (!contents || !isElement(contents)) return;
     for (const map of kids(contents,'Map')) {
-      rows.push({ kind:'xml-map',part,title:attr(map,'Name') ?? part,reference:attr(map,'RootElement'),
-        connection:attr(map,'ID'), detail:[attr(map,'SchemaID'),attr(contents,'SelectionNamespaces')].filter((value): value is string => value !== undefined) });
+      rows.push({ kind:'xml-map',part,title:attr(map,'Name') ?? part,...optionalField('reference', attr(map,'RootElement')),
+        ...optionalField('connection', attr(map,'ID')), detail:[attr(map,'SchemaID'),attr(contents,'SelectionNamespaces')].filter((value): value is string => value !== undefined) });
     }
     for (const schema of kids(contents,'Schema')) {
       const element = childOoxmlElements(schema,schemaNamespace,'schema')[0];
       const location = element && locations.get(element);
       const xml = location ? source.slice(location.start,location.end) : undefined;
-      rows.push({ kind:'xml-schema',part,title:attr(schema,'ID') ?? part,target:attr(schema,'SchemaRef'),
-        value:attr(schema,'Namespace'), ...(xml === undefined ? {} : { xml: xml.slice(0,32_768), bytes: Buffer.byteLength(xml,'utf8') }) });
+      rows.push({ kind:'xml-schema',part,title:attr(schema,'ID') ?? part,...optionalField('target', attr(schema,'SchemaRef')),
+        ...optionalField('value', attr(schema,'Namespace')), ...(xml === undefined ? {} : { xml: xml.slice(0,32_768), bytes: Buffer.byteLength(xml,'utf8') }) });
     }
   }
 
@@ -120,7 +119,7 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
           if (item.kind !== 'call' || item.name !== 'SUBTOTAL' || !item.arguments?.length) return;
           const [method,...input] = item.arguments;
           if (!method) return;
-          rows.push({ kind:'subtotal',part,title:'SUBTOTAL',sheet:sheet.name,reference:destination,
+          rows.push({ kind:'subtotal',part,title:'SUBTOTAL',sheet:sheet.name,...optionalField('reference', destination),
             dataType:serializeXlsxFormula(method),detail:input.map(argument => serializeXlsxFormula(argument)) });
         });
       };
@@ -138,11 +137,11 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
         });
         rows.push({ kind:'consolidation',part,title:attr(consolidation,'function') ?? 'sum',sheet:sheet.name,detail });
       }
-      const scenarios = parseXlsxScenarios(child(contents,'scenarios') as OoxmlXmlElement,ns,part)
+      const scenarios = parseXlsxScenarios(child(contents,'scenarios'),ns,part)
 
 ;
       for (const scenario of scenarios?.items ?? []) {
-        rows.push({ kind:'scenario',part,title:scenario.name,sheet:sheet.name,reference:scenarios?.summaryRanges.join(' '),
+        rows.push({ kind:'scenario',part,title:scenario.name,sheet:sheet.name,...optionalField('reference', scenarios?.summaryRanges.join(' ')),
           detail:scenario.inputs.filter(item => !item.deleted && !item.undone).map(item => item.reference + ' · ' + item.value) });
       }
       for (const link of bySource.get(part) ?? []) {
@@ -186,7 +185,7 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
         [attr(item,'name'), attr(item,'refersTo'), names[optionalNumber(attr(item,'sheetId')) ?? -1]].filter(Boolean).join(' · '));
       const sheets = kids(child(book,'sheetDataSet'),'sheetData');
       const available = sheets.some(sheet => kids(sheet,'row').some(row => kids(row,'cell').some(cell => child(cell,'v'))));
-      rows.push({ kind:'external-book',part,title,target:destination,
+      rows.push({ kind:'external-book',part,title,...optionalField('target', destination),
         ...(index<0?{}:{externalReferenceId:'workbook:external-reference:'+index}),
         ...(missing?{pathMissing:true}:{}),detail:[...names,...namesAndRanges],
         cacheState:available ? 'saved' : 'unavailable' });
@@ -196,8 +195,8 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
         for (const row of kids(sheet,'row')) {
           for (const cell of kids(row,'cell')) {
             signal?.throwIfAborted();
-            rows.push({ kind:'external-cell',part,title,sheet:sheetName,reference:attr(cell,'r'),
-              dataType:attr(cell,'t') ?? 'n',value:raw(child(cell,'v')) });
+            rows.push({ kind:'external-cell',part,...omitUndefined({title,sheet:sheetName,reference:attr(cell,'r'),
+              dataType:attr(cell,'t') ?? 'n',value:raw(child(cell,'v')) })});
           }
         }
       }
@@ -210,17 +209,17 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
         const rowCount = values ? optionalNumber(attr(values,'rows') ?? '1') : undefined;
         const columns = values ? optionalNumber(attr(values,'cols') ?? '1') : undefined;
         rows.push({ kind:'dde',part,title,detail:[...(service ? [service] : []),...(topic ? [topic] : [])],
-          rows:rowCount,columns,cacheState:kids(values,'value').some(item => child(item,'val')) ? 'saved' : 'unavailable' });
+          ...optionalField('rows', rowCount),...optionalField('columns', columns),cacheState:kids(values,'value').some(item => child(item,'val')) ? 'saved' : 'unavailable' });
         for (const [index,itemValue] of kids(values,'value').entries()) {
           signal?.throwIfAborted();
           const reference = columns ? (Math.floor(index / columns) + 1) + ',' + (index % columns + 1) : String(index + 1);
-          rows.push({ kind:'dde-value',part,title,reference,dataType:attr(itemValue,'t') ?? 'n',value:raw(child(itemValue,'val')) });
+          rows.push({ kind:'dde-value',part,title,reference,dataType:attr(itemValue,'t') ?? 'n',...optionalField('value', raw(child(itemValue,'val'))) });
         }
       }
     }
     if (ole) {
       const title = attr(ole,'progId') ?? link.id;
-      rows.push({ kind:'ole-link',part,title,target:target(ole),cacheState:'unavailable',detail:kids(child(ole,'oleItems'),'oleItem').map(item => attr(item,'name') ?? '') });
+      rows.push({ kind:'ole-link',part,title,...optionalField('target', target(ole)),cacheState:'unavailable',detail:kids(child(ole,'oleItems'),'oleItem').map(item => attr(item,'name') ?? '') });
     }
   }
 
@@ -229,7 +228,7 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
     const part = link.resolved;
     const model = modelParts.get(part);
     if (model) {
-      rows.push({ kind:'data-model',part,title:part,dataType:model.contentType,bytes:model.bytes });
+      rows.push({ kind:'data-model',part,title:part,...optionalField('dataType', model.contentType),bytes:model.bytes });
       continue;
     }
     if (link.type === role('xmlMaps')) {
@@ -240,10 +239,10 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
       const bytes = entries.get(part);
       const source = bytes && decodeOoxmlXmlSource(bytes);
       if (bytes && source?.includes(mashupNamespace)) {
-        const native = parseOoxmlXml(source,part) as { children: XmlNode[] };
+        const native = parseOoxmlXml(source,part);
         const element = native.children.find(isElement);
         if (element?.name.namespaceUri === mashupNamespace && element.name.localName === 'DataMashup') {
-          rows.push({ kind:'power-query',part,title:'DataMashup',reference:attr(element,'sqmid'),bytes:bytes.length });
+          rows.push({ kind:'power-query',part,title:'DataMashup',...optionalField('reference', attr(element,'sqmid')),bytes:bytes.length });
         }
       }
       continue;
@@ -261,10 +260,10 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
         const file=textFile?.split(/[?#]/u)[0]?.split(/[/\\]/u).pop();
         const textSourceName=file&&/^[^\u0000-\u001f:]{1,251}\.(csv|txt|tsv)$/iu.test(file)?file:undefined;
         if (connection && /(?:^|;)\s*Provider\s*=\s*Microsoft\.Mashup\.OleDb\.1(?=;|$)/iu.test(provider ?? '')) powerQueryConnections.add(connection);
-        rows.push({ kind:'connection',part,...readLocalQuery(source),title:localQueryTitle(source) ?? attr(source,'name') ?? link.id,connection:attr(source,'id'),dataType:attr(source,'type'),
+        rows.push({ kind:'connection',part,...readLocalQuery(source),title:localQueryTitle(source) ?? attr(source,'name') ?? link.id,...optionalField('connection', attr(source,'id')),...optionalField('dataType', attr(source,'type')),
           ...(textSourceName?{textSourceName}:{}),
-          ...(attr(source,'description')!==undefined?{description:attr(source,'description')}:{}),
-          credentials:attr(source,'credentials'),signOn:attr(source,'singleSignOnId'),
+          ...optionalField('description', attr(source,'description')),
+          ...optionalField('credentials', attr(source,'credentials')),...optionalField('signOn', attr(source,'singleSignOnId')),
           refresh:{ onLoad:flag(source,'refreshOnLoad'),background:flag(source,'background'),disabled:flag(source,'deleted') },
           detail:[attr(source,'description'),attr(source,'sourceFile'),attr(source,'odcFile')].filter((value): value is string => value !== undefined) });
       }
@@ -281,9 +280,9 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
     if (!table || table.name.localName !== 'queryTable' || parent?.name.localName !== 'table') continue;
     const tableFields = kids(child(child(table,'queryTableRefresh'),'queryTableFields'),'queryTableField');
     const connection = attr(table,'connectionId');
-    rows.push({ kind:'query',part:link.resolved,...readLocalQuery(table),title:localQueryTitle(table) ?? attr(table,'name') ?? link.id,sheet,reference:attr(parent,'ref'),
-      dataType:connection && powerQueryConnections.has(connection) ? 'Power Query' : undefined,
-      connection,refresh:{ onLoad:flag(table,'refreshOnLoad'),background:flag(table,'backgroundRefresh',true),
+    rows.push({ kind:'query',part:link.resolved,...readLocalQuery(table),title:localQueryTitle(table) ?? attr(table,'name') ?? link.id,sheet,...optionalField('reference', attr(parent,'ref')),
+      ...optionalField('dataType', connection && powerQueryConnections.has(connection) ? 'Power Query' : undefined),
+      ...optionalField('connection', connection),refresh:{ onLoad:flag(table,'refreshOnLoad'),background:flag(table,'backgroundRefresh',true),
         disabled:flag(table,'disableRefresh') },
       detail:tableFields.map(item => [attr(item,'name'),attr(item,'tableColumnId') ?? attr(item,'id')].filter(Boolean).join(' · ')),
     });

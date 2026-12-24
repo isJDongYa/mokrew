@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object } from '@mokrew/contracts/field-values';
+import { hasKey, numeric, object } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -111,7 +111,7 @@ export function startSlidePictureCrop(app: Workbench, node: HTMLElement, surface
   const art = element('div', 'office-slide-crop-art');
   const frameNode = element('div', 'office-slide-crop-box');
   const shade = element('div', 'office-slide-crop-shade');
-  const source = image.cloneNode() as HTMLImageElement;
+  const source = image.ownerDocument.importNode(image, false);
   source.alt = '';
   source.draggable = false;
   const observeSource = new MutationObserver(() => {
@@ -175,7 +175,7 @@ export function startSlidePictureCrop(app: Workbench, node: HTMLElement, surface
       + x + '% ' + y + '%, ' + endX + '% ' + y + '%, ' + endX + '% ' + endY + '%, ' + x + '% ' + endY + '%, ' + x + '% ' + y + '%)';
   }
   function selectedRatio(): number | undefined {
-    return options.value === 'original' ? pictureRatio() : ratios[options.value as keyof typeof ratios];
+    return options.value === 'original' ? pictureRatio() : hasKey(ratios, options.value) ? ratios[options.value] : undefined;
   }
 
   options.addEventListener('change', () => {
@@ -286,9 +286,9 @@ export function startSlidePictureCrop(app: Workbench, node: HTMLElement, surface
   function apply(): void {
     if (dragging) return;
     const crop = sourceEdges(frame, picture);
-    const frameChanged = Object.entries(frame).some(([field, value]) => Math.round(value) !== Math.round(originalFrame[field as keyof Box]));
+    const frameChanged = (['x','y','width','height'] as const).some(field => Math.round(frame[field]) !== Math.round(originalFrame[field]));
     close();
-    if (!frameChanged && Object.entries(crop).every(([side, value]) => value === initial[side as keyof Edges])) return;
+    if (!frameChanged && (['left','right','top','bottom'] as const).every(side => crop[side] === initial[side])) return;
     commit({ kind: 'presentation.setImageCrop', slideId: slide.id, shapeId: shape.id, crop,
       ...(frameChanged ? { frame } : {}) });
   }

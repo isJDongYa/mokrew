@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField, omitUndefined } from '@mokrew/contracts/field-values';
 import type {BookPreview, BoundWorksheet, GridEdit, PreviewCell, PreviewSheet, SpreadsheetSnapshot,
   XlsxMergedCellRangeModel, XlsxWorksheetCellModel} from '../spreadsheet/spreadsheetTypes.js';
 import {markXlsxNodeEdited} from './workbookAst.js';
@@ -200,7 +201,7 @@ function mergedRangeChange(ast: SpreadsheetSnapshot, worksheet: Worksheet, optio
   const changedRefs = new Set([...cleared, ...(metadata?.cells.keys() ?? [])]);
   const plans = [...changedRefs].flatMap(ref => {
     const previous=originals.get(ref), nextSemantic=cells.get(ref), reference=previous??nextSemantic;
-    return reference ? [{previous,nextSemantic,reference}] : [];
+    return reference ? [omitUndefined({previous,nextSemantic,reference})] : [];
   });
   const sharedStrings = updateSharedStringReferences(ast.sharedStrings,plans);
   const sorted = Object.freeze([...cells.values()].sort((a,b) => a.row - b.row || a.column - b.column));
@@ -225,7 +226,7 @@ function mergedRangeChange(ast: SpreadsheetSnapshot, worksheet: Worksheet, optio
   const cellChanges = [...changedRefs].map(ref => {
     const before = originals.get(ref), after = cells.get(ref);
     return Object.freeze({ kind: before && after ? 'replace' : before ? 'delete' : 'insert',
-      nodeId: `xlsx:cell:${worksheet.id}:${ref}`, before, after });
+      nodeId: `xlsx:cell:${worksheet.id}:${ref}`, ...optionalField('before', before), ...optionalField('after', after) });
   });
   const changedNodeIds = Object.freeze([nodeId, ...cellChanges.map(change => change.nodeId)]);
   const edit = Object.freeze({ ...options.edit,
@@ -240,7 +241,7 @@ function mergedRangeChange(ast: SpreadsheetSnapshot, worksheet: Worksheet, optio
       worksheets,
       sharedStrings,
       ...(sharedStrings !== ast.sharedStrings && {sharedStringCountsDirty:true}),
-      metadataCatalog: metadata?.catalog ?? ast.metadataCatalog,
+      ...optionalField('metadataCatalog', metadata?.catalog ?? ast.metadataCatalog),
       preview,
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, ...changedNodeIds])]),
       gridEdits: Object.freeze([...ast.gridEdits, edit]),

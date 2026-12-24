@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { strings, stringFields, isObject, isList } from '@mokrew/contracts/field-values';
+import { setOptionalField, optionalField, omitUndefined, strings, stringFields, isObject, isList } from '@mokrew/contracts/field-values';
 import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import { randomUUID } from 'node:crypto';
 import { ProtocolError, SdkErrorCode, SdkHttpError, type ElicitResult } from '@modelcontextprotocol/client';
@@ -82,6 +82,7 @@ function isElicitContent(value: Obj): value is NonNullable<ElicitResult['content
 function fixedStatus(config: McpServer): ServerStatus | undefined {
   if (config.enabled === false) return 'disabled';
   if (config.transport === 'stdio' && config.startApproved !== true) return 'approval-required';
+  return undefined;
 }
 
 function credentialIds(config: McpServer): string[] {
@@ -91,7 +92,7 @@ function credentialIds(config: McpServer): string[] {
 
 export class Mcp {
   private readonly instances = new Map<string, Instance>();
-  private warming?: Promise<void>;
+  private warming: Promise<void> | undefined;
   private readonly listeners = new Set<() => void>();
   private readonly interactions = new Map<string, { view: Interaction; finish(result: ElicitResult): void }>();
   private readonly closing = new AbortController();
@@ -132,18 +133,19 @@ export class Mcp {
     const instance = this.instance(config);
     const { id, title, transport, version, url, command, args, cwd, enabled, timeout, oauth, oauthClientId,
       includeTools, excludeTools, readOnlyTools } = config;
+    const status: ServerStatus = fixedStatus(config) ?? instance?.status ?? 'disconnected';
     const displayUrl = url && this.redact(config, url);
     const displayArgs = args?.map(value => this.redact(config, value));
-    return { id, title, transport, version, url: displayUrl, command, args: displayArgs, cwd, revision: digest(config.revision),
+    return omitUndefined({ id, title, transport, version, url: displayUrl, command, args: displayArgs, cwd, revision: digest(config.revision),
       enabled: enabled !== false, timeout, oauth, oauthClientId, includeTools, excludeTools, readOnlyTools,
       headerNames: Object.keys(config.headers ?? {}), envNames: Object.keys(config.environment ?? {}),
       hasCredential: Boolean(config.secret || config.oauthRef || Object.keys(config.headers ?? {}).length),
-      status: fixedStatus(config) ?? instance?.status ?? 'disconnected' as ServerStatus,
+      status,
       protocol: instance?.connection?.client.getNegotiatedProtocolVersion(),
       capabilities: instance?.connection?.client.getServerCapabilities(),
       tools: instance?.valid ? instance.tools.filter(item => this.toolEnabled(config, item.remote.name)).length : 0,
       unavailableTools: instance?.rejected ?? [], error: instance?.error,
-    };
+    });
   }
 
   list() {
@@ -235,7 +237,7 @@ export class Mcp {
   private async retire(instance: Instance) {
     if (this.instances.get(instance.registration.id) === instance) this.instances.delete(instance.registration.id);
     const connection = instance.connection;
-    instance.connection = undefined;
+    delete instance.connection;
     instance.lifetime.abort(new Error('MCP 连接已更新或关闭'));
     await Promise.allSettled([connection?.close(), instance.job]);
   }
@@ -289,7 +291,7 @@ export class Mcp {
       },
       closed: () => {
         if (!this.current(instance)) return;
-        instance.connection = undefined;
+        delete instance.connection;
         instance.status = 'disconnected';
         instance.valid = false;
         this.emit();
@@ -335,7 +337,7 @@ export class Mcp {
     instance.rejected = compiled.rejected;
     instance.valid = stamp === instance.changed;
     instance.status = 'ready';
-    instance.error = undefined;
+    delete instance.error;
     instance.failures = 0;
     instance.retryAt = 0;
     instance.expires = Date.now() + (typeof result.ttlMs === 'number' ? Math.min(result.ttlMs, 300_000) : 60_000);
@@ -364,11 +366,11 @@ export class Mcp {
     active.job = this.refresh(active).catch(async (error: unknown) => {
       this.failed(active, error);
       const connection = active.connection;
-      active.connection = undefined;
+      delete active.connection;
       if (connection) await connection.close().catch(() => {});
       if (error instanceof StaleToolError) throw error;
       throw new Error(this.redact(active.registration, errorText(error)), { cause: error });
-    }).finally(() => { active.job = undefined });
+    }).finally(() => { delete active.job });
     return active.job;
   }
 
@@ -422,7 +424,8 @@ export class Mcp {
       throw new StaleToolError('MCP 服务配置已变化，请重新登录');
     }
     const updated = { ...actual, oauthRef: credential,
-      revision: newIdentity ? randomUUID() : config.revision, readOnlyTools: newIdentity ? undefined : config.readOnlyTools };
+      revision: newIdentity ? randomUUID() : config.revision };
+    setOptionalField(updated, 'readOnlyTools', newIdentity ? undefined : config.readOnlyTools);
     this.store.write(next => {
       next.mcpServers = (next.mcpServers ?? []).map(item => item.id === config.id ? updated : item);
     });
@@ -491,14 +494,14 @@ export class Mcp {
         const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
         if (this.current(instance) && (instance.authentication || /HTTP 404|returned 404|sending message.*404/iu.test(errorText(error)))) {
           const connection = instance.connection;
-          instance.connection = undefined;
+          delete instance.connection;
           await connection.close().catch(() => {});
           this.failed(instance, error);
         }
         const safe = new Error(this.redact(instance.registration, errorText(error)), { cause: error });
         if (code === SdkErrorCode.RequestTimeout) safe.name = 'TimeoutError';
         throw safe;
-      } finally { instance.inputContext = undefined }
+      } finally { delete instance.inputContext }
     });
     instance.queue = job;
     return this.waitFor(job, signal);
@@ -586,7 +589,7 @@ export class Mcp {
     const url = kind === 'url' ? checkedUrl(data.url).href : undefined;
     const schema = kind === 'form' ? record(data.requestedSchema, 'MCP 输入定义') : undefined;
     const view: Interaction = { id, server: instance.registration.id, sessionId: context.session.id,
-      callId: context.callId, kind, message: this.redact(instance.registration, String(data.message ?? '')).slice(0, 4000), schema, url };
+      ...optionalField('callId', context.callId), kind, message: this.redact(instance.registration, String(data.message ?? '')).slice(0, 4000), ...(schema !== undefined && { schema }), ...(url !== undefined && { url }) };
     const signal = AbortSignal.any([requestSignal, context.signal, instance.lifetime.signal]);
     return new Promise(resolve => {
       const abort = () => finish({ action: 'cancel' });

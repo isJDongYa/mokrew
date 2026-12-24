@@ -402,11 +402,14 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
       for (const labels of targets) {
         unhide(labels);
         upsert(labels, 'dLblPos', position, LABEL_ORDER);
-        for (const [field, value] of Object.entries({ showValue, showSeries, showCategory })) {
-          upsert(labels, CHART_DATA_LABEL_XML_FIELDS[field as keyof typeof CHART_DATA_LABEL_XML_FIELDS], value ? '1' : '0', LABEL_ORDER);
+        const settings = { showValue, showSeries, showCategory };
+        for (const field of ['showValue', 'showSeries', 'showCategory'] as const) {
+          const value = settings[field];
+          upsert(labels, CHART_DATA_LABEL_XML_FIELDS[field], value ? '1' : '0', LABEL_ORDER);
         }
         for (const [field, value] of Object.entries(edit.defaults)) {
-          const tag = CHART_DATA_LABEL_XML_FIELDS[field as keyof typeof CHART_DATA_LABEL_XML_FIELDS];
+          if (field !== 'showLegend' && field !== 'showPercent' && field !== 'showBubble') continue;
+          const tag = CHART_DATA_LABEL_XML_FIELDS[field];
           if (!firstChild(labels, tag)) upsert(labels, tag, value ? '1' : '0', LABEL_ORDER);
         }
         setElementText(ensure(labels, 'separator', LABEL_ORDER.slice(LABEL_ORDER.indexOf('separator') + 1)), separator);

@@ -26,6 +26,7 @@ export function approvalForSession(state: Snapshot | undefined, session?: Sessio
   }
   const pending = pendingApproval(session);
   if (pending) return { id: pending.request.id, session, pending };
+  return undefined;
 }
 
 function approvalRange(pending: Pending, state: Snapshot, stop: boolean, tr: Translate) {

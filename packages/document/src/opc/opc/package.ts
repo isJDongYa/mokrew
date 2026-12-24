@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { OfficePackage } from '../ooxml/officeTypes.js';
 import type { OoxmlArchiveReadLimits, OoxmlEntrySource, ResolvedOoxmlArchiveReadLimits } from '../ooxml/types.js';
 import { strFromU8, strToU8, unzipSync, inflateSync, Zip, ZipDeflate, zipSync } from 'fflate';
@@ -125,7 +125,7 @@ class ResourceMap extends Map<string, Uint8Array> {
         this.#pending.set(name, {name,payload,length,compression,checksum});
         super.set(name, deferredSlot);
     }
-    get(name: string) {
+    override get(name: string) {
         const item=this.#pending.get(name);
         if (!item) return super.get(name);
         if (item.failure) throw item.failure;
@@ -151,13 +151,13 @@ class ResourceMap extends Map<string, Uint8Array> {
         return {state:item.failure?'failed':item.bytes?'loaded':'unloaded',size:item.length,
             ...(digest && {compressedSha256:digest(item.payload)})};
     }
-    set(name: string,bytes: Uint8Array){this.#pending.delete(name);return super.set(name,bytes);}
-    delete(name: string){this.#pending.delete(name);return super.delete(name);}
-    clear(){this.#pending.clear();super.clear();}
-    *values(): MapIterator<Uint8Array> {for(const name of this.keys()) yield archiveBytes(this, name);}
-    *entries(): MapIterator<[string, Uint8Array]> {for(const name of this.keys()) yield [name,archiveBytes(this, name)];}
-    [Symbol.iterator](){return this.entries();}
-    forEach(cb: (bytes: Uint8Array, name: string, map: Map<string, Uint8Array>) => void, context?: unknown){for(const [name, bytes] of this)cb.call(context,bytes,name,this);}
+    override set(name: string,bytes: Uint8Array){this.#pending.delete(name);return super.set(name,bytes);}
+    override delete(name: string){this.#pending.delete(name);return super.delete(name);}
+    override clear(){this.#pending.clear();super.clear();}
+    override *values(): MapIterator<Uint8Array> {for(const name of this.keys()) yield archiveBytes(this, name);}
+    override *entries(): MapIterator<[string, Uint8Array]> {for(const name of this.keys()) yield [name,archiveBytes(this, name)];}
+    override [Symbol.iterator](){return this.entries();}
+    override forEach(cb: (bytes: Uint8Array, name: string, map: Map<string, Uint8Array>) => void, context?: unknown){for(const [name, bytes] of this)cb.call(context,bytes,name,this);}
     copy(names: Iterable<string, void, void> = this.keys()){
         const target=new ResourceMap();
         for(const name of names){
@@ -294,7 +294,7 @@ function* readArchive(input: Uint8Array, limits: OoxmlArchiveReadLimits, onPhysi
         const deferred = lazy && !piece && info.originalSize > 0 && info.compression === 8
             && physical?.compression === 8 && physical.compressedSize === info.size && lazy.accepts(normalized)
             ? zipCompressedPayload(input, physical) : undefined;
-        canonicalParts.set(comparisonKey, { entryPath: info.name, normalized, checksum, physical, deferred, piece, length: info.originalSize,
+        canonicalParts.set(comparisonKey, { entryPath: info.name, normalized, checksum, physical, ...(deferred !== undefined && { deferred }), piece, length: info.originalSize,
             compression: info.compression, compressedBytes: info.size });
         if (deferred) return false;
         if (deferPart && (info.compression===0 || info.compression===8) &&
@@ -616,7 +616,7 @@ export function writeOoxmlArchive(entries: OoxmlEntrySource, {adaptive=false,lev
 }
 export function writeOoxmlArchiveReusingParts(entries: ReadonlyMap<string, Uint8Array>, previous: Uint8Array, options: {packIri?: boolean} = {}) {
     const reusable = new Map<string, CompressedPart>();
-    const prior = readOoxmlArchive(previous, {packIri:options.packIri}, undefined, (part, record) => reusable.set(part, record));
+    const prior = readOoxmlArchive(previous, {...optionalField('packIri', options.packIri)}, undefined, (part, record) => reusable.set(part, record));
     return writeOoxmlArchiveFromParts(entries, prior, reusable);
 }
 
@@ -691,7 +691,7 @@ function partText(bytes: Uint8Array, partPath: string) {
         && /\.(?:xml|rels|vml)$/iu.test(partPath)) return decodeOoxmlXmlSource(bytes);
     return strFromU8(bytes).replace(/^\uFEFF/, '');
 }
-export function readArchiveText(entries: OoxmlEntrySource, partPath: string): string {
+export function readArchiveText(entries: Pick<OoxmlEntrySource, 'get'>, partPath: string): string {
     const normalized = normalizePartPath(partPath);
     const bytes = normalized ? entries.get(normalized) : undefined;
     if (!bytes)

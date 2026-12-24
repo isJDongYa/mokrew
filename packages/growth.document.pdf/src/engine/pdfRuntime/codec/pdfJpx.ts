@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfJpxImageData } from '../pdfTypes.js';
 import { createPdfCodec } from './pdfCodecs.js';
 
@@ -90,7 +91,7 @@ export function decodePdfJpxImage(bytes: Buffer | Uint8Array, maxOutputBytes = 2
         components,
         componentDepths,
         bitsPerComponent: 8,
-        channelDefinition:layout,
+        ...optionalField('channelDefinition', layout),
         data: output,
     };
 }

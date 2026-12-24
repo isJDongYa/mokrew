@@ -10,6 +10,7 @@
  */
 import type { PdfFontDefinition } from '../pdfTypes.js';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import { hasKey } from '@mokrew/contracts/field-values';
 import { pdfStandardWidths, pdfHelveticaExtendedWidths } from './pdfStandardEncodingTables.js';
 import { pdfArrayValue as arrayValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 export function pdfHelveticaWinAnsiWidths(encodingGlyphNames: readonly string[]) {
@@ -17,7 +18,7 @@ export function pdfHelveticaWinAnsiWidths(encodingGlyphNames: readonly string[])
         const glyph = encodingGlyphNames[32 + index];
         if (glyph === 'quotesingle') return 191;
         if (glyph === 'grave') return 333;
-        return glyph === undefined ? undefined : pdfStandardWidths.helvetica[glyph];
+        return hasKey(pdfStandardWidths.helvetica, glyph) ? pdfStandardWidths.helvetica[glyph] : undefined;
     });
     return [...printable,...pdfHelveticaExtendedWidths];
 }

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import { cursor, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -129,7 +129,8 @@ export function createSlideCanvasMenus(selection: SlideEditorCursor, state: Canv
       state.select([shapeId], surface, cell);
     }
     if (range || selection.range && !editor) {
-      selection.range = range;
+      if (range) selection.range = range;
+      else delete selection.range;
       state.syncRibbon();
     }
     const anchor = event.clientX || event.clientY ? cursor(event) : target.getBoundingClientRect();
@@ -191,7 +192,7 @@ export function createSlideCanvasMenus(selection: SlideEditorCursor, state: Canv
         action.run?.();
       },
     }));
-    const dismiss = app.popups.menu(anchor, bind(menu), { toolbar: range ? panes.context?.toolbar() : undefined });
+    const dismiss = app.popups.menu(anchor, bind(menu), { ...optionalField('toolbar', range ? panes.context?.toolbar() : undefined) });
     state.track({ dismiss, valid });
     return true;
   }

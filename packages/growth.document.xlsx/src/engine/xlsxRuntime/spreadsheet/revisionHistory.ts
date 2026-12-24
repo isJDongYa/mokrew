@@ -8,8 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
-import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -24,14 +25,7 @@ type Inspection = { profile: SchemaProfile; parts: { workbook: string } };
 type PackageModel = ReturnType<typeof parseOoxmlPackageModel>;
 type Relationship = PackageModel['relationshipSets'][number]['relationships'][number];
 type RevisionPart = { kind: 'headers' | 'log' | 'users'; path?: string; recordId?: string; reason: string };
-type XmlNode = {
-  kind: string; value?: string; name?: { namespaceUri?: string; localName: string };
-};
-type XmlElement = {
-  kind: 'element'; name: { namespaceUri?: string; localName: string };
-  attributes: { name: { namespaceUri?: string; localName: string }; value: string }[];
-  children: XmlNode[];
-};
+import type { OoxmlXmlElement as XmlElement } from '@mokrew/document/opc/ooxml/index';
 export type XlsxRevisionCell = {
   reference?: string; type: string; value?: string; formula?: string;
   inlineText?: ReturnType<typeof parseXlsxRichString>;
@@ -106,16 +100,16 @@ function revisionCell(cell: XmlElement | undefined, namespace: string, id: strin
   if (!cell) return;
   const attr = attributes(cell);
   const inline = child(cell, namespace, 'is');
-  const inlineText = inline && parseXlsxRichString(inline as OoxmlXmlElement, namespace, id);
-  return Object.freeze({
-    reference: attr.r, type: attr.t ?? 'n', formula: text(child(cell, namespace, 'f')),
-    value: inlineText?.text ?? text(child(cell, namespace, 'v')),
+  const inlineText = inline && parseXlsxRichString(inline, namespace, id);
+  return Object.freeze(omitUndefined({
+    ...optionalField('reference', attr.r), type: attr.t ?? 'n', formula: text(child(cell, namespace, 'f')),
+    ...optionalField('value', inlineText?.text ?? text(child(cell, namespace, 'v'))),
     ...(inlineText && { inlineText }),
     ...(attr.s!==undefined && { styleIndex:uint(attr.s) }),
     ...(attr.cm!==undefined && { cellMetadataIndex:uint(attr.cm) }),
     ...(attr.vm!==undefined && { valueMetadataIndex:uint(attr.vm) }),
     ...(attr.ph!==undefined && { phonetic:flag(attr.ph,false) }),
-  });
+  }));
 }
 
 // P1 §18.11. Preserve source order. The move and row/column records
@@ -160,18 +154,19 @@ function logs(root: XmlElement, namespace: string, batch: string, path: string, 
     function format(name: string) {
       const node=child(element,namespace,name);
       if (!node) return;
-      try { return freezeXlsxTree(parseDifferentialFormat(node as OoxmlXmlElement,namespace)) }
+      try { return freezeXlsxTree(parseDifferentialFormat(node,namespace)) }
       catch { issue('invalidRevisionFormat') }
+      return undefined;
     }
     const beforeFormat=kind==='rcc' && format('odxf');
     const afterFormat=kind==='rcc'?format('ndxf'):kind==='rfmt' && format('dxf');
-    const definition=kind==='rdn' && Object.freeze({
+    const definition=kind==='rdn' && Object.freeze(omitUndefined({
       formula:text(child(element,namespace,'formula')), oldFormula:text(child(element,namespace,'oldFormula')),
-    });
+    }));
     const before = revisionCell(child(element, namespace, 'oc'), namespace, id + ':before');
     const after = revisionCell(child(element, namespace, 'nc'), namespace, id + ':after');
-    return Object.freeze({
-      id, kind, revisionId: uint(attr.rId), historicalSheetId: uint(attr.sId ?? attr.sheetId ?? attr.localSheetId),
+    return Object.freeze(omitUndefined({
+      id, kind, ...optionalField('revisionId', uint(attr.rId)), ...optionalField('historicalSheetId', uint(attr.sId ?? attr.sheetId ?? attr.localSheetId)),
       sourceSheetId: kind === 'rm' ? uint(attr.sourceSheetId) || uint(attr.sheetId) : undefined,
       reference: after?.reference ?? before?.reference ?? attr.ref ?? attr.cell ?? attr.sqref ?? attr.destination,
       sourceReference: attr.source, before, after, attributes: attr,
@@ -179,7 +174,7 @@ function logs(root: XmlElement, namespace: string, batch: string, path: string, 
       undo: Object.freeze(children(element, namespace, 'undo').map(attributes)),
       changes: Object.freeze(children(element, namespace).filter(item => knownRecords.has(item.name.localName))
         .map((item, index) => revision(item, id + ':' + index))),
-    });
+    }));
   }
   return children(root, namespace).filter(item => knownRecords.has(item.name.localName))
     .map((item, index) => revision(item, batch + ':' + index));
@@ -214,7 +209,7 @@ function checkLog(batch:RevisionBatch, issues:RevisionPart[], seen:Set<number>) 
   let previous:number|undefined;
   function validate(record:XlsxRevisionRecord) {
     const { kind, attributes:a, revisionId, historicalSheetId, sourceSheetId } = record;
-    const issue = (reason:string) => issues.push({kind:'log',path:batch.logPart,recordId:record.id,reason});
+    const issue = (reason:string) => issues.push({kind:'log',...optionalField('path', batch.logPart),recordId:record.id,reason});
     // A revision conflict can point back into another batch and the same
     // conflict can occur twice, in XML order (P1 §18.11.1.16).
     if (numbered.has(kind) && revisionId===undefined) issue('missingRevisionId');
@@ -285,7 +280,7 @@ export function parseXlsxWorkbookRevisionHistory(entries: OoxmlArchiveEntries, i
       const definition = revisionPartType[kind];
       if (!path || relation.targetMode !== 'Internal' || !entries.has(path)) throw new Error('unavailableInternalPart');
       if (ooxmlContentTypeForPart(model.contentTypes, path) !== contentType + definition.content) throw new Error('wrongContentType');
-      const root = inspectXlsxPartTree(entries, path).children.find((node: XmlNode) => node.kind === 'element') as XmlElement | undefined;
+      const root = inspectXlsxPartTree(entries, path).children.find(node => node.kind === 'element');
       if (root?.name.namespaceUri !== namespace || root?.name.localName !== definition.root) throw new Error('wrongRoot');
       const forbidden = outgoing.get(path)?.some((item:Relationship) =>
         (item.type.startsWith(relationshipBase+'/') || item.type.startsWith('http://schemas.openxmlformats.org/package/2006/relationships/'))
@@ -295,6 +290,7 @@ export function parseXlsxWorkbookRevisionHistory(entries: OoxmlArchiveEntries, i
     } catch (error) {
       issues.push({ kind, path, reason: error instanceof Error ? error.message : String(error) });
     }
+    return undefined;
   }
   function unique(kind: 'headers' | 'users') {
     const candidates = relationships(workbook, kind);
@@ -370,10 +366,10 @@ export function parseXlsxWorkbookRevisionHistory(entries: OoxmlArchiveEntries, i
     catch (error) { issues.push({ kind: 'log', path: log.path, reason: error instanceof Error ? error.message : String(error) }) }
     if (log && records.length!==children(log.root,namespace).length)
       issues.push({kind:'log',path:log.path,reason:'unsupportedRevision'});
-    const batch = Object.freeze({ id, author: attr.userName, dateTime: attr.dateTime, maxSheetId,
+    const batch = Object.freeze(omitUndefined({ id, author: attr.userName, dateTime: attr.dateTime, maxSheetId,
       minRevisionId: uint(attr.minRId), maxRevisionId: uint(attr.maxRId),
       relationshipId, logPart: log?.path, sheetIds: Object.freeze(sheetIds),
-      reviewedIds: Object.freeze(reviewedIds), records: Object.freeze(records) });
+      reviewedIds: Object.freeze(reviewedIds), records: Object.freeze(records) }));
     if (log) checkLog(batch,issues,revisions);
     return [batch];
   }) : [];
@@ -389,13 +385,13 @@ export function parseXlsxWorkbookRevisionHistory(entries: OoxmlArchiveEntries, i
       issue('unknownReviewedRevision');
   }
   const headers = attr && headerPart && Object.freeze({
-    partPath: headerPart.path, guid: attr.guid ?? '', lastGuid: attr.lastGuid,
+    partPath: headerPart.path, guid: attr.guid ?? '', ...optionalField('lastGuid', attr.lastGuid),
     version: int(attr.version) ?? 1, revisionId: uint(attr.revisionId) ?? 0,
     shared: flag(attr.shared, true), diskRevisions: flag(attr.diskRevisions, false),
     history: flag(attr.history, true), trackRevisions: flag(attr.trackRevisions, true),
     exclusive: flag(attr.exclusive, false), keepChangeHistory: flag(attr.keepChangeHistory, true),
     protected: flag(attr.protected, false), preserveHistory: uint(attr.preserveHistory) ?? 30,
   });
-  return Object.freeze({ headers, batches: Object.freeze(batches),
-    usersPart: usersPart?.path, users: Object.freeze(users), issues: Object.freeze(issues.map(issue => Object.freeze(issue))) });
+  return Object.freeze({ ...optionalField('headers', headers), batches: Object.freeze(batches),
+    ...optionalField('usersPart', usersPart?.path), users: Object.freeze(users), issues: Object.freeze(issues.map(issue => Object.freeze(issue))) });
 }

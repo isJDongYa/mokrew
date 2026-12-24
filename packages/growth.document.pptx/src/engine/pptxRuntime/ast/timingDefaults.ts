@@ -35,10 +35,14 @@ export function effectivePptxTimingValue<K extends TimingKind, A extends keyof t
   return authored ?? defaults[kind][name];
 }
 
+function isTimingKind(kind: string): kind is TimingKind {
+  return Object.hasOwn(defaults, kind);
+}
+
 export function effectivePptxTimingAttributes(kind: string, attributes: readonly Authored[]): PptxTimingValues | undefined {
-  if (!Object.hasOwn(defaults,kind)) return undefined;
+  if (!isTimingKind(kind)) return undefined;
   const result: Record<string,Resolution> = {};
-  for (const [name,fallback] of Object.entries(defaults[kind as TimingKind])) {
+  for (const [name,fallback] of Object.entries(defaults[kind])) {
     const explicit = attributes.find(attr => !attr.name.namespaceUri && attr.name.localName === name);
     result[name] = Object.freeze(explicit
       ? { value: explicit.value, source: 'explicit' }

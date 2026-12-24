@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { parseXlsxCellRangeReference } from './cellReference.js';
 import { verifiedCompactRows } from '../compatibility/compactRows.js';
 import { cacheItem, type PivotValue, type CacheField, type TableField, type Axis, type Area, type Sheet,
@@ -40,6 +40,7 @@ function findTable(catalog: Catalog, sheets: Iterable<Sheet, void, void>, areas:
         first.row - 2, first.column + 2 * (location.columnPageCount ?? 1) - 1));
     if (isInside) return { table: { ...table, location: table.location }, sheetId, range };
   }
+  return undefined;
 }
 
 function decodeAxis(axis: Axis | undefined, fields: readonly TableField[], cache: readonly CacheField[], dateSystem: DataSystem): Coordinate[] | undefined {
@@ -68,7 +69,7 @@ function decodeAxis(axis: Axis | undefined, fields: readonly TableField[], cache
       if (variants.length) values.set(field, variants);
     }
     if (!hidden) decoded.push({ position, values,
-      measure: dimensions.includes(-2) ? item.dataField ?? indexes[measureSlot] : item.dataField });
+      ...optionalField('measure', dimensions.includes(-2) ? item.dataField ?? indexes[measureSlot] : item.dataField) });
   }
   return decoded;
 }

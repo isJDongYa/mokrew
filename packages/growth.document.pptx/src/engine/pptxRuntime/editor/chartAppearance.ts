@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { pptxChartTypes, pptxChartRestriction, pptxChartPreview } from '@mokrew/pptx-shared/pptx-chart-types';
 import {
   canUsePptxLogScale, newPptxChartSeriesFilter, validChartStyle, PPTX_CHART_DATA_TABLE_FLAGS, PPTX_CHART_LABEL_FLAGS, PPTX_CHART_LEGEND_POSITIONS,
@@ -25,20 +25,20 @@ import { chartAxisIdRepair, validChartAxisId } from '../ast/chartAxisIds.js';
 type ChartDrawing = Readonly<{
   type: string;
   chartType: string;
-  plotOptions?: import('../presentationTypes.js').PresentationDrawing['plotOptions'];
+  plotOptions?: NonNullable<import('../presentationTypes.js').PresentationDrawing['plotOptions']>;
   title?: string;
   titleFormula?: string;
   canChangeChartType?: boolean;
-  compatibility?: import('../presentationTypes.js').PresentationDrawing['compatibility'];
+  compatibility?: NonNullable<import('../presentationTypes.js').PresentationDrawing['compatibility']>;
   chartAppearance?: PptxChartAppearance;
   seriesFilter?: PptxChartSeriesFilter;
-  plots?: import('../presentationTypes.js').PresentationDrawing['plots'];
+  plots?: NonNullable<import('../presentationTypes.js').PresentationDrawing['plots']>;
   axes?: readonly PptxChartValueAxis[];
   plotAxisIds?: readonly string[];
   series: readonly import('./chartSeries.js').Series[];
 }>;
 
-export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxChartAppearanceCommand, themeColors: Readonly<Record<string,string>> = {}) {
+export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxChartAppearanceCommand, themeColors: Readonly<Record<string,string | undefined>> = {}) {
   // A source ID may be negative. It is a selector, not a new definition.
   // Existing documents can still edit such an axis without rewriting its ID.
   if ('axisId' in command && command.axisId !== undefined && !validChartAxisId(command.axisId)
@@ -51,7 +51,7 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
     const replacements = new Map(mapping.map(({from, to}) => [from, to]));
     const replace = (id: string) => replacements.get(id) ?? id;
     const axes = Object.freeze(drawing.axes.map(axis => Object.freeze({ ...axis,
-      id: replace(axis.id), crossAxisId: axis.crossAxisId && replace(axis.crossAxisId) })));
+      id: replace(axis.id), ...optionalField('crossAxisId', axis.crossAxisId && replace(axis.crossAxisId)) })));
     const remap = (ids: readonly string[]) => Object.freeze(ids.map(replace));
     const appearance = drawing.chartAppearance;
     const targets = appearance?.axisTitleTargets;
@@ -96,7 +96,7 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
         ...appearance.axisTitleTargets, [axis]:Object.freeze({ id, textEditable:true }),
       }), axisTitleLayouts: Object.freeze({ ...appearance.axisTitleLayouts, [axis]:undefined }) } : {}),
     }) : appearance;
-    return { drawing:Object.freeze({ ...drawing, axes, chartAppearance:update }),
+    return { drawing:Object.freeze(omitUndefined({ ...drawing, axes, chartAppearance:update })),
       edit:Object.freeze({ kind:'chartAxisTitle' as const, slideId:command.slideId, shapeId:command.shapeId,
         axis, axisId:id, text:display || null }) };
   }
@@ -126,7 +126,10 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
   }
   const appearance = drawing.chartAppearance;
   const target = { slideId: command.slideId, shapeId: command.shapeId };
-  const finish = (edit: PptxChartAppearanceEdit, chartAppearance: PptxChartAppearance, changes: Partial<ChartDrawing> = {}) => ({
+  const finish = (edit: PptxChartAppearanceEdit, chartAppearance: PptxChartAppearance, changes: Omit<Partial<ChartDrawing>, 'titleFormula' | 'compatibility'> & {
+    titleFormula?: string | undefined;
+    compatibility?: ChartDrawing['compatibility'];
+  } = {}) => ({
     edit: Object.freeze(edit),
     drawing: Object.freeze({ ...drawing, ...changes, chartAppearance: Object.freeze(chartAppearance) }),
   });
@@ -145,7 +148,7 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
         return { edit:Object.freeze({ ...target, kind:'chartPlotType' as const, chartType }),
           drawing:Object.freeze({ ...preview, compatibility,
             ...newPptxChartSeriesFilter(String(preview.chartType), isList(preview.series) ? preview.series.length : 0,
-              !appearance.canFilterSeries, preview.direction === 'bar') }) as ChartDrawing };
+              !appearance.canFilterSeries, preview.direction === 'bar') }) };
       }
       const newPlot = chartType === 'bar' ? 'column' : 'line';
       const compatibility = convertedChartCompatibility(drawing, chartType);
@@ -164,7 +167,8 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
       const layout = command.mode === 'compact' ? PPTX_COMPACT_CHART_LAYOUT : null;
       const { layout: previous, ...others } = appearance;
       if (layout === null && !previous || layout && previous
-        && Object.entries(layout).every(([field, value]) => previous[field as keyof typeof previous] === value)) return undefined;
+        && (['target', 'xMode', 'yMode', 'wMode', 'hMode', 'x', 'y', 'width', 'height'] as const)
+          .every(field => previous[field] === layout[field])) return undefined;
       return finish({ ...target, kind: 'chartLayout', layout }, { ...others, ...(layout ? { layout } : {}) });
     }
     case 'presentation.setChartElementFill': {
@@ -178,7 +182,7 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
       }
       const paint = scheme ? Object.freeze({ scheme, ...(themeColors[scheme] ? { color:themeColors[scheme] } : {}) }) : undefined;
       const value = color?.toUpperCase();
-      const write = paint ? { scheme } : { color:value ?? null };
+      const write = paint ? { ...optionalField('scheme', scheme) } : { color:value ?? null };
       if ('area' in command) {
         if (!['area','plot'].includes(command.area)) throw new TypeError('Choose a chart area or plot area');
         const key = command.area === 'area' ? 'areaColor' : 'plotColor';
@@ -215,7 +219,7 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
         ...(seriesPaint ? {fillPaint:seriesPaint} : {}),
         ...(Object.keys(paints).length ? {pointPaints:Object.freeze(paints)} : {}),
         ...(Object.keys(colors).length ? { pointColors: Object.freeze(colors) } : {}) });
-      return finish({ ...target, kind: 'chartElementFill', seriesIndex, pointIndex, ...write }, {
+      return finish({ ...target, kind: 'chartElementFill', seriesIndex, ...optionalField('pointIndex', pointIndex), ...write }, {
         ...appearance, series: Object.freeze(appearance.series.map(series => series === current ? changed : series)),
       });
     }
@@ -327,7 +331,7 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
         throw new Error('PPTX chart series was not found');
       }
       const defaults = labelDefaults(appearance.labels);
-      const fields = Object.keys(labels) as (keyof typeof labels)[];
+      const fields = ['position', 'showValue', 'showSeries', 'showCategory', 'separator'] as const;
       const changed = (current: typeof appearance.labels, inherited = false) => {
         // A plot edit must reach conflicting series defaults. Keep inherited
         // fields implicit when the series has only point overrides or formatting.
@@ -347,11 +351,11 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
           throw new Error('PPTX chart series is ambiguous');
         }
         indices.push(item.index);
-        return Object.freeze({ ...item, labels: settings });
+        return Object.freeze(omitUndefined({ ...item, labels: settings }));
       });
       if (!plot && !indices.length) return undefined;
       return finish({ ...target, kind: 'chartLabels', plot, labels, defaults, series: Object.freeze(indices) },
-        { ...appearance, ...(plot && { labels: plotLabels }), series: Object.freeze(series) });
+        omitUndefined({ ...appearance, ...(plot && { labels: plotLabels }), series: Object.freeze(series) }));
     }
     case 'presentation.setChartPointLabel': {
       const current = appearance.series.filter(item => item.index === command.seriesIndex);
@@ -455,8 +459,8 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
       const { dataTable, hiddenDataTable, ...others } = appearance;
       if (!command.visible) return dataTable
         ? finish({ ...target, kind: 'chartDataTable', flags: null }, { ...others, hiddenDataTable: dataTable }) : undefined;
-      const values = (Object.fromEntries(PPTX_CHART_DATA_TABLE_FLAGS.map(flag => [flag, dataTable?.[flag] ?? hiddenDataTable?.[flag] ?? true]))) as Record<
-        keyof PptxChartDataTable, boolean>;
+      const initial = (flag: keyof PptxChartDataTable) => dataTable?.[flag] ?? hiddenDataTable?.[flag] ?? true;
+      const values = { horizontal: initial('horizontal'), vertical: initial('vertical'), outline: initial('outline'), keys: initial('keys') };
       const flags: Partial<typeof values> = {};
       for (const field of PPTX_CHART_DATA_TABLE_FLAGS) {
         const value = command[field];
@@ -470,6 +474,7 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
         { ...others, dataTable: Object.freeze(values) }) : undefined;
     }
   }
+  return undefined;
 }
 
 function validateChartText(value: string): string {

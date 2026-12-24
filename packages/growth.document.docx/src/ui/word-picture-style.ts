@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { object, numeric, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, object, numeric, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
@@ -72,7 +72,7 @@ export function pictureCamera(picture:Fields) {
 
 export function pictureStyleMenus(tools:OfficeTools,picture:Fields,readOnly:boolean,transparent?:()=>void) {
   const style=object(picture.pictureStyle);
-  const option=(caption:Caption,changes:Fields,checked?:boolean):MenuAction=>({
+  const option=(caption:Caption,changes:Fields,checked?:boolean):MenuAction=>omitUndefined({
     ...tools.item(caption,readOnly?undefined:{kind:'word.setImageProperties',drawingId:picture.drawingId,pictureStyle:changes}),checked,
   });
   const branch=(caption:Caption,children:MenuAction[]):MenuAction=>({label:tools.label(caption),run:()=>{},children});

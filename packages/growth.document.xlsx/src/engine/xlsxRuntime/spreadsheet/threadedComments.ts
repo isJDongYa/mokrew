@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
@@ -135,7 +136,7 @@ export function parseXlsxThreadedReview(entries: OoxmlArchiveEntries, context: {
             for (let i = replies.length - 1; i >= 0; i--) stack.push(itemAt(replies, i));
         }
         return Object.freeze({ id: context.stableSheetId + ':conversation:' + rootComment.id,
-            reference: placements.get(rootComment.id.toUpperCase()) ?? rootComment.reference, done: rootComment.done,
+            ...optionalField('reference', placements.get(rootComment.id.toUpperCase()) ?? rootComment.reference), done: rootComment.done,
             messages: Object.freeze(messages) });
     });
     if (seen.size !== comments.length) throw new Error('XLSX threaded comment parent cycle');

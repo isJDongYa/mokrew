@@ -55,6 +55,7 @@ function elementPage(document: PdfDocumentModel,element: PdfDictValue,pageNumber
             const childPage=type==='MCR' || type==='OBJR' ? firstPage(childDict) : children(tag(document,child),depth+1);
             if (childPage) return childPage;
         }
+        return undefined;
     }
     const direct=children(element,0);
     if (direct) return direct;
@@ -65,6 +66,7 @@ function elementPage(document: PdfDocumentModel,element: PdfDictValue,pageNumber
         seen.add(parent);
         parent=tag(document,parent.entries.P);
     }
+    return undefined;
 }
 
 export function snapshotPdfStructureDestination(document: PdfDocumentModel,value: PdfValue | undefined,pageNumbers: ReadonlyMap<string, number> | undefined,remote=false):{elementId?:string;fit:string;parameters:(number|null)[];elementRef?:string;role?:string;pageRef?:string;pageNumber?:number}|undefined {

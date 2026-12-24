@@ -27,6 +27,7 @@ const is=(n:Element,uri:string,name:string)=>n.name.namespaceUri===uri && n.name
 function one(parent:Element|undefined,uri:string,name:string) {
   const found=children(parent).filter(n=>is(n,uri,name));
   if(found.length===1)return found[0];
+  return undefined;
 }
 const value=(n:Element,key:string):string|undefined=>getOoxmlAttribute(n,'',key);
 const clean=(n:Element,allowed:string[])=>n.attributes.every(({name})=>
@@ -215,6 +216,7 @@ export function drawingExtensions(placement:Element|undefined,validPart:(id:stri
   if(!placement)return;
   const found=targets(placement,validPart);
   if(found.length)return found.map(t=>t.extension);
+  return undefined;
 }
 
 export function removeDrawingExtension(placement:Element,request:Extension,validPart:(id:string)=>boolean) {

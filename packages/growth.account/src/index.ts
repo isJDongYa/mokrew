@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { setTimeout as delay } from 'node:timers/promises';
 import { accountSiteOrigin, canonicalAccountOrigin } from '@mokrew/contracts/account';
 import type { AccountEvents, AccountIssue, AccountStatus, SavedAccount } from '@mokrew/contracts/account';
@@ -33,12 +34,12 @@ export class Account implements AccountEvents {
   private readonly listeners = new Set<() => void>();
   private readonly lifetime = new AbortController();
   private session = new AbortController();
-  private attempt?: Attempt;
+  private attempt: Attempt | undefined;
   private timer?: ReturnType<typeof setTimeout>;
-  private syncing?: Promise<AccountStatus>;
-  private access?: Pick<AccountTokens, 'expiresAt' | 'access'>;
+  private syncing: Promise<AccountStatus> | undefined;
+  private access: Pick<AccountTokens, 'expiresAt' | 'access'> | undefined;
   private offline = true;
-  private issue?: AccountIssue;
+  private issue: AccountIssue | undefined;
 
   constructor(private readonly store: Store, private readonly credentials: ManagedCredentialEnvironment,
     private readonly service?: AccountService) {
@@ -54,8 +55,8 @@ export class Account implements AccountEvents {
     const saved = this.saved();
     return {
       state: this.attempt ? 'authorizing' : saved ? this.offline ? 'offline' : 'signed-in' : 'signed-out',
-      website: this.service?.origin ?? canonicalAccountOrigin, profile: saved?.profile,
-      authorization: this.attempt?.grant?.authorization, issue: this.issue,
+      website: this.service?.origin ?? canonicalAccountOrigin, ...optionalField('profile', saved?.profile),
+      ...optionalField('authorization', this.attempt?.grant?.authorization), ...optionalField('issue', this.issue),
     };
   }
 

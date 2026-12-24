@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import {freezeXlsxTree} from '../ast/workbookAst.js';
 import {sha256Hex} from '@mokrew/document/metadata/sha256';
 import {parseXlsxFormula,visitXlsxFormula} from '@mokrew/document/xlsx/formula-language';
@@ -67,7 +68,7 @@ function readPart(entries:Archive,part:Part):RecordPart {
   if(!scripts.length)throw new Error('empty pythonScripts');
   const bytes=entries.get(part.partPath);
   if (!bytes)throw new Error('Missing XLSX Python part');
-  return {...part,sha256:sha256Hex(bytes),scripts,environment,formulas:[]};
+  return {...part,sha256:sha256Hex(bytes),scripts,...optionalField('environment', environment),formulas:[]};
 }
 
 type Node = ReturnType<typeof parseXlsxFormula>;

@@ -18,8 +18,6 @@ import { applyXlsxWorkbookStructureEdit } from './workbookEditor.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { applyXlsxWorksheetViewStateEdit } from './worksheetViewEditor.js';
 
-type WorksheetIdentity = { id: string; name: string; kind: string };
-
 export function applyXlsxChartDashboardEdit(entries: Map<string, Uint8Array>, edit: Record<string, unknown>): void {
   const { sheetId, range, name, chartType = 'bar' } = edit;
   if (typeof sheetId !== 'string' || typeof range !== 'string' || typeof name !== 'string') {
@@ -34,7 +32,7 @@ export function applyXlsxChartDashboardEdit(entries: Map<string, Uint8Array>, ed
   const height = end.row - start.row + 1;
   if (width * height > 10_000 || width > 33) throw new RangeError('A chart dashboard accepts up to 32 value columns and 10,000 source cells');
   if (chartType !== 'bar' && chartType !== 'line') throw new Error('Choose a column or line chart for the dashboard');
-  const sheets = parseXlsxWorkbookModel(entries).sheets as readonly WorksheetIdentity[];
+  const sheets = parseXlsxWorkbookModel(entries).sheets;
   const source = sheets.find(item => item.id === sheetId && item.kind === 'worksheet');
   if (!source) throw new Error('Dashboard source worksheet is missing');
   const sourceSheet = "'" + source.name.replaceAll("'", "''") + "'!";
@@ -55,7 +53,7 @@ export function applyXlsxChartDashboardEdit(entries: Map<string, Uint8Array>, ed
 
   const title = name.trim();
   applyXlsxWorkbookStructureEdit(entries, { kind: 'addSheet', name: title });
-  const destination = (parseXlsxWorkbookModel(entries).sheets as readonly WorksheetIdentity[]).find(item => item.name === title);
+  const destination = (parseXlsxWorkbookModel(entries).sheets).find(item => item.name === title);
   if (!destination) throw new Error('Missing XLSX chart dashboard worksheet');
   const prefix = sourceSheet + address(start.row, start.column);
   const sourceDescription = prefix + ':' + address(end.row, end.column);

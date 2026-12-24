@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { setOptionalField } from '@mokrew/contracts/field-values';
 import type {
   PdfDecodedTextRun, PdfRenderOpSnapshot, PdfFontDefinition, PdfMatrix, PdfPathState,
   PdfType3GlyphContext,
@@ -25,7 +26,7 @@ function restorePathState(target: PdfPathState, source: PdfPathState): void {
     target.pathOpen = source.pathOpen;
     target.currentPathPoint = source.currentPathPoint;
     target.currentSubpathStart = source.currentSubpathStart;
-    target.pendingClip = source.pendingClip;
+    setOptionalField(target, 'pendingClip', source.pendingClip);
 }
 export function appendPdfType3Glyphs(context: PdfType3GlyphContext, font: PdfFontDefinition, decoded: PdfDecodedTextRun, glyphHits?: import('../pdfTypes.js').PdfGlyphHits) {
     if (font.subtype !== 'Type3' || font.type3CharProcs.size === 0 || decoded.glyphs.length === 0) {
@@ -94,7 +95,7 @@ export function appendPdfType3Glyphs(context: PdfType3GlyphContext, font: PdfFon
                 context.textOperationState.textMatrix = previousTextMatrix;
                 context.textOperationState.textLineMatrix = previousTextLineMatrix;
                 context.textOperationState.textState = previousTextState;
-                context.textOperationState.inTextObject = previousInTextObject;
+                setOptionalField(context.textOperationState, 'inTextObject', previousInTextObject);
                 restorePathState(context.pathState, previousPathState);
                 context.renderOps.push({ type: 'restore' });
             }

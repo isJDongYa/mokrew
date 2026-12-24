@@ -8,7 +8,8 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, isObject, itemAt } from '@mokrew/contracts/field-values';
+
 import { isList } from '../spreadsheet/array.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetCellWritable, type SheetProtectionRanges } from '@mokrew/document/sheet-layout';
@@ -88,8 +89,10 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
   const groups: ConstraintGroup[] = [];
   let total = 0;
   for (const item of authored) {
-    const {left,op,right} = (item ?? {}) as {left?:unknown;op:Relation;right?:unknown};
-    if (!relations.has(op)) throw new Error('Select a valid constraint relation');
+    if (!isObject(item)) throw new Error('Select a valid constraint relation');
+    const {left,right} = item;
+    const op = [...relations].find(value=>value===item.op);
+    if (!op) throw new Error('Select a valid constraint relation');
     const leftCells = refs(fieldText(left,'Constraint range'),current,500);
     total += leftCells.length;
     if (total > 500) throw new Error('Solver supports up to 500 individual constraint cells');
@@ -102,7 +105,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
     const rightValue = fieldText(right,'Constraint limit');
     const rightCells = numberPattern.test(rightValue) ? [finiteText(rightValue,'Constraint limit')] : refs(rightValue,current,500);
     if (rightCells.length!==1 && rightCells.length!==leftCells.length) throw new Error('Constraint ranges must contain the same number of cells');
-    groups.push({op,rules:leftCells.map((left,index)=>({left,op,right:rightCells[rightCells.length===1?0:index]}))});
+    groups.push({op,rules:leftCells.map((left,index)=>({left,op,right:itemAt<Ref | number>(rightCells, rightCells.length===1?0:index)}))});
   }
 
   const zero = (offset = 0): Affine => ({offset,factors:variables.map(()=>0)});
@@ -181,7 +184,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
     if (rule.right && typeof rule.right!=='number') readRef(rule.right);
   }
   if (result.values.some(value=>!Number.isFinite(value) || request.nonnegative!==false && value< -1e-7)) return {status:'unverified'};
-  const options={references:[...references.values()],preserveUnavailable:false,skipDataTables:true,formulaEnvironment};
+  const options={references:[...references.values()],preserveUnavailable:false,skipDataTables:true,...optionalField('formulaEnvironment', formulaEnvironment)};
   const before=calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings ?? [],{...options,references:[[current.sheet.id,objective]]});
   const calculated=calculateXlsxModel(ast.workbook,modeled,ast.sharedStrings ?? [],options);
   const read=(ref:Ref)=>{

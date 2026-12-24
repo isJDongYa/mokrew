@@ -14,7 +14,7 @@ import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
 const pc = OOXML_NAMESPACE.powerpoint2013Command;
 const p = OOXML_NAMESPACE.presentationml;
-type Node = { kind: string; name: { namespaceUri: string; localName: string }; children: readonly Node[]; value?: string };
+type Node = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 const elements = (node: Node) => node.children.filter(item => item.kind === 'element');
 const hasText = (node: Node) => node.children.some(item => item.kind === 'text' && item.value?.trim());
 

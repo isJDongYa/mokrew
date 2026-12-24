@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxGridAxisMutationEdit, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode, XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
 import { controlChoice } from '../compatibility/controlHosts.js';
@@ -71,8 +71,8 @@ export function applyXlsxGridAxisMutationEdit(entries: Map<string, Uint8Array>, 
     assertInsertionDoesNotOverflow(model, edit);
     const refs=referenceTransform(edit,sheet.name);
     rebaseXlsxFormControls(entries,workbook,(value,owner)=>refs.formula(value,{transformUnqualified:owner.id===sheet.id}),model);
-    shiftVolatileDependencies(entries,workbook,sheet,edit as Parameters<typeof shiftVolatileDependencies>[3]);
-    rewriteXlsxAxisPivots(entries,workbook.advancedData,model,edit as Parameters<typeof rewriteXlsxAxisPivots>[3],inspection.profile.spreadsheetml);
+    shiftVolatileDependencies(entries,workbook,sheet,edit);
+    rewriteXlsxAxisPivots(entries,workbook.advancedData,model,edit,inspection.profile.spreadsheetml);
     removeSemanticsDeletedWithAxis(entries, edit, model);
     model = parseXlsxWorksheetModel(entries, edit.sheetId);
     const document = readXlsxPartTree(entries, sheet.partPath);
@@ -82,8 +82,8 @@ export function applyXlsxGridAxisMutationEdit(entries: Map<string, Uint8Array>, 
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
     }
     const root = itemAt(roots, 0);
-    retainXlsxRuleIdentities(root as Parameters<typeof retainXlsxRuleIdentities>[0], model);
-    rebaseDeletedRuleOrigins(root as Parameters<typeof rebaseDeletedRuleOrigins>[0],edit as Parameters<typeof rebaseDeletedRuleOrigins>[1]);
+    retainXlsxRuleIdentities(root, model);
+    if (edit.mutation === 'delete') rebaseDeletedRuleOrigins(root,{...edit,mutation:edit.mutation});
     const sheetData = selectedSheetData(root, inspection.profile.spreadsheetml);
     if (!sheetData)
         throw new Error(`XLSX worksheet has no sheetData: ${sheet.partPath}`);
@@ -133,14 +133,14 @@ function assertReorderScope(model: XlsxWorksheetModel,edit: XlsxGridAxisMutation
         const objects = [...model.comments, ...model.reviewConversations, ...model.hyperlinks];
         const scopes = [...model.dataValidations,...model.conditionalFormattingRules].flatMap(rule=>rule.ranges);
         for (const ref of [...objects.map(object=>object.reference), ...scopes]) {
-            if (!ref || !translatedAxisRange(ref,edit as Parameters<typeof translatedAxisRange>[1])) throw Object.assign(new Error('覆盖目标包含批注、链接或规则。'),
+            if (!ref || !translatedAxisRange(ref,edit)) throw Object.assign(new Error('覆盖目标包含批注、链接或规则。'),
                 {code:'XLSX_BOUND_OBJECT',range:ref});
         }
     }
     const splitAxis = edit.axis === 'row' ? 'ySplit' : 'xSplit';
     if (model.views.some(view => view.pane?.state.startsWith('frozen') && Number(view.pane[splitAxis]) >= first))
         throw new Error('重排范围包含冻结行列。');
-    if (model.autoFilter?.reference && intersects(model.autoFilter.reference) || model.tables.some(table => !translatedAxisRange(table.range,edit as Parameters<typeof translatedAxisRange>[1])))
+    if (model.autoFilter?.reference && intersects(model.autoFilter.reference) || model.tables.some(table => !translatedAxisRange(table.range,edit)))
         throw new Error('重排范围包含筛选区域或结构化表格。');
     if (model.mergedRanges.some(range => intersects(range.reference))
         || model.cells.some(cell => cell.formula && 'range' in cell.formula && cell.formula.range && intersects(cell.formula.range)))
@@ -240,7 +240,7 @@ function relocateDeletedFormulaMasters(sheetData: OoxmlXmlElement, namespaceUri:
 function rewriteWorksheetFormulaReferences(root: OoxmlXmlElement, spreadsheetNamespace: string, sheetName: string, edit: XlsxGridAxisMutationEdit): void {
     const {mutation,range} = referenceTransform(edit);
     visitFormulaElements(root, (element) => {
-        if (element.name.localName==='dataRefs') rewriteConsolidationSources(element as Parameters<typeof rewriteConsolidationSources>[0],sheetName,ref=>range(ref)?.reference);
+        if (element.name.localName==='dataRefs') rewriteConsolidationSources(element,sheetName,ref=>range(ref)?.reference);
         rewriteFormulaHost(element, text => rewriteXlsxFormulaGridReferences(text, mutation, {
             targetSheetName: sheetName, transformUnqualified: true,
         }));
@@ -300,8 +300,8 @@ function rewriteWorksheetRangeAnchors(root: OoxmlXmlElement, spreadsheetNamespac
         }
         cleanupCountedContainer(root, container, spreadsheetNamespace, 'dataValidation');
     }
-    rewriteRuleExtensionScopes(root as Parameters<typeof rewriteRuleExtensionScopes>[0],value=>transformSequenceOfReferences(value,edit));
-    for (const container of worksheetRulePayloads(root as Parameters<typeof worksheetRulePayloads>[0],'dataValidations')) {
+    rewriteRuleExtensionScopes(root,value=>transformSequenceOfReferences(value,edit));
+    for (const container of worksheetRulePayloads(root,'dataValidations')) {
         for (const rule of [...childOoxmlElements(container, XLSX_DATA_VALIDATION_X14_NAMESPACE, 'dataValidation')]) {
             const sqref = childOoxmlElements(rule, XLSX_DATA_VALIDATION_XM_NAMESPACE, 'sqref')[0];
             if (!sqref)
@@ -314,7 +314,7 @@ function rewriteWorksheetRangeAnchors(root: OoxmlXmlElement, spreadsheetNamespac
         }
         cleanupCountedNestedContainer(root, container, XLSX_DATA_VALIDATION_X14_NAMESPACE, 'dataValidation');
     }
-    const sparklineGroups = worksheetRulePayloads(root as Parameters<typeof worksheetRulePayloads>[0],'sparklineGroups');
+    const sparklineGroups = worksheetRulePayloads(root,'sparklineGroups');
     for (const groups of [...sparklineGroups]) {
         for (const group of [...childOoxmlElements(groups, XLSX_DATA_VALIDATION_X14_NAMESPACE, 'sparklineGroup')]) {
             const sparklines = childOoxmlElements(group, XLSX_DATA_VALIDATION_X14_NAMESPACE, 'sparklines')[0];
@@ -394,7 +394,7 @@ function rewriteCustomSheetViewAnchors(root: OoxmlXmlElement, spreadsheetNamespa
         if (selection) {
             const rawRanges = getOoxmlAttribute(selection, undefined, 'sqref') ?? 'A1';
             const original = worksheetSelection({
-                activeCell: getOoxmlAttribute(selection, undefined, 'activeCell'),
+                ...optionalField('activeCell', getOoxmlAttribute(selection, undefined, 'activeCell')),
                 activeCellId: Number(getOoxmlAttribute(selection, undefined, 'activeCellId') ?? '0'),
                 ranges: rawRanges.trim().split(/\s+/u),
             }, true);
@@ -478,8 +478,8 @@ function rewriteSortStateAnchors(sortState: OoxmlXmlElement, spreadsheetNamespac
         else if (transformed.reference!==key)
             setOoxmlAttribute(condition, ooxmlName('', 'ref', ''), transformed.reference);
     }
-    rebaseSortAlternates(sortState as Parameters<typeof rebaseSortAlternates>[0],spreadsheetNamespace,ref=>transformAnchorReference(ref,edit)?.reference);
-    rebaseRichSort(sortState as Parameters<typeof rebaseRichSort>[0],spreadsheetNamespace,ref=>transformAnchorReference(ref,edit)?.reference);
+    rebaseSortAlternates(sortState,spreadsheetNamespace,ref=>transformAnchorReference(ref,edit)?.reference);
+    rebaseRichSort(sortState,spreadsheetNamespace,ref=>transformAnchorReference(ref,edit)?.reference);
     return true;
 }
 function rewriteWorksheetReviewAnchors(root: OoxmlXmlElement, spreadsheetNamespace: string, edit: XlsxGridAxisMutationEdit): void {
@@ -516,7 +516,7 @@ function rewriteWorksheetReviewAnchors(root: OoxmlXmlElement, spreadsheetNamespa
             root.children.splice(root.children.indexOf(cellWatches), 1);
         }
     }
-    rebaseReviewScopes(root as Parameters<typeof rebaseReviewScopes>[0],refs=>transformSequenceOfReferences(refs.join(' '),edit));
+    rebaseReviewScopes(root,refs=>transformSequenceOfReferences(refs.join(' '),edit));
 }
 function booleanXmlAttribute(element: OoxmlXmlElement, name: string): boolean {
     const value = getOoxmlAttribute(element, undefined, name);
@@ -670,7 +670,7 @@ function referenceTransform(edit: XlsxGridAxisMutationEdit,targetSheetName?: str
         start: edit.start,
         count: edit.count,
         ...(edit.mutation === 'move' ? { before:edit.before,overwrite:edit.overwrite } : {}),
-    },{targetSheetName});
+    },{...optionalField('targetSheetName', targetSheetName)});
 }
 function vmlChildText(parent: OoxmlXmlElement, localName: string): string | undefined {
     const child = childOoxmlElements(parent, parent.name.namespaceUri, localName)[0];
@@ -767,7 +767,7 @@ export function rewriteDrawingAnchors(entries: Map<string, Uint8Array>, model: X
 }
 export function rewriteTableAxisParts(entries: Map<string, Uint8Array>, model: XlsxWorksheetModel, namespace: string, edit: XlsxGridAxisMutationEdit) {
     for (const table of model.tables) {
-        if (edit.orthogonal && translatedAxisRange(table.range,edit as Parameters<typeof translatedAxisRange>[1]) === table.range) continue;
+        if (edit.orthogonal && translatedAxisRange(table.range,edit) === table.range) continue;
         const before = parseXlsxCellRangeReference(table.range);
         const after = transformAnchorReference(table.range, edit);
         if (!after || before.reference === after.reference) continue;
@@ -814,7 +814,7 @@ export function rewriteTableAxisParts(entries: Map<string, Uint8Array>, model: X
     }
 }
 function rewriteCrossPartFormulaReferences(entries: Map<string, Uint8Array>, workbook: ReturnType<typeof parseXlsxWorkbookModel>, sheet: ReturnType<typeof parseXlsxWorkbookModel>['sheets'][number], spreadsheetNamespace: string, edit: XlsxGridAxisMutationEdit): void {
-    const targetSheetIndex = workbook.sheets.indexOf(sheet as typeof workbook.sheets[number]);
+    const targetSheetIndex = workbook.sheets.indexOf(sheet);
     const owners = relatedFormulaOwners(entries, new Map(workbook.sheets.map((item) => [item.partPath,item.name])));
     const {mutation,range} = referenceTransform(edit);
     const passive=detachedFormulaParts(entries);
@@ -826,7 +826,7 @@ function rewriteCrossPartFormulaReferences(entries: Map<string, Uint8Array>, wor
         let changed = false;
         visitFormulaElements(document, (element) => {
             if (element.name.localName==='dataRefs') {
-                changed = rewriteConsolidationSources(element as Parameters<typeof rewriteConsolidationSources>[0],sheet.name,ref=>range(ref)?.reference) || changed;
+                changed = rewriteConsolidationSources(element,sheet.name,ref=>range(ref)?.reference) || changed;
             }
             const scope = partPath === workbook.partPath && element.name.namespaceUri === spreadsheetNamespace && element.name.localName === 'definedName'
                 ? getOoxmlAttribute(element, undefined, 'localSheetId')?.trim() : undefined;

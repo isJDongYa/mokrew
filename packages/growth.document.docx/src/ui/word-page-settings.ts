@@ -11,7 +11,7 @@
 import { cloneWordElement } from './word-dom.js';
 import { wordMenuBranch } from './word-native-menu.js';
 import type { WordWorkbench } from './word-workbench.js';
-import { itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { cm, pts, changes, flag, openWordSettings, opt, unit, wordCentimeters, wordLauncher, type Field, type Values } from './word-settings.js';
 
@@ -409,7 +409,7 @@ export function wordPageControls(view:WordWorkbench, sections:Fields[], id:strin
   const button = tools.menu(['分栏','Columns'],'columns-2',enabled ? [
     ...presets.map(([key,caption])=>({
       label:tools.label(caption),checked:key===preset,
-      disabled:blocked,disabledReason:unavailable,
+      disabled:blocked,...optionalField('disabledReason', unavailable),
       sample:()=>{
         const preview=document.createElement('span');
         preview.className='word-column-preset';
@@ -426,9 +426,10 @@ export function wordPageControls(view:WordWorkbench, sections:Fields[], id:strin
         const patch={columns:presetColumns(key,available,spacing,columns.separator===true)};
         const command = selection ? selectedLayout?.(patch) : {kind:'word.setSectionLayout',sectionId:id,...patch};
         if (command) return tools.dispatch(command);
+        return undefined;
       }),
     })),
-    {label:tools.label(['更多分栏','More columns']),separated:true,disabled:blocked,disabledReason:unavailable,run:()=>open(button,true)},
+    {label:tools.label(['更多分栏','More columns']),separated:true,disabled:blocked,...optionalField('disabledReason', unavailable),run:()=>open(button,true)},
   ]:[],false,'position');
   const presetsCm:[Caption,number,number][]=[
     [['普通','Normal'],2.54,3.18],[['窄','Narrow'],1.27,1.27],[['适中','Moderate'],2.54,1.91],[['宽','Wide'],2.54,5.08],

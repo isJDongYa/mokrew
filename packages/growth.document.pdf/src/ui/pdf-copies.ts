@@ -22,7 +22,7 @@ import type { PdfOutputHost } from './pdf-output.js';
 import type { mountPdfReader } from './pdf-reader.js';
 
 type CopyHost = PdfOutputHost & {
-  readonly document?: { mode: 'read' | 'edit' };
+  readonly document?: { mode: 'read' | 'edit' } | undefined;
   readonly reader?: ReturnType<typeof mountPdfReader>;
   showReviewAnnotation(annotation: Fields): void;
 };
@@ -107,7 +107,7 @@ export function createPdfCopies(host: CopyHost) {
     const { marks, hasLayers } = readRedactions(options);
     const filename = copy.stem + '-redacted.pdf';
     showPdfRedactedCopy(app, marks, { page, annotationId },
-      { name: copy.name, revision: copy.revision, filename, hasLayers }, copy.signal, async (markIds, cancel) => {
+      { name: copy.name, revision: copy.revision, filename, ...(hasLayers !== undefined && { hasLayers }) }, copy.signal, async (markIds, cancel) => {
         const plan = await copy.read({ view: 'redaction-plan', markIds }, cancel);
         if (plan.stage !== 'planned') throw new Error(local(changed));
         return list(plan.coverage);

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField, omitUndefined } from '@mokrew/contracts/field-values';
 import type { AxisEdit, BoundWorksheet, PreviewSheet, SpreadsheetSnapshot, XlsxWorksheetCellModel, XlsxWorksheetColumnRangeModel } from '../spreadsheet/spreadsheetTypes.js';
 import { assertAvailableSheetName } from '../spreadsheet/workbookEditor.js';
 import { rewriteXlsxFormulaSheetReference } from '../spreadsheet/formulaReferences.js';
@@ -180,8 +181,8 @@ function projectSheet(view: PreviewSheet, sheet: Sheet, local: boolean, transfor
         (['ranges','formula1','formula2','formulas'] as const).filter(k=>k in rule).map(k=>[k,rule[k]]))});
     });
   };
-  const next = {...view,rows,dataValidations:updateRules(view.dataValidations,sheet.dataValidations),
-    conditionalFormattingRules:updateRules(view.conditionalFormattingRules,sheet.conditionalFormattingRules)};
+  const next = {...view,rows,...optionalField('dataValidations', updateRules(view.dataValidations,sheet.dataValidations)),
+    ...optionalField('conditionalFormattingRules', updateRules(view.conditionalFormattingRules,sheet.conditionalFormattingRules))};
   if (local) {
     const {maxRow,maxColumn} = gridExtent(sheet.cells,sheet.mergedRanges);
     next.maxRow = Math.max(maxRow,sheet.rows.at(-1)?.index ?? 0);
@@ -260,7 +261,7 @@ function applyTransform(ast: SpreadsheetSnapshot,edit: AxisEdit,transform: Trans
         if (source.relationshipId!==undefined || source.sheet?.toLowerCase()!==target.name.toLowerCase()) return source;
         if (name) return Object.freeze({...source,sheet:name});
         const ref=source.ref && transform.range(source.ref).reference;
-        return ref===source.ref ? source : Object.freeze({...source,ref});
+        return ref===source.ref ? source : Object.freeze(omitUndefined({...source,ref}));
       });
       if (refs!==sheet.dataConsolidate.refs) updated=Object.freeze({...updated,
         dataConsolidate:Object.freeze({...sheet.dataConsolidate,refs}),meta:markXlsxNodeEdited(sheet.meta)});

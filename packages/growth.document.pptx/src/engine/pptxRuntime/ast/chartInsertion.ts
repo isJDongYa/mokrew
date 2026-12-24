@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { pptxSeriesColors } from '@mokrew/pptx-shared/pptx-chart-types';
 import { posix } from 'node:path';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -59,7 +60,7 @@ export function createPptxChartDrawing(insertion: PptxChartInsertion) {
         [xy ? 'xValues' : 'categories']: withChartCache({ kind: xy || chartType === 'stock' ? 'numRef' : 'strRef',
           formula: refs.categories }, item.categories),
         [xy ? 'yValues' : 'values']: withChartCache({ kind: 'numRef', formula: refs.values }, item.values),
-        ...(item.bubbleSizes ? { bubbleSizes: withChartCache({ kind: 'numRef', formula: refs.bubbleSizes }, item.bubbleSizes) } : {}),
+        ...(item.bubbleSizes ? { bubbleSizes: withChartCache({ kind: 'numRef', ...optionalField('formula', refs.bubbleSizes) }, item.bubbleSizes) } : {}),
       }),
     });
   }));
@@ -91,7 +92,7 @@ export function createPptxChartDrawing(insertion: PptxChartInsertion) {
       kind: 'embedded', relationshipId: workbookRelationshipId, partPath: workbookPart,
     }),
     ...newPptxChartSeriesFilter(chartType, series.length, !!seed.strict, seed.direction === 'bar'),
-    chartAppearance: appearance, ...axes, series, editableData: true, canChangeChartType: convertible,
+    ...(appearance ? { chartAppearance: appearance } : {}), ...axes, series, editableData: true, canChangeChartType: convertible,
     ...(chartType==='area' || options.radarStyle==='filled' ? {
       seriesPaints:Object.freeze(Object.fromEntries(series.map(({index})=>[index,
         Object.freeze({ color:'#'+pptxSeriesColors[index % pptxSeriesColors.length] })]))),

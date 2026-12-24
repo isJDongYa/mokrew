@@ -23,10 +23,10 @@ export type SelectionHost = {
   ribbon: HTMLElement;
   app: Workbench;
   host: HTMLElement;
-  readonly document?: { id: string; revision: number; mode: string; format: string; cursor: number };
-  readonly selection?: SheetSelection;
-  readonly grid?: Pick<ReturnType<typeof mountSheetView>, 'selectionAnchor' | 'focus' | 'setPainter' | 'offerPainterChoice' | 'offerFillChoice' | 'locate' | 'trace' | 'hasDraft' | 'selectCellsByCondition'>;
-  readonly signal?: AbortSignal;
+  readonly document: { id: string; revision: number; mode: string; format: string; cursor: number } | undefined;
+  readonly selection: SheetSelection | undefined;
+  readonly grid: Pick<ReturnType<typeof mountSheetView>, 'selectionAnchor' | 'focus' | 'setPainter' | 'offerPainterChoice' | 'offerFillChoice' | 'locate' | 'trace' | 'hasDraft' | 'selectCellsByCondition'> | undefined;
+  readonly signal: AbortSignal | undefined;
   readonly workbook: Fields;
   readonly pending: Promise<unknown>;
   sheets(): Fields[];
@@ -38,10 +38,10 @@ export type SelectionHost = {
 };
 
 export type WorkbookContext = SelectionHost & {
-  readonly document?: NonNullable<SelectionHost['document']> & {
+  readonly document: (NonNullable<SelectionHost['document']> & {
     name: string; path?: string; shared?: boolean; clipboardVersion?: string;
-  };
-  readonly grid?: ReturnType<typeof mountSheetView>;
+  }) | undefined;
+  readonly grid: ReturnType<typeof mountSheetView> | undefined;
   readonly remoteRevision: number;
   lifetime: AbortSignal;
   tab: Tab;

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { setOptionalField, omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
 import type { Workspaces } from '@mokrew/contracts/catalog';
 import type { Operations } from '@mokrew/contracts/operations';
@@ -50,7 +51,7 @@ export class Resources {
     const name = string(args.name, '文件名');
     if (typeof args.base64 !== 'string') throw new Error('附件需要字节内容');
     const workspace = optionalString(args.workspace, '工作区');
-    const asset = this.create(name, Buffer.from(args.base64, 'base64'), { workspaceId: workspace ? this.workspaces.workspace(workspace).id : undefined },
+    const asset = this.create(name, Buffer.from(args.base64, 'base64'), { ...(workspace && { workspaceId: this.workspaces.workspace(workspace).id }) },
       mimeOf(name), undefined, { mediaOrigin: 'reference' });
     return this.describe(asset.id);
   }
@@ -60,7 +61,7 @@ export class Resources {
     const path = this.files.realpathSync(choice);
     if (inside(this.store.directory, path)) throw new Error('运行端数据目录使用专用的访问动作');
     const workspace = optionalString(args.workspace, '工作区');
-    const scope = { workspaceId: workspace ? this.workspaces.workspace(workspace).id : undefined };
+    const scope = { ...(workspace ? { workspaceId: this.workspaces.workspace(workspace).id } : {}) };
     return this.describe(this.addPath(path, scope).id);
   }
   stream(id: string, signal: AbortSignal, range?: string) {
@@ -97,7 +98,7 @@ export class Resources {
         oldest.value.clear();
       }
       const {workspaceId,sessionId}=scope;
-      const asset:Resource={id,name:basename(name),mime,file:'memory-'+id,workspaceId,sessionId};
+      const asset:Resource=omitUndefined({id,name:basename(name),mime,file:'memory-'+id,workspaceId,sessionId});
       const buffer=Buffer.from(bytes);
       const clear=()=>{
         if(!this.transientResources.delete(id)) return;
@@ -105,13 +106,13 @@ export class Resources {
         buffer.fill(0);
         lifetime.removeEventListener('abort',clear);
       };
-      this.transientResources.set(id,{asset,bytes:buffer,clear,detail:scope.accessCheck});
+      this.transientResources.set(id,{asset,bytes:buffer,clear,...optionalField('detail', scope.accessCheck)});
       this.transientBytes+=buffer.length;
       lifetime.addEventListener('abort',clear,{once:true});
       return asset;
     }
     const key = createHash('sha256').update(bytes).digest('hex');
-    const asset: Resource = { id, name: basename(name), mime, file: key, sourcePath, workspaceId: scope.workspaceId, sessionId: scope.sessionId, ...media,
+    const asset: Resource = { id, name: basename(name), mime, file: key, ...(sourcePath !== undefined && { sourcePath }), ...optionalField('workspaceId', scope.workspaceId), ...optionalField('sessionId', scope.sessionId), ...media,
       ...(media ? { size: bytes.byteLength } : {}) };
     const file = this.store.resourceFile(key);
     if (!this.files.existsSync(file)) {
@@ -193,7 +194,7 @@ export class Resources {
     return this.create(basename(path), this.files.readFileSync(path), scope, mimeOf(path), path, { mediaOrigin: 'reference' });
   }
   movedIn(state: State, from: string, to: string, project: (path?: string) => string | undefined): void {
-    for (const asset of state.resources) asset.sourcePath = project(asset.sourcePath);
+    for (const asset of state.resources) setOptionalField(asset, 'sourcePath', project(asset.sourcePath));
     (state.fileMoves ??= []).push({ revision: state.revision + 1, from, to });
   }
   get(id: string, scope?: ResourceScope, context?: ToolContext): Resource {
@@ -211,7 +212,7 @@ export class Resources {
   }
   prepareRead(args: Record<string, unknown>, context: ToolContext): PreparedTool {
     const id = string(args.resource, '资源 ID');
-    const scope = { workspaceId: context.session.workspaceId, sessionId: context.session.id };
+    const scope = { ...optionalField('workspaceId', context.session.workspaceId), sessionId: context.session.id };
     const source=this.get(id, scope, context);
     if(source.mime==='application/pdf' || documentFormat(source.name)==='pdf') {
       throw new Error('请通过 document_open 和 document_read 读取 PDF 附件。');

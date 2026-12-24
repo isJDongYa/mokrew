@@ -90,4 +90,5 @@ function findIcon(elements: readonly IconShape[], id: string): IconShape | undef
     const nested = element.children && findIcon(element.children, id);
     if (nested) return nested;
   }
+  return undefined;
 }

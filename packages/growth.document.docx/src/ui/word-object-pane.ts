@@ -110,7 +110,7 @@ function wordObjectPane(items: WordObjectItem[], selected: string | undefined, o
     const row = list.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-word-object]');
     const item = row && rows.get(row);
     drag.row?.removeAttribute('data-word-object-drop');
-    drag.row = undefined;
+    delete drag.row;
     if (!row || !item || item.id === drag.item.id || item.plane !== drag.item.plane) return;
     const rect = row.getBoundingClientRect();
     drag.above = event.clientY < rect.top + rect.height / 2;
@@ -152,7 +152,7 @@ export function renderWordObjects(options: {
   const items: WordObjectItem[] = [...wordPictures, ...wordGraphics].map(([id, drawing]) => {
     const anchor = obj(drawing.anchor);
     return { id, name: text(drawing.name) || text(drawing.alt) || local(['对象', 'Object']) + ' ' + id,
-      layer: number(anchor.relativeHeight), plane: drawing.placement === 'floating' ? anchor.behindText === true ? 'behind' : 'front' : undefined,
+      layer: number(anchor.relativeHeight), ...(drawing.placement === 'floating' ? {plane:anchor.behindText === true ? 'behind' as const : 'front' as const} : {}),
       hidden: drawing.hidden === true, locked: anchor.locked === true };
   });
   const planeOrder = { front: 0, behind: 2 } as const;
@@ -190,7 +190,7 @@ export function renderWordObjects(options: {
       object.focus({ preventScroll: true });
     },
     visibility: item => update(item.id, { hidden: !item.hidden }),
-    reorder: permitted ? (id, target, above) => update(id, { layerTarget: target, layerPosition: above ? 'above' : 'below' }) : undefined,
+    ...(permitted ? {reorder:(id, target, above) => update(id, { layerTarget: target, layerPosition: above ? 'above' : 'below' })} : {}),
   });
   inspector.replaceChildren(list);
   list.querySelector<HTMLElement>('[data-word-object-active="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });

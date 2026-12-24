@@ -59,7 +59,7 @@ export function wordLogicalGrid(table:Table) {
   return grid;
 }
 
-export function checkWordGridEdit(table:Table, command:Record<string,unknown>) {
+export function checkWordGridEdit(table:Table, command:import('../wordTypes.js').WordDocumentEditCommand) {
   const {slots,problems} = wordLogicalGrid(table);
   const first = problems[0];
   if (first) throw Object.assign(new Error('DOCX table '+table.id+' row '+first.row+' column '+first.column+

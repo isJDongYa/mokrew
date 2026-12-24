@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { animationPresets } from './slide-animation-pane.js';
 
@@ -36,7 +36,7 @@ export function animationRemoval(tools:OfficeTools,slides:Fields[],current:Field
         const options=animationPresets.filter(([name])=>list.some(({effect})=>effect.preset===name))
           .map(([value,label])=>({value,label:local(label)}));
         tools.app.form(position,[
-          {id:'scope',label:local(['删除范围','Remove from']),value:choices[0]?.value,
+          {id:'scope',label:local(['删除范围','Remove from']),...optionalField('value', choices[0]?.value),
             options:choices.map(({value,label,entries})=>({value,label:label+' ('+entries.length+')'}))},
           ...scope?[]:[{id:'effect',label:local(['指定效果','Effect']),value:'*',
             options:[{value:'*',label:local(['全部效果','All effects'])},...options]}],

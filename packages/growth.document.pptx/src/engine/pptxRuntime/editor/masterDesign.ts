@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, isList } from '@mokrew/contracts/field-values';
 import type {DesignPart} from '../presentation/presentationModel.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot, PresentationTheme } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
@@ -75,7 +75,7 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
       const fill = command.background === null ? null : normalizeSlideBackground(color ? { ...command.background, color } : command.background);
       const background = fill ? Object.freeze({ kind: 'properties', fill }) : undefined;
       if (isDeepStrictEqual(background, target.background)) return unchanged(ast);
-      const patch = { background, themeSource: Object.freeze({ useMasterMapping: false, ...target.themeSource, background: undefined }) };
+      const patch = omitUndefined({ background, themeSource: Object.freeze(omitUndefined({ useMasterMapping: false, ...target.themeSource, background: undefined })) });
       const nextLayouts = isLayout && layout ? replaceLayout(Object.freeze({ ...layout, ...patch })) : layouts;
       const nextMasters = !isLayout && master ? replaceMaster(Object.freeze({ ...master, ...patch })) : masters;
       const slides = Object.freeze(presentation.slides.map((slide: PresentationSlide) => {
@@ -91,7 +91,7 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
       }));
       return finish(ast, { layouts: nextLayouts, masters: nextMasters, slides },
         [{ kind: 'property', nodeId: 'pptx:design:' + target.partPath, property: 'background',
-          before: target.background, after: background }], { ...command, background: fill }, plan);
+          ...optionalField('before', target.background), ...optionalField('after', background) }], { ...command, background: fill }, plan);
     }
     case 'presentation.addSlideMaster':
     case 'presentation.duplicateSlideMaster': {
@@ -131,8 +131,8 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
         const declaration = declarations[index];
         if (!declaration) throw new Error('Missing PPTX layout declaration');
         const { partPath, relationshipId, id } = declaration;
-        const layoutTheme = from.theme && theme ? copyPptxThemeProjection(from.theme, { partPath: theme.partPath }) : from.theme;
-        return withLayoutProjection(Object.freeze({ ...from, partPath, relationshipId, id, theme: layoutTheme }), nextMaster);
+        const layoutTheme = from.theme && theme ? copyPptxThemeProjection(from.theme, { ...optionalField('partPath', theme.partPath) }) : from.theme;
+        return withLayoutProjection(Object.freeze(omitUndefined({ ...from, partPath, relationshipId, id, theme: layoutTheme })), nextMaster);
       }) : [blankLayout(nextMaster, declarations[0], 'Blank', 'blank', plan)];
       const clonedStyles = { ...ast.textInheritance?.parts };
       const identities = { ...ast.masterDesignIdentities };
@@ -300,6 +300,7 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
     case 'presentation.resetSlidePlaceholders':
       return resetSlidePlaceholders(ast, command);
   }
+  return undefined;
 }
 
 export function newPptxDesignPlan(ast: PresentationSnapshot) {
@@ -488,7 +489,7 @@ function defaultTheme(partPath: string) {
     colors: Object.freeze(Object.fromEntries(Object.entries(PPTX_DEFAULT_DESIGN_COLORS).map(([role, value]) => [role, '#' + value]))),
     fonts: Object.freeze(Object.fromEntries(PPTX_DESIGN_FONT_FIELDS.map(field => [field, field.endsWith('Latin') ? 'Arial' : '']))),
     supplementalFonts: Object.freeze({ major: Object.freeze({}), minor: Object.freeze({}) }), colorVariants: EMPTY,
-    effectStyles: Object.freeze([1, 2, 3].map(index => Object.freeze({ index, effects: EMPTY, appearance3d: undefined }))),
+    effectStyles: Object.freeze([1, 2, 3].map(index => Object.freeze(omitUndefined({ index, effects: EMPTY, appearance3d: undefined })))),
   });
 }
 
@@ -525,12 +526,12 @@ function editMasterFonts(ast: PresentationSnapshot, command: PresentationEdit, m
   const fonts = Object.freeze(values);
   const shared = isPptxThemeShared(ast, theme.partPath, master.partPath);
   const partPath = shared ? plan.part('theme', 'theme') : theme.partPath;
-  const patch = { partPath, fontSchemeName: name, fonts };
+  const patch = { partPath, ...optionalField('fontSchemeName', name), fonts };
   const sameTheme = (value: PresentationTheme | undefined) => value?.partPath === theme.partPath;
   const usesFonts = (value: PresentationTheme | undefined) => value?.fonts === theme.fonts;
   const projectTheme = (value: PresentationTheme | undefined) => value && sameTheme(value) ? copyPptxThemeProjection(value, usesFonts(value) ? patch : { partPath }) : value;
   const projectElements = <T extends PresentationDrawing>(elements: readonly T[], value: PresentationTheme | undefined) => usesFonts(value) ? refreshProjectedFontFaces(elements, fonts) : elements;
-  const nextMaster = Object.freeze({ ...master, theme: projectTheme(previous), elements: projectElements(master.elements, previous) });
+  const nextMaster = Object.freeze(omitUndefined({ ...master, theme: projectTheme(previous), elements: projectElements(master.elements, previous) }));
   const belongs = (part: { master?: { partPath: string } }) => part.master?.partPath === master.partPath;
   const tableThemes = { ...presentation.tableStyles?.themes };
   const slides = Object.freeze(presentation.slides.map((slide: PresentationSlide) => {
@@ -539,16 +540,16 @@ function editMasterFonts(ast: PresentationSnapshot, command: PresentationEdit, m
     const tableStyleThemeKey = pptxTableStyleThemeKey(theme);
     const tableStyle = slide.tableStyleThemeKey && tableThemes[slide.tableStyleThemeKey];
     if (tableStyle && !tableThemes[tableStyleThemeKey]) tableThemes[tableStyleThemeKey] = tableStyle;
-    return Object.freeze({ ...slide, theme, tableStyleThemeKey,
+    return Object.freeze(omitUndefined({ ...slide, theme, tableStyleThemeKey,
       elements: projectElements(slide.elements, slide.theme), directElements: projectElements(slide.directElements, slide.theme),
       inheritedElements: projectElements(slide.inheritedElements, slide.theme),
-    });
+    }));
   }));
   return update('property', master.partPath, 'themeFonts', {
     masters: Object.freeze(presentation.masters.map((part) => part === master ? nextMaster : part)),
-    layouts: Object.freeze(presentation.layouts.map((part) => belongs(part) ? withLayoutProjection(Object.freeze({
+    layouts: Object.freeze(presentation.layouts.map((part) => belongs(part) ? withLayoutProjection(Object.freeze(omitUndefined({
       ...part, theme: projectTheme(part.theme), elements: projectElements(part.elements, part.theme),
-    }), nextMaster) : part)),
+    })), nextMaster) : part)),
     slides,
     ...(presentation.tableStyles ? { tableStyles: Object.freeze({ ...presentation.tableStyles, themes: Object.freeze(tableThemes) }) } : {}),
     themes: Object.freeze(shared ? [...presentation.themes, copyPptxThemeProjection(theme, patch)]
@@ -610,7 +611,7 @@ function resetSlidePlaceholders(ast: PresentationSnapshot, command: Presentation
     const nodeId = `pptx:shape:${slide.id}:${shape.id}`;
     const graph = ['table', 'chart', 'diagram', 'embeddedObject', 'unknownGraphic'].includes(shape.type);
     const property = graph ? 'transform' : 'resetPlaceholderTransform';
-    const projected = graph ? Object.freeze({ ...inherited, placeholderSources: undefined }) : own;
+    const projected = graph ? Object.freeze(omitUndefined({ ...inherited, placeholderSources: undefined })) : own;
     if (graph && isDeepStrictEqual(projected.bounds, shape.bounds) && projected.rotation === shape.rotation
       && projected.flipHorizontal === shape.flipHorizontal && projected.flipVertical === shape.flipVertical) return shape;
     const fields = (dirtyFields[nodeId] ?? []).filter((field) => field !== 'transform' && field !== 'resetPlaceholderTransform');

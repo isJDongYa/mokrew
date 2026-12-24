@@ -54,7 +54,7 @@ export function goalContinuation(session: Session, objective: string, gaps: stri
 }
 
 export function goalInput(id: string, text: string, source: Input['source'], entry?: Input['entry']): Input {
-  return { requestId: id, text, prompt: text, source, entry, references: [], at: new Date().toISOString() };
+  return { requestId: id, text, prompt: text, source, ...(entry !== undefined && { entry }), references: [], at: new Date().toISOString() };
 }
 
 function shortText(value: unknown): value is string {

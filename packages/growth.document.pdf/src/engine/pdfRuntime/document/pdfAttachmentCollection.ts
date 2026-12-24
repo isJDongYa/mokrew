@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
@@ -81,8 +82,8 @@ export function collectPdfCollectionFolders(document: PdfDocumentModel) {
       const name=pdfStructureStringValue(document.resolve(dictionary.entries.Name));
       if (typeof id==='number' && Number.isSafeInteger(id) && id>=0 && name && !ids.has(id)) {
         ids.add(id);
-        folders.push({id,parentId,name,description:pdfStructureStringValue(document.resolve(dictionary.entries.Desc)),
-          source:current,dictionary});
+        folders.push(omitUndefined({id,parentId,name,description:pdfStructureStringValue(document.resolve(dictionary.entries.Desc)),
+          source:current,dictionary}));
         append(dictionary.entries.Child,id,depth+1);
       }
       current=dictionary.entries.Next;

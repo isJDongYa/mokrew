@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { FormulaExpression } from './spreadsheetTypes.js';
 import type { XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
@@ -150,7 +150,7 @@ export function resolveXlsxReference<S extends ReferenceSheet>(node: FormulaExpr
     const start = node.kind === 'range' ? node.start : node.left;
     const end = node.kind === 'range' ? node.end : node.right;
     const inherited = node.kind === 'range' && start.kind === 'reference' && end.kind === 'reference' && end.sheet === undefined
-        ? { ...end, sheet: start.sheet, sheetEnd: start.sheetEnd, workbook: start.workbook } : end;
+        ? omitUndefined({ ...end, sheet: start.sheet, sheetEnd: start.sheetEnd, workbook: start.workbook }) : end;
     const left = resolveXlsxReference(start, current, cell, context, names, resolveCall);
     const right = resolveXlsxReference(inherited, current, cell, context, names, resolveCall);
     if (typeof left === 'string' || left?.kind === 'error') return left;

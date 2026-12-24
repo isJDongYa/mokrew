@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, isList } from '@mokrew/contracts/field-values';
 import type { PresentationParagraph } from '../presentation/drawingModel.js';
 import { isPresentationTable, type PresentationTable, type PresentationRow, type PresentationCell } from '../presentationTypes.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
@@ -98,8 +98,8 @@ export function editPptxAstTableStructure(ast: PresentationSnapshot, command: Pr
       return copying && range.top === source ? [mapped, { ...range, top: position }] : [mapped];
     });
     const nativeTrackId = copying ? allocateTrack(rows.map(row => row.nativeId)) : tableItem(rows, source).nativeId;
-    rows = order.map(index => index < 0 ? { ...tableItem(rows, source), nativeId: nativeTrackId } : tableItem(rows, index));
-    structuralChange = { kind: copying ? 'duplicate' : 'move', collection: 'rows', position, template: source, nativeTrackId };
+    rows = order.map(index => index < 0 ? omitUndefined({ ...tableItem(rows, source), nativeId: nativeTrackId }) : tableItem(rows, index));
+    structuralChange = { kind: copying ? 'duplicate' : 'move', collection: 'rows', position, template: source, ...optionalField('nativeTrackId', nativeTrackId) };
   } else if (command.kind === 'presentation.insertTableRow') {
     const index = tableMemberIndex(command.referenceRowId, previousTable.id, 'row', rows.length);
     const position = insertionPosition(command.position);
@@ -115,8 +115,8 @@ export function editPptxAstTableStructure(ast: PresentationSnapshot, command: Pr
     });
     const nativeTrackId = allocateTrack(rows.map(row => row.nativeId));
     rows.splice(insertedAt, 0, blankRow(tableItem(rows, index), nativeTrackId));
-    command = { ...command, nativeTrackId };
-    structuralChange = { kind: 'insert', collection: 'rows', position: insertedAt, template: index, nativeTrackId };
+    command = omitUndefined({ ...command, nativeTrackId });
+    structuralChange = { kind: 'insert', collection: 'rows', position: insertedAt, template: index, ...optionalField('nativeTrackId', nativeTrackId) };
   } else if (command.kind === 'presentation.deleteTableRow') {
     if (rows.length <= 1) throw new Error('PPTX table must retain at least one row');
     const index = tableMemberIndex(command.rowId, previousTable.id, 'row', rows.length);
@@ -147,17 +147,17 @@ export function editPptxAstTableStructure(ast: PresentationSnapshot, command: Pr
     columns[index] = Object.freeze({
       ...tableItem(columns, index), width: position === 'before' ? secondWidth : firstWidth,
     });
-    columns.splice(insertedAt, 0, Object.freeze({
+    columns.splice(insertedAt, 0, Object.freeze(omitUndefined({
       ...tableItem(columns, index), width: position === 'before' ? firstWidth : secondWidth,
       nativeId: nativeTrackId,
-    }));
-    command = { ...command, nativeTrackId };
+    })));
+    command = omitUndefined({ ...command, nativeTrackId });
     rows = rows.map((row) => {
       const cells = [...row.cells];
       cells.splice(insertedAt, 0, blankCell(tableItem(cells, index)));
       return Object.freeze({ ...row, cells: Object.freeze(cells) });
     });
-    structuralChange = { kind: 'insert', collection: 'columns', position: insertedAt, template: index, nativeTrackId };
+    structuralChange = { kind: 'insert', collection: 'columns', position: insertedAt, template: index, ...optionalField('nativeTrackId', nativeTrackId) };
   } else if (command.kind === 'presentation.deleteTableColumn') {
     if (columns.length <= 1) throw new Error('PPTX table must retain at least one column');
     const index = tableMemberIndex(command.columnId, previousTable.id, 'column', columns.length);
@@ -235,11 +235,11 @@ export function editPptxAstTableStructure(ast: PresentationSnapshot, command: Pr
   const table = normalizeTable(previousTable, rows, columns, ranges, clearedCells);
   const promotions = Object.freeze(ranges.flatMap(({ top, left, origin, promote }) =>
     promote && origin ? [Object.freeze({ row: top, column: left, fromRow: origin.row, fromColumn: origin.column })] : []));
-  const delta = pptxTableGridDelta(context.slide.id, table, { mergedText, promotions, clearedCells: Object.freeze(clearedCells),
+  const delta = pptxTableGridDelta(context.slide.id, table, omitUndefined({ mergedText, promotions, clearedCells: Object.freeze(clearedCells),
     gridChange: 'position' in structuralChange ? Object.freeze({ ...structuralChange }) : undefined,
     mergeChanged: true,
     frameHeight: table.bounds.height === previousTable.bounds.height ? undefined : table.bounds.height,
-  });
+  }));
   return tableChange(ast, context, table, command, structuralChange, previousTable, [...ast.tableEdits, delta]);
 }
 
@@ -272,13 +272,13 @@ function subdivideCell(ast: PresentationSnapshot, context: TableContext, command
       trackIds.push(nativeTrackId);
       const clone = copy(template, nativeTrackId);
       result.splice(index + n, 0, resize(clone, size));
-      changes.push({ kind: 'insert', collection, position: index + n, template: index, nativeTrackId });
+      changes.push({ kind: 'insert', collection, position: index + n, template: index, ...optionalField('nativeTrackId', nativeTrackId) });
     }
     return result;
   }
   const { row, column } = origin;
   const columns = refine(table.columns, 'columns', column, width, track => track.width,
-    (track, width) => ({ ...track, width }), (track, nativeId) => ({ ...track, nativeId }));
+    (track, width) => ({ ...track, width }), (track, nativeId) => (omitUndefined({ ...track, nativeId })));
   const rows = refine(table.rows, 'rows', row, height, track => track.height,
     (track, height) => ({ ...track, height }), blankRow).map(track => {
     const cells = [...track.cells];
@@ -377,7 +377,7 @@ function tableChange(ast: PresentationSnapshot, context: TableContext, table: Pr
       shapeId: table.id,
       table: previousTable,
       tableEdits: ast.tableEdits,
-      inverse: command,
+      ...optionalField('inverse', command),
     }),
   });
 }
@@ -494,7 +494,7 @@ function promoteMergeOrigins(rows: PresentationRow[], ranges: TableRange[]) {
 }
 
 function blankRow(row: PresentationRow, nativeId: number | undefined) {
-  return Object.freeze({ ...row, nativeId, cells: Object.freeze(row.cells.map(blankCell)) });
+  return Object.freeze(omitUndefined({ ...row, nativeId, cells: Object.freeze(row.cells.map(blankCell)) }));
 }
 
 // Paragraph and equation IDs are local to the destination text body.

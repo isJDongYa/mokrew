@@ -25,5 +25,5 @@ export function chartPoint(hits:ChartHitList|undefined,seriesIndex:number,pointI
   if (!hits) return;
   const min = 7;
   const left = x-(Math.max(width,min)-width)/2,top = y-(Math.max(height,min)-height)/2;
-  hits.push({kind:'point',box:[left,top,Math.max(width,min),Math.max(height,min)],seriesIndex,pointIndex,label});
+  hits.push({kind:'point',box:[left,top,Math.max(width,min),Math.max(height,min)],seriesIndex,pointIndex,...(label !== undefined && { label })});
 }

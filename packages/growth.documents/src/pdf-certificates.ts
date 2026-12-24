@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { setOptionalField } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import type { PdfSigningCertificate, PdfSigningEngine, StoredPdfSigningCertificate } from '@mokrew/contracts/document-engine';
 import type { ManagedCredentialEnvironment } from '@mokrew/contracts/environment';
@@ -79,7 +80,7 @@ export class PdfCertificateRegistry {
   private finishRemoval(entry: StoredPdfSigningCertificate): void {
     this.vault.remove(entry.credential);
     this.store.write(state => {
-      state.pdfSigningCertificates = state.pdfSigningCertificates?.filter(item => item.id !== entry.id);
+      setOptionalField(state, 'pdfSigningCertificates', state.pdfSigningCertificates?.filter(item => item.id !== entry.id));
     });
   }
 

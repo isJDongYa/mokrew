@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { findOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -24,7 +25,7 @@ import {
 export function writeWordCaption(context: WordAstContext, command: WordCommand<'word.writeCaption'>) {
     const reference = command.objectKind === 'table' ? requireTable(context, command.objectId)
         : ['equation', 'paragraph'].includes(command.objectKind) ? requireParagraph(context, command.objectId)
-        : findAncestor(context.root, requireWordDrawing(context, command.objectId, (command.objectKind === 'chart' ? 'chart' : 'pic') as Parameters<typeof requireWordDrawing>[2]),
+        : findAncestor(context.root, requireWordDrawing(context, command.objectId, (command.objectKind === 'chart' ? 'chart' : 'pic')),
             node => isWord(node, 'p'));
     if (!reference) throw new Error('DOCX caption requires a native document object');
     const parent = findParent(context.root, reference);
@@ -60,7 +61,7 @@ export function writeWordCaptionReference(context: WordAstContext, command: Word
         const start = caption.children.indexOf((simple ? sequence.field : controlRun(sequence.begin)));
         const end = caption.children.indexOf((simple ? sequence.field : controlRun(sequence.end)));
         if (start < 0 || end < start) throw new Error('Cannot isolate a nested caption sequence');
-        bounds = { start:command.includeLabel ? undefined : start, end };
+        bounds = { ...optionalField('start', command.includeLabel ? undefined : start), end };
     }
     if (command.descriptionStart !== undefined) bounds = { from:command.descriptionStart, to:command.descriptionStart+command.result.length };
     const name = command.bookmark ?? bookmarkCaption(context, caption, bounds);

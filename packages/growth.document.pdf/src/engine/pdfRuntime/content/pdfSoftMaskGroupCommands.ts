@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { setOptionalField } from '@mokrew/contracts/field-values';
 import type { PdfRenderOpSnapshot, PdfSoftMaskGroupCommandContext } from '../pdfTypes.js';
 import type { PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
@@ -63,6 +64,6 @@ export function interpretPdfSoftMaskGroupCommands(context: PdfSoftMaskGroupComma
         context.pathState.pathOpen = previousPathState.pathOpen;
         context.pathState.currentPathPoint = previousPathState.currentPathPoint;
         context.pathState.currentSubpathStart = previousPathState.currentSubpathStart;
-        context.pathState.pendingClip = previousPathState.pendingClip;
+        setOptionalField(context.pathState, 'pendingClip', previousPathState.pendingClip);
     }
 }

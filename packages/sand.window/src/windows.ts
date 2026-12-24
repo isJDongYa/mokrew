@@ -42,6 +42,7 @@ function chromeEndpoint(): string | undefined {
         && /^\/devtools\/browser(?:\/[0-9a-f-]{36})?$/iu.test(path)) return 'ws://127.0.0.1:' + port + path;
     } catch { /* The profile may not be running or listening. */ }
   }
+  return undefined;
 }
 
 export function windows(browserHost?: BrowserHost) {

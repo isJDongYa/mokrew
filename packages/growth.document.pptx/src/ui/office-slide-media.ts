@@ -293,7 +293,8 @@ export function mountSlideMediaPlayback(media: HTMLMediaElement, range: SlideMed
 // Give audio spanning several occurrences its own clock. The visual slide and
 // its animations are still disposed at every page boundary.
 export function slideShowAudio(stage:HTMLElement) {
-  const bank=element('div','office-show-continuous-audio') as HTMLDivElement & {moveBefore?(node:Node,before:Node|null):void};
+  const bank: HTMLDivElement & { moveBefore?(node: Node, before: Node | null): void } =
+    element('div','office-show-continuous-audio');
   bank.hidden=true;
   stage.append(bank);
   const tracks=new Set<{source:number;span:number;region:HTMLElement;controller:AbortController;audio?:HTMLAudioElement}>();

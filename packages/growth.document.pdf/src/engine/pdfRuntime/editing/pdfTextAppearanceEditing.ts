@@ -148,7 +148,7 @@ export function formTextAppearancePlan(model: PdfDocumentModel, field: PdfFormFi
     if (!Number.isFinite(configuredFontSize) || configuredFontSize < 0) throw new Error(`PDF form field default font size is invalid: ${field.name}`);
     const color = defaultAppearance.match(/(?:^|\s)([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s+([+-]?(?:\d+(?:\.\d*)?|\.\d+)))?\s+(g|rg)\b/u);
     const colorOperator = color ? `${color.slice(1, color[4] === 'rg' ? 4 : 2).join(' ')} ${color[4]}` : '0 g';
-    return { fontName, fontResource, configuredFontSize, colorOperator, text, multiline, encodedLines, advances, quadding };
+    return { fontName, fontResource, configuredFontSize, colorOperator, text, multiline, ...(encodedLines !== undefined && { encodedLines }), advances, quadding };
 }
 
 function formWidgetBorder(width: number, height: number, stroke: number, radii: readonly number[] | undefined) {
@@ -188,7 +188,7 @@ function replaceVariableText(model: PdfDocumentModel,source: PdfValue,program: s
     const entries=stream.dict.entries;
     const box=model.resolve(entries.BBox);
     if(!isList(box)||box.length!==4||box[0]!==0||box[1]!==0||box[2]!==width||box[3]!==height) return;
-    const {nodes}=readPdfDocumentContentStreamAst(model,stream,{ref:isPdfRef(source)?source:undefined});
+    const {nodes}=readPdfDocumentContentStreamAst(model,stream,{...((isPdfRef(source)) && { ref: source })});
     const markers=nodes.flatMap((n,i)=>['BMC','BDC'].includes(n.operator) &&
         isPdfName(n.operands[0]) && n.operands[0].value==='Tx'?[i]:[]);
     if(markers.length!==1) return;
@@ -340,7 +340,7 @@ export function writePdfFormFieldValues({ model, environmentBonds, formValues, f
                         throw new Error('文字外观没有可定位的选中状态。');
                     const source=choices && state ? choices.entries[state] : variants[variant];
                     const appearanceRef=nextRef();
-                    const appearanceStream=createFormTextAppearanceStream(plan,widget,hasBorderStyle,{model,source});
+                    const appearanceStream=createFormTextAppearanceStream(plan,widget,hasBorderStyle,{model,...(source !== undefined && { source })});
                     if(explicitAppearanceMatrix && !appearanceStream.dict.entries.Matrix)
                         appearanceStream.dict.entries.Matrix=[1,0,0,1,0,0];
                     addObject(appearanceRef,appearanceStream);

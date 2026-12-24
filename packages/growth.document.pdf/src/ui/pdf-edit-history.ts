@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { records as list, object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { setOptionalField, optionalField, records as list, object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { SelectionHistory } from '@mokrew/document/ui/selection-history';
 import type { createPdfNavigation } from './pdf-navigation.js';
 import type { PdfPageDestination } from './pdf-page-organization.js';
@@ -46,8 +46,7 @@ export function createPdfEditHistory(session: PdfSession, pages: Pages) {
   let focus: { page: number; revision: number; caret: number; owner: Element | null } | undefined;
 
   function capture(): ReturnType<Pages['capture']> & {target:PdfSelection;location?:PdfViewLocation;caret?:number} {
-    return { target: session.selection, location: session.reader?.location(), ...pages.capture(),
-      caret: undefined };
+    return { target: session.selection, ...optionalField('location', session.reader?.location()), ...pages.capture() };
   }
 
   function begin(data: Fields, destination?: PdfPageDestination) {
@@ -69,7 +68,7 @@ export function createPdfEditHistory(session: PdfSession, pages: Pages) {
         if (restored) {
           session.restorePosition(restored.target);
           pending.target = restored.target;
-          pending.location = restored.location?.page === restored.target.page ? restored.location : undefined;
+          setOptionalField(pending, 'location', restored.location?.page === restored.target.page ? restored.location : undefined);
           pages.restore(restored.pages, restored.pivot);
         } else if (destination !== undefined) {
           const selected = typeof destination === 'number' ? { page: destination, group: [destination] } : destination;
@@ -84,7 +83,7 @@ export function createPdfEditHistory(session: PdfSession, pages: Pages) {
             // A click can select another image while the old numeric field commits on blur.
             pending.target = selection.page === page && selection.image && selection !== before.target ? selection : before.target;
           }
-          session.restorePosition({ page, annotation: selection.annotation });
+          session.restorePosition({ page, ...optionalField('annotation', selection.annotation) });
         }
         if (!moved || !before) return;
         return () => {
@@ -115,7 +114,7 @@ export function createPdfEditHistory(session: PdfSession, pages: Pages) {
         editing = location;
         editTarget = { revision: acceptedRevision, target: previous };
       }
-      pending.location = restore;
+      setOptionalField(pending, 'location', restore);
       const page = restore?.page ?? session.page;
       session.restorePosition(target?.page === page ? target : { page });
     };
@@ -128,6 +127,7 @@ export function createPdfEditHistory(session: PdfSession, pages: Pages) {
     const active = document.activeElement;
     if (!lifetime.aborted && session.document?.revision === revision && app.activeEditorFile()?.resource === tab.resource
         && host.isConnected && !host.closest('[hidden]') && (active === held.owner || active === document.body)) return held.caret;
+    return undefined;
   }
 
   return { pending, begin, takeCaret, switchMode, clear() { history.clear(); focus = undefined } };

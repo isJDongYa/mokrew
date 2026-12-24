@@ -23,8 +23,8 @@ import { samePdfEditorNode, type PdfSelection } from './pdf-selection.js';
 
 type Reader = ReturnType<typeof mountPdfReader>;
 type ObjectHost = PdfOutputHost & MenuHost & {
-  readonly document?: { mode: 'read' | 'edit' };
-  readonly reader?: Reader;
+  readonly document?: { mode: 'read' | 'edit' } | undefined;
+  readonly reader?: Reader | undefined;
   readonly selection: PdfSelection;
   runCommand(tab:string, command:string): void;
   choose: OfficeView['file'];

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { fitMeasurement, measuredFit, jointAdvance, jointGrowthHeight, jointLineHeight } from '../compatibility/textFit.js';
 import type { FitProfile } from '../compatibility/profiles.js';
 import { solvePptxTextFit } from '@mokrew/pptx-shared/pptx-text-fit';
@@ -284,10 +284,10 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
         const flags = useEmbedded ? '' : (style.italic ? 'italic ' : '') + (style.bold ? 'bold ' : '');
         const font = flags + size + 'px "' + (useEmbedded?.alias ?? family).replace(/["\\]/gu, '') + '"';
         choice = { font, index: fonts.length };
-        fonts.push({ requested, family, role, script, token, fallback: !!reason, size, originalSize, variant, shift, tracking, kerning,
-          source: useEmbedded ? 'embedded' : 'system', ...(joint && {unroundedSize:base}), reason, coverage: covered ? 'cmap' : 'unverified',
+        fonts.push(omitUndefined({ requested, family, role, script, token, fallback: !!reason, size, originalSize, variant, shift, tracking, kerning,
+          source: useEmbedded ? 'embedded' as const : 'system' as const, ...(joint && {unroundedSize:base}), reason, coverage: covered ? 'cmap' as const : 'unverified' as const,
           encoding: useEmbedded?.encoding, digest: useEmbedded?.digest ?? local?.digest, face:local?.face,
-          actualWeight:local?.weight, actualItalic:local?.italic, resourceId: embedded?.resourceId, access: embedded?.access });
+          actualWeight:local?.weight, actualItalic:local?.italic, resourceId: embedded?.resourceId, access: embedded?.access }));
         cache.set(code, choice);
       }
       ctx.font = choice.font;
@@ -324,7 +324,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
       const sampleStyle = styleFor(para.runs?.[0] ?? {});
       const sample = measure(sampleStyle, 'M', offset);
       const label = marker(para, counters, limitations);
-      const markerStyle=para.bulletFont?{...sampleStyle,fontRoles:undefined,fontFamily:para.bulletFont}:sampleStyle;
+      const markerStyle=para.bulletFont?omitUndefined({...sampleStyle,fontRoles:undefined,fontFamily:para.bulletFont}):sampleStyle;
       const pictureBullet = para.bullet?.kind === 'picture' && para.bullet.resourceId;
       let prefix: Piece | undefined = pictureBullet ? {...sample, pictureBullet, text:'', width:sample.size*.8}
         : label ? measure(markerStyle, label, offset) : undefined;
@@ -355,8 +355,8 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
         // Line spacing reduces the distance to the following baseline.
         // The glyphs on the last line of each column still need their full
         // ascent and descent when fitting text and computing overflow.
-        lines.push({ pieces, fontAlignment:para.fontAlignment, natural, x, y: cursor, height: Math.max(natural, lineHeight), width: used, ascent, paragraph, rtl: !!para.rightToLeft,
-          prefix, indent: indent + x - startX, column: 0 });
+        lines.push({ pieces, ...optionalField('fontAlignment', para.fontAlignment), natural, x, y: cursor, height: Math.max(natural, lineHeight), width: used, ascent, paragraph, rtl: !!para.rightToLeft,
+          ...optionalField('prefix', prefix), indent: indent + x - startX, column: 0 });
         // Hanging punctuation retains its glyph box and hit area but may
         // extend outside the text margin without forcing the whole title to shrink.
         const last = pieces.at(-1);
@@ -554,7 +554,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
       if (piece.text.trim()) {
         if (piece.math) {
           if (paint) drawMath(ctx,piece.math,x,pen);
-          equations.push({ id:piece.mathId, start:piece.start, end:piece.end,
+          equations.push({ ...optionalField('id', piece.mathId), start:piece.start, end:piece.end,
             baseline:toPage({x,y:pen,width:piece.width,height:0}).slice(0,2),
             glyphs:piece.math.text.map(atom=>({role:atom.role??'body',
               polygon:toPage({x:x+atom.x,y:pen+atom.y-atom.ascent,width:atom.advance,height:atom.ascent+atom.descent})})),
@@ -613,7 +613,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
       if (!line.rtl) x += piece.width + (piece.gap ?? 0);
     }
     const polygon = toPage({ x: line.x, y, width: line.width, height: line.height });
-    return { paragraph: line.paragraph, ...(equations.length ? {equations} : {}), tabs: tabs.length ? tabs : undefined, column: line.column, marker: line.prefix?.text, start: line.pieces[0]?.start, end: line.pieces.at(-1)?.end,
+    return { paragraph: line.paragraph, ...(equations.length ? {equations} : {}), tabs: tabs.length ? tabs : undefined, column: line.column, marker: line.prefix?.text, ...optionalField('start', line.pieces[0]?.start), ...optionalField('end', line.pieces.at(-1)?.end),
       bounds: envelope(polygon), polygon, baseline: toPage({ x: line.x, y: baseline, width: line.width, height: 0 }).slice(0, 2) };
   });
   return { lines: boxes, lineCount: lines.length, lastBaseline: boxes.at(-1)?.baseline, glyphs, scale,

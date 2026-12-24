@@ -198,6 +198,7 @@ export function readPdfAnnotationMeasurement(measure: PdfValue | undefined, shap
         ...(vertical ? {verticalUnit:vertical.unit,verticalUnitPerPoint:vertical.factor,verticalToHorizontal:scale.verticalToHorizontal} : {}),
         ...(formatted ? {formatted} : {}),
     };
+    return undefined;
 }
 
 // A viewport scale is expressed per default user-space unit. UserUnit only

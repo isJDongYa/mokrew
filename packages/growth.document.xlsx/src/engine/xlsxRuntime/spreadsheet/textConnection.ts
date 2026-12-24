@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { XlsxDateSystem } from '@mokrew/xlsx-shared/date-serial';
 import { itemAt, isObject } from '@mokrew/contracts/field-values';
 // ECMA-376 P1 §§18.13.10–12 and P4 §15.7.1. The workbook's URI is
 // metadata only. Import is possible only from an explicit byte payload.
@@ -52,7 +53,7 @@ export function readTextSettings(node:Element) {
 }
 type Settings=ReturnType<typeof readTextSettings>;
 type Connection={connectionId:number;deleted:boolean;conflictingTextEncodings?:readonly string[];textImport?:Settings};
-type Book={connections:readonly Connection[];properties:{dateSystem:string}};
+type Book={connections:readonly Connection[];properties:{dateSystem:XlsxDateSystem}};
 
 function charset(settings:Pick<Settings,'codePage'|'fileType'|'characterSet'>) {
   if (settings.characterSet!==undefined) return settings.characterSet;
@@ -161,13 +162,13 @@ function general(raw:string,settings:Settings):Scalar {
   return Number.isFinite(result)?result:raw;
 }
 
-function dateValue(raw:string,type:string,dateSystem:string):Scalar {
+function dateValue(raw:string,type:string,dateSystem:XlsxDateSystem):Scalar {
   const parts=raw.trim().split(/[/.-]/u);
   if (parts.length!==3 || !parts.every(p=>/^\d{1,4}$/u.test(p))) return raw;
   // Ambiguous era years require a calendar. Preserve the source text.
   if (type==='EMD' || parts[type.indexOf('Y')]?.length!==4) return raw;
   const part=(k:string)=>Number(parts[type.indexOf(k)]);
-  try { return xlsxDateTimeToSerial({year:part('Y'),month:part('M'),day:part('D')},dateSystem as Parameters<typeof xlsxDateTimeToSerial>[1]) }
+  try { return xlsxDateTimeToSerial({year:part('Y'),month:part('M'),day:part('D')},dateSystem) }
   catch { return raw }
 }
 

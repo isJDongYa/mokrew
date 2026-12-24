@@ -8,7 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isObject } from '@mokrew/contracts/field-values';
+import { server } from '@mokrew/contracts/server';
+import { client, entry, resources, session, toolkit } from '@mokrew/contracts/domain';
+import { omitUndefined, isObject } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -18,14 +20,11 @@ import { tty, tuiFramework } from '@mokrew/contracts/tui';
 import type { TuiFrontend } from '@mokrew/contracts/tui';
 import { contextFor, definition, isGrowthModule } from '@mokrew/growth/module';
 import type { GrowthMaterial, RootContext } from '@mokrew/growth/module';
-import { receiptIssuer } from '@mokrew/trait';
-import type { Entry, ClientEntry } from '@mokrew/growth.entry';
+import { receiptIssuer, supportsTrait, traitValue } from '@mokrew/trait';
+import type { Entry } from '@mokrew/growth.entry';
 import type { EntryName, EventCursor } from '@mokrew/contracts/entries';
 import type { BrowserHost } from '@mokrew/contracts/environment';
 import type { ServerEntry, ServerOptions, ServerPlatform } from '@mokrew/contracts/server';
-import type { Resources } from '@mokrew/growth.resources/resources';
-import type { Sessions } from '@mokrew/growth.sessions/sessions';
-import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 import type { Seed, SeedJournal } from '@mokrew/seed';
 import type { Sand, Soil } from '@mokrew/soil';
 import { GrowthCatalogue, localMaterial } from '@mokrew/growth/catalogue';
@@ -59,6 +58,9 @@ type SandModule = {
 };
 function sandModule(value: unknown): value is SandModule {
   return isObject(value) && typeof value.open === 'function' && (value.close === undefined || typeof value.close === 'function');
+}
+function isTuiFrontend(value: object): value is TuiFrontend {
+  return supportsTrait(value, tuiFramework) && 'readAttachment' in value && typeof value.readAttachment === 'function';
 }
 function standaloneSand(value: unknown): value is Pick<Sand, 'open' | 'close'> {
   return sandModule(value);
@@ -115,7 +117,7 @@ export class RunningTree {
       const material = (part: typeof release.root): GrowthMaterial => ({
         declaration: part.declaration, load: entry => checkedModule(part.entry(entry), isGrowthModule), readResource: part.readResource, readScript: part.readScript,
       });
-      const bundled = release.components.filter(part => part.kind === 'growth').map(part => ({
+      const bundled = release.components.filter(part => part.kind === 'growth').map(part => omitUndefined({
         ...part, directory: join(release.directory, 'node_modules', part.package), material: material(part),
       }));
       const catalogue = trial = this.catalogue = new GrowthCatalogue(this.store.paths.growths, bundled, release.bootstrap, atomicWrite);
@@ -149,7 +151,9 @@ export class RunningTree {
           runtime.register(definition(localMaterial(pack), contextFor(release.version, pack.access, runtime, this.store, catalogue)));
         }
       } };
-      this.entry = tree.start(tree.register(definition(material(release.root), Object.freeze(context)))) as Entry & ServerEntry;
+      const root = tree.start(tree.register(definition(material(release.root), Object.freeze(context))));
+      if (!supportsTrait(root, entry) || !supportsTrait(root, server)) throw new Error('运行端入口缺少必需的方法');
+      this.entry = root;
       for (const pack of catalogue.live.values()) {
         if (pack.source !== 'builtin' && pack.isolation === 'local') tree.startById(pack.id);
       }
@@ -164,9 +168,9 @@ export class RunningTree {
     }
   }
   get directory() { return this.store.directory }
-  get sessions() { return this.tree.startById<Sessions>('mokrew.sessions') }
-  get tools() { return this.tree.startById<ToolKit>('mokrew.tools') }
-  get resources() { return this.tree.startById<Resources>('mokrew.resources') }
+  get sessions() { return traitValue(this.tree.startById('mokrew.sessions'), session) }
+  get tools() { return traitValue(this.tree.startById('mokrew.tools'), toolkit) }
+  get resources() { return traitValue(this.tree.startById('mokrew.resources'), resources) }
 
   prepare(): Promise<void> {
     return this.readiness ??= this.entry.recover().then(() => {
@@ -189,7 +193,7 @@ export class RunningTree {
   }
   close(): Promise<void> { return this.closing ??= this.tree.close().finally(() => this.store.close()) }
   snapshot() { return this.entry.snapshot() }
-  private client(name: EntryName) { return this.tree.startById<ClientEntry>('mokrew.' + name) }
+  private client(name: EntryName) { return traitValue(this.tree.startById('mokrew.' + name), client) }
   cursor(name: EntryName) { return this.client(name).cursor() }
   subscribe(name: EntryName, listener: (cursor: EventCursor) => void): () => void { return this.client(name).subscribe(listener) }
   asset(id: string, signal: AbortSignal, name: EntryName = 'web') { return this.client(name).asset(id, signal) }
@@ -215,7 +219,7 @@ export async function withTuiFramework<T>(use: (framework: TuiFrontend) => Promi
     && part.declaration.provides.some(trait => trait.id === tty.id
       || frontend.declaration.environment.some(need => need.trait.id === trait.id))).map(part => {
       const implementation = checkedModule(part.entry(), standaloneSand);
-      return { declaration: part.declaration, open: implementation.open, close: implementation.close };
+      return { declaration: part.declaration, open: implementation.open, ...(implementation.close && { close: implementation.close }) };
     });
   const issuer = receiptIssuer();
   const seed = new Authority(randomUUID(), release.evidence, issuer, undefined, release.version, frontend.declaration.id);
@@ -228,6 +232,8 @@ export async function withTuiFramework<T>(use: (framework: TuiFrontend) => Promi
       const implementation = checkedModule(part.entry(), standaloneGrowth);
       tree.register({ ...implementation, declaration: part.declaration });
     }
-    return await use(tree.startById<TuiFrontend>(frontend.declaration.id));
+    const view = tree.startById(frontend.declaration.id);
+    if (!isTuiFrontend(view)) throw new Error('终端界面缺少必需的方法');
+    return await use(view);
   } finally { await tree.close() }
 }

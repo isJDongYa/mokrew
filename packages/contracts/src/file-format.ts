@@ -45,6 +45,7 @@ export function documentFormat(name: string, sample?: Uint8Array): Format | unde
   const format = documents.get(extension);
   if (format) return format;
   if (sample && starts(Buffer.from(sample.subarray(0, 5)), '255044462d')) return 'pdf';
+  return undefined;
 }
 
 export function imageMime(name: string): string | undefined {
@@ -60,6 +61,7 @@ function imageSignature(sample: Buffer): string | undefined {
   if (sample.length >= 14 && starts(sample, '424d') && sample.readUInt32LE(6) === 0 && sample.readUInt32LE(10) >= 14) return 'image/bmp';
   if (starts(sample, '00000100')) return 'image/x-icon';
   if (/^(?:49492[ab]00|4d4d002[ab])$/u.test(sample.subarray(0, 4).toString('hex'))) return 'image/tiff';
+  return undefined;
 }
 
 export function fileKind(name: string, sample: Buffer): FileKind {

@@ -13,7 +13,7 @@ import { OOXML_NAMESPACE as ns, childOoxmlElements, getOoxmlAttribute, ooxmlName
 
 import { wordNodes,type NativeElement as Node } from './ast/wordNodes.js';
 type Character={fontFamily:string;codePoint:number};
-const childrenOf=(node:Node)=>childOoxmlElements(node,undefined,undefined) as Node[];
+const childrenOf=(node:Node)=>childOoxmlElements(node,undefined,undefined);
 const ext=ns.word2015Symex;
 const mc=ns.markupCompatibility;
 
@@ -50,7 +50,7 @@ export function setExtendedSymbol(node:Node,character:Character){
   if(fallback){
     const items=childrenOf(fallback),text=items[0];
     if(items.length!==1||!text||text.name.localName!=='t'
-      ||!([ns.wordprocessingml,ns.strictWordprocessingml] as readonly string[]).includes(text.name.namespaceUri)
+      ||!([ns.wordprocessingml,ns.strictWordprocessingml]).some(uri => uri === text.name.namespaceUri)
       ||childrenOf(text).length || /\p{Cc}/u.test(value))
       throw new Error('Cannot safely replace a structured DOCX symbol fallback');
     text.children=[{kind:'text',value}];

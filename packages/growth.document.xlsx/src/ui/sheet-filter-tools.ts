@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { sheetColumn } from '@mokrew/document/sheet-layout';
 import { button, element, icon, input, textButton } from '@mokrew/workbench/ui/elements';
 import { filterConditions } from './sheet-filter-conditions.js';
@@ -96,10 +96,10 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
       icon: 'sliders-horizontal', label: label('按数值区间筛选','Filter numeric range'),
       run: () => app.form(anchor,[{
         id:'minimum',label:label('最小值（含）','Minimum, inclusive'),type:'number',step:'any',
-        value:criteria?.conditions?.find(({operator}) => operator === 'greaterThanOrEqual')?.value,
+        ...optionalField('value', criteria?.conditions?.find(({operator}) => operator === 'greaterThanOrEqual')?.value),
       },{
         id:'maximum',label:label('最大值（含）','Maximum, inclusive'),type:'number',step:'any',
-        value:criteria?.conditions?.find(({operator}) => operator === 'lessThanOrEqual')?.value,
+        ...optionalField('value', criteria?.conditions?.find(({operator}) => operator === 'lessThanOrEqual')?.value),
       }],values => commit(numericFilterCriteria(values.minimum,values.maximum))),
     },{
       icon:'paint-bucket',label:label('按颜色筛选','Filter by color'),
@@ -221,7 +221,7 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
     const color=button(label('按颜色','Colors'),()=>switchPalette('color'));
     const advanced=textButton(label('条件','Condition'),()=>{
       app.popups.menu(advanced,filterConditions({
-        app,anchor:control,label,model,criteria,column:model.header||letter,commit,
+        app,anchor:control,label,model,...optionalField('criteria', criteria),column:model.header||letter,commit,
       }),{nested:true,restoreFocus:advanced});
     },'filter');
     advanced.setAttribute('aria-haspopup','menu');
@@ -512,6 +512,7 @@ function filterDescription(criteria: FilterCriteria | undefined, local: (zh:stri
     + (criteria.percent ? '%' : local(' 项',' items')) + (criteria.filterValue === undefined ? '' : ' · '+ local('界值 ','Cutoff ')+criteria.filterValue)];
   if (criteria.kind === 'dynamic') return ['dynamic',local('动态时段 ','Dynamic period ') + criteria.type
     + ([criteria.valueIso ?? criteria.value,criteria.maximumValueIso ?? criteria.maximumValue].filter(value => value !== undefined).map(value => ' · ' + value).join(''))];
+  return undefined;
 }
 
 // Export only the locally projected labels and counts. Never promote a cell

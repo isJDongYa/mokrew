@@ -29,7 +29,7 @@
   "packages/growth.document.pdf/assets/standard-fonts/texgyretermes-italic.otf": "6dd103a1672e50568cd2f8a706ccd48443d44d7d073a59d2286f4e6f746575d6",
   "packages/growth.document.pdf/assets/standard-fonts/texgyretermes-regular.otf": "cc3fe7c707b81428d23d54df3eadd9228a2bf6a4d43125d94df56f5f63134659",
   "packages/growth.document.pdf/src/engine/pdfRuntime/document/pdfStructureInclusionRules.ts": "6ccc13546aa4606d83e36606dead7d3cfebb8a3f506b15c438d7ee7997b5f3d8",
-  "packages/growth.document.pdf/src/engine/pdfRuntime/font/pdfStandardEncodingTables.ts": "0fdfb899be44265d575f66a42e0d3a2b13a9c5e26ecfd37c08165273eb9190b0",
+  "packages/growth.document.pdf/src/engine/pdfRuntime/font/pdfStandardEncodingTables.ts": "a3b5d6884b093268762d3810e61267bb2b8bf4a960b5bdecac6777a59fbdfd45",
   "packages/growth.document.xlsx/assets/ooxml-styles/SOURCES.md": "f85788c5432115a90d173ed356a5b1c9e508ed6558e4a0f989919522abd4218b",
   "packages/growth.document.xlsx/assets/ooxml-styles/presetCellStyles.xml": "7e59ed2e98bfdc7d43f9f0c44239c006d23047b7d61bc22640397954bd8255eb",
   "packages/growth.document.xlsx/assets/ooxml-styles/presetTableStyles.xml": "74c6cf73d551bb2bd33a51690d4922095260b6647b2a38fcbc0d6da6c6275d7e",

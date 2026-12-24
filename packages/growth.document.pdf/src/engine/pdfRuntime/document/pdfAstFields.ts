@@ -153,7 +153,7 @@ function accepts(type: FieldType, value: PdfValue | undefined) {
     }
 }
 
-function versionAllows(model: PdfDocumentModel, version: number, rule: PdfFieldRule) {
+function versionAllows(model: PdfDocumentModel, version: number, rule: Pick<PdfFieldRule, 'minVersion' | 'extension'>) {
     const extension=rule.extension;
     if (rule.minVersion!==undefined && version>=rule.minVersion) return true;
     if (!extension) return rule.minVersion===undefined;
@@ -234,7 +234,7 @@ export function readPdfAstField(ast: FieldSource, rule: PdfFieldRule) {
     let triggered=rule.requiredWhen && matchesPdfFieldCondition(ast.model,parent,version,rule.requiredWhen);
     const payloads=rule.fileRole==='collection'?pdfWrapperFiles(ast.model):[];
     if(rule.fileRole==='collection')triggered=!!triggered || payloads.length>0;
-    if(rule.requiredInPrintRun)triggered=!!triggered||versionAllows(ast.model,version,{...rule,minVersion:undefined,extension:{profile:'PDF/VT',baseVersion:'1.6'}});
+    if(rule.requiredInPrintRun)triggered=!!triggered||versionAllows(ast.model,version,{extension:{profile:'PDF/VT',baseVersion:'1.6'}});
     if(rule.requiredUnlessPresent){
         const alternate=locate(ast,rule.requiredUnlessPresent);
         if(alternate.error)return problem(alternate.error,rule.requiredUnlessPresent);
@@ -277,7 +277,7 @@ export function readPdfAstField(ast: FieldSource, rule: PdfFieldRule) {
     const dated=types.filter(branch=>branch.type!=='date' || describePdfDate(value).state==='valid');
     if (!dated.length) return problem('date',address);
     const active=dated.filter(branch=>(branch.minVersion===undefined || version>=branch.minVersion)
-        && (!branch.requiresExtension || versionAllows(ast.model,version,{...rule,minVersion:undefined,extension:branch.requiresExtension}))
+        && (!branch.requiresExtension || versionAllows(ast.model,version,{extension:branch.requiresExtension}))
         && (branch.type!=='string-text' || version>=2 || typeof value==='string' && !value.startsWith('\xef\xbb\xbf')));
     if (!active.length) return problem('version',address);
     const indirect=isPdfRef(raw);
@@ -486,7 +486,7 @@ export function catalogFieldDiagnostics(ast: FieldSource) {
         const indirect=catalogIndirect.has(key) || legacy && legacyIndirect.has(key) ? 'required'
             : key==='Extensions' ? 'forbidden' : undefined;
         rules.push({owner,path:[key],required,alternatives:types.map(type=>({
-            type,indirect,...(key==='Type' ? {values:['Catalog']} : {}),
+            type,...(indirect !== undefined && { indirect }),...(key==='Type' ? {values:['Catalog']} : {}),
         }))});
     }
     if (owns(model.catalog.entries,'Requirements')) requirementRules(model,owner,rules);

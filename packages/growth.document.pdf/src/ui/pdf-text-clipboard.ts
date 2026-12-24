@@ -23,11 +23,11 @@ type ClipboardHost = {
   host: HTMLElement;
   documentRoot: HTMLElement;
   lifetime: AbortSignal;
-  readonly document?: { id: string; mode: string; revision: number; name: string };
+  readonly document?: { id: string; mode: string; revision: number; name: string } | undefined;
   readonly selection: PdfSelection;
   readonly snapshot: Fields;
   readonly page: number;
-  readonly signal?: AbortSignal;
+  readonly signal?: AbortSignal | undefined;
   commandControl(tab: string, command: string): HTMLElement | undefined;
   referenceAction(target: Element, separated?: boolean): MenuAction | undefined;
   read(fields: Fields, signal?: AbortSignal): Promise<{ document: { id: string; revision: number }; content: Fields }>;
@@ -106,10 +106,10 @@ export function createPdfTextClipboard(context: ClipboardHost, output: Pick<Retu
   function commands() {
     if (!canEdit()) return {};
     return {
-      cutSelection: canCopy() && source() ? () => {
+      ...(canCopy() && source() && { cutSelection: () => {
         const edit = capture(source());
         if (edit) app.act(edit.cut);
-      } : undefined,
+      } }),
       pasteText: () => {
         const edit = capture(source());
         if (edit) app.act(() => edit.paste(undefined, true));
@@ -205,7 +205,7 @@ export function createPdfTextClipboard(context: ClipboardHost, output: Pick<Retu
       style('Increase size 1 pt','plus');
     }
     event.preventDefault();
-    app.popups.menu(keyboard?range.getBoundingClientRect():cursor(event),actions,{toolbar});
+    app.popups.menu(keyboard?range.getBoundingClientRect():cursor(event),actions,{...(toolbar !== undefined && { toolbar })});
     return true;
   }
 

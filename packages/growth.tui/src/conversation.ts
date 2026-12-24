@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { evictOldest, itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, evictOldest, itemAt } from '@mokrew/contracts/field-values';
 import type { Input, Session, Turn } from '@mokrew/contracts/schema';
 import { questionHistory } from '@mokrew/contracts/questions';
 import { referenceLabel } from '@mokrew/contracts/references';
@@ -84,7 +84,7 @@ export class ConversationBody {
 
   private prose(text: string, width: number, tone?: Tone): Row[] {
     return this.surface.markdown(clean(text).replaceAll('\t', '    '), width)
-      .map(markdown => ({ text: markdown.text, wide: markdown.wide, markdown, tone }));
+      .map(markdown => ({ text: markdown.text, ...optionalField('wide', markdown.wide), markdown, ...(tone !== undefined && { tone }) }));
   }
 
   private request(input: Input, width: number, tr: Translator, status?: string): Row[] {

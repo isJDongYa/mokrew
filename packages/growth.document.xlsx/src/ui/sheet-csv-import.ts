@@ -266,7 +266,10 @@ function showImport(view: SheetWorkbench, bytes: Uint8Array, filename: string, s
       th.scope = 'col';
       const letter = sheetColumn(index+1);
       const type = select([letter+' 列数据类型','Column '+letter+' type'],columnTypes,itemAt(types, index));
-      type.addEventListener('change',() => { types[index] = type.value as ColumnType; renderRows() });
+      type.addEventListener('change',() => {
+        const chosen = columnTypes.find(([key])=>key===type.value);
+        if (chosen) { types[index] = chosen[0]; renderRows() }
+      });
       th.append(element('div','',headerRow.checked && label ? label : letter),type);
       headings.append(th);
     }

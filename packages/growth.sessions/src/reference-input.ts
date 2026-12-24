@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import { basename } from 'node:path';
 import { documentFormat } from '@mokrew/contracts/file-format';
 import { decoded, versionOf } from '@mokrew/contracts/file-text';
@@ -78,7 +79,7 @@ export async function resolveInputReferences(owner: Sessions, next: State, targe
         resolved = { kind: 'skill', id: skill.id, name: skill.name };
       }
     } else if (item.kind === 'resource') {
-      const scope = sender && { sessionId: sender.id, workspaceId: sender.workspaceId };
+      const scope = sender && { sessionId: sender.id, ...optionalField('workspaceId', sender.workspaceId) };
       const resource = owner.resources.get(item.id, scope);
       const workspace = next.workspaces.find(entry => entry.id === target.workspaceId);
       if (!sender && resource.workspaceId && resource.workspaceId !== workspace?.id && resource.workspaceId !== workspace?.restoredFrom) {
@@ -95,13 +96,13 @@ export async function resolveInputReferences(owner: Sessions, next: State, targe
       const documents = owner.documentSelection();
       if (!documents) throw new Error('当前运行端不支持文档选区引用');
       resolved = await documents.readReferenceSelection(item, {
-        session: sender ?? home?.session ?? target, homeWorkspaceId: sender ? undefined : home?.homeWorkspaceId,
+        session: sender ?? home?.session ?? target, ...optionalField('homeWorkspaceId', sender ? undefined : home?.homeWorkspaceId),
         turnId: 'reference', signal,
       }, materialize, Boolean(sender));
     } else {
       const workspaceId = item.workspaceId ? owner.catalog.workspace(item.workspaceId).id : sender?.workspaceId ?? target.workspaceId;
       if (sender && workspaceId !== sender.workspaceId) throw new Error('路径引用不在发送会话的访问范围');
-      const scoped = { ...target, workspaceId };
+      const scoped = omitUndefined({ ...target, workspaceId });
       const path = owner.toolkit.path({ session: scoped, turnId: 'reference', signal }, item.path,
         { mode: 'read', workspaceOnly: Boolean(sender) });
       const status = fileStat(owner, path);
@@ -109,11 +110,11 @@ export async function resolveInputReferences(owner: Sessions, next: State, targe
         throw new Error((item.kind === 'directory' ? '请选择目录：' : '请选择文件：') + path);
       }
       if (item.kind === 'text') {
-        const selection = { ...item, path, workspaceId };
+        const selection = omitUndefined({ ...item, path, workspaceId });
         const excerpt = textSelection(owner, next, selection);
         resolved = materialize ? { ...selection, excerpt } : selection;
       } else {
-        resolved = { ...item, path, workspaceId, name: basename(path) || path };
+        resolved = omitUndefined({ ...item, path, workspaceId, name: basename(path) || path });
       }
     }
     references.set(referenceKey(resolved), resolved);

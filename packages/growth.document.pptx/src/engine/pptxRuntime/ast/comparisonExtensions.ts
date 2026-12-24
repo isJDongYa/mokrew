@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement as Element, OoxmlXmlNode, OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import { createHash } from 'node:crypto';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
@@ -98,7 +99,7 @@ export function captureComparisonExtensions(document: OoxmlXmlDocument, partPath
         const key = hash(JSON.stringify([parent,uriHash,namespaceUri,localName]));
         const position = occurrences.get(key) ?? 0;
         occurrences.set(key,position+1);
-        output.push(Object.freeze({ partPath,hostKind,hostShapeId,parent,name:qualifiedName.slice(0,128),
+        output.push(Object.freeze({ partPath,hostKind,...optionalField('hostShapeId', hostShapeId),parent,name:qualifiedName.slice(0,128),
           key,position,fingerprint:fingerprint(item) }));
       }
     }
@@ -132,7 +133,7 @@ type Emit = (kind:string, target:{hostKind:string; partPath?:string; hostShapeId
 export function comparePresentationExtensions(base: PresentationSnapshot, live: PresentationSnapshot, emit: Emit, signal?: AbortSignal) {
   const before = base.presentation, after = live.presentation;
   const partPath = live.source?.presentationPropertiesPart ?? base.source?.presentationPropertiesPart;
-  const settings = {hostKind:'presentationProperties',partPath};
+  const settings = {hostKind:'presentationProperties',...optionalField('partPath', partPath)};
   for (const field of ['defaultImageDpi','discardImageEditData'] as const) {
     emit('presentation',{...settings,field},before.properties?.[field],after.properties?.[field]);
   }

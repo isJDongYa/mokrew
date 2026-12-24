@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import type { Pdf2DocumentEditCommand, PdfDocumentMutation } from '../pdfTypes.js';
 import type { PdfIndirectObject, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -249,14 +250,14 @@ export function writePdfNamedDestinations({ model, commands, pages, catalogRef, 
         const view = normalizedDestinationView(command, current);
         const nextName = command.name ?? current.name;
         const rawName=nextName === current.name ? current.rawName : pdfNameTreeTextKey(nextName);
-        entries[index] = {
+        entries[index] = omitUndefined({
             ...current,
             name: nextName,
             rawName,
             pageNumber: command.pageNumber ?? current.pageNumber,
             ...view,
             edited: true,
-        };
+        });
         if (nextName !== current.name && rawName!==undefined) renames.push([current.name, rawName]);
     }
     for (const [from, to] of renames) rewriteReferences({ model, objects, addObject }, from, to);

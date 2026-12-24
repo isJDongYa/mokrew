@@ -37,7 +37,7 @@ export function capturedPage(value: unknown): CapturedPdfPage {
     || !finite(value.width) || !finite(value.height) || (value.image!==undefined && typeof value.image!=='string')
     || !isList(value.tokens) || !value.tokens.every(isToken))throw new TypeError('Invalid PDF comparison page');
   const {name,total,page,width,height,image,tokens}=value;
-  return {name,total,page,width,height,image,tokens};
+  return {name,total,page,width,height,...(image !== undefined && { image }),tokens};
 }
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
@@ -147,6 +147,7 @@ function sparseMatches(left: Token[], right: Token[], start: number, leftEnd: nu
       return matches.reverse();
     }
   }
+  return undefined;
 }
 
 function matchedTokens(left: Token[], right: Token[]): [number, number][] {

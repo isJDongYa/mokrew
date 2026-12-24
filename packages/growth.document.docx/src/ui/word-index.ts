@@ -11,12 +11,12 @@
 import { type WordPageMap } from '@mokrew/docx-shared/pagination';
 import { wordIndexInstruction, wordReferenceFieldResult } from '@mokrew/docx-shared/reference-entries';
 import { element } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 export function wordIndexOptions(values:Record<string,string>) {
   const runIn=values.layout==='runIn';
-  return {identifier:values.identifier?.trim()??'',sortBy:values.sortBy,runIn,
+  return {identifier:values.identifier?.trim()??'',...optionalField('sortBy', values.sortBy),runIn,
     rightAlign:!runIn && values.right==='true',columns:Number(values.columns)};
 }
 
@@ -24,7 +24,7 @@ export function wordIndexPreview(tools:OfficeTools,word:Fields,pagination:WordPa
   const fields=records(word.fields).filter(f=>f.sourcePartPath===word.documentPart&&!f.hiddenByParent)
     .filter(f=>object(f.referenceEntry).kind==='index');
   const bookmarks=records(word.bookmarks).map(b=>({name:stringValue(b.name),startParagraphId:stringValue(b.startParagraphId),
-    endParagraphId:stringValue(b.endParagraphId)||undefined}));
+    ...optionalField('endParagraphId', stringValue(b.endParagraphId)||undefined)}));
   const pages=pagination?.paragraphs ?? {},fieldPages=pagination?.fields ?? {};
   const node=element('div','word-index-preview');
   node.setAttribute('aria-label',tools.label(['索引预览','Index preview']));

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import { formulaRestricted } from '../ast/protectionView.js';
 import { calculateXlsxModel } from './formulaCalculation.js';
@@ -36,7 +37,7 @@ export type FormulaIssue = {
   source:string;
   dependency?:string;
 };
-type Reason = {code:string; name?:string; source?:string; dependency?:string; volatile?:boolean};
+
 type Result = ReturnType<typeof calculateXlsxModel>;
 // The same immutable workbook can be evaluated under different local contexts.
 export function formulaContextKey(environment?: XlsxFormulaEnvironment) {
@@ -51,13 +52,13 @@ export function formulaSnapshot(ast:SnapshotSource, formulaEnvironment?:XlsxForm
   const cached = snapshots.get(ast);
   if (cached && cached.key === key && cached.rtd === formulaEnvironment?.rtd) return cached.result;
   const result = calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings ?? [],{
-    skipDataTables:true,preserveUnavailable:true,snapshot:true,formulaEnvironment,
+    skipDataTables:true,preserveUnavailable:true,snapshot:true,...optionalField('formulaEnvironment', formulaEnvironment),
   });
   snapshots.set(ast,{key,result,rtd:formulaEnvironment?.rtd});
   return result;
 }
 
-export function formulaIssue(snapshot:Result, key:string, sheets:ReadonlyMap<string,{name?:string}>):FormulaIssue|undefined {
+export function formulaIssue(snapshot:Result, key:string, sheets:ReadonlyMap<string,{name?:string} & NonNullable<Parameters<typeof formulaRestricted>[0]>>):FormulaIssue|undefined {
   const detail = snapshot.unavailableDetails.get(key);
   if (!detail) return;
   function label(address:string) {
@@ -69,16 +70,16 @@ export function formulaIssue(snapshot:Result, key:string, sheets:ReadonlyMap<str
   const restricted=[key,detail.source,detail.dependency].some(address=>{
     if(!address)return false;
     const at=address.lastIndexOf('!');
-    return formulaRestricted(sheets.get(address.slice(0,at)) as Parameters<typeof formulaRestricted>[0],address.slice(at+1));
+    return formulaRestricted(sheets.get(address.slice(0,at)),address.slice(at+1));
   });
   return {state:!value || value.kind==='blank' ? 'pending':'cached',name:restricted?detail.code:detail.name ?? detail.code,
     code:detail.code,source:label(detail.source ?? key),...(detail.dependency?{dependency:label(detail.dependency)}:{})};
 }
 
-type Value = {kind:string;value?:unknown;code?:string;rows?:Value[][];values?:Value[]};
+type Value = import('./calculationTypes.js').FormulaValue;
 function display(value:Value):string {
   if (value.kind==='array' || value.kind==='sparse') {
-    const rows = value.rows ?? [value.values ?? []];
+    const rows = value.kind === 'array' ? value.rows : [value.values];
     const lines = rows.slice(0,6).map(row=>row.slice(0,5).map(v=>display(v).slice(0,48)).join(', ')+(row.length>5?' …':''));
     return '{'+lines.join(' ; ')+(rows.length>6 || value.kind==='sparse'?' …':'')+'}';
   }
@@ -91,7 +92,7 @@ function display(value:Value):string {
 export function previewFormula(snapshot:Result, sheet:string, cell:string, formula:string, args:string[]) {
   const evaluate = (expression:string,asCell=false) => {
     try {
-      const {value,pending} = snapshot.previewAt(sheet,cell,expression,asCell) as {value:Value; pending?:Reason};
+      const {value,pending} = snapshot.previewAt(sheet,cell,expression,asCell);
       if (pending) return {pending:pending.name ?? pending.code,volatile:pending.volatile===true};
       return {value:display(value),error:value.code};
     } catch (failure) {

@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { cloneWordElement } from '../../word-dom.js';
-import { object, records as items, itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, object, records as items, itemAt } from '@mokrew/contracts/field-values';
 import { balanceDocxColumns, docxOrphanLines, docxConstraintOrigins, docxFloatFeedback, sameDocxFloatPositions, docxContinuationLimit, type DocxLayoutProfile, exactLineExtent, exactLineGrid, fragmentRoom, paragraphPlacement, reflowKeys, docxCheckpointIdentity, resumeDocxPageCheckpoint, saveDocxPageCheckpoint, type DocxTableCursor } from '@mokrew/docx-shared/reflow';
 import { continueNote, continueParagraph, continueTable, noteCursor, tableCursor, type WordPageState, type WordPageTransfer } from './word-continuation.js';
 import { wordFragmentStart, planWordParagraphSplit } from './word-paragraph-flow.js';
@@ -80,7 +80,7 @@ function explicitPages(block: Fields, documentStart: boolean): PageChunk[] {
     const kind = object(run.break).kind;
     return kind === 'page' || kind === 'column' ? kind : undefined;
   };
-  if (!runs.some(hard)) return [{ block, before, breakFormat, breakParagraph }];
+  if (!runs.some(hard)) return [{ block, ...optionalField('before', before), breakFormat, ...optionalField('breakParagraph', breakParagraph) }];
   const pages: PageChunk[] = [];
   let chunk: Fields[] = [];
   let offset = 0;
@@ -92,7 +92,7 @@ function explicitPages(block: Fields, documentStart: boolean): PageChunk[] {
     if (chunk.every(run => run.lastRenderedPageBreak === true)) chunk = [];
     pages.push({ block: { ...block, wordSourceParagraph: block,
       wordSourceOffset: chunkOffset, runs: chunk, text: chunk.map(run => run.text ?? '').join('') },
-      before, breakFormat, breakOrdinal, breakParagraph, continues });
+      ...optionalField('before', before), breakFormat, ...optionalField('breakOrdinal', breakOrdinal), ...optionalField('breakParagraph', breakParagraph), continues });
     chunk = [];
   }
   for (const run of runs) {
@@ -193,7 +193,7 @@ function verticalBands(flow: (PageChunk & {node: HTMLElement})[], probe: HTMLEle
       band.style.display = 'flex';
       band.style.alignItems = 'flex-start';
       band.style.flexDirection = item.node.style.writingMode === 'vertical-rl' ? 'row-reverse' : 'row';
-      bands.push({...item, node: band, before: item.before ?? (wrap ? 'column' : undefined)});
+      bands.push(omitUndefined({...item, node:band, before:item.before ?? (wrap ? 'column' as const : undefined)}));
       used = 0;
     }
     item.node.style.flex = 'none';
@@ -220,7 +220,7 @@ function blockSize(node: HTMLElement) {
   const pitch = node.style.lineHeight.endsWith('pt') ? pixels(parseFloat(node.style.lineHeight)) : parseFloat(style.lineHeight);
   const extent = exact ? exactLineExtent(rect.height,pitch,1/64) : rect.height;
   return { before, after, height: extent + before + after,
-    ...(exact ? {lineGrid:exactLineGrid(rect.height,pitch,1/64)} : {}),
+    ...(exact ? optionalField('lineGrid',exactLineGrid(rect.height,pitch,1/64)) : {}),
     ...(equationWidth>available+.5?{equationOverflow:{available,required:equationWidth}}:{}),
     ...(available<required && node.tagName==='P' ? {narrow:{available,required}} : {}) };
 }
@@ -333,7 +333,7 @@ export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlo
   if (active && papers.length) itemAt(papers, 0).node.dataset.wordReflow=active.finish();
   else if (reflow && !transfer) {
     reflow.cache.generation = (reflow.cache.generation ?? 0) + 1;
-    reflow.cache.last=undefined;
+    delete reflow.cache.last;
   }
   if(fullLayout && papers[0])papers[0].node.dataset.wordFullLayout=fullLayout;
   return papers.map(paper => paper.node);
@@ -682,7 +682,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           return { ...blockSize(node), inlineStyles: captureWordInlineStyles(node), rowStyles: rows.map(captureWordInlineStyles),
             rows: heights,
             ...(rows.length ? { tableStart: wordTableStartHeight(rows, heights) } : {}),
-            tableGeometry: node instanceof HTMLTableElement ? wordTableGeometry(node) : undefined };
+            ...optionalField('tableGeometry',node instanceof HTMLTableElement ? wordTableGeometry(node) : undefined) };
         };
         const result = pass ? pass.measure(sectionIndex+'/'+width+'/'+identities[index],sources?.[index],read) : read();
         if (result.rows.length) pass?.rowCount(result.rows.length,observed);
@@ -855,7 +855,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
             completed:completed+pages.length,section:sectionIndex,sectionId,previousColumn:column,nextColumn:0,
             widths:columns.map(c=>c.width),
             next:{block:nextIndex,id:anchor(nextIndex),offset:item && item.node.tagName==='P'?wordFragmentStart(item.node):0},
-            table:pendingRow?.(),notes:remainingNotes.map(noteCursor),
+            ...optionalField('table', pendingRow?.()),notes:remainingNotes.map(noteCursor),
             numbering:{nextLabel:0,assigned:[...assignedFootnotes],labels:[...labels],owners:[...owners],pages:[...footnotePages]},
             wrap:floating.filter(f=>f.page>=pages.length).map(({tableOrigin:_,...item})=>({...item,page:item.page-pages.length})),
           };
@@ -1400,9 +1400,9 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
   const nextFootnoteNumber = wordFootnoteCounter(word);
   const revised = new Map<string, string>();
   for (const [key, section] of footnoteSections) {
-    const { value, format } = nextFootnoteNumber({ section, page: footnotePages.get(key) });
+    const { value, format } = nextFootnoteNumber({ section, ...optionalField('page', footnotePages.get(key)) });
     revised.set(key, pageNumberText(value, format));
   }
   const changed = [...revised].some(([key, label]) => labels.get(key) !== label);
-  return { papers: pages, checkpoint:checkpointState, ...(changed ? { revisedFootnoteLabels: revised } : {}) };
+  return { papers: pages, ...optionalField('checkpoint', checkpointState), ...(changed ? { revisedFootnoteLabels: revised } : {}) };
 }

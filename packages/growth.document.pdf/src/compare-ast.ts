@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, finite, isList, isObject, strings } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, finite, isList, isObject, strings } from '@mokrew/contracts/field-values';
 import { type PdfValue, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createHash } from 'node:crypto';
 import { readPdfAgentAst } from './engine/pdfRuntime/document/pdfAgentAst.js';
@@ -189,11 +189,11 @@ export function alignPdfPages(a:ComparisonPlan,b:ComparisonPlan) {
   for(const [j,page] of right.entries()){
     const i=reverse.get(j);
     if(i!==undefined&&stationary.has(i)){
-      while(next<i){if(!matches.has(next))rows.push({left:left[next],moved:false});next++}
+      while(next<i){if(!matches.has(next))rows.push({...optionalField('left', left[next]),moved:false});next++}
     }
-    rows.push({left:i===undefined?undefined:left[i],right:page,moved:i!==undefined&&!stationary.has(i)});
+    rows.push({...optionalField('left', i===undefined?undefined:left[i]),right:page,moved:i!==undefined&&!stationary.has(i)});
   }
-  for(;next<left.length;next++)if(!matches.has(next))rows.push({left:left[next],moved:false});
+  for(;next<left.length;next++)if(!matches.has(next))rows.push({...optionalField('left', left[next]),moved:false});
   return rows;
 }
 

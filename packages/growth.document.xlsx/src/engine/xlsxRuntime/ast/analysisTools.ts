@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import {isErrorCode} from '../spreadsheet/cellContent.js';
 import type { CalculationContext, SpreadsheetDataToolView, XlsxWorkbookSheetModel, ToolCell } from '../spreadsheet/spreadsheetTypes.js';
 import type { XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
@@ -372,7 +372,7 @@ export function readXlsxAnalysisTool(ast: SpreadsheetDataToolView,query: Analysi
     return {...plan.settings,destination:plan.range,groups:plan.groups,changed:plan.commands.length>0};
   }
   if (query.view==='consolidateRanges' && query.captureRange!==undefined) {
-    const {sheet,range,width,height,value}=sourceFor(ast,{sheetId:query.sheetId,range:query.captureRange},formulaEnvironment);
+    const {sheet,range,width,height,value}=sourceFor(ast,{...optionalField('sheetId', query.sheetId),range:query.captureRange},formulaEnvironment);
     if (width*height>maximumCells) throw new RangeError('Source range contains too many cells');
     const values=Array.from({length:width*height},(_,i)=>snapshotValue(
       value(ref(range.start.row+Math.floor(i/width),range.start.column+i%width))));

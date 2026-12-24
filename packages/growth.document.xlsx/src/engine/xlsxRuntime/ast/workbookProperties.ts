@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import {markXlsxNodeEdited} from './workbookAst.js';
 import type {SpreadsheetSnapshot} from '../spreadsheet/spreadsheetTypes.js';
 import type {WorkbookPropertiesEdit} from '../spreadsheet/workbookModel.js';
@@ -25,8 +26,10 @@ export function applyXlsxWorkbookPropertiesMutation(ast: SpreadsheetSnapshot, co
   for (const field of NATIVE_WORKBOOK_PROPERTY_FIELDS) {
     if (command[field] === undefined) continue;
     if (command[field] === null) delete properties[field];
-    else if (field === 'codeName') properties.codeName = command.codeName ?? undefined;
-    else properties.defaultThemeVersion = command.defaultThemeVersion ?? undefined;
+    else if (field === 'codeName') {
+      if (command.codeName != null) properties.codeName = command.codeName;
+    }
+    else if (command.defaultThemeVersion != null) properties.defaultThemeVersion = command.defaultThemeVersion;
     if (properties[field] !== previous[field]) changedFields.push(field);
   }
   if (changedFields.length === 0) return noChange(ast);
@@ -45,7 +48,7 @@ export function applyXlsxWorkbookPropertiesMutation(ast: SpreadsheetSnapshot, co
     changed: true,
     changedNodeIds: Object.freeze([nodeId]),
     structuralChanges: Object.freeze(changedFields.map((property) => Object.freeze({
-      kind: 'property', nodeId, property, before: previous[property], after: properties[property],
+      kind: 'property', nodeId, property, ...optionalField('before', previous[property]), ...optionalField('after', properties[property]),
     }))),
     inverse: Object.freeze({
       kind: 'workbook.setProperties' as const,

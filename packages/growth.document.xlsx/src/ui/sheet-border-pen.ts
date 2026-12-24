@@ -43,7 +43,8 @@ export function borderDrawingMenu(tools:OfficeTools,sheet:string|undefined,grid:
       if(!addr)return;
       const box=cell.getBoundingClientRect();
       const dist={left:e.clientX-box.left,right:box.right-e.clientX,top:e.clientY-box.top,bottom:box.bottom-e.clientY};
-      const side=itemAt((Object.keys(dist) as Edge[]).sort((a,b)=>dist[a]-dist[b]), 0);
+      const sides:Edge[]=['left','right','top','bottom'];
+      const side=itemAt(sides.sort((a,b)=>dist[a]-dist[b]), 0);
       return {...addr,side,box,distance:dist[side]};
     };
     const color=mode==='erase'?'var(--worksheet-paper, white)':pen.color;
@@ -124,8 +125,9 @@ export function borderDrawingMenu(tools:OfficeTools,sheet:string|undefined,grid:
   });
   const swatches=[palette,...Array.from({length:5},(_,i)=>palette.map(item=>records(item.variants)[i]))]
     .flatMap(row=>row.map(item=>item&&solidColor(item.color)).filter((c):c is string=>!!c));
+  const {swatch: _swatch, ...automatic} = choose('#000000');
   const colors:MenuAction[]=[
-    {...choose('#000000'),label:tools.label(['自动','Automatic']),swatch:undefined},
+    {...automatic,label:tools.label(['自动','Automatic'])},
     ...(swatches.length?[{label:tools.label(['主题颜色','Theme colors']),disabled:true,run:()=>{}},...swatches.map(choose)]:[]),
     {label:tools.label(['标准色','Standard colors']),disabled:true,run:()=>{}},
     ...standardColors.map(color=>choose('#'+color)),

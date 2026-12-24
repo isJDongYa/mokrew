@@ -108,6 +108,9 @@ export function inspectTypes(program, files = program.getRootFileNames()) {
         if (unsafe(from) || unsafeArray(from)) report('unsafe-assertion', start())
         if (opaqueAssertion(node.type)) report('opaque-assertion', start())
         if (node.type.kind === ts.SyntaxKind.NeverKeyword) report('assert-never', start())
+        const literal = ts.isTypeReferenceNode(node.type) && ts.isIdentifier(node.type.typeName)
+          && node.type.typeName.text === 'const' && !node.type.typeArguments
+        if (!literal) report('type-assertion', start())
       }
       if (ts.isNonNullExpression(node)) {
         const missing = ts.isIdentifier(node.expression) && node.expression.text === 'undefined'
@@ -172,9 +175,12 @@ export function checkProject(directory, { emit = false, workspaceOutput } = {}) 
   const weakened = ['noImplicitAny', 'noImplicitThis', 'strictBindCallApply', 'strictBuiltinIteratorReturn',
     'strictNullChecks', 'strictPropertyInitialization', 'strictFunctionTypes', 'useUnknownInCatchVariables']
     .some(key => config.options[key] === false)
-  if (!strict || weakened || !config.options.noUncheckedIndexedAccess || config.options.allowJs
+  const missing = ['noUncheckedIndexedAccess', 'noImplicitReturns', 'noImplicitOverride',
+    'noFallthroughCasesInSwitch', 'exactOptionalPropertyTypes'].filter(key => config.options[key] !== true)
+  if (!strict || weakened || missing.length || config.options.allowJs
       || noCheck || noResolve || !noEmitOnError || (emit && noEmit)) {
-    throw new Error('TypeScript project must check types and dependencies before emitting ' + directory)
+    const reason = missing.length ? ' (enable ' + missing.join(', ') + ')' : ''
+    throw new Error('TypeScript project must check types and dependencies before emitting ' + directory + reason)
   }
   const program = ts.createProgram(config.fileNames, config.options)
   requireClean(ts.getPreEmitDiagnostics(program))

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import type { PdfDestinationOutputProfileSnapshot, PdfOutputIntentSnapshot } from '../pdfTypes.js';
 import type { PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -58,14 +59,14 @@ function externalProfileSnapshot(document: PdfDocumentModel, value: PdfValue | u
         const url = pdfStructureStringValue(pdfStructureResolvedValue(document, file?.entries.F));
         return type === 'URL' && url ? [url] : [];
     });
-    return {
-        ref: isPdfRef(value) ? refSnapshot(value) : undefined,
+    return omitUndefined({
+        ...optionalField('ref', isPdfRef(value) ? refSnapshot(value) : undefined),
         checksum: typeof checksum === 'string' ? Buffer.from(checksum, 'latin1').toString('hex') : undefined,
         iccVersion: typeof version === 'string' ? Buffer.from(version, 'latin1').toString('hex') : undefined,
         colorSpace: pdfStructureStringValue(entry('ProfileCS')),
         name: pdfStructureStringValue(entry('ProfileName')),
         urls,
-    };
+    });
 }
 
 export function extractPdfOutputIntents(document: PdfDocumentModel): PdfOutputIntentSnapshot[] {

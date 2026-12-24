@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { pdfAccessPermissions, pdfCertificateRequiredCode } from '@mokrew/contracts/pdf-protection';
 import type { PdfAccessPermission } from '@mokrew/contracts/pdf-protection';
@@ -46,7 +47,7 @@ export function requestPdfCertificate<T>(app: Workbench, name: string, workspace
   let path = '';
   const picker = textButton(select, () => {
     let chosen = '';
-    openPathPicker(app, { kind:'file', workspace, title:select, accept:app.tr('confirm'),
+    openPathPicker(app, { kind:'file', ...(workspace !== undefined && { workspace }), title:select, accept:app.tr('confirm'),
       async confirm([candidate]) {
         if (!/\.p(?:12|fx)$/iu.test(candidate)) throw new Error(select);
         chosen = candidate;
@@ -144,7 +145,7 @@ export function openPdfProtection(app: Workbench, scope: Record<string, unknown>
   const recipientSummary = element('span', 'muted');
   const recipientPicker = textButton(recipientLabel, () => {
     let selected: string[] = [];
-    openPathPicker(app, { kind:'file', multiple:true, workspace, title:recipientLabel, accept:app.tr('confirm'),
+    openPathPicker(app, { kind:'file', multiple:true, ...(workspace !== undefined && { workspace }), title:recipientLabel, accept:app.tr('confirm'),
       async confirm(paths) {
         if (paths.length > 32 || paths.some(path => !/\.(?:cer|crt|der|pem)$/iu.test(path)))
           throw new Error(local(['请选择 1 至 32 个公开证书文件。', 'Choose one to 32 public certificate files.']));
@@ -226,7 +227,7 @@ export function openPdfProtection(app: Workbench, scope: Record<string, unknown>
     let saved:{path:string}|undefined;
     const title=local(['保存未加密副本','Save unencrypted copy']);
     openPathPicker(app,{
-      kind:'save',workspace,path:source.path,name:source.name.replace(/\.pdf$/iu,'')+'-unprotected.pdf',
+      kind:'save',...(workspace !== undefined && { workspace }),...optionalField('path', source.path),name:source.name.replace(/\.pdf$/iu,'')+'-unprotected.pdf',
       title,accept:title,
       async confirm([path]){
         saved=readProtectedFile(await app.api('document.pdfProtect',{
@@ -255,8 +256,8 @@ export function openPdfProtection(app: Workbench, scope: Record<string, unknown>
       encryptMetadata:metadata.checked, permissions:selectedPermissions() };
     let saved: { path: string } | undefined;
     openPathPicker(app, {
-      kind: 'save', path: source.path, name: source.name.replace(/\.pdf$/iu, '') + '-protected.pdf',
-      workspace,
+      kind: 'save', ...optionalField('path', source.path), name: source.name.replace(/\.pdf$/iu, '') + '-protected.pdf',
+      ...(workspace !== undefined && { workspace }),
       title: local(['保存受保护副本', 'Save protected copy']), accept: local(['保存受保护副本', 'Save protected copy']),
       async confirm([path]) {
         saved = readProtectedFile(await app.api('document.pdfProtect', {

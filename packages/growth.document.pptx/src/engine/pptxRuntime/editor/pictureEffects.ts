@@ -89,15 +89,16 @@ export function editPptxPictureEffectMarkup(markup: PictureEffectMarkup, command
   }
 
   if (command.kind === 'presentation.setImageLuminance') {
-    const changes = Object.entries({ bright: command.brightness, contrast: command.contrast })
-      .filter(([, value]) => value !== undefined).map(([key, value]) => [key, percent(value, key, -100)] as const);
+    const settings = { bright: command.brightness, contrast: command.contrast };
+    const changes = (['bright', 'contrast'] as const).flatMap(key =>
+      settings[key] === undefined ? [] : [[key, percent(settings[key], key, -100)] as const]);
     if (!changes.length) throw new TypeError('PPTX picture brightness or contrast is required');
     const existing = effects.findLast(({ value }) => value.kind === 'lum');
     const node = existing ? cloneOoxmlNode(existing.node) : element(namespace, 'lum');
     const previous = { bright: existing?.value.brightness ?? 0, contrast: existing?.value.contrast ?? 0 };
     const values = { ...previous };
     for (const [key, value] of changes) {
-      values[key as keyof typeof values] = value / 1000;
+      values[key] = value / 1000;
       setOoxmlAttribute(node, ooxmlName('', key, ''), value ? String(value) : undefined);
     }
     if (values.bright === previous.bright && values.contrast === previous.contrast) return markup;
@@ -106,7 +107,7 @@ export function editPptxPictureEffectMarkup(markup: PictureEffectMarkup, command
       replacements.set(existing.node, undefined);
       return updatePptxPictureEffectMarkup(markup, replacements);
     }
-    if (!existing) declareNamespace(node as Parameters<typeof declareNamespace>[0], namespace);
+    if (!existing) declareNamespace(node, namespace);
     const effect = snapshotPptxPictureEffect(node, { kind: 'lum', brightness: values.bright, contrast: values.contrast });
     if (!existing) return updatePptxPictureEffectMarkup(markup, replacements, effect);
     replacements.set(existing.node, effect);

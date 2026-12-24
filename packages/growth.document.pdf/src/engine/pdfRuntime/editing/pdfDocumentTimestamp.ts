@@ -77,7 +77,7 @@ export async function appendPdfDocumentTimestamp(source: Uint8Array, authority: 
   if (!plan) throw new Error('此文档需要完整、未加密的 PDF 2.0 或已声明 PAdES 的 PDF 1.7。');
   const { model, catalogRef, formRef, formEntries, fields, flags, names, declaredExtension, usageRightsKey } = plan;
   if (usageRightsKey) {
-    const signatures = await inspectPdfSignatures(model, { signal, includeChangeScope: false, includeValidationEvidence: false });
+    const signatures = await inspectPdfSignatures(model, { ...(signal !== undefined && { signal }), includeChangeScope: false, includeValidationEvidence: false });
     if (!signatures.entries.some(row => row.reference === usageRightsKey && row.kind === 'usage-rights' && row.integrity === 'valid' &&
       !row.trailingUnsignedBytes)) throw new Error('无法验证 PDF 现有 Reader 扩展签名的修订字节。');
   }

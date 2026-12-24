@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 export type PdfDrawingMode = 'ink' | 'line' | 'arrow' | 'distance' | 'area' | 'perimeter' | 'redaction-area' | 'redaction-move' | 'zoom-area' | 'text-area'
   | 'ocr-area' | 'capture-area' | 'crop-area' | 'widget-area' | 'link-area' | 'annotation-point' | 'annotation-area' | 'annotation-batch' | 'image-point' | 'polygon' | 'cloud';
 type Point = { x: number; y: number; pressure?:number };
@@ -247,7 +247,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
     if (work && work.points.length < 4096 && (!last || Math.hypot(last.x - point.x, last.y - point.y) >= .4)) work.points.push(point);
   }
   const penPressure=(event:PointerEvent)=>event.pointerType==='pen' && event.pressure>0 ? Math.min(1,event.pressure) : undefined;
-  const inkPoint=(point:Point,event:PointerEvent):Point=>work?.mode==='ink' ? {...point,pressure:penPressure(event)} : point;
+  const inkPoint=(point:Point,event:PointerEvent):Point=>work?.mode==='ink' ? omitUndefined({...point,pressure:penPressure(event)}) : point;
   const stop = (event: Event) => { event.preventDefault(); event.stopImmediatePropagation() };
   function nearStart(target:Target,event:MouseEvent): boolean {
     const first=work?.points[0];
@@ -273,7 +273,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
       work.pointer = event.pointerId;
       work.origin = { x:event.clientX, y:event.clientY };
       work.dragging = false;
-      work.last=undefined;
+      delete work.last;
     }
     append(work.calibration && event.altKey && target.snap ? target.snap(target.point) : inkPoint(target.point,event));
     if (multiPoint(work.mode)) {
@@ -359,7 +359,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
     if (event.key === 'Escape') end(true);
     else if (event.key==='Backspace') {
       work.points.pop();
-      if (!work.points.length) { work.target=undefined; overlay.remove(); hint.remove() }
+      if (!work.points.length) { delete work.target; overlay.remove(); hint.remove() }
       else { hint.textContent=labels.instructions; paint(work.points) }
     } else finish();
   }, { capture: true, signal });
@@ -367,7 +367,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
   function start(mode: PdfDrawingMode, onFinish: (drawing: PdfDrawing) => void, selection?: PdfDrawingSelection, ended?: (escaped:boolean) => void,
     preview?: PointerPreview, shape?:PdfShapePreview, calibration?:PdfDrawingCalibration) {
     cancel();
-    work = { mode, finish: onFinish, points: [], selection, ended, preview, shape,calibration };
+    work = { mode, finish: onFinish, points: [], ...(selection !== undefined && { selection }), ...(ended !== undefined && { ended }), ...(preview !== undefined && { preview }), ...(shape !== undefined && { shape }),...(calibration !== undefined && { calibration }) };
     viewport.dataset.pdfDrawing = mode;
     if (preview?.resizable) viewport.dataset.pdfImageResize='';
     window.getSelection()?.removeAllRanges();

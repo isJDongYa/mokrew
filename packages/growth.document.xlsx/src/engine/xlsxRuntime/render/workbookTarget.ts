@@ -41,7 +41,7 @@ function displayArea(axes:Axes,view:SheetView|undefined,bounds:Bounds) {
 // environment, while values and formulas are always read from the live AST.
 export class WorkbookDisplayWindow {
   private last?: {axes:Axes;key:string;area:ReturnType<typeof displayArea>};
-  clear(){this.last=undefined}
+  clear(){delete this.last}
   project(input:unknown,revision:readonly number[],axes:Axes,view:SheetView|undefined,bounds:Bounds,calc?:Mode) {
     if(input===undefined){this.clear();return}
     const target=documentTarget(input);

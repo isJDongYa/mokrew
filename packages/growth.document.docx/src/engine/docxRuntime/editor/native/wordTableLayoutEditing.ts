@@ -10,7 +10,7 @@
  */
 import { isList, itemAt } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand, WordTableBorderEdit } from '../../wordTypes.js';
-import type { OoxmlXmlElement, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { nextDocumentIdentifierBytes, reidentifyWordText } from './wordIdentifiers.js';
 import { reidentifyWordDrawing, remapCopiedDrawingExtensions } from './wordNativeVersions.js';
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -246,7 +246,7 @@ function reshapeTable(context: WordAstContext,table: OoxmlXmlElement,{action,cel
         childOoxmlElements(row).some(n=>!['tc','trPr','tblPrEx'].some(k=>isWord(n,k)))) {
       throw new Error('请先拆开合并单元格或补齐不规则的网格。');
     }
-    return shape.cells as OoxmlXmlElement[];
+    return shape.cells.slice();
   });
   if (!nr || childOoxmlElements(table).some(n=>!['tblPr','tblGrid','tr'].some(k=>isWord(n,k))))
     throw new Error('此表格的行包含包装对象。');
@@ -363,10 +363,10 @@ function reshapeTable(context: WordAstContext,table: OoxmlXmlElement,{action,cel
     rows.push(row);
     table.children.push(row);
     matrix.push(columns.map((_,index)=>fresh(index)));
-    for (let i=nr;i>r;i--) itemAt(matrix, i)[c]=itemAt(matrix, i-1)[c] as OoxmlXmlElement;
+    for (let i=nr;i>r;i--) itemAt(matrix, i)[c]=itemAt(itemAt(matrix, i-1),c);
     itemAt(matrix, r)[c]=fresh(c);
   } else if (action==='deleteLeft' || action==='deleteUp') {
-    visit(itemAt(matrix, r)[c] as OoxmlXmlElement,node=>{
+    visit(itemAt(itemAt(matrix,r), c),node=>{
       if (uniqueBandElements.has(node.name.localName) || isWord(node,'tbl') || tableBandBoundaries.has(node.name.localName))
         throw new Error('请先移除该格中的绘图、嵌套表格或引用对象。');
     });
@@ -374,12 +374,13 @@ function reshapeTable(context: WordAstContext,table: OoxmlXmlElement,{action,cel
       itemAt(matrix, r).splice(c,1);
       itemAt(matrix, r).push(fresh(nc-1));
     } else {
-      for (let i=r;i<nr-1;i++) itemAt(matrix, i)[c]=itemAt(matrix, i+1)[c] as OoxmlXmlElement;
+      for (let i=r;i<nr-1;i++) itemAt(matrix, i)[c]=itemAt(itemAt(matrix, i+1),c);
       itemAt(matrix, nr-1)[c]=fresh(c);
     }
   } else throw new Error('Unknown cell shift direction');
   rows.forEach((row,i)=>put(row,itemAt(matrix, i)));
   relayout(table,columns,width);
+  return undefined;
 }
 
 function moveTable(context: WordAstContext, table: OoxmlXmlElement, paragraphId: string | undefined, position: string, placement: WordCommand<'word.moveTable'>['floatingPosition']) {
@@ -392,9 +393,9 @@ function moveTable(context: WordAstContext, table: OoxmlXmlElement, paragraphId:
     const x = pointsToTwips(placement.x), y = pointsToTwips(placement.y);
     for (const [offset, axis, coordinate] of [
       [x, 'horzAnchor', 'tblpX'], [y, 'vertAnchor', 'tblpY'],
-    ]) {
-      setOoxmlAttribute(floating, wordName(context, axis as string), 'page');
-      setOoxmlAttribute(floating, wordName(context, coordinate as string), String(offset));
+    ] as const) {
+      setOoxmlAttribute(floating, wordName(context, axis), 'page');
+      setOoxmlAttribute(floating, wordName(context, coordinate), String(offset));
       setOoxmlAttribute(floating, wordName(context, coordinate + 'Spec'), undefined);
     }
     return;
@@ -585,8 +586,8 @@ function autoFit(context: WordAstContext, table: OoxmlXmlElement, mode: string, 
   const grid = columns.map(authoredTwips);
   const widths = valid(grid) ? grid : measured;
   const proportional = window && valid(widths);
-  const width = window ? { type: 'percent', value: 100 } : { type: 'auto' };
-  setWordTableProperties(context, table, { layout: 'autofit', width: width as {type:'points'; value:number} }, false);
+  const width = window ? { type: 'percent' as const, value: 100 } : { type: 'auto' as const };
+  setWordTableProperties(context, table, { layout: 'autofit', width: width }, false);
   // A fixed grid cannot follow a changing text area. Retain its proportions in
   // the cells, rounding shared edges once so each full row still sums to 100%.
   const edges = [0];
@@ -601,7 +602,7 @@ function autoFit(context: WordAstContext, table: OoxmlXmlElement, mode: string, 
     let index = shape.before;
     for (const cell of shape.cells) {
       const end = index + wordTableCellSpan(cell);
-      const properties = directWordChild(cell as OoxmlXmlParent, 'tcPr');
+      const properties = directWordChild(cell, 'tcPr');
       if (proportional && end < edges.length) {
         patchWordTableWidth(context, properties ?? ensureWordChild(context, cell, 'tcPr', 0), 'tcW',
           { type: 'percent', value: (itemAt(edges, end) - itemAt(edges, index)) / 50 });

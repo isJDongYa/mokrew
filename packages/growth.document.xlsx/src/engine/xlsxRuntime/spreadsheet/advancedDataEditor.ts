@@ -8,14 +8,13 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxAdvancedDataCatalog } from './advancedData.js';
 
-export function disableXlsxExternalRefresh(entries: OoxmlArchiveEntries) {
+export function disableXlsxExternalRefresh(entries: Map<string,Uint8Array>) {
     const before = snapshotXlsxPartState(entries);
     const inspection = inspectXlsxPackage(entries);
     const packageModel = readXlsxPackageGraph(entries);
@@ -26,7 +25,7 @@ export function disableXlsxExternalRefresh(entries: OoxmlArchiveEntries) {
             const kind = relationship.type.split('/').pop();
             if (!kind || !['connections', 'pivotCacheDefinition', 'queryTable'].includes(kind))
                 continue;
-            disablePart(entries as Map<string, Uint8Array>, relationship.resolvedTarget, inspection.profile.spreadsheetml, kind);
+            disablePart(entries, relationship.resolvedTarget, inspection.profile.spreadsheetml, kind);
         }
     }
     parseXlsxAdvancedDataCatalog(entries, inspection);

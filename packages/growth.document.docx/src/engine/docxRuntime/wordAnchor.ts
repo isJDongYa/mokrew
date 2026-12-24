@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 
@@ -50,7 +50,7 @@ function axis(position: OoxmlXmlElement | undefined, percentName: string) {
   const offsets=childOoxmlElements(position, wp14, percentName);
   const percent=offsets.length===1 ? percentage(text(offsets[0])) : undefined;
   return { relativeFrom, ...(align ? { align } : {}), ...(offset !== undefined ? { offset: offset / 12700 } : {}),
-    ...(Number.isFinite(percent) ? { percent } : {}) };
+    ...(percent!==undefined && Number.isFinite(percent) ? { percent } : {}) };
 }
 
 export type StoredAnchor = {attributes: OoxmlXmlElement['attributes']; children: OoxmlXmlElement[]};
@@ -66,6 +66,7 @@ function relativeSize(anchor: OoxmlXmlElement, suffix: string) {
   const percent=percentage(text(values[0]));
   // A zero percentage requests the fixed wp:extent fallback.
   if (relativeFrom && percent !== undefined && Number.isFinite(percent) && percent > 0) return {relativeFrom, percent};
+  return undefined;
 }
 
 export function readInlineDrawingMargins(node: OoxmlXmlElement | undefined) {
@@ -100,8 +101,8 @@ export function readWordDrawingAnchor(node: OoxmlXmlElement | undefined) {
   return {
     ...(relativeWidth ? {relativeWidth} : {}),
     ...(relativeHeightSize ? {relativeHeightSize} : {}),
-    horizontal: axis(child(node, 'positionH'), 'pctPosHOffset'),
-    vertical: axis(child(node, 'positionV'), 'pctPosVOffset'),
+    ...optionalField('horizontal', axis(child(node, 'positionH'), 'pctPosHOffset')),
+    ...optionalField('vertical', axis(child(node, 'positionV'), 'pctPosVOffset')),
     ...(on(node, 'simplePos') && simple ? { simple: { x: distance(simple, 'x'), y: distance(simple, 'y') } } : {}),
     relativeHeight: scalar(node, 'relativeHeight') ?? 0,
     behindText: on(node, 'behindDoc'),

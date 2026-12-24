@@ -201,7 +201,7 @@ export function axisMenu(tools:OfficeTools,selected:()=>SheetSelection|undefined
         if(!['ArrowUp','ArrowDown','Home','End'].includes(event.key))return;
         event.preventDefault();
         const all=Array.from(panel.querySelectorAll<HTMLButtonElement>('button[role=menuitem]:not(:disabled)'));
-        const i=all.indexOf(document.activeElement as HTMLButtonElement);
+        const i=all.findIndex(item=>item===document.activeElement);
         const next=event.key==='Home'?0:event.key==='End'?all.length-1:(i+(event.key==='ArrowDown'?1:all.length-1))%all.length;
         all[next]?.focus();
       };

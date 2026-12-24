@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import type {DesignPart} from '../presentation/presentationModel.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot, PresentationTheme } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
@@ -63,7 +64,7 @@ function addMissingLayoutPlaceholders(result: SlideLayoutChange, slideId: string
   const structuralChanges = [...result.structuralChanges];
   for (const slot of slots) {
     match(slot.placeholder);
-    const created = addPptxAstDrawing(next, { kind: 'presentation.addTextShape', slideId, name: slot.name, placeholder: slot.placeholder },
+    const created = addPptxAstDrawing(next, { kind: 'presentation.addTextShape', slideId, ...optionalField('name', slot.name), ...optionalField('placeholder', slot.placeholder) },
       sourceEntries, createPptxSlidePlaceholderMarkup);
     if (!created) throw new Error('PPTX could not add placeholder: ' + slot.id);
     next = created.ast;
@@ -93,9 +94,9 @@ export function setPptxAstSlideLayout(ast: PresentationSnapshot, command: Presen
   const master = masters.find(({ partPath }) => partPath === layout.master?.partPath);
   const previousLayout = layouts.find(({ partPath }) => partPath === slide.layout?.partPath);
   const previousMaster = masters.find(({ partPath }) => partPath === slide.master?.partPath);
-  const input = reset ? { ...slide, themeSource: Object.freeze({
+  const input = reset ? { ...slide, themeSource: Object.freeze(omitUndefined({
     ...slide.themeSource, mapping: undefined, useMasterMapping:true,
-  }) } : slide;
+  })) } : slide;
   const { nextSlide, text, resources } = projectPptxSlideDesign(ast, input, layout, master, previousLayout, previousMaster, sourceEntries);
   const nodeId = `pptx:slide:${slide.id}`;
   const rootMeta = modified(ast.meta);
@@ -128,7 +129,7 @@ export function setPptxAstSlideLayout(ast: PresentationSnapshot, command: Presen
       ...(reset ? [Object.freeze({ kind:'property', nodeId, property:'colorMap', before:slide.theme?.colorMap, after:nextSlide.theme?.colorMap })] : []),
     ]),
     reportChangedParts: true,
-    inverse: reset ? Object.freeze({ kind:'pptx.internal.restore',commandKind:command.kind }) : Object.freeze({ kind: 'presentation.setSlideLayout', slideId: slide.id, layoutPartPath: slide.layout?.partPath }),
+    inverse: reset ? Object.freeze({ kind:'pptx.internal.restore',commandKind:command.kind }) : Object.freeze({ kind: 'presentation.setSlideLayout', slideId: slide.id, ...optionalField('layoutPartPath', slide.layout?.partPath) }),
   });
   if (sameLayout) return result;
   const filled = addMissingLayoutPlaceholders(result, slide.id, layout, sourceEntries);
@@ -154,7 +155,7 @@ export function projectPptxSlideDesign(ast: PresentationSnapshot, slide: Present
   const directBackground = !ast.dirtyFields[nodeId]?.includes('background') && slide.themeSource?.background
     ? markup.background(slide.themeSource.background) : slide.directBackground;
   const layoutReference = layout && pptxPartReference(layout);
-  const nextSlide = Object.freeze({
+  const nextSlide = Object.freeze(omitUndefined({
     ...slide,
     layout: layoutReference,
     master: master && pptxPartReference(master),
@@ -162,7 +163,7 @@ export function projectPptxSlideDesign(ast: PresentationSnapshot, slide: Present
     tableStyleThemeKey: pptxTableStyleThemeKey(theme),
     directElements: text.elements,
     elements: resolvePptxSlidePlaceholders(text.elements, layout?.elements ?? [], master?.elements ?? [], {
-      directPartPath: slide.partPath, layoutPartPath: layout?.partPath, masterPartPath: master?.partPath,
+      directPartPath: slide.partPath, ...optionalField('layoutPartPath', layout?.partPath), ...optionalField('masterPartPath', master?.partPath),
     }),
     inheritedElements: inheritedPptxSlideElements(layout, master, slide.showMasterShapes),
     inheritedBackground,
@@ -170,7 +171,7 @@ export function projectPptxSlideDesign(ast: PresentationSnapshot, slide: Present
     directBackground,
     background: directBackground ?? inheritedBackground,
     backgroundOrigin: directBackground ? 'slide' : inheritedBackgroundOrigin,
-  });
+  } as const));
   return { nextSlide, text, resources };
 }
 

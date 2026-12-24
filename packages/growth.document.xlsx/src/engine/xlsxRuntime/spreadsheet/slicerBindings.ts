@@ -32,8 +32,8 @@ type Catalog={
   pivotTables:readonly {name:string;partPath:string;sourcePart:string;cacheId:number}[];
 };
 const nodes=(e:Element|undefined,key:string,namespace=e?.name.namespaceUri):Element[] =>
-  e?childOoxmlElements(e,namespace,key) as Element[]:[];
-const attr=(e:Element|undefined,key:string,ns='') => getOoxmlAttribute(e,ns,key) as string|undefined;
+  e?childOoxmlElements(e,namespace,key):[];
+const attr=(e:Element|undefined,key:string,ns='') => getOoxmlAttribute(e,ns,key);
 const folded=(name:string)=>name.toLocaleLowerCase('und');
 function invalid(path:string,why:string):never {throw new Error('XLSX slicer '+path+': '+why)}
 function required(path:string,e:Element,key:string) {
@@ -82,7 +82,6 @@ function validateOlap(path:string,olap:Element) {
   for(const selected of list(path,unique(path,olap,'selections'),'selection')) member(selected);
   return levels.length;
 }
-
 
 function extension(path:string,part:Element,ns:string,name:string,uri:string) {
   const list=unique(path,part,'extLst',true);
@@ -149,7 +148,7 @@ export function validateXlsxSlicerBindings(entries:ReadonlyMap<string,Uint8Array
     const kind=mime.get(ooxmlContentTypeForPart(graph.contentTypes,path)?.toLowerCase()??'');
     if(kind) registered.set(path,kind);
   }
-  const root=(path:string) => (inspectXlsxPartTree(entries,path).children.find((n:{kind:string})=>n.kind==='element') as Element|undefined) ?? invalid(path,'empty part');
+  const root=(path:string) => (inspectXlsxPartTree(entries,path).children.find(n => n.kind === 'element')) ?? invalid(path,'empty part');
   const rels=new Map(graph.relationshipSets.map(set=>[set.sourcePart,set.relationships]));
   const declared=new Set<string>();
   for(const [owner,links] of rels) for(const link of links) {

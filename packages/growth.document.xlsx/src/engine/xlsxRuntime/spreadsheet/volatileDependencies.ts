@@ -28,7 +28,7 @@ type Topic = {
 };
 export type VolatileDependencies = {partPath:string;relationshipId:string;topics:readonly Topic[]};
 
-const children=(node:Element,name:string):Element[]=>childOoxmlElements(node,node.name.namespaceUri,name) as Element[];
+const children=(node:Element,name:string):Element[]=>childOoxmlElements(node,node.name.namespaceUri,name);
 const attr=(node:Element,name:string):string|undefined=>getOoxmlAttribute(node,'',name);
 const text=(node:Element)=>decodeSpreadsheetText(node.children.map(c=>c.kind==='element'?'':c.value).join(''));
 
@@ -95,7 +95,7 @@ export function shiftVolatileDependencies(entries:Map<string,Uint8Array>,
   }
   if (!moved.size) return;
   const tree=readXlsxPartTree(entries,partPath);
-  const root=tree.children.find((node:{kind:string})=>node.kind==='element') as Element|undefined;
+  const root=tree.children.find(node => node.kind === 'element');
   const unsafe=()=>Object.assign(new Error('无法安全改写易变依赖引用 · '+partPath),{code:'XLSX_BOUND_OBJECT',partPath});
   if (!root) throw unsafe();
   const prune=(parent:Element,node:Element)=>{

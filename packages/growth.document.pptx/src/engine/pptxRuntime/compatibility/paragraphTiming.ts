@@ -39,6 +39,7 @@ function click(group: Node) {
     if (owner && cond && read(owner, 'fill') === 'hold' && owner.attributes.length === 2 && owner.children.length === 2 &&
         when?.children.length === 1 && read(cond, 'delay') === delay &&
         cond.attributes.length === 1 && !cond.children.length) return first(owner, 'childTnLst');
+    return undefined;
   };
   const phases = hold(group, 'indefinite');
   const effects = hold(first(phases, 'par'), '0');

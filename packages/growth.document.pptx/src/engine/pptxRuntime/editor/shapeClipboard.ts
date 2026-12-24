@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement, OoxmlPackageRelationship } from '@mokrew/document/opc/ooxml/index';
 import { writeArchiveText, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
@@ -137,10 +137,10 @@ export function capturePptxShapes(entries: OoxmlArchiveEntries, ast: Presentatio
     for (const shape of shapes) {
       if (requested.has(shape.id) && !shape.transformExplicit && shape.bounds.width > 0 && shape.bounds.height > 0) {
         changedEntries ??= new Map(entries);
-        applyPptxShapeTransformEdit(changedEntries, {
+        applyPptxShapeTransformEdit(changedEntries, omitUndefined({
           kind: 'presentation.setShapeTransform', slideId, shapeId: shape.id,
           bounds: shape.bounds, rotation: shape.rotation, flipHorizontal: shape.flipHorizontal, flipVertical: shape.flipVertical,
-        }, { validateLocks: false });
+        }), { validateLocks: false });
       }
       includeInheritedTransform(shape.children ?? []);
     }

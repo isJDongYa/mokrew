@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { pptxSlideSchedule } from '@mokrew/pptx-shared/pptx-timeline';
 import type { Shape, Slide } from './agentView.js';
 
@@ -110,7 +110,7 @@ export function playbackVisibility(slide: Slide, options: Fields, enabled: boole
     }
     if (inherited && state==='visible') state=inherited;
     if (options.shapeId === undefined || options.shapeId === shape.id)
-      items.push({shapeId:shape.id,state,inherited,paragraphs});
+      items.push({shapeId:shape.id,state,...optionalField('inherited', inherited),...optionalField('paragraphs', paragraphs)});
     for (const child of shape.children ?? []) visit(child,state);
   }
   for (const shape of slide.elements) visit(shape,'visible');

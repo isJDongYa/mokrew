@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import {pivotRefreshSettings,pivotAutoRefresh,pivotDataSourceClean} from './pivotRefreshSettings.js';
 import {cachedUniqueNames,workbookDataModel} from './workbookDataModel.js';
 import {workbookSettings} from './workbookSettings.js';
@@ -169,7 +170,7 @@ export function inspectSourceExtensions(entries:Archive,graph:Graph,profile:Prof
         return children(root,sml,'connection').flatMap(node=>{
           const id=uint(node,'id'),type=uint(node,'type','',0);
           const extension=readConnection15(node,type,id);
-          const current={id,name:string(node,'name'),olap:!!child(node,'olapPr'),model:extension?.model};
+          const current={id,name:string(node,'name'),olap:!!child(node,'olapPr'),...optionalField('model', extension?.model)};
           if(!flag(node,'deleted'))connections.set(id,current);
           return [readConnection14(node,type,current,advanced.pivotCacheDefinitions),extension];
         });

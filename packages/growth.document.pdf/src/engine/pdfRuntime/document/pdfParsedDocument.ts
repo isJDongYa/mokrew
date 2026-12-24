@@ -26,7 +26,7 @@ export function createParsedPdfDocumentFromModel(document: PdfDocumentModel) {
         objectSources: document.objectSources,
         objectReferences: document.objectReferences,
         readContentStreamAst: (stream: PdfStreamValue, ref: PdfRefValue | undefined, compatibilityDepth: number) =>
-            readPdfDocumentContentStreamAst(document, stream, { ref, compatibilityDepth }),
+            readPdfDocumentContentStreamAst(document, stream, { ...(ref !== undefined && { ref }), compatibilityDepth }),
         catalog: document.catalog,
         capabilities: analyzePdfDocumentCapabilities(document),
         structure: extractPdfDocumentStructure(document),

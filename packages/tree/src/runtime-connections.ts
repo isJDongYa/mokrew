@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -50,12 +50,12 @@ export class RuntimeConnectionRegistry implements RuntimeConnections {
     const attempt = scope?.attempt;
     return {
       available: sshAvailable(), hosts: this.savedHosts(),
-      target: active && { host: active.link.host, route: active.id, online: active.link.online, error: active.link.error },
-      attempt: attempt && {
+      ...optionalField('target', active && { host: active.link.host, route: active.id, online: active.link.online, ...optionalField('error', active.link.error) }),
+      ...optionalField('attempt', attempt && {
         id: attempt.id, host: attempt.link.host,
         state: attempt.link.online ? 'ready' : attempt.link.error ? 'failed' : 'connecting',
-        prompt: attempt.link.prompt, error: attempt.link.error,
-      },
+        ...optionalField('prompt', attempt.link.prompt), ...optionalField('error', attempt.link.error),
+      }),
     };
   }
 
@@ -96,7 +96,7 @@ export class RuntimeConnectionRegistry implements RuntimeConnections {
         attempt.link.answer(String(args.prompt), args.response);
         break;
       case 'runtime.ssh.cancel':
-        scope.attempt = undefined;
+        delete scope.attempt;
         this.release(attempt.link);
         if (!scope.active) this.scopes.delete(key);
         break;
@@ -108,7 +108,7 @@ export class RuntimeConnectionRegistry implements RuntimeConnections {
         atomicWrite(this.file, JSON.stringify(next) + '\n');
         this.hosts = next;
         const previous = scope.active;
-        scope.attempt = undefined;
+        delete scope.attempt;
         scope.active = { id: randomUUID(), link: attempt.link, lifetime: new AbortController() };
         previous?.lifetime.abort();
         this.release(previous?.link);

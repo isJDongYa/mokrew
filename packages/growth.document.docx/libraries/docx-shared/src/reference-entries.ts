@@ -84,12 +84,13 @@ export function readWordReferenceEntry(instruction: string): ReferenceEntry | un
   if (keyword !== 'XE' && keyword !== 'TA' && keyword !== 'TC') return undefined;
   const field = parseWordFieldInstruction(instruction, markerSwitches[keyword]);
   if (!field || !switchesSupported(field, markerSwitches[keyword], markerFlags[keyword])) return undefined;
-  const layout = { bookmark: value(field, 'r'), bold: field.switches.has('b'), italic: field.switches.has('i') };
+  const bookmark = value(field, 'r');
+  const layout = { ...(bookmark===undefined?{}:{bookmark}), bold: field.switches.has('b'), italic: field.switches.has('i') };
   if (keyword === 'TA') {
     const long = value(field, 'l'), short = value(field, 's'), source = value(field, 'c');
     const category = source === undefined ? 1 : smallPositiveInteger(source, 16);
     if ((!long && !short) || !category || field.args.length) return undefined;
-    return { kind: 'authority', category, short, long, ...layout };
+    return { kind: 'authority', category, ...(short===undefined?{}:{short}), ...(long===undefined?{}:{long}), ...layout };
   }
   if (field.args.length !== 1 || !field.args[0]?.trim()) return undefined;
   const text = field.args[0].trim();
@@ -97,11 +98,12 @@ export function readWordReferenceEntry(instruction: string): ReferenceEntry | un
   if (keyword === 'TC') {
     const source = value(field, 'l');
     const level = source === undefined ? 1 : smallPositiveInteger(source, 9);
-    return level ? { kind: 'contents', text, identifier, level, omitPage: field.switches.has('n') } : undefined;
+    return level ? { kind: 'contents', text, ...(identifier===undefined?{}:{identifier}), level, omitPage: field.switches.has('n') } : undefined;
   }
   const entry = text.split(/(?<!\\):/u).map(part => part.replace(/\\:/gu, ':').trim());
+  const crossReference=value(field,'t'), phonetic=value(field,'y');
   return entry.length <= 3 && entry.every(Boolean) ? { kind: 'index', entry, identifier: identifier ?? 'i',
-    crossReference: value(field, 't'), phonetic: value(field, 'y'), ...layout } : undefined;
+    ...(crossReference===undefined?{}:{crossReference}), ...(phonetic===undefined?{}:{phonetic}), ...layout } : undefined;
 }
 
 export function nativeIndexEntryInstruction(entry: unknown, subentry: unknown, identifier: unknown, crossReference: unknown): string {
@@ -206,7 +208,7 @@ export function wordReferenceFieldResult(instruction: string, options: Reference
       const identifier = value(field, 'f');
       for (const entry of entries) if (entry.kind === 'contents' && entry.level >= entryLevels[0] && entry.level <= entryLevels[1]
         && (!identifier || lower(entry.identifier ?? '') === lower(identifier))) {
-        rows.push({ id: entry.paragraphId, label: entry.text, level: entry.level, noPage: entry.omitPage, fieldId: entry.id });
+        rows.push({ id: entry.paragraphId, label: entry.text, level: entry.level, noPage: entry.omitPage, ...(entry.id===undefined?{}:{fieldId:entry.id}) });
       }
     }
     if (!rows.length) return undefined;
@@ -267,7 +269,7 @@ export function wordReferenceFieldResult(instruction: string, options: Reference
     const position = (page: PagePosition) => (entry.local?'local:':'reference:') + (page.physical ?? (page.section + ':' + page.label));
     const first = position(page), final = last ? position(last) : undefined;
     if (!group.references.some(item => item.page === first && item.finalPage === final)) {
-      group.references.push({ label: page.label, final: final && final !== first ? last?.label : undefined, page: first, finalPage: final });
+      group.references.push({ label: page.label, ...(last && final && final !== first ? {final:last.label} : {}), page: first, ...(final===undefined?{}:{finalPage:final}) });
     }
   }
   if (!groups.size) return undefined;

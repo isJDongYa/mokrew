@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 type StoryKind = 'body' | 'header' | 'footer' | 'footnote' | 'endnote' | 'comment' | 'text-box' | 'note-separator';
 type StoryUse = { sectionId: string; sourceSectionId?: string; slot: string; inherited: boolean };
 type StoryFrame = { drawingId: string; paragraphId?: string; sequence?: number };
@@ -113,7 +114,7 @@ export function wordStories(word: Word, container: Package, blocksByStory?: Map<
           shapeStories.set(id, child);
           blocksByStory?.set(id, []);
         }
-        (child.frames ??= []).push({ drawingId, paragraphId: block.id, sequence: box?.sequence });
+        (child.frames ??= []).push({ drawingId, ...optionalField('paragraphId', block.id), ...optionalField('sequence', box?.sequence) });
         if (box?.paragraphs?.length) {
           for (const [ordinal, paragraph] of box.paragraphs.entries()) {
             const baseId = id + ':paragraph:' + (paragraph.nativeId ?? ordinal);
@@ -158,7 +159,7 @@ export function wordStories(word: Word, container: Package, blocksByStory?: Map<
           story.references = [];
           pageStories.set(key, story);
         }
-        (story.references ??= []).push({ sectionId: section.id, sourceSectionId:storySource(word.sections,section.id,kind,data.type),
+        (story.references ??= []).push({ sectionId: section.id, ...optionalField('sourceSectionId', storySource(word.sections,section.id,kind,data.type)),
           slot: data.type, inherited: data.inherited === true });
       }
     }

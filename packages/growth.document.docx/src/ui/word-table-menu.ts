@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -82,8 +83,8 @@ export function wordTableMenu(label:(caption:Caption)=>string) {
         const action=control&&choice?items.get(control.button)?.get(choice):undefined;
         const disabled=!control||control.button.matches(':disabled')||!!choice&&(!action||!!action.disabled);
         const pressed=control?.button.getAttribute('aria-pressed');
-        return {section,group:parent?label(parent):undefined,label:label(name),disabled,
-          checked:action?.checked??(pressed==='true'||pressed==='false'?pressed==='true':undefined),
+        return {section,...optionalField('group', parent?label(parent):undefined),label:label(name),disabled,
+          ...optionalField('checked', action?.checked??(pressed==='true'||pressed==='false'?pressed==='true':undefined)),
           run:()=>{if(!disabled)(action??control)?.run()}};
       });
     },

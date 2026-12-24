@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import type { PdfAnnotationSnapshot } from '../pdfTypes.js';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { extractPdfMetadata } from './pdfMetadataStructure.js';
@@ -37,7 +38,7 @@ function inspectEmbeddedFiles(document:PdfDocumentModel, part:number, checks:Che
         seen.add(file.fileSpec);
         const {id,filename,contentType,fileSpec,embedded}=file;
         const relationship=pdfNameValue(document.resolve(fileSpec.entries.AFRelationship)) ?? undefined;
-        files.push({id,filename,contentType,relationship,embedded:true});
+        files.push(omitUndefined({id,filename,contentType,relationship,embedded:true}));
         if (part>=3 && !relationship) malformed.push(id);
         if (part===1) prohibited.push(id);
         if (part===2) {

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { previewSlideAnimations } from './slide-animation-playback.js';
@@ -27,7 +27,7 @@ type SlidePreviewHost = {
   panes: SlidePanelState;
   inspector: HTMLElement;
   media: ReturnType<typeof createPresentationMedia>;
-  readonly animation?: string;
+  readonly animation: string | undefined;
   selectAnimation(id: string, target: string, control: string): void;
   prepare(surface: HTMLElement): void;
   renderPrevious(base: Fields, previous: Fields): HTMLElement;
@@ -69,7 +69,7 @@ export function createSlideEditorPreview(context: SlideEditorCursor, host: Slide
     stopSlidePreview();
     host.prepare(surface);
     const controller = new AbortController();
-    editorSlidePreview = { kind, surface, controller, animationId };
+    editorSlidePreview = { kind, surface, controller, ...optionalField('animationId', animationId) };
     surface.dataset.slideEditorPreview = kind;
     syncSlidePreviewControls();
     const { signal } = controller;
@@ -183,8 +183,8 @@ export function createSlideEditorPreview(context: SlideEditorCursor, host: Slide
     const signal = beginSlidePreview('transition', surface);
     const cancel = playSlideTransition(surface, transition, fallback, {
       preview: true, source: list(previous?.elements), destination: list(current.elements),
-      surface: previous && previewUsesPreviousSlide(transition, fallback)
-        ? host.renderPrevious(base, previous) : undefined,
+      ...optionalField('surface', previous && previewUsesPreviousSlide(transition, fallback)
+        ? host.renderPrevious(base, previous) : undefined),
       finished: () => { if (!signal.aborted) stopSlidePreview('transition') },
     });
     if (cancel) signal.addEventListener('abort', cancel, { once: true });

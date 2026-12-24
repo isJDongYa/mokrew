@@ -21,6 +21,9 @@ const defaults = {
   maxReferencesPerTarget: 20_000,
   maxRelationshipDepth: 512,
 };
+function isLimit(key: string): key is keyof typeof defaults {
+  return Object.hasOwn(defaults, key);
+}
 export type OoxmlReadLimits = Partial<typeof defaults>;
 type Options = { limits?: OoxmlReadLimits; signal?: AbortSignal };
 
@@ -32,10 +35,10 @@ class ReadBudget {
   constructor(private readonly options: Options) {
     this.limits = { ...defaults };
     for (const [key,value] of Object.entries(options.limits ?? {})) {
-      if (!Object.hasOwn(defaults,key) || !Number.isSafeInteger(value) || value < 0 || !value && key !== 'maxChildArchives') {
+      if (!isLimit(key) || !Number.isSafeInteger(value) || value < 0 || !value && key !== 'maxChildArchives') {
         throw new TypeError('Invalid OOXML read budget ' + key);
       }
-      this.limits[key as keyof typeof defaults] = Math.min(value,defaults[key as keyof typeof defaults]);
+      this.limits[key] = Math.min(value,defaults[key]);
     }
   }
   checkpoint() {

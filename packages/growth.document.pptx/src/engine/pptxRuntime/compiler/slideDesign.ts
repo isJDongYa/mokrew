@@ -357,7 +357,7 @@ export function writePptxSlideDesign(previous: Map<string, Uint8Array>, ast: Pre
       if (command.component) {
         if (!current) throw new Error('Cannot change a theme component without a base theme');
         const document = load(current.resolvedTarget);
-        const slot = ({ colors: 'clrScheme', fonts: 'fontScheme', effects: 'fmtScheme' } as Record<string, string>)[command.component];
+        const slot = ({ colors: 'clrScheme', fonts: 'fontScheme', effects: 'fmtScheme' })[command.component];
         const source = root(load(partPath));
         const schemes = child(source, 'themeElements', dml);
         const donor = child(schemes, slot, dml);
@@ -428,7 +428,7 @@ export function writePptxSlideDesign(previous: Map<string, Uint8Array>, ast: Pre
       if (!THEME_COLOR_ROLES.has(role)) throw new TypeError('Unknown PPTX color role ' + role);
       const slot = child(scheme, role, dml);
       if (!slot) throw new Error('Incomplete PPTX theme color scheme: ' + role);
-      const color = validateColor(value as string | undefined).slice(1);
+      const color = validateColor(value).slice(1);
       const current = child(slot, 'srgbClr', dml);
       if (attributes(current, 'val') === color && !elementChildrenInNamespace(current, undefined, dml).length) continue;
       const previous = elementChildrenInNamespace(slot, undefined, dml)[0];
@@ -606,8 +606,8 @@ export function writePptxSlideDesign(previous: Map<string, Uint8Array>, ast: Pre
         : required(inspection.parts.slideMasters, command.masterPartPath, 'slide master');
       const slideDocument = load(target.partPath);
       applyPptxSlideBackgroundEdit(entries, command, undefined, {
-        entries, inspection, slide: target, slideDocument, slideRoot: root(slideDocument),
-      } as Parameters<typeof applyPptxSlideBackgroundEdit>[3]);
+        entries, inspection, slide: { ...target, id: target.id ?? target.relationshipId, relationships: rels(target.partPath) }, slideDocument, slideRoot: root(slideDocument),
+      });
       record('property', target.partPath, 'background');
       break;
     }

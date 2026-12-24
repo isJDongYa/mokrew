@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { hasKey, optionalField as optional, itemAt } from '@mokrew/contracts/field-values';
 import type { ParseContext, WordBlock } from './model.js';
 import type { ListContext, SourceNodes, WordTheme } from './model.js';
 import type { OfficePackage, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlParent, Relationship } from '@mokrew/document/opc/ooxml/index';
@@ -21,7 +21,7 @@ import { readWordVmlAnchor, readWordVmlBorders, wordVmlWrap } from './wordVmlAnc
 import { wordBoolean, wordDecimal, wordHex, wordMeasure, wordTextScale } from './wordSchemaValues.js';
 import { isWordArtBorder } from '@mokrew/docx-shared/word-art-borders';
 import { resolveWordThemeColor } from '@mokrew/docx-shared/theme-tone';
-import { OOXML_NAMESPACE, childOoxmlElements, classifyOoxmlName, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, processMarkupCompatibility, } from '@mokrew/document/opc/ooxml/index';
+import { type OoxmlXmlNode, OOXML_NAMESPACE, childOoxmlElements, classifyOoxmlName, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, processMarkupCompatibility } from '@mokrew/document/opc/ooxml/index';
 import './wordAltChunk.js';
 import './wordInfrastructure.js';
 import './wordExtension.js';
@@ -133,7 +133,7 @@ function parseRunProperties(node: OoxmlXmlElement | undefined, themeFonts?: Word
         ...optional('glyphReflection',glyphEffect(word2010Child(node,'reflection'))),
         ...(word2010Child(node,'props3d')?{glyphDepth:true}:{}),
         ...optional('glyphOutline', outlineColor && outlineColor !== 'none' ? { ...(typeof outlineColor==='object'?outlineColor:{color:outlineColor}), width } : outlineColor),
-        ...(['superscript', 'subscript', 'baseline'].includes(verticalAlign ?? '') ? { verticalAlign } : {}),
+        ...(verticalAlign && ['superscript', 'subscript', 'baseline'].includes(verticalAlign) ? { verticalAlign } : {}),
     };
 }
 
@@ -321,7 +321,7 @@ function parsePageLayout(section: OoxmlXmlElement | undefined, relationships: Re
             : 'nextPage',
         ...(pageNumberStart !== undefined && Number.isSafeInteger(pageNumberStart) && pageNumberStart >= 0 ? { pageNumberStart } : {}),
         ...(pageNumberFormat ? { pageNumberFormat } : {}),
-        ...(Number.isSafeInteger(pageChapterStyle) ? {pageChapterStyle} : {}),
+        ...(pageChapterStyle!==undefined && Number.isSafeInteger(pageChapterStyle) ? {pageChapterStyle} : {}),
         ...(pageChapterSeparator ? {pageChapterSeparator} : {}),
         ...(verticalAlignment ? { verticalAlignment } : {}),
         ...(textDirection ? { textDirection } : {}),
@@ -463,7 +463,7 @@ function parsePart(pkg: OfficePackage, partPath: string, families: Record<string
     function readPartXml() {
         const source = pkg.readText(partPath);
         if (!source) throw new Error(`DOCX XML part is missing: ${partPath}`);
-        return parseOoxmlXml(source, partPath, { locations });
+        return parseOoxmlXml(source, partPath, { ...optional('locations', locations) });
     }
     const ordinals = sourceNodes && new WeakMap<OoxmlXmlElement,number>();
     const indices = { p: 0, tbl: 0, tr: 0, tc: 0 };
@@ -471,7 +471,7 @@ function parsePart(pkg: OfficePackage, partPath: string, families: Record<string
         const family = classifyOoxmlName(element.name).family;
         families[family] = (families[family] ?? 0) + 1;
         const name = element.name.localName;
-        if (ordinals && Object.hasOwn(indices, name) && isWord(element, name)) ordinals.set(element, indices[name as keyof typeof indices]++);
+        if (ordinals && hasKey(indices,name) && isWord(element, name)) ordinals.set(element, indices[name]++);
     }
     try {
         const visit = pkg.namespaceAudit?.visitPart(partPath);
@@ -488,7 +488,7 @@ function parsePart(pkg: OfficePackage, partPath: string, families: Record<string
                     && (source.name.localName === 'Choice' || source.name.localName === 'Fallback'))
                     throw new Error('MCE ' + source.name.localName + ' must be a direct child of AlternateContent');
                 visit?.(projected);
-                sourceNodes?.set(projected, { span: locations?.get(source), index: ordinals?.get(source), source });
+                sourceNodes?.set(projected, { ...optional('span', locations?.get(source)), ...optional('index', ordinals?.get(source)), source });
             },
         });
     } catch (error) {
@@ -540,8 +540,8 @@ function allElements(parent: OoxmlXmlParent): OoxmlXmlElement[] {
     return parent.children.flatMap((node) => node.kind === 'element' ? [node, ...allElements(node)] : []);
 }
 
-function isWord(element: OoxmlXmlElement, localName: string): boolean {
-    return wordNamespaces.has(element.name.namespaceUri) && element.name.localName === localName;
+function isWord(element: OoxmlXmlNode, localName: string): boolean {
+    return element.kind === 'element' && wordNamespaces.has(element.name.namespaceUri) && element.name.localName === localName;
 }
 
 function wordAttribute(element: OoxmlXmlElement | undefined, localName: string): string | undefined {
@@ -957,7 +957,7 @@ function vmlLengthPoints(value: string | undefined) {
         px: 72 / 96,
         emu: 1 / 12_700,
     };
-    return roundPoint(amount * (factors[unit as keyof typeof factors] ?? 1));
+    return roundPoint(amount * (hasKey(factors,unit) ? factors[unit] : 1));
 }
 
 function numericStyleValue(value: string | undefined) {
@@ -1053,14 +1053,11 @@ function highlightColor(value: string | undefined, fill?: string) {
         darkGreen: '#008000', darkMagenta: '#800080', darkRed: '#800000',
         darkYellow: '#808000', darkGray: '#808080', lightGray: '#C0C0C0', black: '#000000',
     };
-    return value ? colors[value as keyof typeof colors] : hexColor(fill);
+    return value ? (hasKey(colors,value) ? colors[value] : undefined) : hexColor(fill);
 }
 
 function isStyleType(value: string | undefined) {
     return value === 'paragraph' || value === 'character' || value === 'table' || value === 'numbering';
 }
 
-function optional<K extends string, V>(key: K, value: V | undefined): Partial<Record<K, V>> {
-    return value === undefined ? {} : { [key]: value } as Partial<Record<K, V>>;
-}
 export { parseRunProperties, runCapitalization, parseEastAsianLayout, parseThemeFonts, parseThemeFontCollection, resolveThemeTypeface, parsePageLayout, nextListMarker, parsePart, rootElement, relatedPart, directWordChild, directWordChildren, descendantsByLocalName, lastWordDescendant, allElements, isWord, wordAttribute, relationshipAttribute, numberAttribute, elementText, visibleText, descendantTextByLocalName, blockText, paragraphIdentifier, revisionKind, mergeInline, wordDrawingWrap, drawingPositionOffset, drawingRotation, elementAttribute, vmlDrawableNames, isVmlDrawable, directVmlChildren, topLevelVmlDrawables, parseVmlDrawingSurface, vmlCoordinatePair, vmlCoordinatePairs, vmlCurve, vmlBoolean, vmlCoordinateSpace, vmlLayoutLength, parseVmlWrap, vmlOpacity, integerStyleValue, vmlHorizontalRelative, vmlVerticalRelative, vmlVerticalTextAlignment, vmlTextDirection, vmlTextInsets, parseVmlStyle, vmlPlacement, vmlStyleLength, vmlLengthPoints, numericStyleValue, vmlColor, symbolText, wordSymbol, onOffValue, onOffProperty, underlineProperty, pointProperty, points, halfPoints, emuPoints, roundPoint, hexColor, highlightColor, isStyleType, optional };

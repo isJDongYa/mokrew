@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -36,7 +37,6 @@ export function controlSources(root:Element){
   const records=children(group,uri,'control').flatMap(c=>originals.get(c)??[]);
   return {group:group&&originals.get(group),records,wrapped:true};
 }
-
 
 const booleanFields=['colored','firstButton','horiz','justLastX','lockText','noThreeD','noThreeD2','multiLine','verticalBar','passwordEdit'];
 const enums:Record<string,readonly string[]>={
@@ -117,14 +117,14 @@ export function controlSettings(root:Element,presentation?:Element) {
   if(choice&&selected>count)invalid('sel');
   const linkedCell=(numeric||choice||flag)&&!multi?sourceLink:undefined;
   const readOnly=multi||['editBox','dialog','unspecified'].includes(kind)||!!attr(presentation,'macro')||!!attr(root,'fmlaMacro');
-  return {kind,objectType,options,checked:flag&&state==='Checked',mixed:flag&&state==='Mixed',linkedCell,
+  return {kind,...optionalField('objectType', objectType),options,checked:flag&&state==='Checked',mixed:flag&&state==='Mixed',...optionalField('linkedCell', linkedCell),
     ...(readOnly&&{readOnly:true}),
     ...(sourceLink&&multi&&{ignoredLinkedCell:sourceLink}),
     ...(kind==='radio'&&{firstButton:options.firstButton===true}),
     ...(kind==='group'&&groupLink&&{groupLink}),
     ...((kind==='label'||kind==='editBox')&&textSource&&{textSource,textCell:firstCell(textSource)}),
-    ...(numeric&&{min,max,step:Number(options.inc??1),value:position,page:options.page,
+    ...(numeric&&{min,...optionalField('max', max),step:Number(options.inc??1),value:position,...optionalField('page', options.page),
       ...(kind==='scroll'&&{horizontal:options.horiz===true})}),
-    ...(choice&&{items:inputRange?[]:sourceItems,inputRange,value:selected,selection,selectedIndices,
+    ...(choice&&{items:inputRange?[]:sourceItems,...optionalField('inputRange', inputRange),value:selected,selection,selectedIndices,
       scrollPosition:position,...(kind==='combo'&&{dropLines:Number(options.dropLines??8)})})};
 }

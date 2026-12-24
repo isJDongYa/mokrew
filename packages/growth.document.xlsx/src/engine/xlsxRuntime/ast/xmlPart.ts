@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
 export type XlsxXmlTree = ReturnType<typeof parseOoxmlXml>;
@@ -41,7 +41,7 @@ export function createXlsxXmlPartDraft(part: XlsxXmlPart) {
   if (source) {
     const locations = new WeakMap<object, XlsxSourceSpan>();
     copyLocations(part.tree, tree, source.locations, locations);
-    sources.set(tree, { bytes: source.bytes, locations });
+    sources.set(tree, { ...optionalField('bytes', source.bytes), locations });
   }
   return { tree, commit: () => changedXlsxXmlPart(part.path, tree) };
 }

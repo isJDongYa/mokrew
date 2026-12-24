@@ -11,7 +11,7 @@
 import { readSheetLayout } from './sheet-grid-results.js';
 import { readXmlExport, readXmlImport, readXmlMaps } from './workbook-package-results.js';
 import { numericTarget } from './sheet-value-entry.js';
-import { numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
+import { optionalField, numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import { decodeBase64, encodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
 import { invoke } from '@mokrew/workbench/ui/panel-tools';
@@ -36,7 +36,7 @@ export function createWorkbookEditing(shared: WorkbookContext, view: OfficeView,
     async read(path) {
       const inspected = await invoke(app, 'file_inspect', { path }, scope.workspace, shared.lifetime);
       if (number(obj(inspected.value).size) > 262_144) throw new Error('Real-time data source is unavailable');
-      const source = await app.fileText({ path, encoding: 'utf-8' }, { workspace: scope.workspace }, shared.lifetime);
+      const source = await app.fileText({ path, encoding: 'utf-8' }, { ...optionalField('workspace', scope.workspace) }, shared.lifetime);
       return source.text;
     },
     changed() { shared.grid?.refreshLiveValues() },
@@ -54,6 +54,7 @@ export function createWorkbookEditing(shared: WorkbookContext, view: OfficeView,
         run: () => {
           const current = rtdFeed.current();
           if (current) return shared.dispatch({ kind: 'workbook.captureRtd', payload: current.payload });
+          return undefined;
         } },
       { label: local(['断开实时数据','Disconnect real-time data']), icon: 'unplug', disabled: !source, run: () => rtdFeed.disconnect() },
     ], { caption: source ? source.name + (source.stale ? ' · ' + local(['等待更新','Waiting for update']) : '')
@@ -63,10 +64,10 @@ export function createWorkbookEditing(shared: WorkbookContext, view: OfficeView,
   const sheetHost: SheetWorkbench = {
     ...view,
     sheetRtd,
-    openSheetWindow:window.mokrew?.sheetWindow&&app.localRuntime?async()=>{
+    ...(window.mokrew?.sheetWindow&&app.localRuntime && {openSheetWindow:async()=>{
       await shared.commitInput(true);await shared.pending;
       await window.mokrew?.sheetWindow?.('open',tab);
-    }:undefined,
+    }}),
     localData:{scope,counts:()=>obj(shared.workbook.sources),file:readOfficeFile,current:()=>shared.document,locate:(sheet,ref)=>shared.grid?.locate(sheet,ref),authorized:new Map<string, string>()},
     sheetAttachment:downloadSheetAttachment,
     sheetCamera:addSheetCamera,
@@ -121,7 +122,7 @@ export function createWorkbookEditing(shared: WorkbookContext, view: OfficeView,
 
   const clipboard = createSheetClipboard(app,{
     current: () => shared.document?.format === 'xlsx' ? {
-      id,revision:shared.document.revision,cursor:shared.document.cursor,clipboardVersion:shared.document.clipboardVersion,
+      id,revision:shared.document.revision,cursor:shared.document.cursor,...optionalField('clipboardVersion', shared.document.clipboardVersion),
     } : undefined,
     selection: () => shared.selection,
     layout: sheetId => readSheetLayout(sheets().find(item=>item.id === sheetId)?.layout),
@@ -146,8 +147,8 @@ export function createWorkbookEditing(shared: WorkbookContext, view: OfficeView,
     exportSource: async (sheet,range,tableAppearance) => (await shared.read({view:'foreign-clipboard',sheet,range,tableAppearance},shared.signal)).content.content,
     foreignPaste: async fields => list((await shared.read({view:'foreign-paste',...fields},shared.signal)).content.commands),
     dispatch: (command,area) => shared.write(command,{
-      sheet:area.sheet, active:area.active, origin:area.start, extent:area.end, additional:area.additional ?? [], pane:shared.grid?.selectionAnchor()?.pane,
-      visibleRange:area.visibleRange,
+      sheet:area.sheet, active:area.active, origin:area.start, extent:area.end, additional:area.additional ?? [], ...optionalField('pane', shared.grid?.selectionAnchor()?.pane),
+      ...optionalField('visibleRange', area.visibleRange),
     }),
     changed: () => { shared.grid?.refreshClipboard(); scheduleRibbon() },
     offerChoice: choice => shared.grid?.offerPasteChoice(choice),

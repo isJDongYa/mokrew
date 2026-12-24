@@ -11,7 +11,7 @@
 import { wordLocalChecks, type WordCheck } from './word-proofing-rules.js';
 import type { WordPaperRange } from './word-paper-input.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { itemAt, isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { wordFragmentEnd, wordFragmentStart, wordTextPoint } from './word/render/word-paragraph-flow.js';
@@ -323,8 +323,8 @@ export function openWordAutoCorrect(app: Workbench, anchor: HTMLElement, languag
   const current = wordProofingLanguage(language);
   const label = (chinese: string, english: string) => officeLabel(app, [chinese, english]);
   const edit = (rule?: AutoCorrectRule) => app.form(anchor, [
-    { id: 'word', label: label('原词', 'Original word'), value: rule?.word },
-    { id: 'replacement', label: label('更正为', 'Replace with'), value: rule?.replacement },
+    { id: 'word', label: label('原词', 'Original word'), ...optionalField('value', rule?.word) },
+    { id: 'replacement', label: label('更正为', 'Replace with'), ...optionalField('value', rule?.replacement) },
   ], (form) => {
     const word = (form.word ?? '').trim().normalize('NFC');
     const replacement = (form.replacement ?? '').trim();
@@ -353,6 +353,7 @@ export function wordCorrection(app:Workbench, value:string, end:number, delimite
   if (!word || word.end!==end) return;
   const rule=rules(ruleKey(app,languageAt(word.start))).find(item=>item.word===word.word.normalize('NFC'));
   if (rule && rule.replacement!==word.word) return {start:word.start,end:word.end,replacement:rule.replacement};
+  return undefined;
 }
 
 export function correctWordOnInput(app: Workbench, editor: HTMLTextAreaElement, event: InputEvent,

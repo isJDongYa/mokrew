@@ -48,6 +48,7 @@ function sshExecutable(): string | undefined {
       return program;
     } catch { /* Continue looking for the system SSH client. */ }
   }
+  return undefined;
 }
 
 export function sshAvailable(): boolean { return sshExecutable() !== undefined }
@@ -167,10 +168,10 @@ function greet(child: ChildProcessWithoutNullStreams, signal: AbortSignal): Prom
 export class SshRuntime implements RuntimeRelay {
   private readonly lifetime = new AbortController();
   private child?: ChildProcessWithoutNullStreams;
-  private session?: ClientHttp2Session;
-  private transport?: Duplex;
-  private promptAnswer?: (answer: string | null) => void;
-  prompt?: SshPrompt;
+  private session: ClientHttp2Session | undefined;
+  private transport: Duplex | undefined;
+  private promptAnswer: ((answer: string | null) => void) | undefined;
+  prompt: SshPrompt | undefined;
   error?: string;
   online = false;
   readonly ready: Promise<void>;

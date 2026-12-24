@@ -27,7 +27,7 @@ function xdgUserLocations(source: string, home: string): Locations {
     const unescape = (text: string) => text.replace(/\\(["\\$\x60])/gu, '$1');
     const path = /^\$HOME(?=\/|$)/u.test(value) ? home + unescape(value.slice(5)) : unescape(value);
     if (!posix.isAbsolute(path) || path.includes('\0')) continue;
-    const key = name === 'DOWNLOAD' ? 'downloads' : name.toLowerCase() as Folder;
+    const key = name === 'DOWNLOAD' ? 'downloads' : name === 'DESKTOP' ? 'desktop' : 'documents';
     result[key] = posix.normalize(path);
   }
   return result;

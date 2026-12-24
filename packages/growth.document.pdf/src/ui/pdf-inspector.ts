@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { readScanPreview, readScanPrepared, readScanExport, readOcrLanguages, readOcrResult, readOcrDrop } from './pdf-responses.js';
-import { isList, numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
+import { omitUndefined, setOptionalField, optionalField, isList, numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { mountPdfFormFields, orderPdfFormFields } from './pdf-form-controls.js';
 import { mountPdfObjectPanel } from './pdf-object-panel.js';
@@ -80,7 +80,7 @@ export function createPdfInspector(session: PdfSession, pane: InspectorPane, edi
     if (section === 'objects' && document.mode==='edit' && reader) {
       const focused = active instanceof HTMLElement ? active.dataset.pdfObjectKey : undefined;
       mountPdfObjectPanel(app,inspector,{
-        page,total:number(snapshot.pageCount),objects:reader.objects(page),current:reader.objectKey(),clips,
+        page,total:number(snapshot.pageCount),objects:reader.objects(page),...optionalField('current', reader.objectKey()),clips,
         jump:page=>session.reader?.jump(page),select:key=>{
           session.activate('edit');
           if (tools.mode.linkEditing) tools.linkEditing(false);
@@ -171,6 +171,7 @@ export function createPdfInspector(session: PdfSession, pane: InspectorPane, edi
   function selectedRegion(): PdfOcrBox | undefined {
     const {selectedArea, box} = session.selection;
     if (selectedArea && box) return [box.x, box.y, box.x + box.width, box.y + box.height];
+    return undefined;
   }
   function open(next: Section) {
     app.popups.closeAll();
@@ -188,7 +189,7 @@ export function createPdfInspector(session: PdfSession, pane: InspectorPane, edi
       selection: () => {
         const region = session.selection.page === session.page ? selectedRegion() : undefined;
         const image = session.selection.page === session.page ? text(session.selection.image?.resourceId) : '';
-        return { page: session.page, total: number(session.snapshot.pageCount), pages: session.selectedPages(), region, image: image || undefined };
+        return omitUndefined({ page: session.page, total: number(session.snapshot.pageCount), pages: session.selectedPages(), region, image: image || undefined });
       },
       revision: () => session.document?.revision ?? -1,
       preview: async (source, filter, signal) => {
@@ -218,7 +219,7 @@ export function createPdfInspector(session: PdfSession, pane: InspectorPane, edi
       }),
       selection: () => {
         const region = selectedRegion();
-        return { page:region ? session.selection.page : session.page,total:number(session.snapshot.pageCount),region,name:session.document?.name };
+        return omitUndefined({ page:region ? session.selection.page : session.page,total:number(session.snapshot.pageCount),region,name:session.document?.name });
       },
       revision: () => session.document?.revision ?? -1,
       languages: async signal => readOcrLanguages((await session.read({ view: 'ocr-languages' }, signal)).content),
@@ -260,7 +261,7 @@ export function createPdfInspector(session: PdfSession, pane: InspectorPane, edi
     await session.pending;
     if (inspector.querySelector('.pdf-review-list button:focus')) documentRoot.focus({preventScroll:true});
     const prior = hidden;
-    edits.pending.location = session.reader?.location();
+    setOptionalField(edits.pending, 'location', session.reader?.location());
     selected.clear();
     session.restorePosition({page:session.page});
     hidden = !prior;

@@ -63,13 +63,13 @@ function writeMap(root:XmlElement,groups:Set<number>,copy:boolean) {
     const layouts=childOoxmlElements(root,office,'shapelayout');
     const maps=(layouts).flatMap((item:XmlElement)=>childOoxmlElements(item,office,'idmap'));
     if(layouts.length>1||maps.length>1)throw Error('绘图编号映射不明确，无法添加对象。');
-    if(maps.length) {
-        const current=attr(maps[0] as XmlElement,'data')??'';
+    if(maps[0]) {
+        const current=attr(maps[0],'data')??'';
         if(!copy&&current) {
-            const before=new Set(declared(maps[0] as XmlElement));
+            const before=new Set(declared(maps[0]));
             const added=[...groups].filter(group=>!before.has(group));
-            if(added.length)set(maps[0] as XmlElement,'data',[current,...added].join(','));
-        } else if(current!==data)set(maps[0] as XmlElement,'data',data);
+            if(added.length)set(maps[0],'data',[current,...added].join(','));
+        } else if(current!==data)set(maps[0],'data',data);
         return;
     }
     const fresh=layout(scopedPrefix(root,vml,'v'),scopedPrefix(root,office,'o'),data);
@@ -194,11 +194,11 @@ export function assignCopiedLegacyIds(entries:Entries,sheetPart:string,cloned:Re
             const host=byId.get(number);
             const compat=host?findOoxmlElements(host,ns.drawing2010,'compatExt'):[];
             if(!form||attr(form,'objectType')?.toLowerCase()!==kind||!host||
-                compat.length!==1||attr(compat[0] as XmlElement,'spid')!==vmlId(number))
+                compat.length!==1||!compat[0]||attr(compat[0],'spid')!==vmlId(number))
                 throw Error('控件的工作表、图形和绘图编号不一致，无法安全复制。');
             set(record,'shapeId',String(id));
             set(host,'id',String(id));
-            set(compat[0] as XmlElement,'spid',vmlId(id));
+            set(compat[0],'spid',vmlId(id));
             changed.set(number,id);
         }
         if(attr(shape,'spid',office))setOoxmlAttribute(shape,ooxmlName('o','spid',office),vmlId(id));

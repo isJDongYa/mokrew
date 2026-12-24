@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { describeTool as describe, isTerminalRun, toolTitle as titleForTool } from '@mokrew/workbench/tool-ui';
 export { approvalCapability } from '@mokrew/workbench/tool-ui';
 import { isToolResult, obj, str } from '@mokrew/contracts/json-values';
@@ -87,7 +88,7 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
   const operationIcon = icon(operation.icon);
   operationIcon.classList.add('tool-operation-icon');
   const meta = element('span', 'tool-target');
-  const display = { app, session, root: app.state?.workspaces.find(workspace => workspace.id === session.workspaceId)?.path };
+  const display = { app, session, ...optionalField('root', app.state?.workspaces.find(workspace => workspace.id === session.workspaceId)?.path) };
   meta.append(...toolTarget(display, tool, target));
   summary.append(name, meta);
 
@@ -125,7 +126,7 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
 
   const markdown = (text: string, path?: string) => {
     const rendered = renderMarkdown(app, text, {
-      variant: 'chat', file: path ? { resource: path, workspaceId: session.workspaceId, sessionId: session.id } : undefined,
+      variant: 'chat', ...(path && { file: { resource: path, ...optionalField('workspaceId', session.workspaceId), sessionId: session.id } }),
     });
     disposeMarkdown.push(rendered.dispose);
     return rendered.element;

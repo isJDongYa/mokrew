@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, isList } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -56,7 +56,7 @@ function readAttachmentCompanions(document: FileLookup, fileSpec: PdfDictValue, 
             if (!filename || !isPdfStream(stream)) continue;
             const suffix = `related:${key}:${index / 2}`;
             const contentType = pdfNameValue(stream.dict.entries.Subtype) ?? undefined;
-            relatedFiles.push({ filename, variant: key, suffix, contentType });
+            relatedFiles.push({ filename, variant: key, suffix, ...(contentType !== undefined && { contentType }) });
             streams.push({ filename, suffix, contentType, stream });
         }
     }
@@ -103,7 +103,7 @@ function listAssociatedFiles(document: PdfDocumentModel) {
         const ownerPath = selfRef ? '' : path;
         if (isList(resolved)) {
             resolved.forEach((item, index) => {
-                if (item && typeof item === 'object') pending.push({ value:item, path:ownerPath + '[' + index + ']', ref:ownerRef });
+                if (item && typeof item === 'object') pending.push({ value:item, path:ownerPath + '[' + index + ']', ...optionalField('ref', ownerRef) });
             });
             continue;
         }
@@ -118,14 +118,14 @@ function listAssociatedFiles(document: PdfDocumentModel) {
             const key = isPdfRef(value) ? pdfStructureRefKey(value) : file;
             const record = roots.get(key) ?? { value, claims: new Array<AttachmentClaim>() };
             record.claims.push({
-                scope, ownerRef, ...(ownerPath && scope !== 'document' ? { ownerPath } : {}),
+                scope, ...(ownerRef !== undefined && { ownerRef }), ...(ownerPath && scope !== 'document' ? { ownerPath } : {}),
                 ...(type ? { ownerType:type } : {}), ...(subtype ? { ownerSubtype:subtype } : {}),
-                ...(scope === 'page' && ownerRef && pageNumbers.has(ownerRef) ? { pageNumber:pageNumbers.get(ownerRef) } : {}),
+                ...(scope === 'page' && ownerRef && pageNumbers.has(ownerRef) ? { ...optionalField('pageNumber', pageNumbers.get(ownerRef)) } : {}),
             });
             roots.set(key,record);
         }
         for (const [key, child] of Object.entries(dict.entries)) {
-            if (child && typeof child === 'object') pending.push({value:child, path:ownerPath + '/' + key, ref:ownerRef});
+            if (child && typeof child === 'object') pending.push({value:child, path:ownerPath + '/' + key, ...optionalField('ref', ownerRef)});
         }
     }
     return roots;
@@ -184,14 +184,14 @@ export function collectPdfAttachmentContexts(document: PdfDocumentModel) {
         const identity = attachmentIdentity(value);
         const claims = byIdentity.get(identity)?.claims;
         const associatedValue = associatedFiles.find(candidate => attachmentIdentity(candidate) === identity);
-        const context = createAttachmentContext(document, { name, value, associatedValue, claims });
+        const context = createAttachmentContext(document, omitUndefined({ name, value, associatedValue, claims }));
         if (context) contexts.push(context);
         seen.add(identity);
     }
     for (const [identity, { value, claims }] of byIdentity) {
         if (seen.has(identity)) continue;
         const associatedValue = associatedFiles.find(candidate => attachmentIdentity(candidate) === identity);
-        const context = createAttachmentContext(document, { value, associatedValue, claims });
+        const context = createAttachmentContext(document, { value, ...optionalField('associatedValue', associatedValue), claims });
         if (context) contexts.push(context);
     }
     attachmentContexts.set(document, contexts);
@@ -237,7 +237,7 @@ export function readPdfFileAttachmentBytes(document: FileLookup, fileSpecValue: 
     const context = createAttachmentContext(document, { value: fileSpecValue });
     if (!context?.embedded) return undefined;
     const { stream } = context.embedded;
-    return { filename: context.filename, contentType: context.contentType, bytes: Buffer.from(decodePdfEmbeddedStreamData(document.objects, stream)) };
+    return { filename: context.filename, ...optionalField('contentType', context.contentType), bytes: Buffer.from(decodePdfEmbeddedStreamData(document.objects, stream)) };
 }
 export function extractPdfAttachments(document: PdfDocumentModel) {
     const inCollection=Boolean(pdfStructureResolvedDict(document,document.catalog.entries.Collection)?.entries.Folders);

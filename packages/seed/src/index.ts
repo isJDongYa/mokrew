@@ -114,7 +114,7 @@ export class Seed {
   private readonly listeners = new Map<string, Set<Listener>>();
   private generation = 0;
   private epoch = 0;
-  private root?: Component;
+  private root: Component | undefined;
   private closed = false;
 
   constructor(readonly tree: string, readonly evidence: string, private readonly verifier: Pick<ReceiptIssuer, 'verify'>,
@@ -164,7 +164,7 @@ export class Seed {
   identity(): Omit<SeedState, 'records'> {
     return { tree: this.tree, installation: this.installation, instance: this.instance, runGeneration: this.runGeneration,
       revision: this.revision, boot: this.incarnation,
-      epoch: this.epoch, generation: this.generation, evidence: this.evidence, root: this.root };
+      epoch: this.epoch, generation: this.generation, evidence: this.evidence, ...(this.root && { root: this.root }) };
   }
   lookup(transaction: string): BondRecord | undefined {
     const entry = this.bindings.get(transaction);
@@ -191,7 +191,7 @@ export class Seed {
     }
     if (kind === 'growth' && this.rootId && !this.root && position !== this.rootId) throw new Error('必须由已锁定的首个 Growth 引导装配');
     const component = Object.freeze({
-      id: position, definition: declaration.id, parent: slot?.parent, instance: randomUUID(), kind, isolation: declaration.isolation ?? 'local',
+      id: position, definition: declaration.id, ...(slot?.parent !== undefined && { parent: slot.parent }), instance: randomUUID(), kind, isolation: declaration.isolation ?? 'local',
       evidence: declaration.evidence ?? digest(declaration), boot: this.incarnation,
     });
     this.declarations.set(component.id, { declaration: structuredClone(declaration), component });
@@ -254,17 +254,18 @@ export class Seed {
       throw new Error('绑定超出上游授权范围 ' + requirement.need.trait.id);
     }
     const generation = ++this.generation;
+    const expiresAt = lease === undefined ? upstream?.authority.expiresAt : Date.now() + lease;
     const authority: Authority = {
       issuer: this.tree, consumer: consumer.component.instance, provider: provider.component.instance,
       operations: [...receipt.operations], isolation: provider.component.isolation, generation,
       expires: expires ?? upstream?.authority.expires ?? null, delegate: requirement.need.delegate === true,
-      upstream: upstream?.transaction,
-      expiresAt: lease === undefined ? upstream?.authority.expiresAt : Date.now() + lease,
+      ...(upstream && { upstream: upstream.transaction }),
+      ...(expiresAt !== undefined && { expiresAt }),
     };
     const value: BondRecord = {
       id: randomUUID(), transaction, tree: this.tree, boot: this.incarnation, scope,
       consumer: consumer.component.id, provider: provider.component.id, requirement, expression, receipt, selection, endpoint,
-      authority, generation, epoch: this.epoch, revocation: 0, peer: proposal.peer, trait: requirement.need.trait.id, state: 'prepared', revoked: false,
+      authority, generation, epoch: this.epoch, revocation: 0, ...(proposal.peer && { peer: proposal.peer }), trait: requirement.need.trait.id, state: 'prepared', revoked: false,
     };
     this.save(value);
     return structuredClone(value);

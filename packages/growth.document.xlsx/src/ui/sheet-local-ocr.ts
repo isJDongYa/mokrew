@@ -35,7 +35,7 @@ export function sheetOcrResult(lines:readonly SheetOcrLine[]):SheetOcrResult {
   }
   for(const row of rows)row.sort((a,b)=>a.rect[0]-b.rect[0]);
   const text=rows.map(row=>row.map(cell=>cell.text).join(' ')).join('\n');
-  const longest=rows.reduce((best,row)=>row.length>best.length?row:best,[] as SheetOcrLine[]);
+  const longest=rows.reduce<SheetOcrLine[]>((best,row)=>row.length>best.length?row:best,[]);
   const table=rows.map(row=>{
     if(row.length===longest.length)return row.map(cell=>cell.text);
     // A header may be detected as a single line above several well-separated columns.

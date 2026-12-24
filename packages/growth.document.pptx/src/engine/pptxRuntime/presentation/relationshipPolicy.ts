@@ -30,6 +30,7 @@ const pmlRoots = new Set(['presentation','presentationPr','cmAuthorLst','cmLst',
 function presentationNamespace(type:string) {
   if (type.startsWith(OOXML_NAMESPACE.relationshipAttributes+'/')) return OOXML_NAMESPACE.presentationml;
   if (type.startsWith(OOXML_NAMESPACE.strictRelationshipAttributes+'/')) return OOXML_NAMESPACE.strictPresentationml;
+  return undefined;
 }
 // The same master can be used from many slides. Count distinct package targets,
 // then check the required owner as well as the individual relationship sets.
@@ -50,9 +51,9 @@ function extract(path:string,bytes:Uint8Array|undefined,mime:string):Part {
   if (!bytes || !/xml$|vmlDrawing$/iu.test(mime)) return data;
   try {
     const doc=parseOoxmlXml(decodeOoxmlXmlSource(bytes),path);
-    const [root]=childOoxmlElements(doc,undefined,undefined) as Element[];
+    const [root]=childOoxmlElements(doc,undefined,undefined);
     data.root=root?.name.localName ?? '';
-    data.namespace=root?.name.namespaceUri;
+    if (root?.name.namespaceUri !== undefined) data.namespace=root.name.namespaceUri;
     visitOoxmlElements(doc,(element:Element)=>{
       for (const attribute of element.attributes) {
         const name=element.name.localName+':'+attribute.name.localName;

@@ -156,6 +156,7 @@ export function sheetAddress(address: string): { row: number; column: number } |
   const row = Number(match[2]);
   const column = [...itemAt(match, 1).toUpperCase()].reduce((value, character) => value * 26 + character.charCodeAt(0) - 64, 0);
   if (row <= sheetLimits.rows && column <= sheetLimits.columns) return { row, column };
+  return undefined;
 }
 
 export function sheetSplitPanes(view: SheetView | undefined, axes: ReturnType<typeof sheetAxes>) {
@@ -190,6 +191,7 @@ export function sheetRange(reference: string) {
   const start = sheetAddress(itemAt(addresses, 0));
   const end = addresses.length === 1 ? start : sheetAddress(itemAt(addresses, 1));
   if (start && end && end.column >= start.column && end.row >= start.row) return { sheet, start, end };
+  return undefined;
 }
 
 export function sheetRangeAxis({start,end}: Pick<NonNullable<ReturnType<typeof sheetRange>>,'start'|'end'>): 'row'|'column'|undefined {
@@ -197,6 +199,7 @@ export function sheetRangeAxis({start,end}: Pick<NonNullable<ReturnType<typeof s
   const allColumns = start.column===1 && end.column===sheetLimits.columns;
   if (allColumns && !allRows) return 'row';
   if (allRows && !allColumns) return 'column';
+  return undefined;
 }
 
 /** Resolve a zero-based point on one local row or column. A named range,

@@ -30,7 +30,7 @@ export type PhysicalEntry = {
 type Attribute = { name: { namespaceUri: string; qualifiedName: string }; value: string };
 type XmlElement = { name: { namespaceUri: string; qualifiedName: string }; attributes: Attribute[] };
 type Branches = {
-  choices: { requires: { prefix: string; namespace?: string }[]; supported: boolean }[];
+  choices: { requires: { prefix: string; namespace: string | undefined }[]; supported: boolean }[];
   selected: number | 'fallback' | null;
 };
 type Relationship = { id: string; type: string; targetMode: string; target: string; resolvedTarget: string; diagnostic?: string };
@@ -41,7 +41,6 @@ type Signature = {
   coverage?: SignatureReference[]; certificates?: SignatureCertificate[];
 };
 const sections = ['overview', 'parts', 'relationships', 'zip', 'compatibility', 'source-elements', 'source-attributes', 'signatures', 'relationship-rules'] as const;
-type Section = typeof sections[number];
 const pageSize = 40;
 const vmlDrawingContentType = 'application/vnd.openxmlformats-officedocument.vmldrawing';
 
@@ -99,10 +98,10 @@ export function inspectPptxSourceEntries(entries: Entries, sourceName: string, p
   const { packageModel, profile, parts, identity, contentType } = inspection;
   const main = parts.presentation;
   const requested = request.section ?? 'overview';
-  if (typeof requested !== 'string' || !sections.includes(requested as Section)) throw new Error('未知的演示文稿封装视图。');
-  const section = requested as Section;
+  if (typeof requested !== 'string' || !sections.some(section => section === requested)) throw new Error('未知的演示文稿封装视图。');
+  const section = requested;
   const path = typeof request.part === 'string' ? request.part : main;
-  const contentTypeFor = (part: string) => ooxmlContentTypeForPart(packageModel.contentTypes, part) as string | undefined;
+  const contentTypeFor = (part: string) => ooxmlContentTypeForPart(packageModel.contentTypes, part);
   const sourceView = section === 'source-elements' || section === 'source-attributes';
   const xmlParts = section === 'compatibility' || sourceView ? [...entries.keys()].filter(part => {
     const contentType = contentTypeFor(part)?.toLowerCase() ?? '';
@@ -155,7 +154,7 @@ export function inspectPptxSourceEntries(entries: Entries, sourceName: string, p
     if (!bytes || !xmlParts.includes(path)) throw new Error('请选择当前演示文稿中的 XML 部件。');
     rows = inspectCompatibility(bytes, path);
   } else {
-    const signatures = inspectOoxmlDigitalSignatures(entries, packageModel as Parameters<typeof inspectOoxmlDigitalSignatures>[1]);
+    const signatures = inspectOoxmlDigitalSignatures(entries, packageModel);
     rows = signatures.signatures.flatMap((signature: Signature) => [
       { key: typeof signature.part === 'string' ? signature.part : signature.origin ?? '', detail: {
         origin: signature.origin, status: signature.status,
@@ -183,5 +182,5 @@ export async function validatePptxSchema(source: Entries | Uint8Array, request: 
   const inspection = inspectPptxPackage(entries);
   const target = typeof request.part === 'string' ? request.part : undefined;
   if (target && !entries.has(target)) throw new Error('请选择当前演示文稿中的 XML 部件。');
-  return pptxSchemaReport(entries, inspection.packageModel as Parameters<typeof pptxSchemaReport>[1], inspection.profile.conformance, request, signal, original);
+  return pptxSchemaReport(entries, inspection.packageModel, inspection.profile.conformance, request, signal, original);
 }

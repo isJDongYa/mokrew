@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import { childOoxmlElements, getOoxmlAttribute, findOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { decodeSpreadsheetText } from './spreadsheetText.js';
@@ -83,10 +84,10 @@ export function pivotCacheFeatures(root:Element,path?:string) {
     fail(path,'pivotCacheIdVersion must follow a nonzero pivotCacheId');
   return {
     ...id?.properties,
-    ...(version && {cacheIdVersion:{
+    ...(version && {cacheIdVersion:omitUndefined({
       supported:uint(version.node,'cacheIdSupportedVersion',path,255),
       created:uint(version.node,'cacheIdCreatedVersion',path,255),
-    }}),
+    })}),
   };
 }
 function scalar(type:string,raw:string,path?:string) {

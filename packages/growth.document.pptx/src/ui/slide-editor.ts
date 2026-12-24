@@ -23,7 +23,7 @@ import { element, type Anchor } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openSelectionReview } from '@mokrew/document/ui/office-selection-review';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
-import { itemAt, isList, object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, isList, object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { chartElementKey, type ChartElement } from '@mokrew/document/drawing/slide-chart-scene';
 import { pointerSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture';
 import { officeArchive } from '@mokrew/document/ui/office-print';
@@ -180,13 +180,13 @@ export function createPresentationEditor(session: SlideEditorHost) {
       theme: obj(obj(page.theme).colors),
       restoreFocus: target.restoreFocus,
       closed: () => { if (slideChartDataPopup === popup) slideChartDataPopup = undefined },
-      apply: chart.editableData === true && list(chart.series).length || list(chart.plots).some(p=>p.editableValues) ? async changes => {
+      ...optionalField('apply', chart.editableData === true && list(chart.series).length || list(chart.plots).some(p=>p.editableValues) ? async changes => {
         if (!valid()) throw new Error(local(['图表已更新，请重新打开数据编辑区', 'The chart changed. Reopen its data editor.']));
         applying = true;
         try {
           await applyCommand({ command: { ...changes, kind: 'presentation.setChartData', slideId: page.id, shapeId: chart.id } });
         } finally { applying = false }
-      } : undefined,
+      } : undefined),
     });
   }
 
@@ -329,7 +329,8 @@ export function createPresentationEditor(session: SlideEditorHost) {
 
   function switchSlideMaster(partPath?: string): void {
     slideMasterFocusReturn = partPath === undefined && panes.master ? text(currentSlide().id) || undefined : undefined;
-    panes.master = partPath === undefined ? undefined : { partPath };
+    if (partPath === undefined) delete panes.master;
+    else panes.master = { partPath };
     content();
   }
   function slideFormattingTargetKey(): string | undefined {
@@ -462,11 +463,11 @@ export function createPresentationEditor(session: SlideEditorHost) {
     tablePivot = pivot;
     cursor.chart = chart;
     if (cursor.diagram && (cursor.diagram.slideId !== currentSlide().id || ids.length !== 1
-      || ids[0] !== cursor.diagram.shapeId)) cursor.diagram = undefined;
+      || ids[0] !== cursor.diagram.shapeId)) delete cursor.diagram;
     cursor.shapes = ids;
     slidePanels.revealObjects();
     pages.rememberSelection();
-    cursor.range = undefined;
+    delete cursor.range;
     pages.refreshRulers();
     paintSlideSelection(surface, ids, cell, cellEnd);
     syncRibbon();
@@ -516,18 +517,19 @@ export function createPresentationEditor(session: SlideEditorHost) {
     }
     const inputs = slideTextEditing.page(item, surface, editingSignal, documentSurface && !panes.master);
     const placeShape = mountSlideScene(surface, { width, height }, {
-      app, base, item, slides, staticPreview, documentSurface, printing: thumbnail === 'print', actionInShow,
+      app, base, item, slides, staticPreview, documentSurface, printing: thumbnail === 'print', ...optionalField('actionInShow', actionInShow),
       navigate: page => (companionNavigate ?? view.navigate)?.(page),
-      submit: documentSurface && session.document?.mode === 'edit'
-        ? mutation => command({ command: mutation }) : undefined,
-      work, pictureUrl: resourceUrl, editingSignal, slideTypography: projection.typography,
-      lifetime: work?.signal ?? session.signal,
-      measure: documentSurface ? async (command, signal) => {
+      ...(documentSurface && session.document?.mode === 'edit'
+        ? { submit: mutation => command({ command: mutation }) } : {}),
+      ...optionalField('work', work), pictureUrl: resourceUrl, ...optionalField('editingSignal', editingSignal), ...optionalField('slideTypography', projection.typography),
+      ...optionalField('lifetime', work?.signal ?? session.signal),
+      ...(documentSurface ? { async measure(command, signal) {
         const revision = session.document?.revision;
         const plan = await get({ view: 'presentation-frame-text', revision, command }, signal);
         if (!signal.aborted && session.document?.revision === revision && plan.document.revision === revision) return plan.content.frame;
-      } : undefined,
-      master: Boolean(panes.master), media: presentationMedia, mediaLifetime, showAudio,
+        return undefined;
+      } } : {}),
+      master: Boolean(panes.master), media: presentationMedia, ...optionalField('mediaLifetime', mediaLifetime), ...optionalField('showAudio', showAudio),
       get disposed() { return lifetime.aborted },
     }, {
       editing: !thumbnail && session.document?.mode === 'edit',
@@ -673,7 +675,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
           const shape = { type: 'shape', id: recovery?.address.shapeId ?? 'text-placement:' + crypto.randomUUID(),
             bounds, textBox: true, fill: { kind: 'none' }, textBody: { ...(vertical?{properties:{vertical:'east-asian-vertical'}}:{}),paragraphs: [{ runs: [{ text: '' }] }] } };
           cursor.placement = { shape, slideId: before.slideId, bounds, before, pageChoice: cursor.pageChoice,
-            selectionChoice: cursor.selectionChoice, recovery };
+            selectionChoice: cursor.selectionChoice, ...optionalField('recovery', recovery) };
           const node = placeShape(shape);
           if (node) slideTextEditors.get(node)?.();
         };
@@ -770,7 +772,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
     if (!session.document || !range || range.slideId !== page.id || range.end <= range.start) return;
     const shape = slideTargets(list(page.elements)).find(item => item.shape.id === range.shapeId)?.shape;
     const selected = text(shape?.text).slice(range.start, range.end);
-    openSelectionReview(app,{text:selected,session:scope.session,lifetime});
+    openSelectionReview(app,{text:selected,...optionalField('session', scope.session),lifetime});
   }
   function printPreview(document: View) {
     projection.requirePrintable(document);
@@ -980,6 +982,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
   function holdRibbonPress() {
     const target = slideFormattingTargetKey();
     if (target) return () => target === slideFormattingTargetKey() && Boolean(ribbon.querySelector('button:active'));
+    return undefined;
   }
 
   function refreshRibbon() {
@@ -1019,13 +1022,13 @@ export function createPresentationEditor(session: SlideEditorHost) {
     let undoFormatPreview: (() => void) | undefined;
     const tabs = panes.master ? slideMasterRibbon(view, cursor.presentation,
         panes.master, switchSlideMaster, part => slideOutput.background(undefined, part), slidePreview.theme)
-        : slidesRibbon(view, cursor.presentation, { slide: current, shapes, shapeOrder: cursor.shapes, cellId: cursor.cell, cellEnd: cursor.cellEnd, sectionId: pages.section,
+        : slidesRibbon(view, cursor.presentation, omitUndefined({ slide: current, shapes, shapeOrder: cursor.shapes, cellId: cursor.cell, cellEnd: cursor.cellEnd, sectionId: pages.section,
           chartElement: cursor.chart,
           textRange, placedText,
           textEditing: Boolean(slideEditor), editorParagraphs: slideEditor?.paragraphs(),
           insertionFormat: textRange?.start === textRange?.end ? slideEditor?.currentFormat() : undefined,
           selectedFormats: textRange && textRange.start < textRange.end ? slideEditor?.selectedFormats() : undefined,
-          inheritedTextFormat: cell ? slideCellTextFormats.get(cell) : undefined },
+          inheritedTextFormat: cell ? slideCellTextFormats.get(cell) : undefined }),
           route => {
             if (preferPresenter && displayPicker && !displayPicker.disabled && displayPicker.isConnected) {
               const picker=displayPicker;
@@ -1047,7 +1050,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
           { copy: slideClipboard.copy, cut: slideClipboard.cut, paste: slideClipboard.paste, pasteOptions: slideClipboard.pasteOptions,
             text: Boolean(currentSlideInlineEditor() || cursor.cell), pages: Boolean(slideAreas.clipboardSlideThumbnail()),
             canCutPages: cursor.thumbnails.ids.size < list(cursor.presentation.slides).length, canPaste: !panes.master },
-          { draw: slideTools.draw, drawing: slideTools.drawing, currentSlide,
+          { draw: slideTools.draw, ...optionalField('drawing', slideTools.drawing), currentSlide,
             gridOptions: {
               grid: show('grid'), follow: followSlideGuides,
               update(grid, follow) {
@@ -1070,7 +1073,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
               create: anchor => {
                 const slideId = text(current.id);
                 const before = new Set(slideComments(current, cursor.slide + 1).map(item => item.key));
-                composeSlideComment(app, anchor, slideId, { shapeId: shapes.length === 1 ? text(shapes[0]?.id) : undefined },
+                composeSlideComment(app, anchor, slideId, { ...optionalField('shapeId', shapes.length === 1 ? text(shapes[0]?.id) : undefined) },
                   async command => {
                     await applyCommand({ command });
                     if (currentSlide().id !== slideId) return;
@@ -1083,12 +1086,12 @@ export function createPresentationEditor(session: SlideEditorHost) {
                   });
               },
             },
-            tablePivot: tablePivot ?? cursor.cell,
+            ...optionalField('tablePivot', tablePivot ?? cursor.cell),
             selectCells: (first, last) => setSlideSelection(cursor.shapes, currentSlideSurface(), first, last, undefined, tablePivot ?? cursor.cell),
             selectDiagramObjects: mode => {
               if (panes.inspector === 'diagram' && show('properties')) toggleSlideInspector('diagram');
               slideTools.reset();
-              cursor.diagram = undefined;
+              delete cursor.diagram;
               const surface = currentSlideSurface();
               const ids = mode === 'pointer' ? cursor.shapes : list(currentSlide().elements)
                 .filter(item => !item.inheritedFrom && !item.hidden && !obj(item.locks).noSelect
@@ -1096,8 +1099,8 @@ export function createPresentationEditor(session: SlideEditorHost) {
               setSlideSelection(ids,surface);
               if (mode === 'pointer') surface?.querySelector<HTMLElement>('.office-active-object')?.focus({preventScroll:true});
             },
-            diagramNodeId: cursor.diagram?.slideId === current.id && cursor.diagram?.shapeId === shapes[0]?.id
-              ? cursor.diagram?.nodeId : undefined,
+            ...optionalField('diagramNodeId', cursor.diagram?.slideId === current.id && cursor.diagram?.shapeId === shapes[0]?.id
+              ? cursor.diagram?.nodeId : undefined),
             chartScene: () => {
               const node = currentSlideSurface()?.querySelector<HTMLElement>('[data-slide-shape="' + CSS.escape(text(shapes[0]?.id)) + '"]');
               return node ? slideChartControls.get(node)?.entries() ?? [] : [];
@@ -1112,9 +1115,9 @@ export function createPresentationEditor(session: SlideEditorHost) {
             playMedia: () => presentationMedia.selectedFrame()?.querySelector<HTMLButtonElement>('.office-slide-media-controls button, .office-slide-play')?.click(),
             stopAnimation: slideAnimations.stop, focusCanvas: () => currentSlideSurface()?.focus({ preventScroll: true }),
             drawMotion: slideAnimations.drawMotion,
-            activeAnimation: slideAnimations.active, previewAnimation: slideAnimations.previewSelected,
-            tableTool: slideTools.table?.tool.kind, startTableTool: slideTools.startTable,
-            tablePen, updateTablePen: line => {
+            ...optionalField('activeAnimation', slideAnimations.active), previewAnimation: slideAnimations.previewSelected,
+            ...optionalField('tableTool', slideTools.table?.tool.kind), startTableTool: slideTools.startTable,
+            ...optionalField('tablePen', tablePen), updateTablePen: line => {
               tablePen = line;
               if (slideTools.table?.tool.kind === 'border') {
                 slideTools.stopTable();
@@ -1178,19 +1181,19 @@ export function createPresentationEditor(session: SlideEditorHost) {
               if (node) slideTextEditors.get(node)?.();
             },
             brush: (kind, continuous, style, textOnly) => app.act(() => slideTools.startBrush(kind, continuous, style, textOnly)),
-            activeBrush: slideTools.brush, continuousBrush: slideTools.continuousBrush,
+            ...optionalField('activeBrush', slideTools.brush), ...optionalField('continuousBrush', slideTools.continuousBrush),
             editPath: () => {
               const id = text(shapes[0]?.id);
               slideGeometry.toggle(id);
               syncRibbon();
             },
-            fitAfterEdit: shapes.length === 1 && !panes.master && slideTextEditing ? {
+            ...optionalField('fitAfterEdit', shapes.length === 1 && !panes.master && slideTextEditing ? {
               selected: slideTextEditing.reviewing(current.id, shapes[0]?.id),
               toggle: () => {
                 slideTextEditing?.toggleFit(text(current.id), text(shapes[0]?.id));
                 syncRibbon();
               },
-            } : undefined,
+            } : undefined),
             inkSettings: slideTools.inkSettings,
             editingPath: slideGeometry.matches(current.id, shapes[0]?.id) ?? false,
             mergeShapes: slidePreview.merge,
@@ -1227,6 +1230,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
               const paint = await pickSlidePixel(app, surface, () => slideOutput.raster(cursor.presentation,page), session.signal);
               if (currentSlideSurface() === surface && currentSlide().id === page.id && session.document?.revision === revision
                 && ids.length === cursor.shapes.length && ids.every((id,index) => id===cursor.shapes[index])) return paint;
+              return undefined;
             },
             inheritanceVisible: documentRoot.hasAttribute('data-slide-inheritance-open'),
             toggleInheritance: () => {
@@ -1333,6 +1337,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
 
   const cursor: SlideEditorCursor = {
     slide: Math.max(0, Number(localStorage.getItem(savedSlide)) || 0), shapes: [], pageChoice: 0, selectionChoice: 0,
+    cell: undefined, cellEnd: undefined, chart: undefined,
     app, ribbon, shortcutPrefix, documentRoot, lifetime, currentSlide, currentSlideSurface, currentSlideInlineEditor, activeSlideCell,
     cellEditors: slideCellEditors, inlineEditors: slideInlineEditors, thumbnails: { ids: new Set<string>() },
     capture: captureSlideOverlay, thumbnail: slideAreas.clipboardSlideThumbnail,
@@ -1346,7 +1351,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
       if (!allowRetainedDraft) activity.requireResolvedDrafts();
     },
     found: session.commands.found,
-    edit: (command, slideNavigation) => applyCommand({ command, slideNavigation }),
+    edit: (command, slideNavigation) => applyCommand({ command, ...optionalField('slideNavigation', slideNavigation) }),
     get document() { return session.document },
     get signal() { return session.signal },
     get presentation() { return obj(session.snapshot.presentation) },
@@ -1377,7 +1382,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
     },
     render(base, page, source, revision, playback) {
       const signal = playback?.signal ?? source.signal;
-      const work = presentationMedia.resources.assets(signal, revision, undefined, source.read, true, { source, visible: playback?.visible });
+      const work = presentationMedia.resources.assets(signal, revision, undefined, source.read, true, { source, ...optionalField('visible', playback?.visible) });
       const surface = slideSurface(base, page, true, playback?.action, createSlideCanvas(app, base, page),
         undefined, work, playback?.signal, playback?.audio);
       return { surface, ready: work.ready };
@@ -1453,6 +1458,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
       const revision = session.document?.revision;
       const plan = await get({ view: 'presentation-frame-resize', revision, command }, signal);
       if (!signal.aborted && session.document?.revision === revision && plan.document.revision === revision) return plan.content.frame;
+      return undefined;
     },
   });
   const slideOperations = createSlideOperations(cursor, {
@@ -1544,6 +1550,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
     const page = currentSlide();
     const matches = slideTargets(list(page.elements)).filter(({shape}) => shape.id === cursor.shapes[0]);
     if (page.id && matches.length === 1) return text(obj(itemAt(matches, 0).shape.meta).nodeId) || 'pptx:shape:' + page.id + ':' + cursor.shapes[0];
+    return undefined;
   }
   function revealShape(page: number, revision: number, shapeId?: string) {
     view.navigate(page);

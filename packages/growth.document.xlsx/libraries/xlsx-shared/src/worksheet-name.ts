@@ -15,6 +15,7 @@ export function worksheetNameIssue(name: string): 'empty' | 'length' | 'characte
   if (!name) return 'empty';
   if (Array.from(name).length > limit) return 'length';
   if (forbidden.test(name) || name.startsWith("'") || name.endsWith("'")) return 'characters';
+  return undefined;
 }
 
 // Reserve space for the suffix in code points, never splitting a non-BMP character.

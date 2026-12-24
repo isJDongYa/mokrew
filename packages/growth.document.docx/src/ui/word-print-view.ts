@@ -11,7 +11,7 @@
 import type { PrintDeviceSettings, PrintedPage } from '@mokrew/contracts/document-engine';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
-import { itemAt, stringValue, records as items, object } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, stringValue, records as items, object } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { printOfficePages, printableClone, type PrintedImage } from '@mokrew/document/ui/office-print';
 import { exportWordPrintImages, exportWordPrintPdf, prepareWordPrintPdf, printWordPagesWithSettings } from './word-print-output.js';
@@ -738,7 +738,7 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
     if (exportPdf) exportPdf.disabled = true;
     if (exportImages) exportImages.disabled = true;
     status.textContent = title('正在生成页面…', 'Rendering pages…');
-    const projection={paper:paperSizes.get(outputPaper.value),includeHidden:hiddenText.checked,updateFields:updateFields.checked&&!updateFields.disabled,selection:scope==='selection'};
+    const projection={...optionalField('paper', paperSizes.get(outputPaper.value)),includeHidden:hiddenText.checked,updateFields:updateFields.checked&&!updateFields.disabled,selection:scope==='selection'};
     const key=JSON.stringify([markup,projection]);
     let pending = source.get(key);
     if (!pending) {

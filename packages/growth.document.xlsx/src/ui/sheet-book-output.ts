@@ -12,7 +12,7 @@ import { availableWorksheetName, reserveWorksheetName } from '@mokrew/xlsx-share
 import type {PathListing} from '@mokrew/contracts/paths';
 import {sheetColumn,sheetLimits} from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { itemAt, object, records, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object, records, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {localPanel,selectField} from './sheet-local-panels.js';
 
@@ -67,7 +67,7 @@ export function outputPlan(mode:Mode,active:Selection[],start:number,prefix:stri
       return {...row,name:target.name,output,range,height,width,start};
     });
     const report=mode==='combine'||!native?reserveWorksheetName(t('合并报告','Merge report'), names, 'Sheet'):undefined;
-    return {file,parts,report,native};
+    return {file,parts,...optionalField('report', report),native};
   });
 }
 
@@ -276,7 +276,7 @@ export function bookOutputMenu(tools:OfficeTools,services:Services){
       reset();
       try{
         const active=entries.filter(e=>e.box.checked&&!e.wrap.hidden);
-        jobs=outputPlan(mode.value as Mode,active,Number(first.value),prefix.value,t);
+        jobs=outputPlan(mode.selectedValue(),active,Number(first.value),prefix.value,t);
         previewJobs(panel,sample,jobs,directory,t);
       }catch(error){panel.status.textContent=outputError(error)}
     });

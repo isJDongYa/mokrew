@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { isBox } from '@mokrew/contracts/pdf-values';
-import { itemAt, isObject } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, isObject } from '@mokrew/contracts/field-values';
 import type {
   PdfAnnotationAppearanceSnapshot, PdfAnnotationAppearanceStateSnapshot, PdfAnnotationSnapshot,
   PdfAnnotationSnapshotContext,
@@ -126,9 +126,9 @@ export function createPdfAnnotationSnapshot(document: PdfDocumentModel, annotati
     const annotationSnapshot: PdfAnnotationSnapshot = {
         ...(missingRequiredEntries.length ? { missingRequiredEntries } : {}),
         id: `annot:${pdfStructureRefKey(annotationRef) ?? context.fallbackIdIndex}`,
-        ...(annotationRef ? { ref: refSnapshot(annotationRef) } : {}),
+        ...(annotationRef ? { ...optionalField('ref', refSnapshot(annotationRef)) } : {}),
         ...(typeof context.pageNumber === 'number' ? { pageNumber: context.pageNumber } : {}),
-        ...(pageRef ? { pageRef: refSnapshot(pageRef) } : {}),
+        ...(pageRef ? { ...optionalField('pageRef', refSnapshot(pageRef)) } : {}),
         subtype,
         dictionaryKeys:Object.keys(annotation.entries).sort(),
         ...(annotationRef ? { canHaveReplies: true } : {}),
@@ -208,13 +208,13 @@ export function createPdfAnnotationSnapshot(document: PdfDocumentModel, annotati
     if (popup) {
         const parent = pdfStructureResolvedDict(document, annotation.entries.Parent);
         const inherited = (key: string) => pdfStructureResolvedValue(document, parent?.entries[key]) ?? get(key);
-        annotationSnapshot.popupPresentation = {
+        annotationSnapshot.popupPresentation = omitUndefined({
             contents: pdfStructureStringValue(inherited('Contents')),
             title: pdfStructureStringValue(inherited('T')),
             color: pdfNumberArray(inherited('C')),
             modifiedAt: pdfStructureStringValue(inherited('M')),
             language: language ?? pdfStructureStringValue(pdfStructureResolvedValue(document, document.catalog.entries.Lang)),
-        };
+        });
     }
     const specialized = snapshotPdfSpecialAnnotation(document,annotationValue,subtype,context.page);
     if (specialized) annotationSnapshot.specialized = specialized;

@@ -16,7 +16,7 @@ import { wordShapeOutline } from './word-shape-geometry.js';
 import { wordTextBoxGallery } from './word-text-box-gallery.js';
 import { paintWordParagraphWidth, paintWordRunDirection, wordParagraphInsets } from './word/render/word-paragraph-width.js';
 import { wordCentimeters } from './word-settings.js';
-import { itemAt, isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import type { WordWorkbench } from './word-workbench.js';
 import { renderWordArt } from '@mokrew/document/ui/word-art';
@@ -363,7 +363,7 @@ export function wordTextBoxRibbon(view: WordWorkbench, drawing: Fields, candidat
       [['horz',['横排文字','Horizontal text']],['eaVert',['竖排文字','Vertical text']]],
       direction=>({kind:'word.setTextBoxDirection',drawingId,direction})),{disabled:readOnly||!drawingId||!!linked(drawing)}),
     tools.form(['链接到空文本框', 'Link to an empty text box'], 'link-2', [
-      { id: 'target', label: ['目标文本框', 'Destination text box'], options: empty, value: empty[0]?.[0] },
+      { id: 'target', label: ['目标文本框', 'Destination text box'], options: empty, ...optionalField('value', empty[0]?.[0]) },
     ], readOnly || !drawingId || object(drawing.box).continuation || !empty.length ? undefined : values => ({
       kind: 'word.linkTextBoxes', drawingId, targetDrawingId: values.target,
     })),

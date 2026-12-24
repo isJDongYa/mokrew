@@ -20,7 +20,7 @@ import { wordTableCellAddress, wordTableFormula, wordTableFormulaDetails } from 
 import { element } from '@mokrew/workbench/ui/elements';
 import { wordTableMergeTarget } from './word-table-tools.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import { itemAt, isList, type Fields, object, records, numeric, stringValue } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList, type Fields, object, records, numeric, stringValue } from '@mokrew/contracts/field-values';
 import type { OfficeTools, OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import type { WordSelection } from './word-workbench.js';
 import { cm, pts, wordCentimeters, openWordSettings, changes, unit, flag, opt, type Field } from './word-settings.js';
@@ -62,10 +62,10 @@ export function tableSizeControls(tools:OfficeTools, target:WordSelection, enabl
   const uniform = (items:number[])=>items.length && items.every(num=>cm(num)===cm(itemAt(items, 0))) ? items[0] : undefined;
   const heights = new Map(target.tableMetrics?.rows.map(r=>[r.rowId,target.tableMetrics?.autoHeights?.[r.rowId]??r.height]));
   const sizes=wordCentimeters(tools,[
-    {name:['行高（厘米）','Row height (cm)'],value:uniform(rows.map(row=>numeric(row.height)||heights.get(stringValue(row.id))||0)),
+    {name:['行高（厘米）','Row height (cm)'],...optionalField('value', uniform(rows.map(row=>numeric(row.height)||heights.get(stringValue(row.id))||0))),
       update:next=>changes(rows.map(row=>({kind:'word.setTableRowProperties',tableId:table.id,rowId:row.id,
         properties:{height:next,heightRule:row.heightRule === 'exact'?'exact':'at-least'}})))},
-    {name:['列宽（厘米）','Column width (cm)'],value:uniform(indices.map(i=>columns[i]||0)),
+    {name:['列宽（厘米）','Column width (cm)'],...optionalField('value', uniform(indices.map(i=>columns[i]||0))),
       disabled:indices.some(i=>!columns[i]) || cells.some(c=>numeric(c.colSpan)>1),
       update:next=>changes(columnChanges(table,columns,new Map(indices.map(i=>[i,next]))))},
   ],enabled && rows.length>0 && !cells.some(c=>c.verticalMerge));
@@ -277,6 +277,7 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
     }
     commands.push(...columnChanges(table,columns,widths));
     if (commands.length) return changes(commands);
+    return undefined;
   },undefined,restore);
 }
 
@@ -327,6 +328,7 @@ function quickRange(target:WordSelection,word:Fields) {
     anchor=records(outside?.blocks)[0];
   }
   if (anchor?.id) return {range,paragraphId:stringValue(anchor.id),writable,across};
+  return undefined;
 }
 
 export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fields,readOnly:boolean) {
@@ -363,7 +365,7 @@ export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fi
   });
   const quick=wordTableFormulaDetails(tables,paragraphId,'=SUM('+preferred+')');
   return tools.group(['计算','Calculate'],tools.form(['表格公式','Table formula'],'function-square',[
-    {id:'formula',label:['公式','Formula'],value:base.split('\\')[0]?.trim()},
+    {id:'formula',label:['公式','Formula'],...optionalField('value', base.split('\\')[0]?.trim())},
     {id:'number',label:['数字格式','Number format'],value:format?.[1]??(format?'DBNUM2':''),
       options:opt(['','常规','General'],['0','整数','Integer'],['0.00','0.00','0.00'],['#,##0.00','#,##0.00','#,##0.00'],['DBNUM2','人民币大写','RMB in words'])},
     {id:'library',label:['函数库','Functions'],value:'',options:[
@@ -392,8 +394,8 @@ export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fi
     const temporary=tools.label(['仅预览','Preview only']);
     return [i===5?'currency':op,{
       label:tools.label([itemAt(names, i),op])+' ('+preferred+')',
-      shortcut:selection ? (info?.result??'—')+' · '+(available?'→ '+(info?.target??''):temporary)
-        : quick?.range ? quick.range+' → '+quick.target : undefined,
+      ...optionalField('shortcut', selection ? (info?.result??'—')+' · '+(available?'→ '+(info?.target??''):temporary)
+        : quick?.range ? quick.range+' → '+quick.target : undefined),
       disabled: !available || !info || (!info.numeric && op!=='COUNT') || !!selection && info.result===undefined,
       disabledReason:!available ? tools.label(selection?.across
         ? ['请在选区右侧预留空单元格','Leave an empty cell to the right of the selection']

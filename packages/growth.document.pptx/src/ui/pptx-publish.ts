@@ -20,7 +20,7 @@ import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { toolOwnerArgs, type Tab } from '@mokrew/workbench/workbench';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { blobBase64, officeLabel } from '@mokrew/workbench/ui/values';
-import { itemAt, records, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, records, type Fields } from '@mokrew/contracts/field-values';
 import type { PrintablePage } from '@mokrew/workbench/ui/values';
 import { presentationSources } from './presentation-sources.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -149,13 +149,13 @@ export function openPresentationOutput(app:Workbench, tab:Tab, id:string, initia
   config.append(viewer,settings);
   const destination=element('div','pptx-assembly-controls');
   const browse=button(t('选择输出目录','Choose output folder'),()=>openPathPicker(app, {
-    kind:'directory',workspace,initialDirectory:directory.value||undefined,title:directory.placeholder,accept:app.tr('confirm'),
+    kind:'directory',...optionalField('workspace', workspace),...optionalField('initialDirectory', directory.value||undefined),title:directory.placeholder,accept:app.tr('confirm'),
     confirm:async ([path])=>{directory.value=path;here.checked=false;refresh()},
   }),'folder');
   destination.append(field(directory.placeholder,directory),browse);
   const choose=(value:boolean)=>{for(const row of rows)row.checked=value;renderRows()};
   const add=button(t('添加演示文稿','Add presentations'),()=>openPathPicker(app, {
-    kind:'file',workspace,multiple:true,title,accept:app.tr('confirm'),confirm:async paths=>{
+    kind:'file',...optionalField('workspace', workspace),multiple:true,title,accept:app.tr('confirm'),confirm:async paths=>{
       for(const path of paths){
         if(!/\.pptx$/iu.test(path))throw new Error(t('请选择 PPTX 文稿','Select a PPTX file'));
         await sources.add(path, source => enlist(source, true));
@@ -183,7 +183,7 @@ export function openPresentationOutput(app:Workbench, tab:Tab, id:string, initia
     viewing.throwIfAborted();
     const deck=content.presentation;
     const size=records(deck.slides).length;
-    const row={id:sourceId,revision:document.revision,name:document.name,path:document.path,deck,checked,range:size>1?'1–'+size:'1'};
+    const row={id:sourceId,revision:document.revision,name:document.name,...optionalField('path', document.path),deck,checked,range:size>1?'1–'+size:'1'};
     rows.push(row);
     if(sourceId===id)active=row;
     return true;
@@ -309,7 +309,7 @@ const selected=()=>rows.filter(row=>row.checked);
   function showResult(item:FileResult) {
     const locateOnly=!pdfInstalled&&/\.pdf$/iu.test(item.name);
     const showFolder=()=>openPathPicker(app, {
-      kind:'file',workspace,path:item.path,title:t('输出目录','Output directory'),
+      kind:'file',...optionalField('workspace', workspace),path:item.path,title:t('输出目录','Output directory'),
       accept:locateOnly?t('复制路径','Copy path'):t('打开','Open'),
       confirm:async ([path])=>{
         if(locateOnly)return navigator.clipboard.writeText(path);

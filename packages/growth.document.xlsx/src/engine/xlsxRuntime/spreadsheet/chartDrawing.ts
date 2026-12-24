@@ -18,8 +18,8 @@ type Element=Parameters<typeof worksheetDrawingObject>[0];
 type Context={documentRelationshipNamespace:string;relationshipAttributeNamespace:string};
 type Model=ReturnType<typeof parseOoxmlPackageModel>;
 const drawingType='application/vnd.openxmlformats-officedocument.drawingml.chartshapes+xml';
-const child=(e:Element|undefined,name:string)=>e&&firstOoxmlElement(e,e.name.namespaceUri,name) as Element|undefined;
-const attr=(e:Element|undefined,name:string)=>getOoxmlAttribute(e,'',name) as string|undefined;
+const child=(e:Element|undefined,name:string)=>e&&firstOoxmlElement(e,e.name.namespaceUri,name);
+const attr=(e:Element|undefined,name:string)=>getOoxmlAttribute(e,'',name);
 
 function marker(owner:Element,key:string){
   const marker=child(owner,key);
@@ -46,7 +46,7 @@ function extent(anchor:Element){
 // Resolve its relationship on the chart part, never on the sheet drawing.
 export function readChartShapes(entries:import('@mokrew/document/opc/ooxml/index').OoxmlArchiveEntries,model:Model,context:Context,chartPart:string){
   function root(path:string){
-    const e=inspectXlsxPartTree(entries,path).children.find((n:{kind:string})=>n.kind==='element') as Element|undefined;
+    const e=inspectXlsxPartTree(entries,path).children.find(n => n.kind === 'element');
     if(!e)throw new Error('Missing XLSX chart root: '+path);
     return e;
   }
@@ -67,7 +67,7 @@ export function readChartShapes(entries:import('@mokrew/document/opc/ooxml/index
   const part=link.resolvedTarget,shapes=root(part);
   if(shapes.name.namespaceUri!==chartNS||shapes.name.localName!=='userShapes')throw new Error('Invalid XLSX userShapes root: '+part);
   const ids=new Set<number>();
-  const items=(childOoxmlElements(shapes,shapeNS,undefined) as Element[]).map(anchor=>{
+  const items=(childOoxmlElements(shapes,shapeNS,undefined)).map(anchor=>{
     const kind=anchor.name.localName,object=worksheetDrawingObject(anchor);
     if(!object||!['relSizeAnchor','absSizeAnchor'].includes(kind))throw new Error('Invalid XLSX chart drawing anchor: '+part);
     const properties=drawingObjectProperties(object);

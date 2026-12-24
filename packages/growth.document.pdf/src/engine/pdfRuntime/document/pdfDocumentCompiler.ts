@@ -71,14 +71,14 @@ export function pdfWritePolicy(ast: PdfDocumentAst, options: { mode?: WriteMode;
 }
 
 function requireWriter(ast: PdfDocumentAst, mode: WriteMode | undefined, removing: boolean) {
-  const policy = pdfWritePolicy(ast, {mode, purpose: removing ? 'remove-content' : 'save'});
+  const policy = pdfWritePolicy(ast, {...(mode !== undefined && { mode }), purpose: removing ? 'remove-content' : 'save'});
   const first = policy.blockers[0];
   if (first) throw Object.assign(new Error(first.message), {code: first.code});
   return policy;
 }
 
 export function planPdfCompilation(ast: PdfDocumentAst, mode?: WriteMode, purpose: OutputPurpose = 'save', inventory = false) {
-  const {fresh, rewrite, signing, blockers, strategy, unchanged} = pdfWritePolicy(ast, {mode, purpose});
+  const {fresh, rewrite, signing, blockers, strategy, unchanged} = pdfWritePolicy(ast, {...(mode !== undefined && { mode }), purpose});
   const edits=pdfAstCompilationChanges(ast);
   const updates=new Set(edits.objects);
   const included=new Set<string>();

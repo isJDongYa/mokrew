@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { pageStoryParagraphId } from './word-paragraphs.js';
-import { isList, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, isList, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -59,7 +59,7 @@ export function createWordPageEditor(context:WordStoryHost) {
     const position = selected && offset ? wordSourceOffset(selected, { node: offset.startContainer, offset: offset.startOffset }) : 0;
     const field = number ?? (point && window.document.elementFromPoint(point.clientX,point.clientY)?.closest<HTMLElement>('[data-word-page-field="PAGE"]'));
     const at = field ? [...region.querySelectorAll('[data-word-page-field="PAGE"]')].indexOf(field) : -1;
-    const editing = {target, page:page || context.page(), field:at, hideLayout:context.editing()?.hideLayout};
+    const editing = {target, page:page || context.page(), field:at, ...optionalField('hideLayout', context.editing()?.hideLayout)};
     context.enter(region,editing,pageStoryParagraphId(target,index),position);
   }
 
@@ -73,6 +73,7 @@ export function createWordPageEditor(context:WordStoryHost) {
       const region=paper?.querySelector<HTMLElement>('[data-word-story="'+(story??'footer')+'"]');
       const target=region&&wordPageStoryTarget(region);
       if(target&&paper)return {...target,page:Number(paper.dataset.documentPage)};
+      return undefined;
     },
     boundary:(page,sectionId)=>{
       const sheet=context.pages()[page-1];
@@ -81,6 +82,7 @@ export function createWordPageEditor(context:WordStoryHost) {
       const start=sheet.querySelector<HTMLElement>(':scope > :is(p,table,.word-section-flow)');
       const first=start?.matches('.word-section-flow')?start.querySelector<HTMLElement>('p[data-paragraph],table'):start;
       if(first)return pageNumberBoundary(context.word(),first,wordFragmentStart(first));
+      return undefined;
     },
     reveal:(story,sectionId,page,mirror)=>{
       if(!wordEditable())return;
@@ -89,6 +91,7 @@ export function createWordPageEditor(context:WordStoryHost) {
         const area=p.querySelector<HTMLElement>('[data-word-story="'+story+'"]');
         if(mirror&&area?.dataset.wordStoryType==='first')return;
         if(area?.querySelector('[data-word-page-field="PAGE"]'))return area;
+        return undefined;
       };
       const next=region(context.pages()[page-1])??context.pages().map(region).find(Boolean);
       const target=next&&wordPageStoryTarget(next);
@@ -129,6 +132,7 @@ export function createWordPageEditor(context:WordStoryHost) {
       });
       return story;
     }
+    return undefined;
   }
 
   function openWordStory(story:WordPageStory['story'],focusPageNumber?:boolean,onPaper?:boolean) {
@@ -169,7 +173,7 @@ export function createWordPageEditor(context:WordStoryHost) {
     const current = here && wordPageStoryTarget(here);
     if (current && current.sectionId === editing.target.sectionId && current.type !== editing.target.type) {
       editing.target = current;
-      editing.field = undefined;
+      delete editing.field;
       context.select(pageStoryParagraphId(current, 0), 0);
     }
     const { target, page } = editing;

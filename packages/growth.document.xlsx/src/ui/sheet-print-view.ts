@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { finite, flag, list, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { isSheetRecord, recordsOf, textFields, numericFields, booleanFields, optionalText } from './sheet-inputs.js';
 import { intersectsSheetMerge, sheetColumn } from '@mokrew/document/sheet-layout';
@@ -42,11 +43,14 @@ type PrintPage = {
 };
 type Read = (page: number, signal: AbortSignal, reference?: string) => Promise<Record<string, unknown>>;
 
-function isPrintRuns(value: unknown) {
-  return value === undefined || isSheetRecord(value) && ['left','center','right'].every(key =>
-    recordsOf(value[key], run => optionalText(run.text) && (run.image === undefined ||
-      isSheetRecord(run.image) && typeof run.image.resourceId === 'string')));
-}
+const headingRuns = list(shape<PrintRuns['left'][number]>({
+  text: optional(text), name: optional(text), points: optional(finite), color: optional(text),
+  image: optional(shape({resourceId: text, width: optional(finite), height: optional(finite)})),
+  bold: optional(flag), italic: optional(flag), underline: optional(text), strikethrough: optional(flag), script: optional(text),
+}));
+const printRuns = shape<PrintRuns>({left:headingRuns, center:headingRuns, right:headingRuns});
+const isPrintRuns = optional(printRuns);
+export const readPrintRuns = reader(printRuns, 'print headings');
 
 function printCell(cell: Record<string,unknown>) {
   return typeof cell.ref === 'string' && numericFields(cell,'row','column')

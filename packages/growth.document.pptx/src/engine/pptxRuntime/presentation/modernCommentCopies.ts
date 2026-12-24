@@ -13,8 +13,7 @@ import { OOXML_NAMESPACE as namespace } from '@mokrew/document/opc/ooxml/namespa
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { getOoxmlAttribute, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
-type Name = { namespaceUri: string; localName: string };
-type XmlNode = { kind: 'element'; name: Name; children: XmlNode[] } | { kind: string };
+type XmlNode = import('@mokrew/document/opc/ooxml/index').OoxmlXmlNode;
 
 export function copiedPptxCommentId(id: string, slideId: string): string {
   const digest = sha256Hex('pptx:copied-comment:' + slideId + ':' + id.toUpperCase()).toUpperCase();
@@ -25,9 +24,9 @@ export function copiedPptxCommentId(id: string, slideId: string): string {
 
 export function copyPptxModernCommentPart(entries: Map<string, Uint8Array>, original: string, target: string,
   originalSlideId: string, copySlideId: string, creationId?: number): void {
-  const document = parseOoxmlXml(readArchiveText(entries, original), original) as { children: XmlNode[] };
+  const document = parseOoxmlXml(readArchiveText(entries, original), original);
   rebindPptxModernCommentPart(document, originalSlideId, copySlideId, creationId);
-  writeArchiveText(entries, target, serializeOoxmlXml(document as Parameters<typeof serializeOoxmlXml>[0]));
+  writeArchiveText(entries, target, serializeOoxmlXml(document));
 }
 
 export function rebindPptxModernCommentPart(document: { children: XmlNode[] }, originalSlideId: string, copySlideId: string, creationId?: number): void {
@@ -35,7 +34,7 @@ export function rebindPptxModernCommentPart(document: { children: XmlNode[] }, o
   const visit = (nodes: XmlNode[]) => {
     for (const raw of nodes) {
       if (raw.kind !== 'element') continue;
-      const node = raw as Extract<XmlNode, { kind: 'element' }>;
+      const node = raw;
       const { namespaceUri, localName } = node.name;
       if (namespaceUri === namespace.powerpoint2013Command && localName === 'sldMk'
         && getOoxmlAttribute(node, '', 'sldId') === originalSlideId) {

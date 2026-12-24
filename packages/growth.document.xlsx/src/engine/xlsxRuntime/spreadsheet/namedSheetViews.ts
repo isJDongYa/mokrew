@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
 import {ooxmlContentTypeForPart} from '@mokrew/document/opc/ooxml/packageModel';
 import {parseXlsxCellRangeReference} from './cellReference.js';
@@ -52,8 +52,8 @@ function owners(entries:Archive,graph:Graph,profile:Profile,path:string) {
     const auto=children(root,sml,'autoFilter')[0];
     if(!auto)return;
     const ref=attr(auto,'ref')===undefined?undefined:range(auto);
-    list.push({partPath,tableId,columns,uid:attr(auto,'uid',ns.spreadsheetRevision2014)?.trim(),
-      reference:ref?.reference,width:ref?ref.end.column-ref.start.column+1:undefined});
+    list.push(omitUndefined({partPath,tableId,columns,uid:attr(auto,'uid',ns.spreadsheetRevision2014)?.trim(),
+      reference:ref?.reference,width:ref?ref.end.column-ref.start.column+1:undefined}));
   }
   add(sheet,path,0,[]);
   const links=graph.relationshipSets.find(set=>set.sourcePart===path)?.relationships??[];
@@ -63,7 +63,7 @@ function owners(entries:Archive,graph:Graph,profile:Profile,path:string) {
     if(!link)continue;
     const table=xmlRoot(entries,link.resolvedTarget,sml,'table',revision3);
     const columns=children(table,sml,'tableColumns').flatMap(list=>children(list,sml,'tableColumn'))
-      .map((e,index)=>({index,id:uint(e,'id'),uid:attr(e,'uid',revision3)?.trim(),name:attr(e,'name')}));
+      .map((e,index)=>omitUndefined({index,id:uint(e,'id'),uid:attr(e,'uid',revision3)?.trim(),name:attr(e,'name')}));
     add(table,link.resolvedTarget,uint(table,'id'),columns);
   }
   return list;
@@ -86,6 +86,7 @@ function localDxf(e:Element,required:boolean){
   const dxf=named(e,'dxf');
   if(required!==!!dxf)throw new Error('incorrect local dxf on '+e.name.localName);
   if(dxf)return parseDifferentialFormat(dxf,ns.spreadsheetml);
+  return undefined;
 }
 function criterion(e:Element){
   const list=children(e),choice=list[0];

@@ -47,7 +47,7 @@ function opaque(part:DocxXmlPart) {
   return result;
 }
 
-export function preservationDigest(ast:DocxPackageView,signal?:AbortSignal) {
+export function preservationDigest(ast:DocxPackageView,signal?:Pick<AbortSignal,'throwIfAborted'>) {
   const values:[string,string][]=[];
   const inventorySource=inventory.get(ast.source.parts);
   for(const part of ast.xmlParts) {
@@ -68,14 +68,13 @@ export function preservationDigest(ast:DocxPackageView,signal?:AbortSignal) {
   return hash(JSON.stringify(values));
 }
 
-type Relation = {id:string;type:string;target:string;targetMode:string;resolvedTarget:string};
-export function packageDependencies(ast:DocxPackageView,offset:number,limit:number,signal?:AbortSignal) {
+export function packageDependencies(ast:DocxPackageView,offset:number,limit:number,signal?:Pick<AbortSignal,'throwIfAborted'>) {
   const present=new Set(ast.source.parts.map(p=>p.path));
   const items: { automaticRefresh: boolean; path?: string; part: string; id: string; type: string | undefined;
     target: string; external: boolean; status: string }[]=[];
   let total=0;
   for(const set of ast.container?.relationshipSets??[]) {
-    for(const r of set.relationships as readonly Relation[]) {
+    for(const r of set.relationships) {
       signal?.throwIfAborted();
       const type=r.type.split('/').at(-1);
       const external=r.targetMode==='External';

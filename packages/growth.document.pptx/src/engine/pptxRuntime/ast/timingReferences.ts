@@ -28,12 +28,14 @@ export function pptxTimingTargetReference(element: NativeElement, presentationNa
     || namespaceUri === OOXML_NAMESPACE.powerpoint2010 && localName === 'bmkTgt') {
     return pptxLocalReferenceId(getOoxmlAttribute(element, undefined, 'spid'));
   }
+  return undefined;
 }
 
 export function pptxTimingNodeReference(element: NativeElement, presentationNamespace: string): string | undefined {
   if (element?.name.namespaceUri === presentationNamespace && element.name.localName === 'tn') {
     return pptxLocalReferenceId(getOoxmlAttribute(element, undefined, 'val'));
   }
+  return undefined;
 }
 
 function buildKey(shape: string, group: string) {

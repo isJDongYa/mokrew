@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
@@ -20,7 +21,7 @@ function decorativeNodes(identity: Element | undefined, drawing: string): { list
   const extension = list && childOoxmlElements(list, drawing, 'ext').find(
     (node: Element) => getOoxmlAttribute(node, '', 'uri')?.toUpperCase() === decorativeExtensionUri);
   const marker = extension && childOoxmlElements(extension, OOXML_NAMESPACE.drawingDecorative, 'decorative')[0];
-  return { list, extension, marker };
+  return { ...optionalField('list', list), ...optionalField('extension', extension), ...optionalField('marker', marker) };
 }
 
 export function readPptxDecorativeObject(identity: Element | undefined, drawing: string): boolean | undefined {

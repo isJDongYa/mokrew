@@ -34,6 +34,7 @@ export function createWordSelectionSurface(documentRoot: HTMLElement,
     const right = Math.min(rect.right, viewport.right);
     const bottom = Math.min(rect.bottom, viewport.bottom);
     if (right >= left && bottom > top && documentRoot.isConnected) return new DOMRect(left, top, right - left, bottom - top);
+    return undefined;
   }
 
   function mountNotes(pages: HTMLElement[], word: Fields): void {
@@ -128,12 +129,14 @@ export function createWordSelectionSurface(documentRoot: HTMLElement,
       if (start && end) return { start, end,
         backward: selection.anchorNode !== range.startContainer || selection.anchorOffset !== range.startOffset };
     }
+    return undefined;
   }
   // Page virtualization can change the topmost visible page while the caret stays in another section.
   function focusElement(): HTMLElement | undefined {
     const focus = ownerDocument.getSelection()?.focusNode;
     const owner = focus instanceof HTMLElement ? focus : focus?.parentElement;
     if (owner && documentRoot.contains(owner) && owner.closest('[data-paragraph]')) return owner;
+    return undefined;
   }
   function sectionAt(node?: Element): string | undefined {
     return node?.closest<HTMLElement>('[data-word-section]')?.dataset.wordSection

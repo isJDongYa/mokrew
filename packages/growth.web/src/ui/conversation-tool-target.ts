@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { documentToolView, isTerminalRun, toolSession } from '@mokrew/workbench/tool-ui';
 import { array, integer, obj, str } from '@mokrew/contracts/json-values';
 import type { ResultView, Session, ToolCall } from '@mokrew/contracts/schema';
@@ -57,7 +58,7 @@ export function fileTarget(display: ToolDisplay, path: string, options: {
   const label = options.label ?? (path === root ? '.' : workspacePathLabel(path, root));
   const target = options.inactive ? element('span', 'tool-target-text', label)
     : button(label, () => app.act(() => options.directory
-      ? app.openConversationReference({ kind: 'directory', path, workspaceId: session.workspaceId }, session)
+      ? app.openConversationReference({ kind: 'directory', path, ...optionalField('workspaceId', session.workspaceId) }, session)
       : app.openPath(path, session.workspaceId, options.location, { sessionId: session.id }, options.readOnly)),
     undefined, options.className ?? 'tool-file-link');
   const separator = Math.max(label.lastIndexOf('/'), label.lastIndexOf('\\'));
@@ -127,7 +128,7 @@ export function toolTarget(display: ToolDisplay, tool: ToolCall, defaultTarget: 
       const target = fileTarget(display, path, { directory,
         inactive: result?.ok === true && name === 'file_delete'
           || !result?.ok && (name === 'file_mkdir' || name === 'document_create' || name === 'file_write' && input.mode === 'create'),
-        location: line && name === 'file_read' ? { line, column: 1 } : undefined });
+        ...((line && name === 'file_read') && { location: { line, column: 1 } }) });
       const query = str(input.query);
       return query ? [element('span', 'tool-target-text', query), element('span', 'tool-target-connector', '·'), target] : [target];
     }
@@ -155,7 +156,7 @@ export function toolTarget(display: ToolDisplay, tool: ToolCall, defaultTarget: 
   if (/^(skill|prompt)_/u.test(name)) {
     const path = str(value.path);
     if (path && name !== 'skill_delete' && name !== 'prompt_delete') {
-      return [fileTarget(display, path, { label: str(value.directoryName ?? value.name),
+      return [fileTarget(display, path, { ...optionalField('label', str(value.directoryName ?? value.name)),
         readOnly: value.builtin === true || value.source === 'builtin' || value.source === 'bundled' })];
     }
   }

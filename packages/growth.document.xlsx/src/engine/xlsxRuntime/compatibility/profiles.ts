@@ -76,4 +76,5 @@ export function observedCall(node:Call,target:Readonly<DocumentTarget>){
     const behavior=!storage&&name==='BETA.INV'?'unknown-name':!endpoint?'evaluate':storage?'domain-error':'endpoint';
     return {behavior,evidence:'prefix/B3:E4'};
   }
+  return undefined;
 }

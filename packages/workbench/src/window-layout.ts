@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isObject, hasKey, tableKeys, itemAt, isList } from '@mokrew/contracts/field-values';
+import { setOptionalField, isObject, hasKey, tableKeys, itemAt, isList } from '@mokrew/contracts/field-values';
 import { canvas, extent, resize } from './workbench.js';
 import { contains, defaultPartition, minimumSpan, projectPartition, resizedPartition, splitPartition, validPartition } from './dock-partition.js';
 import type { Partition } from './dock-partition.js';
@@ -89,7 +89,7 @@ export function validWindowLayout(value: unknown): value is WindowLayout {
 
 // Store only the normal split tree. Full-window and compact views are transient.
 export function captureWindowLayout({ partition, docks, assignments, focus }: WindowLayout): WindowLayout {
-  return { partition, docks, assignments, focus };
+  return { partition, docks, assignments, ...(focus !== undefined && { focus }) };
 }
 
 export function restoreWindowLayout(value: unknown, sideWidth: number): WindowLayout {
@@ -141,7 +141,7 @@ export function changeWindowLayout(layout: WindowLayout, action: WindowAction): 
       break;
     case 'maximize':
       if (slot(action.dock).window) {
-        next.maximized = next.maximized === action.dock ? undefined : action.dock;
+        setOptionalField(next, 'maximized', next.maximized === action.dock ? undefined : action.dock);
         next.focus = action.dock;
       }
       break;
@@ -167,13 +167,13 @@ export function changeWindowLayout(layout: WindowLayout, action: WindowAction): 
       target.window = action.window;
       next.assignments[action.window] = target.id;
       next.focus = target.id;
-      next.maximized = undefined;
+      delete next.maximized;
       break;
     }
   }
-  if (next.focus === undefined || !slot(next.focus).window) next.focus = next.docks.find(dock => dock.window)?.id;
-  if (next.maximized !== undefined && !slot(next.maximized).window) next.maximized = undefined;
-  else if (next.maximized !== undefined && next.focus !== layout.focus) next.maximized = next.focus;
+  if (next.focus === undefined || !slot(next.focus).window) setOptionalField(next, 'focus', next.docks.find(dock => dock.window)?.id);
+  if (next.maximized !== undefined && !slot(next.maximized).window) delete next.maximized;
+  else if (next.maximized !== undefined && next.focus !== layout.focus) setOptionalField(next, 'maximized', next.focus);
   if (!validWindowLayout(next)) throw new Error('Dock 布局无效，保留原布局');
   return next;
 }

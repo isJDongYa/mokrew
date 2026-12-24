@@ -30,6 +30,7 @@ function local([x,y]:Point,matrix:readonly number[] | undefined):Point|undefined
   const [a,b,c,d,e,f]=inverse;
   const u=a*x+c*y+e,v=b*x+d*y+f;
   if(Number.isFinite(u) && Number.isFinite(v))return [u,v];
+  return undefined;
 }
 
 // The interpreter records the same compact paths for the screen and the AST.

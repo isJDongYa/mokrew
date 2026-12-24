@@ -8,7 +8,6 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { documentElement,type ElementNode } from '../spreadsheet/xmlNodes.js';
 import { ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 import { writeXlsxTypedCellContent } from '../spreadsheet/cellContent.js';
@@ -20,7 +19,7 @@ import { createXlsxXmlPartDraft } from '../ast/xmlPart.js';
 // No byte generation or reopening is involved, even after insert/sort.
 export function promotePagePart(path:string,pages:XlsxRowPages,signal?:AbortSignal) {
   const tree=pages.source.header();
-  const root=documentElement(tree as Parameters<typeof documentElement>[0]);
+  const root=documentElement(tree);
   const ns=root.name.namespaceUri;
   const el=(name:string, attrs:Record<string,string>={}):ElementNode=>({
     kind:'element',name:ooxmlName('',name,ns),children:[],
@@ -34,7 +33,7 @@ export function promotePagePart(path:string,pages:XlsxRowPages,signal?:AbortSign
     const row=el('row',{r:String(index),...(pages.hidden(index)?{hidden:'1'}:{})});
     for(const cell of pages.read(index)){
       const node=el('c',{r:cell.reference});
-      writeXlsxTypedCellContent(node as OoxmlXmlElement,ns,(cell.content??{kind:'blank'}),cell.formula,'1900',cell.reference);
+      writeXlsxTypedCellContent(node,ns,(cell.content??{kind:'blank'}),cell.formula,'1900',cell.reference);
       row.children.push(node);
     }
     data.children.push(row);

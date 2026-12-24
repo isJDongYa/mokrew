@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfIndirectObject, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { readFileSync } from 'node:fs';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
@@ -129,7 +130,7 @@ export function parsePdfCidCmap(objects: Map<string, PdfIndirectObject> | null,v
         const missing=mappings.filter(entry=>entry.notdef).reverse();
         const locate=(entries: typeof mappings,code: number,length: number)=>entries.find(range=>range.bytes===length && code>=range.min && code<=range.max);
         return {
-            writingMode,spaces,name:content.match(/\/CMapName\s+\/([^\s]+)\s+def\b/u)?.[1],
+            writingMode,spaces,...optionalField('name', content.match(/\/CMapName\s+\/([^\s]+)\s+def\b/u)?.[1]),
             map(code: number,length: number){
                 const match=locate(ordinary,code,length);
                 if(match) return match.cid+(match.increment?code-match.min:0);

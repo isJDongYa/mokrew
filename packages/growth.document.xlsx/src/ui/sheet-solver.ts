@@ -176,7 +176,7 @@ export function openSheetSolver(app:Workbench,anchor:HTMLElement,selection:Sheet
     const table=element('table','sheet-solver-values');
     const head=element('thead');
     const row=element('tr');
-    for (const caption of [['单元格','Cell'],['当前值','Current'],['建议值','Proposed']] as Caption[]) row.append(element('th','',label(caption)));
+    for (const caption of [['单元格','Cell'],['当前值','Current'],['建议值','Proposed']] as const) row.append(element('th','',label(caption)));
     head.append(row);
     const body=element('tbody');
     for (const value of candidate.values??[]) {

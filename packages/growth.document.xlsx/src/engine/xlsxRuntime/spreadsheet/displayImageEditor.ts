@@ -87,7 +87,7 @@ function pictureTemplate(profile:Profile):XmlElement {
         <xdr:blipFill><a:blip r:embed=""/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>
         <xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>
         </xdr:pic></etc:cellImage>`;
-    return childOoxmlElements(parseOoxmlXml(template,'cellImage'),cellImageNamespace,'cellImage')[0] as XmlElement;
+    return itemAt(childOoxmlElements(parseOoxmlXml(template,'cellImage'),cellImageNamespace,'cellImage'), 0);
 }
 
 function imageSize(bytes:Uint8Array, type:string) {
@@ -116,7 +116,7 @@ export function writeDisplayImage(entries:Entries, edit:Edit, inspection:Inspect
     const profile = inspection.profile;
     const path = ensureCatalog(entries,inspection);
     const tree = readXlsxPartTree(entries,path);
-    const root:XmlElement = childOoxmlElements(tree,cellImageNamespace,'cellImages')[0] as XmlElement;
+    const root:XmlElement = itemAt(childOoxmlElements(tree,cellImageNamespace,'cellImages'), 0);
     const records:XmlElement[] = childOoxmlElements(root,cellImageNamespace,'cellImage');
     const nodes = records.map(record=>displayImageNodes(record,profile));
     const original = old && records[nodes.findIndex(node=>node.name===old.imageId)];
@@ -164,7 +164,6 @@ export function writeDisplayImage(entries:Entries, edit:Edit, inspection:Inspect
     }
 }
 
-
 // "Delete objects" clears the selected formula. A cell using the same image
 // on a different sheet, or a floating picture, must keep its own binding.
 export function clearDisplayImage(entries:Entries, sheetId:string, cell:string, inspection:Inspection, sheets:readonly Sheet[], prior?:DisplayImageBinding) {
@@ -172,7 +171,7 @@ export function clearDisplayImage(entries:Entries, sheetId:string, cell:string, 
     if (!old || prior?.derived) return false;
     if (exclusive(entries,inspection,sheets,old.imageId)) {
         const tree = readXlsxPartTree(entries,old.catalogPart);
-        const root:XmlElement = childOoxmlElements(tree,cellImageNamespace,'cellImages')[0] as XmlElement;
+        const root:XmlElement = itemAt(childOoxmlElements(tree,cellImageNamespace,'cellImages'), 0);
         const record = (childOoxmlElements(root,cellImageNamespace,'cellImage'))
             .find((node:XmlElement)=>displayImageNodes(node,inspection.profile).name===old.imageId);
         if (!record) throw new Error('Missing cell image record');

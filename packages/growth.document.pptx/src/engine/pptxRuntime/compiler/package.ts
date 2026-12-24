@@ -11,15 +11,13 @@
 import { readOoxmlArchive, writeOoxmlArchive, writeOoxmlArchiveReusingParts } from '@mokrew/document/opc/opc/package';
 import { inspectOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
 import { discoverOoxmlDigitalSignatureParts, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
-import type { PptxPresentationSnapshot } from '../ast/model.js';
+import type { PresentationSnapshot as Snapshot } from '../presentationTypes.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { writeDeliveryCopy } from './deliveryCopy.js';
-import { restorePptxOpaqueMarkup, type ModelSlide } from './opaqueMarkup.js';
+import { restorePptxOpaqueMarkup } from './opaqueMarkup.js';
 import { materializePptxPresentationAst } from './presentationMaterializer.js';
 
 type Parts = ReadonlyMap<string, Uint8Array>;
-type Snapshot = PptxPresentationSnapshot<{ readonly conformance: 'strict' | 'transitional'; readonly slides?: readonly ModelSlide[] }>
-  & { source?: Parameters<typeof validatePptxPackageForSave>[2] };
 
 function changedParts(original: Parts, compiled: Parts): readonly string[] {
   return Object.freeze([...new Set([...original.keys(), ...compiled.keys()])]
@@ -31,10 +29,10 @@ function changedParts(original: Parts, compiled: Parts): readonly string[] {
 }
 
 function assessSignatures(original: Parts, source: Parts, compiled: Parts, ast: Snapshot, changes: readonly string[]) {
-  const previous = discoverOoxmlDigitalSignatureParts(original, {packIri:true}) as readonly string[];
+  const previous = discoverOoxmlDigitalSignatureParts(original, {packIri:true});
   if (!previous.length) return 'unsigned';
   if (!changes.length) return 'unchanged';
-  const remaining = discoverOoxmlDigitalSignatureParts(compiled, {packIri:true}) as readonly string[];
+  const remaining = discoverOoxmlDigitalSignatureParts(compiled, {packIri:true});
   if (!remaining.length && (ast.signatureRemoval || (source !== original && !discoverOoxmlDigitalSignatureParts(source, {packIri:true}).length))) {
     return 'removed';
   }
@@ -69,7 +67,7 @@ function verifyPptxArchive(bytes: Uint8Array, expected: Parts) {
 export function compilePptxArchive(ast: Snapshot, sourceEntries: Parts, originalEntries: Parts = sourceEntries,
   options: { readonly incrementalFrom?: Uint8Array } = {}) {
   const slideBindings = new Map<string, { partPath: string; relationshipId: string }>();
-  const entries = materializePptxPresentationAst(ast as typeof ast & Parameters<typeof materializePptxPresentationAst>[0], sourceEntries, slideBindings);
+  const entries = materializePptxPresentationAst(ast, sourceEntries, slideBindings);
   const rewritten = restorePptxOpaqueMarkup(entries, sourceEntries, ast.source?.opaqueMarkup, ast.presentation.slides);
   if (ast.deliveryCopy) writeDeliveryCopy(entries, ast.deliveryCopy);
   const validated = validatePptxPackageForSave(entries, slideBindings, ast.source, rewritten);
@@ -86,7 +84,7 @@ export function compilePptxArchive(ast: Snapshot, sourceEntries: Parts, original
     archiveMode: archive.reusedParts.length ? 'incremental' : 'full',
     reusedParts: Object.freeze(archive.reusedParts),
     regeneratedCount: entries.size - archive.reusedParts.length,
-    conformance: validated.conformance as Snapshot['presentation']['conformance'],
+    conformance: validated.conformance,
     changedParts: changes,
     signatureState,
   });

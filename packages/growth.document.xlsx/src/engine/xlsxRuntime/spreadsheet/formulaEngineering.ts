@@ -77,7 +77,7 @@ function parseComplex(input: Scalar): Complex | undefined {
     const [, real, sign, magnitude, suffix] = match;
     const x = real === undefined ? 0 : Number(real) || 0;
     const y = Number(magnitude ?? 1) * (sign === '-' ? -1 : 1) || 0;
-    if (Number.isFinite(x) && Number.isFinite(y)) return { coordinates: [x, y], suffix: suffix as Suffix };
+    if (Number.isFinite(x) && Number.isFinite(y) && (suffix === 'i' || suffix === 'j')) return { coordinates: [x, y], suffix };
     return undefined;
 }
 
@@ -184,9 +184,13 @@ const binaryComplex = new Map<string, (first: Coordinates, second: Coordinates) 
     ['IMDIV', divide], ['IMSUB', ([a, b], [c, d]) => [a - c, b - d]],
 ]);
 
+function isBase(value: string | undefined): value is BaseName {
+    return value === 'DEC' || value === 'BIN' || value === 'HEX' || value === 'OCT';
+}
+
 function conversion(name: string) {
     const match = radixConversion.exec(name);
-    return match && match[1] !== match[2] ? [match[1] as BaseName, match[2] as BaseName] as const : undefined;
+    return match && isBase(match[1]) && isBase(match[2]) && match[1] !== match[2] ? [match[1], match[2]] as const : undefined;
 }
 
 export function isXlsxEngineeringFunction(name: string): boolean {
@@ -220,8 +224,8 @@ export function evaluateXlsxEngineering(name: string, values: Scalar[]): number 
     if (variadicEngineeringFunctions.has(name)) {
         if (!values.length) return name === 'IMSUM' ? '0' : '1';
         const source = values.map(parseComplex);
-        if (source.some(value => value === undefined)) return '#NUM!';
-        const terms = source as Complex[];
+        if (!source.every(value => value !== undefined)) return '#NUM!';
+        const terms = source;
         const unit = terms.find(value => value.suffix)?.suffix;
         if (terms.some(value => value.suffix && value.suffix !== unit)) return '#VALUE!';
         const coordinates = name === 'IMSUM'

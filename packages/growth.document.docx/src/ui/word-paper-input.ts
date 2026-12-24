@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { wordFragmentEnd, wordFragmentStart, wordInlinePictureBoundary, wordSourceOffset, type WordInlinePictureBoundary } from './word/render/word-paragraph-flow.js';
 
 export type WordPaperPoint = { paragraphId: string; offset: number; inlinePicture?: WordInlinePictureBoundary; fragmentEnd?: boolean; repeatedOnPage?: number };
@@ -24,13 +25,14 @@ export function wordPaperPoint(root: HTMLElement, node: Node, offset: number): W
     : paragraph.hasAttribute('data-word-fragment-start') && at === wordFragmentStart(paragraph) ? false : undefined;
   const repeatedOnPage = paragraph.closest('[data-word-repeated-header]')
     ? Number(paragraph.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage) || undefined : undefined;
-  return { paragraphId: paragraph.dataset.paragraph, offset: at, inlinePicture, fragmentEnd, repeatedOnPage };
+  return { paragraphId: paragraph.dataset.paragraph, offset: at, ...optionalField('inlinePicture', inlinePicture), ...optionalField('fragmentEnd', fragmentEnd), ...optionalField('repeatedOnPage', repeatedOnPage) };
 }
 
 function paperRange(root: HTMLElement, range: AbstractRange, backward?: boolean): WordPaperRange | undefined {
   const start = wordPaperPoint(root, range.startContainer, range.startOffset);
   const end = wordPaperPoint(root, range.endContainer, range.endOffset);
-  if (start && end) return { start, end, backward };
+  if (start && end) return { start, end, ...optionalField('backward', backward) };
+  return undefined;
 }
 
 export function wordPaperSelection(root: HTMLElement): WordPaperRange | undefined {
@@ -40,6 +42,7 @@ export function wordPaperSelection(root: HTMLElement): WordPaperRange | undefine
     const backward = selection.anchorNode !== range.startContainer || selection.anchorOffset !== range.startOffset;
     return paperRange(root, range, backward);
   }
+  return undefined;
 }
 
 export function bindWordPaperInput(root: HTMLElement, signal: AbortSignal, options: {
@@ -70,7 +73,11 @@ export function bindWordPaperInput(root: HTMLElement, signal: AbortSignal, optio
       && /^[a-zü]+(?:[ '’][a-zü]*)*$/iu.test(marked) ? marked : undefined;
   };
   const prepareHandoff = () => {
-    if (composition) composition.handoff = phoneticPreedit();
+    if (composition) {
+      const handoff = phoneticPreedit();
+      if (handoff !== undefined) composition.handoff = handoff;
+      else delete composition.handoff;
+    }
     return composition?.range;
   };
 
@@ -114,7 +121,7 @@ export function bindWordPaperInput(root: HTMLElement, signal: AbortSignal, optio
     const changes: MutationRecord[] = [];
     const observer = new MutationObserver(records => changes.push(...records));
     observer.observe(root, { subtree: true, childList: true, characterData: true, characterDataOldValue: true });
-    composition = { range, anchor, focus, observer, changes };
+    composition = { ...optionalField('range', range), ...optionalField('anchor', anchor), ...optionalField('focus', focus), observer, changes };
   }, { signal });
   root.addEventListener('compositionupdate', event => {
     if (composition && event.isTrusted) composition.marked = event.data;
@@ -171,7 +178,7 @@ export function bindWordPaperInput(root: HTMLElement, signal: AbortSignal, optio
     const range = wordPaperSelection(root);
     if (!range) return;
     const [target] = event.getTargetRanges();
-    options.input({ type: event.inputType, text: event.data ?? '', range, targetRange: target && paperRange(root, target) });
+    options.input({ type: event.inputType, text: event.data ?? '', range, ...optionalField('targetRange', target && paperRange(root, target)) });
   }, { signal });
   signal.addEventListener('abort', () => restoreComposition(), { once: true });
 

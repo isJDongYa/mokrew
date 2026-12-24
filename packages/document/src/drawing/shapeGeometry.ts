@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import { childOoxmlElements, getOoxmlAttribute } from '../opc/ooxml/xmlAst.js';
 import { OOXML_NAMESPACE } from '../opc/ooxml/namespaces.js';
 import { resolveDrawingShapeGeometry } from './shape-geometry-core.js';
@@ -51,7 +52,7 @@ function customGeometry(node: Xml): GeometryDefinition {
       r: value(textRectangle, 'r'), b: value(textRectangle, 'b'),
     } } : {}),
     paths: elements(child(node,'pathLst')).filter(path => path.name.localName === 'path').map(path => ({
-      width: attr(path,'w'), height: attr(path,'h'), fill: attr(path,'fill'), stroke: attr(path,'stroke'),
+      ...omitUndefined({ width: attr(path,'w'), height: attr(path,'h'), fill: attr(path,'fill'), stroke: attr(path,'stroke') }),
       commands: elements(path).map(command => ({
         kind: command.name.localName,
         points: elements(command).filter(item => item.name.localName === 'pt').map(point),
@@ -69,10 +70,10 @@ export function readDrawingShapeGeometry(properties: Xml | undefined, width: num
   if (!custom && !preset && !defaultPreset) return;
   const name = custom ? undefined : attr(preset, 'prst') ?? defaultPreset;
   const overrides = guides(child(preset,'avLst'));
-  return resolveDrawingShapeGeometry({
+  return resolveDrawingShapeGeometry(omitUndefined({
     kind: custom ? 'custom' : 'preset', preset: name,
     source: custom ? customGeometry(custom) : undefined, adjustments: overrides,
-  }, width, height);
+  }), width, height);
 }
 
 
@@ -80,4 +81,5 @@ export function readDrawingTextWarpProperties(properties: Xml | undefined) {
   const warp = child(properties, 'prstTxWarp');
   const preset = attr(warp, 'prst');
   if (preset) return Object.freeze({ preset, adjustments: Object.freeze(guides(child(warp, 'avLst'))) });
+  return undefined;
 }

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField, omitUndefined } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import type { PivotValue, ReportCell } from '../spreadsheet/gridEdits.js';
 import type { PivotTable, PivotCache } from '../spreadsheet/advancedData.js';
@@ -49,13 +50,13 @@ export function reportSettings(table: PivotTable):PivotPresentation {
   // Native data/page fields point into the report's items, while the editing
   // surface addresses members of the common cache (MS-OI29500 §2.1.752, §2.1.779).
   const member=(field: number,index: number)=>table.fields[field]?.items[index]?.cacheIndex??index;
-  return {rowGrandTotals:table.rowGrandTotals,columnGrandTotals:table.columnGrandTotals,
+  return omitUndefined({rowGrandTotals:table.rowGrandTotals,columnGrandTotals:table.columnGrandTotals,
     rowSort:row.sortType??'manual',columnSort:column?.sortType??'manual',
     showDrill:table.showDrill,showHeaders:table.showHeaders,repeatLabels:row.repeatLabels===true,layout:table.layout?.mode??'tabular',style:table.style,caption:row.name??'',
     summary:row.defaultSubtotal?'auto':row.subtotals[0]??'none',summaryTop:row.subtotalTop,
     showAll:row.showAll,insertBlankRow:row.insertBlankRow,insertPageBreak:row.insertPageBreak,
     showDataAs:measure.showDataAs,baseField:measure.baseField,baseItem:member(measure.baseField,measure.baseItem),numberFormatId:measure.numberFormatId??0,
-    filter:page?.field??null,selected:page?.field===undefined||page.selected===undefined?null:member(page.field,page.selected)};
+    filter:page?.field??null,selected:page?.field===undefined||page.selected===undefined?null:member(page.field,page.selected)});
 }
 function validateSettings(edit: PivotPresentation,fields: PivotCache['fields'],selectors: PivotSelectors,original: PivotPresentation) {
   const {style,filter,caption,layout,showDataAs,numberFormatId,summary}=edit;
@@ -136,7 +137,7 @@ function locate(ast: SpreadsheetSnapshot,request: PivotRequest,scope?: Scope) {
       const index=g.members.find(i=>g.members.indexOf(i)!==g.members.lastIndexOf(i));
       if(index===undefined)return {error:'无法识别离散分组成员。'};
       grouping={field:first.index,unit:'selection',name:String(g.items[index]),members:first.sharedItems.filter((_,i)=>g.members[i]===index).map(String)};
-    }else if(g.range) grouping={field:first.index,unit:g.range.kind,...(g.range.kind==='range'?{start:g.range.start,end:g.range.end,interval:g.range.interval}:{})};
+    }else if(g.range) grouping={field:first.index,unit:g.range.kind,...(g.range.kind==='range'?omitUndefined({start:g.range.start,end:g.range.end,interval:g.range.interval}):{})};
   }
   const dateFields=findPivotDateFields(source,bounds(cache.source.reference),cache.fields);
   const related=catalog.pivotTables.filter(item=>item.cacheId===cache.cacheId&&(!item.cachePartPath||item.cachePartPath===cache.partPath)
@@ -229,7 +230,7 @@ function reviseQueryReport(ast: SpreadsheetSnapshot,command: PivotRequest):Pivot
     [0,1].map(delta=>formatXlsxCellReference({...origin,column:origin.column+delta}));
   const ownedPage=new Set(info.filter!==null?pageCells:[]);
   const data:PivotDataSource={source:{kind:'external',connectionId:info.connectionId},headers:fields.map(f=>f.name),records:rows.map(r=>r.map(scalar))};
-  const target={sheetId:command.sheetId,destination:formatXlsxCellReference(filter===null?previous.start:{...origin,row:origin.row+2}),
+  const target={...optionalField('sheetId', command.sheetId),destination:formatXlsxCellReference(filter===null?previous.start:{...origin,row:origin.row+2}),
     rowField:row,columnField:column,valueField:value,subtotal};
   const shared=fields.map(f=>f.sharedItems.map(scalar));
   const keys=shared.map(items=>new Map(items.map((v,i)=>[pivotKey(v),i])));
@@ -355,8 +356,8 @@ function fieldFilterContext(ast: SpreadsheetSnapshot,request: PivotRequest) {
       return date>=timelineInstant(start) && date<=timelineInstant(end) ? [index] : [];
     })));
   }
-  const scope={cachePart:cache.partPath,pivots:new Set([table.id]),field:first.index,axisSelections,hierarchy,controls,timeline,
-    controlPart:timeline?.partPath??controls[0]?.partPath};
+  const scope=omitUndefined({cachePart:cache.partPath,pivots:new Set([table.id]),field:first.index,axisSelections,hierarchy,controls,timeline,
+    controlPart:timeline?.partPath??controls[0]?.partPath});
   if (pivotLocked(report.sheet.protection)) return {error:'This PivotTable is protected',code:'XLSX_PROTECTED'};
   if(!hierarchy){const checked=locate(ast,request,scope);if(checked.error!==undefined)return {error:checked.error,code:checked.code};}
   return {table,fields,scope};
@@ -402,7 +403,7 @@ export function planXlsxPivotFieldFilter(ast: SpreadsheetSnapshot,command: Pivot
     const start=requirePivot(chosen[0]),end=requirePivot(chosen.at(-1));
     if(days.some((day,index)=>!selected.has(index)&&day>=start&&day<=end))
       throw new Error('请选择连续的时间线日期范围。');
-    return {timeline:{sheetId:ast.workbook.sheets.find(sheet=>sheet.partPath===view.sheetPart)?.id,
+    return {timeline:{...optionalField('sheetId', ast.workbook.sheets.find(sheet=>sheet.partPath===view.sheetPart)?.id),
       cachePart:control.partPath,name:view.name,start,end}};
   }
   const controls=scope.controls.filter(control=>fields.some(field=>seen.has(field.index)
@@ -498,7 +499,7 @@ export function planXlsxPivotRevision(ast: SpreadsheetSnapshot,command: PivotReq
       rowField:changed?command.rowField??0:requirePivot(pivot.rowAxis.fields[0]),
       columnField:changed?command.columnField??null:pivot.columnAxis.fields[0]??null,
       valueField:changed?command.valueField??1:report.measure.field,
-      subtotal:changed?command.subtotal:report.measure.subtotal,
+      ...optionalField('subtotal', changed?command.subtotal:report.measure.subtotal),
     };
     if(report.measure.aggregationType && (selectors.valueField!==report.measure.field || selectors.subtotal!==report.measure.subtotal))
       throw new Error('透视表使用扩展汇总方式，无法直接更改来源字段或汇总函数。');
@@ -512,8 +513,14 @@ export function planXlsxPivotRevision(ast: SpreadsheetSnapshot,command: PivotReq
       const defaults=pivot.fieldExtensions?.find(item=>item.role==='pivotTableDefinition16');
       if(defaults&&!pivot.fields[selectors.rowField]?.axis){
         if(command.presentation?.summary===undefined)presentation.summary=defaults.EnabledSubtotalsDefault?'auto':'none';
-        if(command.presentation?.summaryTop===undefined)presentation.summaryTop=defaults.SubtotalsOnTopDefault;
-        if(command.presentation?.insertBlankRow===undefined)presentation.insertBlankRow=defaults.InsertBlankRowDefault;
+        if (command.presentation?.summaryTop === undefined) {
+          if (defaults.SubtotalsOnTopDefault === undefined) delete presentation.summaryTop;
+          else presentation.summaryTop = defaults.SubtotalsOnTopDefault;
+        }
+        if (command.presentation?.insertBlankRow === undefined) {
+          if (defaults.InsertBlankRowDefault === undefined) delete presentation.insertBlankRow;
+          else presentation.insertBlankRow = defaults.InsertBlankRowDefault;
+        }
       }
       if(command.presentation?.repeatLabels===undefined){
         const view=pivot.fieldExtensions?.find(item=>item.role==='pivotTableDefinition');
@@ -588,6 +595,6 @@ export function planXlsxPivotRevision(ast: SpreadsheetSnapshot,command: PivotReq
   }
   const newCacheId=isolated?Math.max(0,...catalog.pivotCacheDefinitions.map(c=>c.cacheId??0))+1:undefined;
   const [first,...others]=plans;
-  return {cache,plans:[requirePivot(first),...others],newCacheId,preserveCache:Boolean(scope&&!scope.refresh),
+  return {cache,plans:[requirePivot(first),...others],...optionalField('newCacheId', newCacheId),preserveCache:Boolean(scope&&!scope.refresh),
     ...(scope?.refresh&&{controlUpdates:scope.updates})};
 }

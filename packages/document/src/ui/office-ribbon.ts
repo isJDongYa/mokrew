@@ -13,7 +13,7 @@ import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import { itemAt, isList, solidColor, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, isList, solidColor, type Fields } from '@mokrew/contracts/field-values';
 
 export type QuickAction = {
   id:string; control:HTMLButtonElement; label?:string; standard?:boolean; unavailable?:boolean;
@@ -132,7 +132,7 @@ export class OfficeTools {
       // A slide ribbon can reflow as soon as the group popup closes. Retain its
       // geometry so a replaced trigger cannot dismiss the form during that frame.
       const stable = anchorMode === 'position' || anchor.closest('[data-slide-ribbon]') || (!anchor.getClientRects().length && Boolean(binding));
-      const dismiss = this.app.form(stable ? anchor.getBoundingClientRect() : anchor, fields.map(spec => ({ ...spec, label: this.label(spec.label),
+      const dismiss = this.app.form(stable ? anchor.getBoundingClientRect() : anchor, fields.map(spec => omitUndefined({ ...spec, label: this.label(spec.label),
         step: spec.type === 'number' ? 'any' : undefined,
         options: spec.options?.map(([value, caption]) => ({ value, label: this.label(caption) })),
       })), async values => {
@@ -145,7 +145,7 @@ export class OfficeTools {
           close?.();
           if (!applied) queueMicrotask(restore);
         };
-       } : decorate, dialogFocus && { label: this.label(caption), restoreFocus: dialogFocus(anchor) }, binding?.focus);
+       } : decorate, dialogFocus && omitUndefined({ label: this.label(caption), restoreFocus: dialogFocus(anchor) }), binding?.focus);
       binding?.track(dismiss);
     };
     const control = this.action(caption, glyph, open, { disabled: !run });
@@ -169,7 +169,7 @@ export class OfficeTools {
   }
 
   item(caption: Caption, command: Fields | undefined, glyph?: string): MenuAction {
-    return { label: this.label(caption), icon: glyph, disabled: !command, run: () => { if (command) this.app.act(() => this.dispatch(command)) } };
+    return { label: this.label(caption), ...optionalField('icon', glyph), disabled: !command, run: () => { if (command) this.app.act(() => this.dispatch(command)) } };
   }
 
   select(caption: Caption, value: string, options: readonly OfficeOption[], change?: (value: string) => void): HTMLSelectElement {
@@ -439,7 +439,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     const menu = commands.filter(({id})=> !seen.has(id) && seen.add(id))
       .sort((a,b)=>Number(pinned.includes(b.id))-Number(pinned.includes(a.id)));
     const check = (label: string, checked: boolean, run: () => void): MenuAction =>
-      ({label, checked, toggle: true, icon: checked ? 'check' : undefined, run});
+      ({label, checked, toggle: true, ...(checked && { icon: 'check' }), run});
     const other: MenuAction[] = menu.map(({id,label,group}) => check(label + ' · ' + group, pinned.includes(id), () => changePin(id)));
     const builtins = sheetQuick.map(([id, control]) => check(quickLabel(id, control), quickIds.has(id), () => changeQuick(id)));
     const defaults = defaultIds.length === quickIds.size && defaultIds.every(id => quickIds.has(id));
@@ -493,7 +493,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     const keys = new Set([...pinned, ...groups.filter(item => common.includes(itemAt(item.id.split(' / '), 1))).map(item => item.id)]);
     const pins = [...keys].map(id => {
       const item = byId.get(id);
-      return { label: item ? item.label + ' · ' + item.tab : id, icon: pinned.includes(id) ? 'check' : undefined, run: () => changePin(id) };
+      return { label: item ? item.label + ' · ' + item.tab : id, ...(pinned.includes(id) ? { icon: 'check' } : {}), run: () => changePin(id) };
     });
     app.popups.menu(managePins, [...(settings?.items() ?? []),...pins]);
   }, 'chevron-down');
@@ -566,7 +566,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   }
   const allTabs = button(officeLabel(app, ['更多选项卡', 'More tabs']), event => {
     app.popups.menu(eventElement(event), displayedTabs().map(tab => ({
-      label: tab.caption, icon: tab.id === current ? 'check' : undefined, run: () => activate(tab.id, true, true),
+      label: tab.caption, ...(tab.id === current ? { icon: 'check' } : {}), run: () => activate(tab.id, true, true),
     })));
   }, 'chevron-down', 'office-tab-overflow');
   allTabs.setAttribute('aria-haspopup', 'menu');

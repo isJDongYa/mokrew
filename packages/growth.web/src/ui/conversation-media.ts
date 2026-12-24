@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { readToolResult } from '@mokrew/contracts/action-results';
 import type { MediaBlock, MediaProgress, Session } from '@mokrew/contracts/schema';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
@@ -95,7 +96,7 @@ export function renderMedia(app: Workbench, session: Session, block: MediaBlock,
     link.click();
   }, 'download'));
   actions.append(button(english ? 'Save to workspace' : '另存到工作区', () => {
-    openPathPicker(app, { kind: 'save', title: app.tr('saveAs'), accept: app.tr('save'), workspace: session.workspaceId,
+    openPathPicker(app, { kind: 'save', title: app.tr('saveAs'), accept: app.tr('save'), ...optionalField('workspace', session.workspaceId),
       name: block.name, confirm: async ([path]) => {
         const result = readToolResult(await app.api('tool.invoke', { name: 'file_write', session: session.id,
           input: { path, mode: 'create', resource: block.resource } }));

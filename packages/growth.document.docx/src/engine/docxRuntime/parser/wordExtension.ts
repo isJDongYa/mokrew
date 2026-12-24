@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { OfficePackage, OfficeWordExtension, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE, childOoxmlElements, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
 import { wordInfrastructureAst } from './wordInfrastructure.js';
@@ -125,7 +125,7 @@ function classifyConflict(entry: Extension, parent: OoxmlXmlElement | undefined,
     entry.semantic = 'revision';
     const action = (change ?? boundary)?.[1] === 'Ins' ? 'insert' : 'delete';
     const id = source('id'), author = source('author');
-    const conflict: Conflict = entry.conflict = { kind, action, id, ...(author !== undefined ? { author } : {}),
+    const conflict: Conflict = entry.conflict = { kind, action, ...optionalField('id', id), ...(author !== undefined ? { author } : {}),
         ...(ancestor ? { parent: ancestor } : {}) };
     if (!id || !/^-?[0-9]+$/u.test(id)) conflict.problem = 'missing-or-invalid-id';
     if (!boundary) return;

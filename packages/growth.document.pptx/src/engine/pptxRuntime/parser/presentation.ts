@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { SlideTextSource, SlideMediaSource, TextInheritance } from '../presentation/presentationModel.js';
 import { pptxDictionary } from '../ast/dictionary.js';
 import type { PresentationDrawing } from '../presentationTypes.js';
@@ -235,11 +236,11 @@ function buildPptxSource(entries: ReadonlyMap<string, Uint8Array>, inspection: R
   const contentTypes = Object.freeze({ defaults, overrides });
   const partRecords = Object.freeze([...entries].map(([partPath, bytes]) => Object.freeze({
     partPath, bytes: bytes.byteLength,
-    contentType: ooxmlContentTypeForPart(packageModel.contentTypes, partPath),
+    ...optionalField('contentType', ooxmlContentTypeForPart(packageModel.contentTypes, partPath)),
   })));
   const resourceRecords = Object.freeze([...resources].sort().map(partPath => Object.freeze({
-    partPath, contentType: mimeTypes[partPath] ?? ooxmlContentTypeForPart(packageModel.contentTypes, partPath),
-    bytes: entries.get(partPath)?.byteLength, decode: 'deferred',
+    partPath, ...optionalField('contentType', mimeTypes[partPath] ?? ooxmlContentTypeForPart(packageModel.contentTypes, partPath)),
+    ...optionalField('bytes', entries.get(partPath)?.byteLength), decode: 'deferred',
   })));
   return Object.freeze({
     format: identity, contentType,

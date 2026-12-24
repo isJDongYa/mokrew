@@ -38,7 +38,7 @@ export function pendingMessages(session: Session): PendingItem[] {
   const items: PendingItem[] = [];
   let position = 0;
   const add = (kind: PendingKind, input: Input) => items.push({ kind, input,
-    id: input.pendingId ?? input.requestId, position: kind === 'queued' ? ++position : undefined });
+    id: input.pendingId ?? input.requestId, ...((kind === 'queued') && { position: ++position }) });
   if (session.replacement) add('replacement', session.replacement.input);
   const active = session.turns.find(turn => turn.id === session.activeTurnId);
   for (const input of active?.supplements ?? []) {

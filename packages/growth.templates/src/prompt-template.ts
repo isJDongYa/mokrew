@@ -46,9 +46,13 @@ function templateError(source: string, offset: number, message: string): Error {
   return new Error('第 ' + line + ' 行 ' + message);
 }
 
+function isVariable(name: string): name is Variable {
+  return Object.hasOwn(variables, name);
+}
+
 function variableName(name: string, source: string, offset: number): Variable {
-  if (!Object.hasOwn(variables, name)) throw templateError(source, offset, '未知模板变量 ' + name);
-  return name as Variable;
+  if (!isVariable(name)) throw templateError(source, offset, '未知模板变量 ' + name);
+  return name;
 }
 
 function render(nodes: readonly Node[], values: PromptValues): string {

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { integer, obj, str } from '@mokrew/contracts/json-values';
 import type { ApprovalTarget, GoalCheck, ResultView, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
 import { answerText } from '@mokrew/contracts/questions';
@@ -84,6 +84,7 @@ function operationLabel(name: string, input: ToolCall['input']): Label | undefin
 export function approvalCapability(target?: ApprovalTarget): [Label, Label] | undefined {
   if (target?.capability === 'browser.tab') return ['approvalBrowserTab', 'approvalBrowserTabHelp'];
   if (target?.capability === 'computer.control') return ['approvalComputerWindow', 'approvalComputerWindowHelp'];
+  return undefined;
 }
 
 export function toolSession(state: Snapshot | undefined, tool: ToolCall): Session | undefined {
@@ -125,7 +126,7 @@ export function turnActivity(turn: Turn, stream: Snapshot['streams'][string] | u
   const current = step?.tools.find(call => call.state === 'running' || call.state === 'permission')
     ?? step?.tools.find(call => call.state === 'pending');
   const thinking = stream?.turnId === turn.id && !!stream.reasoning && !stream.text && stream.reasoningDurationMs === undefined;
-  return executionLabel({ status: turn.status, stage: turn.stage, toolName: current?.name, thinking }, tr);
+  return executionLabel({ status: turn.status, stage: turn.stage, ...optionalField('toolName', current?.name), thinking }, tr);
 }
 
 export function executionElapsed(start: string | undefined, end: string | undefined, tr: Translate): string {

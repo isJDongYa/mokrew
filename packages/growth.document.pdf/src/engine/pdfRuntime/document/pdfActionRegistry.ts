@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList, isObject } from '@mokrew/contracts/field-values';
+import { optionalField, isList, isObject } from '@mokrew/contracts/field-values';
 import { type PdfValue, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { extractPdfNamedDestinations } from './pdfDestinationStructure.js';
 import { collectPdfNameTree, pdfStructureRefSnapshot, pdfStructureResolvedArray, pdfStructureResolvedDict } from './pdfDocumentStructureHelpers.js';
@@ -108,29 +108,29 @@ export function extractPdfActionRegistry(document: PdfDocumentModel, signal?: Ab
     if (!available()) break;
     const pageNumber=page.pageNumber;
     const entries=page.dict.entries;
-    additional(entries.AA,pageEvents,{scope:'page',page:pageNumber,owner:ref(page.pageRef)});
+    additional(entries.AA,pageEvents,{scope:'page',page:pageNumber,...optionalField('owner', ref(page.pageRef))});
     for (const value of pdfStructureResolvedArray(document,entries.Annots)) {
       if (!available()) break;
       const annotation=get(value);
       if (!annotation) continue;
-      const owner: Omit<Trigger,'key'|'event'>={scope:'annotation',page:pageNumber,owner:ref(value)};
+      const owner: Omit<Trigger,'key'|'event'>={scope:'annotation',page:pageNumber,...optionalField('owner', ref(value))};
       add(annotation.A,{...owner,key:'A',event:'activate'});
       additional(annotation.AA,annotationEvents,owner,fieldEvents);
     }
     follow(entries.PresSteps, step=>[step.Next,step.Prev],(step,owner)=>{
-      presentationActions(step.NA,{scope:'presentation',page:pageNumber,owner,key:'NA',event:'step-forward'});
-      presentationActions(step.PA,{scope:'presentation',page:pageNumber,owner,key:'PA',event:'step-backward'});
+      presentationActions(step.NA,{scope:'presentation',page:pageNumber,...(owner !== undefined && { owner }),key:'NA',event:'step-forward'});
+      presentationActions(step.PA,{scope:'presentation',page:pageNumber,...(owner !== undefined && { owner }),key:'PA',event:'step-backward'});
     });
   }
   const fields = pdfStructureResolvedArray(document,get(catalog.AcroForm)?.Fields);
   for (const field of fields) {
     if (!available()) break;
     follow(field,entry=>pdfStructureResolvedArray(document,entry.Kids),(entries,owner)=>{
-      additional(entries.AA,fieldEvents,{scope:'field',owner},annotationEvents);
+      additional(entries.AA,fieldEvents,{scope:'field',...(owner !== undefined && { owner })},annotationEvents);
     });
   }
   follow(get(catalog.Outlines)?.First,item=>[item.First,item.Next],(entries,owner)=>{
-    add(entries.A,{scope:'outline',owner,key:'A',event:'activate'});
+    add(entries.A,{scope:'outline',...(owner !== undefined && { owner }),key:'A',event:'activate'});
   });
   const javaScript = get(catalog.Names)?.JavaScript;
   if (javaScript !== undefined) {

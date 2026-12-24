@@ -95,8 +95,8 @@ export function applyPptxImageFillModeEdit(entries: Map<string, Uint8Array>, com
   const firstExistingIndex = existingModes.length > 0 ? blipFill.children.indexOf(itemAt(existingModes, 0)) : -1;
   for (const existing of existingModes) removeNode(blipFill, existing);
   const fillMode = picturePlacementElement(context.inspection.profile,command.fillMode==='tile' ? command.tile : undefined);
-  if (firstExistingIndex >= 0) blipFill.children.splice(Math.min(firstExistingIndex, blipFill.children.length), 0, fillMode as OoxmlXmlNode);
-  else insertBeforeNamedChildren(blipFill, fillMode as OoxmlXmlElement, ['extLst']);
+  if (firstExistingIndex >= 0) blipFill.children.splice(Math.min(firstExistingIndex, blipFill.children.length), 0, fillMode);
+  else insertBeforeNamedChildren(blipFill, fillMode, ['extLst']);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
@@ -169,17 +169,17 @@ export function applyPptxTableCellStyleEdit(entries: Map<string, Uint8Array>, co
     setOoxmlAttribute(properties, ooxmlName('', attributeName, ''), value);
   }
   if (command.verticalAlignment !== undefined) {
-    const values = { top: 't', middle: 'ctr', bottom: 'b', justified: 'just', distributed: 'dist' };
-    const value = command.verticalAlignment === null ? undefined : values[command.verticalAlignment as keyof typeof values];
+    const values: Record<string, string> = { top: 't', middle: 'ctr', bottom: 'b', justified: 'just', distributed: 'dist' };
+    const value = command.verticalAlignment === null ? undefined : values[command.verticalAlignment];
     if (command.verticalAlignment !== null && !value) throw new TypeError(`Unsupported PPTX table-cell vertical alignment: ${command.verticalAlignment}`);
     setOoxmlAttribute(properties, ooxmlName('', 'anchor', ''), value);
   }
   if (command.textDirection !== undefined) {
-    const values = {
+    const values: Record<string, string> = {
       horizontal: 'horz', vertical: 'vert', vertical270: 'vert270', eastAsianVertical: 'eaVert',
       mongolianVertical: 'mongolianVert', wordArtVertical: 'wordArtVert', wordArtVerticalRtl: 'wordArtVertRtl',
     };
-    const value = command.textDirection === null ? undefined : values[command.textDirection as keyof typeof values];
+    const value = command.textDirection === null ? undefined : values[command.textDirection];
     if (command.textDirection !== null && !value) throw new TypeError(`Unsupported PPTX table-cell text direction: ${command.textDirection}`);
     setOoxmlAttribute(properties, ooxmlName('', 'vert', ''), value);
   }
@@ -283,7 +283,8 @@ export function writePptxTableCellPaint(entries: Map<string, Uint8Array>, edit: 
       }
     }
     for (const [side, line] of lines) {
-      const local = PPTX_TABLE_CELL_LINES[side as keyof typeof PPTX_TABLE_CELL_LINES];
+      const local = Object.entries(PPTX_TABLE_CELL_LINES).find(([key]) => key === side)?.[1];
+      if (!local) throw new TypeError('Invalid PPTX table border ' + side);
       remove(properties, [local]);
       if (!line) continue;
       const children = [fillElement(line)];

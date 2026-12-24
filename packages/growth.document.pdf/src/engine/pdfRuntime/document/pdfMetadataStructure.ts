@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { type PdfValue, isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -29,8 +30,8 @@ export function readPdfMetadataEntry(document: PdfDocumentModel, entry: PdfValue
     if (!isPdfStream(metadata)) return undefined;
     const base = {
         ...(isPdfRef(entry) ? { ref: pdfStructureRefKey(entry) ?? undefined } : {}),
-        type: pdfNameValue(metadata.dict.entries.Type) ?? undefined,
-        subtype: pdfNameValue(metadata.dict.entries.Subtype) ?? undefined,
+        ...optionalField('type', pdfNameValue(metadata.dict.entries.Type) ?? undefined),
+        ...optionalField('subtype', pdfNameValue(metadata.dict.entries.Subtype) ?? undefined),
     };
     let byteLength = metadata.data.byteLength;
     try {
@@ -80,7 +81,7 @@ export function extractPdfObjectMetadata(document: PdfDocumentModel) {
         const metadata = cache.get(stream);
         if (!metadata) continue;
         const pageNumber = pages.get(ownerRef);
-        output.push({ ownerRef, ownerType: pdfNameValue(owner.entries.Type) ?? undefined,
+        output.push({ ownerRef, ...optionalField('ownerType', pdfNameValue(owner.entries.Type) ?? undefined),
             ...(pageNumber === undefined ? {} : { pageNumber }), ...metadata });
     }
     return output;

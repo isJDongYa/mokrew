@@ -77,6 +77,7 @@ function recolor(root:Element,color:string) {
     for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
     return btoa(binary);
   }
+  return undefined;
 }
 
 export function wordVectorColor(view:WordWorkbench,picture:Fields,palette:Fields,readOnly:boolean) {

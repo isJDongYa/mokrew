@@ -42,6 +42,7 @@ const reserved=(uri:string,name:string)=>uri===strict+'/'+name||uri===trans+'/'+
 export function sharedXmlSchema(uri:string) {
   if (reserved(uri,'characteristics')) return 'shared-additionalCharacteristics.xsd';
   if (reserved(uri,'bibliography')) return 'shared-bibliography.xsd';
+  return undefined;
 }
 
 // §15.2.4 uses the same URI for a *different*, explicit Drawings

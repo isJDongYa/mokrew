@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { attr,children,structure,text,type Element } from './linkedExtension.js';
 import { isPivotAggregation,pivot2023Calculation } from './pivotCalculationSettings.js';
 import { x14 } from './sourceExtensionHost.js';
@@ -30,7 +30,7 @@ function unsigned(value:string|undefined,name:string) {
   return Number(value)||0;
 }
 
-function read(node:Element,items:Element[]) {
+function read(node:Element,items:Element[]):readonly Entry[] {
   const name=node.name.localName;
   const key=name===line?'subtotalLineItem':'subtotal';
   structure(node,[],[key],key);
@@ -45,7 +45,7 @@ function read(node:Element,items:Element[]) {
     const member=items[itemLocation];
     const itemKind=member&&attr(member,'t');
     return Object.freeze({subtotalType,itemLocation,...(itemKind&&{itemKind})});
-  })) as readonly Entry[];
+  }));
 }
 
 // [MS-XLSX] §§2.6.266, 268–271. CT_PivotAreaReference is also used
@@ -78,7 +78,7 @@ export function pivotSubtotalSettings(root:Element) {
         if(index!==undefined&&name==='references'&&uri===main){
           const refs=children(node);
           for(const [i,ref] of refs.entries())if(ref.name.namespaceUri===main&&ref.name.localName==='reference')
-            next.push({owner:ref,reference:{area:index,index:i,axis:attr(owner,'axis')}});
+            next.push({owner:ref,reference:{area:index,index:i,...optionalField('axis', attr(owner,'axis'))}});
         }else next.push({owner:node});
         continue;
       }
@@ -110,13 +110,13 @@ export function pivotSubtotalSettings(root:Element) {
           // subtotal. Keep repeated positions or ambiguous kinds intact.
           const resolved=subtotals.every(item=>item.itemKind!==undefined&&recognized.has(item.itemKind))
             &&new Set(subtotals.map(item=>item.itemKind)).size===subtotals.length;
-          result.push(Object.freeze({element,host,index:pos,field:pos,axis:attr(owner,'axis'),
+          result.push(Object.freeze({element,host,index:pos,field:pos,...optionalField('axis', attr(owner,'axis')),
             binding:resolved?'field':'unresolved-item',subtotals}));
         }else{
           // CT_I, CT_rowItems and CT_colItems lack an extLst. The published
           // schema supplies neither an axis nor a URI for these line records.
           if(pos===undefined&&!(owner===root&&host==='pivotTableDefinition'))fail('unexpected line host');
-          result.push(Object.freeze({element,host,index:pos??0,...(pos!==undefined&&{field:pos,axis:attr(owner,'axis')}),
+          result.push(Object.freeze({element,host,index:pos??0,...(pos!==undefined&&{field:pos,...optionalField('axis', attr(owner,'axis'))}),
             binding:'unresolved-line',subtotals:read(declaration,[])}));
         }
       }

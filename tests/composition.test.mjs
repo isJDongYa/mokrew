@@ -22,9 +22,26 @@ import { definition } from '../dist/tree/node_modules/@mokrew/growth/dist/module
 import { componentEntries } from '../dist/tree/node_modules/@mokrew/growth/dist/manifest.js';
 import { Seed } from '../dist/tree/node_modules/@mokrew/seed/dist/index.js';
 import { Soil } from '../dist/tree/node_modules/@mokrew/soil/dist/index.js';
-import { composition, digest, receiptIssuer, trait } from '../dist/tree/node_modules/@mokrew/trait/dist/index.js';
+import { composition, digest, receiptIssuer, trait, traitValue } from '../dist/tree/node_modules/@mokrew/trait/dist/index.js';
 import { installation } from '../dist/tree/node_modules/@mokrew/tree/dist/installation.js';
 import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
+import { operationAt, operationsFor } from '../dist/tree/node_modules/@mokrew/contracts/dist/operations.js';
+
+test('runtime endpoints verify every method and dynamic actions stay within the bound facade', () => {
+  const contract = trait('example.counter', 'call', 'read', 'add');
+  const owner = { count: 1 };
+  const methods = operationsFor(owner, {
+    read: state => state.count,
+    add: (state, args) => state.count += args.amount,
+  });
+  assert.equal(traitValue(methods, contract), methods);
+  assert.throws(() => traitValue({ read() {} }, contract), /example.counter/);
+  assert.throws(() => traitValue({ read() {}, add: 0 }, contract), /example.counter/);
+  assert.equal(operationAt(methods, 'add')({ amount: 2 }), 3);
+  assert.equal(operationAt(methods, 'read')(), 3);
+  assert.equal(operationAt(methods, 'constructor'), undefined);
+  assert.equal(operationAt({ invalid: true }, 'invalid'), undefined);
+});
 
 test('trait digests order nested object fields and preserve the order of array elements', () => {
   const a = { values: [1, null, { y: 2, x: 1 }], enabled: false };

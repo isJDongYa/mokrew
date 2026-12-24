@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfEditInput } from './pdfDocumentEditor.js';
 import { finiteArray, rgb } from './pdfAnnotationCommands.js';
 import type { PdfEnvironment } from '../pdfTypes.js';
@@ -150,7 +151,7 @@ export function previewPdfDocumentCommand(model: PdfDocumentModel, command: PdfE
 }
 
 export function previewPdfDocumentAstCommand(ast: import('../document/pdfDocumentAst.js').PdfDocumentAst, command: PdfEditInput, environmentBonds?: PdfEnvironment) {
-    return editPdfDocumentAst(ast, command, { environmentBonds, validateCommand: validatePdfCommand,
+    return editPdfDocumentAst(ast, command, { ...optionalField('environmentBonds', environmentBonds), validateCommand: validatePdfCommand,
         buildMutation:(model,commands)=>buildPdfMutation(model,commands,environmentBonds) }).ast;
 }
 
@@ -627,7 +628,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         const page = pdfPageAt(model.getPages(), command.pageNumber);
         const annotation = writablePdfAnnotationContext(model, page, command);
         const subtype = isPdfName(annotation.entries.Subtype) ? annotation.entries.Subtype.value : undefined;
-        if (!PDF_SHAPE_ANNOTATION_TYPES.includes(subtype ?? '')) throw new Error(`PDF shape update requires a ${PDF_SHAPE_ANNOTATION_TYPES.join(', ')}, annotation`);
+        if (!subtype || !PDF_SHAPE_ANNOTATION_TYPES.includes(subtype)) throw new Error(`PDF shape update requires a ${PDF_SHAPE_ANNOTATION_TYPES.join(', ')}, annotation`);
         validatePdfShapeAnnotationCommand({ ...command, shapeType: subtype }, { update: true });
         if (command.text !== undefined) validatePdfTextString(command.text);
         return;
@@ -876,7 +877,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             pageTabOrders.set(key, {
                 pageNumber: command.pageNumber,
                 mode: command.mode,
-                widgetIds: command.widgetIds ?? previous?.widgetIds,
+                ...optionalField('widgetIds', command.widgetIds ?? previous?.widgetIds),
             });
         }
         else if (command.kind === 'pdf.setOpenView') {
@@ -1592,7 +1593,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
     writePdfAttachments({ model, commands, catalogRef, objects, addObject, replaceEntries, nextRef: () => ref(nextObjectNumber++), dict, name, stream });
     if (formValues.size > 0) {
         applyPdfStandardCalculations(model,formValues);
-        writePdfFormFieldValues({ model, environmentBonds, formValues, formIndexes, addObject, nextRef: () => ref(nextObjectNumber++), catalogRef, pendingDict, replaceEntries });
+        writePdfFormFieldValues({ model, ...optionalField('environmentBonds', environmentBonds), formValues, formIndexes, addObject, nextRef: () => ref(nextObjectNumber++), catalogRef, pendingDict, replaceEntries });
     }
     // Preserve the header. Declare the newest feature written by this revision.
     // FreeText always emits BS, and Redact itself requires PDF 1.7.

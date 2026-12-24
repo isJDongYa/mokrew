@@ -51,5 +51,6 @@ export function textBoxAlternatives(context:Context, shape:Element, id:string,
         }
         if (preserved.length) return Object.freeze({reason:'text-box-alternates-preserved',
             id,selected,preserved:Object.freeze(preserved)});
+        return undefined;
     };
 }

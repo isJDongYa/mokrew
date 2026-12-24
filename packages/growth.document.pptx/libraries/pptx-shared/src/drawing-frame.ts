@@ -67,7 +67,8 @@ export function pointInParent(shape: DrawingTransform, point: DrawingPoint): Dra
 export function shapeDrawingFrame(parent: DrawingFrame, shape: DrawingTransform): DrawingFrame {
   if (!parent.toPage) return { parent };
   const toPage = compose(parent.toPage,shapeTransform(shape));
-  return { parent, toPage, fromPage:invert(toPage) };
+  const fromPage = invert(toPage);
+  return { parent, toPage, ...(fromPage ? { fromPage } : {}) };
 }
 
 /** DrawingML maps chOff/chExt to off/ext before applying the group's flips and rotation. */
@@ -81,7 +82,8 @@ export function childDrawingFrame(parent: DrawingFrame, group: string, shape: Dr
   const yScale = shape.bounds.height / childHeight;
   const local = compose(shapeTransform(shape), [xScale, 0, 0, yScale, -(children?.x ?? 0) * xScale, -(children?.y ?? 0) * yScale]);
   const toPage = compose(parent.toPage, local);
-  return { group, parent, toPage, fromPage: invert(toPage) };
+  const fromPage = invert(toPage);
+  return { group, parent, toPage, ...(fromPage ? { fromPage } : {}) };
 }
 
 export function convertDrawingPoint(point: DrawingPoint, from: DrawingFrame, to: DrawingFrame): DrawingPoint | undefined {

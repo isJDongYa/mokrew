@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { wordEquationField } from './wordEquationField.js';
 import { wordResultSwitch } from '@mokrew/docx-shared/table-formula';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
@@ -61,7 +61,7 @@ export function wordSymbolField({args,switches}:Instruction):Display|undefined {
   const size=switches.get('s')?.[0], family=switches.get('f')?.[0];
   if (size!==undefined && (typeof size!=='string' || !/^\d+$/u.test(size) || Number(size)<1 || Number(size)>1638)) return;
   if (family!==undefined && (typeof family!=='string' || !family.trim() || family.length>255 || /\p{Cc}/u.test(family))) return;
-  return {text, codePoint:text.codePointAt(0), ...(family?{fontFamily:family.trim()}:{}),
+  return {text, ...optionalField('codePoint', text.codePointAt(0)), ...(family?{fontFamily:family.trim()}:{}),
     ...(size?{fontSize:Number(size)}:{}), ...(switches.has('h')?{fixedLine:true}:{})};
 }
 

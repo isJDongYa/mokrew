@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import type { PivotCatalog, PivotTable, PivotCache } from '../spreadsheet/advancedData.js';
 import { pivotAttributes } from '../spreadsheet/pivotContentModel.js';
@@ -102,7 +103,7 @@ function queryPivotSource(workbook: PivotWorkbook,command: PivotRequest):PivotDa
 export function captureXlsxPivotSource(ast: SpreadsheetSnapshot,command: PivotRequest): PivotDataSource {
   if(command.querySource!==undefined&&command.sourceTableId!==undefined)throw Error('不能同时指定表格和外部查询。');
   if(command.querySource!==undefined)return queryPivotSource(pivotContext(ast).book,command);
-  const input=dataToolContext(ast,{sheetId:command.sourceSheetId,range:command.range});
+  const input=dataToolContext(ast,{...optionalField('sheetId', command.sourceSheetId),...optionalField('range', command.range)});
   const {sheet:source,range,width,height,value}=input;
   if(height<=1 || width<=1 || width*height>50_000) throw new Error('Choose a pivot source with unique header cells and at least one data row');
   const headers=Array.from({length:width},(_,column)=>{
@@ -133,7 +134,7 @@ export function captureXlsxPivotSource(ast: SpreadsheetSnapshot,command: PivotRe
        headers.some((label,i)=>label!==table.columns[i]?.name))throw Error('表格来源已更改，请重新选择带标题的表格。');
     tableName=table.name;
   }
-  return {source,range,headers,records,tableName};
+  return {source,range,headers,records,...optionalField('tableName', tableName)};
 }
 
 export function planNativeXlsxPivot(ast: SpreadsheetSnapshot,command: PivotRequest,editing?: PivotEditing) {
@@ -433,7 +434,7 @@ function tableRecommendations(ast: SpreadsheetSnapshot,request: PivotRequest) {
 export function readXlsxPivotTool(ast: SpreadsheetSnapshot,request: PivotRequest) {
   if(request.view==='pivotSource'&&request.sourceTableId!==undefined)return tableRecommendations(ast,request);
   if(request.view==='pivotSource') {
-    const input=dataToolContext(ast,{sheetId:request.sourceSheetId,range:request.range});
+    const input=dataToolContext(ast,{...optionalField('sheetId', request.sourceSheetId),...optionalField('range', request.range)});
     const {range,value,width,height}=input;
     if(width*height>50_000 || width<2 || height<2) throw new Error('Choose a pivot source with a header row and detail rows');
     return {fields:Array.from({length:width},(_,index)=>{
@@ -485,9 +486,9 @@ export function stageXlsxPivotDefinition(ast:SpreadsheetSnapshot & PivotHolder,p
     properties:properties('pivotCacheDefinition',{recordCount:edit.records.length,createdVersion:3,refreshedVersion:3,minRefreshableVersion:3}),cacheId:edit.cacheId,partPath:cachePart,
     source:Object.freeze(edit.queryConnectionId!==undefined?{kind:'external',connectionId:edit.queryConnectionId}:
       edit.sourceTableName?{kind:'worksheet',definedName:edit.sourceTableName}:
-      {kind:'worksheet',sheetName:edit.sourceSheet,reference:edit.sourceRange}),
+      {kind:'worksheet',...optionalField('sheetName', edit.sourceSheet),...optionalField('reference', edit.sourceRange)}),
     recordCount:edit.records.length,saveData:true,refreshOnLoad:false,calculatedItems:Object.freeze([]),
-    fields:Object.freeze(edit.headers.map((name: string,index: number)=>Object.freeze({index,name,databaseField:true,caption:undefined,formula:undefined,group:undefined,
+    fields:Object.freeze(edit.headers.map((name: string,index: number)=>Object.freeze({index,name,databaseField:true,
       properties:properties('cacheField',{name,numFmtId:0}),
       sharedItems:Object.freeze(requirePivot(edit.shared[index]).map(primitive)),
       sharedItemTypes:Object.freeze(requirePivot(edit.shared[index]).map(v=>itemTags[v.kind]))}))),
@@ -515,10 +516,10 @@ export function stageXlsxPivotDefinition(ast:SpreadsheetSnapshot & PivotHolder,p
       firstDataRow:edit.columnField===null||edit.rowField===null?1:2,firstDataColumn:Number(edit.rowField!==null),rowPageCount:0,columnPageCount:0}),
     fields:Object.freeze(edit.headers.map((_,index)=>{
       const axis=index===edit.rowField?'axisRow':index===edit.columnField?'axisCol':undefined;
-      return Object.freeze({index,axis,name:undefined,subtotalTop:true,repeatLabels:false,insertBlankRow:false,insertPageBreak:false,
+      return Object.freeze({index,...optionalField('axis', axis),subtotalTop:true,repeatLabels:false,insertBlankRow:false,insertPageBreak:false,
       properties:properties('pivotField',{compact:0,showAll:0,...(axis?{axis,defaultSubtotal:0}:{}),...(index===edit.valueField?{dataField:1}:{})}),
       dataField:index===edit.valueField,showAll:false, compact:false, outline:true, defaultSubtotal:false, subtotals:Object.freeze([]),
-      items:Object.freeze(requirePivot(edit.shared[index]).map((_,at: number)=>Object.freeze({cacheIndex:at,kind:'data',hidden:false,caption:undefined})))})})),
+      items:Object.freeze(requirePivot(edit.shared[index]).map((_,at: number)=>Object.freeze({cacheIndex:at,kind:'data',hidden:false})))})})),
     dataFields:Object.freeze(edit.valueField===null?[]:[Object.freeze({name:edit.fieldCaption,field:edit.valueField,subtotal:edit.subtotal,
       showDataAs:'normal',baseField:-1,baseItem:1048832,numberFormatId:0})]),
     dataOnRows:false, rowAxis:axes(edit.rowField), columnAxis:axes(edit.columnField), pageFields:Object.freeze([]),

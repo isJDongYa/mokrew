@@ -41,6 +41,7 @@ function formatCss(color: string): string | undefined {
   context.fillStyle = color;
   const serialized = context.fillStyle;
   if (/^#[\da-f]{6}$/iu.test(serialized)) return serialized.slice(1).toUpperCase();
+  return undefined;
 }
 
 function directClipboardFormat(node: HTMLElement): Fields {
@@ -76,6 +77,7 @@ function namedStyle(value: string | undefined): ClipboardRun['named'] {
         direct: allowedFormat(object(source.direct)) };
     }
   } catch { /* Clipboard markup may come from another application. */ }
+  return undefined;
 }
 
 export function officeClipboardRuns(html: string, mode: OfficePasteMode, onParagraph?: (node: Element) => void): ClipboardRun[] {

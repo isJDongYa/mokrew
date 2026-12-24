@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import {sheetAddress,type SheetView,type SheetPaneName} from '@mokrew/document/sheet-layout';
 
 // Coalesce explicit view changes. Keep ordinary navigation local and submit
@@ -59,6 +60,7 @@ export function worksheetZoomEdits(){
     if(!sheet.view?.pane||!edit||'visible' in edit.position||edit.key!==splitKey(sheet.view))return;
     const change=frozenPane(sheet.view,edit.position);
     if(change)return {kind:'sheet.setViewState',sheetId:sheet.id,workbookViewId:sheet.view.workbookViewId??0,...change};
+    return undefined;
   }
   function recordSplit(sheet:Target,position:SplitPosition){
     if(sheet.view?.pane?.state!=='split'||position.activeCellId<0)return;
@@ -86,7 +88,7 @@ export function worksheetZoomEdits(){
     if(sheet.kind&&sheet.kind!=='worksheet')return;
     if(!Number.isInteger(value)||value<10||value>400)return;
     if((sheet.view?.zoomScale??100)===value)pending.delete(sheet.id);
-    else pending.set(sheet.id,{signature:signature(sheet.view),value,storage});
+    else pending.set(sheet.id,{signature:signature(sheet.view),value,...optionalField('storage', storage)});
   }
   async function flush(sheets:readonly Target[],apply:(command:Record<string,unknown>)=>Promise<void>){
     if(!pending.size&&!splits.size)return;
@@ -127,7 +129,7 @@ export function worksheetZoomEdits(){
       const sheet=live.get(id);
       if(sheet&&edit.storage&&signature(sheet.view)===edit.signature){
         const value=edit.value===100?undefined:edit.value;
-        const next={...sheet.view,zoomScale:value,[zoomField(sheet.view)]:value};
+        const next=omitUndefined({...sheet.view,zoomScale:value,[zoomField(sheet.view)]:value});
         localStorage.setItem(edit.storage+':native',signature(next));
       }
     }

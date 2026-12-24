@@ -11,7 +11,7 @@
 import { isBox } from '@mokrew/contracts/pdf-values';
 import { readDocumentAsset } from '@mokrew/document/ui/document-results';
 import type { createPdfActivity } from './pdf-activity.js';
-import { numbers, numeric as number, object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, numbers, numeric as number, object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { mountPdfReader } from './pdf-reader.js';
@@ -80,7 +80,7 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
     session.reader = mountPdfReader(app, documentRoot, pageTools, {
       draftChanged: dirty => { if (!signal.aborted) activity.draftChanged(dirty) },
       continuousAnnotations:()=>tools.continuous,
-      context: canEdit && !snapshot.pdfCertifiedFill ? context : undefined,
+      ...((canEdit && !snapshot.pdfCertifiedFill) && { context }),
       print:()=>app.act(files.print),
       exitTool:()=>app.act(async()=>{
         const fill=tools.mode.filling;
@@ -103,7 +103,7 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
       drawingChanged:ended=>{
         if (ended) {
           const origin=tools.mode.annotationOrigin;
-          tools.mode.annotationOrigin=undefined;
+          delete tools.mode.annotationOrigin;
           if (ended==='escape' && origin && !session.lifetime.aborted) session.activate(origin,true);
         }
         scheduleRibbon();
@@ -136,7 +136,7 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
         documentRoot.append(dialog);
         dialog.showModal();
       }),
-      page: session.page, snapshot, restore: edits.pending.location, storage: app.storage(':pdf-view:' + document.id), signal,
+      page: session.page, snapshot, ...optionalField('restore', edits.pending.location), storage: app.storage(':pdf-view:' + document.id), signal,
       status: (page, count, label, zoom) => {
         pdfPageStatus.textContent = page + ' / ' + count + (label && label !== String(page) ? ' · ' + label : '');
         pdfZoomStatus.textContent = zoom + '%';
@@ -162,20 +162,20 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
         if (qualityLabel.textContent!==caption) qualityLabel.textContent=caption;
       },
       editing: canEdit,
-      annotateReading: !editable && !tab.readOnly && !mode.disabled && snapshot.pdfReadOnly!=='signed' && canAnnotate ? edits=>app.act(async()=>{
+      ...((!editable && !tab.readOnly && !mode.disabled && snapshot.pdfReadOnly!=='signed' && canAnnotate) && { annotateReading: edits=>app.act(async()=>{
         if (!await activity.startEditing(document)) {
           throw new Error(local(['PDF 已变化，请重新选择要高亮的文字。','The PDF changed. Select the text to highlight again.']));
         }
         await tools.applyEdits(edits);
-      }) : undefined,
+      }) }),
       tool: () => {
         if (!editable) return 'general';
         return tools.toolForTab(session.ribbon.querySelector<HTMLElement>('[data-office-tab][aria-selected="true"]')?.dataset.officeTab);
       },
       textOnly:()=>tools.mode.textOnly,
       navigation: navContent,
-      capturePage:!canCopy?undefined:output.capturePage,
-      offerOcr:editable&&canCopy ? inspector.ocr : undefined,
+      ...(!(!canCopy) && { capturePage: output.capturePage }),
+      ...((editable&&canCopy) && { offerOcr: inspector.ocr }),
       openSignatures:()=>app.act(files.signatures),
       bookmarks:{...navigation.bookmarks,
         ...(canEdit && snapshot.pdfCertifiedAnnotationsOnly!==true && canModify ? {edit:(edit:Fields)=>{
@@ -189,13 +189,13 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
           if (page === session.page) {
             if (edits.pending.target?.page === page) {
               session.selection = restorePdfSelection(edits.pending.target, projection, snapshot.formFields) ?? session.selection;
-              edits.pending.target = undefined;
+              delete edits.pending.target;
             }
             scheduleRibbon();
           }
         },
         picked: value => {
-          edits.pending.target=undefined;
+          delete edits.pending.target;
           session.select(value);
           session.reader?.updateObjectClipOutline();
           tools.applyBrush(value);
@@ -208,8 +208,8 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
           operation: 'updateFormField', fieldId: field.id, widgetId: widget.id,
           x: placement.x, y: placement.y, width: placement.width, height: placement.height,
         }),
-        writeFreeText:canAnnotate ? change=>change.operation==='addFreeTextAnnotation'
-          ? tools.addAnnotation(change) : session.apply(change) : undefined,
+        ...(canAnnotate && { writeFreeText: change=>change.operation==='addFreeTextAnnotation'
+          ? tools.addAnnotation(change) : session.apply(change) }),
         moveAnnotation: (pageNumber,annotation,placement) => {
           const geometry={x:placement.x,y:placement.y};
           if (annotation.subtype==='FreeText' && isBox(annotation.rect)) {
@@ -248,7 +248,7 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
         editText: (edit,target) => {
           if (session.document?.revision !== viewerRevision) return Promise.reject(new Error(local(
             ['PDF 已修改，请重新选择文字','The PDF changed. Select the text again.'])));
-          return session.apply(edit, target ? {page:target.page,group:session.selectedPages(),location:session.reader?.location(),target} : undefined);
+          return session.apply(edit, target ? {page:target.page,group:session.selectedPages(),...optionalField('location', session.reader?.location()),target} : undefined);
         },
         chooseReplacementFont(anchor,draft,source,target,signal,restore) {
           session.choose(['选择可嵌入的 TrueType 字体','Choose an embeddable TrueType font'],anchor,['ttf'],async file=>{
@@ -274,8 +274,7 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
           try { await tools.applyEdits(edits); }
           catch (error) { app.act(() => { throw error }); throw error; }
         },
-        cropImage:canModify ? objects.cropImage : undefined,
-        replaceImage:canModify ? objects.replaceImage : undefined,
+        ...(canModify && { cropImage: objects.cropImage, replaceImage: objects.replaceImage }),
         transformImage: (pageNumber,image,placement) => session.apply({operation:'setImagePlacement',pageNumber,
           imageName:image.name,target:image.editTarget,...placement}),
       } : {}),
@@ -306,7 +305,7 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
         return 'data:' + asset.mime + ';base64,' + asset.base64;
       },
     });
-    edits.pending.location = undefined;
+    delete edits.pending.location;
     if (!editable) {
       const signatures = element('div', 'page-controls');
       signatures.append(button(local(['数字签名', 'Digital signatures']), () => app.act(files.signatures), 'signature'));

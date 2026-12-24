@@ -35,20 +35,20 @@ export function writePptxShapePictureFill(entries: Map<string, Uint8Array>, slid
     ? cloneOoxmlNode(previous) : preparePptxPictureFill(context, previous, fill, asset, relationships);
   const percent = (value:number) => profile.conformance === 'strict' ? Math.round(value * 1000) / 1000 + '%' : String(Math.round(value * 1000));
   if (fields.has('pictureFillCrop') && fill.sourceBounds) {
-    let crop = firstChildInNamespace(picture as OoxmlXmlElement,'srcRect',profile.drawingml);
+    let crop = firstChildInNamespace(picture,'srcRect',profile.drawingml);
     if (!crop) {
-      crop = pictureFillElement(profile,'srcRect') as OoxmlXmlElement;
-      const source = firstChildInNamespace(picture as OoxmlXmlElement,'blip',profile.drawingml);
+      crop = pictureFillElement(profile,'srcRect');
+      const source = firstChildInNamespace(picture,'blip',profile.drawingml);
       picture.children.splice(source ? picture.children.indexOf(source)+1 : 0,0,crop);
     }
     for (const [key,size] of Object.entries(fill.sourceBounds)) setOoxmlAttribute(crop,ooxmlName('',key,''),percent(size));
   }
   if (fields.has('pictureFillOpacity') && fill.transparency !== undefined) {
-    const source = firstChildInNamespace(picture as OoxmlXmlElement,'blip',profile.drawingml);
+    const source = firstChildInNamespace(picture,'blip',profile.drawingml);
     if (!source) throw new Error('Missing PPTX picture fill source');
     let opacity = firstChildInNamespace(source,'alphaModFix',profile.drawingml);
     if (!opacity) {
-      opacity = pictureFillElement(profile,'alphaModFix') as OoxmlXmlElement;
+      opacity = pictureFillElement(profile,'alphaModFix');
       const ext = firstChildInNamespace(source,'extLst',profile.drawingml);
       source.children.splice(ext ? source.children.indexOf(ext) : source.children.length,0,opacity);
     }
@@ -56,9 +56,9 @@ export function writePptxShapePictureFill(entries: Map<string, Uint8Array>, slid
   }
   setOoxmlAttribute(properties, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), profile.drawingml);
   setOoxmlAttribute(properties, ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), profile.relationshipAttributes);
-  setPaintElement(properties, picture as OoxmlXmlElement);
+  setPaintElement(properties, picture);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  reconcilePptxTextRelationships(context, previousIds as Set<string>, relationships);
+  reconcilePptxTextRelationships(context, previousIds, relationships);
 }
 
 type ImageRelationship = { id: string; type: string; target: string; targetMode: 'Internal' };

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
@@ -35,12 +35,12 @@ export function pictureExtension(blip: Element, key: 'svg' | 'photo' | 'dpi') {
 type Measurements = { width: number; height: number; dpiX?: number; dpiY?: number };
 const defaultDpi = 96;
 const emuPerInch = 914400;
-const cssUnits = { '': 1, px: 1, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, pt: 96 / 72, pc: 16, q: 96 / 101.6 };
+const cssUnits: Readonly<Record<string, number>> = { '': 1, px: 1, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, pt: 96 / 72, pc: 16, q: 96 / 101.6 };
 
 function cssLength(value: string | undefined): number | undefined {
   const match = value?.trim().match(/^([+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(px|in|cm|mm|pt|pc|q)?$/iu);
   if (!match) return undefined;
-  const size = Number(match[1]) * cssUnits[(match[2]?.toLowerCase() ?? '') as keyof typeof cssUnits];
+  const size = Number(match[1]) * (cssUnits[match[2]?.toLowerCase() ?? ''] ?? NaN);
   return Number.isFinite(size) && size > 0 ? size : undefined;
 }
 
@@ -132,7 +132,7 @@ function jpegMeasurements(data: Buffer): Measurements | undefined {
     }
     cursor += length;
   }
-  return size && oriented({ ...size, dpiX: exif?.dpiX ?? dpiX, dpiY: exif?.dpiY ?? dpiY, orientation: exif?.orientation });
+  return size && oriented(omitUndefined({ ...size, dpiX: exif?.dpiX ?? dpiX, dpiY: exif?.dpiY ?? dpiY, orientation: exif?.orientation }));
 }
 
 type TiffMeasurements = Measurements & { orientation?: number };
@@ -160,14 +160,14 @@ function tiffMeasurements(data: Buffer): TiffMeasurements | undefined {
   }
   const horizontal = tags.get(282), vertical = tags.get(283);
   const unit = tags.get(296) === 3 ? 2.54 : tags.get(296) === 2 ? 1 : 0;
-  return { width: tags.get(256) ?? 0, height: tags.get(257) ?? 0, orientation: tags.get(274),
-    dpiX: unit && horizontal ? horizontal * unit : undefined,
-    dpiY: unit && vertical ? vertical * unit : undefined };
+  return { width: tags.get(256) ?? 0, height: tags.get(257) ?? 0, ...optionalField('orientation', tags.get(274)),
+    ...optionalField('dpiX', unit && horizontal ? horizontal * unit : undefined),
+    ...optionalField('dpiY', unit && vertical ? vertical * unit : undefined) };
 }
 
 function oriented(size: TiffMeasurements): Measurements {
   const turn = (size.orientation ?? 0) >= 5 && (size.orientation ?? 0) <= 8;
-  return turn ? { width: size.height, height: size.width, dpiX: size.dpiY, dpiY: size.dpiX } : size;
+  return turn ? omitUndefined({ width: size.height, height: size.width, dpiX: size.dpiY, dpiY: size.dpiX }) : size;
 }
 
 export function fitPptxPicture(slot: { x: number; y: number; width: number; height: number },

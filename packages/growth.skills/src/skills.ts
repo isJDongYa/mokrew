@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isObject, itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, isObject, itemAt } from '@mokrew/contracts/field-values';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -41,8 +41,8 @@ function metadata(body: string): { name?: string; description?: string } {
     const fields: unknown = yaml.toJS({ maxAliasCount: 0 });
     if (!isObject(fields)) return {};
     const { name, description } = fields;
-    return { name: typeof name === 'string' ? name.trim() || undefined : undefined,
-      description: typeof description === 'string' ? description.trim() : undefined };
+    return omitUndefined({ name: typeof name === 'string' ? name.trim() || undefined : undefined,
+      description: typeof description === 'string' ? description.trim() : undefined });
   } catch { return {} }
 }
 
@@ -118,6 +118,7 @@ export class Skills {
         || this.packageFile(root, main) !== main || !this.files.statSync(path).isFile()) return;
       return { root, readOnly: scope === 'bundled' };
     }
+    return undefined;
   }
   createSkill(input: unknown): ReturnType<Skills['readSkill']> {
     const args = record(input);

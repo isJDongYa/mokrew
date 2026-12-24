@@ -8,14 +8,12 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
-import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import type { WordRecipientProblem, WordRecipientRule } from './ast/mailMerge.js';
 export type { WordRecipientProblem, WordRecipientRule } from './ast/mailMerge.js';
 import { childOoxmlElements, getOoxmlAttribute, OOXML_NAMESPACE, parseOoxmlXml } from '@mokrew/document/opc/ooxml/index';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 import { internalDocxTarget } from './opc/internalTarget.js';
-import type { DocxXmlPart } from './ast/xmlPart.js';
 
 type WordChild = OoxmlXmlElement | undefined;
 type Relationship = { id: string; type: string; target: string; resolvedTarget?: string; targetMode?: string };
@@ -23,7 +21,9 @@ export type WordMergePartReader = {
   readText(path: string): string | undefined | null;
   hasPart?(path: string): boolean;
   partTypes?: ReadonlyMap<string, string>;
-  readXmlPart?(path: string, maxSourceCharacters: number): DocxXmlPart | undefined;
+  resolvePartPath?(path: string): string | undefined;
+  peekXmlTree?(path:string): OoxmlXmlDocument | undefined;
+  readXmlPart?(path: string, maxSourceCharacters?: number): {tree:OoxmlXmlDocument};
   relationshipsBySource?: ReadonlyMap<string, readonly Relationship[]>;
 };
 export const maxWordRecipientRuleCharacters = 5 * 1024 * 1024;
@@ -37,6 +37,7 @@ export function wordMergeReferenceId(element: WordChild) {
   if (!element) return;
   const namespace = wordMergeRelationshipNamespace(element.name.namespaceUri);
   if (namespace) return getOoxmlAttribute(element, namespace, 'id');
+  return undefined;
 }
 
 // The recipient part and the reference in mail-merge settings use both names in published documents.
@@ -46,10 +47,14 @@ export function wordMergeRelationshipRole(type: string, wordNamespace: string) {
   if (type === namespace + '/mailMergeSource') return 'data';
   if (type === namespace + '/mailMergeHeaderSource') return 'header';
   if (type === namespace + '/recipientData' || type === namespace + '/mailMergeRecipientData') return 'recipients';
+  return undefined;
 }
 
 export function readWordMergeRelationship(pkg: WordMergePartReader, settingsPart: string, id: string) {
-  if (!pkg.relationshipsBySource) return parseRelationships(pkg as Parameters<typeof parseRelationships>[0], settingsPart).get(id) as Relationship | undefined;
+  if (!pkg.relationshipsBySource) return parseRelationships({
+    ...pkg, readText:path=>pkg.readText(path) ?? null,
+    hasPart:path=>pkg.hasPart?.(path) ?? true,
+  }, settingsPart).get(id);
   const matches = pkg.relationshipsBySource.get(settingsPart)?.filter(item => item.id === id);
   if (matches?.length !== 1) return;
   const relation = matches[0];

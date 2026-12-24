@@ -18,8 +18,8 @@ const permitted = (url: string) => url === 'about:blank' || /^https?:\/\//iu.tes
 
 export class DesktopBrowser implements BrowserHost {
   private readonly pages = new Map<string, WebContentsView>();
-  private selected?: string;
-  private window?: BrowserWindow;
+  private selected: string | undefined;
+  private window: BrowserWindow | undefined;
 
   bind(window: BrowserWindow): void {
     this.window = window;

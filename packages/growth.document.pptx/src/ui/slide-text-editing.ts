@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { inlineText, replaceRunText } from '@mokrew/document/ui/document-inline';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { slideGroupTarget, slideParentGroup } from './slide-canvas-controls.js';
@@ -72,7 +72,7 @@ export function createSlideTextEditing(canvas: SlideEditorCursor, host: Host) {
       if (choice === 'adjust') command = obj(plan.content.combined);
       review = undefined;
     }
-    await host.apply({ slideTextSource, command });
+    await host.apply({ ...optionalField('slideTextSource', slideTextSource), command });
   }
 
   // The page owns temporary DOM. The cursor resolves live selection and revisions
@@ -97,7 +97,7 @@ export function createSlideTextEditing(canvas: SlideEditorCursor, host: Host) {
               && canvas.range.shapeId === address.shapeId && canvas.range.cellId === address.cellId;
             const editor = editSlideInline({
               root: td, owner: td, label: app.tr('text'), paragraphs: cellParagraphs, inheritedFormat: tableTextStyle, render: renderCell,
-              initial: initial ?? (ownsRange() ? canvas.range : undefined), signal: canvas.signal, protectedRuns: protectedCell,
+              ...optionalField('initial', initial ?? (ownsRange() ? canvas.range : undefined)), ...optionalField('signal', canvas.signal), protectedRuns: protectedCell,
               ...recovery.options(address, cellParagraphs, async (paragraphs, slideTextSource) => {
                 const command = change(paragraphs);
                 if (command) await host.apply({ slideTextSource, command });
@@ -126,7 +126,7 @@ export function createSlideTextEditing(canvas: SlideEditorCursor, host: Host) {
                 host.resume();
                 if (!ownsRange()) return;
                 rangeTools.dismiss();
-                if (cancelled) canvas.range = undefined;
+                if (cancelled) delete canvas.range;
                 focus.paintText();
                 host.commands.scheduleRibbon();
               },
@@ -210,7 +210,7 @@ export function createSlideTextEditing(canvas: SlideEditorCursor, host: Host) {
               const committed = textBox.hasAttribute('data-slide-text-committing');
               const restore = stillPlacedHere() && !committed;
               const refocus = restore && (cancelled || node.contains(node.ownerDocument.activeElement));
-              canvas.placement = undefined;
+              delete canvas.placement;
               node.remove();
               if (!committed && !cancelled && placement.recovery) recovery.forget(placement.recovery);
               if (restore) focus.restore(placement.before);
@@ -223,7 +223,7 @@ export function createSlideTextEditing(canvas: SlideEditorCursor, host: Host) {
             }
             host.resume();
             rangeTools.dismiss();
-            if (cancelled && canvas.range?.slideId === slideId && canvas.range.shapeId === shapeId) canvas.range = undefined;
+            if (cancelled && canvas.range?.slideId === slideId && canvas.range.shapeId === shapeId) delete canvas.range;
             focus.paintText();
           };
           const edit = (range?: SlideTextEntry) => {
@@ -240,10 +240,10 @@ export function createSlideTextEditing(canvas: SlideEditorCursor, host: Host) {
             }
             const editor = editSlideInline({
               root: textBox, owner: node, label: app.tr('text'), paragraphs: inlineParagraphs,
-              initial, render: renderShapeText, ...recovery.options({ slideId, shapeId }, inlineParagraphs, commit, placement?.bounds),
+              ...optionalField('initial', initial), render: renderShapeText, ...recovery.options({ slideId, shapeId }, inlineParagraphs, commit, placement?.bounds),
               ...(placement ? { shouldCommit: ({ paragraphs }: SlideInlineDraft) => paragraphs.some(paragraph =>
                 list(paragraph.runs).some(run => text(run.text).trim())) } : {}),
-              select, close, signal: placement ? editingSignal : canvas.signal, protectedRuns: protectedText,
+              select, close, ...optionalField('signal', placement ? editingSignal : canvas.signal), protectedRuns: protectedText,
               retainFocus: target => clipboard.retainFocus(target, textBox),
               pasteChoices: (mode, change) => clipboard.showChoices(textBox, mode, change),
             });

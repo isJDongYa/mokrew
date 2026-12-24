@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { isDeepStrictEqual } from 'node:util';
 import { effectivePptxRun } from '../ast/textCascade.js';
 
@@ -35,11 +35,11 @@ function pick<T extends object,K extends keyof T>(source: T, keys: readonly K[])
 function typographyValues(values: ReturnType<typeof effectivePptxRun>['values']): StyleValues {
   const {fontFamily, fontSize, bold, italic, color} = values;
   return pick({
-    fontFamily: typeof fontFamily === 'string' ? fontFamily : undefined,
-    fontSize: typeof fontSize === 'number' ? fontSize : undefined,
-    bold: typeof bold === 'boolean' ? bold : undefined,
-    italic: typeof italic === 'boolean' ? italic : undefined,
-    color: typeof color === 'string' ? color : undefined,
+    ...optionalField('fontFamily', typeof fontFamily === 'string' ? fontFamily : undefined),
+    ...optionalField('fontSize', typeof fontSize === 'number' ? fontSize : undefined),
+    ...optionalField('bold', typeof bold === 'boolean' ? bold : undefined),
+    ...optionalField('italic', typeof italic === 'boolean' ? italic : undefined),
+    ...optionalField('color', typeof color === 'string' ? color : undefined),
   },typography);
 }
 function isStyleKey(key:string): key is StyleKey {
@@ -53,6 +53,7 @@ function roleOf(shape: PresentationDrawing) {
   if (type === 'subTitle') return 'subtitle';
   if (type === 'body' || type === 'obj') return 'body';
   if (!shape.placeholder && shape.type === 'shape') return 'text-box';
+  return undefined;
 }
 
 // Return only ordinary editor commands. Suggestions based on the majority are

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
 import type {DocxXmlPart} from './xmlPart.js';
 import {docxSharedValue} from './sharedValues.js';
@@ -55,7 +56,7 @@ function collect(part:DocxXmlPart,family:Family){
   function inspect(node:Node,type:string,path:string,host?:Name){
     const children=node.children?.filter(n=>n.name)??[];
     const names=children.map(n=>n.name?.namespaceUri===a?n.name.localName:'?');
-    const fail=(field:string,raw?:string)=>values.push({path,type,field,raw,state:'invalid'});
+    const fail=(field:string,raw?:string)=>values.push({path,type,field,...optionalField('raw', raw),state:'invalid'});
     const content=(ok:boolean)=>{
       if(!ok)fail('children',names.slice(0,32).join(' '));
       else values.push({path,type,field:'children',raw:names.slice(0,32).join(' '),state:'authored'});
@@ -64,7 +65,7 @@ function collect(part:DocxXmlPart,family:Family){
       const raw=node.attributes?.find(x=>x.name.localName===name&&x.name.namespaceUri===uri)?.value;
       if(optional&&raw===undefined)return;
       const state=raw===undefined?(fallback===undefined?'missing':'default'):check(raw)?'authored':'invalid';
-      values.push({path,type,field:name,raw,effective:state==='invalid'?undefined:raw??fallback,state});
+      values.push({path,type,field:name,...optionalField('raw', raw),...optionalField('effective', state==='invalid'?undefined:raw??fallback),state});
     };
     const child=(i:number,subtype:string)=>{
       if(children[i])if (children[i]?.name) inspect(children[i],subtype,path+'/'+children[i].name.qualifiedName+'['+(i+1)+']');

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import type { PresentationNamespaces, PresentationTheme, TextScene, TextStyle } from '../presentationTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -57,7 +57,7 @@ export function pptxTextEffectList(effects: TextStyle['textEffects'], profile: P
     const effect = list.find(item => item.type === kind);
     return effect ? [pptxDrawingEffectElement(kind, {
       radius: effect.radius ?? 0, distance: effect.distance ?? 0, direction: effect.direction ?? 45,
-      color: effect.color ?? '#000000', opacity: effect.type === 'reflection' ? effect.startOpacity : 100 - (effect.transparency ?? 0),
+      color: effect.color ?? '#000000', ...optionalField('opacity', effect.type === 'reflection' ? effect.startOpacity : 100 - (effect.transparency ?? 0)),
       ...(effect.type === 'reflection' ? { extent: Math.max(1, effect.endPosition ?? 100) } : {}),
     }, profile)] : [];
   });

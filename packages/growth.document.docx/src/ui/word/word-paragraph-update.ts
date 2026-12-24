@@ -42,4 +42,5 @@ export function patchWordProjection(snapshot: Fields, id: string, base: number, 
   };
   const blocks = replace(snapshot.word.blocks,0);
   if (blocks) return { ...snapshot, word: { ...snapshot.word, blocks, schemaFamilies } };
+  return undefined;
 }

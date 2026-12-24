@@ -10,7 +10,7 @@
  */
 import { setImmediate } from 'node:timers/promises';
 
-type WorkSteps<T> = Generator<void | 'dispatch', T, void>;
+type WorkSteps<T> = Iterator<void | 'dispatch', T, void>;
 
 // Keep the synchronous native API and the cancellable host on identical
 // code paths. Never publish a partial AST, cache entry or page image.
@@ -35,6 +35,6 @@ export async function runCancellableSteps<T>(steps: WorkSteps<T>, signal: AbortS
       start = performance.now();
     }
   } finally {
-    steps.return(undefined as T);
+    steps.return?.();
   }
 }

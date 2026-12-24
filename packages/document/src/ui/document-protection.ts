@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { officePasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { pptxModifyPasswordRequiredCode } from '@mokrew/contracts/presentation-protection';
@@ -129,8 +130,8 @@ export function openOfficePackageProtection(app: Workbench, scope: Record<string
     status.textContent = '';
     let saved: { path: string } | undefined;
     openPathPicker(app, {
-      kind: 'save', path: source.path, name: source.name.replace(/(\.[^.]+)$/u, '-protected$1'),
-      workspace: typeof scope.workspace === 'string' ? scope.workspace : undefined,
+      kind: 'save', ...optionalField('path', source.path), name: source.name.replace(/(\.[^.]+)$/u, '-protected$1'),
+      ...((typeof scope.workspace === 'string') && { workspace: scope.workspace }),
       title: saveLabel, accept: saveLabel,
       async confirm([path]) {
         saved = readSavedPath(await app.api('document.save', { ...scope, revision: source.revision, path, password: password.value }, active));

@@ -163,10 +163,10 @@ export function evaluateWordBibliography(
   const tags = field.switches.get('m');
   if (!tags && model.ambiguousTags.length) return undefined;
   const selected = tags ? [...new Set(tags)].map(tag => typeof tag === 'string' ? sources.get(tag) : undefined) : [...sources.values()];
-  if (!selected.length || selected.some(source => !source)) return undefined;
+  if (!selected.length || !selected.every(source => source !== undefined)) return undefined;
   const collator = new Intl.Collator('en-US', { sensitivity: 'base', numeric: true });
   const sortName = (source: BibliographySource) => source.corporateAuthor ?? source.authors[0]?.last ?? source.title ?? source.tag;
-  const items = (selected as BibliographySource[]).sort((left, right) => collator.compare(sortName(left), sortName(right))
+  const items = selected.sort((left, right) => collator.compare(sortName(left), sortName(right))
     || collator.compare(left.year ?? '', right.year ?? '') || collator.compare(left.title ?? '', right.title ?? ''))
     .map(source => bibliographyText(source, style));
   return items.every(Boolean) ? items.join('\n') : undefined;

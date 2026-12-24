@@ -29,7 +29,7 @@ export type WordWorkbench = OfficeView & {
   };
   previewWordBackground?: (color?: string) => void;
   previewWordParagraphSurface?: (paragraphIds: string[], format?: Fields) => void;
-  readonly wordTypography?: OfficeTypography;
+  readonly wordTypography: OfficeTypography | undefined;
   previewWordFont?: (format?: Fields, paragraph?: boolean) => void;
   transparentWordPicture?: (picture:Fields)=>void;
   processWordPictures?: (task:import('./word-picture-batch.js').WordPictureTask,id:string)=>void;

@@ -119,7 +119,7 @@ function writePathStructure(raw: WeakMap<Syntax, Syntax>, owner: Syntax, namespa
     if (!element || !command || element.name.localName !== command.kind) return false;
     const points: Syntax[] = elementChildrenInNamespace(element, 'pt', namespace);
     return points.length === command.points.length && points.every((point, index) =>
-      ['x', 'y'].every(axis => getOoxmlAttribute(point, '', axis) === itemAt(command.points, index)[axis as 'x' | 'y']))
+      (['x', 'y'] as const).every(axis => getOoxmlAttribute(point, '', axis) === itemAt(command.points, index)[axis]))
       && (!command.arc || Object.entries(command.arc).every(([key, value]) => getOoxmlAttribute(element, '', key) === value));
   };
   let before = 0;
@@ -146,5 +146,5 @@ function writePathStructure(raw: WeakMap<Syntax, Syntax>, owner: Syntax, namespa
     return command;
   });
   authored.children.splice(at, 0, ...replacement);
-  authored.children = authored.children.filter(child => !removed.has(child as Syntax));
+  authored.children = authored.children.filter(child => child.kind !== 'element' || !removed.has(child));
 }

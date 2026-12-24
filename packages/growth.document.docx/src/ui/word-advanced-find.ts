@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { wordSearchNeedle, wordSearchRanges, escapeWordSearch } from '@mokrew/docx-shared/search';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -130,7 +130,7 @@ export function wordFindMatches(groups: WordFindGroup[], query: string, options:
         paragraphId: first.source.id, startOffset, endOffset, expected: raw,
       } : undefined;
       result.push({ first: { source: first.source, offset: startOffset }, last: { source: last.source, offset: endOffset },
-        story: group.story, result: displayMatch(raw), excerpt: displayMatch(content.slice(Math.max(0,start - 18), end + 25)), replace });
+        story: group.story, result: displayMatch(raw), excerpt: displayMatch(content.slice(Math.max(0,start - 18), end + 25)), ...optionalField('replace', replace) });
     }
   }
   return result;

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import type { createOfficeRibbon } from '@mokrew/document/ui/office-ribbon';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -34,7 +35,7 @@ export function wordMenuCommands(app: Workbench,
           executeCommand(tabId,index,control.dataset.officeCommand);
       });
       return children??[{section,group:group.caption,label,disabled:target.matches(':disabled'),
-        checked:target.hasAttribute('aria-pressed')?target.getAttribute('aria-pressed')==='true':undefined,
+        ...optionalField('checked', target.hasAttribute('aria-pressed')?target.getAttribute('aria-pressed')==='true':undefined),
         run:()=>executeCommand(tabId,index,label)}];
     });
   }));

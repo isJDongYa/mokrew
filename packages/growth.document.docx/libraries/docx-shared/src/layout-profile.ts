@@ -77,6 +77,7 @@ export function docxContinuationLimit(word:Fields):'vertical'|'drop-cap'|undefin
     const cap = style.dropCap;
     if(isObject(cap) && (cap.variant==='margin'||cap.variant==='drop'))return 'drop-cap';
   }
+  return undefined;
 }
 
 // A leading, authored hard break is an exact checkpoint. Its first logical
@@ -101,4 +102,5 @@ export function initialDocxExtent(word:Fields, sheets=3):number|undefined {
     if (((isObject(item.paragraphFormat) && item.paragraphFormat.pageBreakBefore) || hardBreak) && !--remaining)
       return i;
   }
+  return undefined;
 }

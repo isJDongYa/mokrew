@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { object, itemAt, records } from '@mokrew/contracts/field-values';
+import { object, itemAt, records, optionalField } from '@mokrew/contracts/field-values';
 import { wordLigatureSettings } from '@mokrew/docx-shared/open-type';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { isGenericOfficeFont, officeFontAvailable, officeFontFamily, readOfficeTypography,
@@ -332,7 +332,7 @@ export function missingWordFonts(typography: OfficeTypography | undefined): stri
 export function wordFontStatus(root: HTMLElement, typography?: OfficeTypography) {
   return {
     missing: missingWordFonts(typography),
-    failed: typography?.failedFaces,
+    ...optionalField('failed', typography?.failedFaces),
     replacement(name: string) {
       const target = root.querySelector<HTMLElement>('[data-word-declared-font="' + CSS.escape(name) + '" i]');
       if (!target?.closest('[data-paragraph]')) return;

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { readSnapshot } from '@mokrew/workbench/action-results';
 import { readDraft, readMessageReceipt } from '@mokrew/contracts/action-results';
 import type { Draft, Session, Workspace } from '@mokrew/contracts/schema';
@@ -114,7 +115,7 @@ export class Context {
       && (thinking?.budget === undefined
         || (thinking.budget >= (capability.budget?.min ?? 0) && thinking.budget <= (capability.budget?.max ?? Infinity)));
     const selection = withDefaultThinking({ providerId: provider.id, modelId: model.id,
-      thinking: compatible ? thinking : undefined }, model);
+      ...optionalField('thinking', compatible ? thinking : undefined) }, model);
     return { provider, providerId, models, model, selection };
   }
 

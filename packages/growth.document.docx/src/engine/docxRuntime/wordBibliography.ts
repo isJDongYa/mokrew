@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import type { DocxXmlPart } from './ast/xmlPart.js';
 import type { WordFieldElement as XmlElement } from './wordFieldNodes.js';
@@ -28,7 +29,7 @@ export const bibliographyStylePaths = { APA: 'APA.XSL', MLA: 'MLA.XSL' } as cons
 export type WordBibliographyStyle = keyof typeof bibliographyStylePaths;
 export type BibliographySource = {
   tag: string; partPath: string; title?: string; type?: string; year?: string; locale?: string;
-  authors: Array<{ first?: string; middle?: string; last?: string }>;
+  authors: Array<Record<'first' | 'middle' | 'last', string | undefined>>;
   corporateAuthor?: string;
   values: Record<string, string>;
 };
@@ -41,7 +42,7 @@ export type WordBibliography = {
 };
 
 export function bibliographySourcesRoot(document: DocxXmlPart['tree']) {
-  return (childOoxmlElements(document, undefined, undefined) as XmlElement[]).find(node => node.name.localName === 'Sources'
+  return (childOoxmlElements(document, undefined, undefined)).find(node => node.name.localName === 'Sources'
     && bibliographyNamespaces.has(node.name.namespaceUri));
 }
 
@@ -61,7 +62,7 @@ function textOf(element: XmlElement | undefined): string | undefined {
 
 export function projectSource(element: XmlElement, partPath: string): BibliographySource | undefined {
   const namespace = element.name.namespaceUri;
-  const values = Object.fromEntries((childOoxmlElements(element, namespace, undefined) as XmlElement[]).flatMap(node => {
+  const values = Object.fromEntries((childOoxmlElements(element, namespace, undefined)).flatMap(node => {
     const value = textOf(node);
     return value ? [[node.name.localName, value]] : [];
   }));
@@ -70,12 +71,12 @@ export function projectSource(element: XmlElement, partPath: string): Bibliograp
   const child = (parent: XmlElement | undefined, name: string) => parent && firstOoxmlElement(parent, namespace, name);
   const author = child(child(element, 'Author'), 'Author');
   const names = child(author, 'NameList');
-  const authors = names ? (childOoxmlElements(names, namespace, 'Person') as XmlElement[]).flatMap(person => {
+  const authors = names ? (childOoxmlElements(names, namespace, 'Person')).flatMap(person => {
     const first = textOf(child(person, 'First')), middle = textOf(child(person, 'Middle')), last = textOf(child(person, 'Last'));
     return first || middle || last ? [{ first, middle, last }] : [];
   }) : [];
-  return { tag, partPath, title: values.Title, type: values.SourceType, year: values.Year, locale: values.LCID,
-    authors, corporateAuthor: textOf(child(author, 'Corporate')), values };
+  return { tag, partPath, ...optionalField('title', values.Title), ...optionalField('type', values.SourceType), ...optionalField('year', values.Year), ...optionalField('locale', values.LCID),
+    authors, ...optionalField('corporateAuthor', textOf(child(author, 'Corporate'))), values };
 }
 
 function supportedStyle(store: BibliographyStore | undefined): WordBibliographyStyle | undefined {
@@ -103,8 +104,8 @@ export function parseWordBibliography(pkg: WordPackage, documentPart: string): W
     visited.add(partPath);
     const root = readSourcesRoot(pkg, partPath);
     if (!root) continue;
-    stores.push({ partPath, styleName: getOoxmlAttribute(root, '', 'StyleName'),
-      selectedStyle: getOoxmlAttribute(root, '', 'SelectedStyle'), styleUri: getOoxmlAttribute(root, '', 'URI') });
+    stores.push({ partPath, ...optionalField('styleName', getOoxmlAttribute(root, '', 'StyleName')),
+      ...optionalField('selectedStyle', getOoxmlAttribute(root, '', 'SelectedStyle')), ...optionalField('styleUri', getOoxmlAttribute(root, '', 'URI')) });
     for (const element of childOoxmlElements(root, root.name.namespaceUri, 'Source')) {
       const source = projectSource(element, partPath);
       if (!source) continue;
@@ -115,7 +116,7 @@ export function parseWordBibliography(pkg: WordPackage, documentPart: string): W
   if (!stores.length) return undefined;
   const styles = new Set(stores.map(supportedStyle));
   return { stores, sources, ambiguousTags: [...tags].filter(([, count]) => count > 1).map(([tag]) => tag),
-    style: styles.size === 1 ? [...styles][0] : undefined };
+    ...optionalField('style', styles.size === 1 ? [...styles][0] : undefined) };
 }
 
 export function isWordBibliographyStyle(value: unknown): value is WordBibliographyStyle {

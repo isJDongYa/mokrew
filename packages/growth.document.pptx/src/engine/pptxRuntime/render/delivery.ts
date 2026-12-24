@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import type { PptxDeliveryFormat } from '../ast/deliveryFormat.js';
 import { selectSlideByIdOrPage } from '../ast/agentView.js';
 import { inspectPptxQuality, qualityCodes } from '../ast/quality.js';
@@ -142,7 +142,7 @@ export function deliveryReport(source: Source, saved: Source, options: RenderOpt
       if (coverage.truncated) observed({ ...address, code: 'incomplete', reason: 'overlap-limit', severity: 'warning' });
       measured++;
       for (const line of boxes) {
-        const target = { ...address, shapeId: line.shapeId, cellId: line.cellId, inherited: line.inherited };
+        const target = { ...address, shapeId: line.shapeId, ...optionalField('cellId', line.cellId), inherited: line.inherited };
         if (!line.measured) observed({ ...target, code: 'unsupported-font', severity: 'warning' });
         if (line.overflow.x || line.overflow.y || line.clippedRanges.length) {
           observed({ ...target, code: 'text-overflow', severity: line.clippedRanges.length ? 'error' : 'warning',

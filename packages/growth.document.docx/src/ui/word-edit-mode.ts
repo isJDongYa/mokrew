@@ -16,7 +16,7 @@ export type WordViewportAnchor = { id: string; offset: number; top: number };
 export function createWordEditMode(context: WordEditingContext, wordEditing: ReturnType<typeof createWordEditing>, ops: {
   mode: HTMLButtonElement;
   anchor(): WordViewportAnchor | undefined;
-  readonly bodyRange?: WordHistorySelection;
+  readonly bodyRange: WordHistorySelection | undefined;
   leaveStory(anchor: WordViewportAnchor | undefined): void;
 }) {
   const { documentRoot, wordEditable, currentWordRange } = context;
@@ -86,6 +86,7 @@ export function createWordEditMode(context: WordEditingContext, wordEditing: Ret
             documentRoot.removeAttribute('spellcheck');
           }
         };
+        return undefined;
       };
     };
   }

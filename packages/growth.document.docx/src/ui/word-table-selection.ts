@@ -107,6 +107,7 @@ export function retainedWordCells(range: WordCellRange, table: Fields | undefine
     for (const cell of records(row.cells)) missing.delete(stringValue(cell.id));
     if (!missing.size) return range;
   }
+  return undefined;
 }
 
 function selectedCellIds(root: HTMLElement, table: Fields, range: WordCellRange) {
@@ -119,6 +120,7 @@ function selectedCellIds(root: HTMLElement, table: Fields, range: WordCellRange)
 export function clearWordTableSelection(root: HTMLElement, table: Fields, range: WordCellRange, word: Fields) {
   const ids = selectedCellIds(root, table, range);
   if (ids) return wordCellClearPlan(word, table, ids);
+  return undefined;
 }
 
 export function wordCellClearPlan(word: Fields, table: Fields, ids: ReadonlySet<string>):
@@ -151,6 +153,7 @@ export function wordCellClearPlan(word: Fields, table: Fields, ids: ReadonlySet<
   }
   if (remaining.size) return { blocked };
   if (ranges.length) return { command: { kind: 'word.replaceFoundRanges', replacement: '', ranges, keepEmptyFormat: true } };
+  return undefined;
 }
 
 // Pick only visible logical cells, then read their values from the AST. The
@@ -223,6 +226,7 @@ export function wordAdjacentTableCell(cells: HTMLTableCellElement[], rowIds: rea
     const candidate = overlapping.find(({ cell, row }) => row <= index && row + cell.rowSpan > index);
     if (candidate) return candidate.cell;
   }
+  return undefined;
 }
 
 export function wordCellRange(first?: HTMLTableCellElement, last?: HTMLTableCellElement, includeSingle = false): WordCellRange | undefined {
@@ -231,6 +235,7 @@ export function wordCellRange(first?: HTMLTableCellElement, last?: HTMLTableCell
   const startCellId = first.dataset.wordCell;
   const endCellId = last.dataset.wordCell;
   if (startCellId && endCellId) return { startCellId, endCellId };
+  return undefined;
 }
 
 export function paintWordCellRange(root: HTMLElement, range?: WordCellRange): void {

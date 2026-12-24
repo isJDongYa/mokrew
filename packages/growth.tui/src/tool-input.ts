@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { finite, isList } from '@mokrew/contracts/field-values';
+import { optionalField, finite, isList } from '@mokrew/contracts/field-values';
 import { obj, type Obj } from '@mokrew/contracts/json-values';
 import type { Snapshot } from '@mokrew/workbench/workbench-ui';
 import type { Field, SettingsHost } from './settings.js';
@@ -31,7 +31,7 @@ export function showToolInput(host: SettingsHost & { showText(title: string, lin
       const choices = isList(field.enum) ? field.enum : field.type === 'boolean' ? [true, false] : undefined;
       fields.push({ id, label: String(field.title ?? id) + (required.has(id) ? ' *' : '') + (field.type === 'array' ? ' (JSON)' : ''),
         value: field.default === undefined ? '' : isList(field.default) ? JSON.stringify(field.default) : String(field.default),
-        options: choices?.map(option => ({ value: String(option), label: String(option) })) });
+        ...optionalField('options', choices?.map(option => ({ value: String(option), label: String(option) }))) });
     }
     host.form({ title, fields, save: values => {
       const content = Object.fromEntries(properties.flatMap<[string, string | number | boolean | unknown[]]>(([key, value]) => {
@@ -49,6 +49,7 @@ export function showToolInput(host: SettingsHost & { showText(title: string, lin
       }));
       return resolve('accept', content);
     } });
+    return undefined;
   };
   host.menu(title, [
     ...[request.message, request.url].filter((label): label is string => !!label).map((label, index) => ({ id: 'description:' + index, label, disabled: true, use() {} })),

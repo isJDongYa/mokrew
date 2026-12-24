@@ -48,4 +48,5 @@ export function wrappedPptxTransition(root: Element): Container<Element> | undef
   const ancestors = node && candidates.get(node);
   const parent = ancestors?.at(-1);
   if (node && ancestors && parent) return { node, ancestors, parent };
+  return undefined;
 }

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { pdfStructureInclusionRules } from './pdfStructureInclusionRules.js';
 import { isStandardPdfStructureRole } from './pdfStructureRoles.js';
 
@@ -73,14 +74,14 @@ export function inspectPdfStructureHierarchy(tree: { elements: StructureElement[
       if (kid.kind !== 'element') return { role: contentItem };
       const element = kid.ref ? byRef.get(kid.ref) : inlineByParent.get(parent)?.[inlineIndex++];
       const role = element && roles.get(element.id);
-      return { role: role ?? unknown, id: element?.id };
+      return { role: role ?? unknown, ...optionalField('id', element?.id) };
     });
   };
   const children = new Map(elements.map(element => [element.id, childrenOf(element.id, element.kids)]));
   const top = childrenOf(root, tree?.topLevelKids ?? []);
   const topDocument = elements.find(element => element.id === top[0]?.id);
   if (top.length !== 1 || top[0]?.role !== 'Document' || topDocument?.effectiveRole?.namespace?.standard !== 'PDF2.0') {
-    issues.push({ parent:root, child:top[0]?.role, childId:top[0]?.id, reason:'quantity' });
+    issues.push({ parent:root, ...optionalField('child', top[0]?.role), ...optionalField('childId', top[0]?.id), reason:'quantity' });
   }
 
   function inheritedChildren(kids: Child[], remainingDepth: number, visited: Set<string>): Child[] {
@@ -111,12 +112,12 @@ export function inspectPdfStructureHierarchy(tree: { elements: StructureElement[
     const actualKids = children.get(parentId) ?? [];
     for (const child of actualKids) {
       if (child.role === unknown) {
-        manual.push({ parent, parentId, childId:child.id, reason:'namespace' });
+        manual.push({ parent, parentId, ...optionalField('childId', child.id), reason:'namespace' });
         continue;
       }
       if (child.role === 'MathML' && parent === 'Formula') continue;
       if (!declaredRules?.has(child.role)) {
-        issues.push({ parent, child:child.role, parentId, childId:child.id, reason:'parent' });
+        issues.push({ parent, child:child.role, parentId, ...optionalField('childId', child.id), reason:'parent' });
       }
     }
     if (transparent.has(parent)) continue;
@@ -128,7 +129,7 @@ export function inspectPdfStructureHierarchy(tree: { elements: StructureElement[
       const kind = declaredRules?.get(child.role);
       const count = (counts.get(child.role) ?? 0) + 1;
       counts.set(child.role, count);
-      const location = { parent, child:child.role, parentId, childId:child.id };
+      const location = { parent, child:child.role, parentId, ...optionalField('childId', child.id) };
       if (kind === 'once' && count > 1 || child.role === 'Caption' && count > 1 && kind === 'grouped') {
         issues.push({ ...location, reason:'quantity' });
       } else if (kind === 'grouped' && !grouped) {

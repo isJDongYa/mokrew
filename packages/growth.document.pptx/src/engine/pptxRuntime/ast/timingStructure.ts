@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { effectivePptxSlideTransition } from './transitionMarkup.js';
 import { effectivePptxTimingAttributes, type PptxTimingValues } from './timingDefaults.js';
@@ -45,7 +46,7 @@ const drawingChildren: Readonly<Record<string, Readonly<Record<string, string>>>
 export type TimingSlide = {
   readonly partPath: string;
   readonly timingPrefix?: string;
-  readonly activeTiming?: XmlElement;
+  readonly activeTiming?: import('../presentationTypes.js').PresentationSlide['activeTiming'];
   readonly transitionMarkup?: import('./transitionMarkup.js').TransitionMarkup;
 };
 
@@ -107,7 +108,7 @@ function parseTimingNode(node: XmlElement, nativeType: string, parentType: strin
   const effectiveAttributes = effectivePptxTimingAttributes(nativeType, node.attributes);
   return {
     ...(effectiveAttributes ? { effectiveAttributes } : {}),
-    kind: nativeType, name: node.name, parentType, partPath, path, children,
+    kind: nativeType, name: node.name, ...optionalField('parentType', parentType), partPath, path, children,
     attributes: node.attributes.filter(({ name }) => name.namespaceUri !== OOXML_NAMESPACE.xmlns),
     ...(text.trim() ? { text } : {}),
   };

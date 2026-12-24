@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, isList } from '@mokrew/contracts/field-values';
 import type {
   PdfOptionalContentConfigSnapshot, PdfOptionalContentGroupSnapshot,
   PdfOptionalContentMembershipSnapshot, PdfOptionalContentSnapshot,
@@ -20,9 +20,9 @@ import {pdfProcessingStep} from './pdfProcessingSteps.js';
 import { pdfArrayValue, pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfRef, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureNameArrayOrSingle, pdfStructureOcgRefIds, pdfStructureRefKey, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue, } from './pdfDocumentStructureHelpers.js';
-function compactObject<T extends Record<string, unknown>>(value: T): T | undefined {
+function compactObject<T extends Record<string, unknown>>(value: T) {
     return Object.values(value).some((entry) => (isList(entry) ? entry.length > 0 : typeof entry !== 'undefined'))
-        ? value
+        ? omitUndefined(value)
         : undefined;
 }
 function resolvedDictEntry(document: PdfDocumentModel, dict: PdfDictValue, key: string) {
@@ -59,10 +59,10 @@ function extractOptionalContentUsage(document: PdfDocumentModel, group: PdfDictV
     const user = resolvedDictEntry(document, usage, 'User');
     const pageElement = resolvedDictEntry(document, usage, 'PageElement');
     return compactObject({
-        creatorInfo: creatorInfo ? compactObject({
-            creator: pdfStructureStringValue(creatorInfo.entries.Creator),
+        ...optionalField('creatorInfo', creatorInfo ? compactObject({
+            ...optionalField('creator', pdfStructureStringValue(creatorInfo.entries.Creator)),
             subtype: pdfNameValue(creatorInfo.entries.Subtype) ?? undefined,
-        }) : undefined,
+        }) : undefined),
         language: language ? compactObject({
             lang: pdfStructureStringValue(language.entries.Lang),
             preferred: preferredLanguage === 'ON' ? true : preferredLanguage === 'OFF' ? false
@@ -98,7 +98,7 @@ function extractUsageApplications(document: PdfDocumentModel, value: PdfValue | 
             return [];
         }
         const snapshot = compactObject({
-            event: pdfNameValue(application.entries.Event) ?? undefined,
+            ...optionalField('event', pdfNameValue(application.entries.Event) ?? undefined),
             categories: pdfStructureNameArrayOrSingle(application.entries.Category),
             groups: ocgRefIdsFromValue(document, application.entries.OCGs),
         });

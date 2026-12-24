@@ -29,7 +29,7 @@ export function useConventionalPaths(entries: Map<string, Uint8Array>, plan: rea
   }
   const existing = new Set(Array.from(entries.keys(), name => name.toLowerCase()));
   const overrides: Record<string,string | null> = pptxDictionary();
-  const current = model.contentTypes.overrides as Record<string, string>;
+  const current = model.contentTypes.overrides;
   const names = new Map(Object.keys(current).map(part => [part.toLowerCase(), part]));
   for (const [from,to] of moved) {
     const bytes = entries.get(from);

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { getOoxmlAttribute, OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
 
 export type WordFieldElement = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
@@ -46,7 +47,7 @@ const emptyScan:Scan={fields:[],issues:[],hiddenText:new Set<WordFieldElement>()
 function unclosed(scan:Scan,field:Pending) {
   const index=field.instructionParts.every(p=>p.kind!=='complex')
     && /^\s*INDEX(?:\s|$)/iu.test(field.instructionParts.map(wordFieldText).join(''));
-  scan.issues.push({reason:'unclosed-begin',ordinal:scan.ordinals.get(field.begin),...(index?{command:'INDEX' as const}:{})});
+  scan.issues.push({reason:'unclosed-begin',...optionalField('ordinal', scan.ordinals.get(field.begin)),...(index?{command:'INDEX' as const}:{})});
   // An unfinished instruction must not hide all the following body text.
   for(const {target,node} of field.suppressed??[])target.delete(node);
 }
@@ -154,7 +155,7 @@ export function scanWordParagraphFields(paragraph: WordFieldElement, includeElem
         } else if (marker === 'separate' && current) {
           if (current.separate) {
             current.preserveReason='field-invalid-boundary';
-            issues.push({reason:'duplicate-separate',ordinal:ordinals.get(node)});
+            issues.push({reason:'duplicate-separate',...optionalField('ordinal', ordinals.get(node))});
           } else current.separate = node;
           if (deleted) current.preserveReason ??= 'field-deleted';
           current.boundaries.push(node);
@@ -166,7 +167,7 @@ export function scanWordParagraphFields(paragraph: WordFieldElement, includeElem
         } else if (marker === 'end' && current) {
           stack.pop();
           if (!current.instructionParts.some(part => part.kind === 'complex' || wordFieldText(part).trim())) {
-            issues.push({reason:'missing-instruction',ordinal:ordinals.get(node)});
+            issues.push({reason:'missing-instruction',...optionalField('ordinal', ordinals.get(node))});
             continue;
           }
           const finished: ComplexField = { ...current, endParagraph:paragraph, end: node,
@@ -189,7 +190,7 @@ export function scanWordParagraphFields(paragraph: WordFieldElement, includeElem
             complex.push(finished);
             completion.set(finished.begin, completion.size);
           }
-        } else issues.push({reason:'unmatched-'+(marker==='separate'||marker==='end'?marker:'marker'),ordinal:ordinals.get(node)});
+        } else issues.push({reason:'unmatched-'+(marker==='separate'||marker==='end'?marker:'marker'),...optionalField('ordinal', ordinals.get(node))});
       } else if ((kind === 'instrText' || kind === 'delInstrText') && current && !current.separate && !simpleParent) {
         if (deleted || kind==='delInstrText') current.preserveReason ??= 'field-deleted';
         current.instructionParts.push(node);

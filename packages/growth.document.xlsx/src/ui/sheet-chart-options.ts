@@ -239,7 +239,7 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       if(legend.value!==oldPosition)changes.push({kind:'setChartLegend',position:legend.value});
       if(!labels.disabled&&changeLabels)changes.push(...series.map(s=>({kind:'setChartDataLabels',seriesIndex:s.index,position:'ctr',
         showValue:labels.checked,showCategory:object(s.dataLabels).showCategory===true})));
-      const side=({b:'bottom',r:'right',t:'top',l:'left'} as Record<string,string>)[legend.value];
+      const side=({b:'bottom',r:'right',t:'top',l:'left'})[legend.value];
       render({...mapSeries(s=>!changeLabels?s:{...s,dataLabels:{...object(s.dataLabels),showValue:labels.checked,position:'ctr'}}),
         ...previewLayout(elementChanges),title:heading.value,seriesLegend:!!side,legend:side?{position:side}:undefined});
     };
@@ -347,7 +347,6 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
   workspace.append(panel);
   cancel.focus({preventScroll:true});
 }
-
 
 const subtypes:Record<string,[string,string,string][]>={
     bar:[['clustered','簇状柱形图','Clustered'],['stacked','堆积柱形图','Stacked'],['percentStacked','百分比堆积柱形图','100% stacked']],
@@ -604,7 +603,7 @@ export function changeChartGallery(tools:OfficeTools,anchor:HTMLElement,chart:Fi
       kind!=='scatter'||series.every(s=>isList(s.rawCategories)&&s.rawCategories.some(n=>typeof n==='number')&&s.rawCategories.every(n=>n==null||typeof n==='number'));
     save.disabled=!valid;
     note.textContent=valid?'':kind==='scatter'?label('散点图需要数值分类。','Scatter requires numeric categories.'):
-      label('此类型所需系列数为 ','Required number of series ')+({pie:1,combo:2,stock:3} as Record<string,number>)[kind];
+      label('此类型所需系列数为 ','Required number of series ')+({pie:1,combo:2,stock:3})[kind];
     const projected=kind==='combo'?[{type:'bar',series:series.slice(0,1)},{type:'line',series:series.slice(1)}]:
       [{type:kind==='horizontalBar'?'bar':kind,direction:kind==='horizontalBar'?'bar':'col',...settings(),
         series:kind==='scatter'?series.map(s=>({...s,xValues:s.categories,yValues:s.values})):series}];

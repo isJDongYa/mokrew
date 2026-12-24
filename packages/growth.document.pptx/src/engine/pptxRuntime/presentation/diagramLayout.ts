@@ -11,10 +11,7 @@
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { attribute, elementChildrenInNamespace } from './editorXmlSupport.js';
 
-type Element = {
-  name: { namespaceUri: string; localName: string };
-  attributes: { name: { namespaceUri: string; localName: string }; value: string }[];
-};
+type Element = OoxmlXmlElement;
 type Fields = Readonly<Record<string, string | undefined>>;
 type LayoutTree = {
   readonly kind: string;
@@ -61,8 +58,8 @@ domain('off', 'ctr off');
 domain('hierAlign', 'tL tR tCtrCh tCtrDes bL bR bCtrCh bCtrDes lT lB lCtrCh lCtrDes rT rB rCtrCh rCtrDes');
 
 function parameter(node: Element) {
-  const type: string | undefined = attribute(node as OoxmlXmlElement, 'type');
-  const value: string | undefined = attribute(node as OoxmlXmlElement, 'val');
+  const type: string | undefined = attribute(node, 'type');
+  const value: string | undefined = attribute(node, 'val');
   const key = type?.trim() ?? '';
   const allowed = parameterValues.get(key);
   const token = value?.trim() ?? '';
@@ -77,7 +74,7 @@ const constraintDefaults = { ...ruleDefaults, refType: 'none', refFor: 'self', r
 const nested = new Set(['layoutNode', 'forEach', 'choose', 'if', 'else']);
 const attributes = (node: Element): Fields => Object.freeze(Object.fromEntries(
   node.attributes.filter(item => item.name.namespaceUri === '').map(item => [item.name.localName, item.value])));
-const children = (node: Element, name?: string): Element[] => elementChildrenInNamespace(node as OoxmlXmlElement, name, node.name.namespaceUri);
+const children = (node: Element, name?: string): Element[] => elementChildrenInNamespace(node, name, node.name.namespaceUri);
 
 export function readPptxDiagramLayout(node: Element | undefined, depth = 0): LayoutTree | undefined {
   if (!node || depth > 40) return undefined;
@@ -86,7 +83,7 @@ export function readPptxDiagramLayout(node: Element | undefined, depth = 0): Lay
   const group = (name: string, tag: string, defaults: Fields) => Object.freeze(children(node, name)
     .flatMap(list => children(list, tag).map(item => Object.freeze({ ...defaults, ...attributes(item) }))));
   const algorithms = children(node, 'alg').map(algorithm => Object.freeze({
-    type: attribute(algorithm as OoxmlXmlElement, 'type'),
+    type: attribute(algorithm, 'type'),
     parameters: Object.freeze(children(algorithm, 'param').map(parameter)),
   }));
   const shapes = children(node, 'shape').map(shape => Object.freeze({
@@ -96,7 +93,7 @@ export function readPptxDiagramLayout(node: Element | undefined, depth = 0): Lay
   const subtree = children(node).filter(child => nested.has(child.name.localName))
     .map(child => readPptxDiagramLayout(child, depth + 1)).filter((child): child is LayoutTree => !!child);
   return Object.freeze({
-    kind, name: attribute(node as OoxmlXmlElement, 'name'), attributes: fields,
+    kind, name: attribute(node, 'name'), attributes: fields,
     ...(kind === 'forEach' || kind === 'if' ? { iterator: Object.freeze({ ...iteratorDefaults, ...fields }) } : {}),
     presentationOf: Object.freeze(children(node, 'presOf').map(item => Object.freeze({ ...iteratorDefaults, ...attributes(item) }))),
     constraints: group('constrLst', 'constr', constraintDefaults), rules: group('ruleLst', 'rule', ruleDefaults),

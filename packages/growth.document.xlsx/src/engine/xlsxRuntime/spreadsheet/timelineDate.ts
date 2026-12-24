@@ -22,4 +22,5 @@ export function timelineSourceKey(source:Source) {
   const fold=(raw:unknown)=>String(raw??'').toUpperCase();
   if(source.definedName)return 'table:'+fold(source.definedName);
   if(source.sheetName&&source.reference)return 'range:'+fold(source.sheetName)+'!'+fold(source.reference).replaceAll('$','');
+  return undefined;
 }

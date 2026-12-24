@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { numbers } from '@mokrew/contracts/field-values';
+import { optionalField, numbers } from '@mokrew/contracts/field-values';
 import {usesPdfMember} from '../document/pdfFieldUse.js';
 import {createHash} from 'node:crypto';
 import {decodePdfStreamData} from '../filters/pdfFilters.js';
@@ -89,9 +89,9 @@ export function pdfModelRenderMode(document:ReaderDocument,value:ReaderObject):M
         return pdfNameValue(space)==='DeviceRGB' ? componentColor(color) : undefined;
     };
     const opacity=source.number('O'), crease=source.number('CV');
-    return compact({type,edgeColor:usesPdfMember('renderMode','AC',source.get)?rgb('AC'):undefined,faceColor:rgb('FC'),
-        opacity:opacity!==undefined && opacity>=0 && opacity<=1 ? opacity : undefined,
-        crease:crease!==undefined && crease>=0 && crease<=180 ? crease : undefined});
+    return compact({type,...optionalField('edgeColor', usesPdfMember('renderMode','AC',source.get)?rgb('AC'):undefined),...optionalField('faceColor', rgb('FC')),
+        ...(opacity!==undefined && opacity>=0 && opacity<=1 ? { opacity: opacity } : {}),
+        ...(crease!==undefined && crease>=0 && crease<=180 ? { crease: crease } : {})});
 }
 
 export function pdfModelMeasures(document:ReaderDocument,value:ReaderObject):ModelMeasure[]|undefined {
@@ -103,13 +103,13 @@ export function pdfModelMeasures(document:ReaderDocument,value:ReaderObject):Mod
         const anchor1=entry.vector('A1'), anchor2=entry.vector('A2'), textPosition=entry.vector('TP');
         if (!type || !['LD3','PD3','AD3','RD3','3DC'].includes(type) || !anchor1 || !textPosition || type!=='3DC' && !anchor2) return [];
         const precision=entry.number('P'), size=entry.number('TS'), extension=entry.number('EL');
-        return [compact<ModelMeasure>({type,objectRef:reference(raw) ?? undefined,label:entry.text('TRL'),anchor1,anchor2,anchor3:entry.vector('A3'),anchor4:entry.vector('A4'),
-            anchorNormal:entry.vector('AP'),direction1:entry.vector('D1'),direction2:entry.vector('D2'),
-            node1:entry.text('N1'),node2:entry.text('N2'),textPosition,textX:entry.vector('TX'),textY:entry.vector('TY'),
+        return [compact<ModelMeasure>({type,...optionalField('objectRef', reference(raw) ?? undefined),...optionalField('label', entry.text('TRL')),anchor1,...(anchor2 !== undefined && { anchor2 }),...optionalField('anchor3', entry.vector('A3')),...optionalField('anchor4', entry.vector('A4')),
+            ...optionalField('anchorNormal', entry.vector('AP')),...optionalField('direction1', entry.vector('D1')),...optionalField('direction2', entry.vector('D2')),
+            ...optionalField('node1', entry.text('N1')),...optionalField('node2', entry.text('N2')),textPosition,...optionalField('textX', entry.vector('TX')),...optionalField('textY', entry.vector('TY')),
             textSize:size!==undefined && size>0 ? Math.min(size,144) : 12,color:componentColor(entry.list('C',4))??[1,1,1],
-            value:entry.number('V'),units:entry.text('U'),precision:precision!==undefined && Number.isSafeInteger(precision) && precision>=0
-                ? Math.min(precision,12) : 3,suffix:entry.text('UT'),extensionLength:extension!==undefined && extension>=0 ? Math.min(extension,8192) : 60,
-            degrees:entry.get('DR')!==false,radius:entry.get('R')!==false,showCircle:entry.get('SC')===true,projectionRef:entry.ref('S') ?? undefined})];
+            ...optionalField('value', entry.number('V')),...optionalField('units', entry.text('U')),precision:precision!==undefined && Number.isSafeInteger(precision) && precision>=0
+                ? Math.min(precision,12) : 3,...optionalField('suffix', entry.text('UT')),extensionLength:extension!==undefined && extension>=0 ? Math.min(extension,8192) : 60,
+            degrees:entry.get('DR')!==false,radius:entry.get('R')!==false,showCircle:entry.get('SC')===true,...optionalField('projectionRef', entry.ref('S') ?? undefined)})];
     });
 }
 

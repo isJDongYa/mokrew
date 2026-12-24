@@ -186,6 +186,7 @@ export function wordPdfControls(title:Localize,source:string,scope:HTMLSelectEle
       const a=start.valueAsNumber,b=end.valueAsNumber;
       if(Number.isInteger(a)&&Number.isInteger(b)&&a>=1&&b>=a&&b<=count)
         return Array.from({length:b-a+1},(_,i)=>a+i);
+      return undefined;
     },
     decorate(pages:WordPrintPaper[]){
       for(const {node} of pages){

@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { cloneWordElement } from './word-dom.js';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import { scrollWordPaperEdge } from './word-paper-edge-scroll.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -187,6 +187,7 @@ export function mountWordTableHandles(root: HTMLElement, signal: AbortSignal, op
     });
     const first = cells[0], last = cells.at(-1);
     if (first && last) return { cell: hit ?? first, first, last, column: logical };
+    return undefined;
   }
 
   function selectBand(table: HTMLTableElement, x: number, y: number, axis: 'row' | 'column', anchor?: Band): Band | undefined {
@@ -198,7 +199,7 @@ export function mountWordTableHandles(root: HTMLElement, signal: AbortSignal, op
       : (target.column ?? 0) < (original.column ?? 0);
     const range = wordCellRange(backward ? target.first : original.first, backward ? original.last : target.last, true);
     if (range) options.select(target.cell, axis === 'column' && original.column === target.column
-      ? { ...range, gridColumn: target.column } : range);
+      ? omitUndefined({ ...range, gridColumn: target.column }) : range);
     return original;
   }
   function start(event: PointerEvent): void {

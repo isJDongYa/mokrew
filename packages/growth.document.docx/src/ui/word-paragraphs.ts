@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { nativeWordIdValue } from '@mokrew/docx-shared/positions';
-import { itemAt, records as list, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, records as list, type Fields } from '@mokrew/contracts/field-values';
 import type { WordHistorySelection } from './word-paper-input.js';
 import type { WordPageStory } from './word-page-story.js';
 import { isWordTextEditable } from './word-format-controls.js';
@@ -23,7 +23,7 @@ export type WordParagraphIndex = {
 };
 
 export function wordParagraphSelection(paragraphId: string, start: number, end: number, repeatedOnPage?: number): WordHistorySelection {
-  return { start: { paragraphId, offset: start, repeatedOnPage }, end: { paragraphId, offset: end, repeatedOnPage } };
+  return { start: { paragraphId, offset: start, ...optionalField('repeatedOnPage', repeatedOnPage) }, end: { paragraphId, offset: end, ...optionalField('repeatedOnPage', repeatedOnPage) } };
 }
 
 export function wordBoxParagraphId(drawingId: string, index: number): string {
@@ -51,6 +51,7 @@ export function wordBodySiblings(blocks: Fields[], id: string): Fields[] | undef
       if (candidate) return candidate;
     }
   }
+  return undefined;
 }
 
 export const wordClipboardText = (item: Fields | undefined) =>

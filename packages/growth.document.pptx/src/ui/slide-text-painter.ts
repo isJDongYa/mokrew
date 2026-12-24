@@ -116,7 +116,7 @@ export function paintSlideText(page: SlideTextPage, drawing: TextShape) {
   }
   for (const [side, fallback] of [['Top', 3.6], ['Right', 7.2], ['Bottom', 3.6], ['Left', 7.2]] as const) {
     const inset = layout[side.toLowerCase() + 'Inset'];
-    textBox.style['padding' + side as 'paddingTop' | 'paddingRight' | 'paddingBottom' | 'paddingLeft'] =
+    textBox.style[`padding${side}`] =
       pointSize(typeof inset === 'number' ? inset : fallback);
   }
   const paragraphTabs = new Map<Element, SlideTabLayout>();
@@ -426,7 +426,7 @@ export function paintSlideTable(page: SlideTextPage, drawing: Shape & { inherite
     const totalWidth = columnWidths.reduce((sum, value) => sum + value, 0);
     const totalHeight = rowHeights.reduce((sum, value) => sum + value, 0);
     for (const [index, col] of [...structure.children].entries())
-      (col as HTMLElement).style.width = itemAt(columnWidths, index) / totalWidth * 100 + '%';
+      if (col instanceof HTMLTableColElement) col.style.width = itemAt(columnWidths, index) / totalWidth * 100 + '%';
     for (const [index, row] of [...table.rows].entries()) row.style.height = itemAt(rowHeights, index) / totalHeight * 100 + '%';
     appearance.setTracks(columnWidths, rowHeights);
   }

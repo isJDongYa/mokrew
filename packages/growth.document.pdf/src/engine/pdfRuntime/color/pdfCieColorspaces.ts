@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import type { PdfColorContext, PdfColorDict, PdfImageColorSpace } from '../pdfTypes.js';
 import { pdfDictFromValue as dictFromValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue as streamFromResolved, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfName, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -83,9 +84,9 @@ export function resolvePdfCieImageColorSpace(context: PdfColorContext, resolved:
     const ref=isPdfRef(resolved[1])?resolved[1]:undefined;
     const parsedComponents = numericValue(dictValue(context,profile?.dict,'N'));
     let rejectedAlternate: PdfImageColorSpace['kind'] | undefined;
-    const warn=(reason: string,alternate: PdfImageColorSpace | null)=>context.environmentBonds?.pdfColorFallback?.({
+    const warn=(reason: string,alternate: PdfImageColorSpace | null)=>context.environmentBonds?.pdfColorFallback?.(omitUndefined({
         ref,reason,alternate:alternate?.kind,intent:context.renderingIntent,rejectedAlternate,
-    });
+    }));
     if (!profile || parsedComponents==null || ![1, 3, 4].includes(parsedComponents)) {
         const alternate=profile?.dict.entries.Alternate ? resolveAlternate(profile.dict.entries.Alternate) : null;
         warn(profile?'invalid-components':'missing-profile',alternate);

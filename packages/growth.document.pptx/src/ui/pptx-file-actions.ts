@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { createDocumentFile } from '@mokrew/workbench/ui/panel-tools';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
@@ -53,8 +53,8 @@ export function pptxFileActions(app:Workbench,tab:Tab,source:Source,
     readOnly.type='checkbox';
     readOnly.checked=defaultReadOnly;
     let selected='';
-    openPathPicker(app, {kind:'file',title:label,accept:app.tr('confirm'),workspace,
-      extra:mode?field(local('只读打开','Open read-only'),readOnly):undefined,
+    openPathPicker(app, {kind:'file',title:label,accept:app.tr('confirm'),...optionalField('workspace', workspace),
+      ...optionalField('extra', mode?field(local('只读打开','Open read-only'),readOnly):undefined),
       async confirm([path]) {
         if (mode && !/\.pptx$/iu.test(path)) throw new Error(local('请选择 .pptx 演示文稿','Choose a .pptx presentation'));
         if (!mode && !/\.(?:pptx|potx)$/iu.test(path)) throw new Error(local('请选择 .potx 模板或 .pptx 演示文稿','Choose a .potx template or .pptx presentation'));
@@ -76,7 +76,7 @@ export function pptxFileActions(app:Workbench,tab:Tab,source:Source,
   const save=(from?:Source,template?:string)=>{
     let created='';
     openPathPicker(app, {kind:'save',title:from&&!template?copyLabel:createLabel,accept:app.tr('save'),
-      path:source.path,workspace,name:from&&!template?source.name.replace(/\.(?:pptx|potx|ppsx)$/iu,local('-副本.pptx','-copy.pptx')):local('新演示文稿.pptx','Presentation.pptx'),
+      ...optionalField('path', source.path),...optionalField('workspace', workspace),name:from&&!template?source.name.replace(/\.(?:pptx|potx|ppsx)$/iu,local('-副本.pptx','-copy.pptx')):local('新演示文稿.pptx','Presentation.pptx'),
       async confirm([name]){
         const path=presentationPath(name);
         if (!from) {

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { createSlideAnimationEditing } from './slide-animation-editing.js';
@@ -192,7 +192,7 @@ export function createSlideInspector(cursor: SlideEditorCursor, host: InspectorH
       deactivate();
       slideAnimationPaneEvents = new AbortController();
       mountSlideAnimationPane(app, inspector, item, host.animation.preview, host.animation.write, {
-        signal: AbortSignal.any([cursor.signal ?? cursor.lifetime, slideAnimationPaneEvents.signal]), active: host.animation.active,
+        signal: AbortSignal.any([cursor.signal ?? cursor.lifetime, slideAnimationPaneEvents.signal]), ...optionalField('active', host.animation.active),
         select: effect => host.animation.select(text(effect.id), text(effect.targetShapeId)),
         stopPreview: host.animation.stop,
         objects: host.showObjects,
@@ -218,7 +218,8 @@ export function createSlideInspector(cursor: SlideEditorCursor, host: InspectorH
           const slideId = text(current.id);
           const shapeId = useSelection && cursor.shapes.length === 1 ? cursor.shapes[0] : undefined;
           if (!slideId || useSelection && (!shapeId || !slideTargets(list(current.elements)).some(({ shape }) => shape.id === shapeId))) return;
-          composeSlideComment(app, event.currentTarget as HTMLElement, slideId, { shapeId }, cursor.edit);
+          if (!(event.currentTarget instanceof HTMLElement)) return;
+          composeSlideComment(app, event.currentTarget, slideId, { ...optionalField('shapeId', shapeId) }, cursor.edit);
         }, 'message-square-plus');
         const page = add(['新建页批注', 'New slide comment']);
         const object = add(['为所选对象添加批注', 'Comment on selected object'], true);

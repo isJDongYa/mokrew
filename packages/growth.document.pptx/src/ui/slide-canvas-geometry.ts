@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { button, cursor, element } from '@mokrew/workbench/ui/elements';
-import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { slideGroupTarget, slideSelectionRoots, slideShapeBounds, slideTargets, suppressSlideGestureClick } from './slide-canvas-controls.js';
@@ -103,7 +103,7 @@ export function mountSlideKeyboardNudge(signal: AbortSignal, commit: Command) {
   }, listeners);
   window.addEventListener('keydown', event => {
     if (!nudge || ['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) return;
-    if (event.key === 'Escape' && nudge.projection?.surface.contains(event.target as Node)) {
+    if (event.key === 'Escape' && event.target instanceof Node && nudge.projection?.surface.contains(event.target)) {
       finish(false);
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -211,13 +211,17 @@ export function mountSlideMove(node: HTMLElement, surface: HTMLElement, slide: F
         const h = rect.height / page.height * size.height;
         return { x: [x, x + w / 2, x + w], y: [y, y + h / 2, y + h] };
       }
-      const moving = elements.flatMap(item => {
+      type MovingShape = {
+        item: HTMLElement; key: string; edges: MoveEdges; basis: ReturnType<typeof slidePointerCoordinates>;
+        movable: boolean; translate: string; ghost: HTMLElement | undefined;
+      };
+      const moving = elements.flatMap<MovingShape>(item => {
         const key = item.dataset.slideShape;
         if (key === undefined) return [];
         const model = shapes.get(key);
         if (!model || !ids.has(key) || !canPositionOnSlide(model)) return [];
         return [{ item, key, edges: anchors(item, model), basis: slidePointerCoordinates(item.parentElement, surface),
-          movable: canMoveOnSlide(model), translate: item.style.translate, ghost: undefined as HTMLElement | undefined }];
+          movable: canMoveOnSlide(model), translate: item.style.translate, ghost: undefined }];
       });
       if (!moving.length) return;
       const movable = moving.filter(item => item.movable);
@@ -258,9 +262,9 @@ export function mountSlideMove(node: HTMLElement, surface: HTMLElement, slide: F
         };
         const selectedEdges: MoveEdges = { x: edges('x'), y: edges('y') };
         const primary = members.length > 1 ? members.find(item => item.key === selected.at(-1))?.edges : undefined;
-        const snap = slideMoveSnapping({ moving: selectedEdges, primary, peers, size: limits, scale, references: fixedAt,
+        const snap = slideMoveSnapping({ moving: selectedEdges, ...optionalField('primary', primary), peers, size: limits, scale, references: fixedAt,
           smart: settings.snapToObjects === true,
-          grid: settings.snapToGrid === true ? { x: numeric(spacing.width), y: numeric(spacing.height) } : undefined });
+          ...optionalField('grid', settings.snapToGrid === true ? { x: numeric(spacing.width), y: numeric(spacing.height) } : undefined) });
         return { selectedEdges, snap };
       }
       const copyLayout = layout(moving);
@@ -406,7 +410,7 @@ export function mountSlideMove(node: HTMLElement, surface: HTMLElement, slide: F
 }
 
 function slideCopyGhost(source: HTMLElement): HTMLElement {
-  const ghost = source.cloneNode(true) as HTMLElement;
+  const ghost = source.ownerDocument.importNode(source, true);
   const canvases = [...ghost.querySelectorAll('canvas')];
   for (const [index, original] of [...source.querySelectorAll('canvas')].entries()) {
     if (original.width && original.height) canvases[index]?.getContext('2d')?.drawImage(original, 0, 0);

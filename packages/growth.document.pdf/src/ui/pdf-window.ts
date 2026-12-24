@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import type { OfficeDisplay } from '@mokrew/document/ui/office-workbench';
-import { numeric, object, records } from '@mokrew/contracts/field-values';
+import { setOptionalField, optionalField, numeric, object, records } from '@mokrew/contracts/field-values';
 import type { createOfficeRibbon } from '@mokrew/document/ui/office-ribbon';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { updateIconButton } from '@mokrew/workbench/ui/elements';
@@ -59,7 +59,7 @@ export function createPdfWindow(session: PdfSession, controls: WindowControls, e
     if (!document || !reader) return;
     views.set(tab, {
       id:document.id, revision:document.revision, mode:document.mode, ribbon:officeRibbon.selectedTab,
-      target:selection, location:reader.location(), section:navigation.section,
+      target:selection, location:reader.location(), ...optionalField('section', navigation.section),
       filling:tools.mode.filling, search:editing.find.capture(),
     });
   }
@@ -79,7 +79,7 @@ export function createPdfWindow(session: PdfSession, controls: WindowControls, e
     tools.mode.filling = saved.filling;
     navigation.section = saved.section;
     if (sameRevision) {
-      edits.pending.location = saved.location;
+      setOptionalField(edits.pending, 'location', saved.location);
       session.focusPage(saved.location?.page ?? saved.target.page);
     }
     session.selection = sameRevision && saved.target.page === session.page ? saved.target : {page:session.page};
@@ -223,6 +223,7 @@ export function createPdfWindow(session: PdfSession, controls: WindowControls, e
     },
     commitTool(tab:string) {
       if (session.document?.mode === 'edit') return session.reader?.commitBeforeToolChange(tools.toolForTab(tab));
+      return undefined;
     },
     focusFromFile(row:HTMLElement) {
       if (!lifetime.aborted && documentRoot.isConnected && row === documentRoot.ownerDocument.activeElement

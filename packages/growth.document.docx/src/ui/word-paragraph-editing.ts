@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, object as obj, stringValue as text, records as list, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object as obj, stringValue as text, records as list, type Fields } from '@mokrew/contracts/field-values';
 import { inlineText, replaceRunText, textReplacement } from '@mokrew/document/ui/document-inline';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { wordBodySiblings, wordParagraphSelection, newWordParagraphId } from './word-paragraphs.js';
@@ -94,7 +94,7 @@ export function createWordParagraphEditing(context: WordEditingContext, proofing
         submitted = context.pending;
         return task;
       });
-    }, { ...range, insert }, { beforeInput(start,end) {
+    }, { ...range, ...optionalField('insert', insert) }, { beforeInput(start,end) {
       if (typingStarted) return;
       typingStarted = true;
       before = wordParagraphSelection(id,start,end);

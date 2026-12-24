@@ -62,7 +62,7 @@ function selected(args: Args, kind: 'frame' | 'sample', max: number) {
   return positions(many ?? [single], max);
 }
 function result(text: string, value: Record<string, unknown>, resources?: string[]): ToolResult {
-  return { ok: true, text, value, resources };
+  return { ok: true, text, value, ...(resources !== undefined && { resources }) };
 }
 function atTime(frames: Frame[], time: number) {
   let lo = 0, hi = frames.length;
@@ -105,7 +105,7 @@ export function installMediaTools(tools: Pick<ToolKit, 'register' | 'scope' | 'p
           const label = asset?.name ?? basename(path);
           const preview = resources.create(width ? label + '.png' : label, bytes, scope, kind.mime, undefined, { mediaOrigin: 'observation' });
           return { ok: true, text: asset?.name ?? path, value: { path: asset ? undefined : path, mime: kind.mime, width }, resources: [preview.id],
-            views: asset ? undefined : [{ type: 'file', resource: path, name: label }] };
+            ...(!asset && { views: [{ type: 'file', resource: path, name: label }] }) };
         }
         const { streams, format } = await decoder.probe();
         const videos = streams.filter(s => s.codec_type === 'video');
@@ -113,7 +113,7 @@ export function installMediaTools(tools: Pick<ToolKit, 'register' | 'scope' | 'p
         const filename = asset?.name ?? basename(path);
         const save = (suffix: string, bytes: Buffer, mime: string, duration?: number) => {
           context.signal.throwIfAborted();
-          return resources.create(filename + suffix, bytes, scope, mime, undefined, { mediaOrigin: 'observation', duration }).id;
+          return resources.create(filename + suffix, bytes, scope, mime, undefined, { mediaOrigin: 'observation', ...(duration !== undefined && { duration }) }).id;
         };
         const indexFrames = async (videoTrack = track) => {
           const video = videos[videoTrack];

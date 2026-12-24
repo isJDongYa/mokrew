@@ -370,11 +370,12 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
             ? encode(bitmap, item.shape, Number(dpi.value), Number(length.value), Number(quality.value), discard.checked, asset.mime)
             : data.byteLength <= limit && !discard.checked ? undefined
               : encodeToLimit(bitmap, item.shape, limit, Number(quality.value), discard.checked, asset.mime);
-          item.result = result && (result.bytes < data.byteLength || result.erase) ? result : undefined;
+          if (result && (result.bytes < data.byteLength || result.erase)) item.result = result;
+          else delete item.result;
         } finally { bitmap.close() }
       } catch {
         if (token !== generation) return;
-        item.result = undefined;
+        delete item.result;
         item.failed = true;
         item.reason = label(['无法处理此图片', 'Cannot process picture']);
         item.toggle.disabled = false;
@@ -424,7 +425,7 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
     lengthField.hidden = !byResolution || dpi.value !== '0';
     sizeField.hidden = unitField.hidden = byResolution;
     dpi.disabled = length.disabled = !byResolution;
-    for (const item of entries) item.result = undefined;
+    for (const item of entries) delete item.result;
     void calculate();
   };
   dialog.onkeydown = event => {

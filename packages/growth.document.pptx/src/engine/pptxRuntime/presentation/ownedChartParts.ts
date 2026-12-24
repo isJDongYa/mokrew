@@ -33,7 +33,7 @@ export function clonePptxOwnedChartPart(
 ) {
   const chartPart = copyPart(entries, model, sourceChartPart, 'mokrew-chart-copy-');
   const workbooks = new Map<string, string>();
-  for (const relation of pptxRelationshipsFor(model, sourceChartPart) as readonly PartRelationship[]) {
+  for (const relation of pptxRelationshipsFor(model, sourceChartPart)) {
     const target = relation.resolvedTarget;
     if (relation.targetMode !== 'Internal' || !relation.type.endsWith('/package') || !target || !entries.has(target)) continue;
     const owned = workbooks.get(target) ?? copyPart(entries, model, target, 'mokrew-chart-data-copy-');
@@ -55,7 +55,7 @@ export function isolatePptxChartWorkbook(
   if (!shared) return workbookPart;
 
   const owned = copyPart(entries, model, workbookPart, 'mokrew-chart-data-copy-');
-  const relations = (pptxRelationshipsFor(model, chartPart) as readonly PartRelationship[]).filter(relation =>
+  const relations = (pptxRelationshipsFor(model, chartPart)).filter(relation =>
     relation.targetMode === 'Internal' && relation.type.endsWith('/package') && relation.resolvedTarget === workbookPart);
   updateOoxmlRelationships(entries, chartPart, {
     upsert: relations.map(relation => ({
@@ -70,7 +70,7 @@ export function detachedPptxChartWorkbooks(
 ): string[] {
   const targets = new Set<string>();
   for (const chart of removedCharts) {
-    for (const relation of pptxRelationshipsFor(model, chart) as readonly PartRelationship[]) {
+    for (const relation of pptxRelationshipsFor(model, chart)) {
       if (relation.targetMode === 'Internal' && relation.type.endsWith('/package') && relation.resolvedTarget) {
         targets.add(relation.resolvedTarget);
       }
@@ -79,7 +79,7 @@ export function detachedPptxChartWorkbooks(
   if (!targets.size) return [];
   for (const { sourcePart, relationships } of model.relationshipSets) {
     if (removedOwners.has(sourcePart)) continue;
-    for (const relation of relationships as readonly PartRelationship[]) {
+    for (const relation of relationships) {
       if (relation.targetMode === 'Internal' && relation.resolvedTarget) targets.delete(relation.resolvedTarget);
     }
   }
@@ -87,7 +87,7 @@ export function detachedPptxChartWorkbooks(
 }
 
 function copyPart(entries: PackageEntries, model: PackageModel, sourcePart: string, stem: string): string {
-  const part = allocateSiblingPart(entries, sourcePart, stem) as string;
+  const part = allocateSiblingPart(entries, sourcePart, stem);
   const bytes = entries.get(sourcePart);
   if (!bytes) throw new Error('PPTX chart dependency is missing: ' + sourcePart);
   entries.set(part, bytes);

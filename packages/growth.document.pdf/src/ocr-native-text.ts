@@ -165,14 +165,14 @@ function nativeSpans(item:PdfText,region:Box):ExtractedSpan[] {
     const total=measured?.reduce((sum,[,step])=>sum+step,0)??0;
     if(measured && total>0) {
       // Scale the advance axis without re-scanning the whole run once per glyph.
-      const metric={...item,advances:undefined};
+      const { advances: _advances, ...metric } = item;
       let pen=0;
       for(const [glyph,step] of measured) {
         append(glyph,textBounds(metric,pen/total*text.length,(pen+step)/total*text.length));
         pen+=step;
       }
     } else {
-      const metric={...item,advances:undefined};
+      const { advances: _advances, ...metric } = item;
       for(const {segment,index} of graphemes.segment(text)) append(segment,textBounds(metric,index,index+segment.length));
     }
   }

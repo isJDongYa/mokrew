@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { setOptionalField, optionalField } from '@mokrew/contracts/field-values';
 import type { PdfGraphicsState, PdfGraphicsStateSnapshot, PdfMatrix, PdfRenderOpSnapshot } from '../pdfTypes.js';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { validPdfDashPattern } from './pdfContentOperands.js';
@@ -63,10 +64,10 @@ export function snapshotPdfGraphicsState(state: PdfGraphicsState): PdfGraphicsSt
         strokeColorSpace: state.strokeColorSpace,
         fillColorSpace: state.fillColorSpace,
         strokeColor: [...state.strokeColor],
-        strokeColorIssue:state.strokeColorIssue,
-        fillColorIssue:state.fillColorIssue,
-        strokeManagedColor: state.strokeManagedColor,
-        fillManagedColor: state.fillManagedColor,
+        ...optionalField('strokeColorIssue', state.strokeColorIssue),
+        ...optionalField('fillColorIssue', state.fillColorIssue),
+        ...optionalField('strokeManagedColor', state.strokeManagedColor),
+        ...optionalField('fillManagedColor', state.fillManagedColor),
         fillColor: [...state.fillColor],
         strokeAlpha: state.strokeAlpha,
         fillAlpha: state.fillAlpha,
@@ -95,10 +96,10 @@ export function restorePdfGraphicsState(state: PdfGraphicsState, snapshot: PdfGr
     state.strokeColorSpace = snapshot.strokeColorSpace;
     state.fillColorSpace = snapshot.fillColorSpace;
     state.strokeColor = [...snapshot.strokeColor];
-    state.strokeColorIssue=snapshot.strokeColorIssue;
-    state.fillColorIssue=snapshot.fillColorIssue;
-    state.strokeManagedColor = snapshot.strokeManagedColor;
-    state.fillManagedColor = snapshot.fillManagedColor;
+    setOptionalField(state, 'strokeColorIssue', snapshot.strokeColorIssue);
+    setOptionalField(state, 'fillColorIssue', snapshot.fillColorIssue);
+    setOptionalField(state, 'strokeManagedColor', snapshot.strokeManagedColor);
+    setOptionalField(state, 'fillManagedColor', snapshot.fillManagedColor);
     state.fillColor = [...snapshot.fillColor];
     state.strokeAlpha = snapshot.strokeAlpha;
     state.fillAlpha = snapshot.fillAlpha;

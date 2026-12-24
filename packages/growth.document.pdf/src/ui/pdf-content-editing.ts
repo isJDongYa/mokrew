@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { isBox } from '@mokrew/contracts/pdf-values';
-import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { pdfNativeEditNotice } from './pdf-inline-text.js';
 import { element } from '@mokrew/workbench/ui/elements';
@@ -133,7 +133,7 @@ export function createPdfContentEditing(session: PdfSession) {
     } : undefined;
     const {id:source,revision}=session.document;
     openSelectionReview(app,{
-      text:selected,session:session.scope.session,lifetime:session.lifetime,replace,
+      text:selected,...optionalField('session', session.scope.session),lifetime:session.lifetime,...(replace !== undefined && { replace }),
       canWrite:()=>session.document?.id===source && session.document.mode==='edit' && session.document.revision===revision,
     });
   }

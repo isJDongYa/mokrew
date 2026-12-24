@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxMetadataModel, XlsxPackageInspection, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlXmlElement, XlsxConformance, XlsxNamespaceProfile } from '@mokrew/document/opc/ooxml/index';
 import { inspectXlsxPartTree, readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
@@ -125,7 +125,7 @@ function reachableParts(entries: OoxmlArchiveEntries, model: OoxmlPackageModel, 
             }
             if (!pending.has(path)) {
                 pending.add(path);
-                parts.set(path,{path,contentType});
+                parts.set(path,{path,...optionalField('contentType', contentType)});
             }
         }
     }
@@ -198,7 +198,7 @@ function convertConsolidation(element: OoxmlXmlElement, strict: boolean) {
     const left = element.attributes.find(a=>!a.name.namespaceUri && a.name.localName==='leftLabels');
     if (strict && left) {
         const start = read(element, 'startLabels');
-        if (start===undefined) (left as { name: typeof left.name }).name = ooxmlName('','startLabels','');
+        if (start===undefined) element.attributes.splice(element.attributes.indexOf(left),1,{...left,name:ooxmlName('','startLabels','')});
         else {
             const boolean = (value: string) => {
                 if (['true','1'].includes(value.trim())) return true;
@@ -236,8 +236,13 @@ export function convertXlsxConformance(entries: Map<string, Uint8Array>, target:
     const strict = target === 'strict';
     const schemas = schemaNames(profile.conformance);
     const destination = schemaNames(target);
-    const rename = new Map([...schemas].map(([file,uri])=>[uri,destination.get(file)] as const).filter(([,uri])=>uri));
+    const rename = new Map<string,string>();
+    for (const [file,uri] of schemas) {
+        const next = destination.get(file);
+        if (next) rename.set(uri,next);
+    }
     const toRelationships = rename.get(profile.documentRelationships);
+    if (!toRelationships) throw new Error('Missing XLSX target relationship namespace');
     const issues: MigrationIssue[] = [];
     const parts = reachableParts(entries, model, profile, issues);
     const dateParts = new Set(layout.sheets.map(sheet=>sheet.partPath));
@@ -283,16 +288,16 @@ export function convertXlsxConformance(entries: Map<string, Uint8Array>, target:
                     if (element.name.localName==='dynamicFilter') convertDynamicFilter(element,ast.workbook.properties.dateSystem);
                 }
                 const name = element.name;
-                if (rename.has(name.namespaceUri)) name.namespaceUri = rename.get(name.namespaceUri) as string;
+                name.namespaceUri = rename.get(name.namespaceUri) ?? name.namespaceUri;
                 if (strict) convertStrictDrawingPercentages(element);
                 for (const attribute of element.attributes) {
                     const key = attribute.name;
-                    if (rename.has(key.namespaceUri)) key.namespaceUri = rename.get(key.namespaceUri) as string;
+                    key.namespaceUri = rename.get(key.namespaceUri) ?? key.namespaceUri;
                     if (key.namespaceUri===ns.xmlns) {
                         attribute.value = (rename.get(attribute.value) ?? attribute.value);
                     } else if (!key.namespaceUri) {
                         if (relationships && name.namespaceUri===ns.relationships && name.localName==='Relationship' && key.localName==='Type') {
-                            attribute.value = relationshipType(attribute.value,profile.documentRelationships,toRelationships as string);
+                            attribute.value = relationshipType(attribute.value,profile.documentRelationships,toRelationships);
                         } else if (name.namespaceUri===destination.get('dml-main.xsd') && name.localName==='graphicData' && key.localName==='uri') {
                             attribute.value = (rename.get(attribute.value) ?? attribute.value);
                         } else if (path===layout.workbook && element===root && key.localName==='conformance') {

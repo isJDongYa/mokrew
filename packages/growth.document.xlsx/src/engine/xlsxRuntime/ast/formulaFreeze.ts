@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetCellWritable, type SheetProtectionRanges } from '@mokrew/document/sheet-layout';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
@@ -35,7 +36,7 @@ export function planXlsxFormulaFreeze(ast:Workbook,request:DocumentFields,formul
   const values:{cell:string;value:number}[]=[];
   if(eligible.length) {
     const calculated=calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings ?? [],
-      {references:eligible.map(cell=>[id,cell.reference]),preserveUnavailable:false,skipDataTables:true,formulaEnvironment});
+      {references:eligible.map(cell=>[id,cell.reference]),preserveUnavailable:false,skipDataTables:true,...optionalField('formulaEnvironment', formulaEnvironment)});
     const unavailable=new Set(calculated.unavailable);
     for(const cell of eligible) {
       const key=id+'!'+cell.reference;

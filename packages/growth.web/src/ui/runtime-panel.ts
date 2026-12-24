@@ -160,6 +160,7 @@ export function createRuntimePanel(app: Workbench, body: HTMLElement): Panel {
     void app.ssh('connect', { host: value }).then(next => {
       if (signal.aborted && next.attempt) return app.ssh('cancel', { id: next.attempt.id }).then(() => {});
       draw(next);
+      return undefined;
     }).catch((error: unknown) => { if (!signal.aborted) feedback.textContent = inputError = errorText(error) })
       .finally(() => { busy = false; controls() });
   });

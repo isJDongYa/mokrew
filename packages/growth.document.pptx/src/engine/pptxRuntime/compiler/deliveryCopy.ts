@@ -20,12 +20,7 @@ import { discardUnreferencedPptxAssets } from './mediaResources.js';
 import { encodePptxXmlSource } from './opaqueMarkup.js';
 
 type Archive = Map<string, Uint8Array>;
-type Element = {
-  kind: string;
-  name: { namespaceUri: string; localName: string };
-  attributes: { name: { namespaceUri: string }; value: string }[];
-  children: Element[];
-};
+type Element = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 
 // Splice exact node ranges so unrelated vendor markup, prefixes and whitespace
 // survive a privacy export, including in parts containing alternate branches.
@@ -65,7 +60,7 @@ function stripNodes(entries: Archive, part: string, ids: Set<string>, fields = n
     }
     return false;
   }
-  for (const root of document.children as Element[]) if (root.kind === 'element' && remove(root, 0)) throw new Error('不能移除文档根节点。');
+  for (const root of document.children) if (root.kind === 'element' && remove(root, 0)) throw new Error('不能移除文档根节点。');
   if (!edits.length) return;
   const segments: string[] = [];
   let offset = 0;

@@ -11,7 +11,7 @@
 import type { ShowTool } from './slide-show-ink.js';
 import { menuRect } from '@mokrew/workbench/workbench';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
-import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 
 interface ShowControls {
@@ -162,7 +162,8 @@ export function slideShowNavigation(config: ShowControls) {
     const observer=new IntersectionObserver(entries=>{
       for (const entry of entries) {
         if (!entry.isIntersecting || !entry.target.isConnected) continue;
-        const node=entry.target as HTMLElement;
+        const node=entry.target;
+        if (!(node instanceof HTMLElement)) continue;
         observer.unobserve(node);
         const page=slides[Number(node.dataset.showPosition)];
         if (!page) continue;
@@ -284,7 +285,7 @@ export function slideShowNavigation(config: ShowControls) {
       if (!row.disabled) children.push(row);
     }
     screen.append(list);
-    layers.push({panel:list,anchor});
+    layers.push({panel:list,...optionalField('anchor', anchor)});
     const parent=anchor?.parentElement?.getBoundingClientRect();
     const source=anchor && parent ? { x:parent.left,y:anchor.getBoundingClientRect().top,width:parent.width,height:anchor.offsetHeight }
       : {...point,width:0,height:0};
@@ -292,7 +293,7 @@ export function slideShowNavigation(config: ShowControls) {
       {x:0,y:0,width:innerWidth,height:innerHeight},{point:!anchor,side:anchor?'right':'bottom',gap:3,padding:6});
     Object.assign(list.style,{left:area.x+'px',top:area.y+'px',maxWidth:area.width+'px',maxHeight:area.height+'px'});
     list.addEventListener('keydown',event=>{
-      const index=children.indexOf(document.activeElement as HTMLButtonElement);
+      const index=children.findIndex(node => node === document.activeElement);
       if (event.key==='Enter'||event.key===' ') {
         if (!event.repeat) children[index]?.click();
       } else if (event.key==='ArrowRight') {
@@ -319,14 +320,14 @@ export function slideShowNavigation(config: ShowControls) {
     menu(entries(point,image),point);
   }
   dialog.addEventListener('contextmenu',event=>{
-    if (!(event.target as Element).closest('.office-slide-presenter')) return;
+    if (!(event.target instanceof Element) || !event.target.closest('.office-slide-presenter')) return;
     event.preventDefault();
     open({x:event.clientX,y:event.clientY});
   });
   stage.addEventListener('contextmenu',event=>{
-    if ((event.target as Element).closest('video,audio')) return;
+    if (!(event.target instanceof Element) || event.target.closest('video,audio')) return;
     event.preventDefault();
-    const object = (event.target as Element).closest('[data-presentation-shape]');
+    const object = event.target.closest('[data-presentation-shape]');
     const image = object?.querySelector<HTMLImageElement>('img.preview-image') ?? undefined;
     open({x:event.clientX,y:event.clientY},image);
   });
@@ -340,7 +341,7 @@ export function slideShowNavigation(config: ShowControls) {
       if (key==='Escape') {event.preventDefault();dismiss(layers.length-1)}
       else if (key==='Tab' && itemAt(layers, 0).panel.getAttribute('role')==='dialog') {
         const targets=[...itemAt(layers, 0).panel.querySelectorAll<HTMLElement>('button:enabled,input:enabled')].filter(n=>!n.closest('[inert]'));
-        const index=targets.indexOf(document.activeElement as HTMLElement);
+        const index=targets.findIndex(node => node === document.activeElement);
         targets[(index+(event.shiftKey?-1:1)+targets.length)%targets.length]?.focus();
         event.preventDefault();
       }
@@ -351,7 +352,7 @@ export function slideShowNavigation(config: ShowControls) {
       if (digits) resetNumber(); else unzoom();
       return true;
     }
-    const target = event.target as Element | null;
+    const target = event.target instanceof Element ? event.target : null;
     if (event.ctrlKey||event.metaKey||event.altKey||target?.closest?.('select, input, textarea, [contenteditable=true], audio, video')) return false;
     if (event.shiftKey && key==='F10' || key==='ContextMenu') {
       event.preventDefault();
@@ -418,8 +419,8 @@ export function slideShowPause(viewport: HTMLElement, cue: HTMLMediaElement, adv
   const moving = () => viewport.getAnimations({subtree:true}).filter(item=>item.playState==='running');
   const hold = (element: HTMLMediaElement) => { media.add(element); element.pause() };
   function late(event: Event) {
-    const target = event.target as HTMLMediaElement;
-    if (frozen && ['VIDEO','AUDIO'].includes(target.tagName) && !target.paused) hold(target);
+    const target = event.target;
+    if (frozen && target instanceof HTMLMediaElement && !target.paused) hold(target);
   }
   function reset() {
     frozen=false;

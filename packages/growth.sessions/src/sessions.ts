@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList, isObject, strings, finite } from '@mokrew/contracts/field-values';
+import { omitUndefined, setOptionalField, optionalField, itemAt, isList, isObject, strings, finite } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { DiagnosticError, diagnosticMessage, rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import type { DiagnosticNotice, DiagnosticPublisher, DiagnosticReader } from '@mokrew/contracts/diagnostics';
@@ -147,6 +147,7 @@ function pendingTerminalId(call: ToolCall) {
   const summary = call.result?.summary;
   if (!call.completion && typeof summary?.runId === 'string' && terminalJobTool.test(call.name)
     && (summary.status === 'starting' || summary.status === 'running')) return summary.runId;
+  return undefined;
 }
 // A PTY cannot be reattached after a runtime restart. Older sessions may
 // already contain a final observation made by a later terminal_read.
@@ -206,7 +207,7 @@ function freshTurn(session: Session, input: Input, next: State): Turn {
   return {
     id: randomUUID(), input, stage: 'model', status: 'running',
     steps: [], supplements: [], cancelledSupplements: [], children: [],
-    model: input.model ?? selectedModel(next, session.model), startedAt: instant,
+    ...optionalField('model', input.model ?? selectedModel(next, session.model)), startedAt: instant,
   };
 }
 function receipt(next: State, requestId: string): Receipt | undefined {
@@ -242,11 +243,11 @@ function newSession(args: Record<string, unknown>, next: State, templateFor: (re
   const created = now();
   return {
     id: randomUUID(), name,
-    createdAt: created, updatedAt: created, parentId: parent?.id, workspaceId,
+    createdAt: created, updatedAt: created, ...optionalField('parentId', parent?.id), ...(workspaceId !== undefined && { workspaceId }),
     systemPrompt, promptLanguage: locale,
-    template: template ? { id: template.id, name: template.name, language: template.language, version: template.version } : undefined,
+    ...(template ? { template: omitUndefined({ id: template.id, name: template.name, language: template.language, version: template.version }) } : {}),
     permissionMode: args.permissionMode === undefined ? sessionPermissionMode(parent ?? {}) : parsePermissionMode(args.permissionMode),
-    model: parent?.model, queue: [], turns: [],
+    ...optionalField('model', parent?.model), queue: [], turns: [],
   };
 }
 
@@ -262,11 +263,19 @@ interface ModelOutput {
 type PendingStop = '停用' | '替换';
 
 function publicTurn(turn: Turn): Turn {
-  return { ...turn, steps: turn.steps.map(step => step.kind === 'assistant' ? {
-    ...step, reasoning: step.reasoning ?? reasoningFromContinuation(step.continuation), continuation: undefined,
-    // Keep the original observation intact for model history and replay.
-    tools: step.tools.map(call => call.completion ? { ...call, result: call.completion, completion: undefined } : call),
-  } : step) };
+  return { ...turn, steps: turn.steps.map(step => {
+    if (step.kind !== 'assistant') return step;
+    const { continuation, reasoning, tools, ...rest } = step;
+    return {
+      ...rest, ...optionalField('reasoning', reasoning ?? reasoningFromContinuation(continuation)),
+      // Keep the original observation intact for model history and replay.
+      tools: tools.map(call => {
+        if (!call.completion) return call;
+        const { completion, ...original } = call;
+        return { ...original, result: completion };
+      }),
+    };
+  }) };
 }
 function publicSession(value: Session): Session {
   const { queueHistory: _history, ...visible } = value;
@@ -305,7 +314,7 @@ export class Sessions {
       const id = context.session.id;
       const prior = this.toolStreams.get(id);
       const text = (prior?.turnId === context.turnId && prior.callId === context.callId ? prior.text : '') + chunk.toString();
-      this.toolStreams.set(id, { turnId: context.turnId, callId: context.callId, text: text.slice(-16_000) });
+      this.toolStreams.set(id, { turnId: context.turnId, ...optionalField('callId', context.callId), text: text.slice(-16_000) });
       this.emit();
     });
     installGenerationTools(this, models, (context, media) => {
@@ -361,7 +370,7 @@ export class Sessions {
       const check = turn.goalCheck;
       if (!check) continue;
       const detail = checks.get(check.turnId);
-      if (detail) turn.goalCheck = { ...check, steps: publicTurn(detail).steps, usage: detail.usage, usageAttempts: detail.usageAttempts };
+      if (detail) turn.goalCheck = omitUndefined({ ...check, steps: publicTurn(detail).steps, usage: detail.usage, usageAttempts: detail.usageAttempts });
     }
     return view;
   }
@@ -391,10 +400,10 @@ export class Sessions {
     const home = args.homeWorkspace === undefined ? undefined : this.catalog.workspace(string(args.homeWorkspace, '首页工作区'));
     if (reference && home) throw new Error('请选择会话或工作区首页');
     const target: Session = reference ?? {
-      id: 'workbench', name: '工作台', workspaceId: workspace?.id ?? home?.id ?? this.catalog.selected(),
+      id: 'workbench', name: '工作台', ...optionalField('workspaceId', workspace?.id ?? home?.id ?? this.catalog.selected()),
       systemPrompt: '', queue: [], turns: [], createdAt: now(), updatedAt: now(),
     };
-    return { session: target, entry: entryName(args.clientEntry), homeWorkspaceId: home?.id, turnId: randomUUID(), signal };
+    return { session: target, ...optionalField('entry', entryName(args.clientEntry)), ...optionalField('homeWorkspaceId', home?.id), turnId: randomUUID(), signal };
   }
   modelForSession(id: string): ModelSelection | undefined { return this.get(id).model }
   setModelForSession(reference: string, selection: ModelSelection): ModelSelection {
@@ -452,9 +461,9 @@ export class Sessions {
       const english = session.promptLanguage === 'en-US';
       const text = (english ? 'Answers' : '回答') + ' · ' + answers.flatMap(a => a ? [answerText(a)] : []).join(' · ');
       const input: Input = { requestId, questionId: batchId, text, references: [], at: now(), source: { kind: 'user' },
-        entry: entryName(args.clientEntry) ?? turnEntry(origin),
+        ...optionalField('entry', entryName(args.clientEntry) ?? turnEntry(origin)),
         prompt: '[USER ANSWERS]\n' + JSON.stringify({ requestId: batchId, answers: rows }) + '\n[/USER ANSWERS]' };
-      const receipt: Receipt = { requestId, sessionId, state: active ? 'supplement' : 'queued', turnId: active?.id };
+      const receipt: Receipt = { requestId, sessionId, state: active ? 'supplement' : 'queued', ...optionalField('turnId', active?.id) };
       next.receipts.push(receipt);
       if (active) active.supplements.push(input);
       else {
@@ -497,8 +506,8 @@ export class Sessions {
       return { item, recorded: item.authorization };
     };
     if (decision === 'allow') {
-      const context: ToolContext = { session: source, entry: turnEntry(turn), turnId, callId,
-        callIndex: toolsIn(turn).indexOf(call), binding: call.binding, authorization: request, signal };
+      const context: ToolContext = { session: source, ...optionalField('entry', turnEntry(turn)), turnId, callId,
+        callIndex: toolsIn(turn).indexOf(call), ...optionalField('binding', call.binding), authorization: request, signal };
       let planned: PreparedTool;
       try { planned = await this.agent.tool(call.name, call.input, context) }
       catch (error) {
@@ -729,15 +738,15 @@ export class Sessions {
         const nameFromFirstInput = mode === 'send' && !session.parentId && session.name === unnamedSession
           && !session.turns.length && !session.queue.length && !next.receipts.some(item => item.sessionId === session.id);
         const titleSelection = nameFromFirstInput ? model ?? selectedModel(next, session.model) : undefined;
-        const input: Input = { requestId, text, references, referenceText: contents, at: now(), source, model: model ?? titleSelection,
-          directive,
-          entry: source.kind === 'user' ? entryName(data.clientEntry) : originating && turnEntry(originating),
+        const input: Input = { requestId, text, references, referenceText: contents, at: now(), source, ...optionalField('model', model ?? titleSelection),
+          ...(directive !== undefined && { directive }),
+          ...optionalField('entry', source.kind === 'user' ? entryName(data.clientEntry) : originating && turnEntry(originating)),
           prompt: userPrompt({ text, references, referenceText: contents, source }) };
         const titleText = text.trim() || references.map(referenceLabel).join('\n');
         if (nameFromFirstInput) session.name = firstTitle(titleText);
         if (!reference) next.sessions.push(session);
         session.updatedAt = now();
-        const queued: Receipt = { sessionId: session.id, requestId, submissionId, state: 'queued' };
+        const queued: Receipt = { sessionId: session.id, requestId, ...(submissionId !== undefined && { submissionId }), state: 'queued' };
         const turn = current(session);
         if (source.kind === 'user' && !directive && mode !== 'replace' &&
           (turn || session.queuePaused || session.queue.length || session.replacement || data.queueOnly)) {
@@ -775,9 +784,9 @@ export class Sessions {
         next.receipts.push(queued);
         if (data.composer !== undefined) {
           const submitted = record(data.composer);
-          next.workbench = next.workbench?.filter(draft => draft.kind !== 'composer'
+          setOptionalField(next, 'workbench', next.workbench?.filter(draft => draft.kind !== 'composer'
             || draft.key !== submitted.key || draft.revision !== submitted.revision
-            || draft.sessionId !== (reference ? session.id : undefined) || draft.workspaceId !== session.workspaceId);
+            || draft.sessionId !== (reference ? session.id : undefined) || draft.workspaceId !== session.workspaceId));
         }
         if (data.commandDraft !== undefined) {
           const submitted = record(data.commandDraft);
@@ -833,7 +842,7 @@ export class Sessions {
       const model = selection ?? selectedModel(next, live.model);
       if (!model) throw new DiagnosticError('model-configuration', '请先选择可用模型');
       for (const step of turn.steps) {
-        if (step.kind === 'assistant' && step.continuation) step.continuationModel ??= turn.model;
+        if (step.kind === 'assistant' && step.continuation && turn.model) step.continuationModel ??= turn.model;
       }
       turn.model = model;
       if (selection) live.model = selection;
@@ -841,7 +850,7 @@ export class Sessions {
       delete turn.failureCode;
       delete turn.interruptedText;
       turn.retryRequestId = requestId;
-      turn.executionEntry = entryName(args.clientEntry) ?? turnEntry(turn);
+      setOptionalField(turn, 'executionEntry', entryName(args.clientEntry) ?? turnEntry(turn));
       if (live.goal && live.goal.id === turn.goalId && (live.goal.blockedTurnId === turn.id ||
         live.goal.status === 'blocked' && live.goal.reason === mainTurnFailure(live))) activateGoal(live);
       delete turn.endedAt;
@@ -884,7 +893,7 @@ export class Sessions {
       const english = session.promptLanguage === 'en-US';
       const prefix = english ? 'Automatic title generation failed.' : '自动生成标题失败。';
       const reason = timeout.aborted ? (english ? 'The title request timed out.' : '标题请求超时。') : diagnosticMessage(error);
-      this.diagnostics.publish({ scope: { sessionId: id, turnId }, level: 'warning', code: 'session-title-failed', message: prefix + ' ' + reason });
+      this.diagnostics.publish({ scope: { sessionId: id, ...(turnId !== undefined && { turnId }) }, level: 'warning', code: 'session-title-failed', message: prefix + ' ' + reason });
     }).finally(() => { this.titleJobs.delete(id) });
     this.titleJobs.set(id, { controller, done });
   }
@@ -916,7 +925,7 @@ export class Sessions {
       if (session.goal?.pendingRequestId === input.requestId) delete session.goal.pendingRequestId;
       if (input.source.kind === 'user' && session.goal?.status === 'blocked') activateGoal(session);
       if (session.workspaceId === undefined && session.parentId) {
-        session.workspaceId = next.sessions.find(entry => entry.id === session.parentId)?.workspaceId;
+        setOptionalField(session, 'workspaceId', next.sessions.find(entry => entry.id === session.parentId)?.workspaceId);
       }
       const turn = freshTurn(session, input, next);
       if (session.goal?.status === 'active' && !session.goal.pendingRequestId) {
@@ -1020,9 +1029,9 @@ export class Sessions {
       let checker = next.sessions.find(item => item.id === goal.checkSessionId);
       if (!checker) {
         const instant = now();
-        checker = { id: randomUUID(), parentId: parent.id, goalChecker: goal.id, workspaceId: parent.workspaceId,
+        checker = { id: randomUUID(), parentId: parent.id, goalChecker: goal.id, ...optionalField('workspaceId', parent.workspaceId),
           name: parent.promptLanguage === 'en-US' ? 'Goal check' : '目标检查', createdAt: instant, updatedAt: instant,
-          systemPrompt: goalPrompt(parent), promptLanguage: parent.promptLanguage, permissionMode: 'read-only', queue: [], turns: [] };
+          systemPrompt: goalPrompt(parent), ...optionalField('promptLanguage', parent.promptLanguage), permissionMode: 'read-only', queue: [], turns: [] };
         next.sessions.push(checker);
         goal.checkSessionId = checker.id;
       }
@@ -1030,7 +1039,7 @@ export class Sessions {
       checker.systemPrompt = goalPrompt(parent);
       const input = goalInput(randomUUID(), goalCheckMessage(parent, turn, goal.objective),
         { kind: 'goal-check', sessionId: parent.id, turnId: turn.id }, turnEntry(turn));
-      input.model = turn.model;
+      setOptionalField(input, 'model', turn.model);
       const check = freshTurn(checker, input, next);
       checker.activeTurnId = check.id;
       checker.turns.push(check);
@@ -1044,7 +1053,7 @@ export class Sessions {
 
   private queueGoal(next: State, session: Session, gaps: string[], turn?: Turn): void {
     if (!session.goal) throw new Error('会话没有目标');
-    const input = goalInput(randomUUID(), goalContinuation(session, session.goal.objective, gaps), { kind: 'goal', turnId: turn?.id },
+    const input = goalInput(randomUUID(), goalContinuation(session, session.goal.objective, gaps), { kind: 'goal', ...optionalField('turnId', turn?.id) },
       turn && turnEntry(turn));
     session.queue.push(input);
     next.receipts.push({ sessionId: session.id, requestId: input.requestId, state: 'queued' });
@@ -1243,8 +1252,8 @@ export class Sessions {
           });
           this.diagnostics.clear(this.diagnosticScope(session, turn), 'model-retrying');
           this.notify(session, turn, { level: 'error', code, message: diagnosticMessage(error),
-            action: code === 'model-configuration' ? 'configure-model'
-              : turn.stage === 'model' ? 'retry-generation' : undefined });
+            ...optionalField('action', code === 'model-configuration' ? 'configure-model'
+              : turn.stage === 'model' ? 'retry-generation' : undefined) });
         }
       })
       .finally(() => {
@@ -1293,7 +1302,7 @@ export class Sessions {
     };
     const reply = await this.agent.request(() => this.live(session.id), selection, signal, context => {
       stream.text = '';
-      stream.reasoning = undefined;
+      delete stream.reasoning;
       reasoningStartedAt = undefined;
       delete stream.reasoningDurationMs;
       this.streams.set(session.id, stream);
@@ -1307,7 +1316,7 @@ export class Sessions {
       onImage: image => {
         if (signal.aborted || this.streams.get(session.id) !== stream) return;
         finishReasoning();
-        const [block] = saveBlocks(this, { sessionId: session.id, workspaceId: session.workspaceId }, [image]);
+        const [block] = saveBlocks(this, { sessionId: session.id, ...optionalField('workspaceId', session.workspaceId) }, [image]);
         if (!block || block.type !== 'image') return;
         this.change(session.id, turn.id, (_next, _live, active) => {
           (active.receivedMedia ??= []).push({ offset: stream.text.length, block });
@@ -1316,7 +1325,7 @@ export class Sessions {
       onMedia: media => {
         if (signal.aborted || this.streams.get(session.id) !== stream) return;
         if (!stream.media) this.change(session.id, turn.id, (_next, _live, active) => { active.pendingMedia = media.type });
-        stream.media = { ...media, preview: media.preview ?? (media.type === stream.media?.type ? stream.media.preview : undefined) };
+        stream.media = omitUndefined({ ...media, preview: media.preview ?? (media.type === stream.media?.type ? stream.media.preview : undefined) });
         this.emit();
       },
       onDelta: delta => {
@@ -1342,7 +1351,7 @@ export class Sessions {
     signal.throwIfAborted();
     if (!reply.text && !reply.content?.length && !reply.calls.length) throw new Error('模型未返回文本、媒体或工具调用');
     const received = current(this.live(session.id))?.receivedMedia?.map(entry => entry.block) ?? [];
-    const content = reply.content && saveBlocks(this, { sessionId: session.id, workspaceId: session.workspaceId }, reply.content, received);
+    const content = reply.content && saveBlocks(this, { sessionId: session.id, ...optionalField('workspaceId', session.workspaceId) }, reply.content, received);
     if (received.length) content?.push(...received);
     this.diagnostics.clear(this.diagnosticScope(session, turn), 'model-retrying');
     this.streams.delete(session.id);
@@ -1350,9 +1359,9 @@ export class Sessions {
       delete active.pendingMedia;
       delete active.receivedMedia;
       const step: AssistantStep = {
-        kind: 'assistant', content, text: content?.flatMap(b => b.type === 'text' ? [b.text] : []).join('') ?? reply.text, reasoning: reply.reasoning,
-        reasoningDurationMs: stream.reasoningDurationMs, continuation: reply.continuation,
-        continuationModel: reply.continuation ? selection : undefined,
+        kind: 'assistant', ...(content !== undefined && { content }), text: content?.flatMap(b => b.type === 'text' ? [b.text] : []).join('') ?? reply.text, ...optionalField('reasoning', reply.reasoning),
+        ...optionalField('reasoningDurationMs', stream.reasoningDurationMs), ...optionalField('continuation', reply.continuation),
+        ...(reply.continuation ? { continuationModel: selection } : {}),
         tools: reply.calls.map(call => ({ ...call, state: 'pending' })),
       };
       active.steps.push(step);
@@ -1370,8 +1379,8 @@ export class Sessions {
       if (!turn) return;
       const reported = attempt.usage;
       const total = reported?.total ?? (reported?.input !== undefined && reported.output !== undefined ? reported.input + reported.output : undefined);
-      const usage = reported && { ...reported, total };
-      (turn.usageAttempts ??= []).push({ ...attempt, usage });
+      const usage = reported && { ...reported, ...optionalField('total', total) };
+      (turn.usageAttempts ??= []).push(omitUndefined({ ...attempt, usage }));
       if (!usage) return;
       const cumulative = turn.usage ??= {};
       for (const field of ['input', 'output', 'total'] as const) {
@@ -1394,9 +1403,9 @@ export class Sessions {
       if (call.state !== 'pending') throw new Error('工具调用状态无效');
       const callIndex = toolsIn(snapshot).indexOf(call);
       let completion: Promise<ToolResult> | undefined;
-      const context: ToolContext = { session: live, entry: turnEntry(snapshot), turnId: turn.id, callId: call.id,
+      const context: ToolContext = { session: live, ...optionalField('entry', turnEntry(snapshot)), turnId: turn.id, callId: call.id,
         onTerminalCompletion: outcome => { completion = outcome },
-        callIndex, binding: call.binding, authorization: call.authorization, signal };
+        callIndex, ...optionalField('binding', call.binding), ...optionalField('authorization', call.authorization), signal };
       let planned: PreparedTool | undefined;
       let planningError: string | undefined;
       let planningDetail: ToolResult | undefined;
@@ -1540,7 +1549,7 @@ export class Sessions {
       turn.interruptedText = output.text;
     }
     if (state === 'stopped' && turn.stage === 'model' && output?.turnId === turn.id && output.reasoning?.trim()) {
-      turn.steps.push({ kind: 'assistant', text: '', reasoning: output.reasoning, reasoningDurationMs: output.reasoningDurationMs, tools: [] });
+      turn.steps.push({ kind: 'assistant', text: '', reasoning: output.reasoning, ...optionalField('reasoningDurationMs', output.reasoningDurationMs), tools: [] });
     }
     if (turn.receivedMedia?.length) {
       turn.steps.push({ kind: 'assistant', text: '', tools: [], content: turn.receivedMedia.map(entry => entry.block) });
@@ -1638,7 +1647,7 @@ export class Sessions {
       return this.store.write(next => {
         const item = named(next.sessions, session.id, '会话');
         const workspace = next.workspaces.find(entry => entry.id === item.workspaceId);
-        item.archive = { at: now(), workspaceId: workspace?.id, workspaceName: workspace?.name };
+        item.archive = { at: now(), ...optionalField('workspaceId', workspace?.id), ...optionalField('workspaceName', workspace?.name) };
         delete item.workspaceId;
         return item;
       });
@@ -1656,7 +1665,7 @@ export class Sessions {
       if (archive.workspaceId) {
         const workspace = this.catalog.restoreIn(next, archive.workspaceId, archive.workspaceName);
         session.workspaceId = workspace.id;
-      } else session.workspaceId = next.defaultWorkspace?.id;
+      } else setOptionalField(session, 'workspaceId', next.defaultWorkspace?.id);
       delete session.archive;
       return session;
     });
@@ -1676,7 +1685,7 @@ export class Sessions {
     if (!value) throw new Error('未找到请求 ' + requestId);
     const session = this.store.read().sessions.find(entry => entry.id === value.sessionId);
     if (!session) throw new Error('请求的会话已删除');
-    return { receipt: value, session, turn: session.turns.find(turn => turn.id === value.turnId) };
+    return { receipt: value, session, ...optionalField('turn', session.turns.find(turn => turn.id === value.turnId)) };
   }
 
   async waitRequest(requestId: string, signal: AbortSignal): Promise<ReturnType<Sessions['status']>> {

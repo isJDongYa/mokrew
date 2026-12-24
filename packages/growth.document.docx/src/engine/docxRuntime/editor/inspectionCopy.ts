@@ -141,7 +141,7 @@ function cleanStory(tree:DocxXmlPart['tree'],links:Set<string>){
     }
     parent.children=children;
   };
-  if(remove.size||unwrap.size||links.size)clean(tree as Parameters<typeof clean>[0]);
+  if(remove.size||unwrap.size||links.size)clean(tree);
   return !!(remove.size||unwrap.size);
 }
 

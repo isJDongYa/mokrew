@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isObject, itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, isObject, itemAt } from '@mokrew/contracts/field-values';
 import { hasOoxmlZipSignature } from './opc/opc/package.js';
 import { verifyOfficeCompilation } from './opc/ooxml/publication.js';
 import { documentTarget } from '@mokrew/contracts/document-review';
@@ -114,7 +114,7 @@ export class NativeFormat<Session extends NativeSession = NativeSession> impleme
             native.historyInfo().undo < source.history.length - source.cursor) {
           native.close();
           const prefix = await this.load({...source, history:source.history.slice(0,source.cursor)}, signal);
-          return {source, native:prefix.native, deferredRedo:source.cursor};
+          return {source, ...optionalField('native', prefix.native), deferredRedo:source.cursor};
         }
         for (let i = source.history.length; i > source.cursor; i--) {
           if (!native.undo() && native.historyInfo && native.replay)
@@ -122,7 +122,7 @@ export class NativeFormat<Session extends NativeSession = NativeSession> impleme
         }
       } catch (error) { native.close(); throw error }
     }
-    return { source, native };
+    return { source, ...(native !== undefined && { native }) };
   }
   async open(source: OpenDocument, signal?: AbortSignal): Promise<void> {
     let pending = this.opened.get(source.id);
@@ -158,7 +158,7 @@ export class NativeFormat<Session extends NativeSession = NativeSession> impleme
     const native = this.requireNative(id);
     if (!native.preflight) throw new Error('当前格式不支持命令预检。');
     native.assertEditable?.();
-    return native.preflight(command, { signal, checkQuality });
+    return native.preflight(command, omitUndefined({ signal, checkQuality }));
   }
   apply(id: string, command: DocumentFields, context?: { signal?: AbortSignal; typingGroup?: string; mergeTyping?: boolean; wordParagraphUpdate?: boolean; typingCount?: number }): unknown {
     const native = this.requireNative(id);

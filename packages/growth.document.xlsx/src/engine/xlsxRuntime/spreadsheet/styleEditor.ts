@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxPackageInspection } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { checkRangeStyleInput } from '../ast/rangeStyle.js';
@@ -329,7 +329,7 @@ export function ensureXlsxCellStyle(entries: Map<string, Uint8Array>, input: Cel
     const baseFill = styles.fills[effective.fillId];
     const fillKind = input.fill?.kind ?? (input.fill?.pattern ? 'pattern' : baseFill?.kind);
     const fill = input.fill === undefined ? undefined : normalizedFill(mergeStylePatch(
-        fillKind === baseFill?.kind ? baseFill : undefined, { ...input.fill, kind: fillKind },
+        fillKind === baseFill?.kind ? baseFill : undefined, omitUndefined({ ...input.fill, kind: fillKind }),
     ));
     const border = input.border === undefined ? undefined : patchedBorder(styles.borders[effective.borderId], input.border, namespaceUri);
     const fontId = font === undefined ? base.fontId : ensureResource(root, namespaceUri, 'fonts', 'font', styles.fonts, font, createFont);
@@ -385,13 +385,14 @@ function importPresetCellStyle(root: OoxmlXmlElement, namespaceUri: string, targ
     if (!preset) throw new Error(`XLSX named style was not found: ${name}`);
     const { parent, styles } = preset;
     const formatCode=styles.numberFormats.get(parent.numFmtId);
-    const resources = { ...parent,
+    const { xfId: _xfId, ...parentProperties } = parent;
+    const resources = { ...parentProperties,
         fontId: ensureResource(root, namespaceUri, 'fonts', 'font', target.fonts, normalizedFont(stripIndex(itemAt(styles.fonts, parent.fontId))), createFont),
         fillId: ensureResource(root, namespaceUri, 'fills', 'fill', target.fills, normalizedFill(stripIndex(itemAt(styles.fills, parent.fillId))), createFill),
         borderId: ensureResource(root, namespaceUri, 'borders', 'border', target.borders, patchedBorder({}, stripIndex(itemAt(styles.borders, parent.borderId)), namespaceUri), createBorder),
         numFmtId: formatCode !== undefined
             ? ensureNumberFormat(root, namespaceUri, target, formatCode) : parent.numFmtId,
-        xfId: undefined,
+
     };
     const xfId = target.cellStyleFormats.length;
     const baseFormats = ensureContainer(root, namespaceUri, 'cellStyleXfs');
@@ -450,7 +451,7 @@ function ensureBaseline(entries: Map<string, Uint8Array>, partPath: string, name
         quotePrefix: false, pivotButton: false };
     const cellStyleXfs = ensureContainer(root, namespaceUri, 'cellStyleXfs');
     if (childOoxmlElements(cellStyleXfs, namespaceUri, 'xf').length === 0)
-        cellStyleXfs.children.push(createFormat(prefix, namespaceUri, { ...baseFormat, xfId: undefined }));
+        cellStyleXfs.children.push(createFormat(prefix, namespaceUri, omitUndefined({ ...baseFormat, xfId: undefined })));
     synchronizeCount(cellStyleXfs, namespaceUri, 'xf');
     const cellXfs = ensureContainer(root, namespaceUri, 'cellXfs');
     if (childOoxmlElements(cellXfs, namespaceUri, 'xf').length === 0)
@@ -606,7 +607,10 @@ function patchedBorder(original: Partial<Border>|undefined, patch: Partial<Borde
         const other = side === logical ? legacy : logical;
         if (base[other] && !base[side]) base[side] = base[other];
         delete base[other];
-        if (hasLogical || hasLegacy) update[side] = hasLogical ? update[logical] : update[legacy];
+        if (hasLogical || hasLegacy) {
+            const edge = hasLogical ? update[logical] : update[legacy];
+            if (edge === undefined) delete update[side]; else update[side] = edge;
+        }
         delete update[other];
     }
     return normalizedBorder(mergeStylePatch(base, update));

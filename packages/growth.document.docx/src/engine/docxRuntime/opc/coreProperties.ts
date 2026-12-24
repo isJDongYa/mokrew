@@ -82,7 +82,7 @@ export function editCoreProperty(entries:Parameters<typeof updateOoxmlPackagePro
   if (value!==null && (typeof value!=='string'||value.length>32767||!value.isWellFormed()
     || /[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/u.test(value))) throw new Error('无效的文档属性值');
   if (value===null && command.remove!==true) throw new Error('请明确选择删除属性');
-  const path = (model.propertyParts as {core?:string}).core;
+  const path = (model.propertyParts).core;
   if (!path) {
     if (value!==null) updateOoxmlPackageProperties(entries,{core:{[name]:value}},{model,xmlParts});
     return;

@@ -153,5 +153,5 @@ export function readWord(word: Word, variables?: ReadonlyMap<string, string>, di
   if (value.includes('\0')) throw new ShellIssue('syntax', '参数包含空字符');
   const line = first?.type === 'Lit' ? first.valuePos.line : first?.type === 'ParamExp' ? first.dollar.line
     : first?.type === 'SglQuoted' || first?.type === 'DblQuoted' ? first.left.line : undefined;
-  return { value, script: script || "''", glob, mayBeOption, line };
+  return { value, script: script || "''", glob, mayBeOption, ...(line !== undefined && { line }) };
 }

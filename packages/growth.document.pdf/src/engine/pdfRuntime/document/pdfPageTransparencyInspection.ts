@@ -157,7 +157,7 @@ export function inspectPdfPageTransparency(document: PdfDocumentModel,page: PdfP
             if (!fill && !stroke) continue;
             draw(state,fill,stroke);
             if (inspectPaint) {
-                const observe=(kind: PdfPaint['kind'],space: PdfValue | undefined,origin=pool,object?: PdfPaint['object'])=>inspectPaint({node,index,stream:streamSource,kind,space,pool:origin,object});
+                const observe=(kind: PdfPaint['kind'],space: PdfValue | undefined,origin=pool,object?: PdfPaint['object'])=>inspectPaint({node,index,stream:streamSource,kind,space,pool:origin,...(object !== undefined && { object })});
                 const paint=(kind: PdfPaint['kind'],selection: ColorSelection|undefined)=>observe(kind,selection?.space ?? {kind:'name',value:'DeviceGray'},selection?.pool);
                 if (operator==='Do' || operator==='BI') {
                     const xobject=resources(pool,'XObject',name);

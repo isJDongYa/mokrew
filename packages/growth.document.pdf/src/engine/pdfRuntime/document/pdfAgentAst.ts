@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { shape, finite, optional, text, strings, reader } from '@mokrew/contracts/response-checks';
-import { object, itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, object, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import { publicPdfDiagnostics, publicContentDiagnostics } from './pdfAgentDiagnostics.js';
 import { pdfPageViewportSize,pdfPageUserSpaceTransform,pdfPageToUserTransform } from '../geometry/pdfPageGeometry.js';
@@ -307,7 +307,7 @@ export function readPdfAgentAst(ast: PdfAst, value: unknown, options: Options = 
   if ((request.measurePath!==undefined || request.measureKind!==undefined) &&
       (request.scope!=='page' || request.measurePath===undefined)) throw new Error('请为 PDF 页面指定测量路径');
   const projectedReadOnly=readOnly || layerQuery;
-  const result = query(ast, selector, {...options, signal:budget.signal, readOnly:projectedReadOnly, access: actual ?? options.access});
+  const result = query(ast, selector, {...options, signal:budget.signal, readOnly:projectedReadOnly, ...optionalField('access', actual)});
   return budget.finish(actual ? {...result,protectedSource:true} : result, projectedReadOnly);
 }
 

@@ -13,7 +13,7 @@ import { finite, isObject, reader, shape, text as isText } from '@mokrew/contrac
 import { isBox } from '@mokrew/contracts/pdf-values';
 import { toolOwnerArgs, type Tab } from '@mokrew/workbench/workbench';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
-import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { renderPdfPrintPage } from './pdf-reader.js';
@@ -42,7 +42,7 @@ export function pdfPrintPaperSizes(content:Fields):PdfPrintSource['sizes'] {
       const w=(rect[2]-rect[0])*unit,h=(rect[3]-rect[1])*unit;
       if(w>0 && h>0)boxes[key]=rotated?{width:h,height:w}:{width:w,height:h};
     }
-    return {width:number(size.width),height:number(size.height),label:labels.get(index+1),boxes};
+    return {width:number(size.width),height:number(size.height),...optionalField('label', labels.get(index+1)),boxes};
   });
 }
 export function choosePdfPrintFiles(app: Workbench, { tab, key }: PrintBatch, receive: (files: PdfPrintSource[]) => void, signal: AbortSignal): void {
@@ -50,7 +50,7 @@ export function choosePdfPrintFiles(app: Workbench, { tab, key }: PrintBatch, re
   const local = (caption: Caption) => officeLabel(app, caption);
   const files: PdfPrintSource[] = [];
   openPathPicker(app, {
-    kind: 'file', multiple: true, title: local(['选择要打印的 PDF', 'Choose PDFs to print']), workspace: scope.workspace, accept: app.tr('confirm'),
+    kind: 'file', multiple: true, title: local(['选择要打印的 PDF', 'Choose PDFs to print']), ...optionalField('workspace', scope.workspace), accept: app.tr('confirm'),
     async confirm(paths) {
       const selected: PdfPrintSource[] = [];
       for (const path of paths) {

@@ -29,6 +29,7 @@ export function pdfStandardDateFormat(actions: FieldAction[] = []): PdfDateForma
     if (format && keystroke && format[2] !== keystroke[2]) return;
     const pattern = format?.[2] ?? keystroke?.[2];
     if (pattern === 'yyyy-mm-dd' || pattern === 'm/d/yyyy' || pattern === 'mm/dd/yyyy') return pattern;
+    return undefined;
 }
 
 export function validPdfStandardDate(value: string, format: PdfDateFormat): boolean {
@@ -56,6 +57,7 @@ export function pdfStandardCalculation(actions: FieldAction[] = []): Calculation
             return {operation, names};
         }
     } catch { /* The declaration is outside the supported subset. */ }
+    return undefined;
 }
 
 // A bounded declarative rule only. Names are serialized as one JSON array,
@@ -95,6 +97,7 @@ export function pdfStandardNumberRule(actions:FieldAction[]=[]):NumericRule|unde
         }
     }
     if(rule.format||rule.range)return rule;
+    return undefined;
 }
 
 export function pdfNumberAppearance(text:string,rule?:NumericRule) {
@@ -143,7 +146,7 @@ export function describePdfCalculations(fields:PdfFormFieldSnapshot[],order:stri
         const {name,additionalActions:actions}=field;
         if(field.calculation.order!==undefined){blocked.add(name);continue;}
         const rule=pdfStandardCalculation(actions);
-        field.calculation={order:i,rule,status:'unsupported'};
+        field.calculation={order:i,...(rule !== undefined && { rule }),status:'unsupported'};
         if(!rule || field.type!=='Tx' || field.dateFormat || named.get(name)!==field ||
             !field.numberRule && actions?.some(a=>['F','K','V'].includes(a.event)))continue;
         const inputs=new Set<string>();

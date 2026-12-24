@@ -19,10 +19,10 @@ import { pdfEditableAnnotation } from './office-pdf-annotations.js';
 export interface MenuHost {
   app: Workbench;
   documentRoot: HTMLElement;
-  readonly document?: { id:string; revision:number; mode:string };
+  readonly document?: { id:string; revision:number; mode:string } | undefined;
   readonly page: number;
   readonly snapshot: Fields;
-  readonly reader?: Pick<NonNullable<ReturnType<typeof mountPdfReader>>, 'contextWidget'|'contextImage'>;
+  readonly reader?: Pick<NonNullable<ReturnType<typeof mountPdfReader>>, 'contextWidget'|'contextImage'> | undefined;
   pageCaption(page:number): string;
   commandControl(tab:string, command:string): HTMLElement | undefined;
   apply(edit:Fields): Promise<void>;
@@ -84,7 +84,7 @@ export function createPdfContextMenu(actions: MenuActions) {
       },{
         label:local(['属性窗格','Properties pane']),icon:'sliders-horizontal',separated:true,
         run:()=>{ if (current()) properties(false) },
-      }],{caption:permitted ? undefined : local(['此图片的绘制方式或文档权限限制了编辑。','The image drawing or document permissions restrict editing.'])});
+      }],{...(!(permitted) && { caption: local(['此图片的绘制方式或文档权限限制了编辑。','The image drawing or document permissions restrict editing.']) })});
       return;
     }
     const page = Number(target.closest<HTMLElement>('.pdf-stage')?.dataset.page);

@@ -29,7 +29,7 @@ export function type3CharProcsForDefinition(objects: Map<string, PdfIndirectObje
         const stream = streamFromValue(dictValue(objects, charProcs, glyphName));
         if (stream) {
             const raw = charProcs.entries[glyphName];
-            streams.set(glyphName, { stream, reference: isPdfRef(raw) ? raw : undefined });
+            streams.set(glyphName, { stream, ...((isPdfRef(raw)) && { reference: raw }) });
         }
     }
     return streams;

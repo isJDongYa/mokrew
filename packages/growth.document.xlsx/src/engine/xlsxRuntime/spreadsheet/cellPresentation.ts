@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type {
   OfficeSpreadsheetConditionalFormattingRule, XlsxPhoneticProperties, XlsxRichValueModel,
   XlsxWorksheetCellModel,
@@ -73,7 +73,7 @@ export function applyConditionalFormattingToCells(rows: readonly {cells: readonl
             const value = cellValue(cell);
             const evaluateFormula = formula ? (expression: string) => formula(rule, cell, expression) : undefined;
             const visual = rule.visual ? conditionalVisualPresentation(rule.visual, value, visualValues, evaluateFormula) : undefined;
-            const matches = visual !== undefined || evaluateXlsxConditionalFormatting(rule, value, { ...calendar, values, evaluateFormula });
+            const matches = visual !== undefined || evaluateXlsxConditionalFormatting(rule, value, { ...calendar, values, ...optionalField('evaluateFormula', evaluateFormula) });
             if (!matches) continue;
             const presentation:ConditionalResult = presentations.get(cell.ref) ?? { ruleIds: [], matchedRuleIds: [], style: {}, visuals: [] };
             presentation.matchedRuleIds.push(rule.id);
@@ -108,6 +108,7 @@ function conditionalCellValue(cell: ConditionalCell) {
     }
     if (typeof value==='string'||typeof value==='boolean'||value==null)return value;
     if (typeof value==='object'&&'kind' in value&&value.kind==='error')return {kind:'error'} as const;
+    return undefined;
 }
 export function orderedVisualValues(values: readonly Scalar[]) {
     return values.filter((v):v is number=>typeof v==='number'&&Number.isFinite(v)).sort((left, right) => left - right);
@@ -278,14 +279,14 @@ export function previewTextDetails(cell: (Omit<XlsxWorksheetCellModel,'content'>
     const font = phonetic && styles.fonts[phonetic.fontId];
     const readingStyle = font ? previewTextFont(resolveFont(font, theme, styles.colors)) : { fontSize: 6 };
     const pronunciations = cell.phonetic ? rich.phoneticRuns?.map(({ start, end, text }) => ({
-        start, end, text, style: readingStyle, alignment: phonetic?.alignment, type: phonetic?.type,
+        start, end, text, style: readingStyle, ...optionalField('alignment', phonetic?.alignment), ...optionalField('type', phonetic?.type),
     })) : undefined;
     if (rich.kind === 'rich' || pronunciations?.length) {
         const runs = rich.kind === 'rich' ? rich.runs.map(({ text, properties }) => ({
-            text, ...(properties ? { style: previewTextFont(resolveDifferentialFont({
+            text, ...(properties ? { style: previewTextFont(resolveDifferentialFont(omitUndefined({
                 ...properties, name: properties.font, size: properties.fontSize,
                 color: properties.color?.kind === 'rgb' ? { ...properties.color, rgb: properties.color.argb } : properties.color,
-            }, theme, styles.colors)) } : {}),
+            }), theme, styles.colors)) } : {}),
         })) : [{ text: rich.text }];
         return {...result,richText:{ runs,...(pronunciations?.length ? {pronunciations}:{}) }};
     }
@@ -320,7 +321,7 @@ export function previewCellStyle(style:TextStyle, numberFormatEvaluation?:{color
     const rightEdge = rightToLeft ? leading : trailing;
     const diagonal = style.border.diagonal;
     const fontColor = numberFormatColor(numberFormatEvaluation?.color) ?? style.font.color?.rgb;
-    return {
+    return omitUndefined({
         ...previewTextFont(style.font),
         fontSize: style.font.size ?? 11,
         fontWeight: style.font.bold ? 700 : 400,
@@ -353,7 +354,7 @@ export function previewCellStyle(style:TextStyle, numberFormatEvaluation?:{color
             diagonalBorder: { up: style.border.diagonalUp, down: style.border.diagonalDown,
                 color: cssColor(diagonal.color?.rgb ?? 'FF000000'), style: diagonal.style, width: borderWidth(diagonal.style) },
         } : {}),
-    };
+    });
 }
 function previewPattern(fill:Fill) {
     if (!fill.pattern || fill.pattern === 'none' || fill.pattern === 'solid') return undefined;
@@ -434,7 +435,7 @@ export function previewDataType(richValue: XlsxRichValueModel, showDataTypeIcons
     return {
         type: richValue.type,
         ...(richValue.displayText !== undefined ? { displayText: richValue.displayText } : {}),
-        ...(fallbackText(richValue) !== undefined ? { fallbackText: fallbackText(richValue) } : {}),
+        ...optionalField('fallbackText', fallbackText(richValue)),
         ...(richValue.icon ? {
             icon: { kind: richValue.icon.kind, value: richValue.icon.value, visible: showDataTypeIcons },
         } : {}),

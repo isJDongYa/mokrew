@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { renderAnsi } from './render.js';
 import { Buffer, diffBuffers } from './buffer.js';
 import { styleToAnsi, type Style } from './style.js';
@@ -120,7 +121,7 @@ export class TerminalRuntime {
   draw(next: Buffer, options: DrawOptions = {}): boolean {
     const patches = this.previous ? diffBuffers(this.previous, next) : next.patches();
     let output = renderAnsi(next, patches, {
-      baseStyle: this.options.defaultStyle,
+      ...optionalField('baseStyle', this.options.defaultStyle),
       colorDepth: this.colorDepth(),
     });
     if (options.cursor) {

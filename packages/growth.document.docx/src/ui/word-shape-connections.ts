@@ -43,6 +43,7 @@ function toLocal(frame: HTMLElement, point: Position): Position | undefined {
   if (!transform) return;
   const at = new DOMPoint(point.x, point.y).matrixTransform(transform.inverse());
   if (Number.isFinite(at.x) && Number.isFinite(at.y)) return { x: at.x, y: at.y };
+  return undefined;
 }
 
 function sitesOn(shape: Shape) {

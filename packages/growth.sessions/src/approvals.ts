@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, normalize, sep } from 'node:path';
 import type { ApprovalRule, ApprovalTarget, Session, State, ToolAuthorization } from '@mokrew/contracts/schema';
@@ -47,7 +48,7 @@ function folderTargets(targets: ApprovalTarget[]): ApprovalTarget[] {
 }
 
 export function newAuthorization(targets: ApprovalTarget[], once?: boolean): ToolAuthorization {
-  return { id: randomUUID(), targets, once, directoryTargets: targets.some(target => target.kind === 'file') ? folderTargets(targets) : undefined };
+  return omitUndefined({ id: randomUUID(), targets, once, directoryTargets: targets.some(target => target.kind === 'file') ? folderTargets(targets) : undefined });
 }
 export function approvalSelection(args: Record<string, unknown>): { target: ApprovalTarget['kind']; scope: ApprovalRule['scope'] } {
   const { target, scope } = args;
@@ -87,6 +88,6 @@ export function rememberApproval(state: State, session: Session, tool: string, r
   for (const target of targets) {
     if (rules.some(rule => (target.capability !== undefined || rule.tool === tool) && rule.scope === scope && rule.sessionId === sessionId &&
       (scope === 'session' || rule.workspaceId === workspaceId) && sameTarget(rule.target, target))) continue;
-    rules.push({ id: randomUUID(), tool, scope, workspaceId, sessionId, target, createdAt: now() });
+    rules.push(omitUndefined({ id: randomUUID(), tool, scope, workspaceId, sessionId, target, createdAt: now() }));
   }
 }

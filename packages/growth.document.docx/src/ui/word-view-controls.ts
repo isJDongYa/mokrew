@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { object as obj, records as list, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object as obj, records as list, type Fields } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { WordEditorHost } from './word-editor.js';
@@ -79,7 +79,7 @@ export function wordViewControls(shell: WordEditorHost, ops: Actions) {
   function beginWriting() {
     if (writing) {endWriting();return}
     if (!ops.editable()) return;
-    writing={scrollTop:documentRoot.scrollTop,scrollLeft:documentRoot.scrollLeft,ribbon:officeRibbon.snapshot(),range:ops.range()};
+    writing={scrollTop:documentRoot.scrollTop,scrollLeft:documentRoot.scrollLeft,ribbon:officeRibbon.snapshot(),...optionalField('range', ops.range())};
     host.dataset.wordWriting='paper';
     ops.sync();
     writingExit.hidden=tempRibbon.hidden=false;

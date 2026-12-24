@@ -94,7 +94,7 @@ function addReflection(
   mirror.style.transform = `scale(${horizontal}, ${reverse < 0 ? -1 : 1})`;
   if (numeric(reflection.radius) > 0) mirror.style.filter = 'blur(' + length(numeric(reflection.radius)/2) + ')';
   if (picture) {
-    const copy = original.cloneNode(false) as HTMLImageElement;
+    const copy = original.ownerDocument.importNode(original, false);
     copy.alt = '';
     copy.removeAttribute('title');
     const source = () => {
@@ -104,7 +104,7 @@ function addReflection(
     source();
     mirror.append(copy);
   } else {
-    const copy = original.cloneNode(true) as SVGSVGElement;
+    const copy = original.ownerDocument.importNode(original, true);
     copy.querySelector('defs')?.remove();
     copy.removeAttribute('style');
     for (const path of copy.querySelectorAll('path')) path.style.pointerEvents = 'none';

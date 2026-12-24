@@ -105,6 +105,7 @@ function existingParts(model: Model, name: string) {
         if (isDeepStrictEqual(dict,next.dict.entries) && old.data.equals(next.data)) return ref;
       } else if (isDeepStrictEqual(old,value)) return ref;
     }
+    return undefined;
   };
 }
 

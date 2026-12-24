@@ -105,6 +105,7 @@ export function paintDrawingBackground(surface: HTMLElement, fill: Fields, size:
   }
   const css = ordinaryBackground(fill, size);
   if (css) surface.style.background = css;
+  return undefined;
 }
 
 export function paintSlideBackground(surface: HTMLElement, fill: Fields, size: SlideSize, resourceUrl: ResourceUrl, signal?: AbortSignal): void {

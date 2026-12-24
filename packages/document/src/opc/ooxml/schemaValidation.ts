@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { unzipSync, strFromU8, strToU8 } from 'fflate';
@@ -236,8 +237,8 @@ export function validateOoxmlSchema(entries: XmlParts, parts: readonly Part[], f
       const details = error instanceof XmlLibError ? error.details : [];
       if (!details.length) addIssue({ part: path, detail: error instanceof Error ? error.message : String(error) });
       for (const detail of details) {
-        addIssue({ part: path, detail: detail.message.trim(), line: detail.line || undefined,
-          column: detail.col || undefined, xpath: detail.xpath });
+        addIssue(omitUndefined({ part: path, detail: detail.message.trim(), line: detail.line || undefined,
+          column: detail.col || undefined, xpath: detail.xpath }));
       }
     } finally { xml?.dispose() }
   }

@@ -53,6 +53,7 @@ export function nonIgnorableFilter(filter?:Element) {
   const name='filterBottomFollowUsedRange';
   const value=getOoxmlAttribute(filter,cellImageNamespace,name);
   if (['0','1','true','false'].includes(value??'')) return {name,namespace:cellImageNamespace};
+  return undefined;
 }
 
 type Range = ReturnType<typeof parseXlsxCellRangeReference>;
@@ -100,15 +101,15 @@ export function tableHeaderSortKey(table: TableSort, body: Range, key: Range) {
 export function connectionOnlyMap(entries: ReadonlyMap<string,Uint8Array>, original: ReturnType<typeof inspectXlsxPartTree>, graph: Graph) {
   if(!hasMappedXmlSource(entries,graph))return original;
   const tree=structuredClone(original);
-  const info=tree.children.find((item:{kind:string})=>item.kind==='element') as Element|undefined;
+  const info=tree.children.find(item => item.kind === 'element');
   if(!info || info.name.namespaceUri!==OOXML_NAMESPACE.spreadsheetml)return original;
   const attr=(el:Element,name:string)=>getOoxmlAttribute(el,'',name);
   let projected=false;
-  for(const map of childOoxmlElements(info,info.name.namespaceUri,'Map') as Element[]){
+  for(const map of childOoxmlElements(info,info.name.namespaceUri,'Map')){
     const binding=firstOoxmlElement(map,map.name.namespaceUri,'DataBinding');
     if(!binding || binding.children.length || attr(binding,'FileBinding')!=='true' ||
       attr(binding,'DataBindingLoadMode')!=='1'||!attr(binding,'ConnectionID')||binding.attributes.length!==3)continue;
-    const schema=(childOoxmlElements(info,info.name.namespaceUri,'Schema') as Element[]).find(s=>attr(s,'ID')===attr(map,'SchemaID'));
+    const schema=(childOoxmlElements(info,info.name.namespaceUri,'Schema')).find(s=>attr(s,'ID')===attr(map,'SchemaID'));
     const payload=schema?.children.find(node=>node.kind==='element' && node.name.namespaceUri==='http://www.w3.org/2001/XMLSchema' && node.name.localName==='schema');
     if(payload){binding.children.push(structuredClone(payload));projected=true}
   }

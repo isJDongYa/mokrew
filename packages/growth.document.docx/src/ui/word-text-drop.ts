@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { isWordTextEditable } from './word-format-controls.js';
 import type { WordHistorySelection, WordPaperPoint } from './word-paper-input.js';
@@ -24,7 +24,7 @@ export type TextDropHost = Pick<TargetHost, 'documentRoot' | 'paragraphs' | 'sur
   flushWordRibbon(): void;
   place(range: WordHistorySelection, reveal: boolean): boolean | undefined;
   applySelection(command: Fields, before: WordHistorySelection, after: WordHistorySelection): Promise<void>;
-  formatBar?: () => void;
+  formatBar: (() => void) | undefined;
 };
 
 export function mountWordTextDrop(host: TextDropHost, signal: AbortSignal): void {
@@ -79,7 +79,7 @@ export function mountWordTextDrop(host: TextDropHost, signal: AbortSignal): void
         const newParagraphIds = source.ids.slice(1).map(newWordParagraphId);
         const head = !copy && target.paragraphId === end.paragraphId
           ? { paragraphId: start.paragraphId, offset: start.offset + target.offset - end.offset } : target;
-        const after = { start: head, end: { paragraphId: itemAt(newParagraphIds,newParagraphIds.length-1), offset: end.offset }, backward };
+        const after = { start: head, end: { paragraphId: itemAt(newParagraphIds,newParagraphIds.length-1), offset: end.offset }, ...optionalField('backward', backward) };
         await host.applySelection({ kind: 'word.moveText', startParagraphId: start.paragraphId, startOffset: start.offset,
           endParagraphId: end.paragraphId, endOffset: end.offset, targetParagraphId: target.paragraphId,
           targetOffset: target.offset, copy, newParagraphIds }, source.range, after);
@@ -92,7 +92,7 @@ export function mountWordTextDrop(host: TextDropHost, signal: AbortSignal): void
       const { start, end, backward } = source.range;
       const length = end.offset - start.offset;
       const offset = target.paragraphId === start.paragraphId && target.offset > end.offset ? target.offset - length : target.offset;
-      const after = { ...wordParagraphSelection(target.paragraphId, offset, offset + length), backward };
+      const after = omitUndefined({ ...wordParagraphSelection(target.paragraphId, offset, offset + length), backward });
       await host.applySelection({ kind: 'word.moveText', startParagraphId: start.paragraphId, startOffset: start.offset,
         endParagraphId: end.paragraphId, endOffset: end.offset, targetParagraphId: target.paragraphId, targetOffset: target.offset },
         source.range, after);

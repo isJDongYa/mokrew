@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { setOptionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { Stats } from 'node:fs';
 import { dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
@@ -42,7 +42,7 @@ export class FileChanges {
   private readonly maintenance: NodeJS.Timeout;
   private readonly skills: WatchedPath;
   private readonly templates: WatchedPath;
-  private pending?: NodeJS.Timeout;
+  private pending: NodeJS.Timeout | undefined;
   private version = 0;
 
   constructor(private readonly files: FileSystem, private readonly data: string, skills: string, templates: string) {
@@ -96,7 +96,7 @@ export class FileChanges {
       visit: (path: string, info: Stats) => {
         if (path !== root && !this.protected(path)) directories.push([path, directoryStamp(info)]);
       },
-      finish: () => { group.search = directories.length ? { directories, cursor: 0 } : undefined },
+      finish: () => { setOptionalField(group, 'search', directories.length ? { directories, cursor: 0 } : undefined) },
     };
   }
 
@@ -188,7 +188,7 @@ export class FileChanges {
     const changed = group.identity !== identity;
     if (changed) {
       group.handle?.close();
-      group.handle = undefined;
+      delete group.handle;
       group.identity = identity;
     }
     if (!group.handle && identity) {
@@ -205,7 +205,7 @@ export class FileChanges {
         group.handle = handle;
         handle.on('error', () => {
           if (group.handle !== handle) return;
-          group.handle = undefined;
+          delete group.handle;
           handle.close();
         });
       } catch { /* Reconcile below when this filesystem cannot be watched. */ }
@@ -261,7 +261,7 @@ export class FileChanges {
       if (!this.dirty.size) return;
       const version = ++this.version;
       for (const changed of this.dirty) {
-        changed.group.search = undefined;
+        delete changed.group.search;
         changed.version = version;
         changed.stamp = this.stamp(changed.resolved);
       }

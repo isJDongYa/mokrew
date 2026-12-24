@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import type { SlideEditorCursor } from './slide-editor-host.js';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -51,6 +51,7 @@ export function createSlideTextRecovery(cursor: SlideEditorCursor, host: Recover
     if (locks.noSelect === true || locks.noTextEdit === true) return;
     const target = cellId ? list(shape?.rows).flatMap(row => list(row.cells)).find(cell => cell.id === cellId) : shape;
     if (target) return slideEditableParagraphs(list(obj(target.textBody).paragraphs), text(target.text));
+    return undefined;
   }
 
   function forgetSlideTextDraft(entry: FailedSlideText): void {
@@ -64,11 +65,11 @@ export function createSlideTextRecovery(cursor: SlideEditorCursor, host: Recover
     const key = slideDraftKey(address, source);
     const initial = drafts.get(key);
     const retainDraft = (draft: SlideInlineDraft) => {
-      drafts.retain({ documentId: id, key, address, draft, placementBounds });
+      drafts.retain({ documentId: id, key, address, draft, ...optionalField('placementBounds', placementBounds) });
       host.changed();
     };
     return {
-      recovery: initial?.draft,
+      ...(initial ? { recovery: initial.draft } : {}),
       retainDraft,
       onDiscard: () => { if (initial) forgetSlideTextDraft(initial) },
       commit: (draft: SlideInlineDraft) => {

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type {
   PdfImagePixelInfo, PdfImageEncodingContext, PdfImageMaskResourceSnapshot, PdfImageResourceSnapshot,
   PdfImageResourceSnapshotInput, PdfImageSoftMaskResourceSnapshot, PdfRenderOpSnapshot,
@@ -62,7 +63,7 @@ function streamImageMaskSnapshot(objects: Map<string, PdfIndirectObject>, value:
         ?? colorSpaceNameFromImageSpace(pixelInfo?.colorSpace);
     return {
         kind: 'image',
-        ...(ref ? { ref: refSnapshot(ref) } : {}),
+        ...optionalField('ref', refSnapshot(ref)),
         width: numericValue(stream.dict.entries.Width) ?? pixelInfo?.width ?? 0,
         height: numericValue(stream.dict.entries.Height) ?? pixelInfo?.height ?? 0,
         ...(typeof bitsPerComponent === 'number' ? { bitsPerComponent } : {}),
@@ -91,7 +92,7 @@ function imageSoftMaskSnapshot(objects: Map<string, PdfIndirectObject>, value: P
     const colorSpace = resolvedColorSpaceName(imageEncodingContext.colorContext, stream.dict.entries.ColorSpace)
         ?? colorSpaceNameFromImageSpace(pixelInfo?.colorSpace);
     return {
-        ...(ref ? { ref: refSnapshot(ref) } : {}),
+        ...optionalField('ref', refSnapshot(ref)),
         width: numericValue(stream.dict.entries.Width) ?? pixelInfo?.width ?? 0,
         height: numericValue(stream.dict.entries.Height) ?? pixelInfo?.height ?? 0,
         ...(typeof bitsPerComponent === 'number' ? { bitsPerComponent } : {}),
@@ -121,7 +122,7 @@ export function createPdfImageResourceSnapshot({ filePath, pageNumber, name, str
     const jbigParams = jbigIndex < 0 ? undefined : Array.isArray(filterParams) ? resolve(filterParams[jbigIndex]) : filterParams;
     const globalsRef = isPdfDict(jbigParams) ? jbigParams.entries.JBIG2Globals : undefined;
     const globals = streamFromValue(resolve(globalsRef));
-    const jbig2Globals = globals ? { ...(isPdfRef(globalsRef) ? { ref:refSnapshot(globalsRef) } : {}), byteLength:globals.data.length } : undefined;
+    const jbig2Globals = globals ? { ...optionalField('ref', isPdfRef(globalsRef) ? refSnapshot(globalsRef) : undefined), byteLength:globals.data.length } : undefined;
     const mask = imageMaskSnapshot(objects, stream.dict.entries.Mask);
     const softMask = imageSoftMaskSnapshot(objects, stream.dict.entries.SMask);
     const bitsPerComponent = numericValue(resolve(stream.dict.entries.BitsPerComponent)) ?? pixelInfo?.bitsPerComponent;
@@ -138,7 +139,7 @@ export function createPdfImageResourceSnapshot({ filePath, pageNumber, name, str
             ...(icc.profile ? {space:icc.profile.colorSpace,version:icc.profile.version} : {}),
             ...(icc.fallbackReason ? {fallbackReason:icc.fallbackReason} : {}),
         }} : {}),
-        occurrenceId,
+        ...optionalField('occurrenceId', occurrenceId),
         name,
         pageNumber,
         width: numericValue(resolve(stream.dict.entries.Width)) ?? pixelInfo?.width ?? 0,

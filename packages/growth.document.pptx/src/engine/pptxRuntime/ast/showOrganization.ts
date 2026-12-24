@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 
@@ -270,7 +270,7 @@ function sectionSlideIds(ast: PresentationSnapshot, value: readonly string[] | u
   }
   const order = new Map(ast.presentation.slides.map(({ id }: { id: string }, index: number) => [id, index]));
   const indexes = slideIds.map((slideId) => order.get(slideId));
-  if (indexes.some((index, position) => position > 0 && index !== (indexes[position - 1] as number) + 1)) {
+  if (indexes.some((index, position) => position > 0 && index !== itemAt(indexes, position - 1) + 1)) {
     throw new TypeError('PPTX section slideIds must be one contiguous range in presentation order');
   }
   return slideIds;

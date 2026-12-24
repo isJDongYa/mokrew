@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isObject, strings } from '@mokrew/contracts/field-values';
+import { optionalField, isObject, strings } from '@mokrew/contracts/field-values';
 import { parentDirectory } from '@mokrew/contracts/file-observation';
 import type { FileSearchReport, Workspace } from '@mokrew/contracts/schema';
 import type { Label } from '@mokrew/workbench/workbench-ui';
@@ -92,7 +92,7 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
       branch.target.closest('.file-tree[hidden]') ? [] : [{ kind: 'directory', path }]));
   }
   const create = (anchor: Anchor, workspace: Workspace, folder: boolean, at?: string, format?: 'docx' | 'xlsx' | 'pptx' | 'pdf') =>
-    app.form(anchor, [{ id: 'path', label: app.tr('path'), value: at ? at + '/' : undefined }], async values => {
+    app.form(anchor, [{ id: 'path', label: app.tr('path'), ...(at && { value: at + '/' }) }], async values => {
       const owner = app.toolOwner;
       const name = values.path?.trim();
       if (!name) throw new Error(app.tr('path'));
@@ -148,7 +148,7 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
 
   async function rows(workspace: Workspace, path: string, target: HTMLElement, indent: number, request: number): Promise<void> {
     if (request !== generation || !list.contains(target)) return;
-    const branch = { target, indent, revision: app.fileRevision('directory', path) };
+    const branch = { target, indent, ...optionalField('revision', app.fileRevision('directory', path)) };
     branches.set(path, branch);
     observations();
     const live = () => request === generation && branches.get(path) === branch;
@@ -414,7 +414,7 @@ export function createSearchPanel(app: Workbench, tab: Tab, host: HTMLElement): 
       const item = element('li');
       const position = app.tr('editorPosition', { line: hit.line, column: hit.column });
       item.append(searchHitRow(hit, workspacePathLabel(hit.path, workspace?.path), position, matcher,
-        () => app.act(() => app.openPath(hit.path, workspace?.id, hit)), { preview }));
+        () => app.act(() => app.openPath(hit.path, workspace?.id, hit)), { ...(preview !== undefined && { preview }) }));
       resultList.append(item);
     }
     results.scrollTop = scroll;

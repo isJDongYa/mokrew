@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, itemAt, isList } from '@mokrew/contracts/field-values';
 import { pptxDictionary } from './dictionary.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { copyCustomXmlOwner, removeCustomXmlOwner } from './customXml.js';
@@ -137,12 +137,12 @@ export function movePptxAstSlides(ast: PresentationSnapshot, command: Presentati
     changedNodeIds: Object.freeze(changedNodes),
     structuralChanges: Object.freeze(ordered.flatMap((slide, index: number) => moving.has(slide.id) ? [Object.freeze({
       kind: 'move', nodeId: `pptx:slide:${slide.id}`,
-      before: positions.get(slide.id), after: index,
-      beforeSectionId: sections.find((section) => section.slideIds.includes(slide.id))?.id,
-      afterSectionId: destination?.id,
+      ...optionalField('before', positions.get(slide.id)), after: index,
+      ...optionalField('beforeSectionId', sections.find((section) => section.slideIds.includes(slide.id))?.id),
+      ...optionalField('afterSectionId', destination?.id),
     })] : [])),
     inverse: Object.freeze(single && command.sectionId === undefined
-      ? { kind: command.kind, slideId: ids[0], position: previousPosition }
+      ? { kind: command.kind, ...optionalField('slideId', ids[0]), ...optionalField('position', previousPosition) }
       : { kind: 'pptx.internal.restore', commandKind: command.kind }),
   });
 }
@@ -205,7 +205,6 @@ export function addPptxAstSlide(ast: PresentationSnapshot, command: Presentation
   const emptyElements = Object.freeze([]);
   const slide = Object.freeze({
     id: slideId,
-    relationshipId: undefined,
     partPath: nextSlidePart(ast),
     name,
     hidden: false,
@@ -222,7 +221,6 @@ export function addPptxAstSlide(ast: PresentationSnapshot, command: Presentation
     ...(master ? { master: pptxPartReference(master) } : {}),
     ...(master?.theme ? { theme: master.theme } : {}),
     notes: Object.freeze({
-      partPath: undefined,
       text: '',
       elements: emptyElements,
       inheritedElements: emptyElements,
@@ -327,19 +325,18 @@ export function duplicatePptxAstSlide(ast: PresentationSnapshot, command: Presen
         diagramMarkup: rebasePptxCreatedDiagramMarkup(drawing.diagramMarkup,diagram) }
       : children ? { ...drawing, children } : drawing;
   });
-  const { inferredName: _inferredName, ...sourceFields } = source;
+  const { inferredName: _inferredName, relationshipId: _sourceRelationship, ...sourceFields } = source;
   const copy = Object.freeze({
     // The source is immutable. In particular, the theme retains the
     // master's font-scheme identity (including any layout overrides).
     ...sourceFields,
     ...(creationId !== undefined ? { creationId } : {}),
     id: slideId,
-    relationshipId: undefined,
     partPath,
     name,
     directElements: deepFreeze(structuredClone(rebaseDrawings(source.directElements ?? []))),
     elements: decorateElements(deepFreeze(structuredClone(rebaseDrawings(source.elements))), slideId),
-    comments: Object.freeze(source.comments.map((comment) => Object.freeze({
+    comments: Object.freeze(source.comments.map((comment) => Object.freeze(omitUndefined({
       ...deepFreeze(structuredClone(comment)),
       partPath: undefined,
       meta: createNodeMeta({
@@ -347,11 +344,11 @@ export function duplicatePptxAstSlide(ast: PresentationSnapshot, command: Presen
         dirtyState: 'created',
         extensionSlots: [],
       }),
-    }))),
+    })))),
     modernComments: Object.freeze(source.modernComments.map(comment => {
       const copy = deepFreeze(structuredClone(comment));
       const commentId = copiedPptxCommentId(copy.id, slideId);
-      return Object.freeze({
+      return Object.freeze(omitUndefined({
         ...copy,
         id: commentId,
         anchor: copyPptxModernCommentAnchor(copy.anchor, source.id, slideId, creationId),
@@ -362,12 +359,12 @@ export function duplicatePptxAstSlide(ast: PresentationSnapshot, command: Presen
           return Object.freeze({ ...reply, id: replyId,
             meta: createNodeMeta({ nodeId: `pptx:modern-reply:${slideId}:${replyId}`, dirtyState: 'created', extensionSlots: [] }) });
         })),
-      });
+      }));
     })),
-    notes: Object.freeze({
+    notes: Object.freeze(omitUndefined({
       ...deepFreeze(structuredClone(source.notes)),
       partPath: undefined,
-    }),
+    })),
     meta: createNodeMeta({
       nodeId: `pptx:slide:${slideId}`,
       dirtyState: 'created',
@@ -596,7 +593,7 @@ export function deletePptxAstSlide(ast: PresentationSnapshot, command: Presentat
       commentEdits: Object.freeze(ast.commentEdits.flatMap((edit) => {
         if (edit.slideId !== slide.id) return [edit];
         return edit.kind === 'presentation.addComment'
-          ? [Object.freeze({ ...edit, slideId: undefined, authorOnly: true })] : [];
+          ? [Object.freeze(omitUndefined({ ...edit, slideId: undefined, authorOnly: true }))] : [];
       })),
       modernCommentEdits: filterSlideEdits(ast.modernCommentEdits ?? [], slide.id),
       chartDataEdits: filterSlideEdits(ast.chartDataEdits, slide.id),

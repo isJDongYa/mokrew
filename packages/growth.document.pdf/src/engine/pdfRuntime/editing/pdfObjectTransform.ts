@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import { readPdfSemanticAst } from '../document/pdfSemanticAst.js';
 import { readPdfAstOperation } from '../document/pdfDocumentAst.js';
@@ -55,7 +55,7 @@ export function readObjectTransform(request:Record<string,unknown>):Request {
     if(arrangement!==undefined && typeof arrangement!=='string')throw new TypeError('排列操作无效。');
     if (aroundCenter!==undefined && typeof aroundCenter!=='boolean')throw new TypeError('对象中心选项无效。');
     if (pageTransform!==undefined && !numbers(pageTransform))throw new RangeError('PDF 对象变换矩阵无效或不可逆。');
-    return {pageNumber,members,arrangement,pageTransform,aroundCenter};
+    return omitUndefined({pageNumber,members,arrangement,pageTransform,aroundCenter});
 }
 
 function userBounds(box:number[],matrix:number[]) {
@@ -94,7 +94,7 @@ function selection(ast:Ast,{members,pageNumber}:Request,environmentBonds: PdfEnv
     const toUser=pdfPageToUserTransform(page);
     let offset:number|undefined=0;
     for(let batch=0;wanted.size && offset!==undefined && batch<40;batch++){
-        const query=readPdfSemanticAst(ast,{scope:'objects',page:pageNumber,limit:100,offset},{environmentBonds});
+        const query=readPdfSemanticAst(ast,{scope:'objects',page:pageNumber,limit:100,offset},{...optionalField('environmentBonds', environmentBonds)});
         if (!('items' in query) || query.unreadable.length) throw new Error('读取对象几何失败。');
         for (const row of query.items) {
             if (!row || typeof row !== 'object' || !('type' in row) || !memberType(row.type)
@@ -105,7 +105,7 @@ function selection(ast:Ast,{members,pageNumber}:Request,environmentBonds: PdfEnv
             const target = type==='image' ? ('editTarget' in item && item.editTarget) : ('source' in item && item.source);
             if (!placement(target) || !wanted.delete(key(type,target))) continue;
             const imageName = type==='image' && 'name' in item && typeof item.name==='string' ? item.name : undefined;
-            picks.push({type,target,bounds:userBounds(rect,toUser),imageName});
+            picks.push({type,target,bounds:userBounds(rect,toUser),...(imageName !== undefined && { imageName })});
         }
         offset=query.nextOffset;
     }

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField, omitUndefined } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { removePptxShapeTiming } from './removeShapeTiming.js';
@@ -108,12 +109,13 @@ export function deletePptxAstShape(ast: PresentationSnapshot, command: Presentat
 
 function locate(elements: readonly PresentationDrawing[], id: string | undefined, parentId?: string): { shape: PresentationDrawing; index: number; parentId?: string } | undefined {
   for (const [index, shape] of elements.entries()) {
-    if (shape.id === id) return { shape, index, parentId };
+    if (shape.id === id) return { shape, index, ...optionalField('parentId', parentId) };
     if (shape.children) {
       const nested = locate(shape.children, id, shape.id);
       if (nested) return nested;
     }
   }
+  return undefined;
 }
 
 type Endpoints = Pick<PresentationDrawing, 'startConnection' | 'endConnection'>;
@@ -128,12 +130,12 @@ export function removeDrawings(elements: readonly PresentationDrawing[], removed
     const detached = startConnection !== element.startConnection || endConnection !== element.endConnection;
     if (!detached && children === element.children) return [element];
     if (detached) connectorChanges?.set(element.id, {
-      before:Object.freeze({ startConnection:element.startConnection, endConnection:element.endConnection }),
-      after:Object.freeze({ startConnection, endConnection }),
+      before:Object.freeze(omitUndefined({ startConnection:element.startConnection, endConnection:element.endConnection })),
+      after:Object.freeze(omitUndefined({ startConnection, endConnection })),
     });
-    return [Object.freeze({ ...element, ...(children ? { children } : {}),
+    return [Object.freeze(omitUndefined({ ...element, ...(children ? { children } : {}),
       ...(detached ? { startConnection, endConnection } : {}), ...(element.meta ? { meta:modified(element.meta) } : {}),
-    })];
+    }))];
   });
   return next.length === elements.length && next.every((item, index: number) => item === elements[index]) ? elements : Object.freeze(next);
 }

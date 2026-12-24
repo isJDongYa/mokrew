@@ -40,10 +40,13 @@ function videoFrame(video: HTMLVideoElement): HTMLImageElement {
   return frame;
 }
 
-function exportClone(node: Element, ancestors = false, playback = false): Element {
+function exportClone(node: Element, ancestors = false, playback = false): HTMLElement | SVGElement | MathMLElement {
   const computed = getComputedStyle(node);
   const clone = playback && node instanceof HTMLVideoElement ? videoFrame(node)
-    : node instanceof HTMLCanvasElement ? document.createElement('img') : node.cloneNode(false) as Element;
+    : node instanceof HTMLCanvasElement ? document.createElement('img') : node.cloneNode(false);
+  if (!(clone instanceof HTMLElement || clone instanceof SVGElement || clone instanceof MathMLElement)) {
+    throw new TypeError('Unsupported element for Office image export');
+  }
   if (node instanceof HTMLCanvasElement) clone.setAttribute('src', node.toDataURL('image/png'));
   else if (node instanceof HTMLImageElement) {
     const source = node.currentSrc || node.getAttribute('src') || '';
@@ -52,7 +55,7 @@ function exportClone(node: Element, ancestors = false, playback = false): Elemen
   } else if (node instanceof HTMLVideoElement && !playback) {
     clone.removeAttribute('src');
   }
-  const style = (clone as HTMLElement | SVGElement).style;
+  const style = clone.style;
   style.cssText = '';
   for (const name of exportStyles) {
     const value = computed.getPropertyValue(name);
@@ -96,7 +99,7 @@ export async function exportOfficeObjectImage(node: HTMLElement, surface: HTMLEl
     branch.append(tree);
     tree = branch;
   }
-  if (fullSlide) (tree as HTMLElement).style.cssText += ';margin:0;box-shadow:none;';
+  if (fullSlide) tree.style.cssText += ';margin:0;box-shadow:none;';
   const content = document.createElement('div');
   content.style.cssText = `position:relative;width:${width}px;height:${height}px;margin:0;`;
   content.append(tree);

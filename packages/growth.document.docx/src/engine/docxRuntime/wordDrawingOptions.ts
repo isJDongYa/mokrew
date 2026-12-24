@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { shape, text } from '@mokrew/contracts/response-checks';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -189,7 +189,7 @@ function collect(targets:Target[],namespace:string,inspect=false) {
         const name=type==='EmbeddedWAVAudioFile'?'embed':'id';
         const raw=getOoxmlAttribute(node,uri,name);
         if(required||raw!==undefined)
-          fields.push({node,key:key+'@r:'+name,attribute:'r:'+name,field:['token',null,true],raw});
+          fields.push({node,key:key+'@r:'+name,attribute:'r:'+name,field:['token',null,true],...optionalField('raw', raw)});
       }
     }
     if (type==='CustomGeometry2D')geometry=node;
@@ -199,7 +199,7 @@ function collect(targets:Target[],namespace:string,inspect=false) {
       const uri=namespace===ns.strictDrawingml?ns.strictRelationshipAttributes:ns.relationshipAttributes;
       for (const name of ['embed','link']) {
         const attribute='r:'+name,raw=getOoxmlAttribute(node,uri,name);
-        fields.push({node,key:key+'@'+attribute,attribute,field:['token','',true],raw});
+        fields.push({node,key:key+'@'+attribute,attribute,field:['token','',true],...optionalField('raw', raw)});
       }
     }
     if (type==='Path2D') {
@@ -213,7 +213,7 @@ function collect(targets:Target[],namespace:string,inspect=false) {
       const raw=getOoxmlAttribute(node,'',attribute);
       if (raw===undefined && field[1]===undefined)continue;
       const container=type==='EffectReference'&&attribute==='ref'&&parent&&raw&&effectTarget(parent,node,raw)?parent:undefined;
-      fields.push({node,attribute,key:key+'@'+attribute,field:container?['token',null]:field,raw,geometry,container});
+      fields.push({node,attribute,key:key+'@'+attribute,field:container?['token',null]:field,...optionalField('raw', raw),...optionalField('geometry', geometry),...optionalField('container', container)});
     }
     if (!model?.children) return;
     const seen=new Map<string,number>();
@@ -242,11 +242,11 @@ function project(binding:Binding,strict:boolean):DrawingOption {
   const {key,field,raw}=binding;
   const [type,initial,readOnly]=field;
   const value=raw??initial??undefined;
-  if (type==='pathClosure') return {key,type,value,alternatives:['open','closed']};
-  if (type==='choice') return {key,type,value,alternatives:Object.keys(value === undefined ? {} : markers.get(value) ?? {})};
+  if (type==='pathClosure') return {key,type,...optionalField('value', value),alternatives:['open','closed']};
+  if (type==='choice') return {key,type,...optionalField('value', value),alternatives:Object.keys(value === undefined ? {} : markers.get(value) ?? {})};
   const issue=value===undefined?'missing':typedValue(type,value,strict)?undefined:'invalid';
   const measure=value!==undefined&&!issue?unit(type,value):undefined;
-  return {key,type,value,...(readOnly?{readOnly:true}:{}),...(measure?{unit:measure}:{}),
+  return {key,type,...optionalField('value', value),...(readOnly?{readOnly:true}:{}),...(measure?{unit:measure}:{}),
     ...(raw===undefined&&initial!=null?{defaulted:true}:{}),...(issue?{issue}:{})};
 }
 

@@ -2503,7 +2503,7 @@ export interface ReadPdfOptions {
   pageLimit?: number;
   password?: string;
   printBox?: 'cropBox' | 'mediaBox' | 'bleedBox' | 'trimBox' | 'artBox';
-  layers?: Parameters<typeof import('./content/pdfPageInterpreter.js').interpretPdfPage>[5];
+  layers?: NonNullable<Parameters<typeof import('./content/pdfPageInterpreter.js').interpretPdfPage>[5]>;
   textHitGeometry?: boolean;
   textGeometry?: string | boolean;
   slideObjects?: boolean;

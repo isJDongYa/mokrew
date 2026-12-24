@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { assertTextMarkup, type retainTextMarkup } from '../ast/textPreservation.js';
 import { readDocxPackageModel } from '../opc/xmlPolicy.js';
 import { assertDocxProjection } from '../ast/projectionBinding.js';
@@ -53,7 +54,7 @@ function packageEntries(parts: readonly DocxXmlPart[], resources: ReadonlyMap<st
 }
 
 type DocxPackageSnapshot = {
-  kind?:string;word?:object;mainPart?:{path:string;tree:object};
+  kind?:string;word?:{contentControls?:readonly BindingControl[]};mainPart?:{path:string;tree:object};
   embeddedWorkbooks?: readonly DocxWorkbook[];
   xmlParts: readonly DocxXmlPart[];
   sourceTextMarkup?: ReturnType<typeof retainTextMarkup>;
@@ -71,7 +72,7 @@ export function compileDocxArchive(ast: DocxPackageSnapshot, resources: Readonly
   const index = new Set(ast.container.parts.map(({ path }) => path));
   const entries = packageEntries(ast.xmlParts, resources, mode, false, ast.embeddedWorkbooks);
   if(mode==='full'){
-    const source=ast.word as {contentControls?:readonly BindingControl[]}|undefined;
+    const source=ast.word;
     const part=(path:string)=>ast.xmlParts.find(item=>item.path===path);
     const requiredPart = (path: string) => {
       const source = part(path);
@@ -82,7 +83,7 @@ export function compileDocxArchive(ast: DocxPackageSnapshot, resources: Readonly
     // even when the bound data did not change in the editor.
     refreshStoreChecksums(source?.contentControls,path=>{
       const bytes=entries.get(path),before=resources.get(path);
-      return bytes && (!before||!Buffer.from(before).equals(bytes))?{bytes,before:part(path)}:undefined;
+      return bytes && (!before||!Buffer.from(before).equals(bytes))?{bytes,...optionalField('before', part(path))}:undefined;
     },{
       readPart:path=>createDocxXmlPartDraft(requiredPart(path)).tree,
       write:(path,tree)=>entries.set(path,serializeDocxXmlTree({...requiredPart(path),tree})),

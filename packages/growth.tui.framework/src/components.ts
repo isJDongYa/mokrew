@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import { Buffer } from './buffer.js';
 import { rect, type Rect } from './geometry.js';
 import { DEFAULT_STYLE, mergeStyle, type Style } from './style.js';
@@ -102,13 +103,13 @@ export class SurfacePanel implements Widget {
   render(buffer: Buffer, area: Rect): void {
     const palette = normalizePalette(this.options.palette);
     fillRect(buffer, area, palette.surface);
-    drawBorder(buffer, area, {
+    drawBorder(buffer, area, omitUndefined({
       style: this.options.active ? palette.accent : palette.border,
       title: this.options.title,
       titleStyle: this.options.active ? palette.accent : palette.text,
       rightLabel: this.options.active ? this.options.activeLabel : undefined,
       rightLabelStyle: palette.accent,
-    });
+    }));
     this.options.child?.render(buffer, inset(area, 1));
   }
 }
@@ -129,13 +130,13 @@ export class Card implements Widget {
     const palette = normalizePalette(this.options.palette);
     fillRect(buffer, area, palette.surface);
     const borderStyle = this.options.selected ? palette.focus : palette.border;
-    drawBorder(buffer, area, {
+    drawBorder(buffer, area, omitUndefined({
       style: borderStyle,
       title: this.options.title,
       titleStyle: this.options.selected ? palette.focus : palette.text,
       rightLabel: this.options.subtitle,
       rightLabelStyle: palette.muted,
-    });
+    }));
 
     const padding = Math.max(0, Math.floor(this.options.padding ?? 1));
     const content = inset(area, 1 + padding);
@@ -163,7 +164,7 @@ export class Drawer implements Widget {
     fillRect(buffer, drawer, palette.surface);
     drawBorder(buffer, drawer, {
       style: palette.accent,
-      title: this.options.title,
+      ...optionalField('title', this.options.title),
       titleStyle: palette.accent,
     });
     this.options.child?.render(buffer, inset(drawer, 1));
@@ -187,7 +188,7 @@ export class AnchoredOverlay implements Widget {
     const bordered = Boolean(this.options.bordered);
     const contentPreferredHeight = this.options.preferredHeight ?? normalized.lines.length;
     const preferredHeight = contentPreferredHeight + (bordered ? 2 : 0);
-    const layout = resolveAnchoredOverlayRect(area, this.options.anchor, {
+    const layout = resolveAnchoredOverlayRect(area, this.options.anchor, omitUndefined({
       width,
       preferredHeight,
       minHeight: this.options.minHeight,
@@ -195,7 +196,7 @@ export class AnchoredOverlay implements Widget {
       gap: this.options.gap,
       viewportPadding: this.options.viewportPadding,
       matchAnchorWidth: this.options.matchAnchorWidth,
-    });
+    }));
     const palette = normalizePalette(this.options.palette);
     fillRect(buffer, layout.rect, palette.surface);
     if (bordered) {

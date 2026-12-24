@@ -9,12 +9,12 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import type { OoxmlQualifiedName } from '@mokrew/document/opc/ooxml/index';
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { EditParagraph, TextStyle, TextSettings } from '../presentationTypes.js';
 import type { PresentationEdit, PresentationNamespaces, PresentationSlide } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { pairedModelBranch } from '../ast/slideAlternatives.js';
-import { DRAWING_LOCK_DEFINITIONS } from '../ast/drawingLocks.js';
+import { drawingLockDefinition } from '../ast/drawingLocks.js';
 import { pptxTextEffectList } from './textAppearance.js';
 import { hasPptxCompatibilityMarkup } from '../parser/markup.js';
 import * as path from 'node:path';
@@ -87,7 +87,7 @@ function requiredShape(slideRoot: OoxmlXmlElement, shapeId: string | undefined) 
 }
 
 function drawingLockContext(shape: OoxmlXmlElement) {
-  const definition = DRAWING_LOCK_DEFINITIONS[shape?.name?.localName as keyof typeof DRAWING_LOCK_DEFINITIONS];
+  const definition = shape && drawingLockDefinition(shape.name.localName);
   if (!definition) return {};
   const container = firstChild(firstChild(shape, definition.path[0]), definition.path[1]);
   return { definition, container, locks: firstChild(container, definition.element) };
@@ -122,7 +122,7 @@ function setShapeLocks(shape: OoxmlXmlElement | undefined, value: PresentationEd
 }
 
 function directShapeIdentity(shape: OoxmlXmlElement | undefined) {
-  const definition = DRAWING_LOCK_DEFINITIONS[shape?.name?.localName as keyof typeof DRAWING_LOCK_DEFINITIONS];
+  const definition = shape && drawingLockDefinition(shape.name.localName);
   if (shape?.name?.localName === 'contentPart') return firstChild(firstChild(shape, 'nvContentPartPr'), 'cNvPr');
   return definition ? firstChild(firstChild(shape, definition.path[0]), 'cNvPr') : undefined;
 }
@@ -422,7 +422,7 @@ function explicitParagraphFonts({ defaultRunProperties: style, defaultRunSources
   const direct = (key: string) => origins[key] === undefined || origins[key] === 'paragraph';
   const fontRoles = Object.fromEntries(Object.entries(style.fontRoles)
     .filter(([key]) => direct('fontRoles.' + key)));
-  return { ...style, fontRoles, fontFamily: direct('fontFamily') ? style.fontFamily : undefined };
+  return omitUndefined({ ...style, fontRoles, fontFamily: direct('fontFamily') ? style.fontFamily : undefined });
 }
 
 function textCharacterPropertiesElement(localName: string, value: TextStyle | undefined, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, { always = false, hyperlink = false } = {}) {
@@ -431,7 +431,7 @@ function textCharacterPropertiesElement(localName: string, value: TextStyle | un
   const attributes: { name: OoxmlQualifiedName; value: string }[] = [];
   if (value.bold !== undefined) attributes.push({ name: ooxmlName('', 'b', ''), value: requiredBoolean(value.bold, `${localName}.bold`) ? '1' : '0' });
   if (value.italic !== undefined) attributes.push({ name: ooxmlName('', 'i', ''), value: requiredBoolean(value.italic, `${localName}.italic`) ? '1' : '0' });
-  if (value.underline !== undefined) attributes.push({ name: ooxmlName('', 'u', ''), value: ({ none: 'none', single: 'sng', double: 'dbl', heavy: 'heavy' })[value.underline as 'none'|'single'|'double'|'heavy'] ?? (() => { throw new TypeError(`Unsupported PPTX underline: ${value.underline}`); })() });
+  if (value.underline !== undefined) attributes.push({ name: ooxmlName('', 'u', ''), value: ({ none: 'none', single: 'sng', double: 'dbl', heavy: 'heavy' })[value.underline] ?? (() => { throw new TypeError(`Unsupported PPTX underline: ${value.underline}`); })() });
   if (value.strike !== undefined) attributes.push({ name: ooxmlName('', 'strike', ''), value: ['noStrike', 'sngStrike', 'dblStrike'].includes(value.strike) ? value.strike : (() => { throw new TypeError(`Unsupported PPTX strike: ${value.strike}`); })() });
   if (value.fontSize !== undefined) attributes.push({ name: ooxmlName('', 'sz', ''), value: String(Math.round(positiveFinite(value.fontSize, `${localName}.fontSize`) * 100)) });
   if (value.language !== undefined) attributes.push({ name: ooxmlName('', 'lang', ''), value: nonemptyString(value.language, `${localName}.language`) });
@@ -525,10 +525,11 @@ function tabStopListElement(tabStops: TextSettings['tabStops'], profile: Pick<Pr
       name: ooxmlName('', 'pos', ''),
       value: String(textCoordinate32(tab.position, `paragraph tab stop ${index} position`)),
     });
-    if (tab.alignment !== undefined) attributes.push({
-      name: ooxmlName('', 'algn', ''),
-      value: alignments[tab.alignment as keyof typeof alignments],
-    });
+    if (tab.alignment !== undefined) {
+      const value = Object.entries(alignments).find(([key]) => key === tab.alignment)?.[1];
+      if (!value) throw new TypeError('Invalid PPTX tab alignment');
+      attributes.push({ name: ooxmlName('', 'algn', ''), value });
+    }
     return ooxmlElement(ooxmlName('a', 'tab', profile.drawingml), attributes);
   }));
 }
@@ -875,8 +876,8 @@ function setElementText(element: OoxmlXmlElement, value: string): void {
   element.children = element.children.filter(({ kind }) => kind !== 'text' && kind !== 'cdata');
   element.children.unshift({ kind: 'text', value });
   const drawingText = element.name.localName === 't'
-    && ([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(element.name.namespaceUri);
-  const chartText = ([OOXML_NAMESPACE.chart, OOXML_NAMESPACE.strictChart] as readonly string[]).includes(element.name.namespaceUri);
+    && [OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml].some(uri => uri === element.name.namespaceUri);
+  const chartText = [OOXML_NAMESPACE.chart, OOXML_NAMESPACE.strictChart].some(uri => uri === element.name.namespaceUri);
   setOoxmlAttribute(element, ooxmlName('xml', 'space', OOXML_NAMESPACE.xml),
     !drawingText && !chartText && (value.startsWith(' ') || value.endsWith(' ')) ? 'preserve' : undefined);
 }

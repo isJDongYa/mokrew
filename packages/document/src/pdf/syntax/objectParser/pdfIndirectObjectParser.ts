@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import type { PdfIndirectReadOptions } from '../valueTypes.js';
 import { PdfObjectParser } from './pdfObjectParser.js';
 import { matchesPdfKeyword, parsePdfStreamBoundary, skipPdfTrivia, } from './pdfStreamBoundaries.js';
@@ -64,7 +65,7 @@ function readAt(buffer: Buffer,offset: number,options: PdfIndirectReadOptions,te
     const valueStart = skipPdfTrivia(buffer, contentStart);
     const baseOffset=text===undefined ? valueStart : 0;
     const parser = new PdfObjectParser(text ?? buffer.toString('latin1',valueStart), valueStart-baseOffset,
-        { baseOffset, maxDepth: options.maxDepth, trackSource: options.trackSource });
+        omitUndefined({ baseOffset, maxDepth: options.maxDepth, trackSource: options.trackSource }));
     const parsedValue = parser.readValue();
     const valueEnd = baseOffset + parser.position();
     const streamKeywordOffset = skipPdfTrivia(buffer, valueEnd);

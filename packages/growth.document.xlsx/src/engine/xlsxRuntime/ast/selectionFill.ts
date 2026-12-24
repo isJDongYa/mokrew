@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined, optionalField, numbers } from '@mokrew/contracts/field-values';
 import { xlsxInlineText } from '../spreadsheet/richText.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
@@ -120,8 +121,8 @@ function downTo(rows: Rows, source: Range): Range {
 function sequence(seeds: (Cell | undefined)[]): ((index: number) => number | string) | undefined {
   if (seeds.some(cell => !cell || cell.formula || cell.formulaBarValue?.startsWith('='))) return;
   const raw = seeds.map(cell => cell?.textKind === 'number' ? Number(cell.rawValue) : cell?.rawValue);
-  if (raw.every(value => typeof value === 'number' && Number.isFinite(value))) {
-    const values = raw as number[];
+  if (numbers(raw)) {
+    const values = raw;
     const first = itemAt(values, 0);
     if (values.length === 1 && seeds[0]?.temporal?.kind === 'time') return;
     const step = values.length > 1 ? itemAt(values, 1)-first : 1;
@@ -141,6 +142,7 @@ function sequence(seeds: (Cell | undefined)[]): ((index: number) => number | str
       return itemAt(first,1) + (value < 0 ? '-' : '') + String(Math.abs(value)).padStart(itemAt(first,2).length,'0');
     };
   }
+  return undefined;
 }
 
 function planGestureFill(rows: Rows, sheet: string, source: Range, target: Range,
@@ -392,7 +394,7 @@ export function planXlsxAstFill(ast:FillWorkbook, request:DocumentFields) {
   if (members(area)>1_000) throw new RangeError('Worksheet fill exceeds 1,000 cells');
   const dateSystem=ast.workbook.properties.dateSystem ?? '1900';
   const overrides = sheetNumberFormatRanges(ast,id);
-  const {columns}=sheetAxes({...sheet.format,columns:sheet.columnRanges,columnDigitWidth:ast.columnDigitWidth});
+  const {columns}=sheetAxes({...sheet.format,...optionalField('columns', sheet.columnRanges),columnDigitWidth:ast.columnDigitWidth});
   const axes = {columns,rows:{size(index:number) {
     const row=sheet.rows[rowOffset(sheet.rows,index)];
     return row?.index===index ? row.hidden ? 0 : row.height ?? sheet.format?.defaultRowHeight ?? 15 :
@@ -415,10 +417,10 @@ export function planXlsxAstFill(ast:FillWorkbook, request:DocumentFields) {
         content?.kind==='error' ? content.code : date ? xlsxIsoDateSerial(date,dateSystem) : content && 'value' in content ? content.value : undefined;
       const textKind=date ? 'number' : ['inlineString','formulaString','sharedString'].includes(content?.kind ?? '') ? 'text' : content?.kind;
       const temporal=content?.kind==='number' && code ? xlsxCellDisplayPresentation(content,code,dateSystem).temporal : undefined;
-      row.cells.push({row:index,column:cell.column,rawValue,textKind,temporal,
+      row.cells.push(omitUndefined({row:index,column:cell.column,rawValue,textKind,temporal,
         occupied:Boolean(cell.formula || cell.formulaMembership || cell.metadata || content && content.kind!=='blank'),
         formula:cell.formula ? cell.formula.text || '=' : cell.formulaMembership ? '=' : undefined,
-        style:{numberFormat:date && (!code || code==='General') ? 'yyyy/mm/dd' : code}});
+        style:{numberFormat:date && (!code || code==='General') ? 'yyyy/mm/dd' : code}}));
     }
     cache.set(index,row);
     return row;

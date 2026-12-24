@@ -117,6 +117,7 @@ export function resolvePptxTable(base: Fields, slide: Fields, table: Fields, inh
       if (line) return { line: object(line), direct: false };
     }
     if (useFallback && side !== 'diagonalDown' && side !== 'diagonalUp') return { line: implicitGrid, direct: false };
+    return undefined;
   };
 
 

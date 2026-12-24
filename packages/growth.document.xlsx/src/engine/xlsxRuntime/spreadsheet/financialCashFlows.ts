@@ -75,7 +75,7 @@ export function internalRate(values: readonly number[], guess: number, dates?: r
     return solveFinanceRate(logarithm => {
         const { total, magnitude } = aggregate(points, logarithm);
         return total / magnitude;
-    }, guess, observe, name) as number | '#NUM!';
+    }, guess, observe, name);
 }
 
 export function modifiedInternalRate(values: readonly number[], finance: number, reinvest: number): number | '#NUM!' | '#DIV/0!' {

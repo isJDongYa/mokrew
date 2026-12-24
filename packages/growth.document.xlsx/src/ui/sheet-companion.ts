@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { mountSheetView } from './sheet-view.js';
@@ -94,7 +95,7 @@ export function createSheetCompanion(app: Workbench, center: HTMLElement, key: s
     center.append(panel);
     comparingIndex = kind === 'compare' ? index : undefined;
     view = mountSheetView(app,content,tools,{
-      sheets:options.sheets, definedNames:options.definedNames, customViews:options.customViews, referenceMode:options.referenceMode,
+      sheets:options.sheets, definedNames:options.definedNames, customViews:options.customViews, ...optionalField('referenceMode', options.referenceMode),
       signal:abort.signal, revision:options.revision, initial:index, statusTools, editable:false, storage:key + ':view',
       select: selected => {
         localStorage.setItem(key + ':index',String(selected));

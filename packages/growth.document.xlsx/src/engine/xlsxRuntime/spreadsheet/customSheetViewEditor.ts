@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { requireWorksheetChildOrder } from './worksheetSchema.js';
 import { isList } from './array.js';
 import type { XlsxCustomSheetViewEdit, XlsxSetCustomSheetViewsEdit } from './spreadsheetTypes.js';
@@ -68,7 +69,7 @@ export function applyXlsxSetCustomSheetViewsEdit(entries: Map<string, Uint8Array
             worksheetPart: sheet.partPath,
             relationshipAttributeNamespace: inspection.profile.relationshipAttributes,
             documentRelationshipNamespace: inspection.profile.documentRelationships,
-            extension: extensions.get(view.guid.toUpperCase()),
+            ...optionalField('extension', extensions.get(view.guid.toUpperCase())),
         }));
         if (edit.append === true && existing) {
             // Leave any prefix bindings on the retained views. New views
@@ -123,8 +124,8 @@ function buildCustomView(entries: Map<string, Uint8Array>, edit: XlsxCustomSheet
     if (edit.pane) {
         const pane = ooxmlElement(ooxmlName(context.prefix, 'pane', context.namespaceUri));
         for (const [name, value] of [['xSplit', edit.pane.xSplit], ['ySplit', edit.pane.ySplit],
-            ['topLeftCell', edit.pane.topLeftCell === undefined ? undefined : viewCell(edit.pane.topLeftCell)], ['activePane', edit.pane.activePane], ['state', edit.pane.state]]) {
-            setValue(pane, name as string, value);
+            ['topLeftCell', edit.pane.topLeftCell === undefined ? undefined : viewCell(edit.pane.topLeftCell)], ['activePane', edit.pane.activePane], ['state', edit.pane.state]] as const) {
+            setValue(pane, name, value);
         }
         element.children.push(pane);
     }

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, numbers, finite, isList, isObject } from '@mokrew/contracts/field-values';
+import { setOptionalField, optionalField, itemAt, numbers, finite, isList, isObject } from '@mokrew/contracts/field-values';
 import { isMatrix, isGlyphRun, isQuad } from '@mokrew/contracts/pdf-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { pdfRunCaption, placePdfTextTools, type PdfContext } from './pdf-context.js';
@@ -187,7 +187,7 @@ export function createPdfInlineTextEditor(options: {
   function stopPreview(edit: ActiveEdit): void {
     edit.previewRequest?.abort();
     if (edit.previewFrame !== undefined) cancelAnimationFrame(edit.previewFrame);
-    edit.previewFrame = undefined;
+    delete edit.previewFrame;
   }
 
   function close(edit: ActiveEdit): void {
@@ -221,7 +221,7 @@ export function createPdfInlineTextEditor(options: {
     const before = runs.map(run => run.text).join('');
     const after = edit.input.value;
     const selection = edit.beforeInput;
-    edit.beforeInput = undefined;
+    delete edit.beforeInput;
     if (before === after) return;
     let start = 0;
     let end = before.length;
@@ -264,7 +264,7 @@ export function createPdfInlineTextEditor(options: {
     const text = edit.input.value;
     if (edit.addition) {
       const { x, y, fontSize, boxWidth, boxHeight, documentId, revision } = edit.addition;
-      return { operation: 'appendText', pageNumber: edit.pageNumber, x, y, fontSize, boxWidth, boxHeight, documentId, revision, text };
+      return { operation: 'appendText', pageNumber: edit.pageNumber, x, y, fontSize, ...(boxWidth !== undefined && { boxWidth }), ...(boxHeight !== undefined && { boxHeight }), documentId, revision, text };
     }
     if (edit.runs) {
       syncRuns(edit);
@@ -296,7 +296,7 @@ export function createPdfInlineTextEditor(options: {
 
   function fallback(edit: ActiveEdit, message: string): void {
     edit.preview?.remove();
-    edit.preview = undefined;
+    delete edit.preview;
     edit.frame.dataset.pdfUnprojected = '';
     edit.error.textContent = message;
     edit.error.hidden = false;
@@ -310,6 +310,7 @@ export function createPdfInlineTextEditor(options: {
     const text=edit.input.value;
     const page = text===edit.original ? edit.sourcePage : text===edit.projectedText ? edit.projectedPage : undefined;
     if (page && !edit.composing) return edit.layout?.(page,text);
+    return undefined;
   }
 
   const graphemes=new Intl.Segmenter(undefined,{granularity:'grapheme'});
@@ -413,7 +414,7 @@ export function createPdfInlineTextEditor(options: {
       edit.verticalCaret={offset:destination.offset,line:next,x:goal};
     } else {
       destination=itemAt(stops, event.key==='Home' ? 0 : stops.length-1);
-      edit.verticalCaret=undefined;
+      delete edit.verticalCaret;
     }
     const anchor=event.shiftKey ? direction==='backward' ? end : start : destination.offset;
     edit.input.setSelectionRange(Math.min(anchor,destination.offset),Math.max(anchor,destination.offset),
@@ -430,7 +431,7 @@ export function createPdfInlineTextEditor(options: {
     const projectCaret=start===end && !edit.composing;
     const layout = start!==null && end!==null && (start<end || projectCaret) ? currentLayout(edit) : undefined;
     edit.selectionPaint?.remove();
-    edit.selectionPaint=undefined;
+    delete edit.selectionPaint;
     delete edit.frame.dataset.pdfProjectedSelection;
     delete edit.frame.dataset.pdfProjectedCaret;
     if (!layout || start===null || end===null) return;
@@ -509,12 +510,12 @@ export function createPdfInlineTextEditor(options: {
     if (!isChanged(edit)) {
       if(edit.run?.writingMode===1)edit.frame.style.height=edit.anchor.style.height;
       edit.preview?.remove();
-      edit.preview = undefined;
+      delete edit.preview;
       delete edit.frame.dataset.pdfUnprojected;
       return;
     }
     edit.previewFrame = requestAnimationFrame(async () => {
-      edit.previewFrame = undefined;
+      delete edit.previewFrame;
       const request = edit.previewRequest = new AbortController();
       const cancel = AbortSignal.any([signal, edit.events.signal, request.signal]);
       try {
@@ -581,7 +582,7 @@ export function createPdfInlineTextEditor(options: {
       await apply(draft,next);
     }).then(() => close(edit), (error: unknown) => {
       if (active === edit) {
-        edit.pending = undefined;
+        delete edit.pending;
         edit.input.readOnly = false;
         edit.frame.removeAttribute('aria-busy');
         fallback(edit, error instanceof Error ? error.message : String(error));
@@ -625,7 +626,7 @@ export function createPdfInlineTextEditor(options: {
       if (dialog.open) dialog.close();
       dialog.remove();
       edit.events.signal.removeEventListener('abort',dismiss);
-      edit.switching=undefined;
+      delete edit.switching;
       if (signal.aborted || active!==edit) return false as const;
       if (result==='apply') return commit();
       if (result==='discard') return cancel();
@@ -721,7 +722,7 @@ export function createPdfInlineTextEditor(options: {
       edit.flow=flow.value==='preserve-position' ? 'preserve-position' : 'inline';
       edit.error.hidden=true;
       input.removeAttribute('aria-invalid');
-      edit.projectedText=undefined;
+      delete edit.projectedText;
       updatePreview(edit);
       focus();
     });
@@ -742,7 +743,7 @@ export function createPdfInlineTextEditor(options: {
     lift.addEventListener('input',()=>{
       if(!Number.isFinite(lift.valueAsNumber))return;
       edit.offsetY=lift.valueAsNumber;
-      edit.projectedText=undefined;
+      delete edit.projectedText;
       edit.error.hidden=true;
       input.removeAttribute('aria-invalid');
       updatePreview(edit);
@@ -769,7 +770,7 @@ export function createPdfInlineTextEditor(options: {
       const block=!!edit.block?.constrainedWidth || edit.original.includes('\n') || input.value.includes('\n');
       flow.hidden=!runs || block;
       liftLabel.hidden=!block || !edit.block;
-      if(liftLabel.hidden){edit.offsetY=undefined;lift.value='0'}
+      if(liftLabel.hidden){delete edit.offsetY;lift.value='0'}
       lineStatus.hidden=!block;
       if(block) {
         const manual=input.value.split('\n').length-1;
@@ -979,7 +980,7 @@ export function createPdfInlineTextEditor(options: {
     const listener = { signal: events.signal };
     const edit: ActiveEdit = { ...entry, frame, input, error, events, original, composing: false,
       flow:entry.block?.preserveGlyphPositions && entry.block.runs?.length ? 'preserve-position' : 'inline',
-      runs: entry.block?.runs?.map(source => ({ source, text: source.text })) };
+      ...optionalField('runs', entry.block?.runs?.map(source => ({ source, text: source.text }))) };
     active = edit;
     frame.append(input, error);
     if (entry.addition?.boxWidth) frame.dataset.pdfFixedWidth='';
@@ -1008,15 +1009,15 @@ export function createPdfInlineTextEditor(options: {
         input.value=prior.value;
         input.setSelectionRange(prior.start,prior.end);
       }
-      edit.beforeInput=prior && {start:prior.start,end:prior.end};
+      setOptionalField(edit, 'beforeInput', prior && {start:prior.start,end:prior.end});
       syncRuns(edit);
       const waiting = edit.afterComposition;
-      edit.afterComposition = undefined;
+      delete edit.afterComposition;
       waiting?.resolve();
       updatePreview(edit);
     }, listener);
     input.addEventListener('input', () => {
-      edit.verticalCaret=undefined;
+      delete edit.verticalCaret;
       if (edit.composing) {
         paintSelection(edit);
         return;
@@ -1029,7 +1030,7 @@ export function createPdfInlineTextEditor(options: {
     input.addEventListener('selectionchange',()=>paintSelection(edit),listener);
     input.addEventListener('focus',()=>paintSelection(edit),listener);
     input.addEventListener('blur',()=>paintSelection(edit),listener);
-    input.addEventListener('pointerdown',()=>{ edit.verticalCaret=undefined },listener);
+    input.addEventListener('pointerdown',()=>{ delete edit.verticalCaret },listener);
     if (edit.runs) {
       input.addEventListener('beforeinput', () => {
         if (input.selectionStart !== null && input.selectionEnd !== null) {
@@ -1048,7 +1049,7 @@ export function createPdfInlineTextEditor(options: {
         event.stopPropagation();
         return;
       }
-      if (event.key==='ArrowLeft' || event.key==='ArrowRight') edit.verticalCaret=undefined;
+      if (event.key==='ArrowLeft' || event.key==='ArrowRight') delete edit.verticalCaret;
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();

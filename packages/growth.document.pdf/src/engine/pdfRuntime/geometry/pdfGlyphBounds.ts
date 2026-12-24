@@ -61,6 +61,7 @@ export function pdfGlyphBounds(outlines:readonly Outline[]|undefined) {
     }
   }
   if(left<right && bottom<top && [left,bottom,right,top].every(Number.isFinite))return [left,bottom,right,top];
+  return undefined;
 }
 
 function cubicExtrema(p0:number,p1:number,p2:number,p3:number,include:(t:number)=>void) {

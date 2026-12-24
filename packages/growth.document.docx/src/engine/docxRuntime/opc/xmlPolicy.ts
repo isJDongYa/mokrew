@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { OoxmlEntrySource } from '@mokrew/document/opc/ooxml/index';
 import { projectDocxCustomProperties } from '../ast/propertyValues.js';
 import { createHash } from 'node:crypto';
@@ -60,7 +61,7 @@ export function readDocxPackageModel(entries: OoxmlEntrySource, readPart?: (path
       throw new Error('Invalid DOCX relationship content type for ' + path);
     }
     const retained = !type && path !== '[Content_Types].xml' ? entries.get(path) : undefined;
-    return { path, contentType: type,
+    return { path, ...optionalField('contentType', type),
       ...(retained ? {retainedDigest:createHash('sha256').update(retained).digest('hex')} : {}) };
   });
   for (const { sourcePart, relationshipPart, relationships } of model.relationshipSets) {

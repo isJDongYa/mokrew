@@ -34,8 +34,9 @@ type Version={supported?:number;created?:number};
 type Setting={role:Role;ns:string;index:number;owner:string;uri:string;[k:string]:unknown};
 type Cache={cacheId?:number;cacheIdVersion?:Version;source:{kind:string;connectionId?:number}};
 function fail(why:string):never {throw new Error('XLSX PivotTable settings: '+why)}
-const known=(e:Element)=>Object.hasOwn(definitions,e.name.localName)&&
-  definitions[e.name.localName as Role]===e.name.namespaceUri;
+const isRole=(name:string):name is Role=>Object.hasOwn(definitions,name);
+const known=(e:Element)=>isRole(e.name.localName)&&
+  definitions[e.name.localName]===e.name.namespaceUri;
 const reserved=new Set([...byId.keys(),
   '{962EF5D1-5CA2-4C93-8EF4-DBF5C05439D2}','{44433962-1CF7-4059-B4EE-95C3D5FFCF73}',
   '{C510F80B-63DE-4267-81D5-13C33094786E}','{725AE2AE-9491-48BE-B2B4-4EB974FC3084}',
@@ -155,7 +156,8 @@ export function versionSettings(root:Element,cacheVersion?:Version){
           if(byId.has(id))fail('incorrect '+byId.get(id)+' QName');
           continue;
         }
-        const role=e.name.localName as Role;
+        const role=e.name.localName;
+        if(!isRole(role))fail('unknown '+role);
         const expected=byId.get(id);
         if(!owner||seen.has(role)||!uri||local(node,'extLst').length!==1||ext.name.localName!=='ext'||
           ext.name.namespaceUri!==sml||elements.length!==1||text(ext).trim()||
@@ -278,7 +280,6 @@ export function validateVersionLinks(tables:readonly Owner[],caches:readonly (Ow
     }
   }
 }
-
 
 type Options={layoutDefaults?:{enabledSubtotals?:boolean;subtotalsOnTop?:boolean;insertBlankRow?:boolean};relNeededHidden?:boolean};
 // Update only the requested defaults. Do not replace an existing extension,

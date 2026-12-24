@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 
@@ -57,7 +58,7 @@ export function pptxThumbnails(entries: ReadonlyMap<string, Uint8Array>, model: 
         if (!mime?.startsWith('image/') || mime.length===6) problems.push('thumbnail-type');
         else if (headers[mime]?.some((value,i) => data[i]!==value)) problems.push('thumbnail-signature');
       }
-      refs.push({ link, index:index+1, part:set.relationshipPart, source:set.sourcePart, partPath, contentType, problems });
+      refs.push({ link, index:index+1, part:set.relationshipPart, source:set.sourcePart, ...optionalField('partPath', partPath), ...optionalField('contentType', contentType), problems });
     }
   }
   if (refs.length) {

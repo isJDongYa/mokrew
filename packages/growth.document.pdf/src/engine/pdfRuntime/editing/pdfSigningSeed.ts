@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { setOptionalField, isList } from '@mokrew/contracts/field-values';
 import { extensionValue } from '../document/pdfSignatureAsn1.js';
 import { createHash, X509Certificate } from 'node:crypto';
 import { BitString } from 'asn1js';
@@ -80,6 +80,7 @@ function list<T>(model: PdfDocumentModel, raw: unknown, key: string, parse: (val
 
 function text(value: unknown): string | undefined {
   if (typeof value === 'string' && value.length <= 4096) return decodePdfTextString(value);
+  return undefined;
 }
 
 function certificateValue(value: unknown): X509Certificate | undefined {
@@ -89,6 +90,7 @@ function certificateValue(value: unknown): X509Certificate | undefined {
     const certificate = new X509Certificate(bytes);
     if (certificate.raw.equals(bytes)) return certificate;
   } catch { /* An unparseable certificate does not match a signing identity. */ }
+  return undefined;
 }
 
 function certificatePolicyOid(value: unknown): string | undefined {
@@ -142,7 +144,7 @@ function certificateConstraints(model: PdfDocumentModel, value: unknown): Certif
   const urlType = model.resolve(cert.URLType);
   if (cert.URL != null) {
     if (urlType == null || pdfNameValue(urlType) === 'Browser') {
-      constraints.credentialEnrollment = httpsEndpoint(model.resolve(cert.URL));
+      setOptionalField(constraints, 'credentialEnrollment', httpsEndpoint(model.resolve(cert.URL)));
     } else if (required & certificateFlags.url) return unsupported('Cert.URLType');
   }
   const requireIssuer = Boolean(required & certificateFlags.issuer) && cert.Issuer != null;
@@ -178,6 +180,7 @@ function httpsEndpoint(value: unknown): string | undefined {
   if (typeof value !== 'string' || !/^[\x21-\x7e]{1,2048}$/u.test(value)) return;
   const url = URL.parse(value);
   if (url?.protocol === 'https:' && !url.username && !url.password && !url.hash) return url.href;
+  return undefined;
 }
 
 export function parsePdfSigningSeed(model: PdfDocumentModel, raw: unknown): PdfSigningSeed {
@@ -229,7 +232,7 @@ export function parsePdfSigningSeed(model: PdfDocumentModel, raw: unknown): PdfS
   }
   if (seed.Cert != null) {
     constraints.certificate = certificateConstraints(model,seed.Cert);
-    constraints.signaturePolicy = explicitSigningPolicy(model, entries(model, seed.Cert, 'Cert'), pdfVersion);
+    setOptionalField(constraints, 'signaturePolicy', explicitSigningPolicy(model, entries(model, seed.Cert, 'Cert'), pdfVersion));
     if (constraints.signaturePolicy) {
       if (constraints.reasons?.length) return unsupported('Cert.SignaturePolicy and SV.Reasons');
       constraints.reasons = [];

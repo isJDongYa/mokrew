@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -49,7 +50,7 @@ export function paintPptxAstShapeFormat(ast: PresentationSnapshot, command: Pres
     remapRelationshipAttributes(node, profile.relationshipAttributes, graph.relationIds);
     freezePptxTextMarkup(node);
   }
-  const syntax = Object.freeze({ properties: Object.freeze(format.properties), style: format.style });
+  const syntax = Object.freeze({ properties: Object.freeze(format.properties), ...optionalField('style', format.style) });
   const resources = new Set(ast.resourcePaths);
   const mimeTypes = { ...ast.resourceMimeTypes };
   const node = ooxmlElement(ooxmlName('p', group ? 'grpSpPr' : 'spPr', profile.presentationml), [], [...syntax.properties]);
@@ -70,8 +71,8 @@ export function paintPptxAstShapeFormat(ast: PresentationSnapshot, command: Pres
     },
   }, { group, picture });
   const template = templateAppearance(ast, target.placeholderSources);
-  const effective = Object.freeze({ ...projection, fill: projection.fill ?? template.fill, line: projection.line ?? template.line,
-    effects: projection.effects?.length ? projection.effects : template.effects ?? projection.effects });
+  const effective = Object.freeze(omitUndefined({ ...projection, fill: projection.fill ?? template.fill, line: projection.line ?? template.line,
+    effects: projection.effects?.length ? projection.effects : template.effects ?? projection.effects }));
   const frame = 'pptx:slide:' + slide.id;
   const nodeId = 'pptx:shape:' + slide.id + ':' + target.id;
   const rootMeta = modified(ast.meta);
@@ -112,19 +113,22 @@ function findDrawing(elements: readonly PresentationDrawing[], id: string | unde
     const child = item.children && findDrawing(item.children, id);
     if (child) return child;
   }
+  return undefined;
 }
 
-function replaceDrawing(elements: readonly PresentationDrawing[], id: string, appearance: Record<string, unknown>, metadata = false): readonly PresentationDrawing[] {
+function replaceDrawing(elements: readonly PresentationDrawing[], id: string, appearance: Pick<PresentationDrawing, 'fill' | 'line' | 'effects' | 'styleInheritance' | 'appearance3d' | 'drawing3dMarkup' | 'canEditShapeEffects'>, metadata = false): readonly PresentationDrawing[] {
   let changed = false;
   const next = elements.map(item => {
     if (item.id === id) {
       changed = true;
-      return Object.freeze({ ...item, ...appearance, ...(metadata && item.meta ? { meta: modified(item.meta) } : {}) });
+      return Object.freeze(omitUndefined({ ...item, ...appearance, fill: appearance.fill, line: appearance.line,
+        styleInheritance: appearance.styleInheritance, appearance3d: appearance.appearance3d, drawing3dMarkup: appearance.drawing3dMarkup,
+        ...(metadata && item.meta ? { meta: modified(item.meta) } : {}) }));
     }
     const children = item.children && replaceDrawing(item.children, id, appearance, metadata);
     if (children === item.children) return item;
     changed = true;
-    return Object.freeze({ ...item, children });
+    return Object.freeze({ ...item, ...optionalField('children', children) });
   });
   return changed ? Object.freeze(next) : elements;
 }

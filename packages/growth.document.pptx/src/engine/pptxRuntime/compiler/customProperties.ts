@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
-import type { PptxPropertyValue } from '../ast/customPropertyValue.js';
+import { pptxScalarPropertyTypes, type PptxPropertyValue } from '../ast/customPropertyValue.js';
 import { updateOoxmlPackageProperties } from '@mokrew/document/opc/ooxml/properties';
 import { PPTX_CUSTOM_PROPERTIES_NODE, type PptxCustomProperty } from '../ast/customProperties.js';
 
@@ -18,6 +18,10 @@ type Snapshot = {
   readonly presentation: { readonly package: { readonly properties: { readonly custom: readonly PptxCustomProperty[] } } };
 };
 type PropertyWrite = import('@mokrew/document/opc/ooxml/index').OoxmlCustomPropertyMutation;
+
+function scalarType(type: string): type is PropertyWrite['type'] {
+  return pptxScalarPropertyTypes.has(type);
+}
 
 type ValueElement = {
   kind: 'element';
@@ -49,7 +53,11 @@ export function writePptxCustomProperties(entries: Map<string, Uint8Array>, ast:
     if (typedValue) typed.set(name,typedValue);
     const scalar = typedValue ? typedValue.text ?? '' : value;
     if (scalar === null || typeof scalar === 'object') throw new TypeError('Missing PPTX property markup for ' + name);
-    replacements.set(name,{type:valueType as PropertyWrite["type"],value:scalar,propertyId});
+    // Structured variants are written as XML by customValue. Supply the
+    // companion text through the package writer's string channel.
+    if (typedValue) replacements.set(name, { type: 'lpwstr', value: scalar, propertyId });
+    else if (scalarType(valueType)) replacements.set(name, { type: valueType, value: scalar, propertyId });
+    else throw new TypeError('Missing typed PPTX property markup for ' + name);
   }
   updateOoxmlPackageProperties(entries, { custom: replacements }, {
     allowUnnamedCustomProperties:true,

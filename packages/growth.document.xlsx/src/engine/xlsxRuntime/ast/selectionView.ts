@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import { NumericSum } from './accumulator.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
@@ -135,7 +135,7 @@ export function suggestXlsxSelectionRange(rows: readonly Row[], request: Documen
     const range = serialize({ ...selected.start, row: wholeColumn ? start.row : selected.start.row },
       { ...selected.end, row: wholeColumn ? end.row : selected.end.row });
     const expanded = serialize(start, end);
-    return { range, expanded: expanded === range ? undefined : expanded };
+    return { range, ...(expanded !== range && {expanded}) };
   };
   // Sorting an entire column from the Data menu includes blank leading
   // rows. The explicit range tool still offers the authored filter block.
@@ -155,7 +155,7 @@ export function suggestXlsxSelectionRange(rows: readonly Row[], request: Documen
     for(const [column,last] of occupiedColumns)if(column>=left&&column<=right)end=Math.max(end,last);
     const range=serialize(selected.start,{column:selected.end.column,row:bottom});
     const expanded=serialize({row:1,column:left},{row:end,column:right});
-    return {range,expanded:expanded===range?undefined:expanded};
+    return {range,...optionalField('expanded', expanded===range?undefined:expanded)};
   }
   const authored = authoredRanges.flatMap(reference => {
     const candidate = typeof reference === 'string' ? sheetRange(reference) : undefined;
@@ -329,7 +329,7 @@ export function summarizeXlsxSelectionStyles(sheet: StyleSheet, request: Documen
       strike:!!resolved.font.strike,verticalAlign:paint.verticalAlign??'bottom',indent:paint.indent??0,
       alignment:resolved.alignment.horizontal ?? 'general', wrap:paint.whiteSpace==='pre-wrap',
       numberFormat:paint.numberFormat, namedStyle:paint.namedStyle, color:JSON.stringify(paint.fontColorSource),
-      fill:JSON.stringify(['backgroundColor' in paint ? paint.backgroundColor : undefined,paint.backgroundImage,paint.fillColorSource]),
+      fill:JSON.stringify(['backgroundColor' in paint ? paint.backgroundColor : undefined,'backgroundImage' in paint ? paint.backgroundImage : undefined,paint.fillColorSource]),
       border:JSON.stringify([paint.borderLeft,paint.borderTop,paint.borderRight,paint.borderBottom,paint.diagonalBorder]),
     };
   };

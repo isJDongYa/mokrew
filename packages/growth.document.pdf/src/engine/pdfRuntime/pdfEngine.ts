@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfEnvironment } from './pdfTypes.js';
 import type {
@@ -56,7 +56,7 @@ export function createPdfRenderDocument(ast: PdfDocumentAst, canonicalEditTarget
         canonicalEditTargets,
         astPages: ast.pages,
         readContentStreamAst: (stream: PdfStreamValue, ref: PdfRefValue | undefined, compatibilityDepth: number) =>
-            readPdfDocumentContentStreamAst(model, stream, { ref, compatibilityDepth }),
+            readPdfDocumentContentStreamAst(model, stream, { ...(ref !== undefined && { ref }), compatibilityDepth }),
     };
 }
 
@@ -169,7 +169,7 @@ function createDocumentSnapshot(filePath: string, document: RenderDocument, opti
             hasImages: interpretation.images.length > 0,
             pageKind: classifyPdfPage(text.length > 0, interpretation.images.length),
             colorTarget:{space:'sRGB',usage:options.layers?.usage==='Print'?'Print':'View',
-                simulation:options.environmentBonds?.pdfProofSpace?.alternate.kind},
+                ...optionalField('simulation', options.environmentBonds?.pdfProofSpace?.alternate.kind)},
             diagnostics: interpretation.diagnostics,
             renderResources: interpretation.renderResources,
             renderOps: interpretation.renderOps,
@@ -207,39 +207,39 @@ function createDocumentSnapshot(filePath: string, document: RenderDocument, opti
         objectIndex: document.structure.objectIndex,
         syntax: document.structure.syntax,
         streamFilters: document.structure.streamFilters,
-        namedDestinations: document.structure.namedDestinations,
+        ...optionalField('namedDestinations', document.structure.namedDestinations),
         outline: document.structure.outline,
-        pageLabelRanges: document.structure.pageLabelRanges,
+        ...optionalField('pageLabelRanges', document.structure.pageLabelRanges),
         pageLabels: document.structure.pageLabels,
         attachments: document.structure.attachments,
         formFields: document.structure.formFields,
         pageLinks: [...document.structure.pageAnnotations.values()].flatMap(items => items.flatMap(item =>
             item.subtype === 'Link' && item.destination?.pageNumber
-                ? [{ from: item.pageNumber, to: item.destination.pageNumber }] : [])),
+                ? [{ ...optionalField('from', item.pageNumber), to: item.destination.pageNumber }] : [])),
         annotationIndex: [...document.structure.pageAnnotations.values()].flat().filter(item =>
             !['Widget', 'Popup', 'Link'].includes(item.subtype) && (item.screenVisible!==false && !((item.flags??0) & (2 | 32))
                 || item.inReplyToRef && item.stateModel === 'Review')),
-        annotationTabOrders: document.structure.annotationTabOrders,
-        acroForm: document.structure.acroForm,
+        ...optionalField('annotationTabOrders', document.structure.annotationTabOrders),
+        ...optionalField('acroForm', document.structure.acroForm),
         fontResources: document.structure.fonts,
-        documentMetadata: document.structure.metadata,
-        documentLanguage: document.structure.documentLanguage,
-        profileDeclarations: document.structure.profileDeclarations,
-        profileChecks: document.structure.profileChecks,
-        objectMetadata: document.structure.objectMetadata,
-        documentParts: document.structure.documentParts,
-        catalogResources: document.structure.catalogResources,
+        ...optionalField('documentMetadata', document.structure.metadata),
+        ...optionalField('documentLanguage', document.structure.documentLanguage),
+        ...optionalField('profileDeclarations', document.structure.profileDeclarations),
+        ...optionalField('profileChecks', document.structure.profileChecks),
+        ...optionalField('objectMetadata', document.structure.objectMetadata),
+        ...optionalField('documentParts', document.structure.documentParts),
+        ...optionalField('catalogResources', document.structure.catalogResources),
         documentInfo: document.structure.documentInfo,
         outputIntents: document.structure.outputIntents,
         nameTrees: document.structure.nameTrees,
-        optionalContent: document.structure.optionalContent,
+        ...optionalField('optionalContent', document.structure.optionalContent),
         ...(document.structure.optionalContent ? {
             layerVisibility: createPdfOptionalContentVisibilityContext(document, options.layers).groupVisibility(),
         } : {}),
-        logicalStructure: document.structure.logicalStructure,
-        viewerPreferences: document.structure.viewerPreferences,
+        ...optionalField('logicalStructure', document.structure.logicalStructure),
+        ...optionalField('viewerPreferences', document.structure.viewerPreferences),
         openDestination: document.structure.openDestination,
-        openAction: document.structure.openAction,
+        ...optionalField('openAction', document.structure.openAction),
         additionalActions: document.structure.additionalActions,
         security: document.security,
         pages,
@@ -250,7 +250,7 @@ export async function readPdfDocumentBuffer(filePath: string, buffer: Buffer, op
     return createDocumentSnapshot(filePath, createPdfRenderDocument(ast), options);
 }
 export async function readPdfDocumentModel(filePath: string, model: PdfDocumentModel, options: ReadPdfOptions & {documentId?:string} = {}) {
-    const ast = createPdfDocumentAst(model, { documentId:options.documentId, repairPageTree:false });
+    const ast = createPdfDocumentAst(model, { ...optionalField('documentId', options.documentId), repairPageTree:false });
     return createDocumentSnapshot(filePath, createPdfRenderDocument(ast), options);
 }
 // Only completed buffers count towards the byte limit. A pending request is
@@ -443,7 +443,7 @@ export function createPdfPreviewDocumentSource(filePath: string, buffer: Uint8Ar
     return new ParsedPdfPreviewDocumentSource(filePath, createPdfRenderDocument(ast), options);
 }
 export function createPdfPreviewDocumentSourceFromModel(filePath: string, model: PdfDocumentModel, options: ReadPdfOptions & {documentId?:string} = {}) {
-    const ast = createPdfDocumentAst(model, { documentId:options.documentId, repairPageTree:false });
+    const ast = createPdfDocumentAst(model, { ...optionalField('documentId', options.documentId), repairPageTree:false });
     return new ParsedPdfPreviewDocumentSource(filePath, createPdfRenderDocument(ast), options);
 }
 export function createPdfPreviewDocumentSourceFromAst(filePath: string, ast: PdfDocumentAst, options: ReadPdfOptions & {documentId?:string} = {}, editable = true) {

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { wordRunFormatting, type WordFormatRange } from './word-format-controls.js';
 
 export type WordFormatSample = { format: Fields; paragraph?: Fields };
@@ -28,6 +28,7 @@ export function wordFormatSample(paragraph: Fields, start: number, end: number):
   const uniform = (key:string, fallback?:unknown) => {
     const value = formats[0]?.[key] ?? fallback;
     if (value!==undefined && formats.length && formats.every(run=>(run[key]??fallback)===value)) return value;
+    return undefined;
   };
   for (const key of ['fontFamily','asciiFont','eastAsiaFont','complexScriptFont']) {
     const name=uniform(key);
@@ -67,7 +68,7 @@ export function wordFormatSample(paragraph: Fields, start: number, end: number):
   // A caret or a complete source paragraph includes its paragraph mark.
   const whole=start===end || start===0 && end===stringValue(paragraph.text).length;
   if (!whole && !Object.keys(format).length) return;
-  return {format,paragraph:whole ? object(paragraph.directParagraphFormat) : undefined};
+  return {format,...optionalField('paragraph', whole ? object(paragraph.directParagraphFormat) : undefined)};
 }
 
 export function wordPaintFormat(sample:WordFormatSample, targets:WordFormatRange[]): Fields | undefined {

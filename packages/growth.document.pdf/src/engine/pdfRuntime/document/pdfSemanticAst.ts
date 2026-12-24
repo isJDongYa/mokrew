@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { isPair } from '@mokrew/contracts/pdf-values';
-import { object, itemAt, isObject, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, object, itemAt, isObject, isList } from '@mokrew/contracts/field-values';
 import { type PdfPageInterpretation } from '../pdfTypes.js';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfEnvironment, PdfFormFieldSnapshot, PdfImageResourceSnapshot, PdfPathHit, PdfFormHit } from '../pdfTypes.js';
@@ -217,15 +217,15 @@ function describeRun(run:Run, readOnly:boolean, details=false) {
       while(last<glyphs.length && itemAt(glyphs,last).start<end) last++;
       if(last<=first) continue;
       const start=itemAt(glyphs, first).start;
-      clusters.push({start,end,text:run.text.slice(start,end),glyphStart:first,glyphEnd:last,
-        byteStart:itemAt(glyphs, first).byteStart,byteEnd:itemAt(glyphs, last-1).byteEnd});
+      clusters.push(omitUndefined({start,end,text:run.text.slice(start,end),glyphStart:first,glyphEnd:last,
+        byteStart:itemAt(glyphs, first).byteStart,byteEnd:itemAt(glyphs, last-1).byteEnd}));
       first=last;
     }
   }
   return {...rest,sourceType:textSource(run), ...(direct?{glyphs}:{}),...(details&&direct?{clusters}:{}),
     rect:bounds(run), ...(reason || !direct
     ? {readOnly:true,reason:reason ?? 'substituted-text',actions:[]}
-    : {editTarget,actions:['replaceText'],legalOffsets})};
+    : {...(editTarget !== undefined && { editTarget }),actions:['replaceText'],legalOffsets})};
 }
 
 function overlaps(rect:unknown, box:readonly number[]|undefined) {
@@ -321,7 +321,7 @@ function within(rect:unknown) {
 
 function anchor(run:Run, start=0,end=run.text.length) {
   return {source:run.source ?? 'native', style:run.style, text:run.text.slice(start,end), start,end,
-    bounds:[run.x,run.y,run.width,run.height],rect:bounds(run), selection:run.astSelection, origin:run.contentSource,
+    bounds:[run.x,run.y,run.width,run.height],rect:bounds(run), ...optionalField('selection', run.astSelection), origin:run.contentSource,
     ...(run.split ? {split:run.split,start:run.split.start+start,end:run.split.start+end}:{}),
     ...(run.groupingConflict ? {groupingConflict:run.groupingConflict}:{}),
     ...(run.readingRegion ? {region:run.readingRegion}:{}),
@@ -487,7 +487,7 @@ function groups(runs:Run[], elements:Element[], tables:boolean, linesOnly=false)
     previousKey=key;
     const existing=blocks.get(key);
     if(existing) existing.members.push(run);
-    else blocks.set(key,{role:block?.role ?? 'line',evidence:block?'structure':'geometry',members:[run],row,table});
+    else blocks.set(key,{role:block?.role ?? 'line',evidence:block?'structure':'geometry',members:[run],...(row !== undefined && { row }),...(table !== undefined && { table })});
     previous=run;
   }
   return Array.from(blocks,([id,{role,evidence,members,row,table}])=>({
@@ -530,7 +530,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
     throw new Error('仅 PDF 文字查询支持字体诊断');
   if (request.glyphDetails!==undefined && (!textQuery || typeof request.glyphDetails!=='boolean'))
     throw new Error('仅 PDF 文字查询支持字形明细');
-  const doc = {...createPdfRenderDocument(ast,!options.readOnly),agentReading:true,querySignal:options.signal,fontDiagnostics:request.fontDiagnostics===true,
+  const doc = {...createPdfRenderDocument(ast,!options.readOnly),agentReading:true,...optionalField('querySignal', options.signal),fontDiagnostics:request.fontDiagnostics===true,
     glyphDetails:request.glyphDetails===true || scope==='tables',
     inspectGlyphs:request.glyphDetails===true,
     inspectLayerGeometry:request.layerVisibility!==undefined || request.layerMode!==undefined,inspectObjectPaths:scope==='objects'};
@@ -839,7 +839,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
               if(!inside(run) || request.nodeId!==undefined && run.astSelection?.nodeId!==request.nodeId) continue;
               if(fragments.length>=Math.min(limit,16)) { moreFragments=true; break; }
               const chars=Array.from(run.text.slice(0,256)).slice(0,128).join('');
-              fragments.push({page,reason:'no-reliable-grid',text:chars,selection:run.astSelection,
+              fragments.push({page,reason:'no-reliable-grid',text:chars,...optionalField('selection', run.astSelection),
                 readOnly:true,rect:bounds(run),truncated:chars.length<run.text.length});
             }
           }

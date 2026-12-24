@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
 import { formatXlsxCellReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 import { parseXlsxCurrencyEntry } from '../spreadsheet/currencyEntry.js';
@@ -41,6 +42,7 @@ export function xlsxNumberFormatSource(cell: Pick<CalculationCell,'content'> | u
     if (content?.kind === 'number' || content?.kind === 'formulaString') return content.value;
     if (content?.kind === 'inlineString' && 'text' in content.value) return content.value.text;
     if (content?.kind === 'sharedString') return sharedStrings[content.index]?.text;
+    return undefined;
 }
 
 export function readXlsxNumberFormatPreview(ast: FormatReader, request: FormatQuery) {
@@ -76,7 +78,7 @@ export function readXlsxNumberFormatPreview(ast: FormatReader, request: FormatQu
     const value = xlsxNumberFormatSource(cell, ast.sharedStrings??[]);
     const format = evaluateXlsxNumberFormat(value ?? 1234.567, code, {
         dateSystem: xlsxCalendarSystem(ast.workbook),
-        locale: typeof request.locale === 'string' && request.locale ? request.locale : undefined,
+        ...optionalField('locale', typeof request.locale === 'string' && request.locale ? request.locale : undefined),
     });
     const source = sheet.cellPresentations.get(ref)?.resolvedStyle;
     const color = previewNumberFormatColor(format.color,source?.font?.color?.rgb);

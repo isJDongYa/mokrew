@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, isList } from '@mokrew/contracts/field-values';
 import { dedicatedMedia, MediaOutputCollector } from './media-output.js';
 import { jsonFrames } from '@mokrew/contracts/streams';
 import { randomUUID } from 'node:crypto';
@@ -314,10 +314,10 @@ function usageOf(value: unknown): Usage | undefined {
   const total = integer(raw.total_tokens ?? raw.totalTokenCount);
   const generated = output ?? (candidates !== undefined || thoughts !== undefined ? (candidates ?? 0) + (thoughts ?? 0) : undefined);
   return input !== undefined || generated !== undefined || total !== undefined
-    ? { input: input === undefined ? undefined : input + cache, output: generated, total } : undefined;
+    ? omitUndefined({ input: input === undefined ? undefined : input + cache, output: generated, total }) : undefined;
 }
 function mergeUsage(base: Usage | undefined, delta: Usage | undefined): Usage | undefined {
-  return delta ? { input: delta.input ?? base?.input, output: delta.output ?? base?.output, total: delta.total ?? base?.total } : base;
+  return delta ? omitUndefined({ input: delta.input ?? base?.input, output: delta.output ?? base?.output, total: delta.total ?? base?.total }) : base;
 }
 function inputOf(value: unknown): Obj {
   if (typeof value === 'string') return value.trim() ? decodeJson(value,obj) : {};
@@ -357,7 +357,7 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
     if (!attemptId) return;
     const id = attemptId;
     attemptId = undefined;
-    options.onUsage?.({ id, usage });
+    options.onUsage?.({ id, ...(usage !== undefined && { usage }) });
     usage = undefined;
   };
   const send = async (body: string) => {
@@ -385,7 +385,8 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
     const json = JSON.stringify(body);
     let response = await send(json);
     if (options.onReasoning && [400, 403, 422].includes(response.status)) {
-      const fallback = JSON.stringify(requestFor(provider, model, { ...options, onReasoning: undefined }).body);
+      const { onReasoning: _reasoning, ...withoutReasoning } = options;
+      const fallback = JSON.stringify(requestFor(provider, model, withoutReasoning).body);
       if (fallback !== json) {
         const error = await requestFailure(response, '模型请求失败', key);
         if (!/reasoning[._ ]summar(?:y|ies)|thinking[.\w: ]*display|include[_. ]?thoughts/iu.test(error.message)) throw error;
@@ -501,7 +502,7 @@ async function completeResponse(provider: ProviderEndpoint, response: Response, 
           const preview = str(frame.partial_image_b64);
           options.onModelProgress?.(true);
           options.onMedia?.({ type: 'image', phase: preview ? 'receiving' : 'generating',
-            preview: preview && preview.length < 4 * 1024 * 1024 ? preview : undefined, mime: 'image/png' });
+            ...((preview && preview.length < 4 * 1024 * 1024) && { preview }), mime: 'image/png' });
         }
         if (type === 'response.output_text.delta') append(str(frame.delta) ?? '');
         if (type === 'response.output_item.done' || type === 'response.output_item.added') {
@@ -636,12 +637,12 @@ async function completeResponse(provider: ProviderEndpoint, response: Response, 
   if (provider.protocol === 'openai-responses') media.responses(ordered, text);
   const content = await media.finish();
   const output = { text: content ? content.flatMap(block => block.type === 'text' ? [block.text] : []).join('') : text,
-    ...(content ? { content } : {}), reasoning: reasoning.trim() ? reasoning : undefined, usage };
+    ...(content ? { content } : {}), ...(reasoning.trim() ? { reasoning: reasoning } : {}), ...(usage !== undefined && { usage }) };
   switch (provider.protocol) {
     case 'openai-chat':
       return { ...output, calls: orderedValues(partialCalls).map(call => ({
         id: call.id || randomUUID(), name: call.name, input: inputOf(call.json),
-      })), continuation: chatReasoning ? { chatReasoning } : undefined };
+      })), ...(chatReasoning && { continuation: { chatReasoning } }) };
     case 'openai-responses':
       return { ...output, calls: ordered.filter(item => item.type === 'function_call').map(item => ({
         id: str(item.call_id) ?? randomUUID(), name: str(item.name) ?? '', input: inputOf(item.arguments),

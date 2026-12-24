@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfResourceScope } from '../pdfTypes.js';
 import type {
   PdfGraphicsStateSnapshot, PdfMatrix,
@@ -79,7 +80,7 @@ function interpretPdfTilingPatternCommands(context: PdfTilingPatternCommandConte
                         currentResources,
                         processContent,
                         optionalContent: context.optionalContent,
-                        environmentBonds: context.environmentBonds,
+                        ...optionalField('environmentBonds', context.environmentBonds),
                     }, operation.inlineImage.dict, operation.inlineImage.data);
                 }
                 continue;
@@ -94,10 +95,10 @@ function interpretPdfTilingPatternCommands(context: PdfTilingPatternCommandConte
             if (operation.operator==='gs') {
                 const name=lastPdfNameOperand(values);
                 const before=graphicsState.renderingIntent;
-                if (name) applyPdfExtGState({renderOps,state:graphicsState,textOperationState,objects:context.objects,environmentBonds:context.environmentBonds,
+                if (name) applyPdfExtGState({renderOps,state:graphicsState,textOperationState,objects:context.objects,...optionalField('environmentBonds', context.environmentBonds),
                     resources:currentResources()},name);
                 if (graphicsState.renderingIntent!==before) refreshPdfManagedColors({renderOps,state:graphicsState,
-                    objects:context.objects,resources:currentResources(),environmentBonds:context.environmentBonds});
+                    objects:context.objects,resources:currentResources(),...optionalField('environmentBonds', context.environmentBonds)});
                 continue;
             }
             if (applyPdfGraphicsStateStackOperator(renderOps, graphicsState, graphicsStack, identityCtm, operation.operator)) {
@@ -110,7 +111,7 @@ function interpretPdfTilingPatternCommands(context: PdfTilingPatternCommandConte
                 renderOps,
                 state: graphicsState,
                 objects: context.objects,
-                environmentBonds: context.environmentBonds,
+                ...optionalField('environmentBonds', context.environmentBonds),
                 resources: currentResources(),
             }, operation.operator, values)) {
                 continue;
@@ -130,7 +131,7 @@ function interpretPdfTilingPatternCommands(context: PdfTilingPatternCommandConte
                 currentResources,
                 processContent,
                 optionalContent: context.optionalContent,
-                environmentBonds: context.environmentBonds,
+                ...optionalField('environmentBonds', context.environmentBonds),
             }, operation.operator, values);
         }
         resourceScope = previousScope;

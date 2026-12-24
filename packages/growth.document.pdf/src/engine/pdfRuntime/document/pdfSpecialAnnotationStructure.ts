@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, isList } from '@mokrew/contracts/field-values';
 import type { PdfModelAnimation } from '../model3d/pdfModelTimeline.js';
 import type { Preview3dSource } from '../model3d/pdfModelPreview.js';
 import type { PdfPageModel, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -443,8 +443,8 @@ function mediaClipSource(document: PdfDocumentModel,value: PdfValue | undefined,
     if (subtype==='MCD' || clip.dict && subtype===null) {
         const must=reader(document,clip.raw('MH'));
         const best=reader(document,clip.raw('BE'));
-        return {clip,asset:fileMedia(document,clip.raw('D'),clip.text('CT')),
-            baseURL:must.text('BU') ?? best.text('BU'),externalBaseRequired:must.raw('BU')!==undefined};
+        return omitUndefined({clip,asset:fileMedia(document,clip.raw('D'),clip.text('CT')),
+            baseURL:must.text('BU') ?? best.text('BU'),externalBaseRequired:must.raw('BU')!==undefined});
     }
     if (subtype!=='MCS') return undefined;
     const required=reader(document,clip.raw('MH'));
@@ -674,8 +674,9 @@ export function readPdfInitialModelSource(document: PdfDocumentModel,annotationI
         const animation=asset.format==='glTF' && activated ? richMediaAnimation(document,rich?.controls)
             : asset.format==='U3D' ? classic?.controls?.animation ?? embeddedAnimation(rich?.controls?.animation) : undefined;
         const view=classic?.initial ?? rich?.controls?.view ?? classic?.views?.[0] ?? rich?.views?.[0];
-        return {bytes,format:asset.format,view,scene,animation,units:classic?.units??rich?.units,geospatial:classic?.geospatial??rich?.geospatial,
+        return {bytes,format:asset.format,...(view !== undefined && { view }),...(scene !== undefined && { scene }),...(animation !== undefined && { animation }),units:classic?.units??rich?.units,geospatial:classic?.geospatial??rich?.geospatial,
             transparent:classic?.controls?.transparent===true,
-            box:classic?.displayBox ?? annotation.numbers('Rect') ?? undefined};
+            ...optionalField('box', classic?.displayBox ?? annotation.numbers('Rect') ?? undefined)};
     }
+    return undefined;
 }

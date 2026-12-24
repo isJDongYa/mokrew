@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { button, element, field } from '@mokrew/workbench/ui/elements';
-import { itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import { previewFrame } from '@mokrew/workbench/ui/pointer-gesture';
@@ -240,7 +240,7 @@ export function renderSlideInk(drawing: Fields, label: string): HTMLElement {
   image.setAttribute('viewBox', `0 0 ${view.width} ${view.height}`);
   image.setAttribute('aria-hidden', 'true');
   image.append(inkMark({ points, color: stringValue(brush.color), width: numeric(brush.width) * 72 / 2.54, highlighter,
-    transparency:Number.isFinite(transparency) && transparency>=0 && transparency<=100 ? transparency : undefined }, view));
+    ...optionalField('transparency', Number.isFinite(transparency) && transparency>=0 && transparency<=100 ? transparency : undefined) }, view));
   surface.append(image);
   return surface;
 }
@@ -262,6 +262,7 @@ export function slideInkHit(surface: HTMLElement, event: PointerEvent): string |
     });
     if (hit) return mark.closest<HTMLElement>('[data-slide-shape]')?.dataset.slideShape;
   }
+  return undefined;
 }
 
 export function slideInkCommand(slideId: string, size: Size, stroke: SlideStroke): Fields {

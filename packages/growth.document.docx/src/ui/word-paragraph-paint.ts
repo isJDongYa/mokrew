@@ -128,7 +128,7 @@ export function wordParagraphPaint(view:WordWorkbench,word:Fields,paragraphs:Fie
   if(current) quick.setAttribute('aria-description',tools.label(current));
   const item=(side:string,title:Caption)=>({
     label:tools.label(title),checked:active(side),disabled:!usable(side),separated:side==='none',
-    preview:cellMode?undefined:(on:boolean)=>view.previewWordParagraphSurface?.(ids,on?border(side):undefined),
+    ...(cellMode ? {} : {preview:(on:boolean)=>view.previewWordParagraphSurface?.(ids,on?border(side):undefined)}),
     sample:()=>{
       const box=element('span');
       box.setAttribute('aria-hidden','true');

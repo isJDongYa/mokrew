@@ -328,6 +328,7 @@ export function slideInlineSelection(root: HTMLElement, range?: AbstractRange): 
   const start = editorOffset(root, selected.startContainer, selected.startOffset);
   const end = editorOffset(root, selected.endContainer, selected.endOffset);
   if (start !== undefined && end !== undefined) return { start, end };
+  return undefined;
 }
 
 export function setSlideInlineSelection(root: HTMLElement, offsets: SlideTextOffsets): void {

@@ -230,7 +230,7 @@ export const XLSX_WORKSHEET_PROTECTION_BOOLEAN_FIELDS = Object.freeze([
     'sheet', 'objects', 'scenarios', 'formatCells', 'formatColumns', 'formatRows',
     'insertColumns', 'insertRows', 'insertHyperlinks', 'deleteColumns', 'deleteRows',
     'selectLockedCells', 'sort', 'autoFilter', 'pivotTables', 'selectUnlockedCells',
-]);
+] as const);
 function protectionVerifier(element: OoxmlXmlElement, label: string) {
     // External XML whitespace is collapsed before checking the two bytes.
     const legacy = getOoxmlAttribute(element, undefined, 'password');
@@ -248,19 +248,19 @@ export function parseXlsxModernPasswordVerifier(element: OoxmlXmlElement, label:
     const present = [algorithm, hash, salt, spinRaw].filter((value) => value !== undefined).length;
     if (present === 0)
         return undefined;
-    if (present !== 4)
+    if (present !== 4 || algorithm === undefined || hash === undefined || salt === undefined)
         throw new Error(`XLSX ${label} modern password verifier is incomplete`);
     if (!/^\d+$/u.test(spinRaw??''))
         throw new Error(`XLSX ${label} spinCount is invalid: ${spinRaw}`);
     const verifier = Object.freeze({
         kind: 'modern',
-        algorithm: algorithm,
-        hash: hash,
-        salt: salt,
+        algorithm,
+        hash,
+        salt,
         spinCount: Number(spinRaw),
     });
-    validateXlsxPasswordVerifier(verifier as XlsxPasswordVerifier | undefined, `${label} password verifier`);
-    return verifier as XlsxPasswordVerifier;
+    validateXlsxPasswordVerifier(verifier, `${label} password verifier`);
+    return verifier;
 }
 function elementText(element: OoxmlXmlElement): string {
     return element.children.flatMap((node) => node.kind === 'text' || node.kind === 'cdata' ? [node.value] : []).join('');

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationDrawing, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlXmlAttribute, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { pptxNumericLabel,pptxNumberProperty } from '@mokrew/pptx-shared/pptx-timeline';
@@ -26,7 +27,7 @@ type EffectSettings = ReturnType<typeof validatePptxAnimationSettings>;
 type AnimationBehavior = PptxAnimationDefinition & { effectSettings: EffectSettings };
 type NewAnimation = AnimationBehavior & {
   animationId?: string; behaviorTimeNodeId?: string; shapeId: string;
-  delayMs: number; durationMs: number; trigger: string; triggerShapeId?: string;
+  delayMs: number; durationMs: number; trigger: keyof typeof ANIMATION_TRIGGER_NODE_TYPES; triggerShapeId?: string;
   mediaBookmarkTrigger?: ReturnType<typeof validateAnimationMediaBookmarkTrigger>;
 };
 type TimingContext = {
@@ -64,13 +65,13 @@ export function applyPptxTimingTreeEdit(context: AnimationContext, command: Pres
       ...(definition.effect === 'path' ? { motionPath: 'M 0 0 L 0.25 0 E' } : {}),
       ...command,
     }, preset);
-    const addedId = addNativeAnimation(context, {
+    const addedId = addNativeAnimation(context, omitUndefined({
       shapeId, delayMs, durationMs, trigger, mediaBookmarkTrigger,
       triggerShapeId, effectSettings,
       animationId: command.animationId,
       behaviorTimeNodeId: command.behaviorTimeNodeId,
       ...definition,
-    });
+    }));
     if (command.position !== undefined) moveAnimation(context, { kind: 'presentation.moveAnimation',
       animationId: addedId,
       position: command.position,
@@ -228,7 +229,7 @@ function addNativeAnimation(context: AnimationContext, animation: NewAnimation) 
       { name: ooxmlName('', 'presetID', ''), value: String(animation.presetId) },
       { name: ooxmlName('', 'presetClass', ''), value: animation.presetClass },
       { name: ooxmlName('', 'presetSubtype', ''), value: String(animation.presetSubtype ?? 0) },
-      { name: ooxmlName('', 'nodeType', ''), value: ANIMATION_TRIGGER_NODE_TYPES[animation.trigger as keyof typeof ANIMATION_TRIGGER_NODE_TYPES] },
+      { name: ooxmlName('', 'nodeType', ''), value: ANIMATION_TRIGGER_NODE_TYPES[animation.trigger] },
     ], [
       ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'stCondLst', p), [], [
         ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'cond', p), [
@@ -325,6 +326,11 @@ function validateEffectTarget(context: AnimationContext,definition: PptxAnimatio
 const trackNames=Object.freeze({
   x:'ppt_x',y:'ppt_y',stageY:'ppt_y',scaleX:'ppt_w',scaleY:'ppt_h',rotate:'r',opacity:'style.opacity',
 });
+function trackName(type: string) {
+  const name = Object.entries(trackNames).find(([key]) => key === type)?.[1];
+  if (!name) throw new TypeError('Invalid PPTX animation track ' + type);
+  return name;
+}
 function trackValue(type: string,value: number) {
   if (type==='x'||type==='y') return '#ppt_'+type+'+('+value+')*#ppt_'+(type==='x'?'w':'h');
   if (type==='stageY') return '#ppt_y+('+value+')';
@@ -359,7 +365,7 @@ function createTrackBehaviors(context: AnimationContext, animation: AnimationBeh
   for (const [type,values] of Object.entries(animation.tracks??{})) {
     const items=values.map((value,index)=>p('tav',{tm:Math.round(100000*index/(values.length-1))},
       [p('val',{},[p('strVal',{val:trackValue(type,value)})])]));
-    nodes.push(p('anim',{calcmode:'lin',valueType:'num'},[common(trackNames[type as keyof typeof trackNames]),p('tavLst',{},items)]));
+    nodes.push(p('anim',{calcmode:'lin',valueType:'num'},[common(trackName(type)),p('tavLst',{},items)]));
   }
   return nodes;
 }
@@ -415,7 +421,7 @@ function replaceEffect(context: AnimationContext,timing: OoxmlXmlElement | undef
   const target=firstChild(common,'tgtEl');
   const time=firstChild(common,'cTn');
   const prior=PPTX_EDITABLE_ANIMATIONS[previous.preset];
-  const expected: string[]=Object.keys(prior?.tracks??{}).map(key=>trackNames[key as keyof typeof trackNames]);
+  const expected: string[]=Object.keys(prior?.tracks??{}).map(trackName);
   if (prior?.style) expected.unshift(prior.style[0]);
   if (prior?.colorAttribute) expected.unshift(prior.colorAttribute);
   const knownProgram=expected.length===items.length&&items.every((item,index)=>
@@ -650,7 +656,7 @@ function updateAnimation(context: AnimationContext, command: PresentationEdit, p
     const mediaBookmarkTrigger = validateAnimationMediaBookmarkTrigger(context,command,trigger);
     const triggerShapeId = animationTriggerShape(context,trigger,command.triggerShapeId ?? (trigger === 'shapeClick' ? existingShapeTrigger : undefined));
     if (!activeGate || !triggerShapeId || existingShapeTrigger !== triggerShapeId) {
-      setOoxmlAttribute(animation,ooxmlName('','nodeType',''),ANIMATION_TRIGGER_NODE_TYPES[trigger as keyof typeof ANIMATION_TRIGGER_NODE_TYPES]);
+      setOoxmlAttribute(animation,ooxmlName('','nodeType',''),ANIMATION_TRIGGER_NODE_TYPES[trigger]);
     }
     removeAnimationMediaBookmarkTargets(condition);
     if (currentLocalTrigger) {
@@ -801,6 +807,7 @@ function interactiveAnimationGate(timing: OoxmlXmlElement | undefined,animation:
   for (let ancestor = findParent(timing,animation); ancestor; ancestor=findParent(timing,ancestor)) {
     if (ancestor.name.localName === 'cTn' && attribute(ancestor,'nodeType') === kind) return ancestor;
   }
+  return undefined;
 }
 
 function removeEmptyInteractiveGate(timing: OoxmlXmlElement | undefined,gate: OoxmlXmlElement | undefined) {
@@ -985,9 +992,13 @@ function animationById(timing: OoxmlXmlElement | undefined, animationId: string)
   return matches[0];
 }
 
+function isAnimationTrigger(value: string): value is keyof typeof ANIMATION_TRIGGER_NODE_TYPES {
+  return Object.hasOwn(ANIMATION_TRIGGER_NODE_TYPES, value);
+}
+
 function animationTrigger(value = 'onClick') {
   const trigger = nonemptyString(value, 'trigger');
-  if (!ANIMATION_TRIGGER_NODE_TYPES[trigger as keyof typeof ANIMATION_TRIGGER_NODE_TYPES]) throw new TypeError(`PPTX animation trigger is unsupported: ${trigger}`);
+  if (!isAnimationTrigger(trigger)) throw new TypeError(`PPTX animation trigger is unsupported: ${trigger}`);
   return trigger;
 }
 

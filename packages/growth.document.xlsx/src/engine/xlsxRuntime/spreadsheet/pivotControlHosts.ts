@@ -81,7 +81,7 @@ export function pivotControlDrawings(root:Element,path?:string):Drawing[] {
     if(!source || !original)throw new Error('Missing XLSX pivot drawing source');
     matches.push({anchor:original,element:source,kind:type});
   }
-  const projected=(document.children as Element[])[0];
+  const projected=document.children.find(item=>item.kind==='element');
   if(projected)visit(projected);
   return matches;
 }

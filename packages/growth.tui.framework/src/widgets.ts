@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import { Buffer } from './buffer.js';
 import { insetRect, type Rect } from './geometry.js';
 import { type Style, DEFAULT_STYLE } from './style.js';
@@ -61,10 +61,10 @@ export class Paragraph implements Widget {
         y: area.y + index,
         width: area.width,
         height: 1,
-      }, itemAt(lines, index), {
+      }, itemAt(lines, index), omitUndefined({
         align: this.options.align,
         baseStyle: this.options.style,
-      });
+      }));
     }
   }
 }
@@ -78,9 +78,9 @@ export interface BoxOptions {
 
 export class Box implements Widget {
   private readonly border: boolean;
-  private readonly title?: string;
+  private readonly title: string | undefined;
   private readonly boxStyle: Style;
-  private readonly child?: Widget;
+  private readonly child: Widget | undefined;
 
   constructor(options: BoxOptions = {}) {
     this.border = Boolean(options.border);

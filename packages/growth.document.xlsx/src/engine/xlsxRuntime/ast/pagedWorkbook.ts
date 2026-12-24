@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import type { StructuralChange } from './structuralChange.js';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { SpreadsheetSnapshot } from '../spreadsheet/spreadsheetTypes.js';
 import type { CalculationOptions } from '../spreadsheet/calculationTypes.js';
 import type { XlsxRowPages } from './rowPages.js';
@@ -88,7 +88,7 @@ export function recalculatePages(ast: SpreadsheetSnapshot,selection: Recalculati
         const nodeId='xlsx:cell:'+id+':'+cell.reference;
         patches.push({row:cell.row,column:cell.column,value:Object.freeze({...cell,content:result,formulaResultSource:'calculated'})});
         nodes.push(nodeId);
-        changes.push(Object.freeze({kind:'property',nodeId,property:'formulaCache',before:cell.content,after:result}));
+        changes.push(Object.freeze({kind:'property',nodeId,property:'formulaCache',...optionalField('before', cell.content),after:result}));
       }
     }
     if(patches.length){
@@ -131,7 +131,7 @@ export function recalculatePages(ast: SpreadsheetSnapshot,selection: Recalculati
     ast=updatePagedWorksheet(ast,sheet,pages,[nodeId]);
     nodes.push(nodeId);
     if(!changedParts.includes(sheet.partPath))changedParts.push(sheet.partPath);
-    changes.push(Object.freeze({kind:'property',nodeId,property:'formulaCache',before:cell.content,after:content}));
+    changes.push(Object.freeze({kind:'property',nodeId,property:'formulaCache',...optionalField('before', cell.content),after:content}));
   }
   return {ast,changed:!!nodes.length,changedParts,metrics:Object.freeze(metrics),calculationFinished:true,
     changedNodeIds:Object.freeze(nodes),structuralChanges:Object.freeze(changes),

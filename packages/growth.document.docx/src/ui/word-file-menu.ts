@@ -10,7 +10,7 @@
  */
 import { button, element, field, icon, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
-import { records, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, records, type Fields } from '@mokrew/contracts/field-values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { wordFolderCaption } from './word-open-document.js';
@@ -235,8 +235,8 @@ export function wordFormatCopy(app:Workbench,scope:Fields,source:{name:string;pa
     event.preventDefault();
     const extension=type.value;
     openPathPicker(app,{
-      kind:'save',workspace:typeof scope.workspace==='string'?scope.workspace:undefined,
-      title:caption,accept:app.tr('save'),name:base+extension,path:source.path,
+      kind:'save',...optionalField('workspace', typeof scope.workspace==='string'?scope.workspace:undefined),
+      title:caption,accept:app.tr('save'),name:base+extension,...optionalField('path', source.path),
       async confirm([path]){
         if(!path.toLowerCase().endsWith(extension))throw new Error(local('所选文件类型需要后缀 ','The file type requires ')+extension);
         if(path===source.path)throw new Error(local('请选择其他副本名称。','Choose a different name for the copy.'));

@@ -16,6 +16,11 @@ export const DRAWING_LOCK_DEFINITIONS = Object.freeze({
   cxnSp: Object.freeze({ path: ['nvCxnSpPr', 'cNvCxnSpPr'], element: 'cxnSpLocks', attributes: ['noAdjustHandles', 'noChangeArrowheads', 'noChangeAspect', 'noChangeShapeType', 'noEditPoints', 'noGrp', 'noMove', 'noResize', 'noRot', 'noSelect'] }),
 });
 
+const definitions = new Map(Object.entries(DRAWING_LOCK_DEFINITIONS));
+export function drawingLockDefinition(name: string) {
+  return definitions.get(name);
+}
+
 const lockTypes: Readonly<Record<string, keyof typeof DRAWING_LOCK_DEFINITIONS>> = {
   shape: 'sp', image: 'pic', video: 'pic', audio: 'pic', group: 'grpSp', connector: 'cxnSp',
   chart: 'graphicFrame', table: 'graphicFrame', diagram: 'graphicFrame', 'embedded-object': 'graphicFrame',

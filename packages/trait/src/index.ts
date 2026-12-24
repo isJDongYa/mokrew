@@ -28,8 +28,20 @@ export interface Trait<T extends object = object> {
 export function trait<T extends object>(id: string, interaction: Interaction, ...operations: (keyof T & string)[]): Trait<T> {
   return Object.freeze({ id, version: 1, interaction, operations: Object.freeze(operations) });
 }
-export interface Need {
-  readonly trait: Trait;
+export function supportsTrait<T extends object>(value: object, contract: Trait<T>): value is T {
+  return contract.operations.every(name => {
+    const method: unknown = Reflect.get(value, name);
+    return typeof method === 'function';
+  });
+}
+
+export function traitValue<T extends object>(value: object, contract: Trait<T>): T {
+  if (!supportsTrait(value, contract)) throw new Error('Trait 端点与声明不符 ' + contract.id);
+  return value;
+}
+
+export interface Need<T extends object = object> {
+  readonly trait: Trait<T>;
   readonly optional?: boolean;
   readonly provider?: string;
   readonly isolation?: Isolation;
@@ -82,9 +94,9 @@ export interface Component {
   readonly evidence: string;
   readonly boot: string;
 }
-export interface Requirement {
+export interface Requirement<T extends object = object> {
   readonly consumer: Component;
-  readonly need: Need;
+  readonly need: Need<T>;
 }
 export interface Expression {
   readonly provider: Component;

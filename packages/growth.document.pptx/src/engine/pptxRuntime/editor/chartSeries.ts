@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { pptxDictionary } from '../ast/dictionary.js';
 import { chartWorkbookAstSource, readChartWorkbookSeries, readChartWorkbookValues } from '@mokrew/document/drawing/chart-workbook';
 import type { ChartWorkbookAst } from '@mokrew/document/drawing/chart-workbook';
@@ -41,10 +41,10 @@ export type ChartDrawing = Readonly<{
   plotOptions?: Readonly<{ grouping?: string }>;
   title?: string;
   titleFormula?: string;
-  sourceWorkbook?: import('../presentationTypes.js').PresentationDrawing['sourceWorkbook'];
+  sourceWorkbook?: NonNullable<import('../presentationTypes.js').PresentationDrawing['sourceWorkbook']>;
   chartAppearance?: Appearance;
   workbookAst?: ChartWorkbookAst;
-  plots?: import('../presentationTypes.js').PresentationDrawing['plots'];
+  plots?: NonNullable<import('../presentationTypes.js').PresentationDrawing['plots']>;
   series: readonly Series[];
 }>;
 type RowCell = NonNullable<import('../presentationTypes.js').PresentationEdit['changes']>[number];
@@ -108,6 +108,7 @@ type SourceValueEdit = Readonly<{
 }>;
 
 const sourceFields = { name: 'nameFormula', categories: 'categoryFormula', values: 'valueFormula', xValues: 'categoryFormula', bubbleSizes: 'bubbleFormula' } as const;
+const sourceKeys = ['name', 'categories', 'values', 'xValues', 'bubbleSizes'] as const satisfies readonly (keyof typeof sourceFields)[];
 const categoryValue = new Set(['bar', 'bar-3d', 'line', 'line-3d', 'pie', 'pie-3d', 'doughnut', 'area', 'area-3d',
   'radar', 'stock', 'surface', 'surface-3d', 'of-pie']);
 
@@ -133,7 +134,7 @@ export function editPptxAstChartSeries(chart: ChartDrawing, command: ChartSource
     const index = nextIdentity(chart.series, 'index');
     const order = nextIdentity(chart.series, 'order');
     const appended: Series = Object.freeze({
-      index, order, name: read.name, nameFormula, categoryFormula: first.categoryFormula, valueFormula: formula,
+      index, order, name: read.name, nameFormula, ...optionalField('categoryFormula', first.categoryFormula), valueFormula: formula,
       categories: first.categories, values, bubbleSizes: Object.freeze([]),
       sources: Object.freeze({
         name: withChartCache({ kind: 'strRef', formula: nameFormula }, [read.name]),
@@ -202,10 +203,10 @@ export function editPptxAstChartSeries(chart: ChartDrawing, command: ChartSource
   const pointIndices = trackReferences && numbers.formula !== formula ?
     trackingIndices(numbers.formula,formula,numbers.cache.count ?? previous.values.length,values.length) : undefined;
   const labels=previous.labelExtensions;
-  const next = Object.freeze({ ...previous, valueFormula: formula, values,
+  const next = Object.freeze(omitUndefined({ ...previous, valueFormula: formula, values,
     ...(pointIndices && labels?.points ? {labelExtensions:moveLabels(labels,pointIndices)} : {}),
     sources: Object.freeze({ ...previous.sources, values: withChartCache({ ...numbers, ...changes, formula }, values) }),
-  });
+  }));
   const edit: PptxChartSourceEdit = Object.freeze({ ...target, kind: 'chartSeriesSource', seriesIndex, formula, values, ...changes,
     ...(pointIndices ? {pointIndices} : {}) });
   const updated = withSeries(chart, chart.series.map(series => series === previous ? next : series), seriesIndex);
@@ -332,7 +333,7 @@ function requiredText(value: string, field: string): string {
 export function updatePptxNativeChartCache(series: Series, change: SourceValueEdit): PptxChartSeriesSources | undefined {
   if (!series.sources) return undefined;
   const sources = { ...series.sources };
-  for (const key of Object.keys(sourceFields) as (keyof typeof sourceFields)[]) {
+  for (const key of sourceKeys) {
     const value = change[key];
     const field = key === 'values' && sources.yValues ? 'yValues' : key;
     const source = sources[field];
@@ -420,7 +421,7 @@ export function capturePptxChartWorkbookCells(chart: ChartDrawing, series: reado
     const position = positions.get(change.index);
     const previous = position === undefined ? undefined : chart.series[position];
     if (!previous) continue;
-    for (const key of Object.keys(sourceFields) as (keyof typeof sourceFields)[]) {
+    for (const key of sourceKeys) {
       const value = change[key];
       if (value === undefined) continue;
       const before = previous[key] ?? [];

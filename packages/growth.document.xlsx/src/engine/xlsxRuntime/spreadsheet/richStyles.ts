@@ -67,9 +67,9 @@ function property(element:Element, index:number):Property {
   checkMarkup(element, ['n','t']);
   const name = attr(element, 'n');
   const type = attr(element, 't');
-  if (name === undefined || !type || !['b','i','n','s'].includes(type) || elements(element).length)
+  if (name === undefined || (type !== 'b' && type !== 'i' && type !== 'n' && type !== 's') || elements(element).length)
     throw new Error('XLSX rich style invalid property definition at '+index);
-  return Object.freeze({index, name:decodeSpreadsheetText(name), type:type as Property['type']});
+  return Object.freeze({index, name:decodeSpreadsheetText(name), type});
 }
 function scalar(raw:string, field:Property) {
   const text = raw.trim();
@@ -135,7 +135,7 @@ export function parseXlsxRichStyles(entries:ReadonlyMap<string,Uint8Array>, mode
     || ooxmlContentTypeForPart(model.contentTypes,partPath)?.toLowerCase() !== XLSX_RICH_STYLES_CONTENT_TYPE.toLowerCase())
     throw new Error('XLSX rich style relationship or content type is invalid: '+partPath);
   const tree = processMarkupCompatibility(inspectXlsxPartTree(entries, partPath), supported);
-  const root = tree.children.find((child:{kind:string}) => child.kind === 'element') as Element|undefined;
+  const root = tree.children.find(child => child.kind === 'element');
   if (root?.name.namespaceUri !== ns || root.name.localName !== 'richStyleSheet')
     throw new Error('XLSX rich style root is invalid: '+partPath);
   checkMarkup(root, []);

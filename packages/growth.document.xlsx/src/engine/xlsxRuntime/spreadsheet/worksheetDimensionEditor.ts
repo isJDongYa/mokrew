@@ -386,10 +386,10 @@ function validateNullableNumber(name: string, value: number | null | undefined, 
         throw new TypeError(`XLSX ${name} must be between ${minimum} and ${maximum}`);
     }
 }
-function validateNullableBooleans(edit: object, names: readonly string[]): void {
-    const record = edit;
+function validateNullableBooleans<T extends object>(edit: T, names: readonly (keyof T & string)[]): void {
+
     for (const name of names) {
-        const value = record[name as keyof typeof record];
+        const value = edit[name];
         if (value !== undefined && value !== null && typeof value !== 'boolean') {
             throw new TypeError(`XLSX ${name} must be a boolean or null`);
         }

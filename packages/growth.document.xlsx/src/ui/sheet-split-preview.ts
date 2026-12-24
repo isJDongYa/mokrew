@@ -109,7 +109,8 @@ export function fixedWidthPreview(target:HTMLElement,rows:SplitSourceRow[],cuts:
   let drag:{from:number;mark:HTMLElement}|undefined;
   grid.onpointerdown=e=>{
     if(e.button!==0)return;
-    const mark=(e.target as Element).closest<HTMLElement>('[data-split-break]');
+    if(!(e.target instanceof Element))return;
+      const mark=e.target.closest<HTMLElement>('[data-split-break]');
     if(mark) {
       drag={from:Number(mark.dataset.splitBreak),mark};
       mark.setPointerCapture(e.pointerId);
@@ -127,7 +128,8 @@ export function fixedWidthPreview(target:HTMLElement,rows:SplitSourceRow[],cuts:
   };
   grid.onpointercancel=()=>{drag=undefined;paint()};
   grid.ondblclick=e=>{
-    const mark=(e.target as Element).closest<HTMLElement>('[data-split-break]');
+    if(!(e.target instanceof Element))return;
+      const mark=e.target.closest<HTMLElement>('[data-split-break]');
     if(mark)move(Number(mark.dataset.splitBreak),0);
   };
   target.onscroll=paint;

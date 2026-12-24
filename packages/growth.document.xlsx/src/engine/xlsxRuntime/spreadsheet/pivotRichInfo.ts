@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { attr, children, flag, guid, validGuid, text, xmlRoot, type Archive, type Graph, type Issue, type Element } from './linkedExtension.js';
 import { cacheProperties } from './cacheTableExtensions.js';
@@ -85,8 +85,8 @@ function readInfo(entries: Archive, graph: Graph, profile: Profile, cache: Cache
   const revisionUid = attr(root, 'uid', ns.spreadsheetRevision2014)?.trim();
   const prior = cacheProperties(root);
   const extensionCacheId = prior && prior.index < index ? prior.properties.extensionCacheId : undefined;
-  return {partPath:cache.partPath, relationshipId:cache.relationshipId, cacheId:cache.cacheId, pivotCacheGuid,
-    pivotIgnoreInvalidCache, ...(recordsId !== undefined && {recordsId, recordsPart}), extensionCacheId,
+  return {partPath:cache.partPath, relationshipId:cache.relationshipId, ...optionalField('cacheId', cache.cacheId), pivotCacheGuid,
+    pivotIgnoreInvalidCache, ...(recordsId !== undefined && {recordsId, ...optionalField('recordsPart', recordsPart)}), ...optionalField('extensionCacheId', extensionCacheId),
     ...(revisionUid !== undefined && {revisionUidComparison: !validGuid(revisionUid)
       ? 'invalid' : pivotCacheGuid === revisionUid ? 'same' : 'different'}),
     binding: extensionCacheId === undefined ? 'missing-cache-id' : 'unresolved-id-types'};

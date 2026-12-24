@@ -38,20 +38,19 @@ function mountStyles(owner: Document, client: Client, format: string) {
 export function documentInterface(owner: Document) {
   let release: (() => void) | undefined;
   let generation = 0;
-  let active: keyof Interfaces | undefined;
-  let module: Interfaces[keyof Interfaces] | undefined;
+  let mountedClients: Partial<Interfaces> = {};
   return {
-    async attach(format: keyof Interfaces, signal: AbortSignal) {
+    async attach<F extends keyof Interfaces>(format: F, signal: AbortSignal) {
       if (signal.aborted) return;
       const request = ++generation;
-      if (format === active) return;
+      if (mountedClients[format]) return;
       const implementation = await loadDocumentClient(format);
       if (signal.aborted || generation !== request) return;
       const next = mountStyles(owner, implementation, format);
       release?.();
       release = next;
-      active = format;
-      module = implementation;
+      mountedClients = {};
+      mountedClients[format] = implementation;
     },
     async project<F extends keyof Interfaces, T>(format: F, signal: AbortSignal,
       render: (client: Interfaces[F]) => Promise<T>) {
@@ -90,15 +89,15 @@ export function documentInterface(owner: Document) {
       }
     },
     get<F extends keyof Interfaces>(format: F): Interfaces[F] {
-      if (active !== format || !module) throw new Error('文档界面尚未挂载 ' + format);
-      return module as Interfaces[F];
+      const module = mountedClients[format];
+      if (!module) throw new Error('文档界面尚未挂载 ' + format);
+      return module;
     },
     detach() {
       generation++;
       release?.();
       release = undefined;
-      active = undefined;
-      module = undefined;
+      mountedClients = {};
     },
   };
 }

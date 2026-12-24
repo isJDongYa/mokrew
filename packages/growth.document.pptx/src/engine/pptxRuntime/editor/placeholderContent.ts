@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField, omitUndefined } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { pptxPlaceholderContent } from '@mokrew/pptx-shared/pptx-placeholders';
 import { allocatePptxSlideShapeId } from '../ast/nodeIdentity.js';
@@ -26,23 +27,23 @@ export function pptxContentPlacement(ast: PresentationSnapshot, slide: Presentat
     throw new Error('PPTX content insertion must keep the placeholder identity');
   }
   return { id: source.id, bounds: validateBounds(source.bounds), source,
-    placeholder: Object.freeze({ id: source.id, rotation: source.rotation,
-      flipHorizontal: source.flipHorizontal, flipVertical: source.flipVertical }) };
+    placeholder: Object.freeze(omitUndefined({ id: source.id, rotation: source.rotation,
+      flipHorizontal: source.flipHorizontal, flipVertical: source.flipVertical })) };
 }
 
-export function withPptxContentPlaceholder<T extends PresentationDrawing>(drawing: T, placement: {source?: PresentationDrawing}): T & Pick<PresentationDrawing,'meta'> {
+export function withPptxContentPlaceholder<T extends PresentationDrawing>(drawing: T, placement: {source?: PresentationDrawing}) {
   const source = placement.source;
   if (!source) return drawing;
-  return Object.freeze({
+  return Object.freeze(omitUndefined({
     description: source.description, decorative: source.decorative, clickAction: source.clickAction, hoverAction: source.hoverAction,
-    ...(drawing.type !== 'chart' ? { title: source.title } : {}),
+    ...(drawing.type !== 'chart' ? { ...optionalField('title', source.title) } : {}),
     ...drawing,
     placeholder: source.placeholder, placeholderSources: source.placeholderSources,
     rotation: source.rotation, flipHorizontal: source.flipHorizontal, flipVertical: source.flipVertical,
-  });
+  }));
 }
 
-export function putPptxContentDrawing(elements: readonly PresentationDrawing[], drawing: PresentationDrawing, placement: Record<string, unknown>) {
+export function putPptxContentDrawing(elements: readonly PresentationDrawing[], drawing: PresentationDrawing, placement: ReturnType<typeof pptxContentPlacement>) {
   return Object.freeze(placement?.placeholder
     ? elements.map(element => element.id === drawing.id ? drawing : element)
     : [...elements, drawing]);

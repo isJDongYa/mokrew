@@ -10,7 +10,7 @@
  */
 import { type Check, shape, text, finite, optional, isObject, list } from '@mokrew/contracts/response-checks';
 import { isBox } from '@mokrew/contracts/pdf-values';
-import { isList, itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, isList, itemAt } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import {isDeepStrictEqual} from 'node:util';
 import {readPdfSemanticAst} from '../document/pdfSemanticAst.js';
@@ -67,7 +67,7 @@ export function planPdfTableEdit(base:Ast,request:Request,environmentBonds: PdfE
     throw refusal('请选择单行且非空的替换内容。');
   }
   const query=(ast:Ast,scope:string,params:Request={})=>{
-    const result=readPdfSemanticAst(ast,{scope,page,order:scope==='tables'?'reading':'drawing',limit:100,...params},{environmentBonds});
+    const result=readPdfSemanticAst(ast,{scope,page,order:scope==='tables'?'reading':'drawing',limit:100,...params},{...optionalField('environmentBonds', environmentBonds)});
     if(!('items' in result) || !result.complete || !result.items || result.errors?.length || result.tableWarnings?.length) {
       throw refusal('表格来源或相邻内容不完整，无法安全写入。');
     }
@@ -76,7 +76,7 @@ export function planPdfTableEdit(base:Ast,request:Request,environmentBonds: PdfE
   const cells:Cell[]=project(query(base,'tables',{tableId,tableRow,tableColumn}),validCell);
   const cell=cells[0],part=cell?.parts[0];
   const approved=request.columnEdges!==undefined||request.confirmBoundaries!==undefined||request.cellId!==undefined
-    ? approvedPdfTableBounds(pdfTableBoundaryReview(base,page,{environmentBonds}),request):undefined;
+    ? approvedPdfTableBounds(pdfTableBoundaryReview(base,page,{...optionalField('environmentBonds', environmentBonds)}),request):undefined;
   const bounds=approved?.rect??cell?.rect;
   if(cells.length!==1 || !cell || !bounds || cell.role!=='TD' ||
       (approved ? cell.id!==approved.cellId : cell.confidence!=='inferred') || cell.widgets?.length ||

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute, OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
 import { controlWebExtension } from '../wordControlLinks.js';
@@ -19,10 +20,6 @@ export const officeChild = (node: Node, ns: string, name: string) =>
     node && childOoxmlElements(node, ns, name)[0];
 const val = (node: Node, ns: string) => getOoxmlAttribute(node, ns, 'val');
 const enabled = (value?: string) => value === undefined ? true : wordBoolean(value, OOXML_NAMESPACE.wordprocessingml);
-function defined<T extends object>(entries: T): Partial<T> {
-    for (const key in entries) if (entries[key] === undefined) delete entries[key];
-    return entries;
-}
 
 // Children typed by a WML complex type use WML attributes, even though the
 // extension element itself belongs to another namespace.
@@ -42,7 +39,7 @@ export function wordRepeatedSection(properties: Node) {
     const locked = officeChild(section, w15, 'doNotAllowInsertDeleteSection');
     const namespace = properties?.name.namespaceUri ?? OOXML_NAMESPACE.wordprocessingml;
     return {
-        ...defined({ title: val(officeChild(section, w15, 'sectionTitle'), namespace) }),
+        ...omitUndefined({ title: val(officeChild(section, w15, 'sectionTitle'), namespace) }),
         allowInsertDelete: !locked || wordBoolean(val(locked, namespace), namespace) === false,
     };
 }
@@ -52,9 +49,10 @@ export function wordControlFeatures(properties: Node, checkbox: Node) {
     const appearance = val(officeChild(properties, w15, 'appearance'), w15);
     const symbol = (name: string) => {
         const state = officeChild(checkbox, w14, name);
-        if (state) return defined({ code: val(state, w14), font: getOoxmlAttribute(state, w14, 'font') });
+        if (state) return omitUndefined({ code: val(state, w14), font: getOoxmlAttribute(state, w14, 'font') });
+        return undefined;
     };
-    return defined({
+    return omitUndefined({
         appearance: ['boundingBox', 'tags', 'hidden'].includes(appearance ?? '') ? appearance : undefined,
         controlColor: val(officeChild(properties, w15, 'color'), properties.name.namespaceUri),
         checkedState: symbol('checkedState'),
@@ -70,7 +68,7 @@ export function wordOpenType(node: Node) {
     const sets = feature('stylisticSets');
     const contextual = feature('cntxtAlts');
     // Preserve document order and disabled entries, not just the enabled set.
-    const features = defined({
+    const features = omitUndefined({
         ligatures: val(feature('ligatures'), w14),
         numForm: val(feature('numForm'), w14),
         numSpacing: val(feature('numSpacing'), w14),
@@ -136,6 +134,7 @@ export function drawingExtension(host: Node, uri: string, ns: string, name: stri
             if (payload) return payload;
         }
     }
+    return undefined;
 }
 
 export function decorativeDrawing(properties: Node) {
@@ -153,7 +152,7 @@ export function pictureResolution(blip: Node, fill: Node, defaultDpi?: number) {
     const local = extension && wordBoolean(val(extension,'') ?? 'true',extension.name.namespaceUri);
     // The extension selects a compression preference. Never rewrite the
     // source resolution, or infer the authored frame size, from that choice.
-    return {pictureResolution:defined({
+    return {pictureResolution:omitUndefined({
         dpi, state, defaultDpi, useLocalDpi:local,
         compressionSource:local && state ? 'blip' : defaultDpi !== undefined ? 'document' : undefined,
     })};

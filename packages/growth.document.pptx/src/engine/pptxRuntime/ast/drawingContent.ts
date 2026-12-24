@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { DrawingExtension, DrawingNode as Node } from './drawingExtensions.js';
@@ -22,7 +22,7 @@ const groupNs='http://www.w3.org/2003/InkML';
 const contextNs='http://schemas.microsoft.com/ink/2010/main';
 const emma='http://www.w3.org/2003/04/emma';
 const mc=ns.markupCompatibility;
-const children=(item?:Node,namespace?:string,name?:string):Node[]=>item ? childOoxmlElements(item,namespace,name) as Node[] : [];
+const children=(item?:Node,namespace?:string,name?:string):Node[]=>item ? childOoxmlElements(item,namespace,name) : [];
 const only=(items:Node[])=>items.length===1?items[0]:undefined;
 const one=(owner:Node|undefined,namespace:string,name:string)=>only(children(owner,namespace,name));
 const attr=(node:Node|undefined,name:string,namespace=''):string|undefined=>node && getOoxmlAttribute(node,namespace,name);
@@ -47,7 +47,7 @@ function alternate(wrapper:Node,namespace:string,backup:string) {
 
 export function drawingPartSites(root:Node,chart=false) {
   const result:Site[]=[];
-  const a=([ns.strictDrawingml,ns.strictChart] as readonly string[]).includes(root.name.namespaceUri)?ns.strictDrawingml:ns.drawingml;
+  const a=[ns.strictDrawingml,ns.strictChart].some(uri=>uri===root.name.namespaceUri)?ns.strictDrawingml:ns.drawingml;
   const namespace=chart ? root.name.namespaceUri+'Drawing' : a;
   const drawing=chart ? cdr14 : ns.drawing2010;
   const read=(owner:Node,remove:Node,part:Node,replacement?:Node)=>{
@@ -58,7 +58,7 @@ export function drawingPartSites(root:Node,chart=false) {
     const summary=summarize(part,chart?'chartDrawing':'gvml',{relationshipId:id,...(chart?{bwMode:'auto'}:{}),
       ...attrs(part,['bwMode']),...(identity?attrs(identity,['id','name']):{}),
       ...(offset?attrs(offset,['x','y']):{}),...(dimensions?attrs(dimensions,['cx','cy']):{})});
-    result.push({owner,remove,summary,replacement});
+    result.push({owner,remove,summary,...optionalField('replacement', replacement)});
   };
   function group(owner:Node,depth:number) {
     if (depth>64) return;
@@ -79,7 +79,7 @@ export function drawingPartSites(root:Node,chart=false) {
         && branch.selected.name.localName==='contentPart') read(owner,wrapper,branch.selected,branch.replacement);
     }
   }
-  if (chart && root.name.localName==='userShapes' && ([ns.strictChart,ns.chart] as readonly string[]).includes(root.name.namespaceUri)) {
+  if (chart && root.name.localName==='userShapes' && [ns.strictChart,ns.chart].some(uri=>uri===root.name.namespaceUri)) {
     for(const anchor of children(root,namespace)) if(['relSizeAnchor','absSizeAnchor'].includes(anchor.name.localName))group(anchor,0);
   } else if(!chart && root.name.localName==='graphicData' && attr(root,'uri')===a) {
     for(const shape of children(root,a,'grpSp'))group(shape,0);
@@ -144,5 +144,5 @@ export function actionSummary(site:Site,root:Node) {
 export function drawingParts<T extends DrawingExtension>(sites:Site[],prior:readonly T[]|undefined,partPath?:string,syntax?:Node) {
   if(!sites.length)return prior;
   const exposed=syntax && freezePptxTextMarkup(syntax);
-  return Object.freeze([...(prior??[]),...sites.map(({summary}):DrawingExtension & {field?:never; value?:never}=>Object.freeze({summary,partPath,exposed}))]);
+  return Object.freeze([...(prior??[]),...sites.map(({summary}):DrawingExtension & {field?:never; value?:never}=>Object.freeze({summary,...optionalField('partPath', partPath),...optionalField('exposed', exposed)}))]);
 }

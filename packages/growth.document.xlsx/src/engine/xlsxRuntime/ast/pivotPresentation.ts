@@ -74,4 +74,5 @@ export function xlsxPivotPresentation(catalog: XlsxPivotMetadata | undefined, so
     readAxis(report,'column',range,groups,columnTotals,toggles,catalog);
   }
   if (groups.length || rowTotals.length || columnTotals.length) return { groups,rowTotals,columnTotals,toggles };
+  return undefined;
 }

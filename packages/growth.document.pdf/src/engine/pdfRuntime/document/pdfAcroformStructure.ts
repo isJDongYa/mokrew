@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { setOptionalField, omitUndefined, optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { PdfFormScalar, PdfFormFieldOptionSnapshot, PdfFormFieldSnapshot, PdfFormInheritedAttributes } from '../pdfTypes.js';
 import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -115,7 +115,7 @@ function fieldWidgets(document: PdfDocumentModel, fieldValue: PdfValue, field: P
         const page = (pageRef ? pages.get(pageRef) : undefined) ?? annotations.get(isPdfRef(widgetValue) ? refSnapshot(widgetValue) : widgetValue);
         const snapshot = createPdfAnnotationSnapshot(document, widgetValue, {
             fallbackIdIndex: index + 1,
-            pageNumber: page?.pageNumber,
+            ...optionalField('pageNumber', page?.pageNumber),
             pageRef: page?.pageRef ?? null,
         });
         return snapshot ? [snapshot] : [];
@@ -292,9 +292,9 @@ function extractFormFields(document: PdfDocumentModel, values: PdfValue[], outpu
         }
         if (type === 'Sig') {
             const signature=pdfStructureResolvedDict(document,signatureValue);
-            if (signature && isPdfRef(signatureValue)) fieldSnapshot.signatureRef=refSnapshot(signatureValue);
+            if (signature && isPdfRef(signatureValue)) setOptionalField(fieldSnapshot, 'signatureRef', refSnapshot(signatureValue));
             if (isPdfRef(signatureDefault) && pdfStructureResolvedDict(document,signatureDefault))
-                fieldSnapshot.defaultSignatureRef=refSnapshot(signatureDefault);
+                setOptionalField(fieldSnapshot, 'defaultSignatureRef', refSnapshot(signatureDefault));
             const signed=signature?.entries.Contents!==undefined && pdfStructureResolvedArray(document,signature.entries.ByteRange).length>=4;
             fieldSnapshot.signatureStatus=signed ? 'signed' : signature || ((flags ?? 0)&1) ? 'restricted' : 'unsigned';
             const lock = signatureLock(document, field);
@@ -303,19 +303,19 @@ function extractFormFields(document: PdfDocumentModel, values: PdfValue[], outpu
         output.push(fieldSnapshot);
         const ownRef = key ?? inherited.parentRef;
         extractFormFields(document, childValues, output, {
-            name,
-            type,
-            value: valueSnapshot,
-            defaultValue,
-            signatureValue,
-            signatureDefault,
-            flags,
-            defaultAppearance,
-            quadding,
-            maxLength,
-            options,
-            selectedIndexes,
-            topIndex,
+            ...(name !== undefined && { name }),
+            ...(type !== undefined && { type }),
+            ...optionalField('value', valueSnapshot),
+            ...(defaultValue !== undefined && { defaultValue }),
+            ...optionalField('signatureValue', signatureValue),
+            ...optionalField('signatureDefault', signatureDefault),
+            ...(flags !== undefined && { flags }),
+            ...optionalField('defaultAppearance', defaultAppearance),
+            ...(quadding !== undefined && { quadding }),
+            ...(maxLength !== undefined && { maxLength }),
+            ...(options !== undefined && { options }),
+            ...optionalField('selectedIndexes', selectedIndexes),
+            ...(topIndex !== undefined && { topIndex }),
             ...(ownRef ? { parentRef: ownRef } : {}),
         }, pageContexts, visited, depth + 1);
     }
@@ -326,10 +326,10 @@ export function extractPdfAcroFormFields(document: PdfDocumentModel): PdfFormFie
         return [];
     }
     const fields: PdfFormFieldSnapshot[] = [];
-    extractFormFields(document, pdfStructureResolvedArray(document, acroForm.entries.Fields), fields, {
+    extractFormFields(document, pdfStructureResolvedArray(document, acroForm.entries.Fields), fields, omitUndefined({
         defaultAppearance: pdfStructureStringValue(pdfStructureResolvedValue(document, acroForm.entries.DA)),
         quadding: pdfNumericValue(acroForm.entries.Q) ?? undefined,
-    }, widgetPages(document));
+    }), widgetPages(document));
     describePdfCalculations(fields,pdfStructureResolvedArray(document,acroForm.entries.CO).flatMap(entry=>fieldRefId(entry)??[]));
     return fields;
 }

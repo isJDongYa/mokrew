@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { readVersions } from './document-results.js';
 import { finite, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { officeSourceVersionViews } from '@mokrew/contracts/document-version';
@@ -64,8 +65,8 @@ export function saveOfficeVersionCopy(app: Workbench, scope: Fields, source: Sou
   const suffix = recover ? '-restored' : '-reviewed';
   let saved: { path: string } | undefined;
   openPathPicker(app, {
-    kind: 'save', path: source.path, name: source.name.replace(/(\.[^.]+)$/u, suffix + '$1'),
-    workspace: typeof scope.workspace === 'string' ? scope.workspace : undefined, title: label, accept: label,
+    kind: 'save', ...optionalField('path', source.path), name: source.name.replace(/(\.[^.]+)$/u, suffix + '$1'),
+    ...((typeof scope.workspace === 'string') && { workspace: scope.workspace }), title: label, accept: label,
     async confirm([path]) {
       if (kind==='word-backup' && path===source.path)
         throw new Error(local(['请选择与当前文档不同的副本路径。','Choose a different path for the recovered copy.']));
@@ -127,7 +128,7 @@ export function openOfficeFileVersions(app: Workbench, scope: Fields, source: So
     }
   };
   const view = officeSourceVersionViews[format];
-  const backupKind = { docx: 'word-backup', xlsx: 'xlsx-backup', pptx: 'pptx-backup' }[format] as Kind;
+  const backupKind = ({ docx: 'word-backup', xlsx: 'xlsx-backup', pptx: 'pptx-backup' } as const)[format];
   void app.api('document.preview', { ...scope, view }, active).then(readVersions).then(({ content }) => {
     if (active.aborted) return;
     status.textContent = content.conflict ? local(['磁盘版本已变化', 'The disk version changed'])
@@ -191,7 +192,7 @@ export function openOfficeFileVersions(app: Workbench, scope: Fields, source: So
         }, backup), 'history');
       actions.append(restore);
     }
-    if (content.source.kind === 'file') preview?.({ app, scope, content, active, body, actions, restore });
+    if (content.source.kind === 'file') preview?.({ app, scope, content, active, body, actions, ...(restore !== undefined && { restore }) });
     if (compare && content.conflict && content.disk.state === 'available') {
       const version = content.disk.file.version;
       actions.append(textButton(local(['比对磁盘版本', 'Compare with disk version']), () => {

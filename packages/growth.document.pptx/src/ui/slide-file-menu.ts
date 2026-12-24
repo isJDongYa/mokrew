@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { readView } from '@mokrew/document/ui/document-results';
-import { object, records } from '@mokrew/contracts/field-values';
+import { omitUndefined, object, records } from '@mokrew/contracts/field-values';
 import { openOfficePackageProtection } from '@mokrew/document/ui/document-protection';
 import { openOfficeFileVersions } from '@mokrew/document/ui/office-file-versions';
 import { openOfficeCustomProperties } from '@mokrew/document/ui/office-property-dialog';
@@ -31,7 +31,8 @@ type FileAction = (source: SlideEditorDocument, signal: AbortSignal) => unknown;
 
 export function createSlideFileMenu(session: SlideEditorHost, cursor: SlideEditorCursor,
   output: ReturnType<typeof createSlideOutput>, reveal: (page: number, revision: number, id?: string) => void) {
-  const { app, tab, scope, lifetime, commands, view } = session;
+  const { app, tab, lifetime, commands, view } = session;
+  const scope = omitUndefined({ ...session.scope });
   const local = (caption: Caption) => officeLabel(app, caption);
   const opened = (path: string) => app.openPath(path, tab.workspaceId, undefined, tab);
 

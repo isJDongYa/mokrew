@@ -8,12 +8,13 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { choiceSelect } from './sheet-inputs.js';
 import { sheetPrintSeries } from './sheet-print-series.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { exportOfficePdf, officeArchive, printableClone } from '@mokrew/document/ui/office-print';
 import type { PrintablePage } from '@mokrew/workbench/ui/values';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
-import { itemAt, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { resolveSheetPaper, sheetPaper } from './sheet-print-view.js';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
 import { renderSheetCamera } from './sheet-camera.js';
@@ -159,14 +160,14 @@ export function openSheetPrintOutput(context:Context, initialFormat:'pdf'|'png'=
   const preview=element('div'),status=element('div','muted'),hint=element('small','muted'),footer=element('div','sheet-settings-actions');
   status.setAttribute('role','status');status.style.overflowWrap='anywhere';
   const controls=element('div','sheet-settings-actions');
-  const select=(name:string,items:string[][],value?:string)=>{
+  const select=<T extends string>(name:string,items:[T,string][],value?:string)=>{
     const control=element('select');control.setAttribute('aria-label',name);
     items.forEach(([id,text])=>control.append(new Option(text,id)));
     if(value!==undefined)control.value=value;
-    params.append(field(name,control));return control;
+    params.append(field(name,control));return choiceSelect(control,items);
   };
   const format=select(t('输出类型','Output type'),[['pdf',t('普通 PDF','PDF')],['scan',t('扫描型 PDF','Scanned PDF')],['png','PNG'],['jpeg','JPEG']],initialFormat);
-  const scopes=[['workbook',t('整个工作簿','Entire workbook')],['sheet',t('当前工作表','Current worksheet')]];
+  const scopes:[string,string][]=[['workbook',t('整个工作簿','Entire workbook')],['sheet',t('当前工作表','Current worksheet')]];
   if(context.selection)scopes.push(['selection',t('选中的区域','Selected range')+' · '+context.selection]);
   if(context.pages.length)scopes.push(['pages',t('按打印预览分页','By print-preview page')]);
   const scope=select(t('输出范围','Export range'),scopes,context.scope==='selection'?'selection':context.pages.length?'workbook':'sheet');
@@ -203,14 +204,15 @@ export function openSheetPrintOutput(context:Context, initialFormat:'pdf'|'png'=
       {text:text.value.trim(),color:ink.value,opacity:Number(opacity.value),angle:Number(angle.value),size:Number(font.value),tiled:tile.checked};
     if(mark&&(!mark.text||water.value==='custom'&&[opacity,angle,font].some(c=>!c.value||!c.validity.valid)))
       throw new Error(t('请检查水印文字、字号、角度与不透明度','Check watermark text, size, angle and opacity'));
-    return {format:format.value as Options['format'],scope:scope.value,scale:scale.value==='1'?1:2,color:color.value as Options['color'],mark};
+    return {format:format.selectedValue(),scope:scope.value,scale:scale.value==='1'?1:2,color:color.selectedValue(),...optionalField('mark', mark)};
   }
   function show(){
     preview.replaceChildren();
     const page=pages[index];if(!page)return;
     const zoom=Math.min(1,(panel.clientWidth||300)/page.width,Math.max(200,window.innerHeight*.5)/page.height);
     const holder=element('div');Object.assign(holder.style,{width:page.width*zoom+'px',height:page.height*zoom+'px',overflow:'hidden',margin:'auto'});
-    const node=page.node.cloneNode(true) as HTMLElement;
+    const node=page.node.cloneNode(true);
+    if(!(node instanceof HTMLElement))return;
     Object.assign(node.style,{transformOrigin:'top left',transform:'scale('+zoom+')',maxWidth:'none'});
     holder.append(node);preview.append(holder);
     previous.disabled=index===0;next.disabled=index===pages.length-1;

@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { button, element, field } from '@mokrew/workbench/ui/elements';
-import { itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -66,7 +66,7 @@ function commentTarget(anchor: Fields): SlideCommentTarget {
   const shapeId = stringValue(anchor.shapeId) || undefined;
   const start = anchor.start;
   const length = anchor.length;
-  if (anchor.kind !== 'text' || !shapeId || typeof start !== 'number' || typeof length !== 'number') return { shapeId };
+  if (anchor.kind !== 'text' || !shapeId || typeof start !== 'number' || typeof length !== 'number') return optionalField('shapeId', shapeId);
   return { shapeId, range: { start, end: start + length } };
 }
 
@@ -310,8 +310,8 @@ export function mountSlideComments(app: Workbench, root: HTMLElement, slides: re
     }
     if (editable) {
       const write = (kind: string, more: Fields = {}) => app.act(() => actions.write({ kind, slideId, commentId, ...more }));
-      const more = button(local(['更多批注操作', 'More comment actions']), event => {
-        const anchor = event.currentTarget as HTMLElement;
+      const more = button(local(['更多批注操作', 'More comment actions']), () => {
+        const anchor = more;
         const position = anchor.getBoundingClientRect();
         const items: MenuAction[] = [];
         if (modern && !closed) items.push({ label: local(['回复批注', 'Reply to comment']), icon: 'reply',

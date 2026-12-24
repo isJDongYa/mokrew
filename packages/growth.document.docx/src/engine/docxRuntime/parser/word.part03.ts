@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { hasKey, optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { WordTable, WordParagraph, WordChunk, WordDrawing, ParseContext, ParseLocation, PageStory, StoryReference, StoryPart, WordDiagnostic, ScannedField, WordField } from './model.js';
 import type { ParagraphProperties } from './model.js';
 import type { OfficePackage, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent, Relationship } from '@mokrew/document/opc/ooxml/index';
@@ -234,8 +234,8 @@ function parseStoryReferences(section: OoxmlXmlElement | undefined, localName: s
         const partPath = internalDocxTarget(link);
         const reject = (code: string) => {
             context.partDiagnostics.push({code, role, part: context.storyOwner ?? context.documentPart,
-                sectionId:'word:section:' + index, variant:type, id:relationshipId, target:partPath ?? link?.target});
-            return [{ type, invalid: true as const }];
+                sectionId:'word:section:' + index, ...optionalField('variant', type), id:relationshipId, target:partPath ?? link?.target});
+            return [{ ...optional('type',type), invalid: true as const }];
         };
         if (!type || !['first','even','default'].includes(type)) return reject('story-variant');
         if (duplicate.has(type)) return reject('ambiguous-story-variant');
@@ -273,14 +273,14 @@ function parseStoryReferences(section: OoxmlXmlElement | undefined, localName: s
 }
 
 function editableWordStoryPrefix(paragraph: OoxmlXmlElement) {
-    const firstFieldIndex = (paragraph.children as OoxmlXmlElement[]).findIndex((node: OoxmlXmlElement) => (node.kind === 'element' && isWord(node, 'fldSimple')));
+    const firstFieldIndex = paragraph.children.findIndex(node => (node.kind === 'element' && isWord(node, 'fldSimple')));
     const prefix = firstFieldIndex >= 0
         ? paragraph.children.slice(0, firstFieldIndex)
         : paragraph.children;
-    return (prefix as OoxmlXmlElement[]).map(editableWordStoryText).join('');
+    return prefix.map(editableWordStoryText).join('');
 }
 
-function editableWordStoryText(node: OoxmlXmlElement): string {
+function editableWordStoryText(node: OoxmlXmlNode): string {
     if (node.kind !== 'element')
         return '';
     if (isWord(node, 'fldSimple') || isWord(node, 'instrText') || isWord(node, 'delInstrText'))
@@ -291,7 +291,7 @@ function editableWordStoryText(node: OoxmlXmlElement): string {
         return '\t';
     if (isWord(node, 'br') || isWord(node, 'cr'))
         return '\n';
-    return (node.children as OoxmlXmlElement[]).map(editableWordStoryText).join('');
+    return node.children.map(editableWordStoryText).join('');
 }
 
 function parseComments(pkg: OfficePackage, relationships: ReadonlyMap<string, Relationship>, context: ParseContext, story: StoryPart | undefined) {
@@ -303,7 +303,7 @@ function parseComments(pkg: OfficePackage, relationships: ReadonlyMap<string, Re
         const target = internalDocxTarget(link);
         return target && pkg.hasPart(target) ? target : undefined;
     };
-    const issue = (code: string, target: string | undefined, detail: Omit<WordDiagnostic,'code'>) => context.partDiagnostics?.push({code, part: target, ...detail});
+    const issue = (code: string, target: string | undefined, detail: Omit<WordDiagnostic,'code'>) => context.partDiagnostics?.push({code, ...optionalField('part', target), ...detail});
     const records = items.map((comment) => {
         const id = wordAttribute(comment, 'id') ?? '';
         const paragraph = findOoxmlElements(comment, comment.name.namespaceUri, 'p').at(-1);
@@ -423,7 +423,7 @@ function parseComments(pkg: OfficePackage, relationships: ReadonlyMap<string, Re
             ...(['1', 'true', 'on'].includes(getOoxmlAttribute(extension, OOXML_NAMESPACE.word2012, 'done')?.toLowerCase() ?? '') ? {resolved: true} : {}),
             ...optional('durableId', durableId),
             ...optional('dateUtc', getOoxmlAttribute(extra, OOXML_NAMESPACE.word2018Cid, 'dateUtc')),
-            ...(extra ? {extensiblePartPath: extraPart} : {}),
+            ...(extra ? {...optionalField('extensiblePartPath', extraPart)} : {}),
             ...(entities?.length ? {entities} : {}),
         };
     });
@@ -878,7 +878,7 @@ function registerBookmarks(paragraph: OoxmlXmlElement, paragraphId: string, cont
 function bookmarkOffsetsInParagraph(paragraph: OoxmlXmlElement, markerNames = ['bookmarkStart', 'bookmarkEnd']) {
     const offsets = new Map<OoxmlXmlElement,number>();
     let offset = 0;
-    const visitNode = (node: OoxmlXmlElement) => {
+    const visitNode = (node: OoxmlXmlNode) => {
         if (node.kind !== 'element')
             return;
         // Paragraph tab stops do not consume a character in the bookmark range.
@@ -921,7 +921,7 @@ function bookmarkOffsetsInParagraph(paragraph: OoxmlXmlElement, markerNames = ['
             return;
         }
         for (const child of node.children)
-            visitNode(child as OoxmlXmlElement);
+            visitNode(child);
     };
     visitNode(paragraph);
     return offsets;
@@ -937,7 +937,8 @@ function registerCommentRanges(paragraph: OoxmlXmlElement, paragraphId: string, 
             continue;
         }
         const range = context.commentRanges.get(id) ?? {};
-        const key = markers[marker.name.localName as keyof typeof markers];
+        if (!hasKey(markers, marker.name.localName)) continue;
+        const key = markers[marker.name.localName];
         if (range[key]) context.partDiagnostics?.push({code:'duplicate-comment-marker', part, paragraphId, marker:marker.name.localName, id});
         if (key === 'end' && !range.start) range.endBeforeStart = true;
         if (key === 'start' && range.endBeforeStart) context.partDiagnostics?.push({code:'reversed-comment-range', part, paragraphId, id});
@@ -987,12 +988,12 @@ function registerFields(paragraph: OoxmlXmlElement, paragraphId: string, context
         const linked = readWordLinkedField(instruction);
         const legacyData = (source.kind === 'simple' ? [anchor] : source.boundaries).flatMap((element) => {
             const data = directWordChild(element, 'fldData');
-            return data ? [{ boundary: source.kind === 'simple' ? 'simple' : wordFieldValue(element, 'fldCharType'),
+            return data ? [{ ...optional('boundary',source.kind === 'simple' ? 'simple' : wordFieldValue(element, 'fldCharType')),
                 value: elementText(data), ast: wordInfrastructureAst(data) }] : [];
         });
         const field: WordField = { id, representation: source.kind, type: classifyFieldInstruction(instruction),
-            instruction, result, paragraphId, ordinal, sourcePartPath, sourceOrder: scanned.completion.get(anchor),
-            sourceStartOrder: scanned.starts.get(anchor),
+            instruction, result, paragraphId, ordinal, sourcePartPath, ...optionalField('sourceOrder', scanned.completion.get(anchor)),
+            ...optionalField('sourceStartOrder', scanned.starts.get(anchor)),
             ...(source.preserveReason ? {preserveReason:source.preserveReason} : {}),
             ...(rawInstruction!==instruction ? {rawInstruction} : {}),
             ...(legacyData.length ? { legacyData } : {}),

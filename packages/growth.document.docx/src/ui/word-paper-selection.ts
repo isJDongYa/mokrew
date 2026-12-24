@@ -30,7 +30,7 @@ export type SelectionHost = TargetHost & FormatPreviewHost & TableNavigationHost
   readonly story: boolean;
   readonly composing: boolean;
   readonly restoring: boolean;
-  readonly brush?: WordFormatSample & { persistent: boolean; marker?: boolean };
+  readonly brush: WordFormatSample & { persistent: boolean; marker?: boolean } | undefined;
   beginPointer(story: boolean, element: Element): void;
   rememberMode(revision: number, range: WordHistorySelection): void;
   prepareWordQuickAction(selection: WordQuickSelection): Promise<boolean>;
@@ -211,7 +211,7 @@ export function mountWordPaperSelection(host: SelectionHost) {
         host.formatBar?.();
         clearWordInactiveSelection();
         if (host.focus.equation || wordTarget.picture || wordTarget.attachment || wordTarget.chart || wordTarget.diagram || wordTarget.shape || wordTarget.textBox || wordTarget.cellRange) {
-          host.focus.equation = undefined;
+          delete host.focus.equation;
           const keys:(keyof WordSelection)[]=[
             'attachment','webLayout','paragraph','picture','chart','diagram',
             'shape','textBox','textBoxes','floatingPeers','start','end',

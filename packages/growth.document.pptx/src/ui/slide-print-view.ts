@@ -543,8 +543,8 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
       if (previous) {
         // Filtering preserves deck order. Leave retained nodes attached so
         // continuous scrolling can keep its anchor and active image loads.
-        const keep = new Set(pages.map(page => page.node));
-        for (const old of [...viewport.children]) if (!keep.has(old as HTMLElement)) old.remove();
+        const keep = new Set<Element>(pages.map(page => page.node));
+        for (const old of [...viewport.children]) if (!keep.has(old)) old.remove();
         let next = viewport.firstElementChild;
         for (const { node } of pages) {
           if (node === next) next = node.nextElementSibling;

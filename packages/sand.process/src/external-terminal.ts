@@ -31,6 +31,7 @@ function executable(name: string): string | undefined {
       if (statSync(path).isFile()) return path;
     } catch { /* Continue checking the installed applications. */ }
   }
+  return undefined;
 }
 
 export function terminalApplications(): TerminalApplication[] {

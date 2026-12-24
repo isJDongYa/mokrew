@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList, itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, isList, itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-core';
@@ -111,7 +111,7 @@ function bindings(root:Element,source:Source) {
       // A layout example may associate a presentation point to another
       // sample node. The live drawing's model ids and cache stay read-only.
       const sampleRef=tag==='prSet' && attribute==='presAssocID' && source.part==='layout';
-      all.push({node,attribute,rule:sampleRef?{...rule,readOnly:false}:rule,raw,key:key+'@'+attribute});
+      all.push({node,attribute,rule:sampleRef?{...rule,readOnly:false}:rule,...optionalField('raw', raw),key:key+'@'+attribute});
     }
     const allowed=diagramContainers.get(tag);
     if (!allowed) return;
@@ -159,6 +159,7 @@ function accepts(binding:Binding,value:string,strict:boolean,parameter?:string) 
 function unit(binding:Binding,value:string) {
   if (binding.rule.type==='PrSetCustVal') return value.endsWith('%')?'percent':'thousandth-percent';
   if (binding.rule.type==='coordinate') return 'emu';
+  return undefined;
 }
 
 const diagram2010='http://schemas.microsoft.com/office/drawing/2010/diagram';
@@ -182,7 +183,7 @@ function modelOptions(root:Element,strict:boolean):DrawingOption[] {
     const raw=attr(node,name),value=raw??initial;
     const accepted=type==='StorageType' ? value==='sibTrans'||value==='parTrans' : value!==undefined&&valid(type,value,strict);
     const issue=value===undefined?'missing':!accepted?'invalid':undefined;
-    result.push({key:key+'@'+name,type,value,readOnly:true,...(issue?{issue}:{}),
+    result.push({key:key+'@'+name,type,...optionalField('value', value),readOnly:true,...(issue?{issue}:{}),
       ...(raw===undefined && initial!==undefined?{defaulted:true}:{})});
   };
   const extensions=elements(one(root,dgm,'extLst')).filter(n=>n.name.namespaceUri===a && n.name.localName==='ext');
@@ -234,7 +235,7 @@ export function diagramDefinition(root:Element|undefined,source:Source,namespace
     const issue=value===undefined?'missing':!accepts(binding,value,namespace===strictDgm)?
       binding.rule.type==='ParameterVal'?'unsupported-parameter':'invalid':undefined;
     const measure=value!==undefined && unit(binding,value);
-    return {key:binding.key,type:binding.rule.type,value,
+    return {key:binding.key,type:binding.rule.type,...optionalField('value', value),
       ...(measure?{unit:measure}:{}),...(issue?{issue}:{}),
       ...(binding.rule.readOnly?{readOnly:true}:{}),
       ...(binding.raw===undefined && !issue?{defaulted:true}:{})};

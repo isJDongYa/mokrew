@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList as isArrayValue } from '@mokrew/contracts/field-values';
+import { optionalField, isList as isArrayValue } from '@mokrew/contracts/field-values';
 import type { WordCommand, WordDocumentEditCommand, WordSessionSnapshot } from '../wordTypes.js';
 import { chapterMoves } from '@mokrew/docx-shared/chapter-move';
 type Blocks = WordSessionSnapshot['word']['blocks'];
@@ -88,7 +88,7 @@ function prepareChapterMove(ast: WordSessionSnapshot, command: WordCommand<'word
   const changedNodeIds = blocks.slice(start, end).flatMap(block => 'meta' in block && block.meta.nodeId ? [block.meta.nodeId] : []);
   return Object.freeze({
     ast, changed: true, changedNodeIds: Object.freeze(changedNodeIds),
-    writeCommand: Object.freeze({ ...command, ...result.command, kind:command.kind, endBeforeId, insertBeforeId }),
+    writeCommand: Object.freeze({ ...command, ...result.command, kind:command.kind, ...optionalField('endBeforeId',endBeforeId), ...optionalField('insertBeforeId',insertBeforeId) }),
     structuralChanges: Object.freeze(changedNodeIds.map(nodeId => Object.freeze({ kind: 'move', nodeId }))),
     inverse: Object.freeze({ kind: 'docx.internal.restore', commandKind: command.kind }),
   });

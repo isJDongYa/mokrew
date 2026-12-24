@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isObject } from '@mokrew/contracts/field-values';
+import { setOptionalField, isObject } from '@mokrew/contracts/field-values';
 import { randomBytes } from 'node:crypto';
 import { auth, isSpecType, type OAuthClientProvider, type OAuthDiscoveryState, type StoredOAuthClientInformation,
   type StoredOAuthTokens } from '@modelcontextprotocol/client';
@@ -45,7 +45,7 @@ function savedCredentials(value:unknown):value is Credentials {
 class Login implements OAuthClientProvider {
   readonly id = randomBytes(32).toString('base64url');
   readonly expires = Date.now() + 10 * 60_000;
-  private verifier?: string;
+  private verifier: string | undefined;
   url?: string;
 
   constructor(readonly registration: McpServer, readonly challenge: AuthChallenge, readonly data: Credentials) {}
@@ -58,18 +58,20 @@ class Login implements OAuthClientProvider {
   clientInformation(context?: { issuer?: string }) {
     if (this.registration.oauthClientId) return { client_id: this.registration.oauthClientId };
     if (!context?.issuer || !this.data.issuer || context.issuer === this.data.issuer) return this.data.client;
+    return undefined;
   }
   saveClientInformation(client: StoredOAuthClientInformation, context?: { issuer?: string }) {
     this.data.client = client;
-    this.data.issuer = context?.issuer;
+    setOptionalField(this.data, 'issuer', context?.issuer);
   }
   tokens(context?: { issuer?: string }) {
     if (!context?.issuer || !this.data.issuer || context.issuer === this.data.issuer) return this.data.tokens;
+    return undefined;
   }
   saveTokens(tokens: StoredOAuthTokens, context?: { issuer?: string }) {
     if (tokens.token_type.toLowerCase() !== 'bearer') throw new Error('MCP OAuth 服务要求当前未启用的令牌类型');
     this.data.tokens = tokens;
-    this.data.issuer = context?.issuer ?? this.data.issuer;
+    setOptionalField(this.data, 'issuer', context?.issuer ?? this.data.issuer);
   }
   redirectToAuthorization(url: URL) { this.url = checkedUrl(url.href).href }
   saveCodeVerifier(code: string) { this.verifier = code }
@@ -80,10 +82,10 @@ class Login implements OAuthClientProvider {
   saveDiscoveryState(state: OAuthDiscoveryState) { this.data.discovery = state }
   discoveryState() { return this.data.discovery }
   invalidateCredentials(scope: 'all' | 'client' | 'tokens' | 'verifier' | 'discovery') {
-    if (scope === 'all' || scope === 'client') this.data.client = undefined;
-    if (scope === 'all' || scope === 'tokens') this.data.tokens = undefined;
+    if (scope === 'all' || scope === 'client') delete this.data.client;
+    if (scope === 'all' || scope === 'tokens') delete this.data.tokens;
     if (scope === 'all' || scope === 'verifier') this.verifier = undefined;
-    if (scope === 'all' || scope === 'discovery') this.data.discovery = undefined;
+    if (scope === 'all' || scope === 'discovery') delete this.data.discovery;
   }
 }
 
@@ -114,7 +116,8 @@ export class McpOAuth {
     }
     if (this.pending.size >= 12) throw new Error('已有过多待完成的 MCP 登录');
     const prior = this.read(config);
-    const data = prior?.redirect === redirect ? { ...prior, tokens: undefined } : { redirect };
+    const data = prior?.redirect === redirect ? { ...prior } : { redirect };
+    if ('tokens' in data) delete data.tokens;
     const login = new Login(config, challenge, data);
     await auth(login, { ...this.options(login, signal), forceReauthorization: true });
     if (!login.url) throw new Error('MCP 服务未返回授权地址');
@@ -128,7 +131,7 @@ export class McpOAuth {
     this.pending.delete(state);
     if (!login || login.expires <= Date.now() || !stillCurrent(login.registration)) throw new Error('MCP 登录请求已经失效');
     if (!code) throw new Error('MCP 登录已取消');
-    const result = await auth(login, { ...this.options(login, signal), authorizationCode: code, iss });
+    const result = await auth(login, { ...this.options(login, signal), authorizationCode: code, ...(iss !== undefined && { iss }) });
     if (result !== 'AUTHORIZED' || !login.data.tokens || !stillCurrent(login.registration)) throw new Error('MCP 登录无法保存');
     return { registration: login.registration, credential: this.credentials.put(JSON.stringify(login.data)) };
   }
@@ -139,6 +142,7 @@ export class McpOAuth {
     const login = new Login(config, challenge, saved);
     const result = await auth(login, this.options(login, signal));
     if (result === 'AUTHORIZED' && login.data.tokens) return this.credentials.put(JSON.stringify(login.data));
+    return undefined;
   }
 
   close(): void { this.pending.clear() }

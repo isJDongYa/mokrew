@@ -31,7 +31,7 @@ function *wordNodes(blocks: Fields[]): Generator<Fields, void, void> {
   }
 }
 
-export function readDocxReference(ast:DocxReadAst, anchor:Anchor, materialize:boolean, signal?:AbortSignal) {
+export function readDocxReference(ast:DocxReadAst, anchor:Anchor, materialize:boolean, signal?:Pick<AbortSignal,'throwIfAborted'>) {
   const order:Fields[] = [];
   const nodes=new Map<string,Fields | null>();
   const add=(node:Fields)=>{

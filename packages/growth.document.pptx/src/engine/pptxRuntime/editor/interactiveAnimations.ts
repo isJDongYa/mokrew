@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type {
   PresentationDrawing, PresentationEdit, PresentationNamespaces, PresentationSlide,
   PresentationSnapshot,
@@ -44,7 +44,7 @@ function timingContext(ast: PresentationSnapshot, slide: PresentationSlide) {
 
 function projectTiming(slideRoot: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'presentationml'>, timing: OoxmlXmlElement | undefined) {
   const [projected] = processMarkupCompatibility({ kind: 'document', children: [slideRoot] }, SUPPORTED_PPTX_NAMESPACES).children;
-  const effectiveTiming = firstChildInNamespace(projected as OoxmlXmlElement | undefined, 'timing', profile.presentationml);
+  const effectiveTiming = firstChildInNamespace(projected?.kind === 'element' ? projected : undefined, 'timing', profile.presentationml);
   return capturePptxTiming(timing, effectiveTiming);
 }
 
@@ -215,6 +215,7 @@ function findShape(elements: readonly PresentationDrawing[], id: string | undefi
     const child = findShape(element.children ?? [], id);
     if (child) return child;
   }
+  return undefined;
 }
 
 function changeDetails(action: string, nodeId: string, slideNodeId: string, beforeIndex: number, afterIndex: number, before: unknown, after: unknown) {
@@ -225,17 +226,17 @@ function changeDetails(action: string, nodeId: string, slideNodeId: string, befo
 
 function inverseEdit(command: PresentationEdit, animationId: string, before: import('../ast/timingModel.js').ProjectedAnimation | undefined, position: number) {
   const slideId = command.slideId;
-  if (command.kind === 'presentation.addAnimation') return { kind: 'presentation.removeAnimation', slideId, animationId };
+  if (command.kind === 'presentation.addAnimation') return { kind: 'presentation.removeAnimation', ...optionalField('slideId', slideId), animationId };
   if (!before) throw new Error('Missing PPTX animation for undo');
   switch (command.kind) {
     case 'presentation.moveAnimation':
-      return { kind: command.kind, slideId, animationId, position };
+      return { kind: command.kind, ...optionalField('slideId', slideId), animationId, position };
     case 'presentation.updateAnimation':
       if(command.preset!==undefined||command.presetSubtype!==undefined) {
         return {kind:'pptx.internal.restore',commandKind:command.kind};
       }
       return {
-        kind: command.kind, slideId, animationId,
+        kind: command.kind, ...optionalField('slideId', slideId), animationId,
         ...Object.fromEntries((['trigger', 'delayMs', 'durationMs', ...optionalAnimationFields] as const)
           .filter(field => command[field] !== undefined)
           .map(field => [field, before[field] ?? null])),
@@ -247,10 +248,10 @@ function inverseEdit(command: PresentationEdit, animationId: string, before: imp
         return { kind: 'pptx.internal.restore', commandKind: command.kind };
       }
       return {
-        kind: 'presentation.addAnimation', slideId, animationId, shapeId: before.targetShapeId, preset: before.preset,
-        trigger: before.trigger, delayMs: before.delayMs, durationMs: before.durationMs, ...before.mediaBookmarkTrigger,
+        kind: 'presentation.addAnimation', ...optionalField('slideId', slideId), animationId, ...optionalField('shapeId', before.targetShapeId), preset: before.preset,
+        trigger: before.trigger, ...optionalField('delayMs', before.delayMs), ...optionalField('durationMs', before.durationMs), ...before.mediaBookmarkTrigger,
         ...Object.fromEntries(optionalAnimationFields.filter(field => before[field] !== undefined).map(field => [field, before[field]])),
-        ...(['fly-in','crawl-in','fly-out','crawl-out'].includes(before.preset)?{presetSubtype:before.presetSubtype}:{}),
+        ...(['fly-in','crawl-in','fly-out','crawl-out'].includes(before.preset)?{...optionalField('presetSubtype', before.presetSubtype)}:{}),
         behaviorTimeNodeId: before.behaviorTimeNodeId, position,
       };
   }

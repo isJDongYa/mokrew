@@ -41,7 +41,7 @@ export function isWordSvgImage(source: string): boolean {
     if (!staticSvgSource(source)) return false;
     try {
         const xml = readDocxResourceInput('svg', () => parseOoxmlXml(source, 'Word SVG icon', { maxElements: 8_000, maxDepth: 64 }));
-        const root = childOoxmlElements(xml, namespace, 'svg')[0] as Node | undefined;
+        const root = childOoxmlElements(xml, namespace, 'svg')[0];
         return Boolean(root && safeIconElement(root));
     } catch {
         return false;

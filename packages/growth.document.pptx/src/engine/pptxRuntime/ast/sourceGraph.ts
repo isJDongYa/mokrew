@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 type Link = {
   readonly id: string;
   readonly type: string;
@@ -93,8 +94,8 @@ function indexSource(source: Source) {
     scoped.set(owner, ids);
     for (const link of set.relationships) {
       const destination = link.targetMode === 'Internal' ? link.resolvedTarget.split(/[?#]/u, 1)[0] : undefined;
-      const edge: Edge = Object.freeze({ owner, relationshipPart: set.relationshipPart, link,
-        kind: classify(link.type), destination, status: destination === undefined ? 'external'
+      const edge: Edge = Object.freeze({ owner, ...optionalField('relationshipPart', set.relationshipPart), link,
+        kind: classify(link.type), ...optionalField('destination', destination), status: destination === undefined ? 'external'
           : parts.has(destination) ? 'internal' : 'missing' });
       edges.push(edge);
       if (ids.has(link.id)) throw new Error('Duplicate PPTX relationship in ' + owner + ': ' + link.id);

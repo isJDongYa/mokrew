@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfCapabilityIssue, PdfImageResourceCapabilitySummary, PdfPageModel } from '../../pdfTypes.js';
 import type { PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../pdfDocumentModel.js';
@@ -99,7 +100,7 @@ export function analyzePdfPageImageResourceCapabilities(document: PdfDocumentMod
             status: 'unsupported',
             detail: `Image XObject ${name} uses pixel, mask, or color data outside the native PDF 2.0 image renderer.`,
             pageNumber: page.pageNumber,
-            objectNumber: objectNumberFromValue(value),
+            ...optionalField('objectNumber', objectNumberFromValue(value)),
         });
     }
     return { hasImageXObjects };

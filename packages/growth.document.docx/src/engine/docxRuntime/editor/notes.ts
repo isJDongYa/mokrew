@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { WordDocumentEditCommand, WordSessionSnapshot } from '../wordTypes.js';
 import { graphemeBoundary } from '../ast/textPositions.js';
 import { findParagraph } from '../ast/documentTree.js';
@@ -51,7 +52,7 @@ export function applyDocxNoteCommand(ast: WordSessionSnapshot, command: WordDocu
     const width = paragraph.runs[markerIndex]?.text.length ?? 0;
     const destination = targetId === paragraphId && offset > origin ? offset - width : offset;
     const nodeId = 'docx:'+type+':'+before.id;
-    return Object.freeze({ast,changed:true,writeCommand:Object.freeze({...command,fromParagraphId:paragraphId,
+    return Object.freeze({ast,changed:true,writeCommand:Object.freeze({...command,...optionalField('fromParagraphId',paragraphId),
       moveTo:Object.freeze({paragraphId:targetId,offset:destination})}),
       changedNodeIds:Object.freeze([...new Set([nodeId,paragraph.meta.nodeId,target.meta.nodeId])]),
       structuralChanges:Object.freeze([Object.freeze({kind:'move',nodeId,from:paragraphId,to:targetId,offset:destination})]),
@@ -133,6 +134,7 @@ function noteTextChange(note: Note, text: string, noteType: NoteType) {
   }
   if (start > 0 || stop < source.length)
     throw new Error('请分段更新注释，以保留段落格式和引用');
+  return undefined;
 }
 
 function validatedNoteText(value: string | undefined) {

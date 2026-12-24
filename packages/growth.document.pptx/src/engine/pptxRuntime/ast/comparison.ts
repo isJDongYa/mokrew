@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList, isObject } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, itemAt, isList, isObject } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { hasPptxStagedResources, readPptxResourceBytes } from './resourceBytes.js';
@@ -227,7 +227,7 @@ function paragraphDiff(previous: TextOwner, current: TextOwner, oldDirect: TextO
       const replacements = simple ? oldRuns.flatMap((run, runIndex) => run.text !== itemAt(newRuns, runIndex).text ?
         [{ paragraphIndex: paragraph, runIndex, expected: itemAt(newRuns, runIndex).text, text: run.text }] : []) : [];
       const command = replacements.length && old.length + next.length <= 16384 ? {
-        kind: 'presentation.setShapeTextCharacters', slideId: target.slideId, shapeId: target.shapeId, replacements,
+        kind: 'presentation.setShapeTextCharacters', ...optionalField('slideId', target.slideId), ...optionalField('shapeId', target.shapeId), replacements,
       } : undefined;
       emit('text', { ...location, previousRange: range(l), range: range(r) }, old, next, command);
     }
@@ -354,6 +354,7 @@ function extensionShape(node: NonNullable<PresentationSnapshot['source']['opaque
   // Do not assign an opaque multi-object wrapper to the last ID it references.
   const owners = Array.from(String(node.parent).matchAll(/#([0-9]+)(?=\/|$)/gu), match => match[1]);
   if (owners.length===node.shapeIds.length && owners.every((id,index)=>id===node.shapeIds[index])) return owners.at(-1);
+  return undefined;
 }
 
 export function compareVersions(live: Version, base: Version, selector: ComparisonOptions, sameSession: boolean, signal?: AbortSignal,
@@ -380,7 +381,7 @@ export function compareVersions(live: Version, base: Version, selector: Comparis
       if (!left.length && !right.length) return;
       before = left;
       after = right;
-      target = { ...target, slideId:scope, ...(selector.shapeId!==undefined ? {shapeId:selector.shapeId} : {}) };
+      target = omitUndefined({ ...target, slideId: scope, ...(selector.shapeId!==undefined ? {shapeId:selector.shapeId} : {}) });
     }
     if (scope && target.slideId !== scope) return;
     if (selector.shapeId !== undefined && target.shapeId !== selector.shapeId) return;
@@ -411,7 +412,7 @@ export function compareVersions(live: Version, base: Version, selector: Comparis
       signal?.throwIfAborted();
       const { previous: u, current: v, basis } = pair;
       const target = { ...page, groupPath, shapeId: v.id, previousShapeId: u.id, basis };
-      const address = { slideId: page.slideId, shapeId: v.id };
+      const address = { ...optionalField('slideId', page.slideId), shapeId: v.id };
       if (pair.moved) emit('shape-moved', target, pair.from, pair.to);
       if (u === v) continue;
       const dx = oldDirect.get(u.id), dy = newDirect.get(v.id);
@@ -513,8 +514,8 @@ export function compareVersions(live: Version, base: Version, selector: Comparis
     const changedTheme = !ignoreStyles && !isDeepStrictEqual(select(u.theme, 'colors fonts colorMap'), select(v.theme, 'colors fonts colorMap'));
     const explain: Emit = (kind, location, before, after, command) => {
       if (changedTheme && !isDeepStrictEqual(before, after) && isDeepStrictEqual(semanticPaint(before), semanticPaint(after))) {
-        if (selector.shapeId !== undefined) return emit(kind, { ...location, inheritedFromTheme: v.theme?.partPath }, before, after);
-        const row = dependents.get(key) ?? { partPath: v.theme?.partPath, count: 0, samples: [] };
+        if (selector.shapeId !== undefined) return emit(kind, omitUndefined({ ...location, inheritedFromTheme: v.theme?.partPath }), before, after);
+        const row = dependents.get(key) ?? { ...optionalField('partPath', v.theme?.partPath), count: 0, samples: [] };
         row.count++;
         if (row.samples.length < 16) row.samples.push({ ...location, kind });
         dependents.set(key, row);
@@ -525,7 +526,7 @@ export function compareVersions(live: Version, base: Version, selector: Comparis
     if (!ignoreStyles) {
       if (!themes.has(key)) {
         themes.add(key);
-        changes('theme', { ...(scope ? {slideId:scope} : {}), partPath: v.theme?.partPath }, u.theme ?? {}, v.theme ?? {}, 'colors fonts colorMap');
+        changes('theme', omitUndefined({ ...(scope ? {slideId:scope} : {}), partPath: v.theme?.partPath }), u.theme ?? {}, v.theme ?? {}, 'colors fonts colorMap');
       }
       const inheritance = (n: PresentationSlide) => ({ master: n.master?.partPath, layout: n.layout?.partPath, theme: n.theme?.partPath });
       emit('inheritance', target, inheritance(u), inheritance(v));
@@ -550,7 +551,7 @@ export function compareVersions(live: Version, base: Version, selector: Comparis
       u.creationId, v.creationId);
   }
   for (const { partPath, count, samples } of dependents.values()) {
-    emit('theme-impact', { ...(scope ? {slideId:scope} : {}), partPath }, undefined, { count, samples, truncated: samples.length < count });
+    emit('theme-impact', omitUndefined({ ...(scope ? {slideId:scope} : {}), partPath }), undefined, { count, samples, truncated: samples.length < count });
   }
   // Uninterpreted content stays opaque. Never include lexical XML, protected
   // comment content or an unbounded subtree in the comparison projection.
@@ -562,7 +563,7 @@ export function compareVersions(live: Version, base: Version, selector: Comparis
         const slideId = byPath.get(node.partPath);
         if (!slideId || scope && slideId !== scope) continue;
         const location = { slideId, hostKind:'slide', partPath: node.partPath, parent: node.parent, name: node.name,
-          position: node.position, shapeId: extensionShape(node), boundary: node.boundary };
+          position: node.position, ...optionalField('shapeId', extensionShape(node)), boundary: node.boundary };
         records.set(JSON.stringify(location), { location, digest: node.fingerprint });
       }
       return records;

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { mapPptxDiagramSlots } from '../ast/diagramCreation.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
@@ -78,7 +78,7 @@ export function createPptxAstDiagram(ast: PresentationSnapshot, command: Present
     ...(anchor.description === undefined ? {} : {descr:anchor.description}),
   });
   const { graphic, documents, images } = createPptxDiagramNodes({
-    profile,selection:{ picture,cards,bounds,layout },identity,ids:relationshipIds,
+    profile,selection:{ picture,cards,bounds,...optionalField('layout', layout) },identity,ids:relationshipIds,
     newId:() => '{' + randomUUID().toUpperCase() + '}',
   });
   const markup = mapPptxDiagramSlots(slot => {
@@ -98,14 +98,14 @@ export function createPptxAstDiagram(ast: PresentationSnapshot, command: Present
   const diagram = projectCurrentPptxDiagram(ast,slide,markup,sourceEntries);
   const shapeKey = (id: string) => 'pptx:shape:' + slide.id + ':' + id;
   const slideKey = 'pptx:slide:' + slide.id;
-  const shape = withPptxContentPlaceholder(Object.freeze({
-    type:'diagram',id:anchor.id,name:identity.name,title:anchor.title,description:anchor.description,
-    decorative:anchor.decorative,hidden:anchor.hidden,clickAction:anchor.clickAction,hoverAction:anchor.hoverAction,
+  const shape = withPptxContentPlaceholder(Object.freeze(omitUndefined({
+    type:'diagram',id:anchor.id,name:identity.name,title: anchor.title,description: anchor.description,
+    decorative: anchor.decorative,hidden: anchor.hidden,clickAction: anchor.clickAction,hoverAction: anchor.hoverAction,
     bounds,rotation:0,flipHorizontal:false,flipVertical:false,transformExplicit:true,locks:Object.freeze({}),
     graphicUri:profile.drawingml.replace(/\/main$/u,'/diagram'),
     relationshipIds:Object.freeze(Object.entries(relationshipIds).filter(([slot])=>slot!=='drawing').map(([,id])=>id)),
-    text:'',diagram,diagramMarkup:markup,meta:anchor.meta && modified(anchor.meta),
-  }), placement ? { ...placement, source:{ ...anchor,
+    text:'',diagram,diagramMarkup:markup,meta: anchor.meta && modified(anchor.meta),
+  })), placement ? { ...placement, source:{ ...anchor,
     placeholderSources:Object.freeze({ ...anchor.placeholderSources, transform:'direct' }),
   } } : {});
   const removed = new Set<string>(selected.slice(1).map((item)=>item.id));

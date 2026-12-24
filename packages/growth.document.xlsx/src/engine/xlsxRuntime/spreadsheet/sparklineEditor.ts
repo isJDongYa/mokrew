@@ -200,17 +200,17 @@ function createGroupElement(root: OoxmlXmlElement, edit: XlsxSetSparklineGroupEd
     setDefaultedNumber(group, 'lineWeight', edit.lineWeight, 0.75);
     setTrueAttribute(group, 'dateAxis', edit.dateAxis);
     setDefaultedAttribute(group, 'displayEmptyCellsAs', edit.displayEmptyCellsAs, 'zero');
-    for (const name of ['markers', 'high', 'low', 'first', 'last', 'negative', 'displayXAxis', 'displayHidden']) {
-        setTrueAttribute(group, name, edit[name as keyof typeof edit] as boolean);
+    for (const name of ['markers', 'high', 'low', 'first', 'last', 'negative', 'displayXAxis', 'displayHidden'] as const) {
+        setTrueAttribute(group, name, edit[name]);
     }
     setDefaultedAttribute(group, 'minAxisType', edit.minAxisType, 'individual');
     setDefaultedAttribute(group, 'maxAxisType', edit.maxAxisType, 'individual');
     setTrueAttribute(group, 'rightToLeft', edit.rightToLeft);
     setOoxmlAttribute(group, ooxmlName(revisionPrefix, 'uid', XLSX_SPARKLINE_REVISION_NAMESPACE), uid);
-    for (const role of Object.keys(COLOR_ELEMENTS)) {
-        const color = edit.colors?.[role as keyof NonNullable<typeof edit.colors>];
+    for (const role of ['series','negative','axis','markers','first','last','high','low'] as const) {
+        const color = edit.colors?.[role];
         if (color)
-            group.children.push(createColorElement(x14Prefix, COLOR_ELEMENTS[role as keyof typeof COLOR_ELEMENTS], color));
+            group.children.push(createColorElement(x14Prefix, COLOR_ELEMENTS[role], color));
     }
     if (edit.dateAxisFormula !== undefined && edit.dateAxisFormula !== null) {
         group.children.push(textElement(xmPrefix, 'f', XLSX_SPARKLINE_FORMULA_NAMESPACE, edit.dateAxisFormula));
@@ -223,8 +223,8 @@ function createGroupElement(root: OoxmlXmlElement, edit: XlsxSetSparklineGroupEd
         }
         const target = parseXlsxCellRangeReference(item.targetCell).startCell;
         const sqref = textElement(xmPrefix, 'sqref', XLSX_SPARKLINE_FORMULA_NAMESPACE, target);
-        for (const name of ['edited', 'split', 'adjusted', 'adjust']) {
-            if (item.referenceState?.[name as keyof NonNullable<typeof item.referenceState>])
+        for (const name of ['edited', 'split', 'adjusted', 'adjust'] as const) {
+            if (item.referenceState?.[name])
                 setOoxmlAttribute(sqref, ooxmlName('', name, ''), '1');
         }
         sparkline.children.push(sqref);

@@ -56,9 +56,9 @@ export type SlideCursor = {
   pageChoice: number;
   selectionChoice: number;
   shapes: string[];
-  cell?: string;
-  cellEnd?: string;
-  chart?: ChartElement;
+  cell: string | undefined;
+  cellEnd: string | undefined;
+  chart: ChartElement | undefined;
   range?: SlideTextRange;
   placement?: SlideTextPlacement;
   diagram?: { slideId: unknown; shapeId: unknown; nodeId: string };

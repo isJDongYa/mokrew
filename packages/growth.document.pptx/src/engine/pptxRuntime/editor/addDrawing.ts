@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { validateBounds } from '../presentation/editorXmlSupport.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -66,7 +66,7 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
     : makeMarkup(profile, id, drawingCommand));
   if (!nativeDrawing && typeof drawingCommand.text !== 'string') throw new TypeError('PPTX math drawing requires text');
   const syntax = nativeDrawing ?? freezePptxTextMarkup(createPptxMathDrawingMarkup(profile, id, {
-    text: drawingCommand.text ?? '', bounds: validateBounds(drawingCommand.bounds), name: drawingCommand.name,
+    text: drawingCommand.text ?? '', bounds: validateBounds(drawingCommand.bounds), ...optionalField('name', drawingCommand.name),
   }));
   const math = isMath ? activePptxMathDrawing(syntax) : undefined;
   const fallbacks = math ? createPptxMathFallbackIndex(syntax, profile) : undefined;
@@ -77,7 +77,7 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
   const isPlaceholder = makeMarkup === createPptxSlidePlaceholderMarkup;
   const layout = isPlaceholder ? ast.presentation.layouts.find((item) => item.partPath === slide.layout?.partPath) : undefined;
   const master = isPlaceholder ? ast.presentation.masters.find((item) => item.partPath === slide.master?.partPath) : undefined;
-  const inheritance = isPlaceholder && pptxSlideTextInheritance(command.placeholder && 'type' in command.placeholder ? command.placeholder : undefined, layout, master, ast.textInheritance);
+  const inheritance = isPlaceholder ? pptxSlideTextInheritance(command.placeholder && 'type' in command.placeholder ? command.placeholder : undefined, layout, master, ast.textInheritance) : undefined;
   const { entries, relationshipMap, contentTypes } = preparePptxTextPictures(ast, slide, sourcePart, sourceEntries, undefined, profile);
   const resources = new Set(ast.resourcePaths);
   const mimeTypes = { ...ast.resourceMimeTypes };
@@ -94,9 +94,9 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
     captureTextBody(_, body) {
       const source = body && (math?.textSources.get(body) ?? body);
       const mathFallback = source && fallbacks?.get(source);
-      textBody = Object.freeze({ syntax: source,
+      textBody = Object.freeze({ ...optionalField('syntax', source),
         ...(mathFallback ? { mathFallback } : {}),
-        inheritedListStyles: (inheritance as Exclude<typeof inheritance, "" | false | 0>)?.styles ?? Object.freeze([]), inheritedBoxProperties: (inheritance as Exclude<typeof inheritance, "" | false | 0>)?.properties ?? Object.freeze({}),
+        inheritedListStyles: inheritance?.styles ?? Object.freeze([]), inheritedBoxProperties: inheritance?.properties ?? Object.freeze({}),
       });
     },
   });
@@ -154,4 +154,5 @@ function findDrawing(elements: readonly PresentationDrawing[], id: string): Pres
     const descendant = element.children && findDrawing(element.children, id);
     if (descendant) return descendant;
   }
+  return undefined;
 }

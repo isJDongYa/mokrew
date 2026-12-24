@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 // Matroska/WebM presentation timestamps and named chapters, RFC 9559 §§ 11, 20.
 // Only read timing metadata. The browser decodes the media payload.
 type Element = { id: number; start: number; end: number };
@@ -116,6 +116,7 @@ export function readPdfWebmTimeline(bytes: Buffer): Timeline | undefined {
         }
         checked.sort((a,b)=>a-b);
         if (checked.length && checked.every((time,index)=>index===0 || time>itemAt(checked, index-1))) return checked;
+        return undefined;
     }
 
     const section=segment.find(item=>item.id===i.chapters);
@@ -143,5 +144,5 @@ export function readPdfWebmTimeline(bytes: Buffer): Timeline | undefined {
         }
     }
     if (edition) readChapters(edition,0);
-    return {frames:frames || undefined,chapters,duration};
+    return omitUndefined({frames:frames || undefined,chapters,duration});
 }

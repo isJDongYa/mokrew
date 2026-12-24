@@ -48,12 +48,14 @@ export function sheetHighlight(app:Workbench, color:()=>string, toggle:()=>void,
     }
     palette.append(...swatches.map(hex=>swatch(hex)));
     palette.onkeydown=event=>{
-      const step=({ArrowLeft:-1,ArrowRight:1,ArrowUp:-8,ArrowDown:8} as Record<string,number>)[event.key];
+      const steps:Record<string,number>={ArrowLeft:-1,ArrowRight:1,ArrowUp:-8,ArrowDown:8};
+      const step=steps[event.key];
       if(!step)return;
       event.preventDefault();
       event.stopPropagation();
-      const index=Array.from(palette.children).indexOf(event.target as Element);
-      (palette.children[index+step] as HTMLElement|undefined)?.focus();
+      const index=Array.from(palette.children).findIndex(item=>item===event.target);
+      const target=palette.children[index+step];
+      if(target instanceof HTMLElement)target.focus();
     };
     const other=button(label('其他颜色(M)…','More colors…'),()=>{
       app.popups.close(true);

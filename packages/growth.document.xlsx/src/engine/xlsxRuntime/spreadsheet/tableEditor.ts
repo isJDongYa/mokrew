@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { requireWorksheetChildOrder } from './worksheetSchema.js';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { WorksheetTable } from './table.js';
 import { isList } from './array.js';
 import type {
@@ -225,12 +225,12 @@ export function applyXlsxAddTableEdit(entries: Map<string, Uint8Array>, edit: Ta
             .map(n=>n.name.toLowerCase()));
         let index=1;
         do queryName='ExternalData_'+(index++); while(taken.has(queryName.toLowerCase()));
-        if(!edit.style)edit={...edit,style:{name:ensureLocalQueryTableStyle(entries),showRowStripes:true}};
+        if(!edit.style)edit={...edit,style:{...optionalField('name', ensureLocalQueryTableStyle(entries)),showRowStripes:true}};
     }
     const tableTree = tableDocument(context, { ...edit, name:tableName, columns, ...rowSettings }, range, numericId);
     editTableAlternative(tableTree.children[0],edit);
     identifyXlsxTable(entries, tableTree.children[0]);
-    if (edit.localQuery!==undefined) addLocalQuery(entries,edit.localQuery,{tablePart,tableTree,columns,queryName});
+    if (edit.localQuery!==undefined) addLocalQuery(entries,edit.localQuery,{tablePart,tableTree,columns,...optionalField('queryName', queryName)});
     else writeXlsxPartTree(entries, tablePart, tableTree);
     updateOoxmlContentTypes(entries, { overrides: { [tablePart]: TABLE_CONTENT_TYPE } }, xlsxPartDrafts(entries));
     updateOoxmlRelationships(entries, context.sheet.partPath, { upsert: [{

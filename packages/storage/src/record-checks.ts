@@ -108,7 +108,7 @@ export const isDocumentEntry = shape<Item<'documents'>>({
   protectedHistory: optional(shape({ credential: text, length: finite })), cursor: finite, cleanCursor: finite,
   revision: finite, mode: choice('read', 'edit'), peerDiskVersion: stringField, password: stringField, modifyPasswordCredential: stringField,
   pdfXrefCompanions: optional(list(shape({ id: text, name: text, path: text, hash: text }))),
-  pending: optional(storedRecord({
+  pending: optional(storedRecord<NonNullable<Item<'documents'>['pending']>>({
     saveId: stringField, node: stringField, revision: numberField, hash: text, path: text, cursor: finite,
     wordBackup: stringField, staging: optional(shape({ id: text, dev: finite, ino: finite })),
   })),

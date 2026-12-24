@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import type { ChartCanvas } from './slide-chart-scene.js';
-import { itemAt, isList, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { paintPptxChartFamily } from './pptx-chart-families.js';
 import { paintPptxChart } from './pptx-chart-rendering.js';
@@ -29,7 +29,7 @@ const dataPoints = (value: unknown): unknown[] => {
 // Canvas coordinates and hit targets share one 640 x 320 chart scene.
 // Device, viewport and group scaling are owned by the caller.
 export function paintOfficeChart(context: ChartCanvas, chart: Fields, theme: Fields = {}, scene?: ChartScene) {
-  const result = { dataset: {} as Record<string, string>, description: '' };
+  const result: { dataset: Record<string, string>; description: string } = { dataset: {}, description: '' };
   const { width, height } = chartSize;
   const appearance = object(chart.chartAppearance);
   if (scene) {
@@ -135,7 +135,7 @@ export function paintOfficeChart(context: ChartCanvas, chart: Fields, theme: Fie
       context.arc(width * .42, 172, 111, angle, end);
       context.fill();
       if (end > angle) scene?.push({ target: { kind: 'point', seriesIndex: first.index, pointIndex: index }, box,
-        label: first.labels[index], shape: { center, radius, start: angle, end } });
+        ...optionalField('label', first.labels[index]), shape: { center, radius, start: angle, end } });
       angle = end;
     }
     context.textAlign = 'left';
@@ -236,7 +236,7 @@ export function paintOfficeChart(context: ChartCanvas, chart: Fields, theme: Fie
     const bar=Math.min(30,(spacing.get(item)??step)*.76/barCount);
     const points: ChartRegion[] = [];
     const recordPoint = (index: number, box: ChartBox) => {
-      if (scene) points.push({ target: { kind: 'point', seriesIndex: item.index, pointIndex: index }, box, label: item.labels[index] });
+      if (scene) points.push({ target: { kind: 'point', seriesIndex: item.index, pointIndex: index }, box, ...optionalField('label', item.labels[index]) });
     };
     if (mode.includes('line') || mode.includes('area')) {
       const segments: { x: number; y: number }[][] = [];
@@ -355,7 +355,7 @@ function horizontalBars(context: ChartCanvas, width: number, height: number, ser
       context.fillRect(box.x, box.y, box.width, box.height);
       if (scene) {
         boxes.push(box);
-        scene.push({ target: { kind: 'point', seriesIndex: item.index, pointIndex }, box, label: item.labels[index] });
+        scene.push({ target: { kind: 'point', seriesIndex: item.index, pointIndex }, box, ...optionalField('label', item.labels[index]) });
       }
     });
     if (scene) addChartSeriesRegion(scene, item.index, item.label, boxes);
@@ -409,7 +409,7 @@ function scatterPlot(context: ChartCanvas, width: number, height: number, series
       if (scene) {
         const box = { x: x - 4.5, y: y - 4.5, width: 9, height: 9 };
         boxes.push(box);
-        scene.push({ target: { kind: 'point', seriesIndex: model.index, pointIndex: point.index }, box, label: model.labels[point.index] });
+        scene.push({ target: { kind: 'point', seriesIndex: model.index, pointIndex: point.index }, box, ...optionalField('label', model.labels[point.index]) });
       }
     }
     if (scene) addChartSeriesRegion(scene, model.index, model.label, boxes);

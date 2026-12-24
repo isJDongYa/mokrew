@@ -17,7 +17,6 @@ import type {
   OoxmlDraftEntries, OoxmlEntrySource, OoxmlXmlAttribute, OoxmlXmlDocument, OoxmlXmlElement,
   OoxmlXmlNode,
 } from '@mokrew/document/opc/ooxml/index';
-import type { OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
 import { removeInkRecognition } from '../../wordInkRecognition.js';
 import { activeWordElements } from './wordDocumentEditor.part04.js';
 import { checkDrawingLocks } from './wordShapeGrouping.js';
@@ -218,7 +217,9 @@ function updateWordDiagram(documentPartPath: string, context: WordAstContext, co
         const path=resolveWordDiagramPart(changes,documentPartPath,rel,source.relation);
         if (!path) throw new Error('Missing diagram part');
         const doc=changes.read(path);
-        editDiagramDefinition(doc.children.find(node=>node.kind==='element') as Parameters<typeof editDiagramDefinition>[0],source,reference.name.namespaceUri,
+        const root=doc.children.find(node=>node.kind==='element');
+        if (!root) throw new Error('Missing diagram root');
+        editDiagramDefinition(root,source,reference.name.namespaceUri,
             command.definition.options);
         changes.write(path,doc);
         return;
@@ -292,19 +293,20 @@ export function editWordDiagramTree(documentPartPath: string, context: WordAstCo
     if (!cache) throw new Error('A compatible native SmartArt drawing was not found');
     if (command.kind === 'word.insertDiagramNode') {
         if (command.nodeId === undefined && command.position === undefined) {
-            appendWordProcessNode(root, cache.drawing as OoxmlXmlElement | undefined, command.text, undefined, nextDocumentGuid);
+            appendWordProcessNode(root, cache.drawing, command.text, undefined, nextDocumentGuid);
         } else {
-            if (!['child','before','after'].includes(command.position ?? '') || typeof command.nodeId !== 'string'
+            const {position,nodeId}=command;
+            if ((position!=='child' && position!=='before' && position!=='after') || typeof nodeId !== 'string'
                 || typeof command.text !== 'string' || !command.text.trim()) throw new TypeError('Invalid SmartArt node insertion');
-            const id = insertDiagramHierarchyNode(root, cache.drawing, size, command as Parameters<typeof insertDiagramHierarchyNode>[3], nextDocumentGuid);
+            const id = insertDiagramHierarchyNode(root, cache.drawing, size, {nodeId,position}, nextDocumentGuid);
             // Use the same native run and cache writer as a subsequent edit.
             editWordDiagramLabels(root, [{id, text:command.text}]);
-            if (!refreshWordDiagramLabels(root, cache.drawing as OoxmlXmlElement)) throw new Error('Cannot label this SmartArt node');
+            if (!refreshWordDiagramLabels(root, cache.drawing)) throw new Error('Cannot label this SmartArt node');
         }
     } else if (command.kind === 'word.deleteDiagramNode') {
         deleteDiagramHierarchyNode(root, cache.drawing, size, command.nodeId);
     } else {
-        changeWordDiagramHierarchy(root, cache.drawing, size, command as Parameters<typeof changeWordDiagramHierarchy>[3]);
+        changeWordDiagramHierarchy(root, cache.drawing, size, command);
     }
     context.partChanges.write(dataPartPath, document);
     context.partChanges.write(cache.drawingPart, cache.document);
@@ -320,13 +322,13 @@ function openWordDiagramCache(partChanges: WordPartChanges, documentPartPath: st
     if (!drawingPart) return undefined;
     const document = partChanges.read(drawingPart);
     const drawing = document.children.find(node => node.kind === 'element' && node.name.namespaceUri === diagramNamespace && node.name.localName === 'drawing');
-    return drawing ? { drawing, document, drawingPart } : undefined;
+    return drawing?.kind==='element' ? { drawing, document, drawingPart } : undefined;
 }
 
 function writeWordDiagramCache(partChanges: WordPartChanges, documentPartPath: string, dataPartPath: string, root: OoxmlXmlElement) {
     const cache = openWordDiagramCache(partChanges, documentPartPath, dataPartPath, root);
     if (!cache) return false;
-    if (!refreshWordDiagramLabels(root, cache.drawing as OoxmlXmlElement)) return false;
+    if (!refreshWordDiagramLabels(root, cache.drawing)) return false;
     partChanges.write(cache.drawingPart, cache.document);
     return true;
 }
@@ -492,7 +494,9 @@ function insertWordInk(entries: OoxmlDraftEntries, documentPartPath: string, con
     ]);
     if (command.placement==='floating') {
         const {node}=wordNodes({wp:wordDrawingNamespace});
-        drawing.children[0]=wordDrawingFrame(node,command,cx,cy,(itemAt(drawing.children, 0) as OoxmlXmlElement).children.slice(1) as Parameters<typeof wordDrawingFrame>[4]);
+        const frame=itemAt(drawing.children,0);
+        if (frame.kind!=='element') throw new Error('Missing DOCX drawing frame');
+        drawing.children[0]=wordDrawingFrame(node,command,cx,cy,frame.children.slice(1));
         if (!command.afterParagraphId) throw new Error('Choose a paragraph to anchor the DOCX drawing');
         const anchor=requireParagraph(context,command.afterParagraphId);
         anchor.children.push(wordElement(context,'r',[],[drawing]));
@@ -625,7 +629,7 @@ export function deleteWordDrawingPlacement(documentPartPath: string, context: Wo
             }
         }
     }
-    removeUnusedWordDrawingRelationships(documentPartPath, context, relations as Set<string>);
+    removeUnusedWordDrawingRelationships(documentPartPath, context, relations);
     return true;
 }
 
@@ -1245,7 +1249,7 @@ function replacePartRelationshipTarget(partChanges: WordPartChanges, sourcePartP
 function ownedChartWorkbook(partChanges: WordPartChanges, target: string) {
     const root = partChanges.peek(target)?.children.find(node => node.kind === 'element');
     if (root?.name.localName !== 'chartSpace'
-        || !([OOXML_NAMESPACE.chart, OOXML_NAMESPACE.strictChart] as readonly string[]).includes(root.name.namespaceUri)) return;
+        || !([OOXML_NAMESPACE.chart, OOXML_NAMESPACE.strictChart]).some(uri => uri === root.name.namespaceUri)) return;
     const data = childOoxmlElements(root, root.name.namespaceUri, 'externalData')[0];
     const id = data && getRelationshipId(data);
     const link = id && partRelationshipById(partChanges, target, id, false);
@@ -1253,14 +1257,15 @@ function ownedChartWorkbook(partChanges: WordPartChanges, target: string) {
         .some(namespace => link.type === namespace + '/package')) return;
     const resolved = resolveOoxmlInternalRelationshipTarget(target, link.target);
     if (/\.xlsx$/iu.test(resolved)) return createOoxmlPartLookup(partChanges)(resolved);
+    return undefined;
 }
 
-function removeRelationshipAndUnusedPart(partChanges: OoxmlPartDrafts, sourcePartPath: string, relationshipId: string): void {
+function removeRelationshipAndUnusedPart(partChanges: WordPartChanges, sourcePartPath: string, relationshipId: string): void {
     const target = relationshipTargetById(partChanges, sourcePartPath, relationshipId);
-    const workbook = target && ownedChartWorkbook(partChanges as WordPartChanges, target);
-    removePartRelationship(partChanges as WordPartChanges, sourcePartPath, relationshipId);
-    removePartIfUnreferenced(partChanges as WordPartChanges, target);
-    if (workbook && !partChanges.has(target)) removePartIfUnreferenced(partChanges as WordPartChanges, workbook);
+    const workbook = target && ownedChartWorkbook(partChanges, target);
+    removePartRelationship(partChanges, sourcePartPath, relationshipId);
+    removePartIfUnreferenced(partChanges, target);
+    if (workbook && !partChanges.has(target)) removePartIfUnreferenced(partChanges, workbook);
 }
 
 function removePartIfUnreferenced(partChanges: WordPartChanges, partPath: string | undefined): void {

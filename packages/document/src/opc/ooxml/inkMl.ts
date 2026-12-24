@@ -13,7 +13,11 @@ import type { OoxmlXmlDocument, OoxmlXmlElement } from './types.js';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml, visitOoxmlElements } from './xmlAst.js';
 
 export const INKML_NAMESPACE = 'http://www.w3.org/2003/InkML';
-const optional = <K extends string, V>(name: K, value: V | undefined): Partial<Record<K, V>> => value === undefined ? {} : { [name]: value } as Record<K, V>;
+function optional<K extends string, V>(name: K, value: V | undefined): Partial<Record<K, V>> {
+    const field: Partial<Record<K, V>> = {};
+    if (value !== undefined) field[name] = value;
+    return field;
+}
 const elementAttribute = (element: OoxmlXmlElement, name: string) => getOoxmlAttribute(element, undefined, name);
 function allElements(root: OoxmlXmlElement) {
     const elements = [root];

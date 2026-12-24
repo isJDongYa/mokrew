@@ -174,8 +174,8 @@ export function decodeAndMeasurePdfText(value: string, font: PdfFontDefinition, 
         advance+=glyphAdvance;
         text+=decoded;
         glyphs.push({
-            text:decoded,code,codeBytes,cid,sourceHex,unicodeMapped:reliable,mapping,conflict,
-            ...(font.type1Font ? {type1Index,missingGlyph:glyphName==='.notdef' || type1Index==null} : {}),
+            text:decoded,code,codeBytes,...(cid !== undefined && { cid }),sourceHex,unicodeMapped:reliable,mapping,conflict,
+            ...(font.type1Font ? {...(type1Index !== undefined && { type1Index }),missingGlyph:glyphName==='.notdef' || type1Index==null} : {}),
             glyphName,glyphIndex:trueTypeGlyphIndexForText(font,decoded,glyphCode),
             cffGlyphIndex:cffGlyphIndexCandidatesForText(font,glyphName,decoded,glyphCode),
             advance:glyphAdvance,width:glyphWidth,
@@ -213,6 +213,7 @@ export function pdfNativeTextEditRestriction(font: PdfFontDefinition, decoded: P
     if (decoded.glyphs.some(isPdfLigature)) {
         return 'ligature';
     }
+    return undefined;
 }
 export function pdfTextRenderingModePaints(mode: number): boolean {
     return mode === 0 || mode === 1 || mode === 2 || mode === 4 || mode === 5 || mode === 6;

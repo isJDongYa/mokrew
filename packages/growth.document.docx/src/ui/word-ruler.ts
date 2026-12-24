@@ -175,7 +175,9 @@ export function wordRulers(ruler: HTMLElement, center: HTMLElement, viewport: HT
     if (!sheet || !visible) return;
     if (drag?.moved && drag.painted !== drag.current) {
       drag.reset?.();
-      drag.reset = drag.target.preview?.(drag.current);
+      const reset = drag.target.preview?.(drag.current);
+      if (reset) drag.reset=reset;
+      else delete drag.reset;
       drag.painted = drag.current;
     }
     const bounds = sheet.getBoundingClientRect();

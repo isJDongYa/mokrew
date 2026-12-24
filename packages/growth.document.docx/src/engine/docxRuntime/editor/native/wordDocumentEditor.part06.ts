@@ -494,15 +494,7 @@ function validateWordBreakEdit(edit: WordTextRunEdit): void {
     }
 }
 
-type TableOptions = {
-    firstParagraphId?: string;
-    tableSizing?: 'fixed' | 'contents' | 'window';
-    columnWidth?: number;
-    design?: Parameters<typeof resolveTableDesign>[2];
-    contentTemplate?: Parameters<typeof resolveTableDesign>[3];
-    rowHeight?: number;
-    indent?: number;
-};
+type TableOptions = import('../../wordTypes.js').WordTableOptions;
 
 function createTable(context: WordAstContext, rows: number, columns: number, { firstParagraphId, tableSizing, columnWidth, design, contentTemplate, rowHeight, indent }: TableOptions = {}): OoxmlXmlElement {
     if(rowHeight!==undefined&&(!Number.isFinite(rowHeight)||rowHeight<1||rowHeight>1584))
@@ -806,8 +798,8 @@ function patchWordShading(context: Pick<WordAstContext, 'wordNamespace' | 'wordP
             throw new TypeError('Invalid DOCX shading theme color');
         }
         target.attributes.push(wordAttribute(context, 'themeFill', shading.themeFill));
-        for(const key of ['themeFillTint','themeFillShade']) {
-            const value=shading[key as keyof typeof shading];
+        for(const key of ['themeFillTint','themeFillShade'] as const) {
+            const value=shading[key];
             if(value===undefined)continue;
             if(typeof value!=='string'||!/^[a-f\d]{2}$/iu.test(value))
                 throw new TypeError('Invalid DOCX shading brightness');
@@ -888,8 +880,8 @@ function patchWordCellMargins(context: WordAstContext, properties: OoxmlXmlEleme
     const target = existing ?? wordElement(context, name);
     target.attributes = [];
     target.children = [];
-    for (const side of ['top', 'left', 'bottom', 'right']) {
-        const value = margins[side as keyof typeof margins];
+    for (const side of ['top', 'left', 'bottom', 'right'] as const) {
+        const value = margins[side];
         if (value === undefined)
             continue;
         target.children.push(wordElement(context, wordTableSide(context.wordNamespace, side), [

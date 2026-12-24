@@ -24,7 +24,6 @@ type Snapshot = {
     package: { propertyParts: { extended?: string }; properties: { extended: Record<string, ExtendedValue> } };
   };
 };
-type Element = ReturnType<typeof pptxValueElement>;
 
 export function writePptxExtendedProperties(entries: Map<string, Uint8Array>, ast: Snapshot) {
   const dirty = ast.dirtyFields[extendedPropertiesNode];
@@ -37,10 +36,10 @@ export function writePptxExtendedProperties(entries: Map<string, Uint8Array>, as
   const existing = entries.has(path);
   const text = existing ? readArchiveText(entries, path) : '<Properties xmlns="' + uri + '"/>';
   const part = parseOoxmlXml(text, path);
-  const [root] = childOoxmlElements(part, uri, 'Properties') as Element[];
+  const [root] = childOoxmlElements(part, uri, 'Properties');
   if (!root) throw new Error('PPTX extended properties owner is invalid');
   for (const key of dirty) {
-    const [current] = childOoxmlElements(root, uri, key) as Element[];
+    const [current] = childOoxmlElements(root, uri, key);
     const value = pkg.properties.extended[key];
     if (value === undefined) {
       if (current) root.children.splice(root.children.indexOf(current), 1);

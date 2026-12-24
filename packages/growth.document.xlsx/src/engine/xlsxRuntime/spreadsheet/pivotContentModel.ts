@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import {attr,children,text,type Element} from './linkedExtension.js';
 import {inspectXlsxPartTree} from '../opc/partTrees.js';
 import {xmlDateTime} from './xmlDateTime.js';
@@ -610,7 +610,7 @@ export function pivotSelections(entries:ReadonlyMap<string,Uint8Array>,inspectio
     }
     const result: Array<{sourcePart:string;workbookViewId:number;relationshipId?:string;report?:string;properties:Declaration['attributes'];area?:Declaration}>=[];
     for(const [path,targets] of owners){
-        const root=inspectXlsxPartTree(entries,path).children.find((n:{kind:string})=>n.kind==='element') as Element|undefined;
+        const root=inspectXlsxPartTree(entries,path).children.find(n => n.kind === 'element');
         if(root?.name.localName!=='worksheet')continue;
         for(const group of children(root,ns,'sheetViews'))for(const view of children(group,ns,'sheetView')){
             let count=0,ended=false;
@@ -631,8 +631,8 @@ export function pivotSelections(entries:ReadonlyMap<string,Uint8Array>,inspectio
                     Number(values.previousRow)>1048576||Number(values.previousCol)>16384)
                     fail(path,key,'selection outside worksheet');
                 result.push(Object.freeze({
-                    sourcePart:path,workbookViewId:Number(attr(view,'workbookViewId')),relationshipId,
-                    report:report?.partPath,properties:selection.attributes,area:selection.children[0],
+                    sourcePart:path,workbookViewId:Number(attr(view,'workbookViewId')),...optionalField('relationshipId', relationshipId),
+                    ...optionalField('report', report?.partPath),properties:selection.attributes,...optionalField('area', selection.children[0]),
                 }));
             }
         }

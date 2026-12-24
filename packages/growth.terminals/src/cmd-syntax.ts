@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import type { NativeCall, NativeShellSyntax } from './native-shell-syntax.js';
 
 function commandName(value: string): string {
@@ -155,6 +155,6 @@ export function parseCmd(source: string): NativeShellSyntax {
   if (quoted) syntaxError('CMD 引号未闭合', quoteLine);
   if (groupDepth) syntaxError('CMD 命令块未闭合');
   if (pendingConnector) syntaxError('CMD 连接符缺少后续命令', pendingConnector);
-  return { calls, writes, checkedStructure: !unsupported && !uncertainty, singleCommand: !compound && calls.length === 1,
-    uncertainty, unsupported };
+  return omitUndefined({ calls, writes, checkedStructure: !unsupported && !uncertainty, singleCommand: !compound && calls.length === 1,
+    uncertainty, unsupported });
 }

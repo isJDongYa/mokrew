@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
 import { localFieldSource } from './wordLinkedFields.js';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
@@ -26,8 +26,8 @@ function typedElement(node: Node | undefined, names: readonly string[]): node is
 }
 
 function fieldNodes(paragraph: WordFieldElement) {
-  return paragraph.children.filter(node => typedElement(node, ['r'])).flatMap(run => (run as WordFieldElement).children)
-    .filter(node => typedElement(node, ['fldChar', 'instrText'])) as WordFieldElement[];
+  return paragraph.children.filter(node => typedElement(node, ['r'])).flatMap(run => (run).children)
+    .filter(node => typedElement(node, ['fldChar', 'instrText']));
 }
 
 export function scanWordDatabaseFields(body: WordFieldElement): TableGroup[] {
@@ -49,7 +49,7 @@ export function scanWordDatabaseFields(body: WordFieldElement): TableGroup[] {
     const endNodes = fieldNodes(end);
     if (endNodes.length !== 1 || wordFieldValue(itemAt(endNodes, 0), 'fldCharType') !== 'end') continue;
     const locked = /^(?:1|on|true)$/iu.test(wordFieldValue(flag, 'fldLock') ?? '');
-    found.push({ start, end, table, flag, instruction, locked });
+    found.push({ start, end, ...optionalField('table', table), flag, instruction, locked });
   }
   return found;
 }

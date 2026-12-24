@@ -62,7 +62,7 @@ function checked(geometry: ReturnType<typeof readDrawingShapeGeometry>, width:nu
   // export consume the same fallback without exposing fictitious handles.
   const fallback = resolveDrawingShapeGeometry({kind:'preset',preset:'rect',adjustments:[]},width,height);
   if (!('paths' in fallback)) throw new Error('Missing rectangle geometry');
-  return Object.freeze({...geometry, paths:fallback.paths, textBounds:fallback.textBounds,
+  return Object.freeze({...geometry, paths:fallback.paths, ...(fallback.textBounds ? { textBounds: fallback.textBounds } : {}),
     handles:[], connections:[], unavailable:Object.freeze({reason:'guide-cycle',guide,appearance:'rect'})});
 }
 

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField as optional } from '@mokrew/contracts/field-values';
 import type {
   OfficePackage, OfficeWordDocumentSettings, OfficeWordFontDefinition, OfficeWordInfrastructureElement,
   OfficeWordInfrastructureNode, OfficeWordMailMerge, OfficeWordWebSettings, OoxmlXmlElement,
@@ -154,10 +155,11 @@ export function parseWordDocumentSettings(partPath: string, root: OoxmlXmlElemen
             : reference.type !== namespace + '/' + role || reference.targetMode !== 'External' ? 'invalid-relationship'
             : links?.[0]?.diagnostic;
         if (code) {
-            if (report) diagnostics.push({ part: partPath, code, role, id });
+            if (report) diagnostics.push({ part: partPath, code, role, ...optional('id', id) });
             return;
         }
         if (reference) return { id, type: reference.type, target: reference.target, targetMode: reference.targetMode };
+        return undefined;
     };
     const template = external(directChild(root, 'attachedTemplate'), 'attachedTemplate', false);
     const transformElement = directChild(root, 'saveThroughXslt');
@@ -287,7 +289,7 @@ function parseMailMerge(root: OoxmlXmlElement, relationships: ReadonlyMap<string
 }
 function parseMailMergeOdso(root: OoxmlXmlElement, relationships: ReadonlyMap<string, Relationship>, pkg: OfficePackage, settingsPart: string): NonNullable<OfficeWordMailMerge['odso']> {
     const source = relatedPartPath(directChild(root, 'src'), relationships, pkg);
-    const recipient = wordRecipientBinding(pkg as Parameters<typeof wordRecipientBinding>[0], settingsPart, root);
+    const recipient = wordRecipientBinding(pkg, settingsPart, root);
     return {
         ...optional('udl', childValue(root, 'udl')),
         ...optional('table', childValue(root, 'table')),
@@ -452,7 +454,4 @@ function relatedPartPath(element: OoxmlXmlElement | undefined, relationships: Re
 function numericOrText(value: string): string | number {
     const number = Number(value);
     return value.trim() !== '' && Number.isFinite(number) ? number : value;
-}
-function optional<K extends string, V>(key: K, value: V | undefined): Partial<Record<K, V>> {
-    return value === undefined ? {} : { [key]: value } as Partial<Record<K, V>>;
 }

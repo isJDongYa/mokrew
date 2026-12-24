@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { installWindowStyles } from '@mokrew/document/ui/child-window-styles';
 import type { Tab } from '@mokrew/workbench/workbench';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -77,6 +78,7 @@ export function wordChildWindow(app: Workbench, tab: Tab, handlers: WordWindowHa
     if (!block?.dataset.paragraph || !block.contains(range.endContainer)) return;
     const span = childTextSpan(block, range);
     if (span) return { paragraph: block.dataset.paragraph, offset: span.start, length: span.end - span.start };
+    return undefined;
   }
   function restoreChildCaret(body:HTMLElement,caret:ReturnType<typeof childCaret>){
     if (!caret) return;
@@ -202,7 +204,7 @@ export function wordChildWindow(app: Workbench, tab: Tab, handlers: WordWindowHa
       header.append(heading,element('span','spacer'));
       const body=element('div','document-body word-paired-body');
       body.dataset.wordSecondary='';
-      const state:ChildView={child,frame,body,heading,other,zoom:100,composing:false,ready:false};
+      const state:ChildView={child,frame,body,heading,...optionalField('other', other),zoom:100,composing:false,ready:false};
       const zoomLevel=button('100%',()=>zoom(100));
       const zoom=(value:number)=>{
         const next=Math.min(400,Math.max(10,value));

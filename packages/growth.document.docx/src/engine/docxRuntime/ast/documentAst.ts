@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList, isObject } from '@mokrew/contracts/field-values';
+import { optionalField, isList, isObject } from '@mokrew/contracts/field-values';
 import type { DocumentContent, DocumentContainer } from './wordPackage.js';
 import type { WordBlock, WordParagraph, WordTable, WordCell, WordRow, WordDrawing, WordChunk } from './wordModel.js';
 import type { WordSessionSnapshot } from '../wordTypes.js';
@@ -43,7 +43,7 @@ export function createDocxDocumentAst(container: DocumentContainer, mainPart: Do
   const resourcePaths = Object.keys(view.resources).sort();
   const resources = new Set(resourcePaths);
   const sourceParts = container.parts.map(({ path, contentType }) => ({
-    path, contentType, representation: parts.has(path) ? 'xml-ast' as const : resources.has(path) ? 'deferred-resource' as const : 'opaque-part' as const,
+    path, ...optionalField('contentType', contentType), representation: parts.has(path) ? 'xml-ast' as const : resources.has(path) ? 'deferred-resource' as const : 'opaque-part' as const,
   }));
   freezeDocxTree(word);
   const blocks = annotateBlocks(word.blocks, documentPart);

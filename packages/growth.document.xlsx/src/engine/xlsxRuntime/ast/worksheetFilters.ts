@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import type {
   XlsxAutoFilterEdit, XlsxAutoFilterModel, XlsxCellPresentation, XlsxFilterCriteria, XlsxRichValueModel,
   XlsxWorksheetModel,
@@ -353,7 +354,7 @@ function prepareFilter(worksheet: FilterSheet, autoFilter: CriteriaScope|undefin
           criteria.kind==='color' ? xlsxCellFilterRgb(worksheet,cell,criteria.cellColor,ast) : filterValue(cell,sharedStrings);
         const date = criteria.kind==='values' && criteria.dateGroups.length || criteria.kind==='dynamic'
           ? filterCalendar(worksheet,cell,dateSystem,true) : undefined;
-        cells.set(cell.row,{value,date});
+        cells.set(cell.row,{value,...optionalField('date', date)});
       }
     });
   }
@@ -408,6 +409,7 @@ function filterCalendar(worksheet: FilterSheet,cell: CalculationCell,dateSystem:
     try { return xlsxSerialToDateTime(content.value,dateSystem ?? '1900') }
     catch { return }
   }
+  return undefined;
 }
 
 export function xlsxFilterChoices(worksheet: FilterSheet, columnId: number, sharedStrings: StringTable, styles: Styles, display: (row:number,column:number)=>{value?:string|number|boolean;style?:{numberFormat?:string}}|undefined, dateSystem: XlsxDateSystem, tableId: string, ast: FilterReader) {
@@ -454,11 +456,11 @@ export function xlsxFilterChoices(worksheet: FilterSheet, columnId: number, shar
       const key = monthKey(date);
       const month = monthGroups.get(key);
       if (month) { month.count++; month.selected ||= checked }
-      else monthGroups.set(key,{key,year:date.year,month:date.month,count:1,selected:checked});
+      else monthGroups.set(key,{key,...optionalField('year', date.year),...optionalField('month', date.month),count:1,selected:checked});
     }
     if (entry) { entry.count++; entry.selected ||= checked }
     else choices.set(folded,{ key,label:String(projected?.value ?? '') || key,count:1,selected:checked,
-      ...(date?{date:{year:date.year,month:date.month,day:date.day}}:{}) });
+      ...(date?{date:omitUndefined({year:date.year,month:date.month,day:date.day})}:{}) });
   }
   if (active?.criteria?.kind === 'values') for (const key of active.criteria.values) {
     if (key===undefined) continue;
@@ -468,7 +470,7 @@ export function xlsxFilterChoices(worksheet: FilterSheet, columnId: number, shar
   for (const group of valuesFilter?.dateGroups ?? []) {
     if (group.grouping!=='month') continue;
     const key = monthKey(group);
-    if (!monthGroups.has(key)) monthGroups.set(key,{key,year:group.year,month:group.month,count:0,selected:true});
+    if (!monthGroups.has(key)) monthGroups.set(key,{key,year:group.year,...optionalField('month', group.month),count:0,selected:true});
   }
   const result = [...choices.values()].sort((a,b) => comparison.compare(a.label,b.label));
   if (blanks > 0 || valuesFilter?.blank === true) result.push({
@@ -553,6 +555,7 @@ function compileCriteria(criteria: Criteria,styles: Styles,dateSystem:XlsxDateSy
       if(type==='aboveAverage')return value>from;
       if(type==='belowAverage')return value<from;
       if(until!==undefined)return value>=from&&value<until;
+      return undefined;
     };
   }
   // P1 permits an absent val. Never silently turn it into the empty string
@@ -591,6 +594,7 @@ function compileCriteria(criteria: Criteria,styles: Styles,dateSystem:XlsxDateSy
         case 'lessThan': return relative < 0;
         case 'lessThanOrEqual': return relative <= 0;
       }
+      return undefined;
     };
   });
   return (value) => criteria.and ? conditions.every((matches) => matches(value)) : conditions.some((matches) => matches(value));

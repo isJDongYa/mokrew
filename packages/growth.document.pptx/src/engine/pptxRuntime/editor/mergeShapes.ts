@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, itemAt, isList } from '@mokrew/contracts/field-values';
 import { pictureDevice } from '../pictureDevice.js';
 import type { Path2D as NativePath } from '@napi-rs/canvas';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -40,10 +40,11 @@ const superseded = new Set(['transform', 'resetPlaceholderTransform', 'geometryA
 
 function locateShape(elements: readonly Shape[], id: string, parentId?: string): { shape: Shape; parentId?: string } | undefined {
   for (const shape of elements) {
-    if (shape.id === id) return { shape, parentId };
+    if (shape.id === id) return { shape, ...optionalField('parentId', parentId) };
     const nested = shape.children && locateShape(shape.children, id, shape.id);
     if (nested) return nested;
   }
+  return undefined;
 }
 
 /** Shape outlines and the merge result occupy the shared parent's native coordinate system. */
@@ -75,13 +76,14 @@ function skiaDrawingContours(svg: string): Contour[] {
   const arity = { M:2, L:2, H:1, V:1, Q:4, C:6, Z:0 } as const;
   const types = { M:'moveTo', L:'lnTo', H:'lnTo', V:'lnTo', Q:'quadBezTo', C:'cubicBezTo', Z:'close' } as const;
   type Step = keyof typeof arity;
+  const isStep = (token: string): token is Step => Object.hasOwn(arity, token);
   let step: Step | undefined;
   let origin = [0,0];
   let end = [0,0];
   const result: Contour[] = [];
   for (let offset = 0; offset < tokens.length;) {
     const token = itemAt(tokens, offset);
-    if (Object.hasOwn(arity,token)) { step = token as Step; offset++ }
+    if (isStep(token)) { step = token; offset++ }
     if (!step || result.length === 0 && step !== 'M') throw new Error('Native combined path has an unsupported command');
     const count = arity[step];
     let values = tokens.slice(offset,offset+count).map(Number);
@@ -102,7 +104,7 @@ function geometryDefinition(bounds: PptxShapeMergeBounds, contours: Contour[]): 
     adjustments: [], guides: [], handles: [], connections: [],
     textRectangle: { l: 'l', t: 't', r: 'r', b: 'b' },
     paths: [{
-      width: String(bounds.width), height: String(bounds.height), fill: 'norm', stroke: undefined,
+      width: String(bounds.width), height: String(bounds.height), fill: 'norm',
       commands: contours.map(({ kind, values }) => {
         const points: { x: string; y: string }[] = [];
         for (let index = 0; index < values.length; index += 2) {
@@ -165,7 +167,7 @@ function planPptxShapeMerge(ast: Parameters<typeof deletePptxAstShape>[0], comma
   const slide = ast.presentation.slides.find((item: { id: string }) => item.id === command.slideId);
   if (!slide) throw new Error('PPTX slide was not found');
   const located = ids.map(id => {
-    const entry = locateShape(slide.elements as Parameters<typeof locateShape>[0], id);
+    const entry = locateShape(slide.elements, id);
     if (!entry) throw new Error('PPTX shape was not found: ' + id);
     return entry;
   });
@@ -175,7 +177,7 @@ function planPptxShapeMerge(ast: Parameters<typeof deletePptxAstShape>[0], comma
   }
   const selected = new Set(ids.map(pptxLocalReferenceId));
   const consumed = new Set(ids.slice(1).map(pptxLocalReferenceId));
-  if (hasAttachedEndpoints(slide.elements as Parameters<typeof hasAttachedEndpoints>[0], selected) || hasTimingTargets(slide.timing,command.operation==='fragment'?selected:consumed)) {
+  if (hasAttachedEndpoints(slide.elements, selected) || hasTimingTargets(slide.timing,command.operation==='fragment'?selected:consumed)) {
     throw new Error('Disconnect attached connectors or move effects from the other selected shapes before merging');
   }
   const models = located.map(({ shape }) => {
@@ -246,7 +248,7 @@ export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape
   const additional = new Map<string,ReturnType<typeof shapePiece>>();
   for (const [index,piece] of [...fragments].reverse().entries()) {
     const duplicate = duplicatePptxAstDrawing(next,{kind:'presentation.duplicateShape',slideId:slide.id,shapeId,
-      name:(original.name || 'Shape')+' ('+(fragments.length-index+1)+')'}, {copyBounds:undefined,copyPlan:undefined,sourceEntries:undefined});
+      name:(original.name || 'Shape')+' ('+(fragments.length-index+1)+')'}, omitUndefined({copyBounds:undefined,copyPlan:undefined,sourceEntries:undefined}));
     next = duplicate.ast;
     const id = duplicate.inverse.shapeId;
     const part:PptxShapeMergeWrite = Object.freeze({ kind:'mergeShapeGeometry',slideId:slide.id,shapeId:id,
@@ -261,7 +263,7 @@ export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape
       const clear = replaceDrawingText(next,target,{ kind:'presentation.setShapeText',slideId:slide.id,shapeId:id,
         paragraphs:[{runs:[{text:''}]}] },undefined);
       if (!clear || !('ast' in clear)) throw new Error('Unable to separate the fragment caption');
-      next = clear.ast as typeof next;
+      next = clear.ast;
     }
   }
   const nodeId = `pptx:shape:${slide.id}:${shapeId}`;
@@ -273,7 +275,7 @@ export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape
     return result;
   };
   const slides = next.presentation.slides.map((page: typeof slide) => page.id === slide.id ? Object.freeze({ ...page,
-    elements: replace(page.elements as Parameters<typeof replace>[0]),
+    elements: replace(page.elements),
     ...(page.directElements ? { directElements: replace(page.directElements) } : {}),
   }) : page);
   changedNodeIds.add(nodeId);

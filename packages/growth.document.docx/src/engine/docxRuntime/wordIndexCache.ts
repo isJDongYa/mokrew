@@ -99,6 +99,7 @@ export function readWordIndexCache(body:Element, start:Element, instruction:stri
       if (!separated) return;
     } else rows.push(texts);
   }
+  return undefined;
 }
 
 export type WordIndexPatch = Readonly<{row:number; run:number; from:string; to:string}>;
@@ -124,4 +125,5 @@ export function matchWordIndexRows(saved:readonly string[][], computed:readonly 
   }
   const result='\n'+lines.join('\n')+'\n';
   if (result.length<=100_000) return {result,indexEdits:Object.freeze(edits)};
+  return undefined;
 }

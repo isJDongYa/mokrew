@@ -12,7 +12,7 @@ import { glyphDefaults } from '@mokrew/document/drawing/glyph-defaults';
 import { renderWordArt } from '@mokrew/document/ui/word-art';
 import { wordArtEffects, wordArtPresets } from '@mokrew/docx-shared/word-art';
 import { element, input } from '@mokrew/workbench/ui/elements';
-import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeField, OfficeOption, OfficeTab, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { WordWorkbench } from './word-workbench.js';
@@ -146,7 +146,7 @@ export function wordInsertArtTool(view:WordWorkbench,disabled:boolean,afterParag
 export function wordPlaceArtTool(view:WordWorkbench,disabled:boolean,place:(vertical?:boolean,drawing?:Fields)=>void){
   const {tools}=view;
   return tools.action(['放置艺术字','Place WordArt'],'type',anchor=>{
-    tools.app.form(anchor.getBoundingClientRect(),insertFields.map(field=>({...field,label:tools.label(field.label),
+    tools.app.form(anchor.getBoundingClientRect(),insertFields.map(field=>omitUndefined({...field,label:tools.label(field.label),
       options:field.options?.map(([value,label])=>({value,label:tools.label(label)}))})),
       values=>place(false,insertion(tools,values)),tools.label(['在页面上绘制','Draw on page']),artPreview(tools));
   },{disabled});

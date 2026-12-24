@@ -37,6 +37,7 @@ function accelerator(section:string,label:string):string|undefined {
     if(label==='撤销'||label==='Undo'||label==='无法撤销'||label==='Cannot undo')return 'Command+Z';
     if(label==='重做'||label==='Redo'||label==='无法重做'||label==='Cannot redo')return 'Command+Y';
   }
+  return undefined;
 }
 
 function menuRows(payload:unknown):Row[] {

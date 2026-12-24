@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { checkTemplateBounds } from './templateBounds.js';
 import { checkConstraints, continuationPolicy, paragraphPages } from './pageContinuation.js';
 import { stylePlan } from './stylePlan.js';
@@ -97,7 +97,7 @@ function fill(presentation: Deck, options: EditPlanOptions, trial: Trial) {
           replacementMode, ...(focalPoint !== undefined ? { focalPoint } : {}) });
       } else throw new Error('模板绑定需要匹配的文本或图像资源。');
       if (required.includes(shapeId) && typeof input.text === 'string' && !input.text.trim()) throw new Error('必填对象不能为空 ' + shapeId);
-      targets.push({ ...target, slotIndex: input.slotIndex, type: shape.type });
+      targets.push({ ...target, ...optionalField('slotIndex', input.slotIndex), type: shape.type });
     }
     const missing = required.filter(id => !bound.has(id));
     if (missing.length) throw new Error('第 ' + (index + 1) + ' 页缺少必填对象 ' + missing.join(', '));
@@ -145,7 +145,7 @@ function split(presentation: Deck, options: EditPlanOptions, trial: Trial) {
   for (const [index, { start, end }] of pages.entries()) {
     for (let row = table.rows.length - 1; row >= headerRows; row--) {
       if (row >= start && row < end) continue;
-      commands.push({ kind: 'presentation.deleteTableRow', ...location(itemAt(ids, index), table.id), rowId: table.rows[row]?.id });
+      commands.push({ kind: 'presentation.deleteTableRow', ...location(itemAt(ids, index), table.id), ...optionalField('rowId', table.rows[row]?.id) });
     }
   }
   return { ids, pages: pages.map(p => ({ ...p, height: height(p.start, p.end) })), headerRows, commands, policy,

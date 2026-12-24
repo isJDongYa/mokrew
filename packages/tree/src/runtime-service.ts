@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isObject } from '@mokrew/contracts/field-values';
+import { optionalField, isObject } from '@mokrew/contracts/field-values';
 import { choice, finite, flag, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -241,7 +241,7 @@ async function existing(directory: string, mode: RuntimeMode, options: ServerOpt
     } else {
       const owner = mode === 'persistent' ? undefined : randomUUID();
       try {
-        await launchRuntime({ directory, mode, options, owner }, signal);
+        await launchRuntime({ directory, mode, options, ...(owner !== undefined && { owner }) }, signal);
         return { owner, managed: true };
       } catch (error) { if (!systemCode(error, 'EADDRINUSE')) throw error }
     }
@@ -306,7 +306,7 @@ export async function openInteractiveRuntime(mode: Owner, browser?: BrowserHost,
   if (remote) {
     const client = await connect(undefined, mode);
     if (!client) throw new Error('无法连接到远程运行端');
-    return { client, local: false, url: remote, token: process.env.MOKREW_RUNTIME_TOKEN,
+    return { client, local: false, url: remote, ...optionalField('token', process.env.MOKREW_RUNTIME_TOKEN),
       exitAffectsOthers: async () => false, close: () => client.close() };
   }
   const directory = currentDirectory(true);
@@ -332,7 +332,7 @@ export async function openInteractiveRuntime(mode: Owner, browser?: BrowserHost,
       } finally { hosted.channel.close() }
     };
     return { client, local: true, url: endpoint.address.url, token: endpoint.token,
-      prepareGrowthRestart: mode === 'desktop' && owner && hosted ? async revision => {
+      ...optionalField('prepareGrowthRestart', mode === 'desktop' && owner && hosted ? async (revision: number) => {
         const ids = await hosted.channel.call('growth.restartCheck', { revision }).then(reader(strings));
         return { ids, stop: async () => {
           // A service retained by another client or a newer selection invalidates this consent.
@@ -343,7 +343,7 @@ export async function openInteractiveRuntime(mode: Owner, browser?: BrowserHost,
           })();
           await closing;
         } };
-      } : undefined,
+      } : undefined),
       exitAffectsOthers: async () => {
         if (!owner) return false;
         try {
@@ -351,7 +351,7 @@ export async function openInteractiveRuntime(mode: Owner, browser?: BrowserHost,
           return state.mode !== 'persistent' && (state.connections > 1 || state.activeTurns > 0);
         } catch { return false }
       },
-      desktopHostToken: hosted?.desktopHostToken, close: () => closing ??= release() };
+      ...optionalField('desktopHostToken', hosted?.desktopHostToken), close: () => closing ??= release() };
   } catch (error) {
     hosted?.channel.close();
     throw error;

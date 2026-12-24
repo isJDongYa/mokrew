@@ -14,7 +14,7 @@ import type { NativeElement as Element } from '../ast/wordNodes.js';
 import { advanceWordTextVersion } from '../editor/native/wordNativeVersions.js';
 import { nativeWordIdentifier } from '../wordIdentifiers.js';
 
-export type Context = {root:Element; wordNamespace:string};
+export type Context = Pick<import('../wordTypes.js').WordAstView, 'root'|'document'|'wordNamespace'>;
 type Selection = {selected:number|'fallback'|null; choices:readonly {requires?:readonly {namespace:string|undefined}[]}[]};
 export type Navigation = {
     findAncestor(root:Element, node:Element, predicate:(parent:Element)=>boolean):Element|undefined;
@@ -37,6 +37,7 @@ export function pairedShapeStories(context:Context, placement:Element, shape:Ele
     const only = (node:Element|undefined,uri:string,name:string) => {
         const elements = node && children(node);
         if (elements?.length===1 && matches(elements[0],uri,name)) return elements[0];
+        return undefined;
     };
     const drawing = only(choice,w,'drawing'), pict = only(fallback,w,'pict');
     if (!pict || !drawing || only(drawing,wp,placement.name.localName)!==placement) return;
@@ -114,12 +115,13 @@ export function singleShapeParagraph({content,peer}: NonNullable<ReturnType<type
     const [owner,second] = children(content,w,'p'), [paragraph] = children(peer,w,'p');
     if (!paragraph || !owner || second) return;
     const plain = (node:Element):boolean => node.name.namespaceUri===w && !/Change$/u.test(node.name.localName) &&
-        node.attributes.every(a=>([w,w14,xml,xmlns] as readonly string[]).includes(a.name.namespaceUri)) &&
+        node.attributes.every(a=>([w,w14,xml,xmlns]).some(uri => uri === a.name.namespaceUri)) &&
         children(node).every(plain);
     const [target,other]: Element[] = findOoxmlElements(peer,w,'t');
     if (target && !other && plain(peer) && target.children.length===1 && target.children[0]?.kind==='text') {
         return { target,owner,paragraph,text:target.children[0].value };
     }
+    return undefined;
 }
 
 export function pairedShapeLabel(context:Context, placement:Element, shape:Element, value:string, navigation:Navigation) {
@@ -132,4 +134,5 @@ export function pairedShapeLabel(context:Context, placement:Element, shape:Eleme
         if (pair.text!==value) advanceWordTextVersion(owner,paragraph);
         return target;
     }
+    return undefined;
 }

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { documentTarget } from '@mokrew/contracts/document-review';
 import { resolveDecisions } from '@mokrew/document/native';
 import type { DocumentTarget, TargetDecision } from '@mokrew/contracts/document-engine';
@@ -35,7 +36,7 @@ export function localSlideRules(input?: SlideRules): SlideRules | undefined {
   if (fit !== undefined && fit !== 'measure-and-reflow' && fit !== 'measured-steps' ||
       masterGraphics !== undefined && masterGraphics !== 'as-authored' && masterGraphics !== 'omit-decoration')
     throw new TypeError('未知的幻灯片输出规则');
-  return Object.freeze({ target:documentTarget(input.target), fit, masterGraphics });
+  return Object.freeze({ target:documentTarget(input.target), ...optionalField('fit', fit), ...optionalField('masterGraphics', masterGraphics) });
 }
 
 function sameReceiver(a: DocumentTarget, b: DocumentTarget) {
@@ -45,6 +46,7 @@ function sameReceiver(a: DocumentTarget, b: DocumentTarget) {
 
 function override(target: DocumentTarget, rules?: SlideRules) {
   if (rules && target.purpose === rules.target.purpose && sameReceiver(target,rules.target)) return rules;
+  return undefined;
 }
 
 function fitRules(target: DocumentTarget, local?: SlideRules): TargetDecision[] {

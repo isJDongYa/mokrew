@@ -980,7 +980,7 @@ export const pdfStandardWidths = {
         "bar": 200,
         "braceright": 480,
         "asciitilde": 541,
-    } as Record<string, number>,
+    },
     helvetica: {
         "space": 278,
         "exclam": 278,
@@ -1077,7 +1077,7 @@ export const pdfStandardWidths = {
         "bar": 260,
         "braceright": 334,
         "asciitilde": 584,
-    } as Record<string, number>,
+    },
     helveticaBold: {
         "space": 278,
         "exclam": 333,
@@ -1174,7 +1174,7 @@ export const pdfStandardWidths = {
         "bar": 280,
         "braceright": 389,
         "asciitilde": 584,
-    } as Record<string, number>,
+    },
 };
 
 export const pdfHelveticaExtendedWidths = [

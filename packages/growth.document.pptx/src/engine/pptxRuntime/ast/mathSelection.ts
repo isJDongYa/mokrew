@@ -52,6 +52,7 @@ function currentSlot(node: PptxOfficeMathNode, namespace: string | null): string
   if (mathArguments.has(node.name) && node.linear !== undefined) return node.linear;
   if (mathArguments.has(node.name) && node.children.every(child =>
     child.kind === 'element' ? child.name === 'argPr' && child.namespaceUri === namespace : !child.text.trim())) return '';
+  return undefined;
 }
 
 function projection(node: PptxOfficeMathNode, address: string, namespace: string | null) {

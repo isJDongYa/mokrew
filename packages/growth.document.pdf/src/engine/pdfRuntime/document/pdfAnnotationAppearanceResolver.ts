@@ -85,6 +85,7 @@ function inheritedFieldValue(document: PdfAnnotationAppearanceDocumentContext, f
         visited.add(field);
         field = pdfDictFromValue(resolvePdfValue(document.objects, field.entries.Parent));
     }
+    return undefined;
 }
 function textWidgetHasGeneratedAppearanceInputs(document: PdfAnnotationAppearanceDocumentContext, annotation: PdfDictValue): boolean {
     const fieldType = pdfNameValue(inheritedFieldValue(document, annotation, 'FT'));
@@ -126,6 +127,7 @@ export function pdfPushButtonAppearanceIcon(document: PdfAnnotationAppearanceDoc
             return { characteristics, value, stream };
         }
     }
+    return undefined;
 }
 export function pdfGeneratedFreeTextInputs(document: Pick<PdfAnnotationAppearanceDocumentContext,'objects'>, annotation: PdfDictValue) {
     if (pdfAnnotationSubtype(annotation)!=='FreeText' || annotation.entries.AP || annotation.entries.RC

@@ -30,8 +30,8 @@ export class TextareaModel {
   value: string;
   cursor: number;
   placeholder: string;
-  private anchor?: number;
-  private wantedColumn?: number;
+  private anchor: number | undefined;
+  private wantedColumn: number | undefined;
   private wrapped?: { value: string; columns: number; rows: { text: string; start: number }[] };
 
   constructor(options: TextareaModelOptions = {}) {

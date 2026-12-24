@@ -42,15 +42,19 @@ export function rowOffset(rows: readonly {index:number}[], target:number) {
 import { isGridVector } from './rowPages.js';
 
 type Cell = Position & {formula?: {kind:string}};
-const specialCells = new WeakMap<readonly Cell[],readonly Cell[]>();
+const specialCells = new WeakMap<readonly Cell[],readonly number[]>();
 export function groupedFormulas<T extends Cell>(cells: readonly T[]): readonly T[] {
   if (isGridVector(cells)) return [];
   let group = specialCells.get(cells);
   if (!group) {
-    group = cells.filter(cell => cell.formula && cell.formula.kind !== 'normal');
+    const indexes: number[] = [];
+    for (const [index,cell] of cells.entries()) {
+      if (cell.formula && cell.formula.kind !== 'normal') indexes.push(index);
+    }
+    group = indexes;
     if (Object.isFrozen(cells)) specialCells.set(cells,group);
   }
-  return group as readonly T[];
+  return group.map(index=>itemAt(cells,index));
 }
 
 // Unmodified group anchors remain valid across scalar edits and normal re-evaluation.

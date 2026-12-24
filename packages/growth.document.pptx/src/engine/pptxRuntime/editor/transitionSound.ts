@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, isList } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlPackageRelationship, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { posix } from 'node:path';
@@ -73,8 +73,8 @@ export function editPptxTransitionSound(ast: PresentationSnapshot, command: Pres
   const nodeId = `pptx:slide:${slide.id}`;
   const markDirty = (meta: ReturnType<typeof createNodeMeta>) => createNodeMeta({ ...meta, dirtyState: meta.dirtyState === 'created' ? 'created' : 'modified' });
   const meta = markDirty(ast.meta);
-  const changed = Object.freeze({ ...slide, transitionFallback: undefined, ...projection,
-    transitionMarkup: markup, meta: markDirty(slide.meta) });
+  const changed = Object.freeze(omitUndefined({ ...slide, transitionFallback: undefined, ...projection,
+    transitionMarkup: markup, meta: markDirty(slide.meta) }));
   const nextAst = Object.freeze({
     ...ast, meta,
     presentation: Object.freeze({ ...ast.presentation, meta, slides: Object.freeze(slides.map((item: PresentationSlide) => item === slide ? changed : item)) }),

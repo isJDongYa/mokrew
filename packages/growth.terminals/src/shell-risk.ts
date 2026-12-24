@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { basename } from 'node:path';
 import type { ShellKind } from '@mokrew/contracts/programs';
 import { errorText, type CommandDiagnostic } from '@mokrew/contracts/schema';
@@ -71,6 +72,7 @@ function removal(name: string, args: Words): Risk | undefined {
   if (args.some(arg => arg && systemRoot(arg))) return block('禁止删除系统目录或磁盘根目录');
   if (args.includes(undefined)) return confirm('无法核实删除命令的参数，需要单次授权');
   if (recursive || force) return confirm('递归或强制删除需要单次授权');
+  return undefined;
 }
 
 const gitValues = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env']);
@@ -100,6 +102,7 @@ function gitRisk(args: Words): Risk | undefined {
       verb === 'checkout' && (shortFlag(options, 'f') || options.includes('--force'))) {
     return confirm('丢弃 Git 工作内容需要单次授权');
   }
+  return undefined;
 }
 
 function inspectCall(words: Words, depth: number): Risk | undefined {
@@ -198,6 +201,7 @@ function inspectCall(words: Words, depth: number): Risk | undefined {
         /^\d{4,}(?:\.\d+)?$/u.test(arg ?? '') && !['-r', '-v', '-d', '--reference', '--date'].includes(args[index - 1] ?? ''))) {
     return confirm('修改系统状态需要单次授权');
   }
+  return undefined;
 }
 
 function nativeSystemRisk(kind: Exclude<ShellKind, 'posix'>, words: Words): Risk | undefined {
@@ -215,6 +219,7 @@ function nativeSystemRisk(kind: Exclude<ShellKind, 'posix'>, words: Words): Risk
     return confirm('修改系统状态或批量覆盖文件需要单次授权');
   }
   if (kind === 'powershell' && name === 'start-process' && args.includes('runas')) return confirm('提升系统权限需要单次授权');
+  return undefined;
 }
 
 export function inspectNativeRisk(kind: Exclude<ShellKind, 'posix'>, syntax: NativeShellSyntax, depth = 0): Risk | undefined {
@@ -295,10 +300,10 @@ export function inspectShellCommand(source: string, depth = 0, shell?: string): 
     if (fallback && fallback.action !== 'unparsed') return { risk: fallback };
     const pos = error instanceof Error && 'pos' in error ? error.pos : undefined;
     const line = pos && typeof pos === 'object' && 'line' in pos && typeof pos.line === 'number' ? pos.line : undefined;
-    const diagnostic: CommandDiagnostic = { kind: 'syntax', line, message: '无法完整解析命令语法。' + errorText(error) };
-    return { risk: strongest(inspectUnparsed(source, depth), { action: 'unparsed', diagnostic }) };
+    const diagnostic: CommandDiagnostic = { kind: 'syntax', ...(line !== undefined && { line }), message: '无法完整解析命令语法。' + errorText(error) };
+    return { ...optionalField('risk', strongest(inspectUnparsed(source, depth), { action: 'unparsed', diagnostic })) };
   }
   if (!parsed.tree.stmts.length) return { risk: block('命令中没有可执行的语句') };
   const risk = inspectTree(parsed, depth);
-  return { parsed, risk };
+  return { parsed, ...(risk !== undefined && { risk }) };
 }

@@ -31,6 +31,7 @@ export function wordPageStoryTarget(region: HTMLElement): WordPageStory | undefi
   if (sectionId && (story === 'header' || story === 'footer') && (type === 'default' || type === 'first' || type === 'even')) {
     return { sectionId, story, type };
   }
+  return undefined;
 }
 
 export type WordStorySurface = {
@@ -292,6 +293,7 @@ export function openWordPageNumbers(tools:OfficeTools,anchor:HTMLElement,word:Fi
       if (!d.story || !d.variant || !d.side || !d.scope) return;
     const actions=scopedNumbers(word,sections.indexOf(section),d.story,d.variant,d.side,d.scope,boundary,format,restart,chapter);
       if(actions.length)return changes(actions);
+      return undefined;
     },(node,d)=>{
       node.replaceChildren();
       const mirror=d.side==='inside'||d.side==='outside';

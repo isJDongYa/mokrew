@@ -28,6 +28,7 @@ function declaredCache(catalog: XlsxPivotMetadata | undefined, id: number | unde
   if (id === undefined) return;
   const matching = (catalog?.pivotCacheDefinitions ?? []).filter(cache => cache.extensionCacheId === id && Boolean(cache.timelineData) === timeline);
   if (matching.length === 1) return matching[0];
+  return undefined;
 }
 
 function slicerItems(link: XlsxSlicerLink, cache: Cache | undefined) {

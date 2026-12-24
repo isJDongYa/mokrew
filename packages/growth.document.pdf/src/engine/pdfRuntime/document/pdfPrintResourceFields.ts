@@ -38,6 +38,7 @@ export function inspectPdfPrintResource(model:PdfDocumentModel,item:PdfPrintReso
     const array=(value:PdfValue | undefined,limit:number)=>{
         const list=resolve(value);
         if(Array.isArray(list)&&list.length<=limit)return list.map(resolve);
+        return undefined;
     };
     function proxy(raw:PdfValue | undefined){
         const o=resolve(raw);

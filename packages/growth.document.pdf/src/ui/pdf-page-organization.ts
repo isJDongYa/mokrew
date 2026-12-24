@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { pdfPageRange } from '@mokrew/document/ui/page-range';
@@ -27,7 +27,7 @@ export type PdfPageDestination = number | {
 };
 
 export type OrganizationHost = PdfOutputHost & {
-  readonly document?: { mode: 'read' | 'edit' };
+  readonly document?: { mode: 'read' | 'edit' } | undefined;
   readonly reader?: ReturnType<typeof mountPdfReader>;
   documentRoot: HTMLElement;
   apply(edit: Fields, destination?: PdfPageDestination): Promise<void>;
@@ -182,7 +182,7 @@ export function createPdfPageOrganization(host: OrganizationHost, pane: Pane) {
     const sizes=list(host.snapshot.pageSizes);
     const edits=selection.map(page=>({operation:'setPageGeometry',pageNumber:page,
       rotation:(number(sizes[page-1]?.rotation)+angle+360)%360}));
-    await host.apply({ operation: 'batch', edits }, { page: host.page, group: selection, location: host.reader?.location() });
+    await host.apply({ operation: 'batch', edits }, { page: host.page, group: selection, ...optionalField('location', host.reader?.location()) });
   }
   const pdfRotatePages=button(local(['旋转选中页','Rotate selected pages']),event=>{
     const selection=selectedPdfPages();
@@ -311,7 +311,7 @@ export function createPdfPageOrganization(host: OrganizationHost, pane: Pane) {
   }
   function openPdfGrid():void {
     if(pdfWide || host.document?.mode!=='edit')return;
-    pdfWide={section:pane.section,organizing:pdfOrganizing,scroll:navigation.scrollTop};
+    pdfWide={...optionalField('section', pane.section),organizing:pdfOrganizing,scroll:navigation.scrollTop};
     pane.section='thumbnails';
     workspace.setAttribute('data-pdf-grid','');
     syncDisplay();

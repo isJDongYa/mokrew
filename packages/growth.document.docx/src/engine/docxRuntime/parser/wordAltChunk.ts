@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type {
   HtmlNode, InlineFormat, ParsedWordAltChunkSource, WordAltChunkMaterializedBlock,
   WordAltChunkMaterializedRun, WordAltChunkSourceKind,
@@ -20,7 +20,7 @@ import type {
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 import iconv from 'iconv-lite';
 import { parse as parseHtml } from 'parse5';
-import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
+import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/index';
 export function parseWordAltChunkSource(pkg: OfficePackage, partPath: string): ParsedWordAltChunkSource {
     const contentType = officeContentTypeForPart(pkg, partPath) ?? 'application/octet-stream';
     const sourceKind = altChunkSourceKind(contentType);
@@ -66,7 +66,7 @@ export function parseWordAltChunkSource(pkg: OfficePackage, partPath: string): P
         }
     }
     const paragraphs = source.replace(/\r\n?/gu, '\n').split('\n').map((text) => ({
-        type: 'paragraph',
+        type: 'paragraph' as const,
         runs: [{ text }],
     }));
     return {
@@ -78,7 +78,7 @@ export function parseWordAltChunkSource(pkg: OfficePackage, partPath: string): P
         },
         text: source.replace(/\r\n?/gu, '\n'),
         materializable: true,
-        materialized: paragraphs as WordAltChunkMaterializedBlock[],
+        materialized: paragraphs,
     };
 }
 function altChunkSourceKind(contentType: string): WordAltChunkSourceKind {
@@ -222,7 +222,7 @@ function htmlInlineRuns(nodes: readonly HtmlNode[], format: InlineFormat = {}): 
             ...(['i', 'em', 'cite'].includes(name) || /font-style\s*:\s*italic/u.test(style) ? { italic: true } : {}),
             ...(name === 'u' || /text-decoration[^;]*underline/u.test(style) ? { underline: true } : {}),
             ...(['s', 'strike', 'del'].includes(name) || /text-decoration[^;]*line-through/u.test(style) ? { strike: true } : {}),
-            ...(name === 'a' && htmlAttribute(node, 'href') ? { href: htmlAttribute(node, 'href') } : {}),
+            ...(name === 'a' && htmlAttribute(node, 'href') ? { ...optionalField('href', htmlAttribute(node, 'href')) } : {}),
         };
         if (name === 'img') {
             const alt = htmlAttribute(node, 'alt');

@@ -97,6 +97,7 @@ function dateValue(value:Value,system:System) {
     const date=xlsxSerialToDateTime(serial,system);
     if(date.kind==='calendar'||date.kind==='excel1900LeapDay')return {...date,serial};
   }catch{return}
+  return undefined;
 }
 function dateDifference(a:Value,b:Value,system:System,unit:string|undefined,t:Label) {
   const start=dateValue(a,system),end=dateValue(b,system);

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type {XlsxReadAst} from './agentView.js';
 import type {XlsxPivotMetadata} from './pivotMetadataView.js';
 import type {XlsxWorksheetDrawing} from '../spreadsheet/spreadsheetTypes.js';
@@ -200,7 +201,7 @@ export function referenceChanges(before:ReferenceAst,after:ReferenceAst) {
     original.delete(id);
     if (isDeepStrictEqual(old?.address,item.address)) continue;
     const {address,...owner}=item;
-    changes.push({...owner,before:old?.address,after:address,
+    changes.push({...owner,...optionalField('before', old?.address),after:address,
       ...(item.kind==='chart-series' && {cache:'refresh-required'})});
   }
   for (const {address,...owner} of original.values()) changes.push({...owner,before:address});

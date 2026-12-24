@@ -15,7 +15,7 @@ import type { SheetSelection } from './sheet-workbench.js';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 type Read=(request:Fields)=>Promise<Fields>;
 type Label=(zh:string,en:string)=>string;
@@ -201,8 +201,9 @@ export function sheetMatchTools(tools:OfficeTools,selected:()=>SheetSelection|un
     footer.append(dismiss,submit);
     function resetKeys(){left.replaceChildren();right.replaceChildren()}
     function request():MatchRequest {
-      return {first:first.value,second:second.value,left:left.value?Number(left.value):undefined,right:right.value?Number(right.value):undefined,
-        common:common.checked,duplicates:method.value as MatchRequest['duplicates'],name:name.value||undefined};
+      const duplicates: MatchRequest['duplicates'] = method.value==='first'||method.value==='last' ? method.value : 'skip';
+      return omitUndefined({first:first.value,second:second.value,left:left.value?Number(left.value):undefined,right:right.value?Number(right.value):undefined,
+        common:common.checked,duplicates,name:name.value||undefined});
     }
     function show(plan:Plan){
       current=plan;

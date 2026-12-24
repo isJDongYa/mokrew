@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField, omitUndefined } from '@mokrew/contracts/field-values';
 import type { StructuralChange } from '../ast/structuralChange.js';
 import { isList } from '../spreadsheet/array.js';
 import type { ControlCell } from '../spreadsheet/commandProtocol.js';
@@ -171,6 +172,7 @@ function describeLocalInput(command: SingleEdit) {
 function targetSheetId(command:SingleEdit) {
   if ('sheetId' in command && typeof command.sheetId==='string') return command.sheetId;
   if ('sheet' in command && typeof command.sheet==='string') return command.sheet;
+  return undefined;
 }
 
 // Availability queries may describe only part of a prospective write.
@@ -212,7 +214,7 @@ export function gridExpansionPlan(ast: SpreadsheetSnapshot, command: GridProbe) 
 function prepareGrid(working: EditState, command: SingleEdit, filePath: string, options: TransactionOptions) {
   const {ast}=working;
   const selected=gridExpansionPlan(ast, matchesKind(command,'sheet.setCell','sheet.setTypedCell','sheet.setRange')
-    ? command : {kind:command.kind,sheetId:targetSheetId(command)});
+    ? command : {kind:command.kind,...optionalField('sheetId', targetSheetId(command))});
   if(!selected.length)return working;
   const pagedSheets=[...ast.worksheets.values()].filter(s=>s.pages);
   const cells=selected.reduce((sum,s)=>sum+s.cells.length,0);
@@ -353,7 +355,7 @@ function applyOne(working: EditState, input: SingleEdit, context: OneContext): E
   }
   assertGridBranchEdit(working.ast,input.kind==='sheet.setRange' ? input
     : matchesKind(input,'sheet.moveRange','sheet.moveCell','sheet.copyRange','sheet.copyCell') ? input
-    : {kind:input.kind,sheetId:targetSheetId(input),cell:'cell' in input && typeof input.cell==='string' ? input.cell : undefined});
+    : {kind:input.kind,...optionalField('sheetId', targetSheetId(input)),...optionalField('cell', 'cell' in input && typeof input.cell==='string' ? input.cell : undefined)});
   if (!options.replaying && matchesKind(input,'sheet.setCell','sheet.setTypedCell','sheet.editFormulaGroup')) {
     const formula = 'formula' in input ? input.formula : undefined;
     const text = typeof formula === 'string' ? formula : formula?.text;
@@ -393,8 +395,8 @@ function applyOne(working: EditState, input: SingleEdit, context: OneContext): E
   if (command.kind === 'workbook.recalculate' || command.kind === 'sheet.recalculate') {
     const sheetId = command.kind === 'sheet.recalculate' ? command.sheetId : undefined;
     if (command.kind === 'sheet.recalculate' && !working.ast.worksheets.has(command.sheetId)) throw new Error('找不到工作表');
-    const result = recalculateXlsxAst(working.ast, { sheetId, recentCell: working.recentCell,
-      visibleCell: visibleFormulaCell(working.ast, command) }, options);
+    const result = recalculateXlsxAst(working.ast, omitUndefined({ sheetId, recentCell: working.recentCell,
+      visibleCell: visibleFormulaCell(working.ast, command) }), options);
     // A sheet pass may read foreign precedents, but only the requested
     // sheet has fresh caches. calcCompleted is workbook-wide.
     if (sheetId && working.ast.workbook.calculation?.mode === 'manual' &&
@@ -514,7 +516,7 @@ function applyOne(working: EditState, input: SingleEdit, context: OneContext): E
     ...(targets && changed ? {validationTargets:targets} : {}),
     ...(cellChange?.changed && formCell ? {formCell:true, scalarReplacement:scalarReplacement(cellChange), validationTargets:[{sheet:formCell.sheetId,cell:formCell.cell}]} : {}),
     changedNodeIds: Object.freeze([...nodes,...(cellChange?.changedNodeIds??[])]),
-    structuralChanges: Object.freeze([...nodes.map(nodeId => Object.freeze({ kind: 'property', nodeId, property })),
+    structuralChanges: Object.freeze([...nodes.map(nodeId => Object.freeze({ kind: 'property', nodeId, ...optionalField('property', property) })),
       ...(cellChange?.structuralChanges??[])]),
     inverse: Object.freeze({ kind: 'xlsx.internal.restore', commandKind: command.kind }),
   });
@@ -535,7 +537,7 @@ function runTransaction(initial: EditState, command: SpreadsheetEdit, { filePath
   // A late observation can be rebased through one semantic operation without
   // re-running volatile formulas or changing the reviewed candidate.
   let handleStep:SingleEdit|undefined, handleSteps = 0;
-  options={...options,replaying,mergeReview:planValidation ? mergeReview : undefined};
+  options=omitUndefined({...options,replaying,mergeReview:planValidation ? mergeReview : undefined});
   options.signal?.throwIfAborted();
   if (!replaying && command.kind === 'document.batch') checkCellConditions(initial.ast,command,initial.handles ?? new Map<string, { sheetId: string; cell: string; }>(),options.cellLocator);
   const commands = command.kind === 'document.batch' ? [...validateDocumentBatch(command)] : [command];
@@ -584,7 +586,7 @@ function runTransaction(initial: EditState, command: SpreadsheetEdit, { filePath
       });
       const result = recalculateXlsxAst(working.ast, { ...(recalculateWorkbook ? { automatic:true } : { references }),
         ...(scalarOnly ? {previousScalarAst:initial.ast} : {}),
-        recentCell: working.recentCell, visibleCell: visibleFormulaCell(working.ast, command),
+        ...optionalField('recentCell', working.recentCell), ...optionalField('visibleCell', visibleFormulaCell(working.ast, command)),
         ...(retiredDefinedNames.size ? { retiredDefinedNames } : {}) }, options);
       working = { ...working, ast: result.ast };
       results.push(result);
@@ -673,7 +675,7 @@ function runTransaction(initial: EditState, command: SpreadsheetEdit, { filePath
       const handles = working.handles;
       const sheetSpanChange = matchesKind(nested,'workbook.moveSheet','workbook.copySheet','workbook.importWorksheet','workbook.addSheet')
         && hasXlsxSheetSpans(working.ast);
-      const applied = applyOne(working, nested, { filePath, options, calculateFeed, allocateObjectIdentity });
+      const applied = applyOne(working, nested, { filePath, options, calculateFeed, ...optionalField('allocateObjectIdentity', allocateObjectIdentity) });
       working=applied;
       outcome=applied.result;
       if (sheetSpanChange && outcome.changed) recalculateAll = true;
@@ -875,9 +877,9 @@ function mergeChangeResults(command: SpreadsheetEdit, results: readonly Change[]
       change.metrics ? [change.metrics] : [])) } : {}),
     changedNodeIds: unique(changed.flatMap(({ changedNodeIds = [] }) => changedNodeIds)),
     structuralChanges: Object.freeze(changed.flatMap(({ structuralChanges = [] }) => structuralChanges)),
-    inverse: command.kind === 'document.batch'
+    ...optionalField('inverse', command.kind === 'document.batch'
       ? Object.freeze({ kind: 'document.batch', commands: Object.freeze(changed.map(({ inverse }) => inverse).reverse()) })
-      : changed[0]?.inverse,
+      : changed[0]?.inverse),
   });
 }
 

@@ -16,13 +16,13 @@ export const palettes = {
   dark: {
     ...CORE_THEME_PALETTES.dark, success: '#89b17a', warning: '#d5b06f', danger: '#d27866', info: '#7dcfff',
     focus: CORE_THEME_PALETTES.dark.accent,
-    surface: '#333333', subtle: '#252525', muted: mixHexColors(CORE_THEME_PALETTES.dark.background, CORE_THEME_PALETTES.dark.text, 0.58) as string,
+    surface: '#333333', subtle: '#252525', muted: mixHexColors(CORE_THEME_PALETTES.dark.background, CORE_THEME_PALETTES.dark.text, 0.58),
     shadow: '0 28px 80px rgb(0 0 0 / 0.36)', overlay: 'rgb(0 0 0 / 0.4)',
   },
   light: {
     ...CORE_THEME_PALETTES.light, success: '#1a7f37', warning: '#8a5a00', danger: '#b42318', info: '#0969da',
     focus: '#a45608',
-    surface: '#e2e6eb', subtle: '#f1f3f6', muted: mixHexColors(CORE_THEME_PALETTES.light.background, CORE_THEME_PALETTES.light.text, 0.58) as string,
+    surface: '#e2e6eb', subtle: '#f1f3f6', muted: mixHexColors(CORE_THEME_PALETTES.light.background, CORE_THEME_PALETTES.light.text, 0.58),
     shadow: '0 28px 80px rgb(31 41 55 / 0.22)', overlay: 'rgb(0 0 0 / 0.18)',
   },
 } as const;

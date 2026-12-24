@@ -35,6 +35,7 @@ export function chartExRoot(pkg:Source, target:string|undefined) {
     } catch {
         // Optional ChartEx payloads may have an authored image or chart fallback.
     }
+    return undefined;
 }
 
 // A plain array of clustered columns is drawable from the saved local
@@ -78,7 +79,7 @@ export function chartExCanDraw(root:Node) {
 
 export function chartExChoiceSupport(pkg:Source, partPath:string) {
     let relations:ReturnType<typeof parseRelationships>|undefined;
-    return (choice:Node, requires:{namespace?:string}[])=>{
+    return (choice:Node, requires:{namespace:string|undefined}[])=>{
         if (!requires.some(entry=>entry.namespace===cx)) return true;
         relations??=parseRelationships(pkg,partPath);
         let count=0;

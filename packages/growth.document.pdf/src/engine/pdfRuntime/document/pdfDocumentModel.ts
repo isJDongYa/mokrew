@@ -63,7 +63,7 @@ type DictionaryConflict = NonNullable<ConflictSource['duplicateKeys']>[number] &
 };
 type PageTreeRepair = ReturnType<typeof recoverPdfPageTree>['repairs'][number]['diagnostic'];
 type ModelSeed = Pick<PdfDocumentModel, 'originalBytes' | 'header' | 'xref' | 'trailer' | 'objects' |
-    'objectSources' | 'security' | 'catalog' | 'objectReferences' | 'dictionaryConflicts' | 'sourcePageTreeRepairs'>;
+    'objectSources' | 'security' | 'catalog' | 'objectReferences' | 'dictionaryConflicts'> & { sourcePageTreeRepairs?: PageTreeRepair[] | undefined };
 
 export class PdfDocumentModel {
     originalBytes: Buffer;
@@ -76,7 +76,7 @@ export class PdfDocumentModel {
     security: PdfSecuritySnapshot;
     catalog: PdfDictValue;
     pageTree?: ReturnType<typeof recoverPdfPageTree>;
-    sourcePageTreeRepairs?: PageTreeRepair[];
+    sourcePageTreeRepairs: PageTreeRepair[] | undefined;
     dictionaryConflicts: DictionaryConflict[] = [];
     constructor(buffer: Buffer | ModelSeed, options: PdfDocumentParseOptions & { [isolateZeroOffsets]?: boolean } = {}) {
         if (!Buffer.isBuffer(buffer)) {
@@ -258,7 +258,7 @@ export function applyPdfMutationToDocumentModel(model: PdfDocumentModel, mutatio
         header:model.header,xref:model.xref,trailer,objects,objectSources:new Map(model.objectSources),
         security:model.security,catalog:findPdfCatalog(objects,trailer),
         objectReferences:indexPdfObjectReferences(objects,trailer),dictionaryConflicts:model.dictionaryConflicts,
-        sourcePageTreeRepairs:model.sourcePageTreeRepairs,
+        ...(model.sourcePageTreeRepairs && {sourcePageTreeRepairs: model.sourcePageTreeRepairs}),
     });
     if (original?.get) Object.defineProperty(next,'originalBytes',original);
     if (retainContentLineage) inheritPdfDocumentContentStreams(model, next, mutation);

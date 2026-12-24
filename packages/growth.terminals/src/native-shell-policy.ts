@@ -51,6 +51,7 @@ function safeUtility(files: FileEnvironment, name: string, args: string[]): stri
     : join('/usr/bin', command);
   try { if (files.statSync(path).isFile()) return path }
   catch { return }
+  return undefined;
 }
 
 function psQualifiedName(name: string): string | undefined {

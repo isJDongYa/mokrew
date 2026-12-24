@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import type { OfficeSpreadsheetSheet, OfficeWorkbookPreview, OpaqueSpreadsheetSheet, XlsxWorksheetDrawing, XlsxSharedStringItemModel } from '../spreadsheet/spreadsheetTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
@@ -77,7 +78,7 @@ export function parseWorkbookPreview(entries: OoxmlArchiveEntries, addResource: 
         }
         const worksheetModel: PreviewWorksheet | OpaqueSource | undefined = workbookSheet?.kind === 'worksheet'
             ? parsed.worksheets?.get(workbookSheet.id) ?? parseXlsxWorksheetModel(entries, workbookSheet.id, undefined, {
-                workbook: workbookModel, readXmlPart: parsed.readXmlPart,
+                workbook: workbookModel, ...optionalField('readXmlPart', parsed.readXmlPart),
             })
             : undefined;
         if (worksheetModel?.opaqueSource) {
@@ -112,15 +113,15 @@ export function parseWorkbookPreview(entries: OoxmlArchiveEntries, addResource: 
                 state: workbookSheet?.state ?? getAttribute(sheetNode, 'state') ?? 'visible',
                 sharedStrings,
                 textResources,
-                worksheetModel,
-                background,
-                drawings,
-                kind: workbookSheet?.kind,
-                tabColor,
+                ...optionalField('worksheetModel', worksheetModel),
+                ...optionalField('background', background),
+                ...optionalField('drawings', drawings),
+                ...optionalField('kind', workbookSheet?.kind),
+                ...optionalField('tabColor', tabColor),
                 addResource(path: string) { paths.add(path); return addResource(path); },
-                readXmlPart: parsed.readXmlPart,
+                ...optionalField('readXmlPart', parsed.readXmlPart),
                 conditionalDateSystem: xlsxCalendarSystem(workbookModel),
-                refreshDateSystem: parsed.refreshDisplay ? xlsxCalendarSystem(workbookModel) : undefined,
+                ...optionalField('refreshDateSystem', parsed.refreshDisplay ? xlsxCalendarSystem(workbookModel) : undefined),
                 advancedData: workbookModel.advancedData,
             });
         if (workbookSheet?.kind === 'chartSheet' && source) {
@@ -132,7 +133,7 @@ export function parseWorkbookPreview(entries: OoxmlArchiveEntries, addResource: 
             const margins = parseXlsxPageMargins(firstOoxmlElement(source, namespace, 'pageMargins'));
             const headerFooter = parseXlsxHeaderFooter(firstOoxmlElement(source, namespace, 'headerFooter'), namespace);
             if (pageSetup || margins || headerFooter)
-                projected.printSettings = { pageSetup, margins, headerFooter };
+                projected.printSettings = omitUndefined({ pageSetup, margins, headerFooter });
         }
         sheetResources.set(projected, paths);
         return [projected];
@@ -140,7 +141,7 @@ export function parseWorkbookPreview(entries: OoxmlArchiveEntries, addResource: 
     return {
         sheets,
         identity: workbookModel.identity,
-        documentProperties: workbookModel.documentProperties,
+        ...optionalField('documentProperties', workbookModel.documentProperties),
         views: workbookModel.views,
         customWorkbookViews: workbookModel.customWorkbookViews,
         formulaFunctions: XLSX_FORMULA_FUNCTION_CATALOG,

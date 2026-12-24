@@ -52,6 +52,7 @@ function flateEnd(text:string,start:number) {
             if (length===remaining || !(error instanceof Error) || !('code' in error) || error.code!=='Z_BUF_ERROR') return;
         }
     }
+    return undefined;
 }
 
 function jpegEnd(text:string,start:number) {
@@ -73,6 +74,7 @@ function jpegEnd(text:string,start:number) {
         position+=length;
         scan=marker===0xda;
     }
+    return undefined;
 }
 
 export function findPdfInlineImageBoundary(text: string, start: number, entries: Record<string, unknown>):

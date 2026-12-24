@@ -10,7 +10,7 @@
  */
 import type { createWordReview } from './word-review.js';
 import type { Tab } from '@mokrew/workbench/workbench';
-import { records as list, object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, records as list, object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { element, button } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { mapWordComposition, type WordPositionChange } from '@mokrew/docx-shared/positions';
@@ -80,10 +80,10 @@ export function createWordTyping(context: WordEditingContext, copy: (plain: stri
       const first = blocks[0], last = blocks.at(-1);
       if (!first || !last || first.id !== input.range.start.paragraphId
         || blocks.some(block => block.type !== 'paragraph' || block.parentContentControlId || !isWordTextEditable(list(block.runs)))) return;
-      input = { ...input, targetRange: undefined, range: {
+      input = omitUndefined({ ...input, targetRange: undefined, range: {
         start: { paragraphId: text(first.id), offset: 0 },
         end: { paragraphId: text(last.id), offset: text(last.text).length },
-      } };
+      } });
       context.formatBar?.();
     }
     const canType = () => wordEditable() || context.formsProtected() && wordControlParagraphs.has(input.range.start.paragraphId);
@@ -128,7 +128,7 @@ export function createWordTyping(context: WordEditingContext, copy: (plain: stri
       }
       const before = confirmedRange ?? (original || unchanged ? input.range : previous?.range);
       const edit = before && planWordPaperEdit({
-        app, word:context.model, paragraphs, typing:wordTyping, storyActive:context.inStory,
+        app, word:context.model, paragraphs, ...optionalField('typing', wordTyping), storyActive:context.inStory,
         inTable:!!wordTarget.table, markup:context.review.mode==='markup', overtype,
       }, input, before, original ? input.targetRange : undefined);
       if (!edit || !before) return;
@@ -139,7 +139,7 @@ export function createWordTyping(context: WordEditingContext, copy: (plain: stri
         canRestore: () => interaction === interactionId && documentRoot.contains(window.document.activeElement),
         committed: revision => {
           const editedParagraph = edit.command.kind === 'word.editTextSelection' ? before.start.paragraphId : undefined;
-          paperReceipt = { revision, interaction, range: edit.after, editedParagraph };
+          paperReceipt = { revision, interaction, range: edit.after, ...optionalField('editedParagraph', editedParagraph) };
           if (wordTyping && interaction === interactionId) {
             wordTyping = { ...edit.after.start, format: wordTyping.format };
             context.scheduleRibbon();

@@ -10,7 +10,7 @@
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
 
-type Fields = Record<string, unknown>;
+type Protection = NonNullable<import('@mokrew/document/opc/ooxml/index').OfficeWordDocumentSettings['documentProtection']>;
 const algorithms = new Map([['SHA-1','sha1'],['SHA-256','sha256'],['SHA-384','sha384'],['SHA-512','sha512']]);
 const legacy = new Map([[4,'SHA-1'],[12,'SHA-256'],[13,'SHA-384'],[14,'SHA-512']]);
 
@@ -18,13 +18,14 @@ function encoded(value: unknown): Buffer | undefined {
   if (typeof value !== 'string' || !value || value.length > 512) return;
   const bytes = Buffer.from(value,'base64');
   if (bytes.toString('base64') === value) return bytes;
+  return undefined;
 }
 
 // Edit restrictions are independent of file encryption. Only a single salted
 // digest crosses the renderer boundary. Verify against the current AST, never
 // a verifier, algorithm or cost supplied by the command.
-export function canStopWordRestriction(protection: Fields, command: Fields): boolean {
-  if (['hashValue','hash','saltValue','salt','algorithmName','cryptAlgorithmSid','spinCount','cryptSpinCount']
+export function canStopWordRestriction(protection: Protection, command: import('./wordTypes.js').WordDocumentEditCommand): boolean {
+  if ((['hashValue','hash','saltValue','salt','algorithmName','cryptAlgorithmSid','spinCount','cryptSpinCount'] as const)
     .every(key=>protection[key] === undefined)) return true;
   if (command.kind !== 'word.setDocumentProtection' || command.protection !== null) return false;
   const modern = protection.hashValue !== undefined;

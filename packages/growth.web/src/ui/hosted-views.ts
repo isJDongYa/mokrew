@@ -420,7 +420,7 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
       { label: app.tr('upload'), icon: 'upload', run: () => {
         const workspace = tab.workspaceId;
         const selector = input(app.tr('selector'), 'input[type=file]');
-        openPathPicker(app, { kind: 'file', title: app.tr('pickerFile'), accept: app.tr('upload'), workspace,
+        openPathPicker(app, { kind: 'file', title: app.tr('pickerFile'), accept: app.tr('upload'), ...(workspace !== undefined && { workspace }),
           extra: field(app.tr('selector'), selector),
           confirm: ([path]) => api('browser.upload', { id, workspace, path, selector: selector.value }),
           accepted: update });
@@ -450,7 +450,8 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
       tabButton.tabIndex = active ? 0 : -1;
       tabButton.replaceChildren(icon('globe'), element('span', 'browser-tab-name', name));
       tabButton.addEventListener('keydown', event => {
-        const position = ({ ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: entries.length - 1 } as Record<string, number>)[event.key];
+        const positions: Record<string, number> = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: entries.length - 1 };
+        const position = positions[event.key];
         if (position === undefined) return;
         event.preventDefault();
         remember(entries[(position + entries.length) % entries.length]?.id);

@@ -14,7 +14,7 @@ import { decorativeExtensionUri } from '../presentation/decorativeObjects.js';
 import { drawingModificationMarker } from '../presentation/drawingModificationId.js';
 import { pictureExtension } from '../presentation/pictureResources.js';
 import { MEDIA_EXTENSION_URI, MEDIA_NARRATION_URI, PPTX_MEDIA_TRACK_EXTENSION } from '../presentation/editorConstants.js';
-import { drawingExtensionRule } from './drawingExtensions.js';
+import { drawingExtensionRule, type DrawingNode } from './drawingExtensions.js';
 import { drawingDesignSites } from './designMetadata.js';
 import { drawingPartSites } from './drawingContent.js';
 
@@ -59,7 +59,7 @@ function registered(shape: Element, host: Element, list: Element, slot: Element,
     if (target === 'grpSp' && name === 'isCanvas' && leaf) {
       const graphic = childOoxmlElements(shape, type, 'graphic')[0];
       const data = graphic && childOoxmlElements(graphic, type, 'graphicData')[0];
-      return !!data && drawingPartSites(data as Parameters<typeof drawingPartSites>[0]).some(site => site.remove === slot);
+      return !!data && drawingPartSites(data).some(site => site.remove === slot);
     }
     if (host.name.namespaceUri === type && target === 'blip') {
       if (name === 'imgProps') return pictureExtension(host, 'photo') === child;
@@ -84,10 +84,10 @@ function registered(shape: Element, host: Element, list: Element, slot: Element,
   return false;
 }
 
-export function* unregisteredDrawingPayloads<T extends Element>(shape: T, host: T, list: T): Iterable<T, void, void> {
+export function* unregisteredDrawingPayloads(shape: Element, host: Element, list: Element): Iterable<DrawingNode, void, void> {
   for (const slot of childOoxmlElements(list)) {
-    if (slot.name.localName !== 'ext') { yield slot as T & typeof slot; continue; }
+    if (slot.name.localName !== 'ext') { yield slot; continue; }
     for (const child of childOoxmlElements(slot))
-      if (!registered(shape, host, list, slot, child)) yield child as T & typeof child;
+      if (!registered(shape, host, list, slot, child)) yield child;
   }
 }

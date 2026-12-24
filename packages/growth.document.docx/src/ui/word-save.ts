@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { readExtension, readTarget, readSaved } from './word-action-results.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -52,7 +53,7 @@ export async function wordTabDestination(app: Workbench, scope: SaveScope,
 export function saveWordAs(app: Workbench, scope: SaveScope,
     destination: NonNullable<ReturnType<typeof wordSaveDestination>>, accepted: () => void | Promise<void>) {
   const { name, path, extension } = destination;
-  app.saveDocumentAs(scope, { name, path, format: 'docx' }, accepted, {
+  app.saveDocumentAs(scope, { name, ...optionalField('path', path), format: 'docx' }, accepted, {
     async write(selected) {
       const path = extensionPattern.test(selected) ? selected : selected + extension;
       const replaceWordTarget = await app.api(

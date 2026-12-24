@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { choice, flag, list, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { fuzzyName } from '@mokrew/contracts/paths';
 import type { PathSuggestions } from '@mokrew/contracts/paths';
@@ -83,12 +84,12 @@ function skillsFor(skills: SkillItem[], query: string): ReferenceCandidate[] {
     if (!scores.length) return [];
     return [{ skill, score: Math.min(...scores) }];
   }).sort((a, b) => a.score - b.score || a.skill.name.localeCompare(b.skill.name)).slice(0, 80)
-    .map(({ skill }) => ({ id: skill.id, name: skill.name, detail: skill.description,
+    .map(({ skill }) => ({ id: skill.id, name: skill.name, ...optionalField('detail', skill.description),
       value: { kind: 'skill', id: skill.id, name: skill.name } }));
 }
 
 export class ComposerReferences {
-  private source?: Source;
+  private source: Source | undefined;
   private group = '';
   private key = '';
   private scope: Scope = 'workspace';
@@ -196,7 +197,7 @@ export class ComposerReferences {
         this.shownScope = result.scope;
         this.limited = Boolean(result.limited);
         this.items = result.entries.map(({ name, path, kind, detail, workspaceId }) => ({
-          id: path, name, detail, value: { kind, name, path, workspaceId },
+          id: path, name, detail, value: { kind, name, path, ...(workspaceId !== undefined && { workspaceId }) },
         }));
       }
     } catch {

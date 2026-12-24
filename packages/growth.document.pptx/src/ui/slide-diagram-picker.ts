@@ -174,7 +174,7 @@ export function openSlideDiagramPicker(tools:OfficeTools, anchor:HTMLElement, pi
     }
     choose(itemAt(choices, 0));
   }
-  const all={kind:'all',group:['全部','All'] as Caption};
+  const all = { kind: 'all', group: ['全部','All'] } as const;
   for(const {kind,group} of [all,...entries]) {
     const choice=button(title(group),()=>filter(kind),undefined,'pptx-diagram-category');
     choice.dataset.diagramCategory=kind;

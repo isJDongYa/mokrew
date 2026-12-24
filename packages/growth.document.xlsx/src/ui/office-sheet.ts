@@ -10,7 +10,7 @@
  */
 import { readOutlineGroups } from './sheet-action-results.js';
 import { readSheetLayout, readGridTypeface } from './sheet-grid-results.js';
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { readPathListing } from '@mokrew/contracts/action-results';
 import { isStringList } from './sheet-inputs.js';
 import { worksheetScreen, worksheetSplitAt } from './sheet-screen.js';
@@ -217,7 +217,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     return sheetSelectionStyle(selection,protection,changes);
   };
   const dispatch = (fields: Fields | undefined) => { if (fields) tools.app.act(() => tools.dispatch(fields)) };
-  const field = (id: string, label: Caption, value = '', type = 'text', options?: readonly OfficeOption[]) => ({ id, label, value, type, options });
+  const field = (id: string, label: Caption, value = '', type = 'text', options?: readonly OfficeOption[]) => ({ id, label, value, type, ...(options && { options }) });
   function sort(anchor:HTMLElement,mode:'quick'|'dialog'|'range'|'levels',order='ascending'):void {
     const selection=selected();
     if(!selection||(selection.ranges?.length??1)!==1||!canSort)return;
@@ -266,7 +266,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
           const restore=Boolean(saved.reference===sortingRange||saved.reference===body)&&!saved.columnSort;
           const firstCondition=records(saved.conditions)[0];
           const remembered=restore&&firstCondition&&sheetRange(stringValue(firstCondition.reference));
-          openSheetSort(tools.app,{sheetId:selection.sheet,range:sortingRange,tableId,headers,saved:restore?saved:{},preview:formulaTools.previewSort,
+          openSheetSort(tools.app,{sheetId:selection.sheet,range:sortingRange,...optionalField('tableId', tableId),headers,saved:restore?saved:{},preview:formulaTools.previewSort,
             hasHeader:structured?hasHeader:remembered?remembered.start.row>bounds.start.row:mode==='levels'||hasHeader,
             palette:(column,hasHeader)=>view.sheetData('selection-sort',{sheet:selection.sheet,palette:true,range:sortingRange,column,hasHeader}),
             dispatch:commit});
@@ -278,8 +278,8 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
           field('order', ['顺序', 'Order'], 'ascending', 'text', [['ascending', ['升序', 'Ascending']], ['descending', ['降序', 'Descending']]]),
           field('header', ['首行为标题', 'Header row'], bounds && bounds.end.row > bounds.start.row ? 'yes' : 'no', 'text', yesNo),
         ];
-        tools.app.form(position, fields.map(spec => ({ ...spec, label: tools.label(spec.label),
-          options: spec.options?.map(([value, caption]) => ({ value, label: tools.label(caption) })),
+        tools.app.form(position, fields.map(({ options, ...spec }) => ({ ...spec, label: tools.label(spec.label),
+          ...(options && { options: options.map(([value, caption]) => ({ value, label: tools.label(caption) })) }),
         })), values => tools.dispatch({ kind: 'sheet.sortRange', sheetId: selection.sheet, range: values.range,
           keys: [{ column: Number(values.column), order: values.order }], hasHeader: values.header === 'yes' }));
       };
@@ -373,7 +373,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     const previousColumn = column > 1 ? sheetColumn(column - 1) : '';
     const option = (caption: Caption, r: number, c: number) => {
       const selected = frozen && (numeric(pane.xSplit) || 0) === c - 1 && (numeric(pane.ySplit) || 0) === r - 1;
-      return { ...paneOption(caption, [r, c]), checked: selected || undefined };
+      return { ...paneOption(caption, [r, c]), ...(selected && {checked:true}) };
     };
     const firstColumn = option(['冻结首列','Freeze first column'], 1, 2);
     const headerCommand = option(['冻结表头','Freeze header'], header+1, 1);
@@ -463,8 +463,8 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       const placementFields = [field('at',['放置位置','Place at'],selection.cell),
         field('width',['宽度（像素）','Width (px)'],String(width),'number'),
         field('height',['高度（像素）','Height (px)'],String(height),'number')];
-      tools.app.form(control.getBoundingClientRect(),[...fields,...placementFields].map(item => ({ ...item,label:tools.label(item.label),
-        options:item.options?.map(([value,label])=>({value,label:tools.label(label)})),
+      tools.app.form(control.getBoundingClientRect(),[...fields,...placementFields].map(({ options, ...item }) => ({ ...item,label:tools.label(item.label),
+        ...(options && { options: options.map(([value, caption]) => ({ value, label: tools.label(caption) })) }),
       })),({at,width,height,...values}) => {
         const from=sheetAddress((at??'').trim().toUpperCase());
         if(!from||!(Number(width)>0&&Number(height)>0))throw new Error(tools.label(['请检查放置位置与尺寸。','Check location and size.']));
@@ -535,7 +535,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       more.append(element('span','',tools.label(['其他数字格式…','More number formats…'])));panel.append(more);
       const controls=[...buttons.map(entry=>entry.item),more];
       panel.addEventListener('keydown',event=>{
-        const index=controls.indexOf(document.activeElement as HTMLButtonElement);
+        const index=controls.findIndex(item=>item===document.activeElement);
         const next=event.key==='ArrowUp'?Math.max(0,index-1):event.key==='ArrowDown'?Math.min(controls.length-1,index+1):
           event.key==='Home'?0:event.key==='End'?controls.length-1:undefined;
         if(next===undefined)return;
@@ -1093,7 +1093,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       label:label('插入图表','Insert chart'),icon:'chart-column',disabled:!safe||sheetProtected||!selection.range.includes(':'),
       run:()=>{if(current())quickChart('bar',['插入图表','Insert chart'],'chart-column',true).click()},
     }];
-    return {table:tableItems,ordinary,
+    return {...optionalField('table', tableItems),...optionalField('ordinary', ordinary),
       choose:{label:label('从下拉列表中选择','Pick from drop-down list'),disabled:!safe||selection.cell!==selection.range,run:pickText},
       commands:[
         {label:label('插入批注','Insert comment'),separated:true,shortcut:'⇧F2',icon:'message-square-plus',disabled:!canAnnotate,
@@ -1279,7 +1279,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     const choices=tools.menu(['分列选项','Text to columns options'],'chevron-down',[
       {label:tools.label(['分列','Text to columns']),icon:'columns-2',disabled,run:()=>launch('split',main)},
       {label:tools.label(['智能分列','Smart text to columns']),icon:'scan-text',disabled,run:()=>launch('smartSplit',main)},
-      {...advancedSplit,disabled:disabled||advancedSplit.disabled},
+      {...advancedSplit,...optionalField('disabled', disabled||advancedSplit.disabled)},
     ]);
     choices.disabled=disabled;
     return dataSplit(main,choices);
@@ -1288,7 +1288,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
   const fileLinks=sheetFileLinks(tools,selected,formulaTools.read,rangeTools.batch,next=>{
     let directory='';
     openPathPicker(tools.app,{kind:'directory',title:tools.label(['选择文件夹','Choose folder']),
-      workspace:view.localData.scope.workspace,accept:tools.app.tr('confirm'),
+      ...optionalField('workspace', view.localData.scope.workspace),accept:tools.app.tr('confirm'),
       confirm:async paths=>{directory=paths[0]??''},accepted:()=>{if(directory)next(directory)}});
   },path=>tools.app.api('workspace.browse',{workspace:view.localData.scope.workspace,path,skipSymbolicLinks:true}).then(readPathListing));
   const blankRows=sheetBlankRows(tools,selected,formulaTools.read,rangeTools.batch);
@@ -1315,8 +1315,12 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
           ...(!target?.visibleRange ? [{value:'all',label:tools.label(['所有单元格','All cells'])}] : []),
           {value:'visible',label:tools.label(['仅可见单元格','Visible cells only'])},
         ]},
-      ], values=>fillSelection({mode:values.mode as SheetFillEdit['mode'],step:Number(values.step),unit:values.unit,
-        visibleOnly:values.visibility==='visible'})),{disabled:!target || (target.ranges?.length ?? 1)>1 && !target.visibleRange});
+      ], values=>{
+        const mode=values.mode;
+        if(mode!=='linear' && mode!=='growth' && mode!=='date' && mode!=='repeat') return;
+        return fillSelection({mode,step:Number(values.step),...optionalField('unit', values.unit),
+        visibleOnly:values.visibility==='visible'});
+      }),{disabled:!target || (target.ranges?.length ?? 1)>1 && !target.visibleRange});
   const fills=seriesTools({tools,selected,grouped:formulaTools.groupedSheets,read:formulaTools.read});
   const directionFill=()=>{
     const directions=([
@@ -1327,7 +1331,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
         (direction==='down'&&last.row===1)||(direction==='right'&&last.column===1)||
         (direction==='up'&&first.row===1048576)||(direction==='left'&&first.column===16384);
       return {label:tools.label(caption),icon:'arrow-'+direction,
-        shortcut:direction==='down'?'⌘D':direction==='right'?'⌘R':undefined,disabled,
+        ...optionalField('shortcut', direction==='down'?'⌘D':direction==='right'?'⌘R':undefined),disabled,
         run:()=>tools.app.act(()=>fillSelection({mode:'direction',direction,visibleOnly:!!target?.visibleRange||!!filterRef}))};
     });
     const grouped=formulaTools.groupedSheets().filter(id=>id!==sheetId);
@@ -1433,9 +1437,9 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
           ...(number?{min:Number(values.min),max:Number(values.max),step:Number(values.step)}:{}),
           ...(list||number?{value:Number(values.value)}:{})});
       const settings=tools.form(['控件属性','Control properties'],'settings',fields,change);
-      const open=change?(anchor:HTMLElement)=>tools.app.form(anchor.getBoundingClientRect(),fields.map(spec=>({
-        ...spec,label:tools.label(spec.label),step:spec.type==='number'?'any':undefined,
-        options:spec.options?.map(([value,caption])=>({value,label:tools.label(caption)})),
+      const open=change?(anchor:HTMLElement)=>tools.app.form(anchor.getBoundingClientRect(),fields.map(({ options, ...spec })=>({
+        ...spec,label:tools.label(spec.label),...(spec.type==='number' && {step:'any'}),
+        ...(options && { options: options.map(([value, caption]) => ({ value, label: tools.label(caption) })) }),
       })),v=>tools.dispatch(change(v))):undefined;
       return {type,settings,open};
   })();
@@ -1495,7 +1499,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       tools.group(['样式','Styles'],tableStyles,tools.rows([
         sheetFormatPicker(tools,{caption:['单元格样式','Cell style'],value:stringValue(style.namedStyle),choices:styleOptions,
           mixed:mixedStyle('namedStyle'),gallery:true,preview:palette.preview,
-          apply:styleCommand({}) && styleOptions.length ? value=>dispatch(styleCommand({namedStyle:value})) : undefined}),
+          ...optionalField('apply', styleCommand({}) && styleOptions.length ? (value:string)=>dispatch(styleCommand({namedStyle:value})) : undefined)}),
       ], [
         conditions(),
         tools.form(['交替行色', 'Alternating row colors'], 'rows-3', [field('color', ['行填充颜色', 'Row fill color'], '#e6eff7', 'color')],
@@ -1737,7 +1741,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       tools.group(['工作表视图','Worksheet view'],
         tools.action(['分页预览','Page break preview'],'separator-horizontal',()=>formulaTools.viewMode('breaks')),
         tools.action(['显示分页符','Show page breaks'],'between-horizontal-start',a=>{formulaTools.viewMode('lines');a.setAttribute('aria-pressed',String(formulaTools.showLines()))},
-          {pressed:formulaTools.showLines(),disabled:formulaTools.drawingGrid()?.hasAttribute('data-page-preview')})),
+          {pressed:formulaTools.showLines(),...optionalField('disabled', formulaTools.drawingGrid()?.hasAttribute('data-page-preview'))})),
       tools.group(['主题','Themes'],themes),
       tools.group(['背景','Background'],tools.action(['背景图片','Sheet background image'],'image',
         control=>view.file(['选择工作表背景图','Choose worksheet background image'],control,['png','jpg','jpeg','gif'],
@@ -1908,7 +1912,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       tools.group(['校对','Proofing'],
         tools.action(['校对','Proofing'],'book-check',anchor=>openProofTools(tools.app,anchor,all=>{
           const selection=selected();
-          if(selection)dataTool('spelling',anchor,all?{...selection,ranges:undefined,range:'A1:XFD1048576'}:selection);
+          if(selection)dataTool('spelling',anchor,all?omitUndefined({...selection,ranges:undefined,range:'A1:XFD1048576'}):selection);
         }),{disabled:!sheetId||!window.mokrew?.checkSpelling}),spelling()),
       tools.group(['共享','Share'],tools.action(['分享单元格范围','Share cell range'],'share-2',anchor=>{
         const selection=selected();
@@ -2162,7 +2166,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     const seriesField = (series: Fields[]) => field('series', ['数据系列', 'Series'], String(numeric(drawing.seriesIndex??series[0]?.index)), 'text', seriesOptions(series));
     const numberOrAuto = (value: string | undefined) => value?.trim() ? Number(value) : null;
     const legend = stringValue(object(chart.legend).position);
-    const legendOption = ({ bottom: 'b', top: 't', left: 'l', right: 'r' } as Record<string, string>)[legend] ?? 'none';
+    const legendOption = ({ bottom: 'b', top: 't', left: 'l', right: 'r' })[legend] ?? 'none';
     const firstLabels = object(chartSeries[0]?.dataLabels);
     const priorError = records(chartSeries[0]?.errorBars).find(error => error.type === 'fixedVal' && error.direction === 'y');
     const nextChartSheetName=()=>{

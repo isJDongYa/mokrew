@@ -8,12 +8,12 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type {
   WordAstContext, WordCommand, WordDocumentEditCommand, WordFieldTarget, WordMathExpressionEdit, WordPartChanges,
   WordTextRunEdit,
 } from '../../wordTypes.js';
-import type { OoxmlXmlAttribute, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent, OoxmlXmlText } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlXmlAttribute, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
 import { createOfficeMath } from '@mokrew/document/opc/ooxml/office-math';
 import { reidentifyWordText } from './wordIdentifiers.js';
 import { extendedSymbol, setExtendedSymbol } from '../../wordExtendedSymbol.js';
@@ -577,7 +577,7 @@ function updateWordSymbol(context: WordAstContext, command: Extract<WordDocument
         if (!parent) throw new Error('DOCX symbol run is detached');
         const properties = directWordChild(run,'rPr');
         const section = (children: OoxmlXmlNode[]) => {
-            const nodes = (children as OoxmlXmlElement[]).filter((child: OoxmlXmlElement) => child !== properties);
+            const nodes = children.filter(child => child !== properties);
             return nodes.length ? [cloneWordElement(run,properties ? [cloneOoxmlNode(properties),...nodes] : nodes)] : [];
         };
         parent.children.splice(parent.children.indexOf(run),1,
@@ -592,13 +592,15 @@ function updateWordSymbol(context: WordAstContext, command: Extract<WordDocument
         setOoxmlAttribute(target, wordName(context, 'font'), symbol.fontFamily);
         setOoxmlAttribute(target, wordName(context, 'char'), symbol.hex);
     } else if (isWord(target,'t') && symbol.codePoint > 0xffff) {
-        const marker = wordSupplementarySymbolMarker(target, target.children.map(c => (c as OoxmlXmlText).value ?? '').join(''));
+        const marker = wordSupplementarySymbolMarker(target, target.children.map(c => 'value' in c ? c.value : '').join(''));
         if (!marker) throw new Error('Expected a DOCX supplementary symbol marker');
         setOoxmlAttribute(target, marker.name, symbol.hex);
         target.children = [{ kind:'text', value:String.fromCodePoint(symbol.codePoint) }];
     } else {
         const replacement=createWordSymbolRun(context,symbol);
-        run.children[run.children.indexOf(target)]=directWordChild(replacement,symbol.codePoint>0xffff?'t':'sym') as OoxmlXmlNode;
+        const symbolNode=directWordChild(replacement,symbol.codePoint>0xffff?'t':'sym');
+        if (!symbolNode) throw new Error('Expected a DOCX symbol run');
+        run.children[run.children.indexOf(target)]=symbolNode;
     }
     setWordSymbolRunFont(context, run, symbol.fontFamily);
     if (symbol.codePoint>0xffff) {
@@ -660,7 +662,7 @@ function requireWordSymbolAtOffset(context: WordAstContext, paragraph: OoxmlXmlE
         if (isWord(node,'t') && cursor===offset && wordVisibleTextLength(node)===2) {
             const run=findParent(context.root,node);
             const props=run&&directWordChild(run,'rPr');
-            const text = node.children.map(c => (c as OoxmlXmlText).value ?? '').join('');
+            const text = node.children.map(c => 'value' in c ? c.value : '').join('');
             if (props && childOoxmlElements(run).length === 2 && wordSupplementarySymbolMarker(node,text)) {
                 result=node;
                 return;
@@ -745,17 +747,17 @@ function insertWordMath(context: WordAstContext, command: Extract<WordDocumentEd
     if(moving){
         const source=requireParagraph(context,command.paragraphId);
         native=editableWordMathRoot(context,command.paragraphId,command.ordinal);
-        if(hasWordMathRevision(native)||!source.children.includes(native as OoxmlXmlNode))throw new Error('Only independent body equations may be moved');
+        if(hasWordMathRevision(native)||!source.children.includes(native))throw new Error('Only independent body equations may be moved');
         number=matchingEquationNumber(context,source,native)?.node;
         if(number){
             if(source===paragraph){
-                const prefix=source.children.slice(0,source.children.indexOf(native as OoxmlXmlNode));
+                const prefix=source.children.slice(0,source.children.indexOf(native));
                 const start=wordVisibleTextLength({...source,children:prefix});
                 if(offsetAfterMove>start)offsetAfterMove=Math.max(start,offsetAfterMove-wordVisibleTextLength(number));
             }
             removeNode(source,number);
         }
-        removeNode(source,native as OoxmlXmlNode);
+        removeNode(source,native);
     }
     const offset = validatedTextOffset(offsetAfterMove, wordVisibleTextLength(paragraph), 'offset');
     const split = splitWordChildrenAtOffset(context, paragraph.children, offset);
@@ -766,7 +768,7 @@ function insertWordMath(context: WordAstContext, command: Extract<WordDocumentEd
         expression,
         ...(number?[number]:[]),
         ...split.after,
-    ]) as OoxmlXmlNode[];
+    ]);
     if(number)refreshEquationNumbers(context);
 }
 
@@ -778,7 +780,7 @@ function editableWordMathRoot(context: WordAstContext, paragraphId: string, ordi
     const root = wordMathRoots(paragraph)[ordinal];
     if (!root)
         throw new Error('DOCX equation was not found in the source paragraph');
-    for (let ancestor: OoxmlXmlElement | undefined = root; ancestor && ancestor !== paragraph; ancestor = findParent(paragraph, ancestor as OoxmlXmlNode)) {
+    for (let ancestor: OoxmlXmlElement | undefined = root; ancestor && ancestor !== paragraph; ancestor = findParent(paragraph, ancestor)) {
         if (wordRevisionContainerKind(ancestor))
             throw new Error('Resolve the equation revision before changing its content');
     }
@@ -796,7 +798,7 @@ function updateWordMathSlot(context: WordAstContext, command: WordCommand<'word.
     if(command.kind==='word.toggleMathNumber'){
         const paragraph=requireParagraph(context,command.paragraphId);
         const root=editableWordMathRoot(context,command.paragraphId,command.ordinal);
-        const index=paragraph.children.indexOf(root as OoxmlXmlNode);
+        const index=paragraph.children.indexOf(root);
         if(index<0||hasWordMathRevision(root))throw new Error('Select an editable body equation');
         const previous=matchingEquationNumber(context,paragraph,root);
         if(previous)removeNode(paragraph,previous.node);
@@ -816,7 +818,7 @@ function updateWordMathSlot(context: WordAstContext, command: WordCommand<'word.
                 let props=directWordChild(node,'rPr');
                 if(!props){
                     props=wordElement(context,'rPr');
-                    const first=node.children.find(c=>(c as OoxmlXmlElement).name?.localName==='t');
+                    const first=node.children.find(c=>c.kind==='element' && c.name.localName==='t');
                     node.children.splice(first ? node.children.indexOf(first):node.children.length,0,props);
                 }
                 const fonts=ensureWordChild(context,props,'rFonts',directWordChild(props,'rStyle')?1:0);
@@ -1236,7 +1238,7 @@ function removeWordCommentAnchors(parent: OoxmlXmlParent, wordNamespace: string,
                 || child.name.localName === 'commentReference')
             && getOoxmlAttribute(child, wordNamespace, 'id') === id;
         const emptyReferenceRun = containedTargetReference
-            && (child.children as OoxmlXmlElement[]).every((node: OoxmlXmlElement) => node.kind === 'element'
+            && child.children.every(node => node.kind === 'element'
                 && node.name.namespaceUri === wordNamespace
                 && node.name.localName === 'rPr');
         if (isAnchor || emptyReferenceRun)
@@ -1438,8 +1440,8 @@ function moveWordText(context: WordAstContext, command: Extract<WordDocumentEdit
         return;
     }
     const { author, date } = validatedRevisionMetadata({
-        author: command.revisionAuthor,
-        date: command.revisionDate,
+        ...optionalField('author', command.revisionAuthor),
+        ...optionalField('date', command.revisionDate),
     });
     const usedIds = usedWordRevisionIds(context);
     const nextId = () => {
@@ -1550,8 +1552,8 @@ function moveWordParagraphs(context: WordAstContext, command: Extract<WordDocume
         }
     }
     const { author, date } = validatedRevisionMetadata({
-        author: command.revisionAuthor,
-        date: command.revisionDate,
+        ...optionalField('author', command.revisionAuthor),
+        ...optionalField('date', command.revisionDate),
     });
     const usedIds = usedWordRevisionIds(context);
     const nextId = () => {

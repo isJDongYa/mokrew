@@ -8,8 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import {parseXlsxCellRangeReference} from '../spreadsheet/cellReference.js';
-import {xlsxIsoDateSerial} from '../spreadsheet/dateSerial.js';
+import {xlsxIsoDateSerial,type XlsxDateSystem} from '../spreadsheet/dateSerial.js';
 import {conditionalMatches} from './conditionalView.js';
 import {orderedVisualValues} from '../spreadsheet/cellPresentation.js';
 
@@ -22,15 +23,16 @@ type Rule = import('../spreadsheet/cellPresentation.js').Rule;
 type Sheet = {cells:readonly Cell[];conditionalFormattingRules?:readonly Rule[]};
 type Threshold = {columnId:number;kind:'top10'|'dynamic';criteria:Criteria};
 
-function numeric(cell:Cell,system:string) {
+function numeric(cell:Cell,system:XlsxDateSystem) {
   const content=cell.content;
   if(content?.kind==='number'&&typeof content.value==='number')return content.value;
   if(content?.kind==='date'&&content.iso)return xlsxIsoDateSerial(content.iso,system);
+  return undefined;
 }
 
 // A date is supplied by the caller so a saved command and its replay always
 // describe the same interval, including at midnight and across time zones.
-function interval(type:string,asOf:string,system:string) {
+function interval(type:string,asOf:string,system:XlsxDateSystem) {
   const date=new Date(asOf+'T00:00:00Z');
   if(!/^\d{4}-\d{2}-\d{2}$/u.test(asOf)||!Number.isFinite(date.getTime())||
       date.toISOString().slice(0,10)!==asOf)
@@ -56,7 +58,7 @@ function interval(type:string,asOf:string,system:string) {
     valueIso:from+'T00:00:00',maximumValueIso:to+'T00:00:00'};
 }
 
-function refresh(criteria:Criteria,values:number[],asOf:string,system:string,strict:boolean):Criteria {
+function refresh(criteria:Criteria,values:number[],asOf:string,system:XlsxDateSystem,strict:boolean):Criteria {
   if(criteria.kind==='top10'){
     const requested=criteria.value;
     const size=criteria.percent?Math.max(1,Math.floor(values.length*requested/100)):Math.floor(requested);
@@ -64,7 +66,7 @@ function refresh(criteria:Criteria,values:number[],asOf:string,system:string,str
     const rank=Math.min(size,sorted.length);
     const {filterValue:prior,...other}=criteria;
     if(!rank)return other;
-    return {...other,filterValue:sorted[criteria.top?sorted.length-rank:rank-1]};
+    return {...other,...optionalField('filterValue', sorted[criteria.top?sorted.length-rank:rank-1])};
   }
   const type=criteria.type;
   if(type==='null'||/^[QM]\d+$/u.test(type))return {kind:criteria.kind,type};
@@ -73,7 +75,7 @@ function refresh(criteria:Criteria,values:number[],asOf:string,system:string,str
     if(!values.length)return other;
     // Dividing every addend first puts six identical ones below one. Keep
     // exact ties, and scale the sum only when the raw total overflows.
-    if(values.every(n=>n===values[0]))return {...other,value:values[0]};
+    if(values.every(n=>n===values[0]))return {...other,...optionalField('value', values[0])};
     const total=values.reduce((a,b)=>a+b,0);
     const scale=Number.isFinite(total)?1:values.reduce((a,b)=>Math.max(a,Math.abs(b)),0);
     const mean=Number.isFinite(total)?total/values.length:values.reduce((a,b)=>a+b/scale,0)/values.length*scale;
@@ -87,7 +89,7 @@ function refresh(criteria:Criteria,values:number[],asOf:string,system:string,str
     ...(iso&&{valueIso:bounds.valueIso,maximumValueIso:bounds.maximumValueIso})};
 }
 
-export function refreshedFilter<F extends Filter>(sheet:Sheet,filter:F,asOf:string|undefined,system:string,strict=false) {
+export function refreshedFilter<F extends Filter>(sheet:Sheet,filter:F,asOf:string|undefined,system:XlsxDateSystem,strict=false) {
   if(!filter.reference)throw new Error('Missing XLSX filter reference');
   const {start,end}=parseXlsxCellRangeReference(filter.reference);
   const changes:Threshold[]=[];
@@ -116,7 +118,7 @@ export function refreshedFilter<F extends Filter>(sheet:Sheet,filter:F,asOf:stri
 // Match the renderer's rule order, stopIfTrue and complete visual range.
 // Read-only aggregate callers have no workbook AST. Never start a nested
 // formula calculation from that path.
-export function filterIconReader(sheet:Sheet,system:string,ast?:Parameters<typeof conditionalMatches>[0]) {
+export function filterIconReader(sheet:Sheet,system:XlsxDateSystem,ast?:Parameters<typeof conditionalMatches>[0]) {
   if(!ast&&sheet.conditionalFormattingRules?.some(rule=>rule.stopIfTrue||rule.visual?.thresholds?.some(t=>t.type==='formula')))
     return ()=>undefined;
   const context=ast??{sharedStrings:[]};

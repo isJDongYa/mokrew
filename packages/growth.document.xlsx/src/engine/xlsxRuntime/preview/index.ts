@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { createOpcDocumentPreview } from '@mokrew/document/opc/projection/documentPreview';
 import { freezeXlsxTree } from '../ast/workbookAst.js';
@@ -33,7 +34,7 @@ export function parseXlsxPreviewArchive(filePath: string, entries: OoxmlArchiveE
     filePath,
     format: 'xlsx',
     officeKind: 'spreadsheet',
-    resourceUrlBuilder: options.resourceUrlBuilder,
+    ...optionalField('resourceUrlBuilder', options.resourceUrlBuilder),
     parseContent: ({ addResource }) => ({
       workbook: parseWorkbookPreview(entries, (path: string) => {
         // Header/footer VML and in-cell images also use the preview registry.
@@ -83,7 +84,7 @@ export function projectDeferredPrint(filePath: string, entries: OoxmlArchiveEntr
     source,
     resourceUrlBuilder: () => '',
     parsed: {
-      workbookModel: ast.workbook, worksheets, sharedStrings: ast.sharedStrings, textResources: ast.textResources,
+      workbookModel: ast.workbook, worksheets, sharedStrings: ast.sharedStrings, ...optionalField('textResources', ast.textResources),
       refreshDisplay: ast.gridEdits.length>0 || ast.formulaCacheEdits.length>0,
       readXmlPart: (path: string) => indexed.get(path)?.source.header() ?? source.readXmlPart(path),
     },

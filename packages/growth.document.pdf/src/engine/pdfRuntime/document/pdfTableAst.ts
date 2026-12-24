@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import {pdfTableGrids} from './pdfTableGeometry.js';
 
 type Element=import('../pdfTypes.js').PdfStructureElementSnapshot;
@@ -78,6 +78,7 @@ export function tableCells<T extends Item,B extends Block>(layout:Layout,fields:
   function ancestor(element:Element,roles:string[]) {
     let e=parents.get(element.treeParentId??'');
     for(let depth=0;e && depth<80;depth++,e=parents.get(e.treeParentId??'')) if(roles.includes(role(e)))return e;
+    return undefined;
   }
   for(const element of parents.values()) {
     if(!['Table','THead','TBody','TFoot','TR','TD','TH'].includes(role(element)))continue;
@@ -96,7 +97,7 @@ export function tableCells<T extends Item,B extends Block>(layout:Layout,fields:
   const groups=(element:Element)=>['THead','TBody','TFoot'].includes(role(element));
   const pageRef=pageId.replace(/^pdf:page:/u,'');
   for(const table of (layout.elements??[]).filter(e=>role(e)==='Table')) {
-    const rows=byParent(table).flatMap<{row:Element;section?:string}>(e=>groups(e)?byParent(e).map(row=>({row,section:role(e)})):[{row:e,section:undefined}])
+    const rows=byParent(table).flatMap<{row:Element;section?:string}>(e=>groups(e)?byParent(e).map(row=>({row,section:role(e)})):[{row:e}])
       .filter(({row})=>role(row)==='TR');
     const container=ancestor(table,['TH','TD']);
     const nesting=container?{parentCell:container.id,parentTable:ancestor(container,['Table'])?.id}:{};
@@ -147,7 +148,7 @@ export function tableCells<T extends Item,B extends Block>(layout:Layout,fields:
           const text=element.actualText??group?.text??'';
           const parts=group?.parts??[];
           cells.push({...group,...link,...nesting,id:element.id,row:row.id,section,attributes:attrs,
-            text,parts,rect:extent(parts.map(p=>p.rect)),dataType:describe(text),readOnly:true,
+            text,parts,...optionalField('rect', extent(parts.map(p=>p.rect))),dataType:describe(text),readOnly:true,
             evidence:'structure',confidence:'authored',headerSource:direct.length?'Headers':'position'});
         }
         c+=columnSpan;

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfColorContext, PdfFunctionContext, PdfFunctionStream, PdfImageEncodingContext } from '../pdfTypes.js';
 import type { PdfDictValue, PdfIndirectObject, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -31,9 +32,9 @@ export function createPdfColorContext(objects: Map<string, PdfIndirectObject>, e
     const functionContext = createPdfFunctionContext(objects);
     return {
         ...functionContext,
-        environmentBonds,
-        renderingIntent,
-        proofSpace:environmentBonds?.pdfProofSpace,
+        ...optionalField('environmentBonds', environmentBonds),
+        ...optionalField('renderingIntent', renderingIntent),
+        ...optionalField('proofSpace', environmentBonds?.pdfProofSpace),
         decodeStream(stream: PdfFunctionStream) {
             return decodePdfStream(stream, objects);
         },
@@ -51,5 +52,5 @@ export function createPdfImageEncodingContext(objects: Map<string, PdfIndirectOb
     const imageFilters = (dict: PdfDictValue) => resolveValues(pdfStreamStorageDictionary(dict).entries.Filter);
     const decodeStream = (stream: PdfFunctionStream, options?: {withoutLastFilter?: boolean}) =>
         decodePdfEmbeddedStreamData(objects, stream, options);
-    return { objects, resources, resolve, resolveValues, imageFilters, decodeStream, colorContext: createPdfColorContext(objects,environmentBonds) };
+    return { objects, ...optionalField('resources', resources), resolve, resolveValues, imageFilters, decodeStream, colorContext: createPdfColorContext(objects,environmentBonds) };
 }

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfFormLocation, PdfFormEdge, PdfMatrix, PdfNestedImagePath, PdfImageEdit, PdfTextEditTarget } from '../pdfTypes.js';
 import type { PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -327,7 +327,7 @@ export function planPdfNestedImageReplacement(model: PdfDocumentModel, command: 
 export function planPdfFormTextReplacement(model: PdfDocumentModel,command: TextReplacement,environmentBonds: PdfEnvironment | undefined) {
     if (!command.target.formText) throw new Error('PDF 文字调用路径已失效或无法安全分离');
     const context=selectedForm(model,{pageNumber:command.pageNumber,target:command.target});
-    return isolateFormBranch(model,context,{kind:'text',path:command.target.formText,command,environmentBonds});
+    return isolateFormBranch(model,context,{kind:'text',path:command.target.formText,command,...optionalField('environmentBonds', environmentBonds)});
 }
 
 function isolateFormBranch(model: PdfDocumentModel,context: FormContext,branch:Branch) {

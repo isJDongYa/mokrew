@@ -103,7 +103,9 @@ export function textContent(node: XmlNode | null | undefined): string {
     }
     return `${node.text}${node.children.map((child) => textContent(child)).join('')}`;
 }
-export function parseXmlPart(pkg: OfficePackage<OoxmlXmlDocument | { tree: OoxmlXmlDocument }>, partPath: string): XmlNode | null {
+type XmlSource = Pick<OfficePackage<OoxmlXmlDocument | { tree: OoxmlXmlDocument }>,
+    'peekXmlTree' | 'readXmlPart' | 'hasPart' | 'readText' | 'resolvePartPath'>;
+export function parseXmlPart(pkg: XmlSource, partPath: string): XmlNode | null {
     const tree = pkg.peekXmlTree?.(partPath);
     if (tree) return projectOoxmlXmlDocument(tree);
     if (pkg.readXmlPart && pkg.hasPart(partPath)) {
@@ -113,7 +115,7 @@ export function parseXmlPart(pkg: OfficePackage<OoxmlXmlDocument | { tree: Ooxml
     const xml = pkg.readText(partPath);
     return xml ? parseXmlDocument(xml) : null;
 }
-export function parseRelationships(pkg: Parameters<typeof parseXmlPart>[0], sourcePartPath: string): Map<string, Relationship> {
+export function parseRelationships(pkg: XmlSource & Pick<OfficePackage, 'partTypes'>, sourcePartPath: string): Map<string, Relationship> {
     const normalizedSourcePartPath = normalizePartPath(sourcePartPath);
     const relsPath = normalizedSourcePartPath
         ? normalizePartPath(path.posix.join(path.posix.dirname(normalizedSourcePartPath), '_rels', `${path.posix.basename(normalizedSourcePartPath)}.rels`))
@@ -135,7 +137,7 @@ export function parseRelationships(pkg: Parameters<typeof parseXmlPart>[0], sour
             id,
             type: getAttribute(relationshipNode, 'Type') ?? '',
             target: targetMode === 'External' ? resolved : pkg.resolvePartPath?.(resolved) ?? resolved,
-            targetMode,
+            ...(targetMode !== undefined && { targetMode }),
         });
     }
     return relationships;

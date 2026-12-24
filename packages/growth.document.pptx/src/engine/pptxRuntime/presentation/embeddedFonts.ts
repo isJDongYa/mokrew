@@ -60,4 +60,5 @@ export function readPptxEmbeddedFont(source: Uint8Array): EmbeddedFont | undefin
   }
   mimeType = signatures.get(bytes.subarray(0, 4).toString('hex'));
   if (mimeType) return { bytes, mimeType, encoding: 'eot' };
+  return undefined;
 }

@@ -17,7 +17,7 @@ type PageEvents = Parameters<BrowserHost['create']>[2];
 type DesktopHost = { channel: RuntimeChannel; token: string; pages: Map<string, PageEvents> };
 
 export class LinkedBrowserHost implements BrowserHost {
-  private host?: DesktopHost;
+  private host: DesktopHost | undefined;
 
   available(): boolean { return this.host?.channel.active === true }
   token(): string | undefined { return this.available() ? this.host?.token : undefined }

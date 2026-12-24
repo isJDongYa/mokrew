@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfDocumentStructureSnapshot } from '../pdfTypes.js';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { extractPdfCatalogResources } from './pdfCatalogResources.js';
@@ -51,7 +52,7 @@ export function extractPdfDocumentStructure(document: PdfDocumentModel): PdfDocu
         streamFilters: extractPdfStreamFilters(document),
         namedDestinations,
         openDestination,
-        openAction,
+        ...(openAction !== undefined && { openAction }),
         additionalActions: pdfStructureAdditionalActionsSnapshot(document, document.catalog.entries.AA, namedDestinations),
         outline: extractPdfOutline(document, namedDestinations),
         ...pageLabels,
@@ -59,20 +60,20 @@ export function extractPdfDocumentStructure(document: PdfDocumentModel): PdfDocu
         pageAnnotations,
         annotationTabOrders,
         formFields,
-        acroForm: extractPdfAcroForm(document, formFields),
+        ...optionalField('acroForm', extractPdfAcroForm(document, formFields)),
         fonts: extractPdfFontStructures(document),
-        metadata: metadata.metadata,
-        documentLanguage: metadata.language,
+        ...optionalField('metadata', metadata.metadata),
+        ...optionalField('documentLanguage', metadata.language),
         profileDeclarations: metadata.declarations,
         profileChecks: pdfDeclaredProfileChecks(document, metadata.declarations, logicalStructure, pageAnnotations),
         objectMetadata: extractPdfObjectMetadata(document),
         documentInfo: extractPdfDocumentInfo(document),
         outputIntents: extractPdfOutputIntents(document),
-        documentParts: pdfDocumentPartIndex(document)?.snapshot,
+        ...optionalField('documentParts', pdfDocumentPartIndex(document)?.snapshot),
         catalogResources: extractPdfCatalogResources(document, metadata.declarations.some(entry => entry.family === 'PDF/R')),
         nameTrees: extractPdfNameTrees(document, namedDestinations),
-        optionalContent: extractPdfOptionalContent(document),
-        logicalStructure,
+        ...optionalField('optionalContent', extractPdfOptionalContent(document)),
+        ...optionalField('logicalStructure', logicalStructure),
         viewerPreferences,
         viewerSettings: effectivePdfViewerSettings(document,viewerPreferences),
     };

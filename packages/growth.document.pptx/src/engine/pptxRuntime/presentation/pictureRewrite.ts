@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { isObject } from '@mokrew/contracts/field-values';
 import { findBackground, pictureCorrection, sharpenPicture } from '@mokrew/document/drawing/picture-effects';
 import { stampPicture } from '@mokrew/pptx-shared/pptx-picture-effects';
 import type { Image, SKRSContext2D } from '@napi-rs/canvas';
@@ -18,7 +19,8 @@ type Settings = Readonly<Record<string, unknown>>;
 
 function companion(input: Settings) {
   if (input.image === undefined) return;
-  const { mime, dataBase64 } = input.image as Settings;
+  if (!isObject(input.image)) throw new TypeError('Invalid overlay image');
+  const { mime, dataBase64 } = input.image;
   if (typeof dataBase64 !== 'string' || !dataBase64.length || dataBase64.length > 16 * 1024 * 1024
     || !/^[A-Za-z0-9+/]+={0,2}$/u.test(dataBase64) || typeof mime !== 'string') throw new TypeError('Invalid overlay image');
   return decodePptxStaticPicture(Buffer.from(dataBase64, 'base64'), mime);

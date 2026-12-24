@@ -79,12 +79,12 @@ export function mountSlideDiagramPane(app: Workbench, host: HTMLElement, shape: 
     if (level?.canInsertParent === true) positions.push({ value:'parent', label:local(['上一级','As parent']) });
     return positions;
   };
-  const insert = button(local(['插入节点', 'Insert node']), event => {
+  const insert = button(local(['插入节点', 'Insert node']), () => {
     if (!current) return;
     const nodeId = current.id;
     const placements = options(current);
     if (!placements.length) return;
-    app.form(event.currentTarget as HTMLElement, [
+    app.form(insert, [
       { id: 'position', label: local(['位置', 'Position']), value: itemAt(placements, 0).value, options: placements },
       { id: 'text', label: fieldLabel },
     ], values => write('insertDiagramNode', { nodeId, position: values.position, text: values.text }),

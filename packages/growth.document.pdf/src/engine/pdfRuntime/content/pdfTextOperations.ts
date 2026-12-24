@@ -52,11 +52,12 @@ export function applyPdfTextStateOperator(state: PdfTextOperationState, operator
     if (operator === 'Tf' && operands.length >= 2) {
         const name = operands[operands.length - 2];
         const size = operands[operands.length - 1];
-        state.textState = {
-            ...state.textState,
-            ...(isPdfName(name) ? {fontName:name.value,fontReference:undefined} : {}),
-            fontSize: typeof size === 'number' ? size : state.textState.fontSize,
-        };
+        const text = { ...state.textState, fontSize: typeof size === 'number' ? size : state.textState.fontSize };
+        if (isPdfName(name)) {
+            text.fontName = name.value;
+            delete text.fontReference;
+        }
+        state.textState = text;
         return true;
     }
     if (operator === 'Tc') {

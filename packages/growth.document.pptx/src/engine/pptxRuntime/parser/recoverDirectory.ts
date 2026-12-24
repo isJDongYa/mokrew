@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { parsePptxDocument } from './document.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 
@@ -78,7 +79,7 @@ export function recoverPptxDirectory(input:Uint8Array, signal?:AbortSignal) {
   const restored=Buffer.concat([bytes.subarray(0,offset),...directory,end]);
   // The normal reader verifies CRCs, paths, limits and markup compatibility.
   // Require the stronger save-time checks even though no content was edited.
-  const {ast,entries}=parsePptxDocument(restored,{signal});
+  const {ast,entries}=parsePptxDocument(restored,{...optionalField('signal', signal)});
   validatePptxPackageForSave(entries);
   signal?.throwIfAborted();
   return {bytes:restored,parts:entries.size,slides:ast.presentation.slides.length};

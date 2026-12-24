@@ -27,6 +27,7 @@ export function wordPicturePart(placement: OoxmlXmlElement | undefined) {
   const fill = directChild(picture, 'blipFill', pictureNamespaces);
   const blip = directChild(fill, 'blip', drawingNamespaces);
   if (placement && picture && fill && blip) return { picture, fill, blip, placement };
+  return undefined;
 }
 
 const drawingChild = (parent: OoxmlXmlElement | undefined, name: string) => directChild(parent,name,drawingNamespaces);
@@ -112,7 +113,8 @@ export function readWordPictureStyle(target: PictureTarget) {
       result.transparency=Math.round((100-amount)*1000)/1000;
   }
   if (color) {
-    result.borderColor=getOoxmlAttribute(color,'','val');
+    const borderColor=getOoxmlAttribute(color,'','val');
+    if(borderColor!==undefined)result.borderColor=borderColor;
     result.borderWidth=Number(getOoxmlAttribute(line,'','w')??12700)/12700;
   }
   const shadow=drawingChild(effects,'outerShdw'),glow=drawingChild(effects,'glow');
@@ -127,7 +129,8 @@ export function readWordPictureStyle(target: PictureTarget) {
     result.effect=shadow?'both':'glow';
     result.glowRadius=Number(getOoxmlAttribute(glow,'','rad')??0)/12700;
     const source=drawingChild(glow,'srgbClr');
-    if (source) result.glowColor=getOoxmlAttribute(source,'','val');
+    const glowColor=source && getOoxmlAttribute(source,'','val');
+    if(glowColor!==undefined)result.glowColor=glowColor;
   }
   const soft=drawingChild(effects,'softEdge'),reflection=drawingChild(effects,'reflection');
   if (soft) result.softEdge=Number(getOoxmlAttribute(soft,'','rad'))/12700;

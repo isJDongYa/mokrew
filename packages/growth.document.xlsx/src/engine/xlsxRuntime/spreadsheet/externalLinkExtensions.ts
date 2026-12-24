@@ -75,7 +75,7 @@ export function readExternalLinkExtensions(entries:Archive,partPath:string,profi
     },
     onElement(original:Element,copy:Element){if(eligible.has(original))selected.add(copy)},
   });
-  const root=tree.children.find((n:{kind:string})=>n.kind==='element') as Element|undefined;
+  const root=tree.children.find(n => n.kind === 'element');
   if(!root)throw new Error('missing external link root');
   const owner=child(root,kind,sml);
   if(!owner)return {items,alternateIds};

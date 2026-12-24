@@ -175,7 +175,10 @@ export function createSlideClipboardSelection(host: SlideEditorCursor, operation
     select.setAttribute('aria-label', local(['粘贴选项', 'Paste options']));
     for (const [value, label] of slidePasteModes) select.add(new Option(local(label), value));
     select.value = mode;
-    select.addEventListener('change', () => { change(select.value as SlidePasteMode) });
+    select.addEventListener('change', () => {
+      const choice = slidePasteModes.find(([key]) => key === select.value);
+      if (choice) change(choice[0]);
+    });
     panel.append(select);
     let last: DOMRect | undefined;
     return app.popups.toolbar(() => {

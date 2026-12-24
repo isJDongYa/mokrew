@@ -8,16 +8,15 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { drawingThemeColor } from './theme.js';
 
-type Element = { kind:'element'; name:{namespaceUri:string;localName:string}; children:{kind:string;value?:string}[] };
+type Element = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 type Typeface = {latin:string;eastAsian:string;complexScript:string;scripts:Record<string,string>};
 export type DrawingTheme = {model: {colors:Readonly<Record<string,{rgb:string}>>;fonts: {major:Typeface;minor:Typeface};partPath:string};
   matrix?:Element; fontScheme?:boolean};
 const namespaces=new Set(['http://schemas.openxmlformats.org/drawingml/2006/main','http://purl.oclc.org/ooxml/drawingml/main']);
-const elements=(owner?:Element):Element[]=>owner?(childOoxmlElements(owner,undefined,undefined) as Element[]).filter(c=>namespaces.has(c.name.namespaceUri)):[];
+const elements=(owner?:Element):Element[]=>owner?(childOoxmlElements(owner,undefined,undefined)).filter(c=>namespaces.has(c.name.namespaceUri)):[];
 const child=(owner:Element|undefined,key:string)=>elements(owner).find(n=>n.name.localName===key);
 const attr=(owner:Element|undefined,key:string):string|undefined=>getOoxmlAttribute(owner,'',key);
 const number=(owner:Element|undefined,key:string,fallback:number)=>Number(attr(owner,key)??fallback);
@@ -57,7 +56,7 @@ function typeface(theme:DrawingTheme|undefined,ref:string|undefined){
 export function resolveShapeStyle(properties:Element|undefined,style:Element|undefined,theme?:DrawingTheme) {
   const missing=new Set<string>();
   const color=(parent?:Element,placeholder?:ReturnType<typeof drawingThemeColor>)=>{
-    const value=drawingThemeColor(parent as OoxmlXmlElement,theme?.model,placeholder);
+    const value=drawingThemeColor(parent,theme?.model,placeholder);
     if(value?.unresolved)missing.add(value.unresolved);
     return value;
   };
@@ -99,6 +98,7 @@ export function resolveShapeStyle(properties:Element|undefined,style:Element|und
   });
   const family=typeface(theme,references.font?.idx);
   if(theme&&references.font&&references.font.idx!=='none'&&!family)missing.add('font');
+  const initialMissing:string[]=[];
   const fmt={
     themePart:theme?.model.partPath,references,
     fill:paint&&{kind:paint.name.localName,source:direct?'local':'theme',color:fillColor,
@@ -108,7 +108,7 @@ export function resolveShapeStyle(properties:Element|undefined,style:Element|und
       width:lineAttribute('w')===undefined?undefined:Number(lineAttribute('w'))/9525,
       alignment:lineAttribute('algn')??'ctr',dash:attr(part('prstDash'),'val'),
       head:end(part('headEnd')),tail:end(part('tailEnd'))},
-    effects,fontFamily:family,missing:[] as string[],
+    effects,fontFamily:family,missing:initialMissing,
   };
   function run(properties?:Element,defaults?:Element){
     const font=attr(child(properties,'latin'),'typeface')??attr(child(defaults,'latin'),'typeface')??references.font?.idx;

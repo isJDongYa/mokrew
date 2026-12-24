@@ -25,7 +25,6 @@ export function createPdfTools(session: PdfSession) {
     annotationOrigin?:string; widgetFocus?:string;
   } = {
     filling: false, returnToFill: false, linkEditing: false, textOnly: false,
-    annotationOrigin: undefined, widgetFocus: undefined,
   };
   function setPdfLinkEditing(active:boolean): void {
     mode.linkEditing=active;
@@ -164,7 +163,7 @@ export function createPdfTools(session: PdfSession) {
     syncStatus: syncPdfSelectionStatus, brushLabel, stopBrush: stopPdfBrush, applyBrush: applyPdfBrush,
     get brush() { return pdfTextBrush?.revision === session.document?.revision ? pdfTextBrush?.style : undefined },
     sample(revision: number, style: Fields, label?: string) {
-      pdfTextBrush = {revision, style: {...style, fitOriginal:true}, label};
+      pdfTextBrush = {revision, style: {...style, fitOriginal:true}, ...(label !== undefined && { label })};
     },
     get continuous() { return repeatPdfComments },
     repeat: setPdfRepeat, repeatAction: repeatPdfAction, startMarkup: startPdfMarkup, addAnnotation: addPlacedPdfAnnotation,

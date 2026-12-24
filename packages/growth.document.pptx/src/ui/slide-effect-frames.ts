@@ -38,14 +38,16 @@ export function effectFrames(node:HTMLElement,surface:HTMLElement,tracks:PptxEff
 
 export function revealEffect(key:string) {
   const name=key.replace(/-out$/u,'').replace(/-in$/u,'');
-  const mask=({checkerboard:'checker','random-bars':'randomBar',plus:'plus',circle:'circle',wedge:'wedge',
-    split:'split',dissolve:'dissolve'} as Record<string,string>)[name];
+  const masks: Record<string, string> = {checkerboard:'checker','random-bars':'randomBar',plus:'plus',circle:'circle',wedge:'wedge',
+    split:'split',dissolve:'dissolve'};
+  const mask = masks[name];
   if(mask)return transitionStart(mask,'out',0,0,{orientation:'vert'});
   if(name==='random-effects') {
     const choices=['checker','randomBar','circle','plus','wedge','split'];
     return transitionStart(itemAt(choices, Math.floor(Math.random()*choices.length)),'out',0,0,{orientation:'vert'});
   }
   if(name==='peek')return [{translate:'0 100%',clipPath:'inset(0 0 100% 0)'},{translate:'0 0',clipPath:'inset(0)'}];
+  return undefined;
 }
 
 function animatedText(node:HTMLElement) {
@@ -100,7 +102,9 @@ export function animateCounter(node:HTMLElement,options:KeyframeAnimationOptions
   const paragraph=node.querySelector<HTMLElement>('.slide-text-paragraph')??node;
   const walker=node.ownerDocument.createTreeWalker(paragraph,NodeFilter.SHOW_TEXT);
   const pieces:{node:Text;value:string}[]=[];
-  for(let part=walker.nextNode();part;part=walker.nextNode())pieces.push({node:part as Text,value:part.textContent??''});
+  for(let part=walker.nextNode();part;part=walker.nextNode()) {
+    if (part instanceof Text) pieces.push({ node: part, value: part.data });
+  }
   const original=pieces.map(part=>part.value).join('');
   if(!pptxNumericLabel(original)||paragraph.isContentEditable)return;
   const raw=original.trim(),digits=raw.replace(/%$/u,''),value=Number(digits);

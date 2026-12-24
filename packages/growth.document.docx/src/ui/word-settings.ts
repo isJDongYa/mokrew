@@ -11,7 +11,7 @@
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import { itemAt, type Fields, stringValue } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, type Fields, stringValue } from '@mokrew/contracts/field-values';
 
 export type Values = Record<string,string>;
 export type WordSettingsDraft = { page:number; values:Values };
@@ -51,7 +51,7 @@ export const opt = (...items: [string,string,string][]) => items.map(([value,zh,
 export const unit = (key:string, title:Caption, value:unknown, min = 0, max = 1584):Field =>
   ({key,title,value,type:'number',min,max});
 export const flag = (key:string,title:Caption,value:unknown,disabled?:Field['disabled']):Field =>
-  ({key,title,value,type:'check',disabled});
+  ({key,title,value,type:'check',...optionalField('disabled', disabled)});
 
 // A Dock resize temporarily detaches the pane. Chromium leaves the dialogs
 // open but removes them from the top layer, disabling their Escape handling.
@@ -219,7 +219,7 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
         const wrapper = element('label');
         wrapper.append(element('span','',label), node);
         container.append(wrapper);
-        controls.set(key,{node,spec,page:index,reveal});
+        controls.set(key,{node,spec,page:index,...optionalField('reveal', reveal)});
         draft[key] = original;
         const update = () => {
           draft[key] = node instanceof HTMLInputElement && type === 'check' ? String(node.checked) : node.value;
@@ -285,7 +285,7 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
       for (const spec of options.fields) draft[spec.key] = stringValue(spec.value);
       const trigger = button(text(options.name), () => {
         // The child edits a private copy. Only the parent may commit a document change.
-        const inputs = options.fields.map(spec => ({...spec,
+        const inputs = options.fields.map(spec => omitUndefined({...spec,
           inheritedValue:spec.inheritFrom ? draft[spec.inheritFrom] : undefined,
           value:spec.type === 'check' ? draft[spec.key] === 'true' : draft[spec.key]}));
         openWordSettings(tools, trigger, options.title??options.name, options.pages?.(inputs)??[{name:options.title??options.name, fields:inputs}], (values, dirty) => {

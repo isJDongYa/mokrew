@@ -16,8 +16,8 @@ export type NativeElement = import('@mokrew/document/opc/ooxml/index').OoxmlXmlE
 // Keep names, attributes and text separate until the writer escapes them once.
 export function wordNodes(namespaces: Record<string, string>) {
   const resolve = (qualified: string) => {
-    const [prefix, local] = (qualified.split(':')) as [string, string];
-    if (!local) return ooxmlName('', qualified, '');
+    const [prefix, local] = qualified.split(':');
+    if (!prefix || !local) return ooxmlName('', qualified, '');
     const uri = prefix === 'xmlns' ? 'http://www.w3.org/2000/xmlns/' : prefix === 'xml'
       ? 'http://www.w3.org/XML/1998/namespace' : namespaces[prefix];
     if (!uri) throw new TypeError('Missing DOCX namespace for ' + prefix);

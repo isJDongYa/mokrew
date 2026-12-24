@@ -36,11 +36,11 @@ function colorKey(properties: OoxmlXmlElement | undefined) {
   return id.startsWith(paletteId) ? id.slice(paletteId.length) : attribute(properties,'csCatId');
 }
 const schemes = (value: string) => cycle.test(value) ? value.slice(5).split('').map(number => 'accent' + number) : [value];
-const coordinates = Object.freeze({
+const coordinates: Readonly<Record<string, string>> = Object.freeze({
   w: 'h', h: 'w', ctrX: 'ctrY', ctrY: 'ctrX', l: 't', t: 'l', r: 'b', b: 'r',
   lMarg: 'tMarg', tMarg: 'lMarg', rMarg: 'bMarg', bMarg: 'rMarg',
 });
-const arrows = Object.freeze({ rightArrow: 'downArrow', downArrow: 'rightArrow', leftArrow: 'upArrow', upArrow: 'leftArrow' });
+const arrows: Readonly<Record<string, string>> = Object.freeze({ rightArrow: 'downArrow', downArrow: 'rightArrow', leftArrow: 'upArrow', upArrow: 'leftArrow' });
 const logicalProperties = (model: OoxmlXmlElement) => firstChild(elementChildren(firstChild(model, 'ptLst'), 'pt')
   .find(point => attribute(point, 'type') === 'doc'), 'prSet');
 const put = (node: OoxmlXmlElement | undefined, key: string, value: number | string) => {
@@ -124,7 +124,7 @@ export function diagramAppearance(model: OoxmlXmlElement, drawing?: OoxmlXmlElem
   const layoutId = attribute(layout, 'uniqueId');
   const source = logicalProperties(model);
   const palette = colorKey(source);
-  const style = Object.keys(styles).find(key => styles[key as keyof typeof styles].id === attribute(source,'qsTypeId'));
+  const style = Object.entries(styles).find(([,style]) => style.id === attribute(source,'qsTypeId'))?.[0];
   const mode = layoutId === processDiagramLayout ? 'horizontal' : layoutId === verticalProcess ? 'vertical' : undefined;
   return Object.freeze({
     ...(mode && drawing ? { layout: mode } : {}),
@@ -178,10 +178,14 @@ function changeLayout(model: OoxmlXmlElement, drawing: OoxmlXmlElement, layout: 
     if (kind === 'constr' || kind === 'rule') {
       for (const field of ['type', 'refType']) {
         const entry = attribute(item, field);
-        if (coordinates[entry as keyof typeof coordinates]) put(item, field, coordinates[entry as keyof typeof coordinates]);
+        const next = entry && coordinates[entry];
+        if (next) put(item, field, next);
       }
     }
-    if (kind === 'shape' && arrows[attribute(item, 'type') as keyof typeof arrows]) put(item, 'type', arrows[attribute(item, 'type') as keyof typeof arrows]);
+    if (kind === 'shape') {
+      const arrow = arrows[attribute(item, 'type') ?? ''];
+      if (arrow) put(item, 'type', arrow);
+    }
     if (kind !== 'alg' || attribute(item, 'type') !== 'lin') continue;
     let direction = elementChildren(item, 'param').find(parameter => attribute(parameter, 'type') === 'linDir');
     const reversed = ['fromR', 'fromB'].includes(attribute(direction, 'val') ?? '');
@@ -197,7 +201,8 @@ function changeLayout(model: OoxmlXmlElement, drawing: OoxmlXmlElement, layout: 
     transposeFrame(firstChild(card, 'txXfrm'), viewport);
     const geometry = firstChild(paint, 'prstGeom');
     const type = attribute(geometry, 'prst');
-    if (arrows[type as keyof typeof arrows]) put(geometry, 'prst', arrows[type as keyof typeof arrows]);
+    const arrow = type && arrows[type];
+    if (arrow) put(geometry, 'prst', arrow);
   }
   ensureViewport(drawing, viewport, profile);
   return ['data', 'drawing', 'layout'];

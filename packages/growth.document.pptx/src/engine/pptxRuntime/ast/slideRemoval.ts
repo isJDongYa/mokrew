@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { Presentation, Shape, Slide } from './agentView.js';
 type ActionShape = Pick<Shape, 'id' | 'textBody' | 'rows'> & {
   readonly children?: readonly ActionShape[];
@@ -85,7 +86,7 @@ export function pptxSlideRemoval(presentation: ActionPresentation, target: Actio
                 ? action.targetSlideId === target.id : 'target' in action && action.target === target.partPath);
             if (!numeric && !incoming) continue;
             impacts.push({source:'action', result:'blocked', id:slide.id, shapeId:shape.id, trigger,
-              ...(cellId !== undefined ? {cellId} : {}), ...(paragraph !== undefined ? {paragraph, run} : {}),
+              ...(cellId !== undefined ? {cellId} : {}), ...(paragraph !== undefined ? {paragraph, ...optionalField('run', run)} : {}),
               reason:numeric ? 'Page-number jump would change destination' : 'Clear or retarget the incoming slide action first'});
           }
         };

@@ -393,7 +393,7 @@ export function paintPptxChart(
       const align = where === 'l' ? 'right' : where === 'r' ? 'left' : 'center';
       const max = linePlot ? Math.max(34,step / series.length-3) : Math.max(12,barWidth-3);
       labels.push({ x:x+(where === 'l' ? -6 : where === 'r' ? 6 : 0),y:targetY,text,max,align,
-        layout: point?.layout, target: item.blanks.has(index) ? undefined : { kind: 'label', seriesIndex: item.index, pointIndex } });
+        layout: point?.layout, ...(!(item.blanks.has(index)) && { target: { kind: 'label', seriesIndex: item.index, pointIndex } }) });
     }
     if (scene) addChartSeriesRegion(scene, item.index, item.label, boxes);
   }

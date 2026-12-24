@@ -93,7 +93,7 @@ export function validateXlsxPackageForSave(entries: Map<string, Uint8Array>, sou
         validateLinkedParts(workbook.extensions.namedViews,'namedSheetViews');
         validateLinkedParts(workbook.extensions.python,'Python');
         validateFeaturePropertyBags(workbook.extensions.featureBags);
-        validateXlsxPivotBindings(entries, model, inspection, workbook as Parameters<typeof validateXlsxPivotBindings>[3], boundTables);
+        validateXlsxPivotBindings(entries, model, inspection, workbook, boundTables);
         const relationshipGraph = inspectOoxmlRelationshipGraph(entries, model);
         if (relationshipGraph.issues.length > 0 &&
             !retainedAttachmentCycles(source, entries, model, inspection.parts.workbook, relationshipGraph.issues)) {
@@ -116,13 +116,17 @@ export function validateXlsxPackageForSave(entries: Map<string, Uint8Array>, sou
             }
         }
         for (const sheet of inspection.parts.sheets) {
+            const locale = sheet.macroLocale;
             const expected = sheet.kind === 'worksheet'
                 ? WORKSHEET_CONTENT_TYPE
                 : sheet.kind === 'chartSheet'
                     ? CHARTSHEET_CONTENT_TYPE
                     : sheet.kind === 'dialogSheet'
                         ? DIALOGSHEET_CONTENT_TYPE
-                        : XLSX_MACROSHEET_CONTENT_TYPES[sheet.macroLocale as keyof typeof XLSX_MACROSHEET_CONTENT_TYPES];
+                        : locale === 'local' || locale === 'international'
+                            ? XLSX_MACROSHEET_CONTENT_TYPES[locale]
+                            : undefined;
+                        if (!expected) throw new Error('Missing XLSX macro sheet locale');
             assertPartContentType(model.contentTypes, sheet.partPath, expected, `${sheet.kind} ${sheet.name}`);
         }
         if (inspection.parts.theme) {

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type {
   PdfDecodedGlyph, PdfDecodedTextRun, PdfFontDefinition, PdfGlyphPathCommand, PdfMatrix,
   PdfTextItemSnapshot, PdfTextShowingContext, PdfTextTrace, PdfTextState,
@@ -72,9 +72,9 @@ function appendPdfTextItem(context: PdfTextShowingContext, rawText: string, text
             if (context.diagnostics.length>=1000) break;
             if (!glyph.missingGlyph) continue;
             context.diagnostics.push({source:'pdf-font',code:'pdf-font.missing-glyph',severity:'warning',
-                pageNumber:context.pageNumber,sourceSpan:span,operatorIndex,textOperandIndex,
+                ...optionalField('pageNumber', context.pageNumber),sourceSpan:span,operatorIndex,textOperandIndex,
                 ...(reference?.objectNumber!==undefined?{streamReference:[reference.objectNumber,reference.generationNumber]}:{}),
-                fontResource:font.resourceId,byteOffset:index,sourceHex:glyph.sourceHex,glyphName:glyph.glyphName});
+                fontResource:font.resourceId,byteOffset:index,...optionalField('sourceHex', glyph.sourceHex),glyphName:glyph.glyphName});
         }
     }
     const editTarget = font.program?.issue ? undefined : context.currentEditTarget?.(textOperandIndex);
@@ -101,22 +101,22 @@ function appendPdfTextItem(context: PdfTextShowingContext, rawText: string, text
         ...(textState.textRise ? {readingBaseline:[matrix[4]-matrix[2]*textState.textRise,matrix[5]-matrix[3]*textState.textRise]} : {}),
         paintsVisibleInk: editorPainted,
         glyphOutlineStatus: 'missing',
-        fontSource: font.fontSource ?? undefined,
-        fontSubstitution: font.fontSubstitution ?? undefined,
+        ...optionalField('fontSource', font.fontSource ?? undefined),
+        ...optionalField('fontSubstitution', font.fontSubstitution ?? undefined),
         ...(context.fontDiagnostics ? {fontDiagnostics:describeFont(font,decoded,textState)} : {}),
         ...(restriction && !context.ocr ? { nativeEditRestriction:restriction } : {}),
         ...(compound ? {compoundGlyphRanges:compound} : {}),
         ...(decoded.vertical ? { writingMode:1,
             verticalGlyphs: verticalGlyphSelection(matrix,decoded.glyphs,textState.fontSize,font.ascent ?? 800,font.descent ?? -200) } : {}),
         ...(context.glyphDetails ? {glyphPositions:pdfGlyphPositions(matrix,decoded,textState.fontSize)} : {}),
-        ...(context.agentReading ? { renderingMode:paintMode, language:context.semanticTag?.language,
+        ...(context.agentReading ? { renderingMode:paintMode, ...optionalField('language', context.semanticTag?.language),
             style:{color:context.graphicsState.fillColor, strokeColor:context.graphicsState.strokeColor, fontSize:textState.fontSize,
                 charSpacing:textState.charSpacing,wordSpacing:textState.wordSpacing,scale:textState.horizontalScale,rise:textState.textRise,
                 ...context.editorTextStyle}} : {}),
         ...(font.subtype === 'Type0' || context.agentReading ? { sourceCodes: decoded.glyphs.map(glyph=>({
             ...(glyph.missingGlyph?{missingGlyph:true}:{}),
-            hex:glyph.sourceHex, ...(glyph.cid!==undefined ? {cid:glyph.cid} : {}), unicodeMapped:glyph.unicodeMapped,
-            ...(context.glyphDetails ? {code:glyph.code,unicode:glyph.text,mapping:glyph.mapping,
+            ...optionalField('hex', glyph.sourceHex), ...(glyph.cid!==undefined ? {cid:glyph.cid} : {}), unicodeMapped:glyph.unicodeMapped,
+            ...(context.glyphDetails ? {code:glyph.code,unicode:glyph.text,...optionalField('mapping', glyph.mapping),
                 ...(glyph.conflict?{conflict:true}:{}),...(glyph.glyphName?{glyphName:glyph.glyphName}:{}),
                 ...(font.subtype==='Type3'?{outlineSource:'Type3'}:{})} : {}),
         })) } : {}),
@@ -191,7 +191,7 @@ function appendPdfTextItem(context: PdfTextShowingContext, rawText: string, text
     } : undefined;
     const paintOutlines = () => appendPdfFontGlyphs({
         renderOps: context.renderOps, font, decoded, textState, textMatrix,
-        addGlyphPathResource: context.addGlyphPathResource, traceOutline,
+        addGlyphPathResource: context.addGlyphPathResource, ...(traceOutline !== undefined && { traceOutline }),
     });
     let glyphOutlineStatus: PdfTextItemSnapshot['glyphOutlineStatus'] = 'missing';
     if (font.subtype === 'Type3') {

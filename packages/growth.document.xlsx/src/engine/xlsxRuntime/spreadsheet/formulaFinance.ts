@@ -58,7 +58,8 @@ function cumulativePayment(kind: string, rate: number, periods: number, present:
     const start = Math.trunc(begin);
     const end = Math.trunc(final);
     if (rate <= 0 || periods <= 0 || present <= 0 || start < 1 || end < start || end > periods || !dueType(timing)) return '#NUM!';
-    const payment = periodicPayment(rate, periods, present, 0, timing) as number;
+    const payment = periodicPayment(rate, periods, present, 0, timing);
+    if (typeof payment !== 'number') return payment;
     const count = end - start + 1;
     const remaining = periods - end + 1;
     const logarithm = Math.log1p(rate);
@@ -77,9 +78,9 @@ function cumulativePayment(kind: string, rate: number, periods: number, present:
 
 // Rates are solved in log(1+rate), so the iteration cannot cross the singularity at -100%.
 export function solveFinanceRate(equation: (logarithm: number) => number, guess: number,
-    observe?: (details: Record<string, string|number>) => void, name='RATE'): FinanceResult {
+    observe?: (details: Record<string, string|number>) => void, name='RATE'): number | '#NUM!' {
     let stepCount=0;
-    const finish=(method:string,x?:number):FinanceResult=>{
+    const finish=(method:string,x?:number):number | '#NUM!'=>{
         // Validate the rate that can actually be stored in an XLSX cell.
         // Near -1 the inverse log transformation can lose most of the
         // precision even when the equation was solved accurately in log space.

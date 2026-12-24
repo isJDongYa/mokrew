@@ -120,7 +120,7 @@ function createPptxFreeformMarkup(profile: Pick<PresentationNamespaces, 'drawing
   });
   if (endpoints.size < (closed ? 3 : 2)) throw new TypeError('The freeform path has too few distinct points');
   if (closed) path.push(a('close'));
-  const properties = drawingProperties(profile, bounds as Parameters<typeof drawingProperties>[1], 'rect');
+  const properties = drawingProperties(profile, bounds, 'rect');
   properties.children.splice(1, 1, a('custGeom', [], [
     a('avLst'), a('gdLst'), a('ahLst'), a('cxnLst'),
     a('rect', [['l', 'l'], ['t', 't'], ['r', 'r'], ['b', 'b']]),

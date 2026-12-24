@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import {parseXlsxFormula} from '@mokrew/document/xlsx/formula-language';
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
@@ -90,7 +90,6 @@ export function displayImageBinding(catalog:Catalog|undefined,formula?:{kind:str
   return Object.freeze({imageId,mode:mode.value,...(typeof target==='string'?{issue:target}:{picture:target})});
 }
 
-
 // External treats a bound image as text in formula expressions and only draws
 // a thumbnail for a resolved formula result. Plain string cells stay text.
 export function displayImageValue(binding:DisplayImageBinding) {
@@ -102,10 +101,11 @@ export function calculatedDisplayImage(catalog:Catalog|undefined, result?:{kind:
   if(!catalog?.partPath || result?.kind!=='text' || typeof result.value!=='string' || !result.value.startsWith('=DISPIMG('))return;
   const binding=displayImageBinding(catalog,{kind:'normal',text:result.value.slice(1)});
   if(binding?.picture && result.value===displayImageValue(binding))return Object.freeze({...binding,derived:true});
+  return undefined;
 }
 
 export function displayImagePreview(binding:DisplayImageBinding) {
   const p=binding.picture;
   if (!p) throw new Error('Missing XLSX display image resource');
-  return {resourceId:p.partPath,partPath:p.partPath,relationshipId:p.relationshipId,alt:p.alt??'',displayMode:binding.mode};
+  return {resourceId:p.partPath,partPath:p.partPath,relationshipId:p.relationshipId,alt:p.alt??'',...optionalField('displayMode', binding.mode)};
 }

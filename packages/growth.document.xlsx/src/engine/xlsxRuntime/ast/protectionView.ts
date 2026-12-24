@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { isObject } from '@mokrew/contracts/field-values';
 import { missingArrayProblem } from '../spreadsheet/missingArray.js';
 import {sheetCellWritable,type SheetProtectionRanges} from '@mokrew/document/sheet-layout';
 import {parseXlsxCellReference} from '@mokrew/document/xlsx/cell-reference';
@@ -39,9 +40,9 @@ export function workbookAccess(book:WorkbookAccess){
 
 export function sheetProtectionFlags(value:unknown){
   const flags:Record<string,boolean>={};
-  if(value && typeof value==='object'){
+  if(isObject(value)){
     for(const name of [...XLSX_WORKSHEET_PROTECTION_BOOLEAN_FIELDS,'content']){
-      const flag=(value as Record<string,unknown>)[name];
+      const flag=value[name];
       if(typeof flag==='boolean')flags[name]=flag;
     }
   }

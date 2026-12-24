@@ -81,6 +81,6 @@ lines.extend(["} as const;", "", "export const pdfStandardWidths = {"])
 for family, widths in metrics.items():
     lines.append(f"    {family}: {{")
     lines.extend(f'        "{key}": {widths[key]},' for key in standard)
-    lines.append("    } as Record<string, number>,")
+    lines.append("    },")
 lines.extend(["};", "", "export const pdfHelveticaExtendedWidths = [", *rows(extended, 16), "] as const;", ""])
 (folder / "pdfStandardEncodingTables.ts").write_text("\n".join(lines), encoding="utf-8", newline="\n")

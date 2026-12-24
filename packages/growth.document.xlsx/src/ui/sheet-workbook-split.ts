@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WorkbookContext } from './sheet-workbench.js';
 import { readOpened, readPreview, readRevision } from './sheet-action-results.js';
 import { readPathListing } from '@mokrew/contracts/action-results';
 import { finite, isObject, list, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
@@ -17,10 +18,10 @@ import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
-type Scope={id:string;workspace?:string};
+type Scope=WorkbookContext['scope'];
 type Output={name:string;commands:Fields[]};
 type SplitPlan={groups:{name:string;rows:number}[];commands:Fields[];samples?:string[][][];titleRange?:string;outputs?:Output[]};
 
@@ -126,7 +127,7 @@ export function openSheetWorkbookSplit(app:Workbench,anchor:HTMLElement,selectio
   }
   function pick(){
     let choice='';
-    openPathPicker(app, {kind:'directory',title:folder.textContent,workspace:scope.workspace,accept:app.tr('confirm'),
+    openPathPicker(app, {kind:'directory',title:folder.textContent,...optionalField('workspace', scope.workspace),accept:app.tr('confirm'),
       confirm:async([value])=>{choice=value},cancelled:show,accepted:()=>{path.value=choice;show();sync()}});
   }
   function sync(){

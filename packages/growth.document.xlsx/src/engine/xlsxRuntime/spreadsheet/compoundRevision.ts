@@ -8,9 +8,11 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined, optionalField, isObject } from '@mokrew/contracts/field-values';
+import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { xlsxInlineText } from './richText.js';
-import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
-import { xlsxIsoDateSerial } from './dateSerial.js';
+
+import { xlsxIsoDateSerial, type XlsxDateSystem } from './dateSerial.js';
 import { validPropertyDate } from '@mokrew/document/opc/ooxml/properties';
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import { posix as path } from 'node:path';
@@ -24,15 +26,15 @@ import type { XlsxWorkbookRevisionHistory } from './revisionHistory.js';
 type Stamp={ guid:string; dateTime:string; author:string };
 type Cell={ reference:string; styleIndex?:number; content?: import('./calculationTypes.js').CellContent; formula?:{text?:string} };
 type Sheet={id:string;sheetId:number};
-type Workbook={workbook:{properties:{dateSystem:string};conformance?:string;revisionHistory?:XlsxWorkbookRevisionHistory;sheets:readonly Sheet[]};
+type Workbook={workbook:{properties:{dateSystem:XlsxDateSystem};conformance?:string;revisionHistory?:XlsxWorkbookRevisionHistory;sheets:readonly Sheet[]};
   worksheets:ReadonlyMap<string,{cells:readonly Cell[]}>; sharedStrings:readonly {text?:string}[] };
 type CellState={ type:string; value?:string; formula?:string; style?:number };
 const key=(name:string)=>ooxmlName('',name,'');
 const reviewLogContentType='application/vnd.openxmlformats-officedocument.spreadsheetml.revisionLog+xml';
 
 function isStamp(value:unknown):value is Stamp {
-  if (!value || typeof value!=='object') return false;
-  const stamp=value as Partial<Stamp>;
+  if (!isObject(value)) return false;
+  const stamp=value;
   return typeof stamp.guid==='string' && /^\{[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}\}$/iu.test(stamp.guid)
     && typeof stamp.dateTime==='string' && validPropertyDate(stamp.dateTime,'filetime')
     && typeof stamp.author==='string' && stamp.author.trim().length>0 && stamp.author.length<=54;
@@ -42,8 +44,8 @@ function cellState(cell:Cell | undefined,book:Workbook):CellState {
   const content=cell?.content;
   const formula=cell?.formula?.text;
   const style=cell?.styleIndex;
-  if (!content) return {type:'n',formula,style};
-  const result=(type:string,value?:string)=>({type,value,formula,style});
+  if (!content) return {type:'n',...optionalField('formula', formula),...optionalField('style', style)};
+  const result=(type:string,value?:string)=>omitUndefined({type,value,formula,style});
   if (content.kind==='sharedString') return result('inlineStr',strings[content.index ?? -1]?.text ?? '');
   if (content.kind==='inlineString') {
     return result('inlineStr',xlsxInlineText(content.value));
@@ -103,7 +105,7 @@ export function appendXlsxCompoundRevision(entries:Map<string,Uint8Array>,before
   const document=readXlsxPartTree(entries, headerPart);
   const root=firstOoxmlElement(document,ns,'headers');
   if (!root) throw new Error('无法读取原生工作簿修订表。');
-  const node=(name:string,attributes:Record<string,string>={},children:unknown[]=[])=>({kind:'element',
+  const node=(name:string,attributes:Record<string,string>={},children:OoxmlXmlNode[]=[]):OoxmlXmlElement=>({kind:'element',
     name:ooxmlName(root.name.prefix,name,ns),attributes:Object.entries(attributes).map(([name,value])=>({name:key(name),value})),children});
   const copyCell=(part:'oc'|'nc',reference:string,cell:CellState)=>{
     const children: ReturnType<typeof node>[]=[];
@@ -140,7 +142,7 @@ export function appendXlsxCompoundRevision(entries:Map<string,Uint8Array>,before
   setOoxmlAttribute(header,ooxmlName('xmlns','rEcho',OOXML_NAMESPACE.xmlns),profile.relationshipAttributes);
   setOoxmlAttribute(header,ooxmlName('rEcho','id',profile.relationshipAttributes),rId);
   const extension=firstOoxmlElement(root,ns,'extLst');
-  root.children.splice(extension ? root.children.indexOf(extension) : root.children.length,0,header as OoxmlXmlNode);
+  root.children.splice(extension ? root.children.indexOf(extension) : root.children.length,0,header);
   setOoxmlAttribute(root,key('lastGuid'),getOoxmlAttribute(root,undefined,'guid'));
   setOoxmlAttribute(root,key('guid'),identity.guid);
   setOoxmlAttribute(root,key('version'),String(previous.version+1));

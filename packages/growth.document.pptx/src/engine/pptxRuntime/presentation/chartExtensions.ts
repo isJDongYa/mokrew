@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import type { ChartField } from '../ast/chartFields.js';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -64,7 +65,7 @@ export function scanChartExtensions(space:Node):Match[] {
         for (const pivot of read('c14','pivotOptions','{781A3756-C4B2-4CAC-9D66-4F8BD8637D16}'))
           add('c14',pivot,ext,ancestors,{flags:boolFlags(pivot,['dropZoneFilter','dropZoneCategories','dropZoneData','dropZoneSeries','dropZonesVisible'])});
         for (const source of read('c15','pivotSource','{723BEF56-08C2-4564-9609-F4CBC75E7E54}'))
-          add('c15',source,ext,ancestors,{value:attr(child(source,'fmtId')),reference:text(child(source,'name'))});
+          add('c15',source,ext,ancestors,{...optionalField('value', attr(child(source,'fmtId'))),...optionalField('reference', text(child(source,'name')))});
         for (const pivot of read('c16','pivotOptions16','{E28EC0CA-F0BB-4C9C-879D-F8772B89E7AC}'))
           add('c16',pivot,ext,ancestors,{flags:boolFlags(pivot,['showExpandCollapseFieldButtons'])});
       }
@@ -72,10 +73,10 @@ export function scanChartExtensions(space:Node):Match[] {
         add('c16r3',display,ext,ancestors,{flags:boolFlags(display,['dispNaAsBlank'])});
       if (scope.axisId!==undefined && owner.endsWith('Ax')) {
         for (const fmt of read('c15','numFmt','{F40574EE-89B7-4290-83BB-5DA773EAF853}'))
-          add('c15',fmt,ext,ancestors,{value:attr(fmt,'formatCode')});
+          add('c15',fmt,ext,ancestors,{...optionalField('value', attr(fmt,'formatCode'))});
       }
       if (owner==='numCache' || owner==='numLit' || owner==='dLbl' || owner.endsWith('Ax'))
-        for (const fmt of read('format','formatcode2')) add('format',fmt,ext,ancestors,{value:text(fmt)});
+        for (const fmt of read('format','formatcode2')) add('format',fmt,ext,ancestors,{...optionalField('value', text(fmt))});
       if (owner==='strLit') for(const auto of read('c15','autoCat','{E218EAE0-A670-482B-9A64-EF95B99D9540}'))
         add('c15',auto,ext,ancestors,{value:attr(auto)??'true'});
       if (owner!=='ser') continue;
@@ -84,10 +85,10 @@ export function scanChartExtensions(space:Node):Match[] {
           const title = child(item,key,ns.c15);
           const source = nodes(title)[0];
           const cache = nodes(source).find(x=>x.name.localName.endsWith('Cache')) ?? source;
-          add('c15',item,ext,ancestors,{reference:text(child(source,'f')),value:text(child(title,'v')),levels:levels(cache)});
+          add('c15',item,ext,ancestors,omitUndefined({reference: text(child(source,'f')),value: text(child(title,'v')),levels: levels(cache)}));
         }
       }
-      for (const literal of read('c16ac','multiLvlStrLit')) add('c16ac',literal,ext,ancestors,{levels:levels(literal)});
+      for (const literal of read('c16ac','multiLvlStrLit')) add('c16ac',literal,ext,ancestors,{...optionalField('levels', levels(literal))});
       for (const map of read('c16','datapointuniqueidmap')) {
         const parentId = add('c16',map,ext,ancestors);
         for (const entry of nodes(map,'ptentry',ns.c16)) {
@@ -109,7 +110,7 @@ export function scanChartExtensions(space:Node):Match[] {
             const value = name==='marker' ? attr(child(prop,'symbol')) : name==='spPr'
               ? attr(nodes(child(prop,'solidFill',OOXML_NAMESPACE.drawingml),undefined,OOXML_NAMESPACE.drawingml)[0])
               : name==='dLbl' ? attr(child(prop,'idx')) : attr(prop);
-            add(version,prop,exception,[listNode,ext,...ancestors],{parentId:id,pointId,value});
+            add(version,prop,exception,[listNode,ext,...ancestors],{parentId:id,pointId,...optionalField('value', value)});
           }
         }
       }

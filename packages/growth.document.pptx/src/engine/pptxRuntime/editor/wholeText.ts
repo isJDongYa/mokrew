@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField, omitUndefined } from '@mokrew/contracts/field-values';
 import type { TextBullet, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -22,11 +23,12 @@ export function planWholeText(ast: PresentationSnapshot, slide: PresentationSlid
   const profile = textMarkupProfile(ast);
   const part = ast.textBodiesBySlide[slide.id]?.sourcePart ?? slide.partPath;
   const { linkFor, links } = pptxTextLinks(ast, slide, part, profile);
-  let assets = ast.textPictureAssets;
+  const { textPictureAssets, ...source } = ast;
+  let assets = textPictureAssets;
   function imageFor<K extends string>(image: TextBullet & {kind: K}) {
     const { kind, resourceId, partPath, ...input } = image;
     if (input.relationshipId && input.dataBase64 === undefined) delete input.mimeType;
-    const result = preparePptxTextPictures({ ...ast, textPictureAssets: assets }, slide, part, entries,
+    const result = preparePptxTextPictures({ ...source, ...optionalField('textPictureAssets', assets) }, slide, part, entries,
       { ...input, kind: 'image' }, profile);
     assets = result.assets;
     if (result.prepared?.kind !== 'image' || !result.prepared.relationshipId) throw new Error('Missing PPTX text image relationship');
@@ -35,7 +37,7 @@ export function planWholeText(ast: PresentationSnapshot, slide: PresentationSlid
     if ((resourceId && path !== resourceId) || (partPath && path !== partPath)) {
       throw new Error('PPTX text image relationship is stale or mismatched');
     }
-    return { ...result.prepared, kind, resourceId: path, partPath: path };
+    return omitUndefined({ ...result.prepared, kind, resourceId: path, partPath: path });
   }
   const paragraphs = validateParagraphs(input).map(paragraph => ({
     ...paragraph,

@@ -74,6 +74,7 @@ export function fontTable(directory: Buffer, tag: string) {
       return { offset:directory.readUInt32BE(i+8), length:directory.readUInt32BE(i+12) };
     }
   }
+  return undefined;
 }
 
 export function embeddedCoverage(bytes:Buffer) {

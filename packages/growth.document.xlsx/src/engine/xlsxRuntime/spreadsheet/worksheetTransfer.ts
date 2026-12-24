@@ -8,8 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { shape, text as stringField, list, choice, valuesOf, isObject, optional, flag } from '@mokrew/contracts/response-checks';
-import { itemAt } from '@mokrew/contracts/field-values';
+import type { XlsxLocalDateTime } from '@mokrew/xlsx-shared/date-serial';
+import { finite, shape, text as stringField, list, choice, valuesOf, isObject, optional, flag } from '@mokrew/contracts/response-checks';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import {isList} from './array.js';
 import type { OoxmlXmlElement as Tree } from '@mokrew/document/opc/ooxml/index';
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
@@ -45,7 +46,7 @@ type SourceWorkbook = { worksheets:ReadonlyMap<string,{opaqueSource?:boolean;tab
   textResources?:import('./styles.js').StyleResources };
 type Relationship={id:string;type:string;target:string;targetMode:'Internal'|'External'};
 export type WorksheetTransfer={ name:string; namespace:string; root:string; parts:TransferPart[];
-  styles:Record<string,DocumentFields>; differentials:Record<string,string>; calendar:Record<string,DocumentFields>;
+  styles:Record<string,DocumentFields>; differentials:Record<string,string>; calendar:Record<string,XlsxLocalDateTime>;
   sourceDateSystem:DateSystem; localNames:{name:string;formula:string;hidden?:boolean}[] };
 type TransferPart={ name:string; contentType:string; base64:string; relationships:Relationship[] };
 
@@ -117,9 +118,9 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
   const sharedStrings=children(strings,ns,'si');
   const styles:Record<string,DocumentFields>={};
   const differentials:Record<string,string>={};
-  const calendar:Record<string,DocumentFields>={};
+  const calendar:Record<string,XlsxLocalDateTime>={};
   const parts=new Map<string,TransferPart>();
-  const rels=new Map(pack.relationshipSets.map((item:{sourcePart:string})=>[item.sourcePart,item]));
+  const rels=new Map(pack.relationshipSets.map(item=>[item.sourcePart,item]));
   const outsideTables=new Set([...ast.worksheets].filter(([id])=>id!==sheet.id)
     .flatMap(([,worksheet])=>(worksheet.tables ?? []).flatMap(table=>[table.name,table.displayName])).flatMap(name=>name?[name.toLowerCase()]:[]));
   const portableNames=new Map(ast.workbook.definedNames.filter(item=>item.scope.kind==='workbook')
@@ -179,7 +180,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
             }
             const ref=getOoxmlAttribute(element,undefined,'r');
             const temporal=ref && worksheet.cellPresentations.get(ref)?.temporal;
-            if (ref && temporal && (temporal.kind==='calendar'||temporal.kind==='excel1900LeapDay')) calendar[ref]={...temporal.value};
+            if (ref && temporal && (temporal.kind==='calendar'||temporal.kind==='excel1900LeapDay') && 'year' in temporal.value) calendar[ref]={...temporal.value};
           }
           const attr=cellStyleAttributes[element.name.localName];
           let key=attr && getOoxmlAttribute(element,undefined,attr);
@@ -224,7 +225,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
       if(bytes>limits.bytes)throw new Error('工作表及其关联部件超出单次复制大小。');
       part.base64=Buffer.from(payload).toString('base64');
     }
-    const set=rels.get(name) as {relationships:{id:string;type:string;targetMode:string;target:string;resolvedTarget:string}[]} | undefined;
+    const set=rels.get(name);
     for (const relation of set?.relationships ?? []) {
       const kind=relation.type.slice(relation.type.lastIndexOf('/')+1);
       if (!supportedRelations.has(kind)) throw new Error('工作表包含需先迁移的工作簿级关联内容。');
@@ -238,15 +239,18 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
   visit(sheet.partPath);
   for (const item of localNames.values()) inspectFormula(item.formula);
   return {name:sheet.name,namespace:ns,root:sheet.partPath,parts:[...parts.values()],styles,differentials,calendar,sourceDateSystem,
-    localNames:[...localNames.values()].map(({name,formula,hidden})=>({name,formula:remap(formula),hidden}))};
+    localNames:[...localNames.values()].map(({name,formula,hidden})=>({name,formula:remap(formula),...optionalField('hidden', hidden)}))};
 }
 
 const relationship=shape<Relationship>({id:stringField,type:stringField,target:stringField,targetMode:choice('Internal','External')});
 const transferPart=shape<TransferPart>({name:stringField,contentType:stringField,base64:stringField,relationships:list(relationship)});
 const localName=shape<WorksheetTransfer['localNames'][number]>({name:stringField,formula:stringField,hidden:optional(flag)});
+const calendarDate=shape<XlsxLocalDateTime>({
+  year:finite,month:finite,day:finite,hour:optional(finite),minute:optional(finite),second:optional(finite),nanosecond:optional(finite),
+});
 const worksheetTransfer=shape<WorksheetTransfer>({
   name:stringField,namespace:stringField,root:stringField,parts:list(transferPart),sourceDateSystem:choice('1900','1904'),
-  styles:valuesOf(isObject),differentials:valuesOf(stringField),calendar:valuesOf(isObject),localNames:list(localName),
+  styles:valuesOf(isObject),differentials:valuesOf(stringField),calendar:valuesOf(calendarDate),localNames:list(localName),
 });
 
 export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:DocumentFields):readonly string[] {
@@ -291,7 +295,7 @@ export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:D
           const ref=getOoxmlAttribute(element,undefined,'r');
           const date=ref && transfer.calendar[ref];
           const value=children(element,transfer.namespace,'v')[0];
-          if (date && value) value.children=[{kind:'text',value:String(xlsxDateTimeToSerial(date as typeof date & Parameters<typeof xlsxDateTimeToSerial>[0],dateSystem))}];
+          if (date && value) value.children=[{kind:'text',value:String(xlsxDateTimeToSerial(date,dateSystem))}];
         }
       }
       for (const attr of element.attributes) if (/dxfId$/iu.test(attr.name.localName) && differentials.has(attr.value)) {

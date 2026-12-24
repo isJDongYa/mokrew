@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { itemAt } from '@mokrew/contracts/field-values';
-import type { OoxmlContentTypesModel, OoxmlElementSource, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlContentTypesModel, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { parseXlsxObjectAnchor, xlsxObjectFlag } from './objectAnchor.js';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -141,7 +141,7 @@ function validateVmlImageLinks(entries: Entries, graph: Graph, part: string, off
     visitOoxmlElements(root, (element: Element) => {
         if (element.name.namespaceUri !== OOXML_NAMESPACE.vml) return;
         for (const [namespace, name] of [[OOXML_NAMESPACE.officeVml, 'relid'], [office, 'id']] as const) {
-            const id = getOoxmlAttribute(element as OoxmlElementSource, namespace, name);
+            const id = getOoxmlAttribute(element, namespace, name);
             if (id === undefined) continue;
             const link = links.get(id);
             if (!link || link.type !== office + '/image')
@@ -183,9 +183,10 @@ export function validateXlsxLegacyDrawingParts(entries: Entries, graph: Graph, i
         if (sheet.kind !== 'dialogSheet') continue;
         const doc = processMarkupCompatibility(inspectXlsxPartTree(entries, sheet.partPath), supported, {ignorePreservation: true});
         const worksheetRoot = childOoxmlElements(doc, undefined, undefined)[0];
+        if (!worksheetRoot) throw new Error('Missing XLSX dialog sheet root');
         const links = graph.relationshipSets.find(set => set.sourcePart === sheet.partPath)?.relationships ?? [];
         xlsxLegacyDrawingRelationship(entries, graph, {
-            worksheetRoot: worksheetRoot as Element, worksheetPart: sheet.partPath, spreadsheetNamespace: profile.spreadsheetml,
+            worksheetRoot, worksheetPart: sheet.partPath, spreadsheetNamespace: profile.spreadsheetml,
             relationshipAttributeNamespace: profile.relationshipAttributes, documentRelationshipNamespace: office,
         }, links);
     }

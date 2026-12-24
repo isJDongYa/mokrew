@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { wordChildWindow, type WordWindowHandlers } from './word-child-window.js';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -92,7 +92,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   let secondaryPages: Pages | undefined;
   const pager = (view: HTMLElement) => view === primary ? primaryPages : view === viewport ? secondaryPages : undefined;
   const position = (view: HTMLElement): Position => ({
-    left: view.scrollLeft, top: view.scrollTop, anchor: pager(view)?.location(),
+    left: view.scrollLeft, top: view.scrollTop, ...optionalField('anchor', pager(view)?.location()),
   });
   function restore(view: HTMLElement, at?: Position) {
     if (!at) return;
@@ -174,7 +174,8 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
         if (suspend && !suspend()) return;
         pair.positions.set(tab,position(primary));
         pair.positions.set(other,position(viewport));
-        pair.caret=caret;
+        if(caret!==undefined)pair.caret=caret;
+    else delete pair.caret;
         app.open(other);
         return;
       }
@@ -206,7 +207,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
         return;
       }
       open(owner,{
-        resume,
+        ...optionalField('resume', resume),
         validate:()=>{
           if (stopped || pair!==active || comparisons.get(tab)!==active || handlers.paragraphTarget()!==target) throw new Error(stale());
         },
@@ -271,7 +272,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       } else {
         const pages = handlers.render(viewport,source);
         const page = dual() ? 1 : Math.max(1, Number(localStorage.getItem(key+':page')) || 1);
-        const papers = pages.map(paper => ({ width:parseFloat(paper.style.inlineSize), height:parseFloat(paper.style.minBlockSize), label:paper.dataset.pageLabel }));
+        const papers = pages.map(paper => ({ width:parseFloat(paper.style.inlineSize), height:parseFloat(paper.style.minBlockSize), ...optionalField('label', paper.dataset.pageLabel) }));
         let stream: ReturnType<typeof wordPageWindow> | undefined;
         secondaryPages = mountWordPages(app,viewport,controls,pages,{
           initial:page,signal,modeKey:key+(dual()?':pane-mode':':page-mode'),papers,
@@ -305,7 +306,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
         if (pair && restoring) {
           restore(primary,pair.positions.get(tab));
           const caret=pair.caret;
-          pair.caret=undefined;
+          delete pair.caret;
           if (caret) handlers.place(caret.paragraph,caret.offset);
           restoring=false;
           const pending = pair.paragraphDrafts?.get(tab);
@@ -456,7 +457,9 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   function activateWindow(action:'vertical'|'horizontal'|'cascade'|'reset'|'next'|'previous'|'focus',id?:number){
     app.act(async()=>{
       await handlers.prepare();
-      if(!stopped)await window.mokrew?.wordWorkspace?.(action,id);
+      if (stopped) return;
+      if (id===undefined) await window.mokrew?.wordWorkspace?.(action);
+      else await window.mokrew?.wordWorkspace?.(action,id);
     });
   }
   const modes=[['tile','vertical',['垂直平铺','Tile vertically']],['stack','horizontal',['水平平铺','Tile horizontally']],['cascade','cascade',['层叠','Cascade']]] as const;

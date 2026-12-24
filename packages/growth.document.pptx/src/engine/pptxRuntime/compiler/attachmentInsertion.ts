@@ -20,7 +20,7 @@ import { firstDescendant, insertBeforeNamedChildren, relativeTarget, slideEditCo
 
 type XmlName = ReturnType<typeof ooxmlName>;
 type XmlAttribute = { name: XmlName; value: string };
-type XmlElement = { kind: 'element'; name: XmlName; attributes: XmlAttribute[]; children: XmlElement[] };
+type XmlElement = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 
 export function writePptxAttachmentInsertion(entries: Map<string, Uint8Array>, attachment: PptxAttachmentInsertion): void {
   const { slideId, source, thumbnail } = attachment;
@@ -56,20 +56,20 @@ function attachmentMarkup(attachment: PptxAttachmentInsertion, profile: {
 }) {
   const { shapeId, fallbackId, name, bounds, source, thumbnail } = attachment;
   const { presentationml: p, drawingml: a, relationshipAttributes: r } = profile;
-  const element = (name: XmlName, attributes: XmlAttribute[] = [], children: XmlElement[] = []): XmlElement =>
+  const element = (name: XmlName, attributes: XmlAttribute[] = [], children: XmlElement['children'] = []): XmlElement =>
     ({ kind: 'element', name, attributes, children });
-  const presentation = (local: string, attributes?: XmlAttribute[], children?: XmlElement[]) => element(ooxmlName('p', local, p), attributes, children);
-  const drawing = (local: string, attributes?: XmlAttribute[], children?: XmlElement[]) => element(ooxmlName('a', local, a), attributes, children);
+  const presentation = (local: string, attributes?: XmlAttribute[], children?: XmlElement['children']) => element(ooxmlName('p', local, p), attributes, children);
+  const drawing = (local: string, attributes?: XmlAttribute[], children?: XmlElement['children']) => element(ooxmlName('a', local, a), attributes, children);
   const transform = (prefix: 'a' | 'p', namespace: string) => {
-    const { name, attributes, children } = transformElement(bounds, profile as Parameters<typeof transformElement>[1], prefix, namespace);
-    return element(name, attributes, children as XmlElement[]);
+    const { name, attributes, children } = transformElement(bounds, profile, prefix, namespace);
+    return element(name, attributes, children);
   };
   const plain = (local: string, value: string) => ({ name: ooxmlName('', local, ''), value });
   const relationship = (local: string, value: string) => ({ name: ooxmlName('r', local, r), value });
   const identity = (id: string) => presentation('cNvPr', [plain('id', id), plain('name', name), plain('descr', name)]);
   const picture = presentation('pic', [], [
     presentation('nvPicPr', [], [identity(fallbackId), presentation('cNvPicPr'), presentation('nvPr')]),
-    attachmentPictureFill(profile, thumbnail.relationshipId) as XmlElement,
+    attachmentPictureFill(profile, thumbnail.relationshipId),
     presentation('spPr', [], [transform('a', a), drawing('prstGeom', [plain('prst', 'rect')], [drawing('avLst')])]),
   ]);
   const object = presentation('oleObj', [relationship('id', source.relationshipId), plain('name', name), plain('progId', 'Package'),

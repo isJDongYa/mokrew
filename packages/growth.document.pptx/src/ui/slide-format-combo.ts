@@ -146,7 +146,7 @@ export function slideFormatCombo(options: Options): HTMLElement {
   toggle.addEventListener('pointerdown', event => event.preventDefault());
   field.addEventListener('compositionstart', () => { composing = true; dismiss?.() });
   field.addEventListener('compositionend', () => { composing = false; filter() });
-  field.addEventListener('input', event => { if (!composing && !(event as InputEvent).isComposing) filter() });
+  field.addEventListener('input', event => { if (!composing && !('isComposing' in event && event.isComposing)) filter() });
   field.addEventListener('focus', () => options.focus(field));
   field.addEventListener('blur', () => {
     dismiss?.();

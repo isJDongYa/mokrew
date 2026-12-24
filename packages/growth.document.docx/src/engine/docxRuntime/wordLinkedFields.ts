@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { extname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
@@ -62,9 +62,9 @@ export function readWordLinkedField(instruction: string): LinkedField | undefine
     return { source, name, mode: 'picture', omitPictureCache: switches.has('d') };
   }
   if (extension !== '.docx' && extension !== '.txt') return undefined;
-  if (command === 'INCLUDETEXT' && args.length <= 2) return { source, name, mode: 'text', bookmark: args[1] };
+  if (command === 'INCLUDETEXT' && args.length <= 2) return { source, name, mode: 'text', ...optionalField('bookmark', args[1]) };
   if (command === 'LINK' && extension === '.docx' && args.length <= 3 && allowedTypes.has(itemAt(args, 0)) && switches.has('t')) {
-    return { source, name, mode: 'link', bookmark: args[2] };
+    return { source, name, mode: 'link', ...optionalField('bookmark', args[2]) };
   }
   if (command === 'RD' && extension === '.docx' && args.length === 1) return { source, name, mode: 'reference' };
   return undefined;

@@ -83,7 +83,7 @@ export function sheetTextLayout(text: string, style: SheetTextStyle, rich: Sheet
       const segment = segments[index];
       if (!segment || segment.start >= finish) break;
       const value = text.slice(Math.max(start, segment.start), Math.min(finish, segment.end));
-      if (value) parts.push({ text: value, style: segment.style });
+      if (value) parts.push({ text: value, ...(segment.style && {style: segment.style}) });
     }
     return parts;
   };
@@ -115,7 +115,7 @@ export function sheetTextLayout(text: string, style: SheetTextStyle, rich: Sheet
     }
     const reading = pronunciation ? measure(pronunciation.text, { ...style, ...pronunciation.style }) : undefined;
     return { start, runs, width: Math.max(width, reading?.width ?? 0), height: baseHeight + (reading?.height ?? 0),
-      baseHeight, pronunciation, space: !pronunciation && whiteSpace.test(text.slice(start, end)) };
+      baseHeight, ...(pronunciation && {pronunciation}), space: !pronunciation && whiteSpace.test(text.slice(start, end)) };
   }
   for (const paragraph of paragraphs) {
     let line: TextUnit[] = [];
@@ -210,9 +210,9 @@ type CellTextInput<T extends CellTextStyle=CellTextStyle> = {
   style?:T;conditionalFormatting?:{style?:T};
 };
 
-export function sheetCellTextStyle<T extends CellTextStyle>(cell: CellTextInput<T>): Partial<T> {
-  const style = cell.style;
-  const overlay = cell.conditionalFormatting?.style;
+export function sheetCellTextStyle<T extends CellTextStyle>(cell: CellTextInput<T>) {
+  const style: Partial<T> = cell.style ?? {};
+  const overlay: Partial<T> = cell.conditionalFormatting?.style ?? {};
   const combined = { ...style, ...(style?.bold ? { fontWeight: 700 } : {}),
     ...(style?.wrapText ? { whiteSpace: 'pre-wrap' } : {}), ...overlay };
   if (overlay?.conditionalUnderline !== undefined || overlay?.conditionalStrike !== undefined) {
@@ -220,7 +220,7 @@ export function sheetCellTextStyle<T extends CellTextStyle>(cell: CellTextInput<
     const strike = overlay.conditionalStrike ?? combined.textDecoration?.includes('line-through');
     combined.textDecoration = [underline ? 'underline' : '', strike ? 'line-through' : ''].filter(Boolean).join(' ') || 'none';
   }
-  return combined as Partial<T>;
+  return combined;
 }
 
 export function sheetCellAlignment(cell: CellTextInput): 'left' | 'center' | 'right' {
@@ -243,7 +243,6 @@ function compactSheetNumber(value: number, width: number, style: CellTextStyle, 
   }
   return undefined;
 }
-
 
 // The renderer supplies available space and device measurements. The workbook
 // chooses text and overflow without altering the raw value or formula cache.

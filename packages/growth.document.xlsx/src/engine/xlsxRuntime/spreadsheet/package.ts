@@ -129,9 +129,10 @@ export function inspectXlsxPackage(entries: OoxmlArchiveEntries, packageModel?: 
     const theme = optionalRelatedPart(entries, readPart, relationships, profile, 'theme', 'theme', profile.drawingml);
     const calcChain = optionalRelatedPart(entries, readPart, relationships, profile, 'calcChain', 'calcChain', profile.spreadsheetml);
     const metadata = optionalRelatedPart(entries, readPart, relationships, profile, 'sheetMetadata', 'metadata', profile.spreadsheetml);
+    const displayImages = readDisplayImages(entries,packageModel,relationships,profile,readPart);
     return Object.freeze({
         profile, identity, contentType, documentProperties: packageModel.properties,
-        displayImages: readDisplayImages(entries,packageModel,relationships,profile,readPart),
+        ...(displayImages && {displayImages}),
         parts: Object.freeze({
             workbook: workbookPart,
             sheets: Object.freeze(sheetParts),

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { officeFontFamily, type OfficeTypography } from '@mokrew/document/ui/office-typography';
 import { paintWordFontHover } from './word-font-hover.js';
@@ -17,9 +18,9 @@ import type { TargetHost } from './word-selection-target.js';
 import { wordFragmentEnd } from './word/render/word-paragraph-flow.js';
 
 export type FormatPreviewHost = Pick<TargetHost, 'documentRoot' | 'wordEditable' | 'signal' | 'paragraphs'> & {
-  readonly file?: { id: string; revision: number; cursor: number };
+  readonly file: { id: string; revision: number; cursor: number } | undefined;
   readonly interaction: number;
-  readonly typography?: OfficeTypography;
+  readonly typography: OfficeTypography | undefined;
   currentWordRange(): WordHistorySelection | undefined;
   refine(cursor: number, selection: WordHistorySelection): void;
   place(range: WordHistorySelection, reveal: boolean): boolean | undefined;
@@ -40,7 +41,7 @@ export function wordFormatPreview(host: FormatPreviewHost) {
     const dom = active?.rangeCount && !active.isCollapsed && wordPaperSelection(documentRoot) ? active.getRangeAt(0).cloneRange() : undefined;
     const original = dom && new StaticRange({ startContainer: dom.startContainer, startOffset: dom.startOffset,
       endContainer: dom.endContainer, endOffset: dom.endOffset });
-    const target = wordColorTarget = { selection, dom, original, revision };
+    const target = wordColorTarget = { selection, ...optionalField('dom', dom), ...optionalField('original', original), revision };
     const owner = host.file?.id;
     const interaction = host.interaction;
     const isCurrent = () => !signal.aborted && wordColorTarget === target && host.file?.id === owner

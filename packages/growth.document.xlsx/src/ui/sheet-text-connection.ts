@@ -33,11 +33,11 @@ export function openTextConnection(tools:OfficeTools,file:string,base64:string,p
   let step=0,active=0,start=previous?.header??1,encoding=previous?.encoding??'auto';
   let resolved:QuerySource|undefined,source='',loaded='',matrix:string[][]=[];
   const multiple=t('连续分隔符号视为单个处理','Treat consecutive delimiters as one');
-  const select=(name:string,items:[string,string][],value:string,set:(s:string)=>void)=>{
+  const select=<T extends string>(name:string,items:[T,string][],value:string,set:(s:T)=>void)=>{
     const box=element('select');box.ariaLabel=name;
     for(const [key,caption] of items)box.add(new Option(caption,key));
     box.value=value;
-    box.onchange=()=>{set(box.value);render()};
+    box.onchange=()=>{const selected=items.find(([key])=>key===box.value);if(selected)set(selected[0]);render()};
     return box;
   };
   const check=(text:string,checked:boolean,set:(value:boolean)=>void,type='checkbox')=>{
@@ -103,7 +103,7 @@ export function openTextConnection(tools:OfficeTools,file:string,base64:string,p
     }
     if(step===3){
       const type=t('列数据格式','Column data format');
-      body.append(field(type,select(type,formats,options.types[active]??'auto',x=>options.types[active]=x as TextColumn)),
+      body.append(field(type,select(type,formats,options.types[active]??'auto',x=>options.types[active]=x)),
         check(t('按负号跟踪负数(M)','Trailing minus for negative numbers'),options.trailingMinus,x=>options.trailingMinus=x));
     }
     try{

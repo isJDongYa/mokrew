@@ -63,8 +63,9 @@ export function parseXlsxWorksheetExtensions(worksheetRoot: OoxmlXmlElement, spr
             || payload.name.localName !== knownDefinition.localName)) {
             throw new Error(`XLSX worksheet extension ${knownDefinition.uri} payload must be ${knownDefinition.localName} in namespace ${knownDefinition.namespaceUri}`);
         }
-        const review=payload.name.namespaceUri===XLSX_WORKSHEET_EXTENSION_X14_NAMESPACE && Object.hasOwn(x14ReviewUris,payload.name.localName);
-        if(review && uri?.toUpperCase()!==x14ReviewUris[payload.name.localName as keyof typeof x14ReviewUris])
+        const local = payload.name.localName;
+        const review=payload.name.namespaceUri===XLSX_WORKSHEET_EXTENSION_X14_NAMESPACE && (local==='protectedRanges'||local==='ignoredErrors');
+        if(review && uri?.toUpperCase()!==x14ReviewUris[local])
             throw new Error('XLSX worksheet extension URI does not match '+payload.name.localName);
         const details=review ? {recordCount:childOoxmlElements(payload).filter(child=>child.name.localName!=='extLst').length}
             : payload.name.namespaceUri===x15Namespace && payload.name.localName==='webExtensions'

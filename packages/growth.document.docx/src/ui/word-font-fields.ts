@@ -87,7 +87,8 @@ export function attachWordFontFields(dialog:HTMLDialogElement,tools:OfficeTools,
         if(isColor){
           if(name==='color'){
             ink.color=value;
-            ink.themeColor=theme;
+            if(theme!==undefined)ink.themeColor=theme;
+        else delete ink.themeColor;
           }else ink.underlineColor=value;
         }
         input.value=display??value;
@@ -184,7 +185,7 @@ export function attachWordFontFields(dialog:HTMLDialogElement,tools:OfficeTools,
     const onInput=()=>{
       if(picking)return;
       if(input.type==='color'){
-        if(key==='color'){ink.color=input.value;ink.themeColor=undefined}
+        if(key==='color'){ink.color=input.value;delete ink.themeColor}
         else ink.underlineColor=input.value;
       }else if(current===input){filter=input.value;render()}
     };

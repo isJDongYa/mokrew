@@ -131,7 +131,7 @@ export function resolveSinglePanelLayout(
 function clonePanel(panel: PanelDefinition): PanelDefinition {
   return {
     ...panel,
-    metadata: panel.metadata ? { ...panel.metadata } : undefined,
+    ...(panel.metadata && { metadata: { ...panel.metadata } }),
   };
 }
 

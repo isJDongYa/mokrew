@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import { accountPage } from '@mokrew/contracts/account';
 import type { AccountAuthorization, AccountAvatar, AccountProfile } from '@mokrew/contracts/account';
@@ -96,7 +97,8 @@ export class AccountService {
 
   async begin(signal: AbortSignal): Promise<DeviceGrant> {
     const began = Date.now();
-    const system = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[process.platform as 'darwin' | 'win32' | 'linux'];
+    const systems: Partial<Record<NodeJS.Platform, string>> = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
+    const system = systems[process.platform];
     const reply = await this.post('/api/oauth/device/code', { device_name: system ? 'Mokrew · ' + system : 'Mokrew' }, signal);
     const code = stringMatching(reply.user_code, codePattern);
     const url = accountPage(String(reply.verification_uri), this.origin, '/activate');
@@ -154,8 +156,8 @@ export class AccountService {
         return prior?.profile.id === id ? prior.avatar : undefined;
       });
     }
-    const profile: AccountProfile = { id, name, avatar: avatar && createHash('sha256').update(avatar.mime).update(avatar.data).digest('hex') };
-    return { profile, avatar };
+    const profile: AccountProfile = { id, name, ...optionalField('avatar', avatar && createHash('sha256').update(avatar.mime).update(avatar.data).digest('hex')) };
+    return { profile, ...(avatar !== undefined && { avatar }) };
   }
 
   private async readAvatar(headers: Record<string, string>, signal: AbortSignal): Promise<AccountAvatar | undefined> {
@@ -169,5 +171,6 @@ export class AccountService {
     }
     const data = await bytes(response, 512 * 1024);
     if (data.length) return { mime, data: data.toString('base64') };
+    return undefined;
   }
 }

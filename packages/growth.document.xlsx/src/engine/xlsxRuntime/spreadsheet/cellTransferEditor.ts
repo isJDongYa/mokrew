@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type {
   WorksheetXmlContext, XlsxCellPasteKind, XlsxCellTransfer, XlsxCommentAnchorEdit,
   XlsxConditionalFormattingRuleModel, XlsxCopyCellEdit, XlsxDataValidationModel, XlsxMoveCellEdit,
@@ -154,7 +154,7 @@ export function applyAssociatedCommentTransfer(entries: Map<string, Uint8Array>,
     if (sourceThread) {
         if (destination && !destinationThread) applyXlsxDeleteCommentEdit(entries, { sheetId: edit.destinationSheetId, cell: edit.destinationCell });
         applyXlsxCopyThreadEdit(entries, {
-            source: sourceThread, sourceNote: source, destinationSheetId: edit.destinationSheetId, destinationCell: edit.destinationCell,
+            source: sourceThread, ...optionalField('sourceNote', source), destinationSheetId: edit.destinationSheetId, destinationCell: edit.destinationCell,
         });
         if (edit.kind === 'move') applyXlsxDeleteThreadedCommentEdit(entries, { sheetId: edit.sourceSheetId,
             commentId: itemAt(sourceThread.messages, 0).id, deleteReplies: true });
@@ -335,9 +335,8 @@ export function dataValidationEdit(model: XlsxDataValidationModel, sheetId: stri
     const destination = parseXlsxCellRangeReference(itemAt(ranges, 0)).start;
     const rowDelta = destination.row - anchor.row;
     const columnDelta = destination.column - anchor.column;
-    const translate = (formula: string | undefined) => formula === undefined
-        ? undefined
-        : translateXlsxFormulaA1References(formula, rowDelta, columnDelta);
+    const translate = (formula: string) => translateXlsxFormulaA1References(formula, rowDelta, columnDelta);
+
     return {
         sheetId,
         ...(validationId !== null ? { validationId } : {}),

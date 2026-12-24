@@ -11,15 +11,24 @@
 import { itemAt } from '@mokrew/contracts/field-values';
 import type { MediaDecoder } from './media-decoder.js';
 
+type AudioChannel =
+  | { rms: number; frequencies: ReturnType<typeof spectrum> }
+  | { min: number; max: number; rms: number }
+  | { peak: number; peakSample: number; jump: number; jumpSample: number; rms: number; clipped: number };
+type AudioRow =
+  | { start: number; end: number; channels: AudioChannel[] }
+  | { sample: number; ordinal: number; values: number[] };
+
 // All positions are decoded sample frames, never interleaved sample offsets.
 export async function audioAnalysis(decoder: MediaDecoder, args: string[], channels: number, start: number, rate: number,
   mode: string, window?: number, chosen?: number[]) {
   const stride = 8 * channels;
-  const rows: unknown[] = [];
+  const rows: AudioRow[] = [];
   const span = window ?? (mode === 'spectrum' ? 2048 : mode === 'waveform' ? Math.ceil(rate / 10) : Infinity);
   if (mode === 'spectrum' && span > 65536) throw new Error('频谱窗口不能超过 65536 个采样帧');
   function metrics() {
-    return { min: Infinity, max: -Infinity, power: 0, peak: -1, peakSample: 0, jump: 0, jumpSample: 0, clipped: 0, pcm: [] as number[] };
+    const pcm: number[] = [];
+    return { min: Infinity, max: -Infinity, power: 0, peak: -1, peakSample: 0, jump: 0, jumpSample: 0, clipped: 0, pcm };
   }
   const previous = new Float64Array(channels);
   let stats = Array.from({ length: channels }, metrics);

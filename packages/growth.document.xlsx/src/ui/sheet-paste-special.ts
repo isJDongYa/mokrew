@@ -93,10 +93,10 @@ export function showPasteSpecial(label: Localize, options: {
 
   const settings = (): PasteSpecialSettings => {
     const selections = new FormData(form);
-    const mode = selections.get('mode') as SpecialPasteMode;
-    const operation = selections.get('operation');
+    const mode = modes.find(([key]) => key === selections.get('mode'))?.[0] ?? defaultMode;
+    const operation = operations.find(([key]) => key === selections.get('operation'))?.[0];
     return { mode, skipBlanks:blanks.input.checked, transpose:transpose.input.checked,
-      ...(operation && operation!=='none' ? {operation:operation as PasteSpecialSettings['operation']} : {}) };
+      ...(operation && operation!=='none' ? {operation} : {}) };
   };
   function refresh(): void {
     const mode = settings().mode;

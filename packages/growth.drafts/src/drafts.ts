@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { setOptionalField, itemAt } from '@mokrew/contracts/field-values';
 import { decodeJson } from '@mokrew/contracts/json-values';
 import { randomUUID } from 'node:crypto';
 import type { Draft, WorkbenchRecord } from '@mokrew/contracts/schema';
@@ -44,7 +44,7 @@ export class Drafts {
     if (kind === 'settings') return { kind, target: optionalString(args.scope, '设置范围') ?? 'runtime' };
     if (args.session !== undefined) return { kind, target: this.sessions.get(string(args.session, '会话')).id };
     if (args.workspace !== undefined) {
-      return { kind, target: 'workspace:' + this.workspaces.workspace(string(args.workspace, '工作区')).id, slot };
+      return { kind, target: 'workspace:' + this.workspaces.workspace(string(args.workspace, '工作区')).id, ...(slot !== undefined && { slot }) };
     }
     return { kind, target: 'new' };
   }
@@ -88,7 +88,7 @@ export class Drafts {
         if (typeof value.text !== 'string') throw new Error('草稿正文必须是文本');
         value.references = parseReferences(value.references);
       }
-      const entry: WorkbenchRecord = { key, workspaceId, sessionId, kind, slot, value, revision: next.revision + 1 };
+      const entry: WorkbenchRecord = { key, ...(workspaceId !== undefined && { workspaceId }), ...(sessionId !== undefined && { sessionId }), kind, slot, value, revision: next.revision + 1 };
       if (index === -1) entries.push(entry);
       else entries[index] = entry;
       return entry;
@@ -134,7 +134,7 @@ export class Drafts {
         const id = data.template === null || data.template === defaultPromptId ? undefined : string(data.template, '系统提示词 ID');
         if (id && this.prompts.template(id, optionalString(data.language, '语言')).id !== id) throw new Error('未找到系统提示词 ' + id);
         if (draft.template === id) return this.expose(draft);
-        draft.template = id;
+        setOptionalField(draft, 'template', id);
       } else if (operation === 'directive') {
         if (kind !== 'message' || (data.directive !== 'goal' && data.directive !== null)) throw new Error('消息草稿标记无效');
         const directive = data.directive ?? undefined;
@@ -174,7 +174,7 @@ export class Drafts {
         if (kind === 'provider' && 'key' in values) {
           if (typeof values.key !== 'string') throw new Error('API Key 必须是文本');
           const key = values.key.trim();
-          draft.secret = key ? this.credentials.put(key) : undefined;
+          setOptionalField(draft, 'secret', key ? this.credentials.put(key) : undefined);
           delete previous.key;
           if (key) delete values.key;
           else values.key = '';

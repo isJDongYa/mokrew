@@ -14,15 +14,15 @@ import { isList } from '../spreadsheet/array.js';
 import { sheetColumn } from '@mokrew/document/sheet-layout';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { readOoxmlArchive } from '@mokrew/document/opc/opc/package';
-import type { SurveyBindings } from '../spreadsheet/surveyBindings.js';
+
 import { parseXlsxWorkbookAst } from '../parser/workbook.js';
 import { planXlsxRecordForm } from '../ast/recordForm.js';
 
 type SurveyField = {index:number;label:string;target:string;required:boolean};
 type Table = {partPath:string;displayName:string;range:string;columns:readonly {id:number;name:string;calculatedColumnFormula?:unknown}[]};
 type Binding = {id:string;part:string;title:string;sheet:string;sheetId:string;table:Table;fields:SurveyField[]};
-type SurveySheet = {name:string;tables?:readonly Table[];opaqueSource?:boolean;id:string};
-type Workbook = {workbook?:{extensions?:{surveys?:SurveyBindings}};worksheets: ReadonlyMap<string,SurveySheet>};
+
+type Workbook = Pick<import('../spreadsheet/spreadsheetTypes.js').SpreadsheetSnapshot,'workbook'|'worksheets'|'sharedStrings'>;
 type SourceCell = {row:number;column:number;content?: import('../spreadsheet/calculationTypes.js').CellContent};
 type Response = {id:string;answers:string[];missing:string[]};
 
@@ -109,7 +109,7 @@ export function readXlsxSurveyIntake(workbook:Workbook,request:DocumentFields) {
     throw new Error('Select one to 100 complete form responses');
   const selected=responses.filter(item=>ids.includes(item.id));
   if(selected.length!==ids.length||selected.some(item=>item.missing.length)) throw new Error('An incomplete response cannot be imported');
-  const form=planXlsxRecordForm(workbook as Parameters<typeof planXlsxRecordForm>[0],{sheetId:source.sheetId,range:source.table.range});
+  const form=planXlsxRecordForm(workbook,{sheetId:source.sheetId,range:source.table.range});
   if(form.blockers.length) throw new Error(form.blockers.join(' · '));
   const lookup=new Map(source.fields.map((field,index)=>[field.index,index]));
   const commands=selected.map((response,offset)=>({kind:'sheet.appendRecord',sheetId:source.sheetId,sheet:source.sheetId,range:source.table.range,

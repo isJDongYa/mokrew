@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { decodePdfStreamDataWithDiagnostics } from '../filters/pdfFilters.js';
 import { parsePdfContentStreamAst } from '../content/pdfContentStream.js';
 import { applyPdfDocumentAstMutation, compilePdfDocumentAst, createPdfDocumentAst, materializePdfDocumentAst,
@@ -305,7 +305,7 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
       const used=scope.used.get(category);
       const unused=Object.entries(family.entries).filter(([name])=>!used?.has(name));
       if (!unused.length) continue;
-      for (const [name,raw] of unused) removals.push({category,name,pages:[...scope.pages],reference:asRef(raw)?.replace(' ',':')});
+      for (const [name,raw] of unused) removals.push({category,name,pages:[...scope.pages],...optionalField('reference', asRef(raw)?.replace(' ',':'))});
       const survivors=Object.entries(family.entries).filter(([name])=>used?.has(name));
       if (survivors.length) entries[category]={kind:'dict',entries:Object.fromEntries(survivors)};
       else delete entries[category];

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { isNumberList } from './sheet-inputs.js';
 import {seriesErrors,trendCurve,plotCurve} from './sheet-chart-statistics.js';
 import { element } from '@mokrew/workbench/ui/elements';
@@ -172,7 +172,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
       if (hits && end>angle) {
         const start=angle;
         const middle=(start+end)/2;
-        hits.push({kind:'point',seriesIndex:first.index,pointIndex:index,label:first.labels[index],
+        hits.push({kind:'point',seriesIndex:first.index,pointIndex:index,...optionalField('label', first.labels[index]),
           box:[centerX+Math.cos(middle)*radius*.65-10,centerY+Math.sin(middle)*radius*.65-10,20,20],
           contains(x,y) {
             const theta=Math.atan2(y-centerY,x-centerX);

@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { readOpened, readPreview } from './word-action-results.js';
-import { isList, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, isList, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { indexRefreshNotice } from '@mokrew/docx-shared/reference-entries';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { newWordParagraphId } from './word-paragraphs.js';
@@ -157,7 +157,7 @@ export function createWordFieldController(context: WordEditingContext, layout: F
     chooseConcordance(apply: (source: Fields) => Promise<void>) {
       const revision=context.document?.revision;
       openPathPicker(app,{
-        kind:'file',title:local(['选择索引自动标记对照表','Choose index concordance']),workspace:scope.workspace,accept:app.tr('confirm'),
+        kind:'file',title:local(['选择索引自动标记对照表','Choose index concordance']),...optionalField('workspace', scope.workspace),accept:app.tr('confirm'),
         confirm:async ([path])=>{
           if(!/\.docx$/iu.test(path))throw new Error(local(['请选择 DOCX 文档','Choose a DOCX document']));
           const source=await app.api('document.open',{...scope,path,editor:Boolean(tab.localFile)}).then(readOpened);

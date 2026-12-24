@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { readPptxResourceBytes } from '../ast/resourceBytes.js';
 import { decodePptxStaticPicture, encodePptxPicture, pptxPictureCanvas } from '../presentation/pictureRaster.js';
@@ -126,7 +126,7 @@ export function compressPresentation(draft: Draft, settings: Settings, original:
         discardOriginal, removeCrop });
     }
     if (!commands.length) return { ...empty, skipped:retained };
-    const candidate = applyPptxTransaction(draft,{ kind:'document.batch',commands },{ signal },draft.revision);
+    const candidate = applyPptxTransaction(draft,{ kind:'document.batch',commands },{ ...optionalField('signal', signal) },draft.revision);
     signal?.throwIfAborted();
     const bytes = compile(candidate);
     return { commands, images, bytes, after:bytes.byteLength, skipped:retained };

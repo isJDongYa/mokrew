@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfCapabilityIssue, PdfExtGStateSupportStatus, PdfPageModel, UnsupportedExtGStateResource } from '../../pdfTypes.js';
 import type { PdfDocumentModel } from '../pdfDocumentModel.js';
 import { pdfBlendModeFromValue, resolvePdfSoftMask, } from '../../graphics/pdfTransparency.js';
@@ -151,7 +152,7 @@ function unsupportedExtGStateResources(document: PdfDocumentModel, extGState: un
             ? []
             : [{
                     name,
-                    objectNumber: isPdfRef(value) ? value.objectNumber : undefined,
+                    ...(isPdfRef(value) ? { objectNumber: value.objectNumber } : {}),
                 }];
     });
 }
@@ -178,7 +179,7 @@ function analyzeFontResourceConformance(document: PdfDocumentModel, resources: u
                     status: 'unsupported',
                     detail: `Type3 font resource ${name} has no CharProcs dictionary, so glyph outlines cannot be rendered by the native PDF 2.0 renderer.`,
                     pageNumber,
-                    objectNumber: fontRef?.objectNumber,
+                    ...optionalField('objectNumber', fontRef?.objectNumber),
                 });
             }
             continue;
@@ -212,7 +213,7 @@ export function analyzePdfPageResourceCapabilities(document: PdfDocumentModel, p
             status: 'unsupported',
             detail: `ExtGState resource ${unsupported.name} uses transparency parameters outside the modeled PDF 2.0 graphics-state subset.`,
             pageNumber: page.pageNumber,
-            objectNumber: unsupported.objectNumber,
+            ...optionalField('objectNumber', unsupported.objectNumber),
         });
     }
     const resourceDict = isPdfDict(resources) ? resources : null;
@@ -222,7 +223,7 @@ export function analyzePdfPageResourceCapabilities(document: PdfDocumentModel, p
             status: 'unsupported',
             detail: `${unsupported.kind} resource ${unsupported.name} uses a Pattern/Shading combination outside the supported native PDF 2.0 shading model.`,
             pageNumber: page.pageNumber,
-            objectNumber: unsupported.objectNumber,
+            ...optionalField('objectNumber', unsupported.objectNumber),
         });
     }
 }

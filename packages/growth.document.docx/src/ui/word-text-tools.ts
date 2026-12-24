@@ -111,6 +111,7 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
     const commands = source.filter(p=>p.end>p.start && !records(p.paragraph?.runs).some(r=>r.revision || r.contentControl || r.math || r.drawing))
       .map(p=>({...transform(p,action),...(unit?{unit}:{})}));
     if (commands.length) return changes(commands);
+    return undefined;
   }
   const quick=(target:'traditional'|'simplified')=>tools.command(
     target==='traditional'?['简转繁','To traditional']:['繁转简','To simplified'],'languages',

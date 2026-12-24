@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, isList } from '@mokrew/contracts/field-values';
 import type { WordConformance, WordSourceAttributes } from '@mokrew/contracts/word-conformance';
 import type { WordPageSlice } from './wordCommandInputs.js';
 import type { WordCommand, WordDocumentEditCommand, WordSessionSnapshot } from './wordTypes.js';
@@ -110,10 +110,10 @@ export function createDocxDocumentSession(filePath: string, input: Uint8Array, o
   if (documentFormat(filePath) !== 'docx') throw new Error('Word document session requires a Word document extension');
   const {signal, ...settings} = options;
   signal?.throwIfAborted();
-  const { entries, compressed, bytes } = readSource(input, {signal, archiveLimits:settings.archiveLimits});
+  const { entries, compressed, bytes } = readSource(input, {...optionalField('signal', signal), archiveLimits:settings.archiveLimits});
   signal?.throwIfAborted();
   let ast: ReturnType<typeof parseDocxDocumentAst>;
-  try { ast = parseDocxDocumentAst(entries, filePath, { signal }) }
+  try { ast = parseDocxDocumentAst(entries, filePath, { ...optionalField('signal', signal) }) }
   catch (error) {
     signal?.throwIfAborted();
     throw openFailure(error, 'parse');
@@ -242,6 +242,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
     }
     if (!trim) return Object.freeze({undo:cursor,redo:history.length-cursor,
       retainedResources:retained.size,retainedBytes,maxEntries,maxResourceBytes});
+    return undefined;
   }
   // Published versions never rewind. History navigation restores the exact immutable
   // state, so a new branch at the same depth cannot inherit an old save point.
@@ -332,7 +333,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
       }
       if (word.trackChanges) throw new Error('Turn off change tracking before pasting a DOCX fragment');
       if (!fragment || JSON.stringify(fragment).length > 16_000_000) throw new Error('Invalid DOCX clipboard fragment');
-      const selection = { paragraphId, startOffset, endOffset, target, expectedText };
+      const selection = { paragraphId, startOffset, endOffset, ...optionalField('target', target), ...optionalField('expectedText', expectedText) };
       checkTextTarget(word, { kind: 'word.editTextSelection', ...selection });
       const commands = planWordFragment(fragment, styleMode, selection, word.styleSheet?.styles ?? [],
         endOffset < host.text.length, word.bookmarks.map(mark => mark.name),
@@ -372,7 +373,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
       return { ...working, ast: local, result: Object.freeze(result) };
     }
     const native = writeCommand.kind === 'word.insertDocumentContent' ? {...writeCommand, destination: filePath}
-      : writeCommand.kind === 'word.setParagraph' ? {...writeCommand, adjacentInsertionId: adjacentId} : writeCommand;
+      : writeCommand.kind === 'word.setParagraph' ? omitUndefined({...writeCommand, adjacentInsertionId: adjacentId}) : writeCommand;
     const edit = editDocxParts(working.ast, working.sourceEntries, native, options.clock, importCache);
     if (!edit.changedParts.length) return { ...working, result: partChangeResult(command, []) };
     const ast = parseDocxDocumentAst(edit.entries, filePath,
@@ -436,7 +437,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
     if (!bindings) return { working, result };
     signal?.throwIfAborted();
     const draft = working.ast;
-    const ast = parseDocxDocumentAst(working.sourceEntries, filePath, { xmlParts: bindings.parts, source: draft, signal });
+    const ast = parseDocxDocumentAst(working.sourceEntries, filePath, { xmlParts: bindings.parts, source: draft, ...optionalField('signal', signal) });
     assertTextMarkup(ast, ast.container, working.sourceEntries);
     const changedParts = Object.freeze([...new Set([...result.changedParts, ...bindings.owners])].sort());
     return { working: { ast, sourceEntries: working.sourceEntries }, result: Object.freeze({ ...result, changedParts }) };
@@ -602,8 +603,8 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
     if (expectedRevision !== undefined && expectedRevision !== revision) {
       throw conflict(expectedRevision);
     }
-    const result = mutate(resolveDocxReferences(command,snapshotKey()), { signal, derived, prepared,
-      typingGroup:context.typingGroup, mergeTyping:context.mergeTyping, wordParagraphUpdate:context.wordParagraphUpdate, typingCount:context.typingCount });
+    const result = mutate(resolveDocxReferences(command,snapshotKey()), { ...optionalField('signal', signal), derived, ...optionalField('prepared', prepared),
+      ...optionalField('typingGroup', context.typingGroup), ...optionalField('mergeTyping', context.mergeTyping), ...optionalField('wordParagraphUpdate', context.wordParagraphUpdate), ...optionalField('typingCount', context.typingCount) });
     const receipt = Object.freeze({ ...result, sessionId, ...(requestId ? { requestId } : {}) });
     if (requestId !== undefined && digest !== undefined) {
       if (retries.size >= 128) {
@@ -655,7 +656,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
         requireOpen();
         if (confirmed) return confirmed;
         const checked = current();
-        confirmed = submit(checked.operation,{signal,sessionId,expectedRevision,requestId},false,checked);
+        confirmed = submit(checked.operation,{...optionalField('signal', signal),sessionId,expectedRevision,...optionalField('requestId', requestId)},false,checked);
         plans.delete(key);
         return confirmed;
       },
@@ -671,7 +672,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
       if(!payload||!/[.]docx$/iu.test(payload.name)||payload.name!==object.attachmentName)
         throw new Error('Select an embedded DOCX file attachment');
       const expectedRevision=revision;
-      let child: ReturnType<typeof createDocxDocumentSession> | undefined=createDocxDocumentSession(payload.name,Buffer.from(payload.bytes),{clock:options.clock,archiveLimits:options.archiveLimits});
+      let child: ReturnType<typeof createDocxDocumentSession> | undefined=createDocxDocumentSession(payload.name,Buffer.from(payload.bytes),{...optionalField('clock', options.clock),archiveLimits:options.archiveLimits});
       const cancel=()=>{
         childEditors.delete(cancel);
         child?.close();
@@ -810,7 +811,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
         const packageBytes = writeOoxmlArchive(output);
         if (encryptedSource && !password) throw new Error('Word 转换副本缺少原文档的打开密码');
         publish(encryptedSource ? encryptOfficeOpenXmlPackage(packageBytes, {
-          password, cryptography: options.cryptography ?? officeCryptography, entropy: options.entropy ?? officeEntropy,
+          ...optionalField('password', password), cryptography: options.cryptography ?? officeCryptography, entropy: options.entropy ?? officeEntropy,
         }) : packageBytes);
       }
       return report;
@@ -832,7 +833,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
       signal?.throwIfAborted();
       const documentAst = requireOpen();
       const mainPart = documentAst.container.documentPart;
-      const parts = wordSourceParts(documentAst.source.parts.map(({ path, contentType }) => ({ path, contentType })), mainPart);
+      const parts = wordSourceParts(documentAst.source.parts, mainPart);
       const working = state().dirty;
       if (request.part === undefined) return { kind: 'parts', parts, mainPart, working };
       const chosen = parts.find(part => part.path === request.part);
@@ -1004,7 +1005,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
         throw new Error('Select a DOCX pagination field or contents edit');
       }
       if (documentAst.container.signatureInspection.signatures.length) throw new Error('The signed DOCX must remain unchanged');
-      const preview = plan(command,{signal});
+      const preview = plan(command,{...optionalField('signal', signal)});
       try {
         const projected=projectDocxDocumentAst(preview.ast(), filePath, resourceUrlBuilder);
         return command.kind==='word.refreshFields' && command.report && preview.diagnostics?.length ? {...projected, fieldDiagnostics:preview.diagnostics} : projected;
@@ -1101,7 +1102,7 @@ export async function createDocxDocumentSessionWithPassword(filePath: string, in
   const { password, maxDecryptedBytes, maxEncryptedBytes, maxSpinCount, cryptography = officeCryptography, ...rest } = options;
   rest.signal?.throwIfAborted();
   const decrypted = await decryptOfficeOpenXmlPackage(input, {
-    password, cryptography,
+    ...optionalField('password', password), cryptography,
     ...(maxDecryptedBytes === undefined ? {} : { maxDecryptedBytes }),
     ...(maxEncryptedBytes === undefined ? {} : { maxEncryptedBytes }),
     ...(maxSpinCount === undefined ? {} : { maxSpinCount }),
@@ -1202,7 +1203,7 @@ function mergeChangeResults(command: WordDocumentEditCommand, results: readonly 
   if (command.kind === 'word.editTextSelection' && only?.changed && only.changedParts.length === 1
     && only.changedNodeIds?.length === 1 && !only.diagnostics) {
     return Object.freeze({ changed: true, changedParts: only.changedParts, changedNodeIds: only.changedNodeIds,
-      structuralChanges: only.structuralChanges, positionChanges: Object.freeze(only.positionChanges), inverse: only.inverse });
+      ...optionalField('structuralChanges', only.structuralChanges), ...optionalField('positionChanges',only.positionChanges && Object.freeze(only.positionChanges)), ...optionalField('inverse', only.inverse) });
   }
   const changed = results.filter((result) => result.changed);
   const diagnostics = results.some(r => r.diagnostics?.length)
@@ -1216,8 +1217,8 @@ function mergeChangeResults(command: WordDocumentEditCommand, results: readonly 
     changedNodeIds: unique(changed.flatMap(({ changedNodeIds = [] }) => changedNodeIds)),
     structuralChanges: Object.freeze(changed.flatMap(({ structuralChanges = [] }) => structuralChanges)),
     positionChanges: Object.freeze(changed.flatMap(({ positionChanges = [] }) => positionChanges)),
-    inverse: command.kind === 'document.batch'
+    ...optionalField('inverse', command.kind === 'document.batch'
       ? Object.freeze({ kind: 'document.batch', commands: Object.freeze(changed.map(({ inverse }) => inverse).reverse()) })
-      : changed[0]?.inverse,
+      : changed[0]?.inverse),
   });
 }

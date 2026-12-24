@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { bookmarkOffsetsInParagraph } from './word.part03.js';
@@ -27,8 +28,8 @@ export function registerWordPermissionRanges(paragraph: OoxmlXmlElement, paragra
     const known = ranges.get(id);
     if (marker.name.localName === 'permStart') {
       if (known) known.duplicate = true;
-      else ranges.set(id, { id, group: text(marker, 'edGrp'), editor: text(marker, 'ed'),
-        colFirst: number(marker, 'colFirst'), colLast: number(marker, 'colLast'), start: { paragraphId, offset } });
+      else ranges.set(id, { id, ...optionalField('group', text(marker, 'edGrp')), ...optionalField('editor', text(marker, 'ed')),
+        ...optionalField('colFirst', number(marker, 'colFirst')), ...optionalField('colLast', number(marker, 'colLast')), start: { paragraphId, offset } });
     } else if (known) {
       if (known.end) known.duplicate = true;
       else known.end = { paragraphId, offset };

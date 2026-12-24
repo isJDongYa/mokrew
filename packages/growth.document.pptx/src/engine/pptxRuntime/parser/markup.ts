@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -82,7 +83,7 @@ export function readPptxMarkupPart(entries: ReadonlyMap<string, Uint8Array>, par
       locations, ...(preserve ? { attributeLocations, attributeLocationsForElement: needsPptxAttributeLocations } : {}),
     });
     inspectRaw?.(document, raw);
-    const projected = !hasPptxCompatibilityMarkup(document as Parameters<typeof hasPptxCompatibilityMarkup>[0]) ? document : processPptxMarkup(document, partPath, {
+    const projected = !hasPptxCompatibilityMarkup(document) ? document : processPptxMarkup(document, partPath, {
       onElement(original: MarkupNode, projected: MarkupNode) {
         const selected=alternatives.get(original);
         if(selected)nativeAlternative.set(projected,selected);
@@ -115,7 +116,7 @@ export function readPptxMarkupPart(entries: ReadonlyMap<string, Uint8Array>, par
       onAlternate(info:ChoiceInfo,original:MarkupNode) {
         if (preserve) choices.set(original, info);
         saveInactive(info,original);
-        const match=matchedAlternative(info,original as DrawingNode);
+        const match=matchedAlternative(info,original);
         if(match)alternatives.set(match.picture,match.selected);
       },
     }, locations);
@@ -123,8 +124,8 @@ export function readPptxMarkupPart(entries: ReadonlyMap<string, Uint8Array>, par
       // Keep the original node bindings local to this parse. Files without
       // opaque records require no additional element walk.
       let sites: ReturnType<typeof nativeMarkupSites> | undefined;
-      capturePptxOpaqueMarkup(document as Parameters<typeof capturePptxOpaqueMarkup>[0], raw, partPath, locations, attributeLocations, inactive, preserve,
-        node => (sites ??= nativeMarkupSites(document as Parameters<typeof nativeMarkupSites>[0], choices)).get(node));
+      capturePptxOpaqueMarkup(document, raw, partPath, locations, attributeLocations, inactive, preserve,
+        node => (sites ??= nativeMarkupSites(document, choices)).get(node));
     }
     return projected;
   } catch (cause) {
@@ -133,14 +134,14 @@ export function readPptxMarkupPart(entries: ReadonlyMap<string, Uint8Array>, par
 }
 
 export function processPptxMarkup(document: Parameters<typeof processMarkupCompatibility>[0], partPath: string,
-  options = {}, locations?: WeakMap<MarkupNode, Location>) {
+  options: Parameters<typeof processMarkupCompatibility>[2] = {}, locations?: WeakMap<MarkupNode, Location>) {
   let visited: MarkupNode | undefined;
   try {
     return processMarkupCompatibility(document, SUPPORTED_PPTX_NAMESPACES, {
       ...options,
       onScope(node: MarkupNode, scope: ReadonlyMap<string, string>) {
         visited = node;
-        (options as { onScope?: (node: MarkupNode, scope: ReadonlyMap<string, string>) => void }).onScope?.(node, scope);
+        options.onScope?.(node, scope);
       },
     });
   } catch (cause) {
@@ -148,7 +149,7 @@ export function processPptxMarkup(document: Parameters<typeof processMarkupCompa
       ? 'unavailable-markup-namespace' : 'invalid-markup';
     throw pptxParseFailure(code, cause, {
       partPath,
-      ...(visited && locations?.has(visited) ? { characterStart: locations.get(visited)?.start } : {}),
+      ...(visited && locations?.has(visited) ? { ...optionalField('characterStart', locations.get(visited)?.start) } : {}),
     });
   }
 }

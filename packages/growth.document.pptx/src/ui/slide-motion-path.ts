@@ -319,6 +319,6 @@ export function drawSlideMotion(app:Workbench,surface:HTMLElement,target:HTMLEle
     else if(event.key==='Enter')finish();
     else {points.pop();redraw()}
   },{signal,capture:true});
-  window.addEventListener('pointerdown',event=>{if(!cover.contains(event.target as Node))stop()},{signal,capture:true});
+  window.addEventListener('pointerdown',event=>{if(!(event.target instanceof Node) || !cover.contains(event.target))stop()},{signal,capture:true});
   return stop;
 }

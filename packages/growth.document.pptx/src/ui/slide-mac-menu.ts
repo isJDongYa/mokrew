@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -60,7 +61,7 @@ export function presentationSystemMenu(app:Workbench,host:HTMLElement,context:Co
         const id=String(callbacks.size);
         callbacks.set(id,fn);
         if (checked !== undefined) checkable.add(id);
-        return {label,id,enabled:!disabled&&enabled,shortcut,checked,radio};
+        return omitUndefined({label,id,enabled:!disabled&&enabled,shortcut,checked,radio});
       };
       const group=(label:string,children:Entry[]):Entry=>({label,children});
       // A menu refresh reads each current tab once. Never retain the index
@@ -89,7 +90,8 @@ export function presentationSystemMenu(app:Workbench,host:HTMLElement,context:Co
       const view=(zh:string,en:string,id:string=en)=>route(local(zh,en),'view',id);
       const align=(zh:string,en:string,id=en)=>route(local(zh,en),'home',id,true,undefined,true);
       const baseline=(zh:string,en:string,value:string)=>{
-        const control=commands('home').controls.get('Font alignment') as HTMLSelectElement|undefined;
+        const field=commands('home').controls.get('Font alignment');
+        const control=field instanceof HTMLSelectElement ? field : undefined;
         return action(local(zh,en),()=>{
           if(!control||control.disabled)return;
           control.value=value;

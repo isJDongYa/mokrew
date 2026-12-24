@@ -11,7 +11,7 @@
 import type { OfficeDisplay } from '@mokrew/document/ui/office-workbench';
 import type { SlideEditorDocument as View, SlideEditorCursor, SlideEditorHost, SlidePanelState } from './slide-editor-host.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import { itemAt, isList, object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, isList, object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { mountSlidePages, type SlideViewport } from './slide-pages.js';
 import type { createSlideSelection, SlideNativeSelection } from './slide-selection.js';
 import type { createSlideOperations } from './slide-operations.js';
@@ -83,7 +83,7 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
   let updateSlideRulers: (() => void) | undefined;
   // Page painters remain attached while a save only advances the file version.
   // Do not rebind a painter with an outstanding resource request.
-  let mountedSlidePages: { revision: number; astRevision?: number; pending: number; pages: HTMLElement[] } | undefined;
+  let mountedSlidePages: { revision: number; astRevision: number | undefined; pending: number; pages: HTMLElement[] } | undefined;
   host.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented || !returnFromSlideReading
       || session.document?.mode !== 'read' || session.switchingMode || window.document.fullscreenElement
@@ -150,9 +150,10 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
       const selected = obj(stored);
       if (selected.slideId === target.id && isList(selected.ids)) {
         const ids = selected.ids.filter((id: unknown): id is string => typeof id === 'string');
-        return { ids, cell: text(selected.cell) || undefined, cellEnd: text(selected.cellEnd) || undefined };
+        return omitUndefined({ ids, cell: text(selected.cell) || undefined, cellEnd: text(selected.cellEnd) || undefined });
       }
     } catch { /* Ignore a damaged selection record. */ }
+    return undefined;
   }
 
   function assignSelection(selected?: ReturnType<typeof slideFocus.available>) {
@@ -165,7 +166,7 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
   function restoreSelection(item: Fields, editable: boolean) {
     assignSelection(editable ? slideFocus.recall(item) : undefined);
     if (editable) rememberSelection();
-    cursor.range = undefined;
+    delete cursor.range;
     slideFocus.paintText();
   }
 
@@ -210,6 +211,7 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
         if (await operations.edit(commands, roster, intent) && intent) {
           return { ids: [...thumbnails.ids], active: text(currentSlide().id) };
         }
+        return undefined;
       },
     });
   }
@@ -224,13 +226,16 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
     if (editable && panes.master) {
       mountSlideMasterView(app, base, navContent, documentRoot, panes.master, tools, signal,
         item => thumbnail(base, item), switchSlideMaster, shapeId => {
-          if (panes.master) panes.master.shapeId = shapeId;
+          if (panes.master) {
+            if (shapeId === undefined) delete panes.master.shapeId;
+            else panes.master.shapeId = shapeId;
+          }
           syncRibbon();
         });
       syncDisplay();
       return;
     }
-    panes.master = undefined;
+    delete panes.master;
     const size = obj(base.slideSize);
     const { width, height } = deckDimensions(size);
     const slides = list(base.slides);
@@ -252,8 +257,8 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
       populate: (index, signal) => paintPage(itemAt(slides, index - 1), false, itemAt(pages, index - 1), signal),
       cancelObsoletePages: !editable,
       rememberSlideViewport: true,
-      initialSlideViewport: slideModeViewport,
-      slideWorkspace: editable, slideZoomTools: editable ? slideViews.zoomTools : undefined,
+      ...optionalField('initialSlideViewport', slideModeViewport),
+      slideWorkspace: editable, ...optionalField('slideZoomTools', editable ? slideViews.zoomTools : undefined),
       slideSize: { width: width / 9525, height: height / 9525 },
       beforeSelect: index => editor.leavePage(pages[index - 1], text(slides[index - 1]?.id), editable),
       select: index => {
@@ -366,9 +371,9 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
     if (value.document.mode === 'edit') {
       const target = slides[cursor.slide] ?? {};
       const selection = !session.document && storedSelection(target);
-      assignSelection(slideFocus.available(target, selection || {
+      assignSelection(slideFocus.available(target, selection || omitUndefined({
         ids: cursor.shapes, cell: cursor.cell, cellEnd: cursor.cellEnd, chart: cursor.chart,
-      }, true));
+      }), true));
     }
     return (changed: boolean) => {
       if (thumbnailFocus) slideNavigationView?.sync(thumbnailFocus);
@@ -401,7 +406,7 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
       }
       if (edit && slideEditorSelection && selectionChoice === cursor.selectionChoice
         && currentSlide().id === slideEditorSelection.slideId) {
-        slideFocus.restore({ ...slideEditorSelection, ...slideFocus.available(currentSlide(), slideEditorSelection) });
+        slideFocus.restore(omitUndefined({ ...slideEditorSelection, ...slideFocus.available(currentSlide(), slideEditorSelection) }));
       }
     };
   }

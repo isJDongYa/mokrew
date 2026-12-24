@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { itemAt } from '@mokrew/contracts/field-values';
-import type { OoxmlXmlText } from '@mokrew/document/opc/ooxml/index';
+
 import { rewriteFormulaHost, visitFormulaElements } from './formulaHosts.js';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName,
@@ -206,13 +206,13 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
       if (sheetName && element.name.namespaceUri===XLSX_DATA_VALIDATION_X14_NAMESPACE) {
         const xm=XLSX_DATA_VALIDATION_XM_NAMESPACE;
         if (element.name.localName==='sparkline') {
-          const address = (firstOoxmlElement(element,xm,'sqref')?.children.find((node:{kind:string})=>node.kind==='text') as OoxmlXmlText)?.value;
+          const address = (firstOoxmlElement(element,xm,'sqref')?.children.find(node => node.kind === 'text'))?.value;
           rewrite(firstOoxmlElement(element,xm,'f'),previousAt(address));
         }
         if (element.name.localName==='sparklineGroup') {
           const sparks=firstOoxmlElement(element,element.name.namespaceUri,'sparklines');
           const first=sparks && childOoxmlElements(sparks,element.name.namespaceUri,'sparkline')[0];
-          const address=first && (firstOoxmlElement(first,xm,'sqref')?.children.find((node:{kind:string})=>node.kind==='text') as OoxmlXmlText)?.value;
+          const address=first && (firstOoxmlElement(first,xm,'sqref')?.children.find(node => node.kind === 'text'))?.value;
           rewrite(firstOoxmlElement(element,xm,'f'),previousAt(address));
         }
         return;

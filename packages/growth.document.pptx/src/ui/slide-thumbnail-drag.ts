@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -171,7 +172,7 @@ export function mountSlideThumbnailDrag(app: Workbench, pane: HTMLElement, signa
       preview.dataset.slideDragCount = String(ids.length);
       preview.setAttribute('aria-hidden', 'true');
       preview.inert = true;
-      const picture = thumbnail.cloneNode(true) as HTMLElement;
+      const picture = thumbnail.ownerDocument.importNode(thumbnail, true);
       picture.removeAttribute('id');
       for (const node of picture.querySelectorAll('[id]')) node.removeAttribute('id');
       const count = element('span', 'office-slide-drag-count', String(ids.length));
@@ -182,7 +183,7 @@ export function mountSlideThumbnailDrag(app: Workbench, pane: HTMLElement, signa
       preview.append(picture, count, caption);
       (pane.closest('dialog') ?? row.ownerDocument.body).append(nativePreview, preview);
       row.dataset.slideDragging = '';
-      drag = { source: row, ids, active, preview, caption, nativePreview, originalFocus };
+      drag = { source: row, ids, active, preview, caption, nativePreview, ...optionalField('originalFocus', originalFocus) };
       pointer = position(event);
       paint();
       event.dataTransfer.effectAllowed = 'copyMove';

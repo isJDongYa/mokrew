@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { choiceSelect } from './sheet-inputs.js';
 import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import {beautifySheet} from './sheet-beautify.js';
 import { button, element, field, icon, input } from '@mokrew/workbench/ui/elements';
@@ -41,12 +42,12 @@ export function localPanel(tools:OfficeTools,anchor:HTMLElement,title:string,con
   return {panel,body,actions,action,close,status,open:()=>tools.app.popups.open(anchor,panel)};
 }
 
-export function selectField(label:string,items:[string,string][],selected?:string){
+export function selectField<T extends string>(label:string,items:[T,string][],selected?:string){
   const control=element('select');
   control.setAttribute('aria-label',label);
   control.append(...items.map(([key,caption])=>new Option(caption,key)));
   if(selected!==undefined)control.value=selected;
-  return control;
+  return choiceSelect(control,items);
 }
 
 export function localSheetPanels(view:SheetWorkbench,sheets:Fields[],sheet:Fields,selected:()=>SheetSelection|undefined,disabled:boolean,
@@ -111,7 +112,7 @@ export function localSheetPanels(view:SheetWorkbench,sheets:Fields[],sheet:Field
         if(!delta && event.key!=='Home' && event.key!=='End')return;
         event.preventDefault();
         const entries=[...menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
-        const i=entries.indexOf(document.activeElement as HTMLButtonElement);
+        const i=entries.findIndex(item=>item===document.activeElement);
         const next=event.key==='Home'?0:event.key==='End'?entries.length-1:(i+delta+entries.length)%entries.length;
         entries[next]?.focus();
       });

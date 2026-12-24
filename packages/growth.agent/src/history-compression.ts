@@ -49,7 +49,7 @@ const messageWeight = (messages: ModelMessage[]) => messages.reduce((total, mess
 function evidence(text: string, summary?: HistorySummary): Evidence {
   // The lines live inside a JSON string on the wire. Two quotes also bound the cost
   // of the escaped newline used to join adjacent lines.
-  return { text, cost: textCost(JSON.stringify(text)), summary };
+  return { text, cost: textCost(JSON.stringify(text)), ...(summary !== undefined && { summary }) };
 }
 
 function rawEvidence({ turn, position }: HistoryBlock): Evidence {
@@ -311,7 +311,7 @@ class Compression {
   }
 
   async run(span: Span, call: Call, allowance = call.budget):
-    Promise<{ text: string; sourceSummaries: string[]; method: HistorySummary['method'] }> {
+    Promise<{ text: string; sourceSummaries: string[]; method: NonNullable<HistorySummary['method']> }> {
     const { signal } = this.options;
     signal.throwIfAborted();
     const sourceSummaries: string[] = [];
@@ -607,5 +607,5 @@ export async function projectHistory(options: Options): Promise<{ messages: Mode
     }
   }
   return { messages, summaries: history.summaries.map(piece => piece.value),
-    warning: local ? '本轮已在本地精简上下文，完整历史仍可按轮次读取。' : undefined };
+    ...(local && { warning: '本轮已在本地精简上下文，完整历史仍可按轮次读取。' }) };
 }

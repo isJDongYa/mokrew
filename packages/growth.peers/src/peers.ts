@@ -190,7 +190,7 @@ export class Peers {
       && digest(item.capabilities) === digest(capabilities) && this.credentials.get(item.secret) === token);
     const config = existing ?? {
       id: randomUUID(), tree, url, capabilities, expires: 0, secret: this.credentials.put(token),
-      key: typeof args.key === 'string' ? args.key : undefined,
+      ...(typeof args.key === 'string' ? { key: args.key } : {}),
     };
     await this.ensure(config, signal);
     return this.display();

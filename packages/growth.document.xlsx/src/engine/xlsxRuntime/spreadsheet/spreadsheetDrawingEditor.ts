@@ -9,10 +9,10 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { requireWorksheetChildOrder } from './worksheetSchema.js';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxWorksheetDrawing, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type {
-  OoxmlArchiveEntries, OoxmlPackageRelationship, OoxmlRelationshipMutation, OoxmlXmlAttribute,
+  OoxmlArchiveEntries, OoxmlRelationshipMutation, OoxmlXmlAttribute,
   OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode,
 } from '@mokrew/document/opc/ooxml/index';
 import type { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -284,13 +284,13 @@ export function applyXlsxInsertDrawingShapeEdit(entries: Map<string, Uint8Array>
     parseXlsxWorksheetModel(entries,edit.sheetId);
 }
 
-function releaseDrawingResource(entries: Map<string, Uint8Array>,drawing: Pick<Drawing,'partPath'|'root'>,target: {relationshipId?:string}) {
-    const relationshipId = target.relationshipId;
+function releaseDrawingResource(entries: Map<string, Uint8Array>,drawing: Pick<Drawing,'partPath'|'root'>,relationshipId: string | undefined) {
+
     // Several pictures (including grouped shapes) may embed the same r:id.
     let shared = false;
     if (relationshipId) visitOoxmlElements(drawing.root, element => {
         if (element.attributes.some(a => a.value === relationshipId &&
-            ([OOXML_NAMESPACE.relationshipAttributes,OOXML_NAMESPACE.strictRelationshipAttributes] as readonly string[]).includes(a.name.namespaceUri))) shared = true;
+            ([OOXML_NAMESPACE.relationshipAttributes,OOXML_NAMESPACE.strictRelationshipAttributes]).some(uri=>uri===a.name.namespaceUri))) shared = true;
     });
     if (relationshipId && !shared) {
         const relationship = relationshipsFor(entries, drawing.partPath).find(({ id }) => id === relationshipId);
@@ -309,7 +309,7 @@ export function applyXlsxReplaceDrawingImageEdit(entries: Map<string, Uint8Array
     const xdr = drawing.root.name.namespaceUri;
     const fill = object.name.localName === 'pic' && firstOoxmlElement(object, xdr, 'blipFill');
     const blip = fill && childOoxmlElements(fill).find(item => item.name.localName === 'blip'
-        && ([OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(item.name.namespaceUri));
+        && ([OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml]).some(uri=>uri===item.name.namespaceUri));
     if (target.kind !== 'image' || !blip) throw new Error('XLSX replacement requires a selected floating picture');
     const media = storeWorksheetImage(entries, context.inspection.parts.workbook, edit);
     const relationship = linkWorksheetImage(entries, drawing.partPath, media, context.inspection.profile);
@@ -317,7 +317,7 @@ export function applyXlsxReplaceDrawingImageEdit(entries: Map<string, Uint8Array
     const prefix = ensureNamespace(drawing.root, 'r', ns);
     setOoxmlAttribute(blip, ooxmlName(prefix, 'embed', ns), relationship);
     setOoxmlAttribute(blip, ooxmlName(prefix, 'link', ns), undefined);
-    releaseDrawingResource(entries,drawing,target);
+    releaseDrawingResource(entries,drawing,target.relationshipId);
     writeXlsxPartTree(entries, drawing.partPath, drawing.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
 }
@@ -463,7 +463,7 @@ export function applyXlsxCopyChartEdit(entries: Map<string, Uint8Array>, edit: D
     setOoxmlAttribute(properties,ooxmlName('','name',''),name);
     const profile = source.inspection.profile;
     const sourceRelations = new Map(relationshipsFor(entries,sourceDrawing.partPath).map(relation=>[relation.id,relation]));
-    const destinationRelations = [...relationshipsFor(entries,drawing.partPath)];
+    const destinationRelations: {id:string}[] = [...relationshipsFor(entries,drawing.partPath)];
     const sourcePart = target.chartPartPath;
     const copiedPart = uniquePart(entries,path.posix.dirname(sourcePart),'chart-copy-','.xml');
     cloneXlsxPartGraph(entries,readXlsxPackageGraph(entries),sourcePart,copiedPart,path.posix.basename(copiedPart,'.xml'));
@@ -481,7 +481,7 @@ export function applyXlsxCopyChartEdit(entries: Map<string, Uint8Array>, edit: D
                 const destination = relation.targetMode==='External' ? relation.target : relative(drawing.partPath,part);
                 const copy = {id:next,type:relation.type,target:destination,targetMode:relation.targetMode};
                 replacements.set(relation.id,next);
-                destinationRelations.push(copy as OoxmlPackageRelationship);
+                destinationRelations.push(copy);
                 upsert.push(copy);
             }
             const replacement = replacements.get(relation.id);
@@ -505,7 +505,7 @@ function addChart(entries: Map<string, Uint8Array>, edit: AddChart, pivot: Pivot
     validateAnchor(edit.anchor);
     if (edit.showPercentLabels !== undefined && (typeof edit.showPercentLabels !== 'boolean' || edit.chartType !== 'pie'))
         throw new TypeError('XLSX showPercentLabels requires a pie chart and a boolean value');
-    const specs = [{ valuesFormula: edit.valuesFormula, name: edit.seriesName, nameFormula: edit.seriesNameFormula }, ...(edit.extraSeries ?? [])];
+    const specs = [{ valuesFormula: edit.valuesFormula, ...optionalField('name', edit.seriesName), ...optionalField('nameFormula', edit.seriesNameFormula) }, ...(edit.extraSeries ?? [])];
     const expected = edit.chartType === 'stock' ? 3 : edit.chartType === 'combo' ? 2 : edit.chartType === 'pie' ? 1 : undefined;
     if (expected && specs.length !== expected) throw new Error(`XLSX ${edit.chartType} requires ${expected} series`);
     if (specs.length > 255) throw new RangeError('XLSX charts accept at most 255 series');
@@ -525,9 +525,9 @@ function addChart(entries: Map<string, Uint8Array>, edit: AddChart, pivot: Pivot
         const values = pivot ? undefined : chartVector(read,spec.valuesFormula);
         if(categories && values?.length!==categories.length)throw new Error('图表分类与数值的点数必须一致。');
         const names = spec.nameFormula===undefined ? undefined : chartSeriesTitle(read,spec.nameFormula,spec.name);
-        return {...spec,index,names,data:pivot?.data??{categories,values}};
+        return {...spec,index,...optionalField('names', names),data:pivot?.data??omitUndefined({categories,values})};
     });
-    const linkedTitle = titleReference && { formula: titleReference, values: chartReferenceReader(entries, context)(titleReference) };
+    const linkedTitle = titleReference && { formula: titleReference, ...optionalField('values', chartReferenceReader(entries, context)(titleReference)) };
     writeXlsxPartTree(entries, chartPart, chartDocument(context, edit, data, pivot, linkedTitle));
     updateOoxmlContentTypes(entries, { overrides: { [chartPart]: CHART_CONTENT_TYPE } }, xlsxPartDrafts(entries));
     const relationships = relationshipsFor(entries, drawing.partPath);
@@ -1140,7 +1140,7 @@ export function applyXlsxGroupDrawings(entries: Map<string, Uint8Array>, edit: {
     const prefix=ensureNamespace(drawing.root,'a',art);
     const a=(name: string,attrs: OoxmlXmlAttribute[]=[],children: OoxmlXmlNode[]=[])=>ooxmlElement(ooxmlName(prefix,name,art),attrs,children);
     const xdr=(name: string,attrs: OoxmlXmlAttribute[]=[],children: OoxmlXmlNode[]=[])=>ooxmlElement(ooxmlName(drawing.root.name.prefix,name,ns),attrs,children);
-    const axes=sheetAxes({rows:model.rows.map(row=>({row:row.index,hidden:row.hidden,height:row.height})),columns:model.columnRanges});
+    const axes=sheetAxes({rows:model.rows.map(row=>omitUndefined({row:row.index,hidden:row.hidden,height:row.height})),columns:model.columnRanges});
     const flags=firstItem.anchorSource;
     if (items.some(item=>item.anchorSource.printsWithSheet!==flags.printsWithSheet || item.anchorSource.locksWithSheet!==flags.locksWithSheet))
         throw new Error('所选对象的打印或锁定属性不同，请先统一属性');
@@ -1407,8 +1407,8 @@ function changePictureStyle(object: OoxmlXmlElement,xdr: string,art: string,opti
     }
     if(options.brightness!==undefined){
         const level=bounded(options.brightness,-1,1);
-        const light=blip.children.find((node)=>is(node,'lum')&&!wash(node)) as OoxmlXmlElement | undefined;
-        if(light){
+        const light=blip.children.find((node)=>is(node,'lum')&&!wash(node));
+        if(light?.kind==='element'){
             if(!level && !fraction(attribute(light,'contrast')))blip.children=blip.children.filter((n)=>n!==light);
             else ops.set(light,'bright',pct(level));
         }else if(level)put(blip,[],make('lum',{bright:pct(level)}),['extLst']);
@@ -1460,9 +1460,9 @@ export function applyXlsxDrawingAppearance(entries: Map<string, Uint8Array>,edit
         const original=firstOoxmlElement(sample.object,xdr,'spPr');
         if(!original)throw new TypeError('没有可复制的形状格式。');
         const keys=[...fills,'ln','effectLst','effectDag','scene3d','sp3d'];
-        const appearance=original.children.filter(node=>node.kind==='element'&&node.name.namespaceUri===art&&keys.includes(node.name.localName));
+        const appearance=original.children.filter((node):node is OoxmlXmlElement=>node.kind==='element'&&node.name.namespaceUri===art&&keys.includes(node.name.localName));
         put(shape,keys,undefined);
-        for(const part of appearance)put(shape,[],cloneOoxmlNode(part) as OoxmlXmlElement,['extLst']);
+        for(const part of appearance)put(shape,[],cloneOoxmlNode(part),['extLst']);
         const style=firstOoxmlElement(sample.object,xdr,'style');
         const existing=firstOoxmlElement(object,xdr,'style');
         if(existing)object.children.splice(object.children.indexOf(existing),1);
@@ -1598,7 +1598,7 @@ export function applyXlsxDeleteDrawingEdit(entries: Map<string, Uint8Array>, edi
         if(!childOoxmlElements(container).length)root.children.splice(root.children.indexOf(container),1);
         writeXlsxPartTree(entries,sheetPart,worksheet);
         const owner={partPath:sheetPart,root};
-        for(const relationshipId of new Set([id,preview])) if (relationshipId) releaseDrawingResource(entries,owner,{relationshipId});
+        for(const relationshipId of new Set([id,preview])) if (relationshipId) releaseDrawingResource(entries,owner,relationshipId);
     }
     if(pair){
         if(childOoxmlElements(drawing.root).length===1 && pair.links(drawing.partPath).some(link=>link.id!==target.relationshipId))
@@ -1606,7 +1606,7 @@ export function applyXlsxDeleteDrawingEdit(entries: Map<string, Uint8Array>, edi
         removeCameraPair(entries,pair);
     }
     drawing.root.children.splice(drawing.root.children.indexOf(anchor), 1);
-    releaseDrawingResource(entries,drawing,target);
+    releaseDrawingResource(entries,drawing,target.relationshipId);
     if (childOoxmlElements(drawing.root).length > 0)
         writeXlsxPartTree(entries, drawing.partPath, drawing.document);
     else
@@ -1663,7 +1663,7 @@ export function applyXlsxMoveChartToSheetEdit(entries: Map<string, Uint8Array>,e
     source.root.children.splice(source.root.children.indexOf(oldAnchor),1);
     if (childOoxmlElements(source.root).length) {
         const retained=relationIds(source.root);
-        updateOoxmlRelationships(entries,source.partPath,{removeIds:[...requested].filter(id=>!retained.has(id)) as string[]}, xlsxPartDrafts(entries));
+        updateOoxmlRelationships(entries,source.partPath,{removeIds:[...requested].filter(id=>!retained.has(id))}, xlsxPartDrafts(entries));
         writeXlsxPartTree(entries, source.partPath, source.document);
     } else removeEmptyDrawing(entries,context,source);
     parseXlsxWorksheetModel(entries,edit.sheetId);
@@ -1966,6 +1966,7 @@ function chartReferenceReader(entries: OoxmlArchiveEntries, context: Context) {
             }
         }
         if (full || result.some(value => value !== undefined)) return result;
+        return undefined;
     };
 }
 function axis(c: string, kind: string, id: string, cross: string, position: string, prefix = 'c') {
@@ -2026,7 +2027,6 @@ function pixelsEmu(value: number) { return String(Math.round(value * EMU_PER_PIX
 function unqualified(name: string, value: string | number) { return { name: ooxmlName('', name, ''), value: String(value) }; }
 function textElement(prefix: string, name: string, ns: string, value: string | number): OoxmlXmlElement { return ooxmlElement(ooxmlName(prefix, name, ns), [], [{ kind: 'text', value: String(value) }]); }
 function valueElement(c: string, name: string, value: number | string) { return ooxmlElement(ooxmlName('c', name, c), [unqualified('val', value)]); }
-
 
 // The chart part always contains the selected series and points in ordinary
 // DrawingML. Readers without our selection extension see the same chart.
@@ -2272,8 +2272,8 @@ function editChartSource(entries: OoxmlArchiveEntries,chart: Chart,edit: ChartSo
         const value=edit.rows?ref(top+i,start.column+1,top+i,end.column):ref(top,start.column+1+i,end.row,start.column+1+i);
         const title=edit.rows?ref(top+i,start.column):top>1?ref(top-1,start.column+1+i):undefined;
         const keys=['idx','order','tx','cat','val','dPt'];
-        const tail=source.children.filter(n=>n.kind==='element'&&!keys.includes(n.name.localName));
-        const split=tail.findIndex(n=>['shape','smooth','extLst'].includes((n as OoxmlXmlElement).name.localName));
+        const tail=source.children.filter((n):n is OoxmlXmlElement=>n.kind==='element'&&!keys.includes(n.name.localName));
+        const split=tail.findIndex(n=>['shape','smooth','extLst'].includes(n.name.localName));
         source.children=[
             ...['idx','order'].map(key=>ooxmlElement(ooxmlName(prefix,key,ns),[unqualified('val',i)])),
             ...(title?[referenceElement(ns,'tx','strRef',title,read(title,true),prefix)]:[]),
@@ -2308,7 +2308,7 @@ function chartSourcePositions(entries: OoxmlArchiveEntries,context: Context,form
     let axes=layouts.get(sheet.id);
     if(!axes){
         const model=parseXlsxWorksheetModel(entries,sheet.id);
-        axes=sheetAxes({rows:model.rows.map(row=>({row:row.index,hidden:row.hidden,height:row.height})),columns:model.columnRanges});
+        axes=sheetAxes({rows:model.rows.map(row=>omitUndefined({row:row.index,hidden:row.hidden,height:row.height})),columns:model.columnRanges});
         layouts.set(sheet.id,axes);
     }
     const visible: number[]=[],hidden: number[]=[];

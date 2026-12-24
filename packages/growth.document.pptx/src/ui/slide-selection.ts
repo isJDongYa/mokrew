@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, isList, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { ChartElement } from '@mokrew/document/drawing/slide-chart-scene';
 import { SelectionHistory } from '@mokrew/document/ui/selection-history';
 import { slideTargets } from './slide-canvas-controls.js';
@@ -57,10 +57,10 @@ export function createSlideSelection(cursor: SlideEditorCursor, host: SelectionH
   const pages = new Map<string, ObjectSelection>();
   const history = new SelectionHistory<SlideNativeSelection>();
 
-  function remember(pageId: string, prior: ObjectSelection = {
+  function remember(pageId: string, prior: ObjectSelection = omitUndefined({
     ids: cursor.shapes, cell: cursor.cell, cellEnd: cursor.cellEnd, chart: cursor.chart,
-  }): void {
-    if (pageId && prior.ids.length) pages.set(pageId, { ids: [...prior.ids], cell: prior.cell, cellEnd: prior.cellEnd, chart: prior.chart });
+  })): void {
+    if (pageId && prior.ids.length) pages.set(pageId, omitUndefined({ ids: [...prior.ids], cell: prior.cell, cellEnd: prior.cellEnd, chart: prior.chart }));
     else pages.delete(pageId);
   }
 
@@ -79,16 +79,17 @@ export function createSlideSelection(cursor: SlideEditorCursor, host: SelectionH
     const ids = shapeIds.filter(id => available.has(id));
     const range = slideTextRange?.slideId === slideId && ids.includes(slideTextRange.shapeId) && slideTextRange.cellId === slideCell
       ? { ...slideTextRange } : undefined;
-    return { slideId, ids, cell: ids.length === 1 ? slideCell : undefined, cellEnd: ids.length === 1 ? slideCellEnd : undefined,
+    return omitUndefined({ slideId, ids, cell: ids.length === 1 ? slideCell : undefined, cellEnd: ids.length === 1 ? slideCellEnd : undefined,
       chart: ids.length === 1 ? slideChartElement : undefined, range,
-      thumbnails: { ids: [...thumbnails.ids], pivot: thumbnails.pivot,
-        focused: focusThumbnails ? slideId : focusedSlideThumbnail() } };
+      thumbnails: { ids: [...thumbnails.ids], ...optionalField('pivot', thumbnails.pivot),
+        ...optionalField('focused', focusThumbnails ? slideId : focusedSlideThumbnail()) } });
   }
   function restoreSlideThumbnails(selection: SlideThumbnailSelection): void {
     const available = new Set(list(cursor.presentation.slides).map(page => text(page.id)));
     thumbnails.ids.clear();
     for (const id of selection.ids) if (available.has(id)) thumbnails.ids.add(id);
-    thumbnails.pivot = selection.pivot && available.has(selection.pivot) ? selection.pivot : undefined;
+    if (selection.pivot && available.has(selection.pivot)) thumbnails.pivot = selection.pivot;
+    else delete thumbnails.pivot;
     host.syncThumbnails(selection.focused);
   }
   function finishNavigation(intent: SlideNavigationEdit, prior: SlideThumbnailSelection | undefined, before?: ReadonlySet<unknown>): void {

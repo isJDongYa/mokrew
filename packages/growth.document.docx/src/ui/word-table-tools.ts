@@ -17,7 +17,7 @@ import { changes, flag, openWordSettings, opt } from './word-settings.js';
 import { wordColorPicker, wordShadingColor } from './word-color-picker.js';
 import { tableFormPreview, tableProperties, tableSizeControls } from './word-table-settings.js';
 import { wordTableDirectionOption } from './word-table-appearance.js';
-import { itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeField, OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -278,6 +278,7 @@ function cellStructureActions(target: WordSelection) {
     if (!multiple && rowId && cellId && (axis === 'row' ? tableRows.length : width) === 1) {
       return {kind:'word.deleteLastTableBand',tableId,axis,rowId,cellId};
     }
+    return undefined;
   };
   return [
     [['上方插入行', 'Insert row above'], 'rows-2', tableId && rowId
@@ -387,7 +388,7 @@ function cellAlignmentChoices(tableId:unknown,cells:Fields[],enabled:boolean) {
         ...cells.map(cell=>({kind:'word.setTableCellProperties',tableId,cellId:cell.id,properties:{verticalAlign:v}})),
         ...paragraphs.map(p=>({kind:'word.setParagraphFormat',paragraphId:p.id,paragraphFormat:{alignment:h}})),
       ]} : undefined;
-      result.push({caption:[zhV+zhH,v+' '+h],vertical:v,glyph:'align-'+h,selected,command});
+      result.push({caption:[zhV+zhH,v+' '+h],vertical:v,glyph:'align-'+h,selected,...optionalField('command', command)});
     }
   }
   return result;
@@ -403,7 +404,7 @@ export function wordTableContextMenu(tools:OfficeTools,target:WordSelection,anch
   };
   const command=(caption:Caption,title:Caption,icon:string,section=table)=>{
     const item=commands.find(candidate=>candidate.section===section && candidate.label===tools.label(caption));
-    return {label:tools.label(title),icon,disabled:readOnly||!item||item.disabled,run:()=>item?.run()};
+    return {label:tools.label(title),icon,disabled:readOnly||!item||item.disabled===true,run:()=>item?.run()};
   };
   const single=!target.cellRange || target.cellRange.startCellId===target.cellRange.endCellId;
   const disabled=readOnly || !single || !target.row || !target.cell;
@@ -433,7 +434,7 @@ export function wordTableContextMenu(tools:OfficeTools,target:WordSelection,anch
     command(['项目符号和编号…','Bullets and numbering…'],['项目符号和编号…','Bullets and numbering…'],'list-ordered',tools.label(['格式','Format'])),
     command(['表格样式选项','Table style options'],['更多表格样式','More table styles'],'table-properties'),
     {label:tools.label(['单元格对齐方式','Cell alignment']),icon:'align-center',disabled:readOnly||!cells.length,
-      shortcut:alignment.find(item=>item.checked)?.label,children:alignment,run:()=>{}},
+      ...optionalField('shortcut',alignment.find(item=>item.checked)?.label),children:alignment,run:()=>{}},
   ];
 }
 
@@ -472,6 +473,7 @@ export function wordTableMergeTarget(target: WordSelection) {
     prior.start === item.start && prior.end === item.end && ['continue', 'restart'].includes(String(prior.cell.verticalMerge))))) return;
   const primary = head[0]?.cell.id;
   if (typeof primary === 'string') return { primary, top, bottom, cells:rows.flat().map(item=>item.cell).filter(cell=>cell.verticalMerge!=='continue'), command: { kind: 'word.mergeTableCells', tableId, startCellId:range.startCellId, endCellId:range.endCellId, cellIds:rows.flat().map(item=>item.cell.id) } };
+  return undefined;
 }
 
 export function wordTableSelectionToolbar(tools: OfficeTools, target: WordSelection, word: Fields,

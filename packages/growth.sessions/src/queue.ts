@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import type { Input, Session, State } from '@mokrew/contracts/schema';
 import { now, record, string } from '@mokrew/contracts/schema';
@@ -77,7 +77,7 @@ function withdraw(next: State, session: Session, input: Input, args: Record<stri
   const value = { ...old, text: [old.text, input.text].filter(Boolean).join('\n'),
     references: parseReferences(mergeReferences(parseReferences(old.references ?? []), references)) };
   entries[index < 0 ? entries.length : index] = { key, kind: 'composer', sessionId: session.id,
-    workspaceId: session.workspaceId, slot: session.id, value, revision: next.revision + 1 };
+    ...optionalField('workspaceId', session.workspaceId), slot: session.id, value, revision: next.revision + 1 };
   return value;
 }
 
@@ -143,7 +143,7 @@ export async function changeQueue(owner: Sessions, args: Record<string, unknown>
       const requestId = randomUUID();
       input.recoveredAs = requestId;
       const pendingId = nextHandle(live);
-      live.queue.push({ ...prepared, requestId, pendingId, source: input.source, entry: input.entry, at: now() });
+      live.queue.push({ ...prepared, requestId, pendingId, source: input.source, ...optionalField('entry', input.entry), at: now() });
       next.receipts.push({ requestId, sessionId: live.id, pendingId, state: 'queued' });
       return { requestId, pendingId };
     }

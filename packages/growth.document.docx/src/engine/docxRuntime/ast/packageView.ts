@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { docxDefinitionView, type DefinitionWord } from './definitionView.js';
 import { docxDrawingDeclarations } from './drawingDeclarations.js';
 import { SUPPORTED_DOCX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -31,16 +32,7 @@ export function docxStandardProfile(profile: 'strict' | 'transitional') {
   return Object.freeze({ name: 'ECMA-376', profile, applicableParts });
 }
 
-type Attachment = Readonly<{
-  id: string;
-  sourcePart: string;
-  kind: string;
-  targetMode: string;
-  targetPart?: string;
-  contentType?: string;
-  contentTypeSource?: string;
-  diagnostic?: string;
-}>;
+type Attachment = import('./wordPackage.js').WordAuxiliary['attachments'][number];
 
 export type DocxPackageView = {
   word?: DefinitionWord & { partDiagnostics?: readonly { part?: string }[] };
@@ -50,7 +42,7 @@ export type DocxPackageView = {
   };
   xmlParts: readonly DocxXmlPart[];
   container?: { auxiliary?: { attachments: readonly Attachment[] }; propertyParts?:{core?:string};properties?:{core?:Record<string,unknown>};coreDiagnostics?:readonly unknown[];
-    parts?:readonly {path:string;contentType?:string;retainedDigest?:string}[];relationshipSets:Parameters<typeof docxReferenceProblems>[1]; missingTargets?:readonly MissingDocxTarget[] };
+    parts?:readonly {path:string;contentType?:string;retainedDigest?:string}[];relationshipSets:import('./wordPackage.js').DocumentContainer['relationshipSets']; missingTargets?:readonly MissingDocxTarget[] };
   sourceMissingTargets?:readonly MissingDocxTarget[];
   sourceReferenceProblems?:readonly ReferenceProblem[];
 };
@@ -90,7 +82,7 @@ function *opaqueNodes(part: DocxXmlPart) {
   function *walk(node: XmlNode, path: readonly number[]): Generator<OpaqueNode, void, void> {
     if (node.kind === 'element' && node.name && !knownNamespaces.has(node.name.namespaceUri)) {
       yield { kind: 'opaque-xml', name: node.name.qualifiedName, namespace: node.name.namespaceUri,
-        path, sourceSpan: locations?.get(node) };
+        path, ...optionalField('sourceSpan', locations?.get(node)) };
       return;
     }
     for (const [index, child] of (node.children ?? []).entries()) {

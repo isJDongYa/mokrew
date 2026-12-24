@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 type Shape = 'arrow' | 'flag' | 'light' | 'framedLight' | 'diamond' | 'triangle' | 'symbol' | 'plainSymbol' | 'rating' | 'quarters';
 type Glyph = { shape: Shape; color: string; angle?: number; mark?: string; progress?: number };
 
@@ -28,7 +29,7 @@ const ratings = (count: number): Glyph[] => Array.from({ length: count }, (_, in
   shape: 'rating', color: blue, progress: count === 4 ? index + 1 : index,
 }));
 const symbols = (shape: Shape): Glyph[] => signals.map((color, index) => ({
-  shape, color, mark: ['×', '!', '✓'][index],
+  shape, color, ...optionalField('mark', ['×', '!', '✓'][index]),
 }));
 const palettes: Record<string, readonly Glyph[]> = {
   '3Arrows': arrows(3), '3ArrowsGray': arrows(3, true),

@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
 import { imageImpact } from './pdfImageImpact.js';
 import type { createPdfDocumentAst } from './pdfDocumentAst.js';
@@ -149,12 +149,12 @@ export function pageLineage(base:Ast) {
           const group=copies.get(entry.source.nodeId)??[];
           group.push(to);
           copies.set(entry.source.nodeId,group);
-        } else relations.push({kind:entry.kind,from:entry.source,to,previous:prior.get(id)});
+        } else relations.push({kind:entry.kind,from:entry.source,to,...optionalField('previous', prior.get(id))});
       }
       for(const [id,from] of prior) {
         const target=stitched.get(id);
         if(target&&current.has(target)){
-          relations.push({kind:'stitch',from,to:current.get(target)});
+          relations.push({kind:'stitch',from,...optionalField('to', current.get(target))});
           continue;
         }
         const to=current.get(id);

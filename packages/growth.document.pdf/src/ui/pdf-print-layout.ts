@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { setOptionalField, itemAt } from '@mokrew/contracts/field-values';
 import { choosePdfPrintFiles, pdfPrintPaperSizes, type PdfPaper, type PdfPrintSource, type PrintBatch } from './pdf-print-sources.js';
 import type { PrintPreviews } from '@mokrew/document/ui/office-print';
 import { printSheet } from './pdf-print-regions.js';
@@ -307,7 +307,7 @@ function mountPdfPrintLayout(app: Workbench, preview: ReturnType<PrintPreviews['
     print.disabled=exportCopy.disabled=true;
     const ordered=files.map(file=>{
       const selected=file.failure ? [] : printPageRange(file.range,file.sizes);
-      file.issue=file.failure || (!selected.length ? local(['页码范围无效','Invalid page range']) : undefined);
+      setOptionalField(file, 'issue', file.failure || (!selected.length ? local(['页码范围无效','Invalid page range']) : undefined));
       file.state=file.issue ? 'failed' : 'waiting';
       file.job=new AbortController();
       return {file,selected,job:file.job};

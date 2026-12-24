@@ -264,6 +264,7 @@ function axisRange(source: string) {
     const row = /^(\$?[1-9]\d*)\s*:\s*(\$?[1-9]\d*)(?![\d.Ee!])/u.exec(source);
     if (row && [row[1], row[2]].every(value => value !== undefined && Number(value.replace('$', '')) <= MAX_XLSX_ROW))
         return { kind: 'row' as const, length: row[0].length, start: itemAt(row, 1), end: itemAt(row, 2) };
+    return undefined;
 }
 
 function bracketEnd(source: string, start: number): number {
@@ -473,11 +474,11 @@ type StorageEdit = [start: number, end: number, value: string];
 class FormulaParser {
     readonly source: string;
     readonly tokens: readonly FormulaToken[];
-    readonly storageEdits?: StorageEdit[];
-    readonly functionNamespaces?: ReadonlyMap<string, string>;
-    rangeStarts?: WeakMap<object, number>;
+    readonly storageEdits: StorageEdit[] | undefined;
+    readonly functionNamespaces: ReadonlyMap<string, string> | undefined;
+    rangeStarts: WeakMap<object, number> | undefined;
     closes?: Map<number, number>;
-    localBindings?: Set<string>;
+    localBindings: Set<string> | undefined;
     declaration?: FormulaToken;
     nameVisitor?: (token: FormulaToken, scope: FormulaScope, call: boolean, bindings?: ReadonlySet<string>) => void;
     declarationVisitor?: (token: FormulaToken) => void;

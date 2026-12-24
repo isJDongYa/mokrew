@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { object, records } from '@mokrew/contracts/field-values';
+import { optionalField, object, records } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -44,11 +44,11 @@ export function chartElementCaption(app: Workbench, target: ChartElement, name?:
 
 function parentElement(target: ChartElement): ChartElement | undefined {
   switch (target.kind) {
-    case 'label': return { kind: 'point', seriesIndex: target.seriesIndex, pointIndex: target.pointIndex };
-    case 'point': return { kind: 'series', seriesIndex: target.seriesIndex };
+    case 'label': return { kind: 'point', ...optionalField('seriesIndex', target.seriesIndex), ...optionalField('pointIndex', target.pointIndex) };
+    case 'point': return { kind: 'series', ...optionalField('seriesIndex', target.seriesIndex) };
     case 'series':
     case 'axis': return { kind: 'plot' };
-    case 'axis-title': return { kind: 'axis', axis: target.axis };
+    case 'axis-title': return { kind: 'axis', ...optionalField('axis', target.axis) };
     case 'legend':
     case 'title':
     case 'plot': return { kind: 'area' };
@@ -155,7 +155,7 @@ export function mountSlideChartControls(app: Workbench, node: HTMLElement, surfa
     const next = !selection.active() && (target.kind === 'point' || target.kind === 'series')
       ? { kind: 'area' as const } : target.kind === 'point'
       && (!current || current.seriesIndex !== target.seriesIndex || current.kind !== 'series' && current.kind !== 'point')
-      ? { kind: 'series' as const, seriesIndex: target.seriesIndex } : target;
+      ? { kind: 'series' as const, ...optionalField('seriesIndex', target.seriesIndex) } : target;
     selection.select(next);
     node.focus({ preventScroll: true });
     sync();

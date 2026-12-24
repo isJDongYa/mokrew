@@ -11,7 +11,7 @@
 import { wordValues } from './word-values.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { renderOfficeChart, type OfficeChartRegion } from './word-chart-render.js';
-import { itemAt, isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt, isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeField, OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import type { WordWorkbench } from './word-workbench.js';
@@ -74,7 +74,7 @@ export function renderWordChart(drawing: Fields, unavailable: string, edit?: Wor
     const description = [stringValue(drawing.alt), canvas.getAttribute('aria-description')].filter(Boolean).join(' · ');
     if (description) image.setAttribute('aria-description', description);
     frame.append(image);
-    if (edit && !columns && regions?.length) bindWordChartParts(frame, regions, plots[0]?.type === 'pie' ? { ...edit, moveLegend: undefined } : edit);
+    if (edit && !columns && regions?.length) bindWordChartParts(frame, regions, plots[0]?.type === 'pie' ? omitUndefined({ ...edit, moveLegend: undefined }) : edit);
   } else {
     const placeholder = element('span', 'word-chart-fallback', stringValue(chart.title || drawing.name) || unavailable);
     placeholder.setAttribute('role', 'img');

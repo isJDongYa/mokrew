@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { createHash, randomUUID } from 'node:crypto';
 import { release } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -54,6 +54,7 @@ function languageOf(suffix?: string): string | undefined {
     const locale = new Intl.Locale(suffix);
     if (locale.baseName === locale.toString() && locale.language !== 'und' && languageNames.of(locale.language)) return locale.baseName;
   } catch { return }
+  return undefined;
 }
 
 function requestedLanguage(value: unknown): string | undefined {
@@ -103,7 +104,7 @@ export class Templates {
       const meta = accepted.find(item => item.name === metaName);
       if (!meta) throw new Error('缺少模板元数据');
       const variants = accepted.filter(item => item.name !== metaName).map((item): PromptVariant =>
-        ({ ...item, language: languageOf(promptName.exec(item.name)?.[1]) }));
+        ({ ...item, ...optionalField('language', languageOf(promptName.exec(item.name)?.[1])) }));
       if (!promptVariant(variants, 'en')) {
         const undecided = variants.filter(item => !item.language);
         const fallback = undecided.find(item => item.name === untaggedName) ?? (undecided.length === 1 ? undecided[0] : undefined);
@@ -113,7 +114,7 @@ export class Templates {
         category, source, variants, entryVersion: versionOf(Buffer.from(signature)) };
       entry = { directory, source, template, variants };
     } catch { /* A partially authored directory can be picked up after its files become valid. */ }
-    this.cache.set(directory, { signature, entry });
+    this.cache.set(directory, { signature, ...(entry !== undefined && { entry }) });
     return entry;
   }
 
@@ -205,7 +206,7 @@ export class Templates {
   private read(entry: Entry, variant: PromptVariant): Template {
     const bytes = this.files.readFileSync(variant.path);
     return { ...entry.template, body: string(bytes.toString('utf8'), '模板正文'),
-      path: variant.path, language: variant.language, version: versionOf(bytes) };
+      path: variant.path, ...optionalField('language', variant.language), version: versionOf(bytes) };
   }
 
   editorRoot(path: string, recursive = false): { root: string; readOnly: boolean } | undefined {

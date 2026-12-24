@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfOutputIntentSnapshot } from '../pdfTypes.js';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { inspectPdfPrintContent } from './pdfPrintContent.js';
@@ -56,9 +57,9 @@ function inspectIntent(entry: PdfOutputIntentSnapshot): IntentResult {
   const external = entry.externalProfile;
   const embedded = entry.destinationOutputProfile;
   if (external && embedded) return { source:'ambiguous' };
-  if (embedded) return { source:'embedded', color:embedded.colorSpace?.trim(), valid:embedded.validHeader === true
+  if (embedded) return { source:'embedded', ...optionalField('color', embedded.colorSpace?.trim()), valid:embedded.validHeader === true
     && components(embedded.colorSpace?.trim() ?? '') === embedded.colorComponents };
-  if (external) return { source:'external', color:external.colorSpace?.trim(), valid:Boolean(external.name
+  if (external) return { source:'external', ...optionalField('color', external.colorSpace?.trim()), valid:Boolean(external.name
     && /^[0-9a-f]{32}$/u.test(external.checksum ?? '') && /^[0-9a-f]{8}$/u.test(external.iccVersion ?? '')) };
   if (entry.registryName && entry.outputConditionIdentifier && /^https?:\/\/(?:www\.)?color\.org\/?$/iu.test(entry.registryName)) {
     return { source:'registry' };

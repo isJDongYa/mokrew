@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import { xlsxFormulaReferences } from '@mokrew/xlsx-shared/formula-entry';
 import { tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
@@ -54,10 +55,10 @@ const fallback = new Map(functions.map(item=>[item.name,item]));
 function currentFunction(value: string, caret: number) {
   if (!value.startsWith('=')) return;
   let tokens: readonly Token[];
-  try { tokens = tokenizeXlsxFormula(value.slice(0,caret)) as readonly Token[] }
+  try { tokens = tokenizeXlsxFormula(value.slice(0,caret)) }
   catch (error) {
     if (!(error instanceof Error) || !('offset' in error) || typeof error.offset !== 'number' || error.offset <= 1) return;
-    try { tokens = tokenizeXlsxFormula(value.slice(0,error.offset)) as readonly Token[] } catch { return }
+    try { tokens = tokenizeXlsxFormula(value.slice(0,error.offset)) } catch { return }
   }
   const stack: ({ name: string; argument: number } | undefined)[] = [];
   let before: Token | undefined;
@@ -150,7 +151,7 @@ export function sheetFormulaAssist(formula: HTMLElement, grid: HTMLElement, inpu
     let offset = 0;
     const result: Node[] = [];
     for (const token of tokens) {
-      const identity = referenceKey(token,sourceSheet);
+      const identity = referenceKey({reference:token.reference,...optionalField('scope', token.scope)},sourceSheet);
       const index = ids.get(identity) ?? ids.size;
       ids.set(identity,index);
       if (token.start > offset) result.push(document.createTextNode(value.slice(offset,token.start)));

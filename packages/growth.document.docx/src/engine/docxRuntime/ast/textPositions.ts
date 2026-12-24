@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { findParagraphLocation } from './documentTree.js';
 import type { WordPositionChange as Step } from '@mokrew/docx-shared/positions';
 export { mapWordPoint } from '@mokrew/docx-shared/positions';
@@ -55,8 +55,8 @@ export function checkTextTarget(word: Word, command: Command) {
     for (const range of command.ranges) {
       if (!range || typeof range !== 'object') throw new TypeError('Invalid Word replacement range');
       if (range.replacementCandidate === false) throw new Error('This DOCX search result is read-only');
-      checkTextTarget(word, { kind:'word.editTextSelection', paragraphId:range.paragraphId, target:range.target,
-        expectedText:range.expectedText, startOffset:range.startOffset, endOffset:range.endOffset, text:command.replacement });
+      checkTextTarget(word, { kind:'word.editTextSelection', ...optionalField('paragraphId', range.paragraphId), ...optionalField('target', range.target),
+        ...optionalField('expectedText', range.expectedText), ...optionalField('startOffset', range.startOffset), ...optionalField('endOffset', range.endOffset), ...optionalField('text', command.replacement) });
     }
     return;
   }

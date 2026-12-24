@@ -15,7 +15,7 @@ import { getOoxmlAttribute, childOoxmlElements, ooxmlElement, ooxmlName, setOoxm
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 
 type Track = 'row' | 'column';
-type XmlNode = { name: ReturnType<typeof ooxmlName>; kind: string; children: { kind: string }[] };
+type XmlNode = OoxmlXmlElement;
 const identityNamespace = 'http://schemas.microsoft.com/office/drawing/2014/main';
 const tracks = {
   row: ['rowId', '{0D108BD9-81ED-4DB2-BD59-A6C34878D82A}'],
@@ -56,7 +56,7 @@ export function allocatePptxTableTrackId(existing: readonly (number | undefined)
 export function preparePptxTableTrackClone(node: XmlNode, originals: readonly XmlNode[], kind: Track, identity?: number): void {
   const drawing = node.name.namespaceUri;
   const inherited = new Set(childOoxmlElements(node, drawing, 'extLst'));
-  node.children = node.children.filter(child => !inherited.has(child as OoxmlXmlElement));
+  node.children = node.children.filter(child => child.kind !== 'element' || !inherited.has(child));
   const known = originals.map(item => readPptxTableTrackId(item, kind));
   const value = identity ?? allocatePptxTableTrackId(known);
   if (value === undefined) return;

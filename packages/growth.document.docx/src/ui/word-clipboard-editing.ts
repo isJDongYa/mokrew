@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import type { createWordTyping } from './word-typing.js';
-import { isObject, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, isObject, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { WordEditingContext } from './word-editing.js';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { WordClipboardStyle } from '@mokrew/docx-shared/clipboard-paste';
@@ -56,6 +56,7 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
       const boundary=(node:Node,offset:number)=>{
         const p=(node instanceof Element?node:node.parentElement)?.closest<HTMLElement>('p[data-paragraph]');
         if(p?.dataset.paragraph&&documentRoot.contains(p))return {paragraphId:p.dataset.paragraph,offset:wordSourceOffset(p,{node,offset})};
+        return undefined;
       };
       const start=dom&&boundary(dom.startContainer,dom.startOffset),end=dom&&boundary(dom.endContainer,dom.endOffset);
       const range=start&&end?{start,end}:wordPaperSelection(documentRoot);
@@ -79,7 +80,7 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
       && (item.paragraphFormat===undefined || isObject(item.paragraphFormat)));
   }
   function wordClipboardSelection(range: WordHistorySelection | undefined = wordTarget.revisionRange &&
-    { ...wordTarget.revisionRange, backward:wordTarget.backward }): WordClipboardTarget | undefined {
+    { ...wordTarget.revisionRange, ...optionalField('backward', wordTarget.backward) }): WordClipboardTarget | undefined {
     if (!wordEditable() || context.model.trackChanges === true) return;
     if (range && range.start.paragraphId !== range.end.paragraphId) {
       if (obj(obj(context.model.settings).documentProtection).enforcement === true) return;
@@ -113,8 +114,8 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
     if (wordRangePermission(context.model)?.(paragraphId,startOffset,endOffset)===false) return;
     // A single paragraph still has an anchor and a focus. Keep their
     // direction for undo before asynchronous clipboard reads can move focus.
-    return { paragraphId, startOffset, endOffset, range:range ?? (wordTarget.backward
-      ? { ...wordParagraphSelection(paragraphId,startOffset,endOffset), backward:true } : undefined) };
+    return { paragraphId, startOffset, endOffset, ...optionalField('range', range ?? (wordTarget.backward
+      ? { ...wordParagraphSelection(paragraphId,startOffset,endOffset), backward:true } : undefined)) };
   }
 
   async function pasteWord(mode: OfficePasteMode, clipboard?: OfficeClipboardData, selected: WordClipboardTarget | undefined = wordClipboardSelection(),
@@ -169,8 +170,8 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
       numberedTarget: !selected.joins?.length && Boolean(wordNodes.get(selected.paragraphId)?.numberingId) };
     const id = selected.paragraphId;
     const plan = createWordPastePlan(source, selected, styles, {
-      box: wordTextBoxParagraphs.get(id), story: wordPageStoryParagraphs.get(id),
-      note: wordNoteParagraphs.get(id), control: wordControlParagraphs.get(id),
+      ...optionalField('box', wordTextBoxParagraphs.get(id)), ...optionalField('story', wordPageStoryParagraphs.get(id)),
+      ...optionalField('note', wordNoteParagraphs.get(id)), ...optionalField('control', wordControlParagraphs.get(id)),
       bookmarks: list(context.model.bookmarks),
     });
     const place = before ?? selected.range ?? localRange;
@@ -184,7 +185,7 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
       const pasteId = replace ?? (result.options ? crypto.randomUUID() : undefined);
       const interaction = typing.interaction;
       await context.write({ command: pasteId ? { ...native, wordPasteId: pasteId } : native,
-        ...(replace ? { replaceWordPaste: true } : {}) }, { before: place, after });
+        ...(replace ? { replaceWordPaste: true } : {}) }, { before: place, ...optionalField('after', after) });
       if (!pasteId || !caret || !context.document || context.document.revision === expected || interaction !== typing.interaction) return;
       const saved = context.document.revision;
       closeWordPasteResult = showWordPasteResult(app, documentRoot, choice, caret,
@@ -250,6 +251,7 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
     return rememberWordFragment(html,range ? async()=>{
       const result=await context.read({view:'word-clipboard-fragment',range});
       if(result.document.id===source&&result.document.revision===revision)return result.content.fragment;
+      return undefined;
     }:undefined);
   }
   async function copyWordText(plain: string, html: string, range?:WordHistorySelection): Promise<void> {

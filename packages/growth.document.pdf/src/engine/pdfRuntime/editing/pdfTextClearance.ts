@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { isQuad } from '@mokrew/contracts/pdf-values';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfEnvironment } from '../pdfTypes.js';
@@ -247,7 +247,7 @@ export function pdfTextImpact(before:Ast,after:Ast,edit:Edit,environmentBonds: P
       if (distance>=.001) {displaced++;maxShift=Math.max(distance,maxShift)}
       if (next && (old ? old.font!==next.font : !fonts.has(next.font)))substitutions++;
       affected++;
-      if(changes.length<1024)changes.push({page,kind,before:old,after:next,delta});
+      if(changes.length<1024)changes.push(omitUndefined({page,kind,before:old,after:next,delta}));
     };
     for(let i=0;i<left;i++)compare(a[i],b[i]);
     for(let i=left;i<Math.max(a.length,b.length)-right;i++)

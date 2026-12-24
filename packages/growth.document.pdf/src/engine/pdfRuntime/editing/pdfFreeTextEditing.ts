@@ -231,6 +231,7 @@ function parseDefaultAppearanceColor(value: PdfValue | undefined) {
     if (!last || (last[4]==='rg')!==(last[2]!==undefined)) return;
     const channels=last[4]==='rg' ? last.slice(1,4).map(Number) : new Array<number>(3).fill(Number(last[1]));
     if (channels.every(channel=>Number.isFinite(channel) && channel>=0 && channel<=1)) return channels;
+    return undefined;
 }
 
 

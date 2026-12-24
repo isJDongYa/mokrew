@@ -23,7 +23,7 @@ export class QuestionPanel {
   private inputPages: Pages = { v: 0, h: 0 };
   private showing = '';
   private busy = false;
-  editor?: TuiTextEditor;
+  editor: TuiTextEditor | undefined;
 
   constructor(readonly forms: QuestionForms, private tr: (key: Label, values?: Record<string, number>) => string,
     private submit: (form: QuestionForm, skip: boolean) => Promise<void>) {}
@@ -71,7 +71,7 @@ export class QuestionPanel {
     const lines: Line[] = [];
     const add = (text: string, tone: Tone, choice?: Choice) => {
       for (const part of surface.wrap(clean(text), inner)) {
-        lines.push({ text: part, tone, choice });
+        lines.push({ text: part, tone, ...(choice !== undefined && { choice }) });
       }
     };
     const option = (id: string, text: string, checked: boolean, label?: string) => {

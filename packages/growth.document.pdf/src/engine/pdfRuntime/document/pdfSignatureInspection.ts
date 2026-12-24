@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { sourceOffset } from './pdfObjectStreams.js';
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, itemAt, isList } from '@mokrew/contracts/field-values';
 import { cmsContent } from './pdfSignatureAsn1.js';
 import { createHash } from 'node:crypto';
 import { ContentInfo, SignedData } from 'pkijs';
@@ -106,7 +106,7 @@ export async function inspectPdfSignatures(
   const nativeEvidence: PdfDssNativeEvidence | undefined = document.catalog.entries.DSS !== undefined && options.includeValidationEvidence !== false
     ? {certificates: [], crls: [], ocsp: [], timestamps: new Map<string, ContentInfo>()} : undefined;
   const validationStore = options.includeValidationEvidence !== false ? readPdfValidationStore(document, options.signal, nativeEvidence) : undefined;
-  const validation = new Map<SignatureResult,{ end: number; signers: ValidationSigners; timestamp?: SignatureResult['timestamp'];
+  const validation = new Map<SignatureResult,{ end: number; signers: ValidationSigners; timestamp?: NonNullable<SignatureResult['timestamp']>;
     indexTimestamp?: true; archivePrefix?: number }>();
   const certificationScopes = new Map<SignatureResult, PdfDocumentModel>();
   const revisions = new Map<number, PdfDocumentModel>();
@@ -143,16 +143,16 @@ export async function inspectPdfSignatures(
     const type = pdfNameValue(value.entries.Type);
     const isDocumentTimestamp = isPdfDocumentTimestamp(value.entries);
     const byteRange = declaredPdfSignatureByteRange(value.entries.ByteRange);
-    const declared = {
+    const declared = omitUndefined({
       ...identity, filter: pdfNameValue(value.entries.Filter) ?? undefined, subFilter, scheme: pdfSignatureScheme(subFilter),
       // ISO 32000-2 Table 255 takes the timestamp identity and time from the RFC 3161 token.
-      ...(!isDocumentTimestamp && {
+      ...(!isDocumentTimestamp && omitUndefined({
         declaredSigner: pdfStructureStringValue(value.entries.Name),
         reason: pdfStructureStringValue(value.entries.Reason),
         declaredDate: pdfStructureStringValue(value.entries.M),
-      }),
+      })),
       byteRange,
-    };
+    });
     const structurallyValid = Boolean(!hasIndirectPdfSignatureMember(value.entries) && declared.filter && declared.subFilter
       && (value.entries.Type === undefined || type === 'Sig' || type === 'DocTimeStamp')
       && ((type === 'DocTimeStamp') === (subFilter === 'ETSI.RFC3161'))
@@ -192,10 +192,10 @@ export async function inspectPdfSignatures(
     const declaredQuality = crypto.integrity === 'valid' && ['1.7', '2.0'].includes(effectivePdfVersion(coveredDocument) ?? '')
       ? declaredSignatureQuality(original.entries.Prop_Build) : undefined;
     const { cadesAttributes, ...checked } = crypto;
-    const row: SignatureResult = { ...signed, ...rules, ...checked,
+    const row: SignatureResult = omitUndefined({ ...signed, ...rules, ...checked,
       ...(declared.scheme === 'cades' && { pades: { signedFields: pdfPadesSignedFields(original.entries,cadesAttributes) } }),
       ...(declaredQuality && { declaredQuality }),
-      name: originalField?.name ?? field?.name, label: originalField?.label ?? field?.label };
+      name: originalField?.name ?? field?.name, label: originalField?.label ?? field?.label });
     rows.push(row);
     if (options.includeChangeScope !== false && crypto.integrity === 'valid' && rules.kind === 'certification' && rules.permission)
       certificationScopes.set(row, coveredDocument);
@@ -209,7 +209,7 @@ export async function inspectPdfSignatures(
       const useIndex = row.kind !== 'timestamp' && row.timestamp?.status !== 'trusted' && result?.report.status === 'trusted' && result.identity;
       if (useIndex) signers.timestamp = useIndex;
       validation.set(row, {
-        end: coverage.end, signers, timestamp: useIndex ? result.report : row.timestamp,
+        end: coverage.end, signers, ...optionalField('timestamp', useIndex ? result.report : row.timestamp),
         ...(useIndex ? { indexTimestamp: true } : {}),
         ...(row.kind === 'timestamp' && row.timestamp?.status === 'trusted' ? { archivePrefix: prefixLength } : {}),
       });
@@ -287,7 +287,7 @@ export async function openPdfSignedRevision(document: PdfDocumentModel, referenc
       typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1) {
     throw new TypeError('Select a signed PDF revision.');
   }
-  const report = await inspectPdfSignatures(document, {signal,includeValidationEvidence:false,includeChangeScope:false});
+  const report = await inspectPdfSignatures(document, {...(signal !== undefined && { signal }),includeValidationEvidence:false,includeChangeScope:false});
   const signature = report.entries.find(entry => entry.reference === reference && entry.revision === revision &&
     entry.rangeStatus === 'covered' && entry.integrity === 'valid');
   if (signature?.byteRange?.length !== 4) throw new Error('The selected PDF revision could not be verified.');

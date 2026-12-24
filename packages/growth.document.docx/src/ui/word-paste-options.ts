@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import type { SelectedWordRange, WordClipboardStyle } from '@mokrew/docx-shared/clipboard-paste';
 import { readOfficeClipboard, type OfficeClipboardData, type OfficePasteMode } from '@mokrew/document/ui/office-clipboard';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -48,8 +48,10 @@ export function showWordPasteResult(app: Workbench, documentRoot: HTMLElement, c
       const rect = bounds && visible(bounds);
       if (rect) return rect;
     }
+    return undefined;
   };
   if (anchor()) return app.popups.toolbar(anchor, toolbar, closed);
+  return undefined;
 }
 
 interface PasteMenu {
@@ -77,7 +79,7 @@ export async function openWordPasteMenu(options: PasteMenu) {
   const data = await readOfficeClipboard('source').catch((error: unknown) => { restore(); throw error });
   if (!valid()) return;
   const rich = !!data.html && options.allowRichText;
-  const formatted = { plain: data.plain, html: data.html };
+  const formatted = { plain: data.plain, ...optionalField('html', data.html) };
   const plain = { plain: data.plain };
   const images = !options.allowImages ? [] : (data.images ?? []).filter(blob => blob.size && blob.size <= 10_000_000);
   const apply = (mode: OfficePasteMode, value: OfficeClipboardData) => {

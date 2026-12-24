@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type {
   OoxmlCustomPropertyMutation, OoxmlCustomPropertyType, OoxmlDraftEntries, OoxmlPackagePropertyUpdate,
   OoxmlPackagePropertyUpdateReceipt, OoxmlRelationshipMutation, OoxmlSimplePropertyValue,
@@ -78,7 +78,7 @@ export function updateOoxmlPackageProperties(entries: OoxmlDraftEntries, update:
         custom: isCustomPropertyMap(update.custom) ? [...update.custom] : Object.entries(update.custom ?? {}),
     };
     validatePropertyUpdate(propertyEntries);
-    const model = currentModel ?? parseOoxmlPackageModel(entries, { allowEquivalentDefaults: true, allowUnnamedCustomProperties });
+    const model = currentModel ?? parseOoxmlPackageModel(entries, { allowEquivalentDefaults: true, ...optionalField('allowUnnamedCustomProperties', allowUnnamedCustomProperties) });
     const changedParts = new Set<string>();
     const kinds: PropertyKind[] = ['core', 'extended', 'custom'];
     const requestedKinds = kinds.filter(kind => propertyEntries[kind].length > 0);

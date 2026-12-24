@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { WordRun, WordParagraph } from '../parser/model.js';
 import type { WordDocumentEditCommand, WordSessionSnapshot } from '../wordTypes.js';
 import { findParagraph } from '../ast/documentTree.js';
@@ -33,7 +34,7 @@ export function applyDocxInlineSymbolCommand(ast: WordSessionSnapshot, command: 
       runs = paragraph.runs.filter((_: unknown, index: number) => index !== located.index);
       inverse = {
         kind: 'word.insertSymbol', paragraphId: paragraph.id, offset: command.offset,
-        codePoint: previous.codePoint, fontFamily: previous.fontFamily,
+        ...optionalField('codePoint', previous.codePoint), ...optionalField('fontFamily', previous.fontFamily),
       };
     } else {
       const symbol = validatedSymbol(command.codePoint, command.fontFamily);
@@ -42,7 +43,7 @@ export function applyDocxInlineSymbolCommand(ast: WordSessionSnapshot, command: 
         : run);
       inverse = {
         kind: 'word.updateSymbol', paragraphId: paragraph.id, offset: command.offset,
-        codePoint: previous.codePoint, fontFamily: previous.fontFamily,
+        ...optionalField('codePoint', previous.codePoint), ...optionalField('fontFamily', previous.fontFamily),
       };
     }
   }

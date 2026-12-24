@@ -61,4 +61,5 @@ function findDrawing(shapes: readonly Shape[], id: string): Shape | undefined {
     const child = shape.children && findDrawing(shape.children, id);
     if (child) return child;
   }
+  return undefined;
 }

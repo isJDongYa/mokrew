@@ -12,7 +12,7 @@ import { readWordPreference, wordValues } from './word-values.js';
 import { wordThemeTone } from '@mokrew/docx-shared/theme-tone';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { WordColorSampler } from './word-color-sample.js';
-import { itemAt, object, solidColor, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object, solidColor, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -99,15 +99,15 @@ export function wordColorPalette(tools: OfficeTools, word: Fields, value: unknow
         const token = object(entry).themeColor;
         const theme = !surface && typeof token==='string' && fontTones.find(item=>item.themeColor===token &&
           item.tint===object(entry).tint && item.shade===object(entry).shade);
-        const choice = theme ? { color:theme.color,themeColor:theme.themeColor,tint:theme.tint,shade:theme.shade } : {color:solidColor(entry)};
+        const choice = theme ? { color:theme.color,...optionalField('themeColor', theme.themeColor),...optionalField('tint', theme.tint),...optionalField('shade', theme.shade) } : {color:solidColor(entry)};
         if (choice.color && !recent.some(previous=>same(previous,choice))) recent.push(choice);
       }
     } catch { /* Ignore malformed color history. */ }
     let closeShades:(()=>void)|undefined;
     function pick(color: string | null, themeColor: string | null = null,tint?:string,shade?:string): void {
       if (color && color !== 'auto') {
-        const selected = { color, themeColor:surface ? undefined : themeColor ?? undefined,
-          tint:surface?undefined:tint,shade:surface?undefined:shade };
+        const selected = { color, ...optionalField('themeColor', surface ? undefined : themeColor ?? undefined),
+          ...optionalField('tint', surface?undefined:tint),...optionalField('shade', surface?undefined:shade) };
         const colors = [selected, ...recent.filter(previous=>!same(previous,selected))].slice(0,8);
         try {
           localStorage.setItem(storage,JSON.stringify(colors.map(item=>item.themeColor ?

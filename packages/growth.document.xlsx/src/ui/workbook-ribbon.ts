@@ -11,7 +11,7 @@
 import { readSolverPlan } from './sheet-action-results.js';
 import { isStringList, booleanFields, textFields, optionalText } from './sheet-inputs.js';
 import { workbookFinalized } from './workbook-view.js';
-import { itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { WorkbookContext } from './sheet-workbench.js';
 import type { SheetSelection, SheetWorkbench } from './sheet-workbench.js';
@@ -265,7 +265,7 @@ export function createWorkbookRibbon(shared: WorkbookContext, sheetHost: SheetWo
               openSheetPivot(app,anchor,selection.sheet,range,sources,read,apply,(target,cell)=>{
                 const id=target.startsWith('@new:')?sheets().find(s=>s.name===target.slice(5))?.id:target;
                 if(id)shared.grid?.locate(text(id),cell);
-              },tool==='pivotChart',{table:source,consolidate:destination=>{
+              },tool==='pivotChart',{...optionalField('table', source),consolidate:destination=>{
                 openSheetAnalysisTool(app,anchor,'consolidate',selection.sheet,destination,sources,read,apply,locate,{
                   scope,editor:Boolean(shared.tab.localFile),pick:change=>shared.grid?.pickLocalRange(change,true),
                   revision:()=>!shared.lifetime.aborted&&shared.document?.id===scope.id&&shared.document.mode==='edit'?shared.document.revision:undefined,
@@ -283,7 +283,7 @@ export function createWorkbookRibbon(shared: WorkbookContext, sheetHost: SheetWo
           } else openSheetDataTool(app, anchor, tool, selection.sheet, selection.range, read, apply, locate,change=>shared.grid?.pickLocalRange(change));
         }, shared.workbook.revisionHistory ? anchor => showSheetRevisionHistory(anchor.getBoundingClientRect()) : undefined,
           { open: showSheetAnnotations, available: hasSheetAnnotations() }, sheetActions.transform, sheetClipboard, sheetActions.fill,
-          { mode: sheetActions.painter ? sheetActions.painter.persistent ? 'persistent' : 'once' : undefined,
+          { ...optionalField('mode', sheetActions.painter ? sheetActions.painter.persistent ? 'persistent' : 'once' : undefined),
             toggle: sheetActions.togglePainting },
           drawing?.kind === 'image' ? () => shared.grid?.cropSelectedPicture() : undefined,sheetPalette(),{
             previewSort:range=>shared.grid?.previewSort(range),
@@ -293,7 +293,7 @@ export function createWorkbookRibbon(shared: WorkbookContext, sheetHost: SheetWo
               // The ribbon expands a single cell while planning. Undo focuses
               // that full block, while a filter-header sort retains the cell.
               const before=area&&at&&at.sheet===command.sheetId&&at.origin.row===at.extent.row&&at.origin.column===at.extent.column
-                ? {...at,origin:area.start,extent:area.end,additional:[],visibleRange:undefined}:undefined;
+                ? omitUndefined({...at,origin:area.start,extent:area.end,additional:[],visibleRange:undefined}):undefined;
               return shared.write(command,at,undefined,before);
             },
             insert:(category,name)=>shared.grid?.insertFunction(category,name),sum:fn=>shared.grid?.autoSum(fn),names:anchor=>shared.grid?.pickName(anchor),symbol:s=>shared.grid?.insertSymbol(s),locate:(id,ref)=>shared.grid?.locate(id,itemAt(ref.split(':'), 0),ref.split(':')[1]),pick:change=>shared.grid?.pickLocalRange(change),

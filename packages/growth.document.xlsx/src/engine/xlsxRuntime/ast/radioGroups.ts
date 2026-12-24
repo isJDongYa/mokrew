@@ -56,7 +56,8 @@ export function projectRadioGroups(controls:Control[]) {
     // An explicit group formula owns the return cell. Keep that binding
     // separate from the writable, indexed link of an ordinary radio group.
     if(owner?.groupLink) {
-      radio.ignoredLinkedCell=radio.linkedCell;
+      if (radio.linkedCell === undefined) delete radio.ignoredLinkedCell;
+      else radio.ignoredLinkedCell=radio.linkedCell;
       radio.linkedCell=owner.groupLink;
       block(radio,'此分组框已指定返回值，不能单独改写选项按钮。');
       continue;
@@ -84,7 +85,8 @@ export function projectRadioGroups(controls:Control[]) {
     for(const [index,radio] of group.entries()) {
       radio.radioIndex=index+1;
       radio.radioLinkId=link.id;
-      radio.linkedCell=link.linkedCell;
+      if (link.linkedCell === undefined) delete radio.linkedCell;
+      else radio.linkedCell=link.linkedCell;
     }
   }
 }

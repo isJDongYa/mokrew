@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { chapterMoves } from '@mokrew/docx-shared/chapter-move';
 import { bookmarkActions } from './word-bookmark-controls.js';
 import { OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -329,7 +329,7 @@ export function createWordNavigation(options: WordNavigationHost) {
       target.focus({ preventScroll: true });
     }, { signal: signal });
 
-    mounted = { openBookmark, select(page) { thumbs?.select(page); markHeadingPage?.(page) }, invalidate: thumbs?.invalidate };
+    mounted = { openBookmark, select(page) { thumbs?.select(page); markHeadingPage?.(page) }, ...optionalField('invalidate', thumbs?.invalidate) };
     const current = mounted;
     signal.addEventListener('abort', () => {
       if (mounted === current) { mounted = undefined; refreshNavFind = undefined }

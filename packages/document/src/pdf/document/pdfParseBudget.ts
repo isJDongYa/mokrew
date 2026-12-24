@@ -20,6 +20,9 @@ const maximum={
   timeoutMs:120_000,
 } as const;
 type Metric=keyof typeof maximum;
+function isMetric(key: string): key is Metric {
+  return Object.hasOwn(maximum, key);
+}
 type Options={signal?:Pick<AbortSignal,'throwIfAborted'>;parseLimits?:Partial<Record<Metric,number>>};
 
 export class PdfParseBudget {
@@ -31,10 +34,9 @@ export class PdfParseBudget {
   constructor(bytes:number,options:Options={}) {
     this.signal=options.signal;
     for (const [key,n] of Object.entries(options.parseLimits??{})) {
-      if (!Object.hasOwn(maximum,key) || !Number.isSafeInteger(n) || n<1)
+      if (!isMetric(key) || !Number.isSafeInteger(n) || n<1)
         throw new RangeError('PDF 解析预算无效');
-      const metric=key as Metric;
-      this.limits[metric]=Math.min(maximum[metric],n);
+      this.limits[key]=Math.min(maximum[key],n);
     }
     this.add('inputBytes',bytes,'input','file');
   }

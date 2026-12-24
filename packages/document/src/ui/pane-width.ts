@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import {element} from '@mokrew/workbench/ui/elements';
 
 type PaneWidth = {
@@ -72,7 +73,7 @@ export function mountPaneWidth(workspace: HTMLElement, pane: HTMLElement, signal
     event.preventDefault();
     if (options.pointerFocus === 'separator') separator.focus({ preventScroll: true });
     separator.setPointerCapture(event.pointerId);
-    drag = { pointer: event.pointerId, start: event.clientX, from: pane.getBoundingClientRect().width, previous: requested,
+    drag = { pointer: event.pointerId, start: event.clientX, from: pane.getBoundingClientRect().width, ...optionalField('previous', requested),
       direction: direction() };
   }, { signal });
   separator.addEventListener('pointermove', event => {

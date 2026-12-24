@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import type {
   PresentationDrawing, PresentationEdit, PresentationNamespaces, PresentationSlide,
   PresentationSnapshot,
@@ -126,7 +126,7 @@ export function replaceDiagramNodePicture(ast: PresentationSnapshot,slide: Prese
     }
     const bytes=readPptxResourceBytes(ast,sourceEntries,resource);
     if (!bytes) throw new Error('PPTX diagram source resource is unavailable');
-    command={...command,dataBase64:Buffer.from(bytes).toString('base64'),mimeType:ast.resourceMimeTypes[resource]};
+    command = omitUndefined({ ...command, dataBase64: Buffer.from(bytes).toString('base64'), mimeType: ast.resourceMimeTypes[resource] });
   }
   if (!command.dataBase64 || command.svgBase64 || command.replacementMode || command.focalPoint) {
     throw new Error('A diagram node requires one embedded raster picture');

@@ -100,7 +100,7 @@ export class CompatibilitySession {
     for (const target of requested?.length ? requested : [undefined]) {
       signal?.throwIfAborted();
       const defaults=resolveDecisions(target && policy ? policy(target) : []);
-      const context=Object.freeze({stage,target,object,viewId,origin,access,decisions:defaults.decisions,signal});
+      const context=Object.freeze({stage,...(target !== undefined && { target }),...(object !== undefined && { object }),...(viewId !== undefined && { viewId }),origin,...(access !== undefined && { access }),decisions:defaults.decisions,...(signal && { signal })});
       const result: ReviewResult=adapter ? await adapter.review(native,context) : {
         local:'unknown',recipient:'unknown',environment:'unverified',checked:[],unchecked:['object-review'],issues:[],
       };
@@ -128,9 +128,9 @@ export class CompatibilitySession {
       const decisions=resolved.decisions;
       const key=createHash('sha256').update(JSON.stringify([format,origin,stage,object,viewId,target,rulesVersion,access,
         environment,decisions,conflicts])).digest('hex');
-      results.push({target,decisions,checked,unchecked,issues,local,recipient,environment,key});
+      results.push({...(target !== undefined && { target }),decisions,checked,unchecked,issues,local,recipient,environment,key});
     }
-    return {protocol:compatibilityProtocol, origin, stage, object, viewId, rulesVersion, results,
+    return {protocol:compatibilityProtocol, origin, stage, ...(object !== undefined && { object }), ...(viewId !== undefined && { viewId }), rulesVersion, results,
       ...(targets?.length && {targets})};
   }
 }

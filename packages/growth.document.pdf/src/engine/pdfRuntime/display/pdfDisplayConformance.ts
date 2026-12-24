@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type {
   Pdf2ConformanceEntry, PdfCapabilityReport, PdfConformanceInput, PdfConformancePageInput,
   PdfDisplayConformanceAnalysis, PdfDisplayDiagnosticSnapshot, PdfDisplayDiagnosticSource,
@@ -104,8 +105,8 @@ function appendCapabilityDiagnostics(metadata: PdfConformanceInput['metadata'], 
             severity: issue.status === 'unsupported' ? 'error' : 'warning',
             source: sourceForCapabilityIssue(issue.feature),
             message: issue.detail,
-            pageNumber: issue.pageNumber,
-            objectNumber: issue.objectNumber,
+            ...optionalField('pageNumber', issue.pageNumber),
+            ...optionalField('objectNumber', issue.objectNumber),
         };
         const conformanceDiagnostic = withPdf2Conformance(diagnostic, (pdf2ConformanceEntryForFeature(issue.feature) ?? findPdf2ConformanceEntry(diagnostic.code)));
         addDiagnostic(diagnostics, conformanceDiagnostic);

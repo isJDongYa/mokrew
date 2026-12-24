@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { SlideTextRange } from './slide-text-drafts.js';
 
 export function slideCanvasTextSelection(shape: HTMLElement, slideId: string, cell?: HTMLElement): SlideTextRange | undefined {
@@ -19,7 +20,7 @@ export function slideCanvasTextSelection(shape: HTMLElement, slideId: string, ce
   const start = slideTextOffset(shape, selected.startContainer, selected.startOffset);
   const end = slideTextOffset(shape, selected.endContainer, selected.endOffset);
   if (start === undefined || end === undefined || end <= start) return;
-  return { slideId, shapeId: shape.dataset.slideShape, ...(cell ? { cellId: cell.dataset.slideCell } : {}), start, end };
+  return { slideId, shapeId: shape.dataset.slideShape, ...optionalField('cellId', cell?.dataset.slideCell), start, end };
 }
 export function slideTextOffset(shape: HTMLElement, node: Node, offset: number): number | undefined {
   const run = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('[data-slide-text-offset]');

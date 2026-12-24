@@ -211,9 +211,9 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
 
   function release(paper: Paper): void {
     paper.request?.abort();
-    paper.request = undefined;
+    delete paper.request;
     paper.retry?.remove();
-    paper.retry = undefined;
+    delete paper.retry;
     for (const [image, url] of paper.urls) {
       image.removeAttribute('src');
       URL.revokeObjectURL(url);
@@ -235,7 +235,7 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
     const request = new AbortController();
     paper.request = request;
     paper.retry?.remove();
-    paper.retry = undefined;
+    delete paper.retry;
     paper.node.dataset.wordPageAssets = 'loading';
     const pictures = paper.images.filter(image => !paper.urls.has(image)).map(async image => {
       const url = await loadImage(image, request.signal, read, true);
@@ -245,7 +245,7 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
     const fonts = [...paper.fonts].map(part => loadPageFont(part, paper));
     void Promise.allSettled([...pictures, ...fonts]).then(results => {
       if (request.signal.aborted || signal.aborted || paper.request !== request) return;
-      paper.request = undefined;
+      delete paper.request;
       const failed = results.some(result => result.status === 'rejected');
       paper.node.dataset.wordPageAssets = failed ? 'failed' : 'ready';
       if (failed) {
@@ -295,6 +295,7 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
       const owner = owners.get(current);
       if (owner !== undefined) return owner;
     }
+    return undefined;
   }
 
   const rootAt = (paper: Paper): HTMLElement | DocumentFragment => paper.parked.childNodes.length ? paper.parked : paper.node;

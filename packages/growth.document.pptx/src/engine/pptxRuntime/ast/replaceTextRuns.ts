@@ -12,7 +12,7 @@ import { itemAt } from '@mokrew/contracts/field-values';
 import { assertPptxUnicode, textBoundaries } from './textBoundaries.js';
 import { pptxLiteralPattern } from '../presentation/search.js';
 
-type Run = { text: string; break?: boolean; fieldId?: string; fieldType?: string; math?: import('../presentation/drawingModel.js').PresentationRun['math'] };
+type Run = { text: string; break?: boolean; fieldId?: string; fieldType?: string; math?: NonNullable<import('../presentation/drawingModel.js').PresentationRun['math']> };
 type Paragraph = { text: string; runs: readonly Run[] };
 type TextMatch = Readonly<{ paragraph: number; offset: number; length: number }>;
 

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 // Native parts may be shared by snapshots with different theme/relationship
 // inputs. Bind each projected word root to the version of its native tree.
 // Weak keys do not keep abandoned plans or historical snapshots alive.
@@ -20,7 +21,7 @@ export function bindDocxProjection<T extends Root>(ast:T,paragraphId?:string):T 
   if (!ast.mainPart || !ast.word) throw new TypeError('Missing DOCX native or projected root');
   const {mainPart, xmlParts, container, sourceTextMarkup} = ast;
   if (paragraphId) edits.set(mainPart.tree, paragraphId);
-  sources.set(ast.word, {mainPart, xmlParts, container, sourceTextMarkup});
+  sources.set(ast.word, {mainPart, ...optionalField('xmlParts', xmlParts), ...optionalField('container', container), ...optionalField('sourceTextMarkup', sourceTextMarkup)});
   return ast;
 }
 

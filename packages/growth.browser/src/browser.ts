@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { evictOldest, itemAt, isList, isObject } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, evictOldest, itemAt, isList, isObject } from '@mokrew/contracts/field-values';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,7 +41,7 @@ type BrowserGrant = Owner & {
 const chromeId = 'chrome';
 const extensionId = 'oklnffmgillgaccondcfglnnjilblpgh';
 const sameOwner = (a: Owner, b: Owner) => a.sessionId === b.sessionId && a.homeWorkspaceId === b.homeWorkspaceId;
-const browserOwner = (context: ToolContext): Owner => ({ sessionId: sessionOwner(context), homeWorkspaceId: context.homeWorkspaceId });
+const browserOwner = (context: ToolContext): Owner => (omitUndefined({ sessionId: sessionOwner(context), homeWorkspaceId: context.homeWorkspaceId }));
 const bounded = (signal?: AbortSignal) => AbortSignal.any([AbortSignal.timeout(12_000), ...(signal ? [signal] : [])]);
 
 function externalTab(value: unknown): ExternalTab | undefined {
@@ -51,6 +51,7 @@ function externalTab(value: unknown): ExternalTab | undefined {
     webAddress(target.url);
     return { id: target.targetId, title: str(target.title) ?? '', url: target.url };
   } catch { /* only web pages are exposed to tools */ }
+  return undefined;
 }
 function webAddress(value: string): string {
   if (value === 'about:blank') return value;
@@ -81,12 +82,12 @@ export class Browser {
   private readonly pages = new Map<string, Target>();
   private readonly grants = new Map<string, BrowserGrant>();
   private readonly attachJobs = new Map<string, Promise<Target>>();
-  private wire?: Wire;
-  private extension?: string;
-  private pairing?: Promise<void>;
-  private pairRetry?: NodeJS.Timeout;
-  private address?: string;
-  private pending?: { controller: AbortController; result: Promise<void> };
+  private wire: Wire | undefined;
+  private extension: string | undefined;
+  private pairing: Promise<void> | undefined;
+  private pairRetry: NodeJS.Timeout | undefined;
+  private address: string | undefined;
+  private pending: { controller: AbortController; result: Promise<void> } | undefined;
   private readonly lifetime = new AbortController();
   private readonly bridge = new ExtensionBridge(() => {
     if (!this.bridge.has(this.extension)) this.extension = undefined;
@@ -108,8 +109,8 @@ export class Browser {
   private publicPage(target: Target) {
     const external = target.driver.kind === 'external';
     return { id: target.id, title: target.title, url: target.url, backend: external ? chromeId : 'embedded',
-      externalBrowser: external ? chromeId : undefined, managed: !external,
-      sessionId: target.sessionId, homeWorkspaceId: target.homeWorkspaceId };
+      ...(external && { externalBrowser: chromeId }), managed: !external,
+      ...optionalField('sessionId', target.sessionId), ...optionalField('homeWorkspaceId', target.homeWorkspaceId) };
   }
   list(owner?: Owner) {
     return [...this.pages.values()].filter(page => !owner || sameOwner(page, owner)).map(page => this.publicPage(page));
@@ -174,7 +175,7 @@ export class Browser {
   }
   private candidate(): boolean { return this.bridge.ready || Boolean(this.window.chromeEndpoint()) || this.window.chromeCandidate(); }
   externalBrowsers() {
-    return [{ id: chromeId, name: 'Chrome', settingsUrl: 'chrome://inspect/#remote-debugging', minimumVersion: 144, address: this.address,
+    return [{ id: chromeId, name: 'Chrome', settingsUrl: 'chrome://inspect/#remote-debugging', minimumVersion: 144, ...optionalField('address', this.address),
       status: this.wire?.connected ? 'connected' as const : this.pending ? 'connecting' as const : 'disconnected' as const,
       available: this.candidate(), extension: this.bridge.has(this.extension) }];
   }
@@ -338,7 +339,7 @@ export class Browser {
         void grant.wire.send('Target.detachFromTarget', { sessionId: cdpSession }).catch(() => {});
         throw new Error('外部窗口授权已失效');
       }
-      return this.remember({ ...tab, sessionId: grant.sessionId, homeWorkspaceId: grant.homeWorkspaceId, id: randomUUID(),
+      return this.remember({ ...tab, ...optionalField('sessionId', grant.sessionId), ...optionalField('homeWorkspaceId', grant.homeWorkspaceId), id: randomUUID(),
         driver: { kind: 'external', wire: grant.wire, targetId, cdpSession, grant: grant.id } });
     })().finally(() => this.attachJobs.delete(key));
     this.attachJobs.set(key, active);
@@ -377,6 +378,7 @@ export class Browser {
         return grant.nativeWindow = window.id;
       }
     }
+    return undefined;
   }
   private async scopedTabs(grant: BrowserGrant, state: ExtensionInventory, signal: AbortSignal): Promise<ExtensionTab[]> {
     if (grant.kind === 'tab') return state.tabs.filter(tab => tab.id === grant.selector);
@@ -477,7 +479,7 @@ export class Browser {
     if (active !== extension) throw new Error('Chrome 扩展连接已改变');
     const id = randomUUID();
     const grant: BrowserGrant = { ...browserOwner(context), id, kind, wire, extension, selector: selected.id,
-      nativeWindow: kind === 'window' ? selected.id : undefined };
+      ...((kind === 'window') && { nativeWindow: selected.id }) };
     const tabs = await this.scopedTabs(grant, state, bounded(context.signal));
     if (!tabs.length) throw new Error('所选的 Chrome 资源已不可用');
     this.grants.set(id, grant);
@@ -722,10 +724,10 @@ export class Browser {
     const extension = () => active() && this.bridge.has(this.extension);
     const internal = (context?: ToolAvailability) => this.embedded(context);
     const register = (value: Tool, enabled: NonNullable<Tool['enabled']>) => this.toolKit.register({ ...value, enabled,
-      probe: value.name === 'external_browser_connect' ? (_context, signal) => this.reachable(signal) : undefined });
+      ...(value.name === 'external_browser_connect' && { probe: (_context, signal) => this.reachable(signal) }) });
     const output = (value: unknown, page?: Target) => ({
       ok: true, value, text: value === undefined ? '页面操作完成' : JSON.stringify(value),
-      views: page ? [{ type: 'webpage' as const, resource: page.id, name: page.title || page.url }] : undefined,
+      ...(page ? { views: [{ type: 'webpage' as const, resource: page.id, name: page.title || page.url }] } : {}),
     });
     const views = new Map<string, { id: string; turn: string; page: string; url: string }>();
     const observe = (page: Target, context: ToolContext) => {

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { list as listOf, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { RunningTree } from '@mokrew/tree/startup';
 import type { Client } from '@mokrew/tree/transport';
@@ -649,10 +650,11 @@ type Translation = Partial<Record<Label, string>>;
 const languageCatalog = new Map<Language, { name: string; translations: Translation }>();
 const formatParameters = /\{([a-zA-Z][\w]*)\}/g;
 const parameters = (text: string) => [...text.matchAll(formatParameters)].map(match => match[1]).sort().join(',');
+function isLabel(key: string): key is Label { return Object.hasOwn(words, key) }
 export function registerLanguage(code: Language, name: string, translations: Translation): void {
   if (Intl.getCanonicalLocales(code)[0] !== code || languageCatalog.has(code) || !name.trim()) throw new Error('界面语言登记无效 ' + code);
   for (const [key, value] of Object.entries(translations)) {
-    const fallback = words[key as Label]?.[1];
+    const fallback = isLabel(key) ? words[key][1] : undefined;
     if (!fallback || parameters(fallback) !== parameters(value)) throw new Error('文案 ID 或参数无效 ' + key);
   }
   languageCatalog.set(code, { name, translations: Object.freeze({ ...translations }) });
@@ -667,7 +669,7 @@ export function say(language: Language, key: Label, values: Record<string, strin
 export function viewTab(id: string, language: Language, workspaceId?: string): Tab {
   const entry = views.find(view => view.id === id);
   if (entry) return { type: entry.id, name: say(language, entry.id === 'sessions' ? 'sessionTree' : entry.id === 'templates' ? 'systemPrompt' : entry.id),
-    workspaceId: ['files', 'search', 'terminal'].includes(entry.id) ? workspaceId : undefined };
+    ...optionalField('workspaceId', ['files', 'search', 'terminal'].includes(entry.id) ? workspaceId : undefined) };
   const label = id === 'archived' ? 'archive' : id === 'templates' ? 'systemPrompt' : id === 'skills' ? 'skills'
     : id === 'editor-empty' ? 'editor' : 'session';
   return { type: id, name: say(language, label) };
@@ -802,4 +804,5 @@ export async function runPalette(input: string, surface: WorkbenchActions): Prom
       return;
     }
   }
+  return undefined;
 }

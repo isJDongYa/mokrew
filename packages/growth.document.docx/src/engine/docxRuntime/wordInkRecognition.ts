@@ -42,7 +42,7 @@ function interpretations(annotation:Element){
   const [body,...more]=children(annotation);
   if (!body || more.length) return [];
   // A context extension may also directly annotate an interpretation.
-  if (emmaElement(body,'interpretation')) return [{owner:body,alternatives:[] as string[],wrapped:false}];
+  if (emmaElement(body,'interpretation')) return [{owner:body,alternatives:[],wrapped:false}];
   if (!emmaElement(body,'emma') || attr(body,'version')!=='1.0' || !only(body,['version']) ||
       !only(annotation,[]) || !structured(annotation) || !structured(body)) return [];
   const [owner,choices,...rest]=children(body);

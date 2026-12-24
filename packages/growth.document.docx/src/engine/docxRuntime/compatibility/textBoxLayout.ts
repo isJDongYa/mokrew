@@ -19,7 +19,7 @@ const attr = (e:Element|undefined,key:string):string|undefined => getOoxmlAttrib
 function child(parent:Element|undefined, uri:string, tag:string):Element|undefined {
     if (!parent) return;
     const items = childOoxmlElements(parent,uri,tag);
-    return items.length===1 ? items[0] as Element : undefined;
+    return items.length===1 ? items[0] : undefined;
 }
 
 // Check the exact decimal against the EMU coordinate. Never round to a
@@ -59,6 +59,7 @@ function linkedSize(raw:string, extent:Element, inner:Element) {
         });
     }
     if (axes.size===2) return ()=>edits.every(edit=>edit()) ? fields.join(';') : undefined;
+    return undefined;
 }
 
 // A prior divergence in either dimension or flow disqualifies the entire pair.

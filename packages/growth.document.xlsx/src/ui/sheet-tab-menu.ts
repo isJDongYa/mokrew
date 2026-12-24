@@ -10,7 +10,7 @@
  */
 import type { SheetWorkbench } from './sheet-workbench.js';
 import { button, element, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { itemAt, object, stringValue, solidColor, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, object, stringValue, solidColor, type Fields } from '@mokrew/contracts/field-values';
 import {standardColors} from './sheet-format-pickers.js';
 import {protectionAction} from './sheet-protection.js';
 
@@ -167,8 +167,8 @@ export function openTabMenu(options:TabTools,anchor:HTMLElement,item?:Sheet,name
   ];
   if(!commands){
     const reason=finalized?t('工作簿已定稿','Workbook marked as final'):t('工作簿结构受保护','Workbook structure is protected');
-    app.popups.menu(anchor,actions.map(a=>a.icon==='type'?a:{...a,disabled:true,children:undefined}),{caption:reason});
+    app.popups.menu(anchor,actions.map(a=>a.icon==='type'?a:omitUndefined({...a,disabled:true,children:undefined})),{caption:reason});
     return;
   }
-  app.popups.menu(anchor.getBoundingClientRect(),actions,{caption:lastVisible?t('至少保留一张可见工作表','Keep at least one worksheet visible'):undefined});
+  app.popups.menu(anchor.getBoundingClientRect(),actions,{...optionalField('caption', lastVisible?t('至少保留一张可见工作表','Keep at least one worksheet visible'):undefined)});
 }

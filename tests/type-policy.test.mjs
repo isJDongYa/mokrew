@@ -16,15 +16,21 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
+import { checkHeader } from '../scripts/license-headers.mjs'
 import { inspectTypes } from '../scripts/check-types.mjs'
 import { workspacePackages } from '../scripts/workspace-packages.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const checker = resolve(root, 'scripts/check-types.mjs')
 
+const requiredChecks = {
+  noUncheckedIndexedAccess: true, noImplicitReturns: true, noImplicitOverride: true,
+  noFallthroughCasesInSwitch: true, exactOptionalPropertyTypes: true,
+}
+
 function check(text, { libraries = false } = {}) {
   const file = 'fixture.ts'
-  const options = { target: ts.ScriptTarget.ES2024, strict: true, noUncheckedIndexedAccess: true, noEmit: true, noLib: !libraries, types: [] }
+  const options = { target: ts.ScriptTarget.ES2024, strict: true, ...requiredChecks, noEmit: true, noLib: !libraries, types: [] }
   const host = ts.createCompilerHost(options, true)
   const load = host.getSourceFile.bind(host)
   host.getSourceFile = (path, ...args) => path === file ? ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
@@ -76,6 +82,13 @@ test('type policy accepts narrowing and does not interpret literal text as direc
       return typeof value === "string" ? value : example
     }
   `), [])
+})
+
+test('literal const inference and satisfies preserve type checking', () => {
+  assert.deepEqual(check(`
+    const form = { operation: 'open', revision: 0 } as const
+    const command = form satisfies { operation: 'open'; revision: number }
+  `, { libraries: true }), [])
 })
 
 test('type violations are reported individually even on the same line', () => {
@@ -150,7 +163,7 @@ test('all independent packages and private libraries resolve and check their dep
     })
     assert.deepEqual(config.errors, [], manifest.name)
     assert.equal(config.options.strict, true, manifest.name)
-    assert.equal(config.options.noUncheckedIndexedAccess, true, manifest.name)
+    for (const key of Object.keys(requiredChecks)) assert.equal(config.options[key], true, manifest.name + ' ' + key)
     assert.ok(!config.options.allowJs, manifest.name)
     assert.equal(config.options.noEmitOnError, true, manifest.name)
     assert.ok(!config.options.noCheck && !config.options.noResolve && !config.options.noEmit, manifest.name)
@@ -165,9 +178,10 @@ test('a local build rejects incorrect imports and new any types before changing 
   const cwd = mkdtempSync(join(tmpdir(), 'mokrew-local-build-'))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   mkdirSync(join(cwd, 'src'))
+  writeFileSync(join(cwd, 'package.json'), JSON.stringify({ name: '@mokrew/contracts', private: true }))
   writeFileSync(join(cwd, 'tsconfig.json'), JSON.stringify({
     compilerOptions: {
-      target: 'ES2024', strict: true, noUncheckedIndexedAccess: true, noEmitOnError: true, rootDir: 'src', outDir: 'dist', types: [], skipLibCheck: true,
+      target: 'ES2024', strict: true, ...requiredChecks, noEmitOnError: true, rootDir: 'src', outDir: 'dist', types: [], skipLibCheck: true,
     },
     include: ['src/**/*.ts'],
   }))
@@ -179,6 +193,7 @@ test('a local build rejects incorrect imports and new any types before changing 
   const success = build()
   assert.equal(success.status, 0, success.stderr)
   const original = readFileSync(output, 'utf8')
+  checkHeader(output, original)
   for (const [code, expected] of [
     ["export const page = '2'", /TS2322/],
     ['export const page: any = 3', /explicit-any/],
@@ -187,6 +202,12 @@ test('a local build rejects incorrect imports and new any types before changing 
     ['declare const n: number | undefined; export const page = n!', /non-null-assertion/],
     ['declare const input: unknown; export const page = input as number', /unvalidated-assertion/],
     ['export const page = ([] as unknown[]).length', /opaque-assertion/],
+    ['declare const value: 1 | 2; export const page = value as 1', /type-assertion/],
+    ['declare const value: 1 | 2; export const page = <1>value', /type-assertion/],
+    ['export const page = 1; const patch: { name?: string } = { name: undefined }', /TS2375/],
+    ['export const page = 1; function f(ok: boolean) { if (ok) return 1 }', /TS7030/],
+    ['export const page = 1; class A { f() {} } class B extends A { f() {} }', /TS4114/],
+    ['export const page = 1; function f(n: number) { switch(n) { case 0: n++; case 1: break } }', /TS7029/],
   ]) {
     writeFileSync(source, code)
     const rejected = build()
@@ -198,7 +219,7 @@ test('a local build rejects incorrect imports and new any types before changing 
   writeFileSync(source, 'export const page = 5')
   const file = join(cwd, 'tsconfig.json')
   const config = JSON.parse(readFileSync(file, 'utf8'))
-  for (const option of ['noImplicitAny', 'strictPropertyInitialization', 'strictNullChecks', 'noUncheckedIndexedAccess']) {
+  for (const option of ['noImplicitAny', 'strictPropertyInitialization', 'strictNullChecks', ...Object.keys(requiredChecks)]) {
     writeFileSync(file, JSON.stringify({ ...config, compilerOptions: { ...config.compilerOptions, [option]: false } }))
     const rejected = build()
     assert.notEqual(rejected.status, 0)

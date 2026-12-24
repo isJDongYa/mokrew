@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { WordImageOutput } from './word-print-output.js';
@@ -61,13 +62,14 @@ export function wordImageControls(app: Workbench, target: WordImageTarget, setti
   const download=button(local('改为下载','Use downloads'),()=>destination(undefined),'download');
   const choose=textButton(local('选择输出目录…','Choose output folder…'),()=>{
     openPathPicker(app,{
-      workspace:target.workspace,kind:'directory',title:local('选择图片输出目录','Choose image folder'),
-      accept:local('选择目录','Choose folder'),initialDirectory:prefs.directory??target.path?.replace(/[\\/][^\\/]+$/u,''),
+      ...optionalField('workspace', target.workspace),kind:'directory',title:local('选择图片输出目录','Choose image folder'),
+      accept:local('选择目录','Choose folder'),...optionalField('initialDirectory', prefs.directory??target.path?.replace(/[\\/][^\\/]+$/u,'')),
       confirm:async ([path])=>{destination(path)},
     });
   },'folder-open');
   function destination(path:string|undefined){
-    prefs.directory=path;
+    if(path!==undefined)prefs.directory=path;
+      else delete prefs.directory;
     download.hidden=!path;
     output.title=output.textContent=path??local('下载，多张图片打包为 ZIP','Download, multiple images as ZIP');
     report.textContent='';
@@ -103,7 +105,7 @@ export function wordImageControls(app: Workbench, target: WordImageTarget, setti
       const folder=prefs.directory;
       report.textContent=local('正在生成图片…','Creating images…');
       return {long:layout.value==='long',scale:Number(quality.value),
-        save:folder?(pictures,signal)=>target.save(folder,pictures,signal):undefined};
+        ...(folder ? {save:(pictures,signal)=>target.save(folder,pictures,signal)} : {})};
     },
     complete(result:{paths?:string[];download?:string}){
       report.title=result.paths?.join('\n')??result.download??'';

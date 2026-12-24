@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { setOptionalField } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
@@ -142,7 +143,7 @@ export class Workspaces {
   }
   movePathsIn(state: State, project: (path?: string) => string | undefined): void {
     for (const workspace of state.workspaces) {
-      workspace.path = project(workspace.path);
+      setOptionalField(workspace, 'path', project(workspace.path));
       if (workspace.path) nameAfterDirectory(state, workspace, workspace.path);
     }
   }

@@ -25,8 +25,9 @@ const settings={
   laserColor:{uri:'{EC167BDD-8182-4AB7-AECC-EB403E3ABB37}',node:'laserClr',field:''},
 } as const;
 type Setting=keyof typeof settings;
-type Values={showBrowseStatus?:boolean; showMediaControls?:boolean; laserColor?:string};
-const keys=Object.keys(settings) as Setting[];
+export type ShowExtensionValues={showBrowseStatus?:boolean; showMediaControls?:boolean; laserColor?:string};
+type Values = ShowExtensionValues;
+const keys = ['showBrowseStatus', 'showMediaControls', 'laserColor'] as const satisfies readonly Setting[];
 function locate(owner:OoxmlXmlElement,uri:string,node:string) {
   const p=owner.name.namespaceUri;
   const lists=children(owner,p,'extLst');
@@ -42,7 +43,7 @@ export function readShowExtensions(show:OoxmlXmlElement,theme:Parameters<typeof 
     const {mark,conflict}=locate(show,uri,node);
     if (!mark || conflict) continue;
     if (key==='laserColor') {
-      const paint=children(mark).find(e=>([OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(e.name.namespaceUri));
+      const paint=children(mark).find(e=>[OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml].some(uri => uri === e.name.namespaceUri));
       const {color}=parsePptxColorNode(paint,theme);
       if (typeof color==='string' && /^#[0-9a-f]{6}$/iu.test(color)) values.laserColor=color.toUpperCase();
     } else {

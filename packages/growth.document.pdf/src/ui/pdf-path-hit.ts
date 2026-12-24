@@ -59,7 +59,7 @@ export function pdfPathShapes(value:unknown): PdfHitShape[] {
       width:line.width,cap:cap[Number(line.cap)] ?? 'butt',join:join[Number(line.join)] ?? 'miter',
       miter:Number(line.miter)||10,dash:line.dash,phase:Number(line.phase)||0,
     } : undefined;
-    return [{local:path,clips,fill:item.fill==='nonzero'||item.fill==='evenodd',stroke,source:record(item.source)}];
+    return [{local:path,clips,fill:item.fill==='nonzero'||item.fill==='evenodd',...(stroke !== undefined && { stroke }),source:record(item.source)}];
   });
 }
 
@@ -86,4 +86,5 @@ export function pdfPathAt(context:CanvasRenderingContext2D, shapes:PdfHitShape[]
       if (context.isPointInStroke(shape.local.path,x,y)) return shape.source;
     }
   } finally { context.restore(); }
+  return undefined;
 }

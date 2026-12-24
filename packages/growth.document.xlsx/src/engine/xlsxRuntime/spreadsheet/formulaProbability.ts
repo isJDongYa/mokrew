@@ -191,7 +191,7 @@ function fisherDistribution(x: number, df1: number, df2: number, cumulative: num
     const first = Math.trunc(df1);
     const second = Math.trunc(df2);
     if (x < 0 || first < 1 || second < 1) return NaN;
-    if (cumulative || right) return fTails(x, first, second)[Number(right) as 0 | 1];
+    if (cumulative || right) return fTails(x, first, second)[right ? 1 : 0];
     if (!x) return first === 2 ? 1 : first > 2 ? 0 : NaN;
     const [current, other] = fWeights(x, first, second);
     return Math.exp(logBetaKernel(current, other, first / 2, second / 2) - Math.log(x));

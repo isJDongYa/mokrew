@@ -49,6 +49,7 @@ export function pptxNativeId(value: string, minimum: number, maximum: number): n
   if (typeof value !== 'string' || !/^\d{1,10}$/u.test(value)) return;
   const number = Number(value);
   if (number >= minimum && number <= maximum) return number;
+  return undefined;
 }
 
 export function allocatePptxNativeId(usedIds: Iterable<string, void, void>, minimum: number, maximum: number, preferred?: string): string {

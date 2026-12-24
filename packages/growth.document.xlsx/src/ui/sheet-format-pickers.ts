@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, itemAt, isList } from '@mokrew/contracts/field-values';
 import { readSheetSettings, isSheetRecord } from './sheet-inputs.js';
 import { sheetInstalledFonts, sheetFontMatch, sheetThemeFonts, sheetPinnedFonts } from './sheet-font-catalog.js';
 import { splitTool } from './sheet-style-actions.js';
@@ -323,7 +323,7 @@ export function sheetColorPicker(tools:OfficeTools, role:'fill'|'font', style:Fi
     const {key, label, swatch, source} = saved;
     if (typeof key === 'string' && key && typeof label === 'string'
       && (swatch === undefined || typeof swatch === 'string') && (source === undefined || isSheetRecord(source)))
-      last = {key, label, swatch, source};
+      last = omitUndefined({key, label, swatch, source});
   } catch { /* Invalid saved colors use the standard swatch. */ }
   const repeat=tools.action(fill?['应用上次填充颜色','Apply last fill']:['应用上次字体颜色','Apply last font color'],
     fill?'paint-bucket':'type',()=>apply?.(last.source),{compact:true,disabled:!apply});
@@ -344,7 +344,7 @@ export function sheetColorPicker(tools:OfficeTools, role:'fill'|'font', style:Fi
     control.focus({preventScroll:true});
     const panel = pickerPanel(label,'sheet-color-palette');
     const preview = (choice?:Color) => palette.preview(choice ? fill
-      ? {backgroundColor:choice.swatch ?? '',backgroundImage:''} : {color:choice.swatch} : undefined);
+      ? {backgroundColor:choice.swatch ?? '',backgroundImage:''} : optionalField('color', choice.swatch) : undefined);
     const choose = (choice:Color) => {
       close();
       control.focus({preventScroll:true});

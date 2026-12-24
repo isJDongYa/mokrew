@@ -50,7 +50,7 @@ export function applyXlsxSetWorksheetProtectionEdit(entries: Map<string, Uint8Ar
     else {
         const element = existing ?? insertProtection(root, inspection.profile.spreadsheetml);
         for (const field of XLSX_WORKSHEET_PROTECTION_BOOLEAN_FIELDS) {
-            const value = edit.protection[field as keyof typeof edit.protection];
+            const value = edit.protection[field];
             if (value !== undefined)
                 setOoxmlAttribute(element, ooxmlName('', field, ''), value ? '1' : '0');
         }
@@ -75,7 +75,7 @@ export function applyXlsxSetProtectedRangesEdit(entries: Map<string, Uint8Array>
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
     }
-    const ranges=partitionReviewEdit(root as Parameters<typeof partitionReviewEdit>[0],'protectedRanges',edit.ranges as Parameters<typeof partitionReviewEdit>[2]);
+    const ranges=partitionReviewEdit(root,'protectedRanges',edit.ranges);
     const existing = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'protectedRanges');
     if (existing)
         root.children.splice(root.children.indexOf(existing), 1);
@@ -88,7 +88,7 @@ export function applyXlsxSetProtectedRangesEdit(entries: Map<string, Uint8Array>
                 { name: ooxmlName('', 'name', ''), value: range.name },
             ]);
             if (range.verifier)
-                setVerifier(element, range.verifier as XlsxWorksheetProtectionEdit['verifier']);
+                setVerifier(element, range.verifier);
             element.children = (range.securityDescriptors ?? []).map((descriptor) => ooxmlElement(ooxmlName(container.name.prefix, 'securityDescriptor', inspection.profile.spreadsheetml), [], descriptor ? [{ kind: 'text', value: descriptor }] : []));
             return element;
         });
@@ -173,7 +173,7 @@ export function applyXlsxSetCellWatchesEdit(entries: Map<string, Uint8Array>, ed
 export function applyXlsxSetIgnoredErrorsEdit(entries: Map<string, Uint8Array>, edit: XlsxSetIgnoredErrorsEdit): readonly string[] {
     validateIgnoredErrorsEdit(edit);
     const context = openWorksheetForReviewEdit(entries, edit.sheetId, 'ignored errors');
-    const errors=partitionReviewEdit(context.root as Parameters<typeof partitionReviewEdit>[0],'ignoredErrors',edit.errors as Parameters<typeof partitionReviewEdit>[2]);
+    const errors=partitionReviewEdit(context.root,'ignoredErrors',edit.errors);
     const existing = firstOoxmlElement(context.root, context.namespaceUri, 'ignoredErrors');
     const extensionList = existing
         ? childElement(existing, context.namespaceUri, 'extLst')
@@ -201,7 +201,7 @@ export function applyXlsxSetIgnoredErrorsEdit(entries: Map<string, Uint8Array>, 
             if (error.misleadingFormat !== undefined) {
                 const uri = OOXML_NAMESPACE.spreadsheetMisleadingFormat;
                 const prefix = element.attributes.find(a => a.name.namespaceUri === uri && a.name.localName === 'misleadingFormat')
-                    ?.name.prefix ?? ensureExtensionNamespace(context.root as Parameters<typeof ensureExtensionNamespace>[0], uri, 'x19', [container, element]);
+                    ?.name.prefix ?? ensureExtensionNamespace(context.root, uri, 'x19', [container, element]);
                 setOoxmlAttribute(element, ooxmlName(prefix, 'misleadingFormat', uri), error.misleadingFormat ? '1' : '0');
             }
             for (const field of XLSX_IGNORED_ERROR_BOOLEAN_FIELDS) {
@@ -252,7 +252,7 @@ function validateEdit(edit: XlsxSetWorksheetProtectionEdit): void {
         throw new TypeError('XLSX worksheet protection edit must be an object or null');
     }
     for (const field of XLSX_WORKSHEET_PROTECTION_BOOLEAN_FIELDS) {
-        const value = edit.protection[field as keyof typeof edit.protection];
+        const value = edit.protection[field];
         if (value !== undefined && typeof value !== 'boolean') {
             throw new TypeError(`XLSX worksheet protection ${field} must be a boolean`);
         }

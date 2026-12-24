@@ -8,11 +8,11 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { button, element, icon, textButton } from '@mokrew/workbench/ui/elements';
 import { mountSlidePages } from './slide-pages.js';
 import { planSlideThumbnailDrop, selectSlidePages, slideRosterSignature, slideSectionGroups } from './slide-navigation.js';
-import type { SlideNavigationEdit } from './slide-navigation.js';
+import type { SlideNavigationEdit, SlidePageSelection } from './slide-navigation.js';
 import { mountSlideThumbnailDrag } from './slide-thumbnail-drag.js';
 import type { SlideInsertionPoint } from './slide-thumbnail-drag.js';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -151,7 +151,7 @@ export function openSlideSorter(app: Workbench, options: {
   grid.setAttribute('aria-multiselectable', 'true');
   const first = options.source().pages[options.active - 1]?.id;
   const selected = new Set<string>(first ? [first] : []);
-  const selection = { ids: selected, pivot: first };
+  const selection: SlidePageSelection = { ids: selected, ...(first ? { pivot: first } : {}) };
   let observer: IntersectionObserver | undefined;
   let dragEvents: AbortController | undefined;
   let busy = false;
@@ -275,7 +275,7 @@ export function openSlideSorter(app: Workbench, options: {
       for (const { target, isIntersecting } of changes) {
         if (!isIntersecting || target.closest('.office-slide-sorter-cards[hidden]')) continue;
         painted.unobserve(target);
-        const index = Number((target as HTMLElement).dataset.sorterIndex);
+        const index = Number(target.getAttribute('data-sorter-index') ?? undefined);
         if (!target.childElementCount && Number.isInteger(index)) target.append(options.render(index));
       }
     }, { root: grid, rootMargin: '120px' });
@@ -295,7 +295,7 @@ export function openSlideSorter(app: Workbench, options: {
       const subtitle = element('span', '', String(index + 1) + ' · ' + page.label);
       if (page.hidden) subtitle.append(element('small', 'muted', local(['已隐藏', 'Hidden'])));
       item.append(frame, subtitle);
-      dropPoints.set(item, { position: index, sectionId, sectionName });
+      dropPoints.set(item, { position: index, sectionId, ...optionalField('sectionName', sectionName) });
       registerDrag(item, page.id, page.label, frame);
       item.addEventListener('dblclick', () => {
         dialog.close();
@@ -355,7 +355,8 @@ export function openSlideSorter(app: Workbench, options: {
       for (const id of before) selected.add(id);
     } else if (!box.hidden) {
       const target = visibleCards().find(card => card.dataset.sorterSlide !== undefined && selected.has(card.dataset.sorterSlide));
-      selection.pivot = target?.dataset.sorterSlide;
+      if (target?.dataset.sorterSlide) selection.pivot = target.dataset.sorterSlide;
+      else delete selection.pivot;
       target?.focus({ preventScroll: true });
     }
     box.remove();

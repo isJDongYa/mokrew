@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { categorySlot, chartDisplayOption, formatExtensions, pointExtensions, type ValueLookup } from './wordChartPointExtensions.js';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { OOXML_NAMESPACE, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -71,7 +71,7 @@ function chartStyle(root:Element):Entry|undefined {
     if (!/^[0-9]+$/u.test(value??'') || !/^[0-9]+$/u.test(original??'') ||
         Number(original)<1 || Number(original)>48 || Number(value)!==Number(original)+100) return;
     const signature=sha256Hex(Buffer.from(JSON.stringify(list)));
-    return {slot:{key:'chartSpace/style',host:'chartSpace',name:'style',value,fallback:Number(original),signature},
+    return {slot:{key:'chartSpace/style',host:'chartSpace',name:'style',...optionalField('value', value),fallback:Number(original),signature},
         parent:root,list,ext,fallback};
 }
 
@@ -86,6 +86,7 @@ function extensionValue(node:Element,chartNamespace:string):string|undefined {
     if (key==='pivotOptions' || key==='pivotOptions16') return children(node)
         .filter(n=>n.name.namespaceUri===node.name.namespaceUri)
         .map(n=>n.name.localName+'='+String(getOoxmlAttribute(n,'','val')??'0')).join(',').slice(0,256);
+    return undefined;
 }
 
 function hasCategoryFilter(series:Element):boolean {

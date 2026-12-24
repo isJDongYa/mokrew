@@ -71,7 +71,7 @@ export function mountSlideRangeTools(canvas: Canvas, host: SlideRangeHost) {
 
   function dismiss(): void {
     toolbarFrame.cancel();
-    if (pointer) pointer.show = undefined;
+    if (pointer) delete pointer.show;
     menus.closeTools();
   }
 

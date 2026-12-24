@@ -111,6 +111,7 @@ export function chartHit(scene: ChartScene, point: ChartPoint, tolerance: ChartP
       }
     } else if (target.kind !== 'series' && contains(box, target.kind === 'area' || target.kind === 'plot')) return region;
   }
+  return undefined;
 }
 
 export function chartRegion(scene: ChartScene, target: ChartElement): ChartRegion | undefined {

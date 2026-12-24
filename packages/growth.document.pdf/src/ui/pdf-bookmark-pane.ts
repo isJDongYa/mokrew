@@ -126,7 +126,7 @@ export function mountPdfBookmarkPane(app:Workbench, container:HTMLElement, bookm
           || !canFollow(bookmark) && !bookmark.url)) setExpanded(entry,entry.group.hidden);
         else open(entry);
       },undefined,'office-nav-item pdf-bookmark-row');
-      const entry:Entry={bookmark,control,parent,key};
+      const entry:Entry={bookmark,control,...(parent !== undefined && { parent }),key};
       entries.push(entry);
       control.tabIndex=-1;
       control.setAttribute('role','treeitem');

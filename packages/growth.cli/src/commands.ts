@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isObject } from '@mokrew/contracts/field-values';
+import { optionalField, isObject } from '@mokrew/contracts/field-values';
 import { byteChunks } from '@mokrew/contracts/streams';
 import { isProvider, isSessionGoal, readDraft, readMessageQueue, readMessageReceipt, readPathListing, readProviderCatalog, readReceipt, readSession, readTemplate, readToolResult, readWorkspace } from '@mokrew/contracts/action-results';
 import { list as listOf, nullable, reader, shape, text } from '@mokrew/contracts/response-checks';
@@ -48,7 +48,7 @@ export interface Input {
   json: boolean;
 }
 
-export const option = (name: string, description: string, value?: string): Option => ({ name, description, value });
+export const option = (name: string, description: string, value?: string): Option => ({ name, description, ...(value !== undefined && { value }) });
 export const value = (input: Input, option: string) => {
   const selected = input.flags.get(option);
   return typeof selected === 'string' ? selected : undefined;
@@ -65,7 +65,7 @@ interface Command {
 
 function command(path: string, usage: string, description: string, arity: Command['arity'] = [0, 0],
   run?: Command['run'], options: Command['options'] = []): Command {
-  return { path: path.split(' '), usage, description, arity, run, options };
+  return { path: path.split(' '), usage, description, arity, ...(run !== undefined && { run }), options };
 }
 
 const noArgs = [0, 0] as const;
@@ -171,7 +171,7 @@ async function resolveReference(context: Context, input: string) {
   const listing = await context.call('workspace.browse', { path: input, base: workspace.path }).then(readPathListing);
   const path = listing.file ?? listing.path;
   return { kind: listing.file ? 'file' : 'directory', path, workspaceId: workspace.id,
-    name: path.split(listing.separator).filter(Boolean).at(-1) } satisfies ConversationReference;
+    ...optionalField('name', path.split(listing.separator).filter(Boolean).at(-1)) } satisfies ConversationReference;
 }
 
 async function readStdin(): Promise<string> {
@@ -739,7 +739,7 @@ export const commands = [
       const prior = next.choices[page];
       const thinking = prior?.providerId === provider.id && prior.modelId === model.id ? prior.thinking
         : selection?.modelId === model.id ? selection.thinking : null;
-      next.choices[page] = { providerId: provider.id, modelId: model.id, thinking };
+      next.choices[page] = { providerId: provider.id, modelId: model.id, ...(thinking !== undefined && { thinking }) };
     });
     return show({ providerId: provider.id, modelId: model.id }, '当前模型  ' + model.id);
   }),

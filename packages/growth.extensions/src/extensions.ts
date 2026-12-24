@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import { decodeJson } from '@mokrew/contracts/json-values';
 import { scopedEnvironment } from './scoped-environment.js';
@@ -17,7 +17,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import type { Declaration, Trait, Wiring } from '@mokrew/growth';
+import type { Declaration, Wiring } from '@mokrew/growth';
 import { packageEvidence } from '@mokrew/growth/manifest';
 import { localMaterial, publicPackage } from '@mokrew/growth/catalogue';
 import type { GrowthPackage } from '@mokrew/growth/catalogue';
@@ -25,7 +25,7 @@ import { definition } from '@mokrew/growth/module';
 import type { ExtensionContext } from '@mokrew/growth/module';
 import type { FileEnvironment, NetworkEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import type { Environment } from '@mokrew/growth.environment/environment';
-import type { Operations } from '@mokrew/contracts/operations';
+import { operationAt, type Operations } from '@mokrew/contracts/operations';
 import { createHash } from 'node:crypto';
 import { errorText, record, string, strings } from '@mokrew/contracts/schema';
 import { tool } from '@mokrew/contracts/tool';
@@ -33,9 +33,6 @@ import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 import { activationTools } from './activation.js';
 import { DevelopmentFolders } from './development.js';
 
-type Command = (input: unknown, signal?: AbortSignal) => Promise<unknown>;
-type Interface = Record<string, Command>;
-type Facade = Record<string, (input: unknown) => unknown>;
 type ExternalTool = { name: string; operation: string; description: string; parameters: Record<string, unknown>; readOnly: boolean };
 type ExternalView = { id: string; operation: string; label: string; module?: string; shortcut?: string; placement?: string; extensions?: string[] };
 type External = { exports: { operation: string; capability: string }[]; pack: GrowthPackage; declaration: Declaration; directory: string; file: string; tools: ExternalTool[]; views: ExternalView[] };
@@ -81,8 +78,8 @@ function external(pack: GrowthPackage): External {
     const extensions = strings(specification.extensions, '文件扩展名');
     if (extensions.some(ext => !/^\.[a-z0-9]+$/u.test(ext))) throw new Error('无效的文件扩展名');
     return { id: identifier(specification.id, '视图 ID'), operation: operation(specification.operation), label: string(specification.label, '视图名'),
-      module, extensions, shortcut: typeof specification.shortcut === 'string' ? specification.shortcut : undefined,
-      placement: typeof specification.placement === 'string' ? specification.placement : undefined };
+      ...(module !== undefined && { module }), extensions, ...(typeof specification.shortcut === 'string' ? { shortcut: specification.shortcut } : {}),
+      ...(typeof specification.placement === 'string' ? { placement: specification.placement } : {}) };
   });
   if ((declared.isolation === 'process' || raw.toolDefinitions) && JSON.stringify(declared.tools ?? []) !== JSON.stringify(tools.map(tool => tool.name))
     || (declared.isolation === 'process' || raw.viewDefinitions) && JSON.stringify(declared.views ?? []) !== JSON.stringify(views.map(view => view.id))) {
@@ -100,12 +97,12 @@ function external(pack: GrowthPackage): External {
 const worker = fileURLToPath(new URL('./extension-worker.js', import.meta.url));
 const packageFile = fileURLToPath(new URL('../package.json', import.meta.url));
 class ExtensionProcess {
-  private child?: ChildProcessWithoutNullStreams;
-  private connected?: Promise<void>;
+  private child: ChildProcessWithoutNullStreams | undefined;
+  private connected: Promise<void> | undefined;
   private readonly pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   private sequence = 0;
   private readonly lifetime = new AbortController();
-  constructor(readonly entry: External, readonly dependencies: Map<string, Facade>, readonly files: FileEnvironment,
+  constructor(readonly entry: External, readonly dependencies: Map<string, object>, readonly files: FileEnvironment,
     readonly processes: ProcessEnvironment, readonly environment: Pick<Environment, 'resolveProgram' | 'track'>, readonly version: string) {}
   connection(): Promise<void> {
     try { this.lifetime.signal.throwIfAborted() } catch (error) { return Promise.reject(error) }
@@ -174,7 +171,7 @@ class ExtensionProcess {
     try {
       const endpoints = this.dependencies.get(String(request.trait));
       const operation = String(request.operation);
-      const call = endpoints && Object.hasOwn(endpoints, operation) ? endpoints[operation] : undefined;
+      const call = endpoints && operationAt(endpoints, operation);
       if (!call) throw new Error('Growth 未取得此能力');
       const value = await call(request.value);
       if (child.stdin.writable) child.stdin.write(JSON.stringify({ id: request.id, value }) + '\n');
@@ -252,9 +249,9 @@ export class Extensions {
     let worker: ExtensionProcess | undefined;
     this.context.tree.register({
       declaration: entry.declaration, start: (wiring: Wiring) => {
-        const dependencies = new Map<string, Facade>();
+        const dependencies = new Map<string, object>();
         for (const need of entry.declaration.needs) {
-          const contract = need.trait as Trait<Interface>;
+          const contract = need.trait;
           const endpoints = need.optional ? wiring.optional(contract, need.provider) : wiring.use(contract, need.provider);
           if (endpoints) dependencies.set(contract.id + '|' + (need.provider ?? ''), endpoints);
         }
@@ -326,13 +323,13 @@ export class Extensions {
       .filter(id => catalogue.live.get(id) !== catalogue.selected(id)).sort() : [];
     return {
       revision: catalogue.revision,
-      restart: ids.length ? { ids,
+      ...(ids.length && { restart: { ids,
         key: createHash('sha256').update(JSON.stringify(ids.map(id => [id, catalogue.selected(id)?.evidence]))).digest('hex'),
-      } : undefined,
+      } }),
       ...(updates.length ? { updates } : {}),
       errors: [...this.context.catalogue.errors, ...this.errors],
       entries: [...this.services.values()].map(({ pack, declaration: { id, version, actions }, views }) => ({
-        id, version, actions, evidence: pack.evidence, views,
+        id, version, ...optionalField('actions', actions), evidence: pack.evidence, views,
       })),
     };
   }
@@ -358,7 +355,7 @@ export class Extensions {
         const owns = (key: string) => key === id || key.startsWith(id + '/');
         const live = catalogue.live.get(id) === pack;
         return {
-          ...publicPackage(pack), live, running: live && active.has(id), instanceId: live ? active.get(id) : undefined,
+          ...publicPackage(pack), live, running: live && active.has(id), ...optionalField('instanceId', live ? active.get(id) : undefined),
           selected: catalogue.selected(id) === pack,
           locked: catalogue.protected(id),
           needs: declaration.needs, provides: declaration.provides, environment: declaration.environment,
@@ -374,7 +371,7 @@ export class Extensions {
     const pack = await this.context.catalogue.inspect(string(args.path, 'Growth 来源'), args.development === true, signal, this.network.request);
     external(pack);
     const { needs, provides, environment } = pack.declaration;
-    return { ...publicPackage(pack), needs, provides, environment, conflict: this.context.catalogue.selected(pack.id)?.evidence };
+    return { ...publicPackage(pack), needs, provides, environment, ...optionalField('conflict', this.context.catalogue.selected(pack.id)?.evidence) };
   }
   private async scan(args: Record<string, unknown>, signal: AbortSignal) {
     this.errors.length = 0;
@@ -460,12 +457,12 @@ export class Extensions {
   }
   private call(entry: External, operation: string, input: unknown, signal: AbortSignal): Promise<unknown> {
     if (this.services.get(entry.declaration.id) !== entry) throw new Error('扩展已退出');
-    const contract = entry.declaration.provides.find(trait => trait.operations.includes(operation)) as Trait<Interface> | undefined;
+    const contract = entry.declaration.provides.find(trait => trait.operations.includes(operation));
     if (!contract) throw new Error('Growth 动作不可用 ' + operation);
     const target = this.importTrait(contract, entry.declaration.id);
-    const invoke = target[operation];
+    const invoke = operationAt(target, operation);
     if (!invoke) throw new Error('Growth 动作不可用 ' + operation);
-    return invoke.call(target, input, signal);
+    return Promise.resolve(invoke.call(target, input, signal));
   }
 }
 

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { Buffer } from './buffer.js';
 import { alignRect, type AlignRectOptions } from './layout.js';
 import { type Rect } from './geometry.js';
@@ -61,7 +61,7 @@ export class Overlay implements Widget {
   render(buffer: Buffer, area: Rect): void {
     const overlayArea = alignRect(area, this.options);
     const child = this.options.border
-      ? new Box({ border: true, style: this.options.style, child: this.options.child })
+      ? new Box({ border: true, ...optionalField('style', this.options.style), child: this.options.child })
       : this.options.child;
     child.render(buffer, overlayArea);
   }

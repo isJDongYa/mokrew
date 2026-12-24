@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfUnsupportedPatternOrShadingResource } from '../pdfTypes.js';
 import type { PdfDictValue, PdfIndirectObject, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfDictFromValue, pdfDictValue, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -21,7 +22,7 @@ function unsupportedResource(kind: 'Pattern' | 'Shading', name: string, value: P
     return {
         kind,
         name,
-        objectNumber: resourceObjectNumber(value),
+        ...optionalField('objectNumber', resourceObjectNumber(value)),
     };
 }
 function unsupportedPdfPatternResources(objects: Map<string, PdfIndirectObject>, patterns: PdfDictValue | null, resources: PdfDictValue | null): PdfUnsupportedPatternOrShadingResource[] {

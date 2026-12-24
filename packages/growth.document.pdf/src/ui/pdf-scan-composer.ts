@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { choice, finite, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { scanPageLayout } from '@mokrew/contracts/scan-layout';
 import type { ScanPdfOptions } from '@mokrew/contracts/document-engine';
@@ -33,7 +33,7 @@ export function openPdfScanComposer(app: Workbench, workspace: string | undefine
   let sources: ScanSource[] = [];
   const limit = 64;
   const pick = (accepted: () => void) => openPathPicker(app, {
-    kind: 'file', multiple: true, workspace, title: local('选择扫描图像', 'Choose scan images'), accept: app.tr('confirm'),
+    kind: 'file', multiple: true, ...(workspace !== undefined && { workspace }), title: local('选择扫描图像', 'Choose scan images'), accept: app.tr('confirm'),
     async confirm(paths) {
       if (sources.length + paths.length > limit) throw new Error(local('最多可添加 64 张图像', 'Add up to 64 images'));
       const selected = readSources(await app.api('document.scanSources', { ...scope, paths }));
@@ -171,8 +171,8 @@ export function openPdfScanComposer(app: Workbench, workspace: string | undefine
         dialog.close();
         // A ribbon invocation passes the source tab as owner. Inherit only its
         // session scope so the new resource cannot be replaced by the source.
-        app.open({ type: 'document', name: document.name, resource: document.id, workspaceId: workspace,
-          sessionId: owner.sessionId, homeWorkspaceId: owner.homeWorkspaceId });
+        app.open({ type: 'document', name: document.name, resource: document.id, ...optionalField('workspaceId', workspace),
+          ...optionalField('sessionId', owner.sessionId), ...optionalField('homeWorkspaceId', owner.homeWorkspaceId) });
       } catch (error) {
         if (!current.signal.aborted) {
           request = undefined;

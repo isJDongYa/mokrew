@@ -133,7 +133,7 @@ async function wordArtHit(vector: SVGSVGElement, output: SVGGElement, signal: Ab
   const scale = Math.min(2, 2048 / Math.max(w, h), Math.sqrt(524288 / (w * h)));
   if (!(scale > 0)) return;
   const width = Math.ceil(w * scale), height = Math.ceil(h * scale);
-  const copy = vector.cloneNode(true) as SVGSVGElement;
+  const copy = vector.ownerDocument.importNode(vector, true);
   copy.removeAttribute('style');
   copy.setAttribute('width', String(width));
   copy.setAttribute('height', String(height));

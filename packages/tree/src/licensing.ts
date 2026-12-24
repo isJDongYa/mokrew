@@ -21,12 +21,13 @@ const files = new Map([
   ['components','LICENSES/third-party/components.json'], ['sbom','LICENSES/third-party/sbom.cdx.json'],
   ['third-party','LICENSES/third-party/THIRD-PARTY-NOTICES.txt'], ['source','LICENSES/release.json'],
   ...(['commercial/Commercial-Grants','contributor/MCCALA','notices/Notices','guidance/Guide','guidance/Examples'] as const)
-    .flatMap(file => ['en','zh-CN'].map(lang => [file.split('/')[1]+'-'+lang,
-      'LICENSES/'+file+(lang === 'en' ? '' : '.zh-CN')+'.txt'] as [string,string])),
+    .flatMap(file => ['en','zh-CN'].map<[string, string]>(lang => [file.slice(file.indexOf('/') + 1)+'-'+lang,
+      'LICENSES/'+file+(lang === 'en' ? '' : '.zh-CN')+'.txt'])),
 ]);
 export function licenseText(key: string, release = installation()): string | undefined {
   const path = files.get(key);
   if (path) return readFileSync(release.legalMaterial(path),'utf8');
+  return undefined;
 }
 
 export function licenseInfo(release = installation()): LicenseInfo {

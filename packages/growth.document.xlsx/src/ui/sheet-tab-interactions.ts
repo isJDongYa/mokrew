@@ -153,7 +153,7 @@ export function worksheetTabInteractions(app: Workbench, bar: HTMLElement, tabs:
       const box = control.getBoundingClientRect();
       return at >= box.left && at <= box.right;
     }) ?? (at < itemAt(tabs, 0).control.getBoundingClientRect().left ? tabs[0] : tabs.at(-1)) : undefined;
-    drag.target = target;
+    if (target) drag.target = target; else delete drag.target;
     feedback.hidden = !target;
     if (target) {
       const box = target.control.getBoundingClientRect();

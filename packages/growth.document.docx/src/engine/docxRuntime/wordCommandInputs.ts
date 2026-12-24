@@ -102,7 +102,7 @@ export type WordFieldChange={
 export type WordMergeResult={paragraphId:string;ordinal:number;instruction:string;result:string};
 type FieldPlan={edits:readonly WordFieldChange[];reference?:WordFieldCache};
 export type PermissionRecipients={editor?:string;group?:string};
-export type PageStory={scope?:string;discardDetached?:boolean;copyDefault?:boolean;picture?:ImageData;alignment?:string;runs?:WordTextRunEdit[];styleMode?:string;split?:boolean;action:string;sectionId:string;story:'header'|'footer';type:string;paragraph?:number;enabled?:boolean;
+export type PageStory={confirmedScope?:string;pageInstance?:{physical:number;viewId?:string;layoutId:string;storyId:string};scope?:string;discardDetached?:boolean;copyDefault?:boolean;picture?:ImageData;alignment?:string;runs?:WordTextRunEdit[];styleMode?:string;split?:boolean;action:string;sectionId:string;story:'header'|'footer';type:string;paragraph?:number;enabled?:boolean;
   text?:string;pageText?:string;slot?:number;ruleColor?:string;paragraphFormat?:WordParagraphFormatEdit;rule?:string;
   tab?:string;field?:string;dateFormat?:string;result?:string;fixed?:boolean;fieldOffset?:number;
   startOffset?:number;endOffset?:number;expectedLength?:number;format?:WordRunPatch};
@@ -148,7 +148,7 @@ export type WordAdditionalInputs = {
   'word.setPageBackground': {color:string|null;themeColor?:string;themeTint?:string;themeShade?:string;gradient?:{angle:number;endColor:string};image?:ImageData & {tile:boolean}|null};
   'word.deleteSection': SectionTarget;
   'word.insertCoverPage': {remove?:boolean;template?:string;area?:{width:number;height:number;left:number;top:number};entryName?:string;entryId?:string;ordinal?:number};
-  'word.setDocumentProtection': {protection:Required<Pick<NonNullable<OfficeWordDocumentSettings['documentProtection']>, 'edit'|'enforcement'|'formatting'>>|null;password?:string};
+  'word.setDocumentProtection': {protection:Required<Pick<NonNullable<OfficeWordDocumentSettings['documentProtection']>, 'edit'|'enforcement'|'formatting'>>|null;editRestrictionProof?:string;password?:string};
   'word.setDocumentTheme': {drawingOptions?:ChartOption[];removeObsoleteId?:string;colorName?:string;fontName?:string;
     colors?:Record<string,string>;fonts?:Partial<Record<'major'|'minor',Partial<Record<'latin'|'ea'|'cs',string>>>>;
     effects?:'minimal'|'soft'|'raised'};
@@ -224,7 +224,7 @@ export type WordAdditionalInputs = {
   'word.insertIndex': IndexEdit;
   'word.markIndexEntry': IndexEdit;
   'word.setBibliographyStyle': {style:WordBibliographyStyle};
-  'word.updateBibliographySource': {sourceTag:string;style?:WordBibliographyStyle;key:string;value:string};
+  'word.updateBibliographySource': {sourceTag:string;style?:WordBibliographyStyle;property:string;authorIndex?:number;value:string};
   'word.applyBibliographyStyle': FieldPlan & {style:WordBibliographyStyle;source?:{tag:string;key:string;partPath:string;value:string;authorIndex:number};stores:string[]};
   'word.refreshFields': FieldEvaluation;
   'word.refreshLinkedField': FieldSource;

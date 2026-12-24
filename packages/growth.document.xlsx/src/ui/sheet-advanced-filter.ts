@@ -10,7 +10,7 @@
  */
 import { sheetColumn,sheetLimits,sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, input, icon } from '@mokrew/workbench/ui/elements';
-import { itemAt, object, records, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object, records, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { gridPickButton } from './sheet-tool-controls.js';
 import type { RangePicker } from './sheet-page-setup.js';
@@ -313,7 +313,7 @@ export function openAdvancedFilter(options:Options) {
         if(app.activeEditorFile()?.resource!==documentId)throw new Error(t('当前工作簿已变更','The workbook has changed'));
         options.verify();
         await options.batch(result.commands);
-        remembered.set(app,{document:documentId,sheet:sheetId,reference:result.list,condition:result.condition,out:result.out||(same?previous.out:'')});
+        remembered.set(app,{...optionalField('document', documentId),sheet:sheetId,reference:result.list,condition:result.condition,out:result.out||(same?previous.out:'')});
         dismiss();
       }catch(e){if(current())showError(e)}
       finally{ok.disabled=false}

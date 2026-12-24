@@ -24,6 +24,7 @@ function generatedTimingCarrier(root: OoxmlXmlElement, parent: OoxmlXmlElement, 
   if (parent.name.namespaceUri !== OOXML_NAMESPACE.markupCompatibility || parent.name.localName !== 'Choice') return;
   const carrier = findParent(root, parent);
   if (carrier && isGeneratedTimingCarrier(carrier, parent, previous)) return carrier;
+  return undefined;
 }
 
 /** Replace the timing subtree of the current native slide with the edited AST. */
@@ -46,7 +47,7 @@ export function writePptxTiming(entries: Map<string, Uint8Array>, slide: Present
     previous = timing && effectiveSources.get(timing);
   }
   const timing = slide.timing && cloneOoxmlNode(slide.timing);
-  if (timing) writeParagraphClicks(timing, slide.elements as Parameters<typeof writeParagraphClicks>[1], new Set(slide.paragraphClickIds));
+  if (timing) writeParagraphClicks(timing, slide.elements, new Set(slide.paragraphClickIds));
   if (previous) {
     const parent = findParent(target, previous);
     if (!parent) throw new Error('Missing PPTX XML parent');

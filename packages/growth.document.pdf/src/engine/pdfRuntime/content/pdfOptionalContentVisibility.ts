@@ -162,7 +162,7 @@ export function createPdfOptionalContentVisibilityContext(document: VisibilityDo
         if (type!=='OCG' && type!=='OCMD') return;
         const id=isPdfRef(raw)?(type==='OCG'?refStateKey(raw):'ocmd:'+pdfStructureRefKey(raw)):undefined;
         const policy=type==='OCMD' ? (dict.entries.VE ? 'VE' : pdfNameValue(dict.entries.P) ?? 'AnyOn') : undefined;
-        return {type,id,policy,property:isPdfName(value)?value.value:undefined,
+        return {type,...(id !== undefined && { id }),...(policy !== undefined && { policy }),...(isPdfName(value) ? { property: value.value } : {}),
             visible:optionalContentVisible(document.objects,state,resources,raw),
             visibleByDefault:optionalContentVisible(document.objects,base,resources,raw)};
     }

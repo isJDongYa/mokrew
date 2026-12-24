@@ -14,7 +14,7 @@ import { wordReadingOrder } from './word-reading-order.js';
 import { finishWordPrint, type WordPrintSource } from './word-print-snapshot.js';
 import { openWordPrintPreview, wordPrintPaper, wordPrintSelection, type WordPrintOptions } from './word-print-view.js';
 import { wordFieldPagination } from './word/render/word-field-pagination.js';
-import { object as obj, records as list, stringValue as text, numeric as number, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object as obj, records as list, stringValue as text, numeric as number, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { toolOwnerArgs, type Tab } from '@mokrew/workbench/workbench';
 import { documentImages } from '@mokrew/document/ui/office-images';
@@ -118,17 +118,17 @@ export function createWordPrinter(context: WordEditingContext, printPreviews: Pr
       quickPrint: mode === 'quick', manualDuplex: mode === 'manual', exportPdf: mode === 'pdf',
       selectionAvailable: Boolean(selectedWord), sectionIds: list(word.sections).map(s => text(s.id)), fieldsAvailable,
       bookmarks: list(word.bookmarks),
-      imageTarget: mode === 'images' ? {
-        preferences: preferences(other ?? tab), workspace: target.workspace, source: item.name, path: item.path,
+      ...(mode === 'images' ? {imageTarget:{
+        preferences: preferences(other ?? tab), ...optionalField('workspace', target.workspace), source: item.name, ...optionalField('path', item.path),
         async save(path, pictures, signal) {
           const result = await app.api('document.save', {
             ...target, copy: 'word-page-images', revision: item.revision, path, pictures, directory: true,
           }, signal).then(readPaths);
           return result.paths;
         },
-      } : undefined,
-      folder: mode === 'pdf' && app.localRuntime && !merged && item.path ? {
-        path: item.path, workspace: target.workspace,
+      }} : {}),
+      ...(mode === 'pdf' && app.localRuntime && !merged && item.path ? {folder:{
+        path: item.path, ...optionalField('workspace', target.workspace),
         async save(path, name, base64, plan, signal, protection) {
           const { content } = await output(
             'word-print-pdf', base64, plan, signal, protection, true).then(readTicket);
@@ -139,9 +139,9 @@ export function createWordPrinter(context: WordEditingContext, printPreviews: Pr
           if (!saved) throw new Error(local(['找不到已导出的 PDF。', 'No PDF was exported.']));
           return saved;
         },
-      } : undefined,
-      pdfSource: mode === 'pdf' ? { core: obj(obj(pkg.properties).core),
-        styles: list(word.styles), blocks: list(word.blocks), bookmarks: list(word.bookmarks) } : undefined,
+      }} : {}),
+      ...(mode === 'pdf' ? {pdfSource:{ core: obj(obj(pkg.properties).core),
+        styles: list(word.styles), blocks: list(word.blocks), bookmarks: list(word.bookmarks) }} : {}),
       name: item.name,
       current: peer ? Math.max(1, Number(localStorage.getItem(app.storage(':document-word-page:' + item.id))) || 1)
         : merged ? 1 : caretPage || pagination.page,

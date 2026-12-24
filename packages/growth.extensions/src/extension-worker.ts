@@ -45,7 +45,12 @@ function messageFrom(line: string): Message {
   const message: unknown = JSON.parse(line);
   if (!object(message) || typeof message.id !== 'number' || message.operation !== undefined && typeof message.operation !== 'string'
     || message.error !== undefined && typeof message.error !== 'string') throw new Error('Invalid Growth message');
-  return { id: message.id, operation: message.operation, error: message.error, value: message.value };
+  return {
+    id: message.id,
+    ...(message.operation !== undefined && { operation: message.operation }),
+    ...(message.error !== undefined && { error: message.error }),
+    value: message.value,
+  };
 }
 const data: unknown = JSON.parse(readFileSync(manifest, 'utf8'));
 const keys: unknown = JSON.parse(dependencies);

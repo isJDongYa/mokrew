@@ -20,7 +20,7 @@ import { pptxMediaPlaybackDefaults } from '../ast/mediaPlayback.js';
 import { mediaExtensionSites } from '../ast/drawingExtensionPayload.js';
 import { MEDIA_RELATIONSHIP_TYPE, PPTX_MEDIA_TRACK_RELATIONSHIP } from '../presentation/editorConstants.js';
 
-const standardRelationships = [
+const standardRelationships: readonly string[] = [
   OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes,
 ];
 const extension = OOXML_NAMESPACE.powerpoint2010;
@@ -34,9 +34,9 @@ function read(node: OoxmlXmlElement | undefined, name: string) {
 }
 function link(node: OoxmlXmlElement | undefined, name: string) {
   return node?.attributes.find(({ name: key }) => key.localName === name
-    && (standardRelationships as readonly string[]).includes(key.namespaceUri))?.value;
+    && standardRelationships.includes(key.namespaceUri))?.value;
 }
-function compact<T extends object>(fields: T) {
+function compact<T extends Record<string, unknown>>(fields: T) {
   return Object.freeze(compactPptxFields(fields));
 }
 function blobRelationship(node: OoxmlXmlElement | undefined) {

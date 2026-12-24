@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import {pivotContext,requirePivot,type PivotRequest} from './pivotPlans.js';
 import {isList} from './array.js';
 import type {XlsxSlicerLink} from './pivotLinkedParts.js';
@@ -134,7 +135,7 @@ export function insertXlsxPivotSlicer(entries: Map<string, Uint8Array>,ast: Spre
   if(profile.spreadsheetml!==OOXML_NAMESPACE.spreadsheetml||!target||!field||!point)
     throw new Error('Choose an available categorical field and a valid slicer anchor');
   const {sheet,pivot,cache,records}=target;
-  const source={name:field.name,pivotName:pivot.name,cachePart:cache.partPath,extensionCacheId:cache.extensionCacheId};
+  const source={name:field.name,pivotName:pivot.name,cachePart:cache.partPath,...optionalField('extensionCacheId', cache.extensionCacheId)};
   if(!field.sharedItems.length){
     // Only promote this field to shared values. Keep report definitions and other record columns byte-stable.
     const sharedItems:OoxmlXmlElement[]=[],ids=new Map<string,number>(),ns=profile.spreadsheetml;
@@ -487,7 +488,7 @@ export function connectXlsxPivotSlicers(entries: Map<string, Uint8Array>,ast: Sp
       if(!node)throw new Error('缺少切片器报表连接。');
       if(requested.connected)node.children.push(xml14('pivotTable',[attr('tabId',owner.sheetId),attr('name',pivot.name)]));
       else node.children=node.children.filter(n=>n.kind!=='element'||n.name.localName!=='pivotTable'||
-        !match({name:attrValue(n,'name'),sheetId:Number(attrValue(n,'tabId'))}));
+        !match({...optionalField('name', attrValue(n,'name')),sheetId:Number(attrValue(n,'tabId'))}));
     });
   }
 }

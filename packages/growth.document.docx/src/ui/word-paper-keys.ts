@@ -33,8 +33,8 @@ import { wordParagraphSelection } from './word-paragraphs.js';
 export interface WordKeyActions {
   readonly view: WordWorkbench;
   readonly markup: boolean;
-  readonly typing?: Fields;
-  readonly cropping?: { frame: HTMLElement; editor: NonNullable<ReturnType<typeof wordPictureCrop>> };
+  readonly typing: Fields | undefined;
+  readonly cropping: { frame: HTMLElement; editor: NonNullable<ReturnType<typeof wordPictureCrop>> } | undefined;
   readonly equations: Pick<ReturnType<typeof createWordEquationEditor>, 'move' | 'editSlot' | 'switchView' | 'discardDraft'>;
   readonly storyEditor: Pick<ReturnType<typeof createWordPageEditor>, 'enter'>;
   readonly boxActive: boolean;

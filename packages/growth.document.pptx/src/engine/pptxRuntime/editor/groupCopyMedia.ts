@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField, omitUndefined } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { copyPptxMediaSources } from '../ast/mediaResources.js';
 
@@ -22,7 +23,11 @@ export function capturePptxGroupMedia(ast: PresentationSnapshot, slide: Presenta
     ...(ast.mediaSourcesBySlide[slide.id]?.relationships ?? []).map(link => link.id),
   ]);
   const changes: Record<string, import('../ast/mediaResources.js').PptxMediaChanges> = {};
-  const patches = new Map<string, Partial<PresentationDrawing>>();
+  // A copy may lose an obsolete relationship when its replacement reuses the active id.
+  type RelationshipPatch = {
+    [K in 'relationshipId' | 'mediaLegacyRelationshipId' | 'mediaExtensionRelationshipId' | 'activeMediaRelationshipId']?: string | undefined
+  } & Pick<PresentationDrawing, 'posterRelationshipId' | 'mediaCaptions'>;
+  const patches = new Map<string, RelationshipPatch>();
   const paths = new Set<string>();
   for (const shape of active) {
     const previous = ast.mediaResourceChanges?.[slide.id]?.[shape.id];
@@ -47,7 +52,7 @@ export function capturePptxGroupMedia(ast: PresentationSnapshot, slide: Presenta
       const legacy = old.legacyRelationshipId && reserve('Source');
       const modern = old.extensionRelationshipId && (old.extensionRelationshipId === old.legacyRelationshipId
         ? legacy : reserve('SourceExtension'));
-      source = Object.freeze({ ...old, legacyRelationshipId: legacy, extensionRelationshipId: modern });
+      source = Object.freeze(omitUndefined({ ...old, legacyRelationshipId: legacy, extensionRelationshipId: modern }));
     }
     const poster = previous.poster ? relink(previous.poster, 'Poster') : previous.poster;
     const captions = previous.captions?.map((link, i) => relink(link, 'Caption' + i));
@@ -61,10 +66,10 @@ export function capturePptxGroupMedia(ast: PresentationSnapshot, slide: Presenta
         activeMediaRelationshipId: active === relationshipId ? undefined : active } : {}),
       ...(poster ? { posterRelationshipId: poster.relationshipId } : {}),
       ...(captions?.length ? {
-        mediaCaptions: Object.freeze(shape.mediaCaptions?.map(item => {
+        ...optionalField('mediaCaptions', Object.freeze(shape.mediaCaptions?.map(item => {
           const staged = captions.find(link => link.id === item.id);
           return staged ? Object.freeze({ ...item, relationshipId: staged.relationshipId }) : item;
-        })),
+        }))),
       } : {}),
     }));
     changes[id] = Object.freeze({

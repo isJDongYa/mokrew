@@ -45,9 +45,10 @@ function immutable(): never {
 }
 function collectionView<K,V>(source: Map<K,V> | Set<K>) {
   const view = {};
-  Reflect.setPrototypeOf(view,source instanceof Map ? Map.prototype : Set.prototype);
+
   exposed.set(source,view);
   const data = source instanceof Map ? new Map<K|object,V|K|object>() : new Set<K|object>();
+  Reflect.setPrototypeOf(view, Reflect.getPrototypeOf(data));
   if (data instanceof Map) {
     for (const [key,item] of source.entries()) data.set(exposeMember(key),exposeMember(item));
     Object.defineProperties(view,{get:{value:data.get.bind(data)},set:{value:immutable}});
@@ -67,7 +68,6 @@ function collectionView<K,V>(source: Map<K,V> | Set<K>) {
   });
   return Object.freeze(view);
 }
-
 
 function exposeMember<T>(value:T): T | object {
   if (!value || typeof value !== 'object' || isGridVector(value)) return value;

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isObject } from '@mokrew/contracts/field-values';
+import { optionalField, isObject } from '@mokrew/contracts/field-values';
 import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -25,7 +25,7 @@ type NodeMeta = ReturnType<typeof createNodeMeta>;
 type Shape = Readonly<{
   id: string;
   type: string;
-  fill?: { readonly kind: string; readonly resourceId?: string } | null;
+  fill?: import('../presentationTypes.js').PresentationDrawing['fill'] | PictureFillProjection;
   children?: readonly Shape[];
   locks?: { readonly noSelect?: boolean };
   meta?: NodeMeta;
@@ -65,7 +65,7 @@ export function editPptxShapePictureFill<T extends Snapshot>(ast: T, command: Co
   if (shape.type !== 'shape') throw new TypeError('PPTX picture fill requires a drawing shape');
   if (shape.locks?.noSelect) throw new Error('PPTX picture fill is locked (noSelect): ' + shape.id);
 
-  const previous = shape.fill?.kind === 'image' ? shape.fill as ShapePictureFill : undefined;
+  const previous = shape.fill?.kind === 'image' ? shape.fill : undefined;
   const input = command.fill;
   if (!input || typeof input !== 'object') throw new TypeError('PPTX picture fill requires a tile or stretch mode');
   const updating = input.dataBase64 === undefined && input.mode === undefined
@@ -121,7 +121,7 @@ export function editPptxShapePictureFill<T extends Snapshot>(ast: T, command: Co
   });
 }
 
-function editPictureFillProperties(fill: ShapePictureFill, input: NonNullable<Command['fill']>): ShapePictureFill {
+function editPictureFillProperties(fill: PictureFillProjection, input: NonNullable<Command['fill']>): PictureFillProjection {
   const percent = (value:unknown) => {
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100)
       throw new RangeError('PPTX picture fill percentages must be between 0 and 100');
@@ -155,9 +155,10 @@ function findShape(elements: readonly Shape[], id: string): Shape | undefined {
     const nested = element.children && findShape(element.children, id);
     if (nested) return nested;
   }
+  return undefined;
 }
 
-function setShapeFill(elements: readonly Shape[], id: string, fill: ShapePictureFill, meta?: NodeMeta): readonly Shape[] {
+function setShapeFill(elements: readonly Shape[], id: string, fill: PictureFillProjection, meta?: NodeMeta): readonly Shape[] {
   let changed = false;
   const items = elements.map(element => {
     if (element.id === id) {
@@ -167,7 +168,7 @@ function setShapeFill(elements: readonly Shape[], id: string, fill: ShapePicture
     const children = element.children && setShapeFill(element.children, id, fill, meta);
     if (children === element.children) return element;
     changed = true;
-    return Object.freeze({ ...element, children });
+    return Object.freeze({ ...element, ...optionalField('children', children) });
   });
   return changed ? Object.freeze(items) : elements;
 }

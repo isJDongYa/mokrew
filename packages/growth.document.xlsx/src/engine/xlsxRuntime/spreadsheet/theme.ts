@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { XlsxPackageInspection } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
@@ -35,8 +35,8 @@ const THEME_INDEX_ROLES = Object.freeze([
 ] as const);
 // CT_Percentage permits modifiers beyond 100% (e.g. a gradient's lumMod).
 // Clamp each result in colour space, not the incoming multiplier.
-const PERCENTAGE=[-2147483648,2147483647];
-const COLOR_TRANSFORM_RANGES = Object.freeze({
+const PERCENTAGE=[-2147483648,2147483647] as const;
+const COLOR_TRANSFORM_RANGES: Readonly<Record<string, readonly [number, number]>> = Object.freeze({
     alpha: [0, 100_000], alphaMod: [0, 2147483647], alphaOff: [-100_000, 100_000],
     blue: PERCENTAGE, blueMod: PERCENTAGE, blueOff: PERCENTAGE,
     green: PERCENTAGE, greenMod: PERCENTAGE, greenOff: PERCENTAGE,
@@ -208,7 +208,7 @@ function createThemePart(entries: Map<string, Uint8Array>, inspection: XlsxPacka
     let path: string;
     do path = posix.join(directory, 'theme', `theme${suffix++}.xml`); while (entries.has(path));
     const colors = COLOR_ROLES.map(role => `<a:${role}><a:srgbClr val="${DEFAULT_THEME_COLORS[role].rgb.slice(-6)}"/></a:${role}>`).join('');
-    const fonts = ['major', 'minor'].map(role => `<a:${role}Font><a:latin typeface="${DEFAULT_THEME_FONTS[role as keyof typeof DEFAULT_THEME_FONTS].latin}"/><a:ea typeface=""/><a:cs typeface=""/></a:${role}Font>`).join('');
+    const fonts = (['major', 'minor'] as const).map(role => `<a:${role}Font><a:latin typeface="${DEFAULT_THEME_FONTS[role].latin}"/><a:ea typeface=""/><a:cs typeface=""/></a:${role}Font>`).join('');
     const fill = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
     const lines = [6350, 12700, 19050].map(width => `<a:ln w="${width}">${fill}</a:ln>`).join('');
     const effects = '<a:effectStyle><a:effectLst/></a:effectStyle>'.repeat(3);
@@ -240,7 +240,8 @@ export function worksheetDrawingTheme(entries: OoxmlArchiveEntries, model: Theme
     if (!root) throw new Error('Invalid XLSX theme root');
     const ns = root.name.namespaceUri;
     const elements = requiredSingleChild(root, ns, 'themeElements', 'theme');
-    return {model, matrix:firstOoxmlElement(elements, ns, 'fmtScheme'),
+    const matrix = firstOoxmlElement(elements, ns, 'fmtScheme');
+    return {model, ...(matrix && { matrix }),
         fontScheme:!!firstOoxmlElement(elements, ns, 'fontScheme')};
 }
 
@@ -261,7 +262,7 @@ export function drawingThemeColor(parent: OoxmlXmlElement | undefined,theme: Pal
         const base=kind==='schemeClr' ?
             role==='phClr'?placeholder?.rgb&&'FF'+placeholder.rgb.slice(1):role===undefined?undefined:theme?.colors[role]?.rgb :
             parseThemeColor(parent,ns,'shape').sourceRgb;
-        if(!base)return {kind,value,transforms,unresolved:!theme&&kind==='schemeClr'?'theme':'color'};
+        if(!base)return {kind,...optionalField('value', value),transforms,unresolved:!theme&&kind==='schemeClr'?'theme':'color'};
         const rgb=applyThemeColorTransforms(base,transforms);
         // Keep alpha in its native 1/1000 percent units until rasterization.
         let opacity=role==='phClr'?placeholder?.opacity??100000:Number.parseInt(base.slice(0,2),16)/255*100000;
@@ -272,9 +273,9 @@ export function drawingThemeColor(parent: OoxmlXmlElement | undefined,theme: Pal
             if(transform.kind==='alphaOff')opacity+=transform.value;
             opacity=Math.max(0,Math.min(100000,opacity));
         }
-        return {kind,value,rgb:'#'+rgb.slice(2),opacity:Math.round(opacity),transforms};
+        return {kind,...optionalField('value', value),rgb:'#'+rgb.slice(2),opacity:Math.round(opacity),transforms};
     }catch{
-        return {kind,value,unresolved:'color'};
+        return {kind,...optionalField('value', value),unresolved:'color'};
     }
 }
 
@@ -313,7 +314,7 @@ function parseThemeColor(element: OoxmlXmlElement, namespaceUri: string, role: s
     if (color.name.localName === 'prstClr') {
         if (!value)
             throw new Error(`XLSX theme preset color is missing for ${role}`);
-        const rgb = PRESET_COLORS[value as keyof typeof PRESET_COLORS];
+        const rgb = PRESET_COLORS[value];
         if (!rgb)
             throw new Error(`Unsupported XLSX theme preset color for ${role}: ${value}`);
         return transformedThemeColor({ kind: 'preset', value, sourceRgb: rgb }, transforms);
@@ -333,7 +334,7 @@ function parseThemeColorTransforms(color: OoxmlXmlElement, namespaceUri: string,
             transforms.push(Object.freeze({ kind }));
             continue;
         }
-        const range = COLOR_TRANSFORM_RANGES[kind as keyof typeof COLOR_TRANSFORM_RANGES];
+        const range = COLOR_TRANSFORM_RANGES[kind];
         if (!range)
             throw new Error(`Unsupported XLSX theme color transform for ${role}: ${kind}`);
         const raw = getOoxmlAttribute(element, undefined, 'val');
@@ -341,7 +342,7 @@ function parseThemeColorTransforms(color: OoxmlXmlElement, namespaceUri: string,
         if (raw === undefined || !percent && !/^-?\d+$/u.test(raw))
             throw new Error(`XLSX theme color transform ${kind} has an invalid value: ${raw ?? '<missing>'}`);
         const parsed = percent ? Number(raw.slice(0,-1)) * 1000 : Number(raw);
-        if (!Number.isFinite(parsed) || parsed < itemAt(range, 0) || parsed > itemAt(range, 1))
+        if (!Number.isFinite(parsed) || parsed < range[0] || parsed > range[1])
             throw new RangeError(`XLSX theme color transform ${kind} is outside ${range[0]}:${range[1]}: ${raw}`);
         transforms.push(Object.freeze({ kind, value: parsed }));
     }
@@ -522,7 +523,7 @@ function hex(value: number) {
     return Math.max(0, Math.min(255, value)).toString(16).padStart(2, '0').toUpperCase();
 }
 
-const PRESET_COLORS = Object.freeze({
+const PRESET_COLORS: Readonly<Record<string, string>> = Object.freeze({
     black: 'FF000000', white: 'FFFFFFFF', red: 'FFFF0000', green: 'FF008000',
     blue: 'FF0000FF', yellow: 'FFFFFF00', gray: 'FF808080', grey: 'FF808080',
 });

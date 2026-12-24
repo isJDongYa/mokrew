@@ -170,6 +170,7 @@ export function installation(base = installDirectory) {
         if (!root || typeof file !== 'string' || !/^(?:[\w-]+\/)*[\w.-]+\.js$/u.test(file)) return;
         const path = rootOf(part.package) + root + file;
         if (scripts.has(path)) return readFileSync(verify(path));
+        return undefined;
       },
       entry(requested = declaration.entry): string {
         if (moduleRoots.has(requested)) throw new Error('客户端脚本不能作为运行端入口');

@@ -18,11 +18,11 @@ type Block = { runs?:Array<{fieldId?:string;text?:string}>; type?: string; id?: 
 type Word = {
   blocks: readonly Block[];
   fields?: Array<{id:string;sourcePartPath:string;paragraphId:string;ordinal:number;result?:string;hiddenByParent?:boolean;nestedFieldIds?:string[]}>;
-  contentControls?: Array<{ contentControlId?: string; type?: string; lock?: string }>;
+  contentControls?: Array<{ contentControlId: string; type: string | undefined; lock?: string }>;
   editableRanges?: PermissionRange[];
-  settings?: { documentProtection?: { edit?: string; enforcement?: boolean; formatting?: boolean; hash?: string; hashValue?: string } };
+  settings?: Pick<import('@mokrew/document/opc/ooxml/index').OfficeWordDocumentSettings, 'documentProtection'>;
 };
-type Command = Record<string, unknown>;
+type Command = import('./wordTypes.js').WordDocumentEditCommand;
 
 export function assertWordReadOnlyRangeEdit(word: Word, command: Command): void {
   const protection = word.settings?.documentProtection;
@@ -33,7 +33,7 @@ export function assertWordReadOnlyRangeEdit(word: Word, command: Command): void 
     if (command.kind === 'word.setDocumentProtection' && command.protection === null && canStop) return;
     if (['word.addComment','word.updateComment','word.deleteComment','word.replyComment','word.setCommentResolved'].includes(String(command.kind))) return;
     if (protection.edit === 'comments') throw new Error('此文档仅允许添加、修改和管理批注。');
-    if (command.materializeDirect !== true) {
+    if (!('materializeDirect' in command) || command.materializeDirect !== true) {
       if (command.kind === 'word.setParagraph' && !command.paragraphFormat) return;
       if (!protection.formatting && (command.kind === 'word.setRunFormat' || command.kind === 'word.setParagraphFormat')) return;
     }
@@ -44,7 +44,7 @@ export function assertWordReadOnlyRangeEdit(word: Word, command: Command): void 
     // The planner resolves the body field against this revision and accepts only
     // a value. Generic field updates must remain unavailable under protection.
     if (command.kind === 'word.fillLegacyFormField') return;
-    const control = word.contentControls?.find(item => item.contentControlId === command.contentControlId);
+    const control = command.kind==='word.updateContentControl' && word.contentControls?.find(item => item.contentControlId === command.contentControlId);
     const editable = control && !['both', 'content'].includes(control.lock ?? '')
       && ['plain-text', 'text', 'rich-text', 'date', 'checkbox', 'dropdown', 'combo-box'].includes(control.type ?? '');
     if (command.kind === 'word.updateContentControl' && editable) return;

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { resolveWordThemeColor, wordThemeSlotName } from '@mokrew/docx-shared/theme-tone';
 import { readThemeFormats, type ThemeFormats } from './wordThemeFormats.js';
 import { docxSharedValue } from '../ast/sharedValues.js';
@@ -46,7 +46,7 @@ type WordThemePalette = {
 
 export function wordThemeRoot(document: WordThemeDocument|undefined): WordThemeElement | undefined {
   const root = document?.children.find((node):node is WordThemeElement => node.kind === 'element' && node.name?.localName === 'theme'
-    && ([OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(node.name.namespaceUri));
+    && ([OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml]).some(uri => uri === node.name.namespaceUri));
   return root;
 }
 
@@ -88,6 +88,7 @@ function themeFamily(root: WordThemeElement) {
   const name = getOoxmlAttribute(family,'','name');
   const id = themeGuid(family,'','id'), variantId = themeGuid(family,'','vid');
   if (typeof name==='string' && id && variantId) return {name,id,variantId};
+  return undefined;
 }
 
 // The document maps references, never the slots displayed by the palette editor.
@@ -99,8 +100,9 @@ const drawingRoles: Record<string,string> = {
 function drawingColors(palette:WordThemePalette['palette'], mappings:WordThemePalette['mappings']) {
   const effective:Record<string,string> = {...palette};
   for (const [role,destination] of Object.entries(mappings)) {
-    const slot = wordThemeSlotName(destination);
-    if (Object.hasOwn(palette,slot)) effective[drawingRoles[role] ?? role] = palette[slot as WordThemeSlot];
+    const name = wordThemeSlotName(destination);
+    const slot = wordThemeSlots.find(candidate => candidate === name);
+    if (slot) effective[drawingRoles[role] ?? role] = palette[slot];
   }
   return effective;
 }
@@ -130,8 +132,8 @@ export function parseWordThemePalette(document: WordThemeDocument|undefined, map
     ...(family ? {family} : {}),
     ...(obsoleteId ? {obsoleteId} : {}),
     ...(root ? { drawingOptions:themeDrawingOptions(root) } : {}),
-    ...(format ? { formats:readThemeFormats(format as Parameters<typeof readThemeFormats>[0],drawingPalette) } : {}),
-    palette, authored: Boolean(colors), colorName: getOoxmlAttribute(colors,undefined,'name'), fontName: getOoxmlAttribute(fonts,undefined,'name'),
+    ...(format ? { formats:readThemeFormats(format,drawingPalette) } : {}),
+    palette, authored: Boolean(colors), ...optionalField('colorName', getOoxmlAttribute(colors,undefined,'name')), ...optionalField('fontName', getOoxmlAttribute(fonts,undefined,'name')),
     mappings,
   };
   return {themePalette,drawingPalette};

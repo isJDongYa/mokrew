@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { isBox } from '@mokrew/contracts/pdf-values';
-import { itemAt, isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt, isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { selectMatch, waitForDocumentMatch } from '@mokrew/document/ui/document-search';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { button, element, updateIconButton } from '@mokrew/workbench/ui/elements';
@@ -34,10 +34,10 @@ type SearchContext = {
   documentRoot: HTMLElement;
   find: HTMLInputElement;
   lifetime: AbortSignal;
-  readonly document?: { id:string; revision:number; mode:string };
-  readonly signal?: AbortSignal;
+  readonly document?: { id:string; revision:number; mode:string } | undefined;
+  readonly signal?: AbortSignal | undefined;
   readonly snapshot: Fields;
-  readonly reader?: Pick<NonNullable<ReturnType<typeof mountPdfReader>>, 'searchRange' | 'searchMatches' | 'jumpToSearch'>;
+  readonly reader?: Pick<NonNullable<ReturnType<typeof mountPdfReader>>, 'searchRange' | 'searchMatches' | 'jumpToSearch'> | undefined;
   found: (query:string) => void;
   openPage: (page:number) => void;
   read: (fields:Fields, signal?:AbortSignal) => Promise<{document:{id:string; revision:number};content:Fields}>;
@@ -157,7 +157,7 @@ export function createPdfSearch(context: SearchContext) {
     const flags=pdfResults.options();
     const replacement=(commands:Fields[])=>commands.length===1?itemAt(commands, 0):{operation:'batch',edits:commands};
     openPdfFindReplace(app,find.value,lifetime,{
-      active,
+      ...(active !== undefined && { active }),
       async find(query,signal) {
         const revision=context.document?.revision;
         if (revision===undefined) throw new Error(local(['PDF 已关闭','The PDF is closed']));
@@ -315,7 +315,7 @@ export function createPdfSearch(context: SearchContext) {
   return {
     root:pdfResults.root, navigation:pdfFindNavigation, source:pdfSearchSource,
     open:openPdfResults, replace:startPdfFindReplace, step:stepPdfSearch, editable:pdfResults.editable,
-    capture:():PdfSearchState=>({pane:pdfResults.state(),search:pdfSearch,pendingMatch:pendingPdfMatch}),
+    capture:():PdfSearchState=>(omitUndefined({pane:pdfResults.state(),search:pdfSearch,pendingMatch:pendingPdfMatch})),
     refresh, restore, relabel,
   };
 }

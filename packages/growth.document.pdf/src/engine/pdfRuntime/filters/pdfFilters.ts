@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import type { PdfFilterDict, PdfStreamDecodeResult } from '../pdfTypes.js';
 import { brotliDecompressSync, inflateSync, constants as zlibConstants } from 'node:zlib';
 import { decodePdfAscii85, decodePdfAsciiHex, decodePdfRunLength, } from './pdfAsciiFilters.js';
@@ -170,11 +171,11 @@ export function decodePdfStreamDataWithDiagnostics(data: Buffer, dict: PdfFilter
         else if (canonicalFilter === 'JBIG2Decode') {
             assertPdfStreamOutputBudget(Math.ceil((numericFilterValue(dict.entries.Width) ?? 0) / 8)
                 * (numericFilterValue(dict.entries.Height) ?? 0), outputLimit, limits);
-            decoded = decodePdfJbig2Data(decoded, {
+            decoded = decodePdfJbig2Data(decoded, omitUndefined({
                 width: numericFilterValue(dict.entries.Width) ?? 0,
                 height: numericFilterValue(dict.entries.Height) ?? 0,
                 globals: jbig2Globals(params),
-            });
+            }));
         }
         else if (canonicalFilter === 'CCITTFaxDecode' && isCcittFaxDecodeSupported(params)) {
             decoded = decodePdfCcittFaxData(decoded, {

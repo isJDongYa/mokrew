@@ -59,6 +59,7 @@ export function chartFilterReferences(source: Node) {
         }
         if (Object.keys(result).length) return result;
     }
+    return undefined;
 }
 
 function position(ser: Node, ns: string, key: string) {
@@ -95,7 +96,7 @@ function promote(parent: Node, field: ReturnType<typeof fields>[number], name: s
 
 export function restoreChartFilter(chart: Node, query: {plotIndex:number;index:number;kind:'series'|'categories'|'title'}) {
     const ns = chart.name.namespaceUri;
-    if (!([OOXML_NAMESPACE.chart,OOXML_NAMESPACE.strictChart] as readonly string[]).includes(ns)
+    if (!([OOXML_NAMESPACE.chart,OOXML_NAMESPACE.strictChart]).some(uri => uri === ns)
         || !query || !['series','categories','title'].includes(query.kind)
         || !Number.isSafeInteger(query.index) || query.index < 0 || !Number.isSafeInteger(query.plotIndex) || query.plotIndex < 0)
         throw new TypeError('Invalid DOCX chart filter selection');

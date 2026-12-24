@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { JsonValue } from '@mokrew/contracts/json-values';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -20,7 +21,7 @@ type Side = { id?: string; text: string };
 type Change = {
   id: string; kind: string; row: number; left?: Span; right?: Span;
   before: string; after: string; mergeable: boolean; areas?: string[];
-  properties?: { name: string; before: unknown; after: unknown }[];
+  properties?: { name: string; before?: JsonValue; after?: JsonValue }[];
 };
 export type WordComparison = {
   document: { name: string; revision: number };

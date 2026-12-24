@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import type { PivotValue as Member } from '../spreadsheet/gridEdits.js';
 import type { PivotGroupSettings as Group, PivotGrouping } from '../spreadsheet/pivotPlans.js';
@@ -49,5 +50,5 @@ export function planMemberGroup(settings:Group,records:Member[][]):PivotGrouping
     }
   }
   const label=(m:Member):Extract<Member,{kind:'text'}>=>({kind:'text',value:requirePivot(lookup.get(requirePivot(key(m))))});
-  return {...settings,start,end,labels,label,position:(m:Member)=>labels.indexOf(requirePivot(key(m)))};
+  return {...settings,...optionalField('start', start),...optionalField('end', end),labels,label,position:(m:Member)=>labels.indexOf(requirePivot(key(m)))};
 }

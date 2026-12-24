@@ -56,11 +56,19 @@ function scaleBounds(value:unknown,frame:Bounds,source:PageSize):Bounds{
     width:Math.max(1,Math.round(Number(b.width)*x)),height:Math.max(1,Math.round(Number(b.height)*y))};
 }
 
+interface ConversionReport {
+  mode: 'layers' | 'image' | 'editable';
+  text: number;
+  paths: number;
+  pictures: number;
+  rasterized: Issue[];
+  omitted: Issue[];
+  objects: {page:number;slideId:string;shapeId:string;kind:string;bounds:Bounds;index:number;selection?:unknown}[];
+}
 export async function convertPdfToPptx(source:DocumentEngine,id:string,target:DocumentEngine,
   blank:Uint8Array,filename:string,pages:number[],signal:AbortSignal,mode:unknown='layers') {
   if(mode!=='layers'&&mode!=='image'&&mode!=='editable')throw new Error('请选择整页图片或可编辑对象。');
-  const report={mode,text:0,paths:0,pictures:0,rasterized:[] as Issue[],omitted:[] as Issue[],
-    objects:[] as {page:number;slideId:string;shapeId:string;kind:string;bounds:Bounds;index:number;selection?:unknown}[]};
+  const report: ConversionReport = {mode,text:0,paths:0,pictures:0,rasterized:[],omitted:[],objects:[]};
   const data=fields(await source.project(id,{view:'pdf-output-input',pageLimit:0},signal));
   const pageSizes=list(data.pageSizes);
   if(!pages.length || pages.length>80 || pages.some(page=>!Number.isSafeInteger(page)||page<1||page>pageSizes.length)) {
@@ -195,7 +203,7 @@ export async function convertPdfToPptx(source:DocumentEngine,id:string,target:Do
           if(!(rendered.bytes instanceof Uint8Array))throw new Error('无法读取转换后的幻灯片预览。');
           preview={bytes:rendered.bytes,mimeType:'image/png'};
         }
-        slides.push({page:itemAt(pages, i),bounds:{x,y,...size(extent)},image,preview,editableLabels});
+        slides.push({page:itemAt(pages, i),bounds:{x,y,...size(extent)},image,...(preview !== undefined && { preview }),editableLabels});
       }
       return {filename,dimensions:final.dimensions,slides,bytes,report};
     } finally { target.close(reopenedId); }

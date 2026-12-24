@@ -62,7 +62,7 @@ export function layoutMath(ctx:SKRSContext2D, math:PptxMathProjection, font:stri
       const glyph:Box=leaf(text,height), item=itemAt(glyph.text, 0);
       const extent=item.ascent+item.descent;
       const stretch=grow&&extent>0?Math.max(1,(bottom-top)/extent):1;
-      item.role=role;
+      if (role !== undefined) item.role=role;
       item.stretch=stretch;
       item.ascent*=stretch;
       item.descent*=stretch;

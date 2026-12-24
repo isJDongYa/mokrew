@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { isSheetList } from './sheet-inputs.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import {generatePivotReference,togglePivotReference} from './sheet-pivot-reference.js';
@@ -160,7 +160,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
     tools.item(['取消组合','Ungroup'],table.grouped?revise({},{grouping:null}):undefined),
   ];
   const grouping=tools.menu(['组合','Group'],'group',groupingItems);
-  const combine=tools.action(['组合选择','Group selection'],'group',()=>itemAt(groupingItems, 0).run(),{disabled:itemAt(groupingItems, 0).disabled});
+  const combine=tools.action(['组合选择','Group selection'],'group',()=>itemAt(groupingItems, 0).run(),{...optionalField('disabled', itemAt(groupingItems, 0).disabled)});
   const separate=tools.command(['取消组合','Ungroup'],'ungroup',table.grouped?revise({},{grouping:null}):undefined);
   const fieldGroup=tools.group(['活动字段','Active field'],tools.rows([current],[fields,hide]),tools.rows([expand],[drill(true)]),
     tools.rows([combine],[separate]),grouping);
@@ -226,7 +226,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
 
   const choice=(zh:string,en:string,change:Fields,checked?:boolean):MenuAction=>({
     ...tools.item([zh,en],hierarchy&&change.summary?
-      {...base,kind:'sheet.setPivotGroupCollapsed',summary:change.summary==='none'?'none':change.summaryTop?'top':'bottom'}:revise(change)),checked});
+      {...base,kind:'sheet.setPivotGroupCollapsed',summary:change.summary==='none'?'none':change.summaryTop?'top':'bottom'}:revise(change)),...optionalField('checked', checked)});
   const totals=(zh:string,en:string,r:boolean,c:boolean)=>choice(zh,en,{rowGrandTotals:r,columnGrandTotals:c},
     !!p.rowGrandTotals===r&&!!p.columnGrandTotals===c);
   const layout=tools.group(['布局','Layout'],

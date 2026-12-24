@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { setOptionalField, omitUndefined, optionalField, isList } from '@mokrew/contracts/field-values';
 import { finiteArray, isRectangle } from './pdfAnnotationCommands.js';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { ParsedPdfDocument } from '../pdfTypes.js';
@@ -103,8 +103,8 @@ function pageAnnotations(document: Pick<PdfDocumentModel, "objects">, pages: Par
       const { entries } = annotation;
       const get = (key: string) => resolve(document, entries[key]);
       const subtype = pdfNameValue(get('Subtype'));
-      return subtype ? [{ page, ref: isPdfRef(value) ? value : undefined, id: 'annot:' + (refId(value)?.replace(' ', ':') ?? page.pageNumber + ':' + index),
-        subtype, name: decodePdfTextString(get('NM')), get, entries }] : [];
+      return subtype ? [{ page, ...(isPdfRef(value) ? { ref: value } : {}), id: 'annot:' + (refId(value)?.replace(' ', ':') ?? page.pageNumber + ':' + index),
+        subtype, ...optionalField('name', decodePdfTextString(get('NM'))), get, entries }] : [];
     }));
   }
   return byPage;
@@ -168,12 +168,12 @@ function appearanceFor(data: XfdfAnnotation, entries: Entries, source: Entries) 
     return unboundAppearance(appearance, pdfTextMarkupRect(data.quadPoints), rect);
   }
   if (PDF_SHAPE_ANNOTATION_TYPES.includes(type)) {
-    const style = pdfShapeAnnotationStyle({ shapeType: type, width, color: rgb(source.C),
-      fillColor: rgb(source.IC), opacity }, source);
+    const style = pdfShapeAnnotationStyle(omitUndefined({ shapeType: type, width, color: rgb(source.C),
+      fillColor: rgb(source.IC), opacity }), source);
     return createPdfShapeAnnotationAppearanceStream({ ...style, rect });
   }
   if (type === 'Ink') {
-    return createPdfInkAppearanceStream({ rect, inkList: data.inkList, color: rgb(source.C) ?? [.15, .35, .8],
+    return createPdfInkAppearanceStream({ rect, ...optionalField('inkList', data.inkList), color: rgb(source.C) ?? [.15, .35, .8],
       opacity, width: width ?? 1 });
   }
   if (type === 'Text') {
@@ -181,23 +181,23 @@ function appearanceFor(data: XfdfAnnotation, entries: Entries, source: Entries) 
     return createPdfNoteAppearance(rect, rgb(source.C, [1, .82, 0]), opacity, Boolean(data.inReplyTo));
   }
   if (type === 'FreeText') {
-    const style = pdfFreeTextStyle({ text: decodePdfTextString(source.Contents) ?? '', color: rgb(source.C), fillColor: rgb(source.IC), opacity }, source);
+    const style = pdfFreeTextStyle(omitUndefined({ text: decodePdfTextString(source.Contents) ?? '', color: rgb(source.C), fillColor: rgb(source.IC), opacity }), source);
     entries.DA ??= pdfFreeTextDefaultAppearance(style);
     return createPdfFreeTextAppearanceStream(style);
   }
   if (type === 'Stamp') {
-    const style = pdfStampAnnotationStyle({ color: rgb(source.C), opacity }, source);
+    const style = pdfStampAnnotationStyle({ ...optionalField('color', rgb(source.C)), opacity }, source);
     entries.Name ??= name(style.stampName);
     return createPdfStampAnnotationAppearanceStream(style);
   }
   if (type === 'Caret') {
     if (data.symbol && !PDF_CARET_SYMBOLS.includes(data.symbol)) throw new TypeError('Unsupported XFDF caret symbol: ' + data.symbol);
-    const style = pdfCaretAnnotationStyle({ color: rgb(source.C), opacity }, source);
+    const style = pdfCaretAnnotationStyle({ ...optionalField('color', rgb(source.C)), opacity }, source);
     entries.Sy ??= name(style.symbol);
     return createPdfCaretAnnotationAppearanceStream(style);
   }
   if (type === 'Redact') {
-    return createPdfRedactAnnotationAppearanceStream(pdfRedactAnnotationStyle({ color: rgb(source.C), opacity }, source));
+    return createPdfRedactAnnotationAppearanceStream(pdfRedactAnnotationStyle({ ...optionalField('color', rgb(source.C)), opacity }, source));
   }
   if (type === 'FileAttachment') {
     const style = pdfFileAttachmentAnnotationStyle({}, source);
@@ -298,7 +298,7 @@ export function buildPdfAnnotationImport(model: PdfDocumentModel, command: Annot
       throw new TypeError('XFDF popup belongs to a different annotation');
     const target = current?.ref ?? next();
     if(planned.has(refId(target)))throw new TypeError('Duplicate XFDF annotation target');
-    const entry: ImportedAnnotation = { item, parent, target, current, page };
+    const entry: ImportedAnnotation = omitUndefined({ item, parent, target, current, page });
     planned.set(refId(target), entry);
     if (key) byName.set(key, entry);
     if (!current) {
@@ -320,13 +320,13 @@ export function buildPdfAnnotationImport(model: PdfDocumentModel, command: Annot
       const key = identity(item.pageNumber, item.inReplyTo);
       const parent = byName.get(key);
       const known = existing.get(key);
-      entry.reply = parent?.target ?? known?.ref;
+      setOptionalField(entry, 'reply', parent?.target ?? known?.ref);
       const parentType = parent?.item.subtype ?? known?.subtype;
       if (!entry.reply || !parentType || !pdfAnnotationCanHavePopup(parentType)) {
         throw new TypeError('Unknown XFDF annotation reply target: ' + item.inReplyTo);
       }
     } else {
-      entry.reply = current?.entries.IRT;
+      setOptionalField(entry, 'reply', current?.entries.IRT);
     }
   }
   for (const entry of planned.values()) {
@@ -357,7 +357,7 @@ export function buildPdfAnnotationImport(model: PdfDocumentModel, command: Annot
       const stored = current && readPdfFileAttachmentBytes(model, entries.FS);
       if (!stored || stored.filename !== filename || stored.contentType !== contentType
         || !Buffer.from(bytes).equals(stored.bytes)) {
-        entries.FS = createPdfFileAttachmentFileSpec({ filename, contentType, dataBase64: Buffer.from(bytes).toString('base64') }, { nextRef: next, addObject: add });
+        entries.FS = createPdfFileAttachmentFileSpec({ filename, ...(contentType !== undefined && { contentType }), dataBase64: Buffer.from(bytes).toString('base64') }, { nextRef: next, addObject: add });
       }
     }
     const rebuild = !entries.AP || ['Rect', 'C', 'IC', 'CA', 'BS', 'L', 'LE', 'Vertices', 'InkList', 'QuadPoints', 'DA', 'Name', 'Sy']
@@ -433,7 +433,7 @@ export function exportPdfAnnotations(document: ParsedPdfDocument, selection: Ann
     const rect = pdfNumberArray(get('Rect'));
     if (!isRectangle(rect)) throw new TypeError('PDF annotation has no valid rectangle: ' + entry.id);
     const item: XfdfAnnotation = { subtype, pageNumber: page.pageNumber, rect };
-    for (const [field, key] of textFields) item[field] = decodePdfTextString(get(key));
+    for (const [field, key] of textFields) setOptionalField(item, field, decodePdfTextString(get(key)));
     for (const [field, key] of numberFields) {
       const value = get(key);
       if (typeof value === 'number') item[field] = value;
@@ -442,11 +442,11 @@ export function exportPdfAnnotations(document: ParsedPdfDocument, selection: Ann
       const value = get(key);
       if (typeof value === 'boolean') item[field] = value;
     }
-    for (const [field, key] of nameFields) item[field] = pdfNameValue(get(key)) || undefined;
-    for (const [field, key] of geometryFields) item[field] = pdfNumberArray(get(key)) ?? undefined;
-    if (entry.ref) item.name = named.get(refId(entry.ref)) ?? item.name;
-    item.color = pdfNumberArray(get('C')) ?? undefined;
-    item.interiorColor = pdfNumberArray(get('IC')) ?? undefined;
+    for (const [field, key] of nameFields) setOptionalField(item, field, pdfNameValue(get(key)) || undefined);
+    for (const [field, key] of geometryFields) setOptionalField(item, field, pdfNumberArray(get(key)) ?? undefined);
+    if (entry.ref) setOptionalField(item, 'name', named.get(refId(entry.ref)) ?? item.name);
+    setOptionalField(item, 'color', pdfNumberArray(get('C')) ?? undefined);
+    setOptionalField(item, 'interiorColor', pdfNumberArray(get('IC')) ?? undefined);
     const endings = get('LE');
     if (isList(endings) && endings.length === 2) {
       const label = (value: PdfValue | undefined) => pdfNameValue(resolve(document, value)) ?? 'None';
@@ -458,11 +458,11 @@ export function exportPdfAnnotations(document: ParsedPdfDocument, selection: Ann
     if (isPdfDict(bs)) {
       const width = resolve(document, bs.entries.W);
       if (typeof width === 'number') item.width = width;
-      item.style = pdfNameValue(resolve(document, bs.entries.S)) ?? undefined;
-      item.dash = pdfNumberArray(resolve(document, bs.entries.D)) ?? undefined;
+      setOptionalField(item, 'style', pdfNameValue(resolve(document, bs.entries.S)) ?? undefined);
+      setOptionalField(item, 'dash', pdfNumberArray(resolve(document, bs.entries.D)) ?? undefined);
     }
     const replyKey = refId(entry.entries.IRT);
-    if (replyKey) item.inReplyTo = named.get(replyKey);
+    if (replyKey) setOptionalField(item, 'inReplyTo', named.get(replyKey));
     if (subtype === 'FileAttachment') {
       const file = readPdfFileAttachmentBytes(document, entry.entries.FS);
       if (!file) throw new TypeError('PDF file attachment has no embedded resource: ' + entry.id);

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isObject } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, isObject } from '@mokrew/contracts/field-values';
 import { checkingGoal, defaultPromptId, promptVariant, providerModels, selectedModel, selectedProviderId, sessionPermissionMode, turnRequestId } from '@mokrew/contracts/schema';
 import type { AssistantStep, ApprovalTarget, GoalCheck, ModelSelection, PermissionMode, Receipt, Session, Template, TemplateSummary, Turn, Workspace } from '@mokrew/contracts/schema';
 import { diagnosticIsLive, diagnosticMessage, receiptLookupMs, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
@@ -156,6 +156,7 @@ export async function readSystemPrompt(prompt: ReturnType<typeof selectedSystemP
   const value = await load({ id: prompt.id, language: prompt.language ?? locale });
   // Existing conversations keep their exact ID and language even if the catalog changes.
   if (value.id === prompt.id && (!prompt.language || value.language === prompt.language)) return value;
+  return undefined;
 }
 
 export const composerPermissions = [
@@ -233,7 +234,7 @@ export function goalCheckLabel(check: GoalCheck): Label {
 }
 
 export function composerPermission(value: DraftInput, session?: Session): PermissionMode {
-  return session ? sessionPermissionMode(session) : sessionPermissionMode({ permissionMode: value.permissionMode });
+  return session ? sessionPermissionMode(session) : sessionPermissionMode({ ...optionalField('permissionMode', value.permissionMode) });
 }
 
 export function composerModels(state?: Pick<Snapshot, 'providers' | 'activeProviderId' | 'defaultModel'>, session?: Session) {
@@ -297,13 +298,29 @@ export function prepareSubmission(value: DraftInput, mode: SendMode, createId: (
   if (value.directive) { mode = 'send'; turnId = undefined }
   if (saved?.mode === mode && saved.turnId === turnId) return saved;
   return { requestId: value.pendingRequestId ?? saved?.requestId ?? createId(), submissionId: createId(),
-    mode, turnId, directive: value.directive, ...home, language, template: home ? value.template : undefined,
-    permissionMode: home ? composerPermission(value) : undefined };
+    mode, ...(turnId !== undefined && { turnId }), ...optionalField('directive', value.directive), ...home, ...(language !== undefined && { language }), ...optionalField('template', home ? value.template : undefined),
+    ...(home && { permissionMode: composerPermission(value) }) };
 }
 
 export function withoutSubmission(value: DraftInput): DraftInput {
   const { submission, ...draft } = value;
   return submission ? { ...draft, pendingRequestId: submission.requestId } : draft;
+}
+
+type DraftEdit = Pick<Partial<DraftInput>, 'text' | 'references' | 'permissionMode'> & {
+  directive?: DraftInput['directive'];
+  replace?: DraftInput['replace'];
+  template?: DraftInput['template'];
+};
+
+/** A change supersedes the submitted payload but keeps its request for reconciliation. */
+export function editDraft(value: DraftInput, change: DraftEdit): DraftInput {
+  return omitUndefined({ ...withoutSubmission(value), ...change });
+}
+
+export function clearDraftRequest(value: DraftInput): DraftInput {
+  const { submission: _submission, pendingRequestId: _pending, ...draft } = value;
+  return draft;
 }
 
 export function submittingDraft(value: DraftInput, submission: Submission): DraftInput {
@@ -335,9 +352,9 @@ export type DiagnosticSource = Pick<Snapshot, 'cursor' | 'diagnostics'>;
 export type TurnDiagnostic = Pick<DiagnosticNotice, 'level' | 'message' | 'action'>;
 
 export class SessionDiagnosticView {
-  private sessionId?: string;
-  private tree?: string;
-  private boot?: string;
+  private sessionId: string | undefined;
+  private tree: string | undefined;
+  private boot: string | undefined;
   private after = 0;
   private observed?: DiagnosticSnapshot;
   private observedLocally = 0;
@@ -407,7 +424,7 @@ export class SessionDiagnosticView {
 
 export function resolveSessionHome(workspaces: readonly Workspace[], defaultWorkspace?: string, home?: SessionHome): SessionHome {
   const workspace = home?.workspace;
-  return { workspace: workspaces.some(project => project.id === workspace) ? workspace : defaultWorkspace };
+  return { ...optionalField('workspace', workspaces.some(project => project.id === workspace) ? workspace : defaultWorkspace) };
 }
 
 export function pendingApproval(session?: Session) {
@@ -418,6 +435,7 @@ export function pendingApproval(session?: Session) {
     const call = step.tools.find(tool => tool.state === 'permission' && tool.authorization && !tool.authorization.decision);
     if (call?.authorization) return { session, turn, call, request: call.authorization };
   }
+  return undefined;
 }
 
 export function approvalOptions(pending: NonNullable<ReturnType<typeof pendingApproval>>, workspaces: readonly Workspace[]) {

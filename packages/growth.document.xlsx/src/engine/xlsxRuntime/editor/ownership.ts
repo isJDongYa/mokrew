@@ -20,7 +20,7 @@ type Model = {source:XlsxPackageSource;worksheets:ReadonlyMap<string,{partPath:s
 type Attribute = {name:{namespaceUri:string;localName:string};value:string};
 type Binding = {namespace:string;host:string;range:string;richSort?:true};
 const bindings = new WeakMap<object,readonly Binding[]>();
-function foreignBindings(tree:object) {
+function foreignBindings(tree:import('@mokrew/document/opc/ooxml/index').OoxmlXmlDocument) {
   let known=bindings.get(tree);
   if(known) return known;
   const result:Binding[]=[];

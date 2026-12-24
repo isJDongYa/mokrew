@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { OoxmlElementSource } from '@mokrew/document/opc/ooxml/index';
 import type { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -54,7 +55,8 @@ export function isVmlDrawing(part: Part) {
 export function validateVmlDrawings(entries: ReadonlyMap<string,Uint8Array>, parts: readonly Part[],
   model: ReturnType<typeof parseOoxmlPackageModel>, family: OoxmlSchemaFamily, emit: (issue: Issue) => void,
   iso2026?: Uint8Array, signal?: AbortSignal) {
-  const report = { checkedParts: 0, roots: 0, references: 0, samples: [] as DrawingSample[] };
+  const samples: DrawingSample[] = [];
+  const report = { checkedParts: 0, roots: 0, references: 0, samples };
   for (const {path:part} of parts.filter(isVmlDrawing)) {
     signal?.throwIfAborted();
     report.checkedParts++;
@@ -81,7 +83,7 @@ export function validateVmlDrawings(entries: ReadonlyMap<string,Uint8Array>, par
     }
     const links = new Map<string,Link>();
     const source = model.relationshipSets.find(set=>set.sourcePart===part);
-    for (const rel of (source?.relationships ?? []) as readonly Link[]) links.set(rel.id,rel);
+    for (const rel of (source?.relationships ?? [])) links.set(rel.id,rel);
     const fragments = new Map<string,Buffer>();
     function visit(parent: Node, xpath: string) {
       const siblings = new Map<string,number>();
@@ -113,7 +115,7 @@ export function validateVmlDrawings(entries: ReadonlyMap<string,Uint8Array>, par
     }
     visit(wrapper,'/xml');
     if (fragments.size) validateOoxmlSchema(fragments,[...fragments.keys()].map(path=>({path,contentType:'application/xml'})),
-      family,signal,{iso2026,
+      family,signal,{...optionalField('iso2026', iso2026),
         onSchema(_,schema) { if (!sample.schemaFiles.includes(schema)) sample.schemaFiles.push(schema); },
         onSkip(xpath) { emit({part,xpath,code:'vml-schema',detail:'No matching VML schema'}); },
         onIssue(issue) {

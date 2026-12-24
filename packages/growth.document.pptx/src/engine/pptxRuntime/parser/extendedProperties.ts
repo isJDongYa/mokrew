@@ -20,12 +20,12 @@ export function readPptxExtendedProperties(root: Element, conformance: keyof typ
   const extended: Record<string, ExtendedValue> = {};
   const blocked = new Set<string>();
   const validRoot = root?.name.localName === 'Properties' && root.name.namespaceUri === uri;
-  if (validRoot) for (const node of childOoxmlElements(root, uri, undefined) as Element[]) {
+  if (validRoot) for (const node of childOoxmlElements(root, uri, undefined)) {
     const name = node.name.localName;
     const type = extendedType(name);
     if (!type) continue;
     if (Object.hasOwn(extended, name)) blocked.add(name);
-    const children = childOoxmlElements(node, undefined, undefined) as Element[];
+    const children = childOoxmlElements(node, undefined, undefined);
     if (type === 'vector' || type === 'blob') {
       const [first] = children;
       if (children.length !== 1 || !first || first.name.namespaceUri !== variant || first.name.localName !== type) {

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import {crc32} from 'node:zlib';
 import {OOXML_NAMESPACE, childOoxmlElements} from '@mokrew/document/opc/ooxml/index';
 import {drawingExtension,officeChild} from './wordOfficeFeatures.js';
@@ -38,6 +38,7 @@ export const photoProperties=(blip:Node)=>drawingExtension(blip,photoExtension,O
 export function iconTheme(name:unknown,color:unknown) {
   if(typeof name==='string'&&/^(?:accent[1-6]|(?:dk|lt)[12]|hlink|folHlink)$/u.test(name)
     &&typeof color==='string'&&/^#[0-9a-f]{6}$/iu.test(color))return {name,color:color.toUpperCase()};
+  return undefined;
 }
 
 // Only an unmodified RGB → theme-slot substitution belongs to the icon tool.
@@ -56,11 +57,13 @@ export function iconColorChange(blip:Node) {
         childOoxmlElements(child,undefined,undefined).length||child.attributes.length!==1)return;
     const attr=itemAt(child.attributes, 0);
     if(!attr.name.namespaceUri&&attr.name.localName==='val')return attr.value;
+    return undefined;
   }
   const theme=iconTheme(value(itemAt(ends, 1),'clrTo','schemeClr'),'#'+value(itemAt(ends, 0),'clrFrom','srgbClr'));
   if(theme)return {change,theme};
+  return undefined;
 }
-const reference=(node:Node,kind:string)=>node?.attributes.find(({name})=>name.localName===kind&&
+const reference=(node:Node|undefined,kind:string)=>node?.attributes.find(({name})=>name.localName===kind&&
   (name.namespaceUri===OOXML_NAMESPACE.relationshipAttributes||name.namespaceUri===OOXML_NAMESPACE.strictRelationshipAttributes))?.value;
 
 // Validate lengths and checksums without expanding compressed image data.
@@ -95,13 +98,13 @@ function pngInfo(bytes:Uint8Array):Source {
 
 function sourceReference(pkg:Package,relationships:ReadonlyMap<string,Relation>,relationshipId:string|undefined,vector=false):Source {
   const relation=relationshipId&&relationships.get(relationshipId);
-  if(!relation)return {relationshipId,issue:'missing-relationship'};
+  if(!relation)return {...optionalField('relationshipId', relationshipId),issue:'missing-relationship'};
   if(!relation.type.endsWith('/image'))return {relationshipId,issue:'wrong-relationship'};
   const partPath=internalDocxTarget(relation);
   if(!partPath)return {relationshipId,externalTarget:relation.target};
   if(!pkg.hasPart(partPath))return {relationshipId,partPath,issue:'missing-part'};
   const mimeType=pkg.partTypes?.get(partPath)?.split(';')[0]?.trim().toLowerCase();
-  const info={relationshipId,partPath,mimeType};
+  const info={relationshipId,partPath,...optionalField('mimeType',mimeType)};
   if(mimeType&&(!mimeType.startsWith('image/')||(vector&&mimeType!==wordSvgMime)))return {...info,issue:'wrong-content-type'};
   return info;
 }
@@ -133,7 +136,7 @@ function rasterPicture(preview:Source,resource:string,read:Package['pictureBytes
   let inspected:Readonly<{preview:Readonly<Source>}>|undefined;
   const details=()=>inspected??=Object.freeze({preview:Object.freeze(rasterInfo(preview,preview.partPath ? read?.(preview.partPath) : undefined))});
   return {
-    relationshipId:preview.relationshipId,
+    ...optionalField('relationshipId',preview.relationshipId),
     get resourceId(){return details().preview.issue?'':resource},
     get pictureUnavailable(){return details().preview.issue},
     get pictureSources(){return details()},
@@ -151,7 +154,7 @@ export function pictureSources(blip:Node,pkg:Package,relationships:ReadonlyMap<s
   const linked=link?source(link):undefined;
   const vector=extension?source(reference(extension,'embed'),true):undefined;
   const layer=officeChild(photo,OOXML_NAMESPACE.drawing2010,'imgLayer');
-  const original=photo?source(reference(layer as Node,'embed')):undefined;
+  const original=photo?source(reference(layer,'embed')):undefined;
   const effects=layer?(childOoxmlElements(layer,OOXML_NAMESPACE.drawing2010,'imgEffect')).flatMap((effect:Node)=>
     (childOoxmlElements(effect,OOXML_NAMESPACE.drawing2010,undefined)).map((entry:Node)=>entry.name.localName)):undefined;
   const usable=(item?:Source)=>item?.partPath&&!item.issue?item:undefined;
@@ -161,7 +164,7 @@ export function pictureSources(blip:Node,pkg:Package,relationships:ReadonlyMap<s
   const details={preview,linked,vector,original,effects,vectorTheme:vector?iconColorChange(blip)?.theme:undefined};
   return {
     resourceId:best?.partPath?addResource(best.partPath):'',
-    relationshipId:main?.relationshipId,
+    ...optionalField('relationshipId',main?.relationshipId),
     ...(best===vector&&vector?.partPath?{vectorResourceId:vector.partPath,vectorPartPath:vector.partPath,
       fallbackResourceId:raster?.partPath?addResource(raster.partPath):''}:{}),
     pictureSources:details,

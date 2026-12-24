@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
 import {getOoxmlAttribute} from '@mokrew/document/opc/ooxml/xmlAst';
 import {internalDocxTarget} from './opc/internalTarget.js';
@@ -35,6 +35,7 @@ function unsigned(s?:string){
 function enabled(value:string|undefined){
   if (value===undefined || value==='true' || value==='1') return true;
   if (value==='false' || value==='0') return false;
+  return undefined;
 }
 
 function timing(node:Node,uri:string,drawing:string){
@@ -143,6 +144,7 @@ function triple(node:Node|undefined,keys:string[]){
   if (!node) return;
   const xyz=keys.map(key=>attr(node,key));
   if (xyz.every(v=>v && /^[+-]?\d+$/u.test(v) && Number.isSafeInteger(+v))) return xyz.map(Number);
+  return undefined;
 }
 function scene(model:Node,drawing:string){
   const camera=one(model,'camera'),transform=one(model,'trans');
@@ -161,8 +163,8 @@ function scene(model:Node,drawing:string){
     const color=one(one(node,'clr'),'srgbClr',drawing);
     const position=triple(one(node,'pos'),['x','y','z']),target=triple(one(node,'lookAt'),['x','y','z']);
     return {kind:node.name.localName,enabled:enabled(attr(node,'enabled')),
-      ...(color?{rgb:attr(color,'val')}:{}),...(level?{amount:[attr(level,'n'),attr(level,'d')]}:{}),
-      ...(position?{position}:{}),...(target?{target}:{}),...(attr(node,'angularRad')?{angularRadius:attr(node,'angularRad')}:{})};
+      ...optionalField('rgb',color && attr(color,'val')),...(level?{amount:[attr(level,'n'),attr(level,'d')]}:{}),
+      ...(position?{position}:{}),...(target?{target}:{}),...optionalField('angularRadius',attr(node,'angularRad'))};
   });
   return {camera:{from,up,lookAt,...(parallel?{projection:'orthographic'}:{projection:'perspective',fieldOfView:field})},
     viewport:viewport?{mode:'object',size:attr(viewport,'viewportSz')}:{mode:'window'},lights};
@@ -202,7 +204,7 @@ export function readModel(placement:Node|undefined,pkg:Package,relationships:Rea
     elements(motion).length===(one(motion,'extLst',embedded)?2:1)?{...match(index),properties}:undefined;
   const raster=one(model,'raster'),blip=one(raster,'blip');
   const info={...description,source:{status,animationCount:clips?.length,...(embeddedId?{relationshipId:embeddedId}:{}),
-    ...(linkId?{linkedRelationshipId:linkId}:{}),...(path?{partPath:path,mimeType}:{})},
+    ...(linkId?{linkedRelationshipId:linkId}:{}),...(path?{partPath:path,...optionalField('mimeType',mimeType)}:{})},
     ...(raster?{raster:{renderer:attr(raster,'rName'),version:attr(raster,'rVer'),relationshipId:getOoxmlAttribute(blip,rel,'embed')}}:{}),
     ...(posterFrame?{posterFrame}:{}),...(embeddedAnimation?{embeddedAnimation}:{})};
   return {blip,info};

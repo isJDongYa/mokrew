@@ -38,7 +38,7 @@ export function mergeSettings(app:Workbench){
   const form=element('form');
   form.append(element('strong','',title));
   const controls=new Map<MergeCase,HTMLSelectElement>();
-  for(const key of Object.keys(choices) as MergeCase[]){
+  for(const key of ['column','columns','split','continue'] as const){
     const [caption,options]=choices[key];
     const control=element('select');
     for (const [value,display] of options)control.append(new Option(label(display),value));
@@ -118,7 +118,7 @@ export function askMerge(app:Workbench,key:MergeCase,detail:string,normal:string
     }
     if(e.key==='Tab'){
       const nodes=[...box.querySelectorAll<HTMLElement>('button,input')];
-      const at=nodes.indexOf(document.activeElement as HTMLElement);
+      const at=nodes.findIndex(item=>item===document.activeElement);
       e.preventDefault();nodes[(at+(e.shiftKey?-1:1)+nodes.length)%nodes.length]?.focus();
     }
   };

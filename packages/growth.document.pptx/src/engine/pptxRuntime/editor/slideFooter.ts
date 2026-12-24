@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { createPptxSlideFooterMarkup, setPptxSlideFooterText } from '../ast/slideFooter.js';
@@ -40,12 +40,12 @@ export function editPptxSlideFooter(ast: PresentationSnapshot, command: Presenta
     const existing = slide.elements.find((item: PresentationDrawing) => item.placeholder?.type === field && item.type === 'shape');
     let result: FooterChange | undefined;
     if (value === null) {
-      if (existing) result = deletePptxAstShape(current, { kind: 'presentation.deleteShape', slideId, shapeId: existing.id });
+      if (existing) result = deletePptxAstShape(current, { kind: 'presentation.deleteShape', ...optionalField('slideId', slideId), shapeId: existing.id });
     } else if (existing) {
       const runs = existing.textBody?.paragraphs.flatMap(paragraph => paragraph.runs) ?? [];
       if (field === 'sldNum' ? runs.some(run => run.fieldType === 'slidenum')
         : existing.text === value && (field !== 'dt' || runs.some(run => run.fieldType?.startsWith('datetime')) === Boolean(dateAutomatic))) continue;
-      result = editPptxAstTextRange(current, { kind: command.kind, slideId, shapeId: existing.id }, sourceEntries,
+      result = editPptxAstTextRange(current, { kind: command.kind, ...optionalField('slideId', slideId), shapeId: existing.id }, sourceEntries,
         (body, profile) => setPptxSlideFooterText(body, profile, field, value, dateAutomatic));
     } else {
       const numbered = field === 'sldNum';
@@ -55,8 +55,8 @@ export function editPptxSlideFooter(ast: PresentationSnapshot, command: Presenta
         x: Math.round(width * (numbered ? .86 : field === 'dt' ? .06 : .32)), y: Math.round(height * .9),
         width: Math.round(width * (numbered ? .09 : field === 'dt' ? .24 : .52)), height: Math.round(height * .075),
       };
-      result = addPptxAstDrawing(current, { kind: command.kind, slideId, field, value, bounds,
-        dateAutomatic, placeholderIndex: inherited?.placeholder?.index }, sourceEntries, createPptxSlideFooterMarkup);
+      result = addPptxAstDrawing(current, omitUndefined({ kind: command.kind, slideId, field, value, bounds,
+        dateAutomatic, placeholderIndex: inherited?.placeholder?.index }), sourceEntries, createPptxSlideFooterMarkup);
     }
     if (result?.changed && 'structuralChanges' in result) {
       current = result.ast;

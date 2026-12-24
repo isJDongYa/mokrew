@@ -10,6 +10,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { optionalField, omitUndefined, setOptionalField } from '../dist/tree/node_modules/@mokrew/contracts/dist/field-values.js';
 import { choice, either, finite, flag, list, nullable, optional, reader, shape, text, valuesOf } from '../dist/tree/node_modules/@mokrew/contracts/dist/response-checks.js';
 
 test('response projections validate fields and preserve the original document including extension data', () => {
@@ -29,4 +30,22 @@ test('each element of a response collection must match one complete alternative'
   assert.equal(check([{}]), false);
   assert.equal(check(new Array(1)), false);
   assert.equal(check({ length: 0 }), false);
+});
+
+test('optional record properties preserve explicit empty values and leave the source intact', () => {
+  const input = { off: false, count: 0, label: '', expiry: null, missing: undefined, nested: { a: undefined } };
+  const result = omitUndefined(input);
+  assert.deepEqual(result, { off: false, count: 0, label: '', expiry: null, nested: input.nested });
+  assert.equal(result.nested, input.nested);
+  assert.equal(Object.hasOwn(input, 'missing'), true);
+  assert.deepEqual(optionalField('empty', ''), { empty: '' });
+  assert.deepEqual(optionalField('missing', undefined), {});
+});
+
+test('clearing an existing optional field removes the previous value', () => {
+  const model = { visible: true, count: 4 };
+  setOptionalField(model, 'visible', false);
+  assert.equal(model.visible, false);
+  setOptionalField(model, 'visible', undefined);
+  assert.deepEqual(model, { count: 4 });
 });

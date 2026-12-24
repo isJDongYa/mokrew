@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -154,10 +154,10 @@ export function sheetFormulaTools(tools:OfficeTools,active:()=>SheetSelection|un
     };
     const request=():FormulaRequest=>{
       const conditions=rules.map(get=>get());
-      return {kind,range:(kind==='stats'&&option?.value==='count'?undefined:source?.value)??conditions[0]?.range??'',
+      return omitUndefined({kind,range:(kind==='stats'&&option?.value==='count'?undefined:source?.value)??conditions[0]?.range??'',
         second:second?.value,target:target?.value??'',mode:mode?.value,option:option?.value,
         separator:separator?.value,rules:conditions,fallback:fallback?.value,
-        columns:columns.map(c=>Number(c.value))};
+        columns:columns.map(c=>Number(c.value))});
     };
     function show(plan:FormulaPlan){
       current=plan;

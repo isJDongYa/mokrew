@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { isObject } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 // Logical bytes retained for undo/redo. The replay V8 size is metered
 // separately by the session. These limits constrain individual sources of
@@ -24,7 +25,7 @@ const zero = (): Charge => ({strings:0,objects:0,calculation:0,resources:0});
 
 export function historyBudget(request:Partial<Charge> = {}) {
   if (!request || typeof request !== 'object' || isList(request) ||
-      Object.keys(request).some(key=>!categories.includes(key as Category)))
+      Object.keys(request).some(key=>!categories.some(category => category===key)))
     throw new TypeError('Invalid XLSX history budgets');
   const limits=zero(),usage=zero();
   for (const category of categories) {
@@ -63,11 +64,11 @@ export function historyCharge(command:unknown,change:Change):Charge {
       } else if (isList(value)) {
         charge[field]+=8*(1+value.length);
         for (const child of value) count(child,key,cache);
-      } else {
+      } else if (isObject(value)) {
         charge[field]+=8;
         for (const k of Object.keys(value)) {
           charge[field]+=8+Buffer.byteLength(k);
-          count((value as Record<string,unknown>)[k],k,cache);
+          count(value[k],k,cache);
         }
       }
     }

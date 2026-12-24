@@ -83,6 +83,6 @@ function cloneOverlay(overlay: OverlayEntry): OverlayEntry {
   return {
     ...overlay,
     rect: { ...overlay.rect },
-    metadata: overlay.metadata ? { ...overlay.metadata } : undefined,
+    ...(overlay.metadata && { metadata: { ...overlay.metadata } }),
   };
 }

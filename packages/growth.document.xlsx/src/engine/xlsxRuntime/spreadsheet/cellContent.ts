@@ -26,7 +26,7 @@ export const XLSX_CELL_ERROR_CODES = Object.freeze([
     '#SPILL!', '#CALC!', '#CONNECT!', '#BLOCKED!', '#UNKNOWN!', '#FIELD!', '#PYTHON!', '#BUSY!', '#TIMEOUT!',
 ]);
 const CELL_CHILD_ORDER = new Map([['f', 0], ['v', 1], ['is', 2], ['extLst', 3]]);
-export function parseXlsxCellContent(cell: OoxmlXmlElement, namespaceUri: string, sharedStringCount: number, stableInlineStringId: string, cellReference: string, dynamicMetadata: XlsxDynamicArrayMetadataModel | undefined, dateSystem: string): ParsedXlsxCellContent {
+export function parseXlsxCellContent(cell: OoxmlXmlElement, namespaceUri: string, sharedStringCount: number, stableInlineStringId: string, cellReference: string, dynamicMetadata: XlsxDynamicArrayMetadataModel | undefined, dateSystem: XlsxDateSystem): ParsedXlsxCellContent {
     const rawType = getOoxmlAttribute(cell, undefined, 't') ?? 'n';
     if (!isStorageType(rawType))
         throw new Error(`XLSX cell type is invalid: ${rawType}`);
@@ -91,6 +91,7 @@ export function parseXlsxCellContent(cell: OoxmlXmlElement, namespaceUri: string
 export function validateXlsxTypedCellContent(content: XlsxTypedCellContentEdit, formula: XlsxFormulaEdit | undefined, sharedStringCount: number, dateSystem: XlsxDateSystem, cellReference: string): void {
     if (!content || typeof content !== 'object')
         throw new TypeError('XLSX typed cell content must be an object');
+    const { kind } = content;
     if (formula !== undefined)
         validateXlsxFormulaEdit(formula, cellReference);
     if (content.kind === 'blank')
@@ -149,7 +150,7 @@ export function validateXlsxTypedCellContent(content: XlsxTypedCellContentEdit, 
         xlsxDurationToSerial(content.value);
         return;
     }
-    throw new TypeError(`XLSX typed cell kind is invalid: ${(content as {kind: string}).kind}`);
+    throw new TypeError(`XLSX typed cell kind is invalid: ${kind}`);
 }
 // Date/time components and formatted runs are input forms. Calculators,
 // agent reads and preview must observe the scalar that reopening would read.
@@ -182,7 +183,7 @@ const DATE_NS = 'urn:mokrew:xlsx:iso-date:1';
 function dateExtension(list: OoxmlXmlElement, ns: string) {
     return childOoxmlElements(list, ns, 'ext').find(ext => getOoxmlAttribute(ext, undefined, 'uri') === DATE_NS);
 }
-function originalIsoDate(cell: OoxmlXmlElement, ns: string, serial: number, dateSystem: string) {
+function originalIsoDate(cell: OoxmlXmlElement, ns: string, serial: number, dateSystem: XlsxDateSystem) {
     const list = childOoxmlElements(cell, ns, 'extLst')[0];
     const ext = list && dateExtension(list, ns);
     const node = ext && childOoxmlElements(ext, DATE_NS, 'date')[0];
@@ -190,6 +191,7 @@ function originalIsoDate(cell: OoxmlXmlElement, ns: string, serial: number, date
     if (!isIso8601Date(iso)) return;
     try { if (iso!==undefined && xlsxIsoDateSerial(iso, dateSystem) === serial) return iso; }
     catch { /* Stale extension from a different date system. */ }
+    return undefined;
 }
 function writeDateExtension(cell: OoxmlXmlElement, ns: string, iso: string | undefined) {
     let list = childOoxmlElements(cell, ns, 'extLst')[0];
@@ -207,11 +209,11 @@ function writeDateExtension(cell: OoxmlXmlElement, ns: string, iso: string | und
         const ext = ooxmlElement(ooxmlName(cell.name.prefix,'ext',ns), [], [node]);
         setOoxmlAttribute(ext, ooxmlName('','uri',''), DATE_NS);
         list.children.push(ext);
-    } else if (previous && !list.children.length) cell.children = (cell.children as OoxmlXmlElement[]).filter((node: OoxmlXmlElement) => node !== list);
+    } else if (previous && !list.children.length) cell.children = cell.children.filter(node => node !== list);
 }
 // During a namespace conversion leave formula attributes, cache ownership,
 // unrelated extensions and the cell style intact.
-export function convertXlsxIsoCell(cell: OoxmlXmlElement, dateSystem: string) {
+export function convertXlsxIsoCell(cell: OoxmlXmlElement, dateSystem: XlsxDateSystem) {
     const ns = cell.name.namespaceUri;
     if (!['c','oc','nc'].includes(cell.name.localName)) return;
     const type = getOoxmlAttribute(cell, '', 't');

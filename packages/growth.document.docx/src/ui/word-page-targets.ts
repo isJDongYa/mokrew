@@ -14,7 +14,7 @@ import { wordPageWindow } from './word-page-window.js';
 import { placeWordDrawingConnections } from './word-shape-connections.js';
 import { retainedWordCells } from './word-table-selection.js';
 import { wordFragmentEnd, wordFragmentStart, wordTextPoint } from './word/render/word-paragraph-flow.js';
-import { records as list, stringValue as text } from '@mokrew/contracts/field-values';
+import { optionalField, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 import type { WordEditingContext, createWordEditing } from './word-editing.js';
 import type { WordSelection } from './word-workbench.js';
@@ -115,7 +115,7 @@ export function mountWordPageTargets(context: WordEditingContext, wordEditing: R
         const view=window.document.createRange();
         view.setStart(a.node,a.offset);
         view.setEnd(b.node,b.offset);
-        return [{range:view,backward,active}];
+        return [{range:view,...optionalField('backward', backward),active}];
       });
       if(restored.length===range.collected.length)layout.copies.restore(restored,range.additive);
     }
@@ -220,10 +220,10 @@ export function mountWordPageTargets(context: WordEditingContext, wordEditing: R
   };
   const navigationRevision = context.document?.revision;
   layout.nav.mount({
-    word, wordPage: context.pagination.page, wordSection: layout.section, signal, editing: editable,
+    word, wordPage: context.pagination.page, ...optionalField('wordSection', layout.section), signal, editing: editable,
     current: () => context.document?.revision === navigationRevision,
     bodyParagraphs, pages, pictureUrl, pageOf, fragmentAt, jumpToParagraph, noteTarget,
-    roots: () => stream?.roots(true) ?? pages, jump: pagesView?.jump,
+    roots: () => stream?.roots(true) ?? pages, ...optionalField('jump', pagesView?.jump),
     holdRange: (first, last) => stream?.holdRange(first, last),
   });
 

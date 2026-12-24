@@ -10,7 +10,7 @@
  */
 import { choice, flag, list, optional, shape, text } from '@mokrew/contracts/response-checks';
 import { readWordPreference } from './word-values.js';
-import { object as obj } from '@mokrew/contracts/field-values';
+import { optionalField, object as obj } from '@mokrew/contracts/field-values';
 import type { WordTabPosition } from '@mokrew/growth.web/ui/web';
 import type { WordEditorHost } from './word-editor.js';
 import type { WordHistorySelection, WordPaperPoint } from './word-paper-input.js';
@@ -23,7 +23,7 @@ interface Selection {
   range(visibleFallback?: boolean): WordHistorySelection | undefined;
   place(range: WordHistorySelection, focus?: boolean): void;
   remember(revision: number): void;
-  readonly pendingWindow?: Promise<void>;
+  readonly pendingWindow: Promise<void> | undefined;
   composing(): boolean;
   equationChanged(): boolean;
 }
@@ -54,6 +54,7 @@ export function wordViewRanges(wordViewSelectionKey: string) {
       const record = obj(readWordPreference(wordViewSelectionKey));
       if (record.revision === revision && isSelection(record.selection)) return record.selection;
     } catch { /* Invalid persisted presentation metadata is ignored. */ }
+    return undefined;
   }
   return { rememberWordRange, recoverWordRange };
 }
@@ -66,8 +67,8 @@ export function wordWindowState(session: Session, selection: Selection) {
     const source = session.document;
     if (!source) return;
     if (root.isConnected) {
-      dock = { revision: source.revision, range: selection.range(), top: root.scrollTop, left: root.scrollLeft,
-        settings: preserveWordSettings(host) };
+      dock = { revision: source.revision, ...optionalField('range', selection.range()), top: root.scrollTop, left: root.scrollLeft,
+        ...optionalField('settings', preserveWordSettings(host)) };
     }
     return () => {
       if (session.disposed || !root.isConnected) return;

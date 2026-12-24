@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { readPath } from './word-action-results.js';
 import { readConversion } from './word-review-results.js';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
@@ -65,8 +66,8 @@ export function openWordConformanceDialog(app: Workbench, scope: Fields, source:
     const title = caption(['保存转换副本', 'Save converted copy']);
     let saved: { path: string } | undefined;
     openPathPicker(app, {
-      kind: 'save', path: source.path, name: source.name.replace(/(\.[^.]+)$/u, '-' + target + '$1'),
-      title, accept:title, workspace: typeof scope.workspace === 'string' ? scope.workspace : undefined,
+      kind: 'save', ...optionalField('path', source.path), name: source.name.replace(/(\.[^.]+)$/u, '-' + target + '$1'),
+      title, accept:title, ...optionalField('workspace', typeof scope.workspace === 'string' ? scope.workspace : undefined),
       async confirm([path]) {
         saved = await app.api('document.save', {
           ...scope, path, copy:'word-conformance', conformance:target, revision:source.revision,

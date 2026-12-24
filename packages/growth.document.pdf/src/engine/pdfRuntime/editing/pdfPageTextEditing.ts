@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type { ParsedPdfPage, PdfTextEditTarget, PdfFontDefinition, PdfPageModel, PdfContentStreamAst, PdfContentAstNode } from '../pdfTypes.js';
 import type { PdfIndirectObject, PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -96,7 +96,7 @@ function measurableSources(model: PdfDocumentModel, page: ParsedPdfPage, environ
             return g.unicodeMapped && name!==undefined && run.font.type3CharProcs?.has(name);
         });
         if (restriction && !exactType3) throw new Error('此原生文字不支持直接替换（'+restriction+'），请保留原文或选择受支持的文字对象。');
-        if(run.decoded.vertical)return {...run,font:{...run.font,verticalCodes:columns.get(run.font)}};
+        if(run.decoded.vertical)return {...run,font:omitUndefined({...run.font,verticalCodes:columns.get(run.font)})};
         return run;
     };
 }

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { XlsxWorkbookSheetModel, XlsxPackageInspection, XlsxPasswordVerifier, XlsxSheetKind } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
@@ -71,7 +71,7 @@ export function parseXlsxWorkbookModel(entries: OoxmlArchiveEntries, { readXmlPa
         conformance: inspection.profile.conformance,
         ...(inspection.displayImages ? {displayImages:inspection.displayImages} : {}),
         identity: inspection.identity,
-        documentProperties: inspection.documentProperties,
+        ...(inspection.documentProperties && { documentProperties: inspection.documentProperties }),
         ...workbookState(root, inspection.profile.spreadsheetml),
         ...(fileVersionElement ? { fileVersion: parseFileVersion(fileVersionElement) } : {}),
         properties: Object.freeze({
@@ -165,8 +165,9 @@ function parsePasswordVerifier(element: OoxmlXmlElement | undefined, prefix: '' 
         throw new Error(`XLSX ${prefix || 'sharing'} modern password verifier is incomplete`);
     }
     const spinCount = optionalUnsignedInteger(element, attributeName('spinCount'));
+    if (spinCount === undefined) throw new Error('Missing XLSX password spinCount');
     const verifier = { kind: 'modern' as const, algorithm, hash:hash.replace(/[\t\n\r ]/gu,''), salt:salt.replace(/[\t\n\r ]/gu,''), spinCount };
-    validateXlsxPasswordVerifier(verifier as XlsxPasswordVerifier | undefined, `${prefix || 'sharing'} password verifier`);
+    validateXlsxPasswordVerifier(verifier, `${prefix || 'sharing'} password verifier`);
     return Object.freeze(verifier);
 }
 export type WorkbookSecurityEdit = {
@@ -377,7 +378,7 @@ function parseCalculationChain(readXmlPart: (path: string) => OoxmlXmlDocument, 
         const declaredArray = calculationFlag(element, 'a', false);
         const newDependencyLevel = calculationFlag(element, 'l', false);
         const newThread = calculationFlag(element, 't', false);
-        const member = {identity, sheetId:sheet.id, cell:address, declaredChild, childChain, declaredArray, newDependencyLevel, newThread};
+        const member = {identity, sheetId:sheet.id, cell:address, ...optionalField('declaredChild', declaredChild), childChain, declaredArray, newDependencyLevel, newThread};
         const repeated = identities.has(identity);
         const resultOwner = arrays.consume(member, !!reference, cached.has(address) && !repeated, elements.length-index);
         let formula = resultOwner ?? sheetCells.get(address);
@@ -392,7 +393,7 @@ function parseCalculationChain(readXmlPart: (path: string) => OoxmlXmlDocument, 
         identities.add(identity);
         sheetCells.delete(address);
         previousArray = reference && declaredArray
-            ? {identity, sheetId:sheet.id, cell:address, formula, declaredChild, newThread, newDependencyLevel} : undefined;
+            ? {identity, sheetId:sheet.id, cell:address, formula, ...optionalField('declaredChild', declaredChild), newThread, newDependencyLevel} : undefined;
         if (previousArray) arrays.declare(previousArray, elements.length-index-1);
         const arrayFormula = formula.type === undefined ? declaredArray : formula.type === 'array';
         return Object.freeze({
@@ -409,9 +410,10 @@ function parseCalculationChain(readXmlPart: (path: string) => OoxmlXmlDocument, 
     });
     // A stale chain is optional. Keep its source intact and report missing
     // formulas until an explicit rebuild or an edit invalidates the chain.
-    const omissions: Readonly<{ sheetId: string; count: number; first: string | undefined; }>[] = [];
+    const omissions: Readonly<{ sheetId: string; count: number; first: string; }>[] = [];
     for (const {sheet, cells} of formulas.values()) {
-        if (cells.size) omissions.push(Object.freeze({sheetId:sheet.id, count:cells.size, first:cells.keys().next().value}));
+        const first = cells.keys().next();
+        if (!first.done) omissions.push(Object.freeze({sheetId:sheet.id, count:cells.size, first:first.value}));
     }
     return Object.freeze({partPath, cells:Object.freeze(cells), ...(hasChainPayload(raw) && {opaquePayload:true}), ...(omissions.length && {omissions:Object.freeze(omissions)})});
 }
@@ -425,10 +427,10 @@ function calculationFormulaCells(document: OoxmlXmlDocument, namespace: string, 
             const formula = firstOoxmlElement(element, namespace, 'f');
             if (formula) {
                 const type = getOoxmlAttribute(formula, undefined, 't');
-                formulas.set(address, type === 'array' ? {type, ref:getOoxmlAttribute(formula, undefined, 'ref'),
+                formulas.set(address, type === 'array' ? {type, ...optionalField('ref', getOoxmlAttribute(formula, undefined, 'ref')),
                     fixed:getOoxmlAttribute(element, undefined, 'cm') === undefined &&
                         formula.children.some(node => node.kind === 'text' && node.value.trim()),
-                    cached:!!firstOoxmlElement(element, namespace, 'v')} : {type});
+                    cached:!!firstOoxmlElement(element, namespace, 'v')} : optionalField('type', type));
             } else if (listed?.has(address) && getOoxmlAttribute(element, undefined, 'cm') === undefined &&
                 firstOoxmlElement(element, namespace, 'v')) cached.add(address);
         }
@@ -574,6 +576,7 @@ function parseWorkbookDefinedNames(root: OoxmlXmlElement, namespaceUri: string, 
         const groupId = optionalUnsignedInteger(element, 'functionGroupId');
         if (groupId !== undefined) metadata.functionGroupId = groupId;
         const xmlSpace = readXlsxFormulaSpace(element);
+        const comment = getOoxmlAttribute(element, undefined, 'comment');
         return Object.freeze({
             id: `workbook:defined-name:${encodeURIComponent(identityScope)}:${encodeURIComponent(name)}`,
             name,
@@ -581,8 +584,8 @@ function parseWorkbookDefinedNames(root: OoxmlXmlElement, namespaceUri: string, 
             formula: elementText(element),
             ...metadata,
             ...(xmlSpace !== undefined && { xmlSpace }),
-            ...(getOoxmlAttribute(element, undefined, 'comment')!==undefined &&
-                {comment:getOoxmlAttribute(element,undefined,'comment')}),
+            ...(comment !== undefined && { comment }),
+
             hidden: parseBooleanAttribute(element, 'hidden', false),
             type: name === '_xlnm.Print_Area'
                 ? 'printArea'
@@ -995,6 +998,8 @@ function validateOptionalSignedInteger(label: string, value: number | null | und
         throw new TypeError(`XLSX ${label} must be a signed 32-bit integer or null`);
     }
 }
+function parseBooleanAttribute(element: OoxmlXmlElement | undefined, name: string, fallback: boolean): boolean;
+function parseBooleanAttribute(element: OoxmlXmlElement | undefined, name: string, fallback: boolean | undefined): boolean | undefined;
 function parseBooleanAttribute(element: OoxmlXmlElement | undefined, name: string, fallback: boolean | undefined) {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)

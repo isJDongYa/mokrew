@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import { Buffer } from './buffer.js';
 
 export type AppEvent = { type: string; [key: string]: unknown };
@@ -394,15 +395,15 @@ export class RuntimeLoop<S, E extends AppEvent = AppEvent> {
   constructor(private readonly options: RuntimeLoopOptions<S, E>) {
     this.state = options.state;
     this.queue = new RuntimeEventQueue<E>({
-      collapse: options.collapseEvents,
+      ...optionalField('collapse', options.collapseEvents),
     });
     this.scheduler = new FrameScheduler({
-      maxFps: options.maxFps,
+      ...optionalField('maxFps', options.maxFps),
       render: () => this.renderFrame(),
       onError: (error) => this.options.onError?.(error),
-      now: options.now,
-      setTimer: options.setTimer,
-      clearTimer: options.clearTimer,
+      ...optionalField('now', options.now),
+      ...optionalField('setTimer', options.setTimer),
+      ...optionalField('clearTimer', options.clearTimer),
     });
   }
 
@@ -631,7 +632,7 @@ export class RuntimeLoop<S, E extends AppEvent = AppEvent> {
 
   private applyEffect(effect: RuntimeEffect<E>): void {
     if (effect.kind === 'event') {
-      this.dispatchResolvedEvents(effect.event, { priority: effect.priority });
+      this.dispatchResolvedEvents(effect.event, { ...optionalField('priority', effect.priority) });
       return;
     }
     if (effect.kind === 'batch') {
@@ -639,7 +640,7 @@ export class RuntimeLoop<S, E extends AppEvent = AppEvent> {
       return;
     }
     if (effect.kind === 'request-frame') {
-      this.requestFrame({ priority: effect.priority, reason: effect.reason });
+      this.requestFrame(omitUndefined({ priority: effect.priority, reason: effect.reason }));
       return;
     }
     if (effect.kind === 'task') {

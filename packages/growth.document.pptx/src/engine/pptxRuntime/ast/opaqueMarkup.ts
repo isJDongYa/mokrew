@@ -61,7 +61,7 @@ function nativeId(node: Node) {
 
 // Both source capture and the explicit output check use the same lexical
 // addresses. Namespace bindings are shared between siblings and immutable.
-export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: string, partPath: string,
+export function capturePptxOpaqueMarkup(document: { children: OoxmlXmlNode[] }, raw: string, partPath: string,
   locations: WeakMap<Node, Range>, attributes: WeakMap<MarkupAttribute, AttributeRange>, inactive: WeakSet<Node>,
   emit: (record: PptxOpaqueMarkup) => void, site?: (node: object) => PptxMarkupSite | undefined) {
   const scopes: Readonly<Record<string, string>> = Object.freeze({});
@@ -70,7 +70,7 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
   const unregistered = new WeakSet<object>();
   const design = new WeakSet<object>();
   let total = 0;
-  function walk(nodes: import('@mokrew/document/opc/ooxml/index').OoxmlXmlNode[], parent: string, inherited: Readonly<Record<string, string>>, owners: string[], owner?: Node, drawing?: Node) {
+  function walk(nodes: OoxmlXmlNode[], parent: string, inherited: Readonly<Record<string, string>>, owners: string[], owner?: Node, drawing?: Node) {
     const ordinals = new Map<string, number>();
     let index = -1;
     for (const childNode of nodes) {
@@ -157,7 +157,7 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
           characterEnd: range.end, parent: attribute ? path : parent, position, scope,
           shapeIds: Object.freeze([...ids]), relationshipIds: Object.freeze([...links]),
           ...(creationId ? { drawingCreationId: creationId } : {}), ...binding, ...modelOwner, ...(camera ? { camera } : {}),
-          lexical, fingerprint: digest(attribute ? attribute.value ?? '' : serializeOoxmlXml({ children: [node as OoxmlXmlNode] } as Parameters<typeof serializeOoxmlXml>[0])),
+          lexical, fingerprint: digest(attribute ? attribute.value ?? '' : serializeOoxmlXml({ kind: 'document', children: [node] })),
           boundary: alternate ? 'alternate' : identity ? 'identity' : !attribute && (ids.size > shapes.length || transitionPath?.includes(node)) ? 'wrapper' : 'preserve',
         }));
       }

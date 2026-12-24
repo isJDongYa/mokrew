@@ -11,7 +11,7 @@
 import { itemAt, type Fields } from '@mokrew/contracts/field-values';
 import { isNumberList, isStringList, nullableNumber, recordsOf, textFields } from './sheet-inputs.js';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
-import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
+import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Axis='row'|'column'|'value'|'filter';
@@ -39,7 +39,7 @@ type Layout=Record<Axis,number|null>&{subtotal:string;selected:number[]|null};
 
 export function openQueryPivotFilter(app:Workbench,anchor:HTMLElement,read:(signal:AbortSignal)=>Promise<QueryReport>,
     apply:(report:QueryReport,queryFields:Layout)=>Promise<void>){
-  const t=(zh:string,en:string)=>officeLabel(app,[zh,en] as Caption);
+  const t=(zh:string,en:string)=>officeLabel(app,[zh,en]);
   const controller=new AbortController();
   const root=element('div','menu form-popover sheet-query-filter');
   root.setAttribute('role','dialog');root.ariaLabel=t('报表筛选','Report filter');
@@ -110,7 +110,7 @@ export function openQueryPivotFilter(app:Workbench,anchor:HTMLElement,read:(sign
 
 export function mountQueryPivot(app:Workbench,panel:HTMLElement,model:QueryReport,close:()=>void,
     save:(layout:Layout)=>Promise<void>,signal:AbortSignal){
-  const t=(zh:string,en:string)=>officeLabel(app,[zh,en] as Caption);
+  const t=(zh:string,en:string)=>officeLabel(app,[zh,en]);
   const layout:Layout={row:model.rows,column:model.columns,value:model.values,subtotal:model.subtotal,
     filter:model.filter??null,selected:model.selected??null};
   const axes:[Axis,string][]=[['filter',t('筛选器','Filters')],['column',t('列','Columns')],

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isObject, isList } from '@mokrew/contracts/field-values';
+import { optionalField, isObject, isList } from '@mokrew/contracts/field-values';
 import { array, integer, obj, str, parseJson } from '@mokrew/contracts/json-values';
 import type { ToolCall, ToolResult } from '@mokrew/contracts/schema';
 import { describeTool, terminalShellStatus } from '@mokrew/workbench/tool-ui';
@@ -74,7 +74,7 @@ function itemsView<T>(display: ToolDisplay, entries: readonly T[], present: (ent
 }
 
 function fileItem(display: ToolDisplay, path: string, kind?: string, label?: string): HTMLElement {
-  const item = fileTarget(display, path, { directory: kind === 'directory', label, className: 'tool-item-link' });
+  const item = fileTarget(display, path, { directory: kind === 'directory', ...(label !== undefined && { label }), className: 'tool-item-link' });
   item.replaceChildren(kind === 'directory' ? icon('folder') : kind === 'link' ? icon('link-2') : resourceIcon(path),
     element('span', '', item.textContent ?? path));
   return item;
@@ -177,6 +177,7 @@ function fileOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult, ma
   if (name === 'file_mkdir' || name === 'file_delete' || name === 'image_view') {
     return toolFields([[app.tr('toolPath'), str(value.path ?? input.path)], [app.tr('fileFormat'), str(value.mime)]]);
   }
+  return undefined;
 }
 
 function documentOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult): HTMLElement | undefined {
@@ -285,7 +286,7 @@ function packageOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult,
       const path = str(variant.path);
       if (!path) continue;
       const item = element('li');
-      item.append(fileTarget(display, path, { label: str(variant.language ?? variant.name), readOnly }));
+      item.append(fileTarget(display, path, { ...optionalField('label', str(variant.language ?? variant.name)), readOnly }));
       versions.append(item);
     }
     if (versions.childElementCount) record.append(versions);
@@ -296,7 +297,7 @@ function packageOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult,
       const path = str(entry.path);
       const title = str(entry.directoryName ?? entry.name ?? entry.id);
       const record = catalogueItem(path ? undefined : title, str(entry.source), str(entry.description ?? entry.purpose));
-      if (path) record.prepend(fileTarget(display, path, { label: title, readOnly: entry.source === 'builtin' }));
+      if (path) record.prepend(fileTarget(display, path, { ...optionalField('label', title), readOnly: entry.source === 'builtin' }));
       return record;
     });
   }
@@ -328,6 +329,7 @@ function serviceOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult)
   if (tool.name.startsWith('mcp_server_')) return toolFields([[app.tr('name'), server(value) ?? str(tool.input.id)],
     [app.tr('toolMcpTransport'), str(value.transport)], [app.tr('url'), str(value.url)], [app.tr('toolStatus'), statusText(display, value.status)],
     [app.tr('toolCommand'), str(value.command)], [app.tr('toolWorkingDirectory'), str(value.cwd)]]);
+  return undefined;
 }
 
 function collaborationOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult, markdown: Markdown): HTMLElement | undefined {

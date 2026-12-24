@@ -9,14 +9,12 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { itemAt } from '@mokrew/contracts/field-values';
-import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import {findOoxmlElements, getOoxmlAttribute, setOoxmlAttribute, OOXML_NAMESPACE} from '@mokrew/document/opc/ooxml/index';
 import {originalDocxXmlPartBytes, type DocxXmlPart} from './ast/xmlPart.js';
 import {wordControlBinding} from './wordControlBinding.js';
 
 export const bindingChecksumNamespace='http://schemas.microsoft.com/office/word/2020/wordml/sdtdatahash';
 type Name={namespaceUri:string;localName:string};
-type Xml={name:Name;attributes:{name:Name;value:string}[]};
 type Store={storeItemId?:string;customXmlPartPath?:string;storeItemChecksum?:string;checksumStatus?:string;checksumEncoding?:string};
 export type BindingControl={sourcePartPath?:string;dataBinding?:Store};
 
@@ -106,8 +104,8 @@ export function refreshStoreChecksums(controls:readonly BindingControl[]|undefin
     const tree=edits.readPart(path);
     let dirty=false;
     for(const ns of [OOXML_NAMESPACE.wordprocessingml,OOXML_NAMESPACE.strictWordprocessingml]){
-      for(const pr of findOoxmlElements(tree,ns,'sdtPr') as Xml[]){
-        const node=wordControlBinding(pr as OoxmlXmlElement);
+      for(const pr of findOoxmlElements(tree,ns,'sdtPr')){
+        const node=wordControlBinding(pr);
         if(!node)continue;
         const store=getOoxmlAttribute(node,ns,'storeItemID');
         const mark=node.attributes.find((a:{name:Name})=>a.name.namespaceUri===bindingChecksumNamespace && a.name.localName==='storeItemChecksum');

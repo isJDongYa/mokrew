@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isObject } from '@mokrew/contracts/field-values';
+import { setOptionalField, isObject } from '@mokrew/contracts/field-values';
 import { pdfPageRange } from '@mokrew/document/ui/page-range';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -170,7 +170,7 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
       if(lifetime.signal.aborted || outdated() || result.result!==page)return;
       page.runs.splice(index,1);
       service.clearRegion();
-      page.candidateId=next.candidateId;
+      setOptionalField(page, 'candidateId', next.candidateId);
       if(!next.total)result.status='empty';
       show(result);
     } finally {
@@ -293,7 +293,7 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
     if (batch || writing || !ready || !resolvedLanguages()) return;
     revision=service.revision();
     service.clearRegion();
-    results=pages.map(page=>({page,status:'queued',region}));
+    results=pages.map(page=>({page,status:'queued',...(region !== undefined && { region })}));
     list.replaceChildren();
     await recognize(results);
   }
@@ -318,7 +318,7 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
     };
     for (const result of targets) {
       result.status='queued';
-      result.error=undefined;
+      delete result.error;
       show(result);
     }
     progress();

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import { choice, finite, flag, list, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { EnvironmentGroup, EnvironmentReport, ProgramKind, ProgramSource } from '@mokrew/contracts/programs';
 import type { Label } from '@mokrew/workbench/workbench-ui';
@@ -86,7 +87,7 @@ export function createEnvironmentPanel(app: Workbench, host: HTMLElement): Panel
       () => { void save('default', kind, null) }, kind + '-auto'));
     header.append(control('environmentFindProgram', () => openPathPicker(app, {
       kind: 'file', title: app.tr('environmentFindProgram') + ' · ' + kinds[kind], accept: app.tr('environmentRegister'),
-      workspace: scope.value || undefined,
+      ...optionalField('workspace', scope.value || undefined),
       confirm: ([path]) => save('register', kind, path, true),
       accepted: () => catalog.querySelector<HTMLElement>('[data-environment-control="' + kind + '-add"]')?.focus(),
     }), kind + '-add'));

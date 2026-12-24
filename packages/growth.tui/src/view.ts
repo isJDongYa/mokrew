@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { TuiFocusTarget, TuiFrame, TuiMarkdownRow, TuiNavigation, TuiPage, TuiRect, TuiStyle, TuiSurface, TuiTextEditor } from '@mokrew/contracts/tui';
 
 export interface Marker { text: string; tone: Tone; open?: boolean }
@@ -78,6 +78,7 @@ export class View {
     for (const { target } of this.controls.values()) {
       if (!target.disabled && this.regionAt(target.x, target.y)?.id === id) return target.id;
     }
+    return undefined;
   }
 
   focusablePager(id: string, turn: (region: PageRegion, step: number) => void): void {
@@ -149,19 +150,19 @@ export class View {
     const caret = row >= visible.start && row < visible.end ? {
       x: body.x + Math.min(body.width - 1, cursorColumn - left), y: body.y + row - visible.start, width: 1, height: 1,
     } : undefined;
-    this.fields.set(choice.id, { caret, width,
+    this.fields.set(choice.id, { ...(caret !== undefined && { caret }), width,
       offset: (x, y) => model.offsetAt(itemAt(lines, Math.max(visible.start, Math.min(visible.end - 1, visible.start + y - body.y))),
         Math.max(0, x - body.x + left)) });
-    this.controls.set(choice.id, { target: { ...area, id: choice.id, disabled: choice.disabled }, choice,
+    this.controls.set(choice.id, { target: { ...area, id: choice.id, ...optionalField('disabled', choice.disabled) }, choice,
       draw: focused => {
         const tone = editing || focused ? 'accent' : 'muted';
         const style = bar ? this.styles.input : this.styles.normal;
         if (bar) this.put(area.x, area.y, ' '.repeat(area.width), area.width, style);
         if (bordered) this.box(area, label, tone);
         else if (!bar) this.text(area.x, area.y, focused ? '›' : '│', 1, tone);
-        if (prefix) this.put(body.x - prefixWidth, body.y, prefix, prefixWidth, { ...this.styles[tone], bg: style.bg });
+        if (prefix) this.put(body.x - prefixWidth, body.y, prefix, prefixWidth, omitUndefined({ ...this.styles[tone], bg: style.bg }));
         if (hasPager) this.pager(region, counterX, area.y + area.height - 1, counter);
-        if (!model.value) this.put(body.x, body.y, placeholder, body.width, { ...this.styles.muted, bg: style.bg });
+        if (!model.value) this.put(body.x, body.y, placeholder, body.width, omitUndefined({ ...this.styles.muted, bg: style.bg }));
         const selected = model.selection;
         for (let i = visible.start; i < visible.end && model.value; i++) {
           const line = itemAt(lines, i);
@@ -187,7 +188,7 @@ export class View {
     if (width < 1 || y < 0 || y >= this.frame.rows) return;
     const visible = this.surface.columns(text, 0, width);
     const inset = align === 'right' ? Math.max(0, width - this.surface.textWidth(visible)) : 0;
-    this.controls.set(choice.id, { target: { id: choice.id, x: x + inset, y, width: width - inset, height: 1, disabled: choice.disabled },
+    this.controls.set(choice.id, { target: { id: choice.id, x: x + inset, y, width: width - inset, height: 1, ...optionalField('disabled', choice.disabled) },
       choice, text: visible });
   }
 
@@ -266,7 +267,7 @@ export class View {
       const mark = current === undefined ? '' : choice.id === current ? '✓ ' : '  ';
       const prefix = (focused ? '› ' : '  ') + mark;
       const label = prefix + this.fit(choice.label, labelWidth - marks - Number(hasDetails));
-      this.controls.set(choice.id, { choice, target: { ...row, id: choice.id, disabled: choice.disabled }, draw: () => {
+      this.controls.set(choice.id, { choice, target: { ...row, id: choice.id, ...optionalField('disabled', choice.disabled) }, draw: () => {
         this.put(row.x, row.y, ' '.repeat(row.width), row.width, style);
         this.put(row.x, row.y, label, labelWidth, style);
         if (choice.detail && hasDetails) this.put(row.x + labelWidth, row.y, this.fit(choice.detail, row.width - labelWidth),

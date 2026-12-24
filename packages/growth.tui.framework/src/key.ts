@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { segmentGraphemes } from './width.js';
 
 export type KeyModifier = 'ctrl' | 'alt' | 'meta' | 'shift';
@@ -341,7 +341,7 @@ function keyFromCodepoint(codePoint: number, modifierCode: number, phase?: KeyPh
   }
 
   const keypad = keypadPagingKeys[codePoint];
-  if (keypad) return key(keypad, { ...modifiersFromCode(modifierCode), text: keypad.length === 1 ? keypad : undefined, phase });
+  if (keypad) return key(keypad, { ...modifiersFromCode(modifierCode), ...((keypad.length === 1) && { text: keypad }), ...(phase !== undefined && { phase }) });
 
   let name = keyNameFromCodepoint(codePoint);
   if (!name) return null;
@@ -367,7 +367,7 @@ function parseKittyModifierParam(value: string | undefined): { modifierCode: num
   const modifierCode = Number.parseInt(parts[0] ?? '', 10);
   return {
     modifierCode: Number.isFinite(modifierCode) ? modifierCode : 1,
-    phase: keyPhaseFromCode(Number.parseInt(parts[1] ?? '', 10)),
+    ...optionalField('phase', keyPhaseFromCode(Number.parseInt(parts[1] ?? '', 10))),
   };
 }
 

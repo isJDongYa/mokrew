@@ -16,7 +16,7 @@ type EditMetadata = {
   readonly validationApproval?: {generation:number;command:string;proof?:string;plan?:string};
   readonly xlsxInteraction?:{id:string;replace?:boolean};
   readonly revisionIdentity?:{guid:string;dateTime:string;author:string};
-  readonly preconditions?: Parameters<typeof import('./handles.js').checkCellConditions>[1]['preconditions'];
+  readonly preconditions?: NonNullable<Parameters<typeof import('./handles.js').checkCellConditions>[1]['preconditions']>;
   readonly expectedColumns?:number;
   readonly sourceSha256?:string;
 };

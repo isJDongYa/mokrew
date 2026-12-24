@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import { pdfDictFromValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import type { PdfGraphicsState, PdfContentAstNode, PdfEnvironment, PdfTextTrace, PdfRenderOpSnapshot, PdfMatrix } from '../pdfTypes.js';
@@ -415,7 +415,7 @@ function analyzePage(model: PdfDocumentModel, document: ParsedPdfDocument, page:
                     if (textOpen || !isPdfDict(layer) || !['OCG','OCMD'].includes(pdfNameValue(layer.entries.Type) ?? '')
                         || Object.keys(layer.entries).some(key=>textAliases.has(key))) throw new Error(failure);
                 }
-                tags.push({ source,index,property:optional ? undefined : property, optional,
+                tags.push({ ...(source !== undefined && { source }),index,...optionalField('property', optional ? undefined : property), optional,
                     hidden:optional && !layers.isOptionalContentVisible(property,resources), depth:0 });
             } else if (op === 'EMC') {
                 if (!tags.length) throw new Error(failure);
@@ -435,7 +435,7 @@ function analyzePage(model: PdfDocumentModel, document: ParsedPdfDocument, page:
                 paths += 1;
             }
         },
-        pathPaint: planner && ((operation: PdfRenderOpSnapshot) => planner.markPaint(operation)),
+        ...optionalField('pathPaint', planner && ((operation: PdfRenderOpSnapshot) => planner.markPaint(operation))),
         imagePaint(ref: PdfRefValue | null, ctm: PdfMatrix, operation: PdfRenderOpSnapshot | undefined) {
             if (!ref || !operation) return;
             const marks = imagePlan?.matches(page,ref,ctm);

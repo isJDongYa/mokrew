@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import type { Pdf2DocumentEditCommand, PdfOptionalContentConfigSnapshot } from '../pdfTypes.js';
 import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -266,7 +267,7 @@ export function createPdfOptionalContentMutation() {
       else throw new TypeError(`Unsupported PDF optional-content command: ${commandName(command)}`);
     },
     write(context: import("./pdfCatalogWriter.js").CatalogWriter) {
-      writePdfOptionalContentConfiguration(context, { visibility, lockedState, baseState, configId });
+      writePdfOptionalContentConfiguration(context, omitUndefined({ visibility, lockedState, baseState, configId }));
     },
   };
 }

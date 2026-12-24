@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { XlsxCustomSheetViewModel } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -83,7 +84,7 @@ function parseCustomSheetView(entries: OoxmlArchiveEntries, element: OoxmlXmlEle
         worksheetPart: context.worksheetPart,
         relationshipAttributeNamespace: context.relationshipAttributeNamespace,
         documentRelationshipNamespace: context.documentRelationshipNamespace,
-        chartSheet: context.chartSheet,
+        ...optionalField('chartSheet', context.chartSheet),
     });
     const headerFooter = parseXlsxHeaderFooter(children.get('headerFooter'), context.namespaceUri);
     if (context.chartSheet) return Object.freeze({

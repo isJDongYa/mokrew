@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
+import { setOptionalField, optionalField, isList } from '@mokrew/contracts/field-values';
 import type { PdfDecodedGlyph, PdfFontDefinition } from '../pdfTypes.js';
 import type { PdfValue, PdfDictValue, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -65,7 +65,7 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
         signal?.throwIfAborted();
         const active = new Set<PdfStreamValue>();
         const scannedType3 = new Set<PdfDictValue>();
-        const initial:ScanState = { mode:0, fontName:undefined, font:undefined, fillPattern:undefined, strokePattern:undefined };
+        const initial:ScanState = { mode:0 };
         function inspectCodes(state: ScanState,strings: readonly PdfValue[],stream: PdfStreamValue,operatorIndex: number) {
             const fontDict=object(state.font);
             if (!isPdfDict(fontDict)) { mapping.unresolved=true; return; }
@@ -82,9 +82,9 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
                 for(const glyph of glyphs) {
                     if(!glyph.unicodeMapped || /[\u0000\uFFFE\uFFFF]/u.test(glyph.text)) {
                         if(unmapped.length>=2048) {mapping.unresolved=true;return;}
-                        unmapped.push({page:page.pageNumber,stream:streams.get(stream),operatorIndex,glyphIndex,
-                            font:isPdfRef(state.font)?pdfStructureRefSnapshot(state.font):state.fontName,
-                            code:glyph.sourceHex,source:glyph.mapping});
+                        unmapped.push({page:page.pageNumber,...optionalField('stream', streams.get(stream)),operatorIndex,glyphIndex,
+                            ...optionalField('font', isPdfRef(state.font)?pdfStructureRefSnapshot(state.font):state.fontName),
+                            ...optionalField('code', glyph.sourceHex),source:glyph.mapping});
                     }
                     mapping.inspected++;
                     glyphIndex++;
@@ -96,7 +96,7 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
             const name = pdfNameValue(dict?.entries.BaseFont) ?? current.fontName ?? '<default>';
             const key = dict ?? 'missing:' + name;
             const found = references.get(key) ?? {
-                name, ...(isPdfRef(current.font) ? { ref:pdfStructureRefSnapshot(current.font) } : {}),
+                name, ...optionalField('ref', isPdfRef(current.font) ? pdfStructureRefSnapshot(current.font) : undefined),
                 embedded:fontProgram(dict), pages:new Set<number>(),
             };
             found.pages.add(page.pageNumber);
@@ -114,7 +114,8 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
         }
         function scanPattern(pattern: PdfValue|undefined, resources: PdfDictValue, state: ScanState) {
             if (isPdfStream(pattern) && pattern.dict.entries.PatternType === 1) {
-                scan(pattern,formResources(pattern,resources),{ ...state,fillPattern:undefined,strokePattern:undefined });
+                const { fillPattern: _fill, strokePattern: _stroke, ...parent } = state;
+                scan(pattern,formResources(pattern,resources),parent);
             }
         }
         function scan(stream: PdfStreamValue,resources: PdfDictValue,state: ScanState,stack: ScanState[] = []) {
@@ -135,24 +136,24 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
                     else if (operator === 'Q') Object.assign(state,stack.pop() ?? initial);
                     else if (operator === 'Tf') {
                         state.fontName = pdfNameValue(operands[0]);
-                        state.font = font(resources,state.fontName);
+                        setOptionalField(state, 'font', font(resources,state.fontName));
                     } else if (operator === 'Tr' && typeof operands[0]==='number') state.mode = operands[0];
                     else if (operator === 'gs') {
                         const settings = graphics(resources,pdfNameValue(operands[0]));
                         const selected = value(settings,'Font');
                         if (isList(selected)) {
-                            state.font = selected[0];
-                            state.fontName = undefined;
+                            setOptionalField(state, 'font', selected[0]);
+                            delete state.fontName;
                         }
                         const mask = value(settings,'SMask');
                         scanForm(value(mask,'G'),resources,state);
                     } else if (operator === 'Do') scanForm(value(value(resources,'XObject'),pdfNameValue(operands[0])),resources,state);
                     else if (operator === 'scn' || operator === 'SCN') {
                         const pattern = value(value(resources,'Pattern'),pdfNameValue(operands.at(-1)));
-                        if (operator === 'scn') state.fillPattern = pattern;
-                        else state.strokePattern = pattern;
-                    } else if (['cs','rg','g','k','sc'].includes(operator)) state.fillPattern = undefined;
-                    else if (['CS','RG','G','K','SC'].includes(operator)) state.strokePattern = undefined;
+                        if (operator === 'scn') setOptionalField(state, 'fillPattern', pattern);
+                        else setOptionalField(state, 'strokePattern', pattern);
+                    } else if (['cs','rg','g','k','sc'].includes(operator)) delete state.fillPattern;
+                    else if (['CS','RG','G','K','SC'].includes(operator)) delete state.strokePattern;
                     else if (showText.has(operator) && state.mode !== 3) {
                         const operandsForText = operator === 'TJ' ? pdfArrayValue(operands[0]) : operands;
                         if (operandsForText.some(item=>typeof item==='string' && item.length)) {
