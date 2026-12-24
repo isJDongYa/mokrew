@@ -5,7 +5,7 @@ type Drawing = {
   readonly text?: string;
   readonly placeholder?: unknown;
   readonly fill?: { readonly kind?: string };
-  readonly line?: { readonly width?: number; readonly kind?: string; readonly fill?: { readonly kind?: string } };
+  readonly line?: { readonly width?: number; readonly kind?: string; readonly fill?: { readonly kind?: string } } | null;
   readonly effects?: readonly unknown[];
   readonly appearance3d?: unknown;
 };

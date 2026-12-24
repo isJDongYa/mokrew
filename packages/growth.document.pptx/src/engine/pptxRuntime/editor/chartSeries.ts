@@ -7,7 +7,7 @@ import type { PptxChartSeriesSources, PptxChartSourceEdit, PptxChartLabelExtensi
 import { withChartCache } from '../ast/chartSources.js';
 import { canUsePptxLogScale } from '../ast/chartAppearance.js';
 
-type Series = Readonly<{
+export type Series = Readonly<{
   index: number;
   order: number;
   name: string;
@@ -22,26 +22,18 @@ type Series = Readonly<{
   sources?: PptxChartSeriesSources;
   labelExtensions?: PptxChartLabelExtensions;
 }>;
-type Appearance = Readonly<{
-  canAddSeries?: boolean;
-  filterIssue?: string;
-  plot?: string;
-  hiddenSeries?: readonly number[];
-  scale?: Readonly<{ min?: number; max?: number }>;
-  series?: readonly Readonly<{ index: number; indices: readonly number[]; points: readonly unknown[]; trend?:unknown;
-    errors?:unknown; pointMarkers?:unknown; pointColors?:unknown; pointPaints?:unknown; complexTrend?:boolean; complexErrors?:boolean }>[];
-}>;
-type ChartDrawing = Readonly<{
+type Appearance = import('../ast/chartAppearance.js').PptxChartAppearance;
+export type ChartDrawing = Readonly<{
   type: string;
   graphicUri?: string;
   chartType: string;
   plotOptions?: Readonly<{ grouping?: string }>;
   title?: string;
   titleFormula?: string;
-  sourceWorkbook?: Readonly<{ kind: string; partPath?: string }>;
+  sourceWorkbook?: import('../presentationTypes.js').PresentationDrawing['sourceWorkbook'];
   chartAppearance?: Appearance;
   workbookAst?: ChartWorkbookAst;
-  plots?: readonly Readonly<{ series: readonly Series[] }>[];
+  plots?: import('../presentationTypes.js').PresentationDrawing['plots'];
   series: readonly Series[];
 }>;
 type RowCell = Readonly<{sheet:string;cell:string;expected:null;value:number|string}>;
@@ -226,8 +218,8 @@ function trackingIndices(before:string,after:string,count:number,size:number) {
   }));
 }
 
-function movePoint<T extends {index:number}>(point:T,indices:readonly number[]) {
-  const index=indices[point.index];
+function movePoint<T extends {index?:number}>(point:T,indices:readonly number[]) {
+  const index=point.index === undefined ? undefined : indices[point.index];
   return index===undefined || index<0 ? [] : [Object.freeze({...point,index})];
 }
 function moveLabels(labels:PptxChartLabelExtensions,indices:readonly number[]) {
@@ -243,15 +235,20 @@ function trackPoints(chart:ChartDrawing,index:number,indices:readonly number[]) 
   if(!appearance?.series) return chart;
   const series=appearance.series.map(item=>{
     if(item.index!==index) return item;
-    const result={...item,points:Object.freeze((item.points as readonly {index:number}[]).flatMap(point=>movePoint(point,indices)))};
-    for(const key of ['pointColors','pointPaints','pointMarkers'] as const) {
-      const pairs=Object.entries(item[key] ?? {}).flatMap(([key,value])=>{
-        const id=indices[Number(key)];
-        return id===undefined || id<0 ? [] : [[id,value]];
-      });
-      if(pairs.length) result[key]=Object.freeze(Object.fromEntries(pairs));
-      else delete result[key];
-    }
+    const result={...item,points:Object.freeze(item.points.flatMap(point=>movePoint(point,indices)))};
+    const remap = <T>(points: Readonly<Record<number,T>> | undefined) => {
+      if (!points) return;
+      const values: Record<number,T> = {};
+      for (const [key, value] of Object.entries(points)) {
+        const id = indices[Number(key)];
+        if (id !== undefined && id >= 0) values[id] = value;
+      }
+      return Object.keys(values).length ? Object.freeze(values) : undefined;
+    };
+    const colors = remap(item.pointColors), paints = remap(item.pointPaints), markers = remap(item.pointMarkers);
+    if (colors) result.pointColors = colors; else delete result.pointColors;
+    if (paints) result.pointPaints = paints; else delete result.pointPaints;
+    if (markers) result.pointMarkers = markers; else delete result.pointMarkers;
     return Object.freeze(result);
   });
   return Object.freeze({...chart,chartAppearance:Object.freeze({...appearance,series:Object.freeze(series)})});

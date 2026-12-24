@@ -36,7 +36,7 @@ function inspectFilteredRecords(plot: OoxmlXmlElement | undefined) {
   const name = plot && names[plot.name.localName];
   if (!name || plot?.name.namespaceUri !== OOXML_NAMESPACE.chart) return { records: [] };
   const list = firstChildInNamespace(plot, 'extLst', OOXML_NAMESPACE.chart);
-  let issue;
+  let issue: 'invalid-filter-member' | undefined;
   const candidates = elementChildrenInNamespace(list, 'ext', OOXML_NAMESPACE.chart).flatMap(extension => {
     if (attribute(extension, 'uri')?.toUpperCase() !== filterUri.toUpperCase()) return [];
     return elementChildrenInNamespace(extension, name, filterNamespace).flatMap(wrapper => {
@@ -59,7 +59,7 @@ function inspectFilteredRecords(plot: OoxmlXmlElement | undefined) {
     count(orders, seriesOrder(member));
   }
   const records = candidates.filter(({member}) => indices.get(seriesIndex(member)) === 1 && orders.get(seriesOrder(member)) === 1);
-  return { records, issue: records.length !== candidates.length ? 'duplicate-filter-binding' : issue };
+  return { records, issue: records.length !== candidates.length ? 'duplicate-filter-binding' as const : issue };
 }
 
 const filteredRecords = (plot: OoxmlXmlElement | undefined) => inspectFilteredRecords(plot).records;

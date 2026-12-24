@@ -1,6 +1,7 @@
-import type { ChartField } from '../ast/chartFields.js';
+import type { PresentationDrawing } from '../presentationTypes.js';
+import type { Series } from './chartSeries.js';
 
-type Chart = { type: string; chartFields?: readonly ChartField[]; series: readonly any[]; plots?: unknown };
+type Chart = Omit<PresentationDrawing,'series'> & {series: readonly Series[]};
 type Command = { action:'remove'|'setFormat'; fieldId:string; formatCode?:string; slideId:string; shapeId:string };
 
 export function editChartExtension(drawing: Chart, command: Command) {
@@ -8,8 +9,8 @@ export function editChartExtension(drawing: Chart, command: Command) {
   if (drawing.type!=='chart' || typeof fieldId!=='string' || !drawing.chartFields || drawing.plots)
     throw new TypeError('Expected a chart with editable native extensions');
   const matches=drawing.chartFields.filter(field=>field.id===fieldId);
-  if(matches.length!==1) throw new Error('Missing or ambiguous chart extension');
-  const field=matches[0]!;
+  if(matches.length!==1 || !matches[0]) throw new Error('Missing or ambiguous chart extension');
+  const field=matches[0];
   const edit=Object.freeze({kind:'chartExtension',slideId,shapeId,action,fieldId,formatCode});
   if (action==='setFormat') {
     if(!['numFmt','@formatcode2','formatcode2'].includes(field.name) || typeof formatCode!=='string' || !formatCode
@@ -35,6 +36,7 @@ export function editChartExtension(drawing: Chart, command: Command) {
   if (field.name==='autoCat') {
     other.series=Object.freeze(drawing.series.map(series=>{
       if(series.index!==field.seriesIndex) return series;
+      if (!series.sources?.categories) throw new Error('PPTX category source is missing');
       const {autoCat,...categories}=series.sources.categories;
       return Object.freeze({...series,sources:Object.freeze({...series.sources,categories:Object.freeze(categories)})});
     }));

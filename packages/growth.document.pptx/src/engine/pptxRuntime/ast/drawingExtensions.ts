@@ -124,6 +124,9 @@ export function readDrawingExtensions(shape: DrawingNode, source: typeof plain, 
   return result.length ? Object.freeze(result) : undefined;
 }
 
+export type DrawingExtensionChange =
+  | (DrawingExtension & {operation: 'show' | 'hide' | 'remove'; legacySignatureId?: boolean})
+  | {summary: {kind:'animPr';host:'embedAnim'}; operation:'remove'};
 export type DrawingExtension = Readonly<{
   summary: Readonly<{kind: string; host: Host; uri: string; attributes: Readonly<Record<string, string>>;
     children: readonly string[]; deprecatedId?: boolean; removable?: boolean; visible?: boolean; canToggle?: boolean}>;

@@ -115,12 +115,12 @@ type ChartPaintInput = {
 };
 type ChartSeriesAnnotations = {
   complexTrend?: boolean;
-  trend?: Readonly<{ type: string; forward: number; period: number; equation: boolean }>;
+  trend?: import('../ast/chartAppearance.js').ChartTrend;
   complexErrors?: boolean;
-  errors?: Readonly<{ type: string; direction: string; value: number }>;
+  errors?: import('../ast/chartAppearance.js').ChartErrors;
 };
 
-export function readPptxChartAppearance(root: OoxmlXmlElement, area: OoxmlXmlElement | undefined, parsePaint: (node: OoxmlXmlElement) => ChartPaintInput) {
+export function readPptxChartAppearance(root: OoxmlXmlElement, area: OoxmlXmlElement | undefined, parsePaint: (node: OoxmlXmlElement) => ChartPaintInput): import('../ast/chartAppearance.js').PptxChartAppearance | undefined {
   const schemePaint = (item: OoxmlXmlElement) => {
     const scheme = firstChild(firstChild(firstChild(item,'spPr'),'solidFill'),'schemeClr');
     return scheme && parsePaint ? Object.freeze(parsePaint(scheme)) : undefined;
@@ -157,8 +157,9 @@ export function readPptxChartAppearance(root: OoxmlXmlElement, area: OoxmlXmlEle
     if (errors) {
       const errorKind = errorType === 'stdErr' || errorType === 'stdDev' || errorType === 'percentage' || errorType === 'fixedVal'
         ? errorType : undefined;
-      if (!errorKind || valueOf(errors,'errDir') === 'x') annotations.complexErrors = true;
-      else annotations.errors = Object.freeze({type:errorKind, direction:valueOf(errors,'errBarType') ?? 'both',
+      const direction = valueOf(errors, 'errBarType') ?? 'both';
+      if (!errorKind || (direction !== 'both' && direction !== 'minus' && direction !== 'plus') || valueOf(errors,'errDir') === 'x') annotations.complexErrors = true;
+      else annotations.errors = Object.freeze({type:errorKind, direction,
         value:number(valueOf(errors,'val')) ?? 1 });
     }
     const marker = firstChild(element,'marker');
@@ -178,12 +179,12 @@ export function readPptxChartAppearance(root: OoxmlXmlElement, area: OoxmlXmlEle
     });
     return compact({
       ...annotations, smooth:smooth(element),
-      negativePaint:negativePaint?.color ? Object.freeze(negativePaint) : undefined,
+      negativePaint:negativePaint?.color ? Object.freeze({ ...negativePaint, color: negativePaint.color }) : undefined,
       fillPaint: schemePaint(element), pointPaints: paints.length ? Object.fromEntries(paints) : undefined,
       fillColor: fillColor(element), pointColors: overrides.length ? Object.fromEntries(overrides) : undefined,
       index: number(valueOf(element,'idx')) ?? index,
       indices: elementChildren(pointCache(element),'pt').map(node => number(attribute(node,'idx')))
-        .filter(value => value !== undefined && Number.isSafeInteger(value) && value >= 0).sort((a,b) => (a ?? 0) - (b ?? 0)),
+        .filter((value): value is number => value !== undefined && Number.isSafeInteger(value) && value >= 0).sort((a,b) => a - b),
       labels: readLabels(labels),
       pointMarkers: markers.length ? Object.fromEntries(markers) : undefined,
       marker: marker && compact({ symbol:valueOf(marker,'symbol'), size:number(valueOf(marker,'size')) }),
@@ -199,8 +200,11 @@ export function readPptxChartAppearance(root: OoxmlXmlElement, area: OoxmlXmlEle
   const lineColor = attribute(firstChild(firstChild(line,'solidFill'),'srgbClr'),'val');
   const table = firstChild(area,'dTable');
   const hiddenTable = !table && retainedChartTable(area)?.table;
-  const tableFlags = (owner: OoxmlXmlElement) => Object.fromEntries(Object.entries(DATA_TABLE_FLAGS).map(([field,local]) =>
-    [field,Boolean(firstChild(owner,local) && (boolean(valueOf(owner,local)) ?? true))]));
+  const tableFlags = (owner: OoxmlXmlElement) => {
+    const enabled = (local: string) => Boolean(firstChild(owner,local) && (boolean(valueOf(owner,local)) ?? true));
+    return {horizontal:enabled(DATA_TABLE_FLAGS.horizontal), vertical:enabled(DATA_TABLE_FLAGS.vertical),
+      outline:enabled(DATA_TABLE_FLAGS.outline), keys:enabled(DATA_TABLE_FLAGS.keys)};
+  };
   const hiddenSeries = pptxFilteredSeriesIndices(plot);
   const activeGrid = (axis: OoxmlXmlElement | undefined,local: string) => {
     const node = firstChild(axis,local);
@@ -208,7 +212,7 @@ export function readPptxChartAppearance(root: OoxmlXmlElement, area: OoxmlXmlEle
   };
   const bars = firstChild(plot,'upDownBars');
   return Object.freeze(compact({
-    plot:plot.name.localName === 'barChart' ? 'column' : 'line', smooth:smooth(plot),
+    plot:plot.name.localName === 'barChart' ? 'column' as const : 'line' as const, smooth:smooth(plot),
     valueAxisId: valueOf(axes.value,'axId'),
     ...(axes.value ? { valueAxisHasScaling: Boolean(scaling) } : {}),
     areaColor:fillColor(root),plotColor:fillColor(area),areaPaint:schemePaint(root),plotPaint:schemePaint(area),
@@ -225,7 +229,7 @@ export function readPptxChartAppearance(root: OoxmlXmlElement, area: OoxmlXmlEle
     layout, style:styleChoice ? styleChoice.style : number(valueOf(root,'style')),
     filterIssue, canAddSeries:!filterIssue && Boolean(pptxSeriesCategories(plot)),
     alternateStyle:styleChoice?.alternateStyle,
-    titleTextPoints:titleSize! >= 100 && titleSize! <= 400000 ? titleSize! / 100 : undefined,
+    titleTextPoints:titleSize !== undefined && titleSize >= 100 && titleSize <= 400000 ? titleSize / 100 : undefined,
     canFilterSeries: canFilterPptxChartSeries(plot), ...(hiddenSeries.length ? { hiddenSeries } : {}),
     canSetStyle: !styleChoice || !!styleChoice.pair,
     axisTitles: compact({ category: axes.category && readChartTitle(firstChild(axes.category,'title')),

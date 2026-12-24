@@ -25,7 +25,7 @@ type PaperCommand =
 const placeholderTypes = new Set(['title', 'body', 'ctrTitle', 'subTitle', 'dt', 'sldNum', 'ftr', 'hdr', 'obj', 'chart',
   'tbl', 'clipArt', 'dgm', 'media', 'sldImg', 'pic']);
 
-export function editPptxAuxiliaryPaper(deck: PaperDeck, command: PaperCommand) {
+export function editPptxAuxiliaryPaper<T extends PaperDeck>(deck: T, command: PaperCommand) {
   if (command.kind === 'presentation.setHandoutPaper') return resizePaper(deck, command);
   const collection = deck.notesMasters.some(master => master.partPath === command.masterPartPath)
     ? 'notesMasters' : 'handoutMasters';
@@ -88,7 +88,7 @@ export function editPptxAuxiliaryPaper(deck: PaperDeck, command: PaperCommand) {
   };
 }
 
-function resizePaper(deck: PaperDeck, command: Extract<PaperCommand, { kind: 'presentation.setHandoutPaper' }>) {
+function resizePaper<T extends PaperDeck>(deck: T, command: Extract<PaperCommand, { kind: 'presentation.setHandoutPaper' }>) {
   if (![...deck.handoutMasters, ...deck.notesMasters].some(master => master.partPath === command.masterPartPath)) {
     throw new Error('PPTX handout master was not found: ' + command.masterPartPath);
   }

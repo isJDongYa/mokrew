@@ -1,10 +1,9 @@
 import { addPptxAstSlide } from '../ast/slideLifecycle.js';
-import type { parsePptxPresentationAst } from '../parser/presentation.js';
+import type { PresentationSnapshot, PresentationEdit } from '../presentationTypes.js';
 import { editPptxAstPictureSources } from './pictureSources.js';
 
 type Asset = { name:string; mimeType:string; dataBase64:string };
-type Command = { kind:string; slideId:string; images:Asset[] };
-type Ast = ReturnType<typeof parsePptxPresentationAst>;
+type Command = Pick<PresentationEdit, 'kind'|'slideId'|'images'>;
 const maxImages = 16;
 const maxPayload = 80 * 1024 * 1024;
 const mimeTypes = new Set(['image/png','image/jpeg','image/gif']);
@@ -17,9 +16,9 @@ function validateAsset(image: Asset): void {
   }
 }
 
-export function importPptxPictureSlides(ast: Ast, command: Command, sourceEntries: ReadonlyMap<string, Uint8Array>) {
-  const { images } = command;
-  if (!Array.isArray(images) || !images.length || images.length > maxImages) throw new RangeError('Select 1 to 16 pictures');
+export function importPptxPictureSlides(ast: PresentationSnapshot, command: Command, sourceEntries: ReadonlyMap<string, Uint8Array>) {
+  const images = command.images ?? [];
+  if (!Array.isArray(command.images) || !images.length || images.length > maxImages) throw new RangeError('Select 1 to 16 pictures');
   images.forEach(validateAsset);
   if (images.reduce((size,image) => size + image.dataBase64.length,0) > maxPayload) {
     throw new RangeError('The selected pictures exceed the presentation import limit');
@@ -34,7 +33,7 @@ export function importPptxPictureSlides(ast: Ast, command: Command, sourceEntrie
     const slide = addPptxAstSlide(current, { position: at + 1 + index, name, layoutPartPath: layout?.partPath });
     const picture = editPptxAstPictureSources(slide.ast, { kind: 'presentation.addImage', slideId: slide.inverse.slideId,
       name, mimeType, dataBase64, bounds, fitImage: true }, sourceEntries)!;
-    current = picture.ast as typeof picture.ast & Ast;
+    current = picture.ast;
     return [slide, picture];
   });
   return Object.freeze({ ast: current, changed: true, reportChangedParts: true,

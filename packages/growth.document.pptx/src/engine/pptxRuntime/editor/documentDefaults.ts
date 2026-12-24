@@ -25,8 +25,8 @@ function updateTableDefault(ast:Snapshot, id:string) {
   return Object.freeze({ ...tableStyles,defaultId:id,source:Object.freeze({partPath:source.partPath,root}) });
 }
 
-export function editDocumentDefaults(ast:Snapshot, command:Record<string,unknown>) {
-  const previous = ast.presentation;
+export function editDocumentDefaults<T extends Snapshot>(ast:T, command:{recentColors?: readonly string[]; defaultTableStyleId?: string; declaredConformance?: string | null}) {
+  const previous: T["presentation"] = ast.presentation;
   let recentColors = previous.recentColors, tableStyles = previous.tableStyles;
   let declaredConformance = previous.declaredConformance;
   const changed = [];

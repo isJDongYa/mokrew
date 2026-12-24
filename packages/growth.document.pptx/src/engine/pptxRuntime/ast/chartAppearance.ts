@@ -42,9 +42,9 @@ type LegendPosition = (typeof PPTX_CHART_LEGEND_POSITIONS)[number];
 type ChartLabels = Readonly<Partial<Record<(typeof PPTX_CHART_LABEL_FLAGS)[number], boolean>> & {
   separator?: string; position?: string; hidden?: boolean;
 }>;
-type ChartPointLabel = ChartLabels & Readonly<{ index: number; text?: string; textEditable?: boolean; layout?: ChartLayout;
-  numberFormat?: Readonly<{ code: string; sourceLinked?: boolean }> }>;
-type ChartThemePaint = Readonly<{ color?: string; scheme: string; transparency?: number;
+type ChartPointLabel = ChartLabels & Readonly<{ index?: number; text?: string; textEditable?: boolean; layout?: ChartLayout;
+  numberFormat?: Readonly<{ code?: string; sourceLinked?: boolean }> }>;
+type ChartThemePaint = Readonly<{ color?: string; scheme?: string; transparency?: number;
   schemeTransforms?: readonly { type: string; amount: number }[] }>;
 export type ChartTrend = Readonly<{ type:'linear'|'exp'|'movingAvg'; forward:number; period:number; equation:boolean }>;
 export type ChartErrors = Readonly<{ type:'stdErr'|'stdDev'|'percentage'|'fixedVal'; value:number; direction:'both'|'plus'|'minus' }>;

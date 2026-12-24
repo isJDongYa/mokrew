@@ -1,10 +1,9 @@
-import type { PptxPaperBounds, PptxPaperSize } from '../ast/auxiliaryPaper.js';
+import type { PptxPaperSize } from '../ast/auxiliaryPaper.js';
 
-type Drawing = Readonly<{ id: string; bounds?: PptxPaperBounds; transformExplicit?: boolean;
-  locks?: { noMove?: boolean; noResize?: boolean } }>;
+type Drawing = import('../presentationTypes.js').PresentationDrawing;
 type Plane = Readonly<{ partPath: string; elements: readonly Drawing[]; effectiveElements?: readonly Drawing[];
   directElements?: readonly Drawing[]; inheritedElements?: readonly Drawing[] }>;
-type Deck = Readonly<{ slideSize: PptxPaperSize; slides: readonly Plane[]; layouts: readonly Plane[]; masters: readonly Plane[] }>;
+type Deck = import('../presentationTypes.js').PresentationSnapshot['presentation'];
 
 // Change outer frames once. Group child coordinates, native font sizes, notes
 // paper and intrinsic artwork remain in their own original coordinate systems.
@@ -36,7 +35,7 @@ export function resizePptxFrames(deck: Deck, next: PptxPaperSize, mode: 'fit' | 
     mapped.set(shape, result);
     return result;
   }
-  const plane = (source: Plane) => {
+  const plane = <T extends Plane>(source: T) => {
     const elements = Object.freeze(source.elements.map(scale));
     if (elements.some((el,i) => el !== source.elements[i] && el.transformExplicit)) parts.push(source.partPath);
     return Object.freeze({ ...source, elements,

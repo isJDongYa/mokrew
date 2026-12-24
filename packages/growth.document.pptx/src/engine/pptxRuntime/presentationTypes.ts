@@ -88,6 +88,10 @@ type ChartSeriesInput = {
 
 // Internal editing helpers also accept the payload after dispatch has consumed the command kind.
 export type PresentationEdit = import('./ast/tableStructure.js').TableGridMarkup & {
+  recentColors?: readonly string[];
+  defaultTableStyleId?: string;
+  declaredConformance?: string | null;
+  images?: readonly {name:string; mimeType:string; dataBase64:string}[];
   readonly kind?: string;
   slideId?: string;
   shapeId?: string;
@@ -454,21 +458,29 @@ export type PresentationRow = Omit<NonNullable<DrawingParts['rows']>[number], 'c
   readonly cells: readonly PresentationCell[];
 };
 type InsertedAttachment = ReturnType<typeof import('./ast/attachmentCreation.js').createPptxAttachmentShape>;
+type WorkbookObject = NonNullable<DrawingParts['embeddedObject']> | InsertedAttachment['embeddedObject'];
+type PendingWorkbookObject = Omit<WorkbookObject,'fallback'> & {
+  pendingWorkbook: true;
+  fallback: Omit<NonNullable<WorkbookObject['fallback']>, 'pictureSources' | 'resourceId'> & {
+    resourceId: string;
+    pictureSources: Partial<NonNullable<DrawingParts['pictureSources']>>;
+  };
+};
 type DiagramProjection = NonNullable<DrawingParts['diagram']>;
 type DiagramAppearance = Readonly<{
   layout?: string; palette?: string; reset?: boolean; direction?: string;
 }>;
 export type PresentationDrawing = DrawingTransform & NativeDrawingProperties & {
-  readonly chartAppearance?: DrawingParts['chartAppearance'] | ReturnType<typeof import('./ast/chartInsertion.js').createPptxChartDrawing>['chartAppearance'];
+  readonly chartAppearance?: DrawingParts['chartAppearance'] | import('./ast/chartAppearance.js').PptxChartAppearance | ReturnType<typeof import('./ast/chartInsertion.js').createPptxChartDrawing>['chartAppearance'];
+  readonly line?: Partial<NonNullable<DrawingParts['line']>> | null;
+  readonly drawing3dMarkup?: Partial<NonNullable<DrawingParts['drawing3dMarkup']>>;
   readonly childBounds?: DrawingTransform['bounds'];
   readonly mediaCaptions?: readonly Partial<NonNullable<DrawingParts['mediaCaptions']>[number]>[];
   readonly pictureSources?: Partial<NonNullable<DrawingParts['pictureSources']>>;
-  readonly embeddedObject?: DrawingParts['embeddedObject'] | InsertedAttachment['embeddedObject'];
+  readonly embeddedObject?: WorkbookObject | PendingWorkbookObject;
   readonly diagram?: Omit<DiagramProjection, 'appearance'> & { readOnlyReason?: string; appearance: DiagramAppearance };
   readonly diagramMarkup?: import('./presentation/diagramModel.js').DiagramMarkup;
-  readonly drawingExtensionChanges?: readonly (import('./ast/drawingExtensions.js').DrawingExtension & {
-    operation: 'show' | 'hide' | 'remove'; legacySignatureId?: boolean;
-  })[];
+  readonly drawingExtensionChanges?: readonly import('./ast/drawingExtensions.js').DrawingExtensionChange[];
   readonly rows?: readonly PresentationRow[];
   readonly effects?: readonly (NonNullable<DrawingParts['effects']>[number] |
     {type: 'softEdge'; radius: number})[];
@@ -506,7 +518,7 @@ type Notes = Extract<ParsedSlide['notes'], { partPath: string }>;
 type PresentationNotes = Pick<ParsedSlide['notes'], 'partPath' | 'text' | 'elements' | 'inheritedElements'> &
   Partial<Omit<Notes, 'partPath' | 'text' | 'elements' | 'inheritedElements'>> & {
     readonly themeSource?: import('./presentation/presentationModel.js').DesignPart['themeSource'];
-    readonly paragraphs?: readonly import('./presentation/drawingModel.js').PresentationParagraph[];
+    readonly paragraphs?: readonly (import('./presentation/drawingModel.js').PresentationParagraph | (EditParagraph & {text:string}))[];
     readonly paragraphOrigins?: readonly (number | null)[];
   };
 type LegacyComment = ParsedSlide['comments'][number];

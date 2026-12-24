@@ -533,8 +533,12 @@ type ProjectionKeys<T> = T extends object ? keyof T : never;
 type ProjectionValue<T, Key extends PropertyKey> = T extends object ? Key extends keyof T ? T[Key] : never : never;
 type NativeDrawingKey = Exclude<ProjectionKeys<DrawingProjection>, 'id' | 'type' | 'children' | 'placeholder' | 'bounds' |
   'textBody' | 'transformExplicit' | 'rotation' | 'flipHorizontal' | 'flipVertical'>;
-export type NativeDrawingProperties = {readonly plots?: ProjectionValue<ReturnType<typeof parseChart>,'plots'>} & {
-  readonly [K in Exclude<NativeDrawingKey, 'rows' | 'chartAppearance' | 'diagram' | 'diagramMarkup' | 'embeddedObject' | 'effects' | 'pictureSources' | 'mediaCaptions'>]?: ProjectionValue<DrawingProjection, K>;
+export type NativeDrawingProperties = {
+  readonly plots?: readonly Readonly<{type:string; axisIds: readonly string[]; series: readonly import('../editor/chartSeries.js').Series[];
+    editableValues?: boolean; direction?: string}>[];
+  readonly series?: readonly (import('../editor/chartSeries.js').Series | NonNullable<DrawingParts['series']>[number])[];
+} & {
+  readonly [K in Exclude<NativeDrawingKey, 'drawing3dMarkup' | 'line' | 'series' | 'plots' | 'rows' | 'chartAppearance' | 'diagram' | 'diagramMarkup' | 'embeddedObject' | 'effects' | 'pictureSources' | 'mediaCaptions'>]?: ProjectionValue<DrawingProjection, K>;
 };
 export type DrawingParts = {
   readonly [K in NativeDrawingKey]?: ProjectionValue<DrawingProjection, K>;
@@ -1867,10 +1871,12 @@ function parseChart(entries: OoxmlArchiveEntries, partPath: string, packageModel
     return Object.freeze({
       type: chartTypeName(plot.name.localName),
       ...(attribute(firstChild(plot,'barDir'),'val') === 'bar' ? { direction:'bar' } : {}),
-      axisIds: Object.freeze(elementChildren(plot, 'axId').map(node => attribute(node, 'val')).filter(Boolean)),
+      axisIds: Object.freeze(elementChildren(plot, 'axId').map(node => attribute(node, 'val')).filter((id):id is string => Boolean(id))),
       series: list, ...(editableValues ? {editableValues:true} : {}),
     });
   });
+  const plotDetails: {plots?: readonly (typeof plots)[number][]; plotAxisIds?: readonly string[]} =
+    plots.length > 1 ? { plots: Object.freeze(plots) } : plots[0]?.axisIds.length ? { plotAxisIds: plots[0].axisIds } : {};
   const axes = readPptxChartAxes(plotArea);
   const userShapes = packageModel && root && readPptxChartUserShapes(entries, packageModel, partPath, root);
   const titleNode = firstChild(firstChild(root, 'chart'), 'title');
@@ -1926,8 +1932,7 @@ function parseChart(entries: OoxmlArchiveEntries, partPath: string, packageModel
     ...(compatibility ? { compatibility } : {}),
     ...(axes.length ? { axes } : {}),
     ...(userShapes ? { userShapes } : {}),
-    ...(plots.length > 1 ? { plots: Object.freeze(plots) } :
-      plots[0]?.axisIds.length ? { plotAxisIds: plots[0].axisIds } : {}),
+    ...plotDetails,
     canChangeChartType: !filterIssue && Boolean(editablePptxPlotType(plotArea)),
     title: chartText(titleNode),
     ...(titleFormula ? { titleFormula } : {}),

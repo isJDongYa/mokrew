@@ -6,7 +6,7 @@ import { extensionSites, type DrawingExtension, type DrawingNode } from '../ast/
 import { drawingPartSites, inkActionSites, inkContextSites } from '../ast/drawingContent.js';
 import { root, firstDescendant, requiredShape, slideEditContext, insertBeforeNamedChildren, removeNode, pairedModelDrawing, elementChildrenInNamespace, firstChildInNamespace } from '../presentation/editorXmlSupport.js';
 
-type Edit = DrawingExtension & { operation:'show'|'hide'|'remove'; legacySignatureId?:boolean };
+type Edit = import('../ast/drawingExtensions.js').DrawingExtensionChange;
 const order=['fill','line','effects','scene','format'];
 const successors=['ln','effectLst','effectDag','scene3d','sp3d','extLst'];
 
@@ -35,7 +35,7 @@ export function writeDrawingExtensions(entries: Map<string,Uint8Array>, slideId:
   let writeSlide=false;
   for (const change of edits) {
     const { summary, operation }=change;
-    if (change.partPath && operation==='remove' && ['traceGroup','chartDrawing'].includes(summary.host)) {
+    if ('uri' in summary && 'partPath' in change && change.partPath && operation==='remove' && ['traceGroup','chartDrawing'].includes(summary.host)) {
       const syntax=parseOoxmlXml(readArchiveText(entries,change.partPath),change.partPath);
       const sites=summary.host==='traceGroup'?inkContextSites(root(syntax) as DrawingNode):drawingPartSites(root(syntax) as DrawingNode,true);
       removeSite(sites,summary);
@@ -64,11 +64,12 @@ export function writeDrawingExtensions(entries: Map<string,Uint8Array>, slideId:
       if (!matches[0]!.ext.children.some((node)=>node.kind==='element')) removeNode(list,matches[0]!.ext as OoxmlXmlNode);
       continue;
     }
+    if (summary.host === 'embedAnim') throw new Error('Invalid PPTX model extension');
     const matches=extensionSites(drawing as DrawingNode).filter(({host,kind,uri})=>summary.host===host && summary.kind===kind && summary.uri===uri);
     const site=matches[0];
     if (!site || matches.length!==1) throw new Error('Cannot locate the authored PPTX extension');
     const { owner, list, ext, marker, rule, a }=site;
-    if (operation==='remove' && change.legacySignatureId && summary.kind==='signatureLine') {
+    if (operation==='remove' && ('legacySignatureId' in change && change.legacySignatureId) && summary.kind==='signatureLine') {
       marker.attributes=marker.attributes.filter(item=>item.name.localName!=='id' ||
         item.name.namespaceUri!=='http://schemas.microsoft.com/office/thememl/2012/main');
       continue;

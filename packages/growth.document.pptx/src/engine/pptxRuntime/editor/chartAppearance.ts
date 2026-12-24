@@ -1,4 +1,3 @@
-import type { PptxChartLabelExtensions } from '../ast/chartSources.js';
 import { pptxChartTypes, pptxChartRestriction, pptxChartPreview } from '@mokrew/pptx-shared/pptx-chart-types';
 import {
   canUsePptxLogScale, newPptxChartSeriesFilter, validChartStyle, PPTX_CHART_DATA_TABLE_FLAGS, PPTX_CHART_LABEL_FLAGS, PPTX_CHART_LEGEND_POSITIONS,
@@ -15,17 +14,17 @@ import { chartAxisIdRepair, validChartAxisId } from '../ast/chartAxisIds.js';
 type ChartDrawing = Readonly<{
   type: string;
   chartType: string;
-  plotOptions?: Readonly<Record<string,unknown>>;
+  plotOptions?: import('../presentationTypes.js').PresentationDrawing['plotOptions'];
   title?: string;
   titleFormula?: string;
   canChangeChartType?: boolean;
-  compatibility?: Readonly<{ values: readonly Readonly<{ path: string }>[]; legacyDrawing?: unknown }>;
+  compatibility?: import('../presentationTypes.js').PresentationDrawing['compatibility'];
   chartAppearance?: PptxChartAppearance;
   seriesFilter?: PptxChartSeriesFilter;
-  plots?: readonly { axisIds: readonly string[]; series: ChartDrawing['series'] }[];
+  plots?: import('../presentationTypes.js').PresentationDrawing['plots'];
   axes?: readonly PptxChartValueAxis[];
   plotAxisIds?: readonly string[];
-  series: readonly Readonly<{ index?: number; labelExtensions?:PptxChartLabelExtensions; values: readonly (number | string)[] }>[];
+  series: readonly import('./chartSeries.js').Series[];
 }>;
 
 export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxChartAppearanceCommand, themeColors: Readonly<Record<string,string>> = {}) {

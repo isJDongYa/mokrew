@@ -62,7 +62,7 @@ export function createPptxChartDrawing(insertion: PptxChartInsertion) {
   });
   const simple = chartType === 'bar' && seed.direction !== 'bar' || chartType === 'line';
   const convertible = simple && !options.marker && options.grouping === (chartType === 'bar' ? 'clustered' : 'standard');
-  const appearance = !simple ? undefined : Object.freeze({
+  const appearance: import('./chartAppearance.js').PptxChartAppearance | undefined = !simple ? undefined : Object.freeze({
     plot: chartType === 'bar' ? 'column' : 'line', valueAxisId: '100002', valueAxisHasScaling: true,
     titlePresent: true, titleEditable: true,
     canAddSeries: seed.series.length === 1 && (chartType === 'bar' ? options.grouping === 'clustered' : options.grouping === 'standard'), canSetStyle: true, canFilterSeries: !seed.strict && seed.series.length > 1,

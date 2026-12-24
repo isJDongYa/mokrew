@@ -5,9 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
 import { parseDrawing3d } from '../presentation/drawingModel.js';
 import { firstChildInNamespace, insertBeforeNamedChildren, removeNode, validateColor } from '../presentation/editorXmlSupport.js';
-type Syntax = Parameters<typeof freezePptxTextMarkup>[0];
-type OoxmlElement = { kind: string; name: ReturnType<typeof ooxmlName>;
-  attributes: { name: ReturnType<typeof ooxmlName>; value: string }[]; children: Syntax[] };
+type OoxmlElement = OoxmlXmlElement;
 
 const materials = new Set('legacyMatte legacyPlastic legacyMetal legacyWireframe matte plastic metal warmMatte translucentPowder powder dkEdge softEdge clear flat softmetal'.split(' '));
 const bevels = new Set('relaxedInset circle slope cross angle softRound convex coolSlant divot riblet hardEdge artDeco'.split(' '));
