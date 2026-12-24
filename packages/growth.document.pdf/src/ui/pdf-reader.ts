@@ -1,4 +1,4 @@
-import { type PdfPlacement, type PdfImageCrop } from './pdf-edit.js';
+import { type PdfOperation, type PdfPlacement, type PdfImageCrop } from './pdf-edit.js';
 import { shape, list as listOf } from '@mokrew/contracts/response-checks';
 import { setOptionalField, omitUndefined, optionalField, object, itemAt, finite, isList, isObject, numbers } from '@mokrew/contracts/field-values';
 import { isBox, isGlyphRun, isMatrix, isPair, isQuad } from '@mokrew/contracts/pdf-values';
@@ -13,7 +13,7 @@ import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { navigationItem } from '@mokrew/document/ui/office-workbench';
-import { mountPdfBookmarkPane } from './pdf-bookmark-pane.js';
+import { mountPdfBookmarkPane, pdfBookmarks, pdfViewTarget, type BookmarkOperation, type PdfBookmark } from './pdf-bookmark-pane.js';
 import { pdfCommentPopups } from './pdf-comment-popups.js';
 import { pdfReviewStates } from './pdf-review-panel.js';
 import { pdfAnnotationTransformHandle, pdfImageContains, pdfImagePlacementMatrix, pdfImageTransformHandle, pdfWidgetBox } from './pdf-selection-transform.js';
@@ -80,6 +80,7 @@ type Page = {
   imagePreviews?: Map<string,string>;
 };
 type PageRow = { node: HTMLElement; members: Page[]; top: number; spacer?: HTMLElement };
+type NavigationEdit = BookmarkOperation | Extract<PdfOperation, {operation:'addNamedDestination'|'updateNamedDestination'|'deleteNamedDestination'}>;
 type Options = {
   snapshot: Fields;
   restore?: PdfViewLocation;
@@ -96,7 +97,7 @@ type Options = {
   tool?: () => PdfCanvasTool;
   textOnly?: () => boolean;
   navigation?: HTMLElement;
-  bookmarks?: { pane:HTMLElement; expanded:Map<string,boolean>; edit?:(edit:Fields)=>Promise<void> };
+  bookmarks?: { pane:HTMLElement; expanded:Map<string,boolean>; edit?:(edit:NavigationEdit)=>Promise<void> };
   commentPopups?: Map<string,boolean>;
   selectThumbnail?: (page: number, event: MouseEvent) => boolean;
   ready?: (page: number, projection: Fields) => void;
@@ -555,7 +556,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     label.textContent = labels.get(current) || String(current);
     pager.modes.before(label);
   }
-  const bookmarks = list(snapshot.outline);
+  const bookmarks = pdfBookmarks(snapshot.outline);
   function captureDestination() {
     const {page,offset}=readingAnchor(),slot=itemAt(slots, page-1);
     const paper=slot.stage.getBoundingClientRect();
@@ -571,12 +572,12 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     if(!(event.currentTarget instanceof HTMLElement))return;
     app.popups.menu(event.currentTarget, outlines(bookmarks));
   }, 'book-open'));
-  const named = list(snapshot.namedDestinations);
+  const named = list(snapshot.namedDestinations).map(item=>({...pdfViewTarget(item),name:stringValue(item.name)}));
   const editDestination=options.bookmarks?.edit;
   if (named.length || editDestination) navTools.append(button(local(['命名目标', 'Named destinations']), event => {
     if(!(event.currentTarget instanceof HTMLElement))return;
     const anchor=event.currentTarget.getBoundingClientRect();
-    const destinations=named.map(item=>({value:stringValue(item.name),label:stringValue(item.name)}));
+    const destinations=named.map(item=>({value:item.name,label:item.name}));
     const manage=(action:'add'|'move'|'rename'|'remove')=>{
       if (!editDestination) return;
       const {pageNumber,view:{x,y,zoom}}=captureDestination();
@@ -586,7 +587,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
           value:destinations[0]?.value ?? '',options:destinations}]),
         ...(action==='add' || action==='rename' ? [{id:'name',label:local(['目标名称','Destination name']),value:''}] : []),
       ],values=>{
-        const name=values.name?.trim(),destinationName=values.target;
+        const name=values.name?.trim() ?? '',destinationName=values.target ?? '';
         if (action==='add' || action==='rename') {
           if (!name || destinations.some(item=>item.value===name)) throw new Error(local(['请输入未使用的名称。','Enter an unused name.']));
         }
@@ -602,7 +603,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         {label:local(['重命名目标','Rename destination']),disabled:!named.length,run:()=>manage('rename')},
         {label:local(['删除命名目标','Delete named destination']),disabled:!named.length,run:()=>manage('remove')},
       ]:[]),
-      ...named.map(item=>({label:stringValue(item.name),disabled:!item.pageNumber,run:()=>follow(item)})),
+      ...named.map(item=>({label:item.name,disabled:!item.pageNumber,run:()=>follow(item)})),
     ]);
   }, 'signpost'));
   const restrictedReading=object(snapshot.pdfAccess).copy===false;
@@ -1129,12 +1130,12 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     });
   }
 
-  function outlines(items: Fields[]): MenuAction[] {
+  function outlines(items: PdfBookmark[]): MenuAction[] {
     return items.map(item => {
-      const children = outlines(list(item.items));
+      const children = outlines(item.items);
       const run = () => follow(item);
       return {
-        label: stringValue(item.title) || local(['书签', 'Bookmark']),
+        label: item.title || local(['书签', 'Bookmark']),
         disabled: !(value(item.pageNumber)>0 && value(item.pageNumber)<=slots.length) && !children.length,
         ...(item.pageNumber===current ? {icon:'check'} : {}),
         run,
@@ -1172,13 +1173,13 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     }
     resize(target);
   }
-  function follow(target: Fields, rememberLocation = true): void {
+  function follow(target: ReturnType<typeof pdfViewTarget>, rememberLocation = true): void {
     const page = slots[value(target.pageNumber) - 1];
     if (!page) return;
     const prior = location();
     if (rememberLocation) pushHistory(prior);
-    const args = isList(target.parameters) ? target.parameters : [];
-    const fit = stringValue(target.fit);
+    const args = target.parameters ?? [];
+    const fit = target.fit;
     let offset = 0;
     let horizontal: number | undefined;
     const [left, , , top] = pageBox(page);
@@ -1543,7 +1544,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     }
     if (!options.editing) for (const item of list(page.annotations)) {
       if (item.subtype==='3D') mountClassicModel(slot,item);
-      const target = object(item.destination);
+      const target = pdfViewTarget(item.destination);
       const box = item.rect;
       const action = object(item.action);
       const url = action.type === 'URI' ? safePdfLink(action.uri, action.baseUri) : undefined;
@@ -3972,7 +3973,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
   frame = requestAnimationFrame(() => {
     if (signal.aborted) return;
     mounted = true;
-    const openTarget = object(snapshot.openDestination);
+    const openTarget = pdfViewTarget(snapshot.openDestination);
     if (!options.restore && stored.page === undefined && slots[value(openTarget.pageNumber) - 1]) follow(openTarget, false);
     else resize(readingAnchor());
     resizeObserver.observe(viewport);
