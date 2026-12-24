@@ -93,7 +93,7 @@ export interface CalculationOptions {
     snapshot?:boolean;
     skipDataTables?:boolean;
     preserveUnavailable?:boolean;
-    unavailableCache?:(key:string,cell:CalculationCell)=>CellContent|undefined;
+    unavailableCache?:(key:string,cell:CalculationCell,reason:Reason)=>CellContent|undefined;
     observeCalculation?:(event:Observation)=>void;
     onProgress?:(event:{phase:string; completed:number; total?:number})=>void;
     clock?:{now:()=>Date};

@@ -681,7 +681,7 @@ function readCalculatedCell(key: string, context: CalculationContext): FormulaVa
             context.unavailable.add(member.key);
         }
         if (context.preserveUnavailable) {
-            const cache = context.unavailableCache?.(key, formula.cell) ?? formula.cell.content;
+            const cache = context.unavailableCache?.(key, formula.cell, reason) ?? formula.cell.content;
             result = contentValue(cache, context.sharedStrings, xlsxCalendarSystem(context.workbook));
             context.unavailableCubeInputs?.add(result);
         }

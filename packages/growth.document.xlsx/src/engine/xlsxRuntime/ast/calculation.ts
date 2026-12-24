@@ -2,6 +2,7 @@ import type { BindingPlan, CalculationCell, CalculationSheet, FormulaValue } fro
 import type { RecalculationOptions, RecalculationSelection } from './pagedWorkbook.js';
 import type { BoundWorksheet, FormulaCacheEdit, GridEdit, PreviewCell, SpreadsheetSnapshot, ToolCell, XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
 import { lostDynamicSection, restoreDynamicBinding } from '../compatibility/source.js';
+import { localCubeFunctions } from '../spreadsheet/localCubeFormula.js';
 import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
 import { calculatedDisplayImage, displayImagePreview } from '../compatibility/displayImages.js';
 import { independentPages, recalculatePages } from './pagedWorkbook.js';
@@ -131,19 +132,20 @@ export function recalculateXlsxAst(ast: SpreadsheetSnapshot, selection: Recalcul
     })});
   }
   const pending = new Map<string, FormulaCacheEdit>(ast.formulaCacheEdits.map((edit) => [edit.sheetId + '!' + edit.reference, edit]));
-  const originalCache = (key: string, cell: ToolCell) => {
-    const edit = pending.get(key);
-    return edit && sourceCache(key, cell, edit);
-  };
+  const sourceFallbacks = new Map<string, CacheSource>();
   const calculation = calculateXlsxModel(ast.workbook, inputWorksheets, ast.sharedStrings, {
     ...options, ...selection, preserveUnavailable: true, numberFormatRanges: ast.numberFormatRanges,
-    unavailableCache(key,cell) {
+    unavailableCache(key, cell, reason) {
+      // A local cube and its dependents retain the last calculated value while the
+      // source is unavailable. The original file may contain only a placeholder.
+      if (ast.workbook.localCubes?.length && reason.name && localCubeFunctions.has(reason.name)) return;
       const item = pending.get(key);
       const saved = item?.sourceCache;
       if (!saved || saved.key!==key || saved.formula!==cell.formula || item.fieldError || cell.formulaMembership ||
           cell.metadata || cell.displayImage || cell.valueMetadataIndex!==undefined ||
           cell.content?.kind==='error' && cell.content.fallbackCode ||
           'cellMetadataIndex' in cell && cell.cellMetadataIndex!==undefined) return;
+      sourceFallbacks.set(key, saved);
       return saved.content;
     },
     bindingPlan: plan, captureBindings: (next) => { plan = next; },
@@ -202,7 +204,7 @@ export function recalculateXlsxAst(ast: SpreadsheetSnapshot, selection: Recalcul
       if (!follower && !dynamicRange && !targets.has(key)) continue;
       const nodeId = `xlsx:cell:${sheetId}:${cell.reference}`;
       if (!follower && !dynamicRange && unavailable.has(key)) {
-        const saved = originalCache(key, cell);
+        const saved = sourceFallbacks.get(key);
         if (saved) {
           // Discard just this overlay. The compiler can keep the original
           // value, storage type and lexical form in the source part.
