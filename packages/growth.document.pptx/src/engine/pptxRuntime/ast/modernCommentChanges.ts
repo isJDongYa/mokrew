@@ -1,10 +1,10 @@
-import type { PresentationEdit } from '../presentationTypes.js';
+import type { ModernCommentEdit, CommentAnchor as Anchor } from '../presentation/modernComments.js';
 import { copiedPptxCommentId } from '../presentation/modernCommentCopies.js';
 
-type CommentFields = NonNullable<PresentationEdit['fields']>;
-type Anchor = NonNullable<CommentFields['anchor']>;
 type Target = Extract<Anchor, { targets: readonly object[] }>['targets'][number];
 
+export function copyPptxModernCommentAnchor(anchor: Anchor, sourceSlideId: string, copySlideId: string, creationId: number | undefined): Anchor;
+export function copyPptxModernCommentAnchor(anchor: Anchor | undefined, sourceSlideId: string, copySlideId: string, creationId: number | undefined): Anchor | undefined;
 export function copyPptxModernCommentAnchor(anchor: Anchor | undefined, sourceSlideId: string, copySlideId: string, creationId: number | undefined) {
   const copy = (target: Target): Target => 'slideId' in target && target.slideId === sourceSlideId ? Object.freeze({
     ...target, slideId: copySlideId,
@@ -17,21 +17,22 @@ export function copyPptxModernCommentAnchor(anchor: Anchor | undefined, sourceSl
   }) : copy(anchor);
 }
 
-export function copyPptxModernCommentChanges(changes: readonly PresentationEdit[], sourceSlideId: string, copySlideId: string, creationId: number | undefined) {
+export function copyPptxModernCommentChanges(changes: readonly ModernCommentEdit[], sourceSlideId: string, copySlideId: string, creationId: number | undefined) {
   const copyId = (value: string) => copiedPptxCommentId(value, copySlideId);
-  const copyAnchor = (fields: CommentFields) => !fields.anchor ? fields : {
-    ...fields, anchor: copyPptxModernCommentAnchor(fields.anchor, sourceSlideId, copySlideId, creationId),
-  };
-  return Object.freeze((changes ?? []).filter(({ slideId }) => slideId === sourceSlideId).map((change) => {
-    const { kind, commentId, replyId, node, fields } = change;
-    const copy: PresentationEdit = { ...change, slideId: copySlideId };
-    if (commentId !== undefined) copy.commentId = copyId(commentId);
-    if (replyId !== undefined) copy.replyId = copyId(replyId);
-    if (kind === 'insertThread' || kind === 'insertReply') {
-      if (!node?.id) throw new Error('PPTX copied comment node is missing its ID');
-      copy.node = Object.freeze({ ...copyAnchor(node), id: copyId(node.id) });
+  const copyAnchor = (anchor: Anchor) => copyPptxModernCommentAnchor(anchor, sourceSlideId, copySlideId, creationId);
+  return Object.freeze(changes.filter(({ slideId }) => slideId === sourceSlideId).map((change): ModernCommentEdit => {
+    if (change.kind === 'insertThread') {
+      const node = Object.freeze({ ...change.node, id: copyId(change.node.id), anchor: copyAnchor(change.node.anchor) });
+      return Object.freeze({ ...change, slideId: copySlideId, node });
     }
-    if (fields) copy.fields = Object.freeze(copyAnchor(fields));
-    return Object.freeze(copy);
+    const target = { slideId: copySlideId, commentId: copyId(change.commentId),
+      ...(change.replyId !== undefined ? { replyId: copyId(change.replyId) } : {}) };
+    if (change.kind === 'insertReply') {
+      return Object.freeze({ ...change, ...target, node: Object.freeze({ ...change.node, id: copyId(change.node.id) }) });
+    }
+    if (change.kind === 'update' && change.fields.anchor) {
+      return Object.freeze({ ...change, ...target, fields: Object.freeze({ ...change.fields, anchor: copyAnchor(change.fields.anchor) }) });
+    }
+    return Object.freeze({ ...change, ...target });
   }));
 }

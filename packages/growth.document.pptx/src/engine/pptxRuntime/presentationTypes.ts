@@ -511,6 +511,16 @@ type PresentationNotes = Pick<ParsedSlide['notes'], 'partPath' | 'text' | 'eleme
   };
 type LegacyComment = ParsedSlide['comments'][number];
 type ModernComment = ParsedSlide['modernComments'][number];
+type ParsedReaction = ModernComment['reactions'][number];
+type Reaction = Omit<ParsedReaction, 'authorInitials'> & Partial<Pick<ParsedReaction, 'authorInitials'>>;
+type ParsedReply = ModernComment['replies'][number];
+type Reply = Omit<ParsedReply, 'authorInitials' | 'text' | 'reactions'> & Partial<Pick<ParsedReply, 'authorInitials' | 'text'>> & {
+  readonly reactions: readonly Reaction[];
+};
+type CommentThread = Reply & Partial<Omit<ModernComment, keyof Reply | 'replies' | 'assignedAuthors'>> & {
+  readonly assignedAuthors?: readonly (Omit<NonNullable<ModernComment['assignedAuthors'][number]>, 'partPath'> & {partPath?: string} | undefined)[];
+  readonly replies: readonly Reply[];
+};
 type Background = ParsedSlide['background'] | Readonly<{
   kind: 'properties';
   fill: import('./ast/pictureFills.js').ShapePictureFill |
@@ -525,7 +535,7 @@ export type PresentationSlide = Partial<Omit<ParsedSlide, EditableSlideFields>> 
     readonly directBackground?: Background;
     readonly notes: PresentationNotes;
     readonly comments: readonly (Partial<LegacyComment> & Pick<LegacyComment, 'id' | 'meta' | 'text'>)[];
-    readonly modernComments: readonly (Partial<ModernComment> & Pick<ModernComment, 'id' | 'meta' | 'replies'>)[];
+    readonly modernComments: readonly CommentThread[];
   };
 
 export type PresentationTextLink = {
@@ -656,7 +666,7 @@ export interface PresentationSnapshot extends ResourceSnapshot, SourceSnapshot, 
     masters?:readonly {id:number;relationshipId:string}[]; slides?:readonly {id:string;relationshipId:string}[];
     notesMaster?:{relationshipId:string}; relationshipAttributes?:string; presentationPart?:string; })[];
   readonly commentEdits: readonly PresentationEdit[];
-  readonly modernCommentEdits: readonly PresentationEdit[];
+  readonly modernCommentEdits: readonly import('./presentation/modernComments.js').ModernCommentEdit[];
   readonly tableEdits: readonly PresentationEdit[];
   readonly chartDataEdits: readonly ChartDataEdit[];
   readonly drawingEffectEdits?: readonly DrawingEffectEdit[];
