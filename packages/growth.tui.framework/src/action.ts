@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { KeyEvent } from './key.js';
 import type { OperationMode } from './operation-mode.js';
 
@@ -84,7 +85,7 @@ export class ModeActionMap {
     if (event.kind !== 'key') return null;
     const key = normalizeActionKey(event);
     for (let index = this.layers.length - 1; index >= 0; index -= 1) {
-      const layer = this.layers[index]!;
+      const layer = itemAt(this.layers, index);
       if (layer.enabled && !layer.enabled(context)) continue;
       const binding = layer.bindings.find((entry) => (
         entry.mode === mode

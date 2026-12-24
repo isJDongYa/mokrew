@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 export interface VirtualListItem {
   id: string;
   height: number;
@@ -161,17 +162,15 @@ export class LineViewport<T> {
     let high = this.range.length;
     while (low < high) {
       const mid = (low + high) >>> 1;
-      if (this.range[mid]!.end <= from) low = mid + 1;
+      if (itemAt(this.range, mid).end <= from) low = mid + 1;
       else high = mid;
     }
     const visible: T[] = [];
     for (let index = low; index < this.range.length; index += 1) {
-      const { lines, end: blockEnd } = this.range[index]!;
+      const { lines, end: blockEnd } = itemAt(this.range, index);
       const blockStart = blockEnd - lines.length;
       if (blockStart >= to) break;
-      for (let at = Math.max(0, from - blockStart); at < Math.min(lines.length, to - blockStart); at += 1) {
-        visible.push(lines[at]!);
-      }
+      for (const line of lines.slice(Math.max(0, from - blockStart), to - blockStart)) visible.push(line);
     }
     return visible;
   }

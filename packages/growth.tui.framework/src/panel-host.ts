@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { insetRect, type Rect } from './geometry.js';
 
 export interface PanelDefinition {
@@ -85,7 +86,7 @@ export class PanelHost {
 
     const currentIndex = Math.max(0, visible.findIndex((panel) => panel.id === this.activePanelId));
     const nextIndex = (currentIndex + delta + visible.length) % visible.length;
-    const next = visible[nextIndex]!;
+    const next = itemAt(visible, nextIndex);
     this.activePanelId = next.id;
     return clonePanel(next);
   }

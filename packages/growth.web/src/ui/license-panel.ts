@@ -1,4 +1,4 @@
-import { finite, isList, isObject, strings } from '@mokrew/contracts/field-values';
+import { itemAt, finite, isList, isObject, strings } from '@mokrew/contracts/field-values';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 import type { Panel } from './panels.js';
@@ -133,7 +133,7 @@ export function createLicensePanel(app:Workbench, body:HTMLElement):Panel {
     }
     reader.scrollTop = 0;
     reader.lang = language.disabled ? '' : language.value;
-    reader.setAttribute('aria-label',documents.selectedOptions[0]!.text);
+    reader.setAttribute('aria-label',itemAt(documents.selectedOptions, 0).text);
     if (growth) return;
     save.href = '/license/'+key;
     save.download = 'Mokrew-'+key+(['source','components','sbom'].includes(key) ? '.json' : '.txt');

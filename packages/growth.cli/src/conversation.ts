@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isMessageReceipt, isReceipt, isSessionGoal } from '@mokrew/contracts/action-results';
 import { choice, finite, flag, nullable, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
 import { readSnapshot } from '@mokrew/workbench/action-results';
@@ -156,7 +157,7 @@ function liveDisplay(controller: AbortController, json: boolean) {
   const onKey = (key: Buffer | string) => {
     const bytes = Buffer.isBuffer(key) ? key : Buffer.from(key);
     if (bytes.includes(3) || (bytes.length === 1 && (bytes[0] === 27 || bytes[0] === 4))) controller.abort();
-    else if (prompt && /^[ynts]\r?$/iu.test(bytes.toString())) prompt.input(bytes.toString()[0]!.toLowerCase());
+    else if (prompt && /^[ynts]\r?$/iu.test(bytes.toString())) prompt.input(itemAt(bytes.toString(), 0).toLowerCase());
   };
   if (keyboard) {
     input.setRawMode(true);

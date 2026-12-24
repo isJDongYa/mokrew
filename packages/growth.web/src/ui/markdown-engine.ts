@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { toHtml } from 'hast-util-to-html';
 import type { Extension as FromMarkdownExtension } from 'mdast-util-from-markdown';
 import { decodeString } from 'micromark-util-decode-string';
@@ -155,7 +156,7 @@ function prepareMath(node: RootContent, source: string): RootContent {
   if (brackets) {
     const prefix = source.slice(source.lastIndexOf('\n', start - 1) + 1, start);
     const quoteDepth = prefix.match(/>/gu)?.length ?? 0;
-    const expression = quoteDepth ? brackets[1]!.replace(new RegExp('^(?: {0,3}>[ \\t]?){' + quoteDepth + '}', 'gmu'), '') : brackets[1]!;
+    const expression = quoteDepth ? itemAt(brackets, 1).replace(new RegExp('^(?: {0,3}>[ \\t]?){' + quoteDepth + '}', 'gmu'), '') : itemAt(brackets, 1);
     return displayMath(expression.trim());
   }
   prepareMathChildren(node.children, source);

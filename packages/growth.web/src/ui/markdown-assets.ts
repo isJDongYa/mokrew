@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { element, icon } from '@mokrew/workbench/ui/elements';
@@ -49,7 +50,7 @@ export function bindMarkdownAssets(app: Workbench, body: DocumentFragment, file?
   function loadImage(image: HTMLImageElement, reference: string): void {
     const hash = reference.indexOf('#');
     const suffix = hash < 0 ? '' : reference.slice(hash);
-    const path = reference.split(/[?#]/u, 1)[0]!;
+    const path = itemAt(reference.split(/[?#]/u, 1), 0);
     image.removeAttribute('src');
     void imagePreview(path).then(url => {
       if (!signal.aborted) image.src = url + suffix;
@@ -88,8 +89,8 @@ export function bindMarkdownAssets(app: Workbench, body: DocumentFragment, file?
     if (reference && file?.resource) loadImage(image, reference);
   }
   for (const link of body.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-    const href = link.getAttribute('href')!;
-    if (href.startsWith('#')) continue;
+    const href = link.getAttribute('href');
+    if (href === null || href.startsWith('#')) continue;
     const reference = localReference(href);
     if (!reference || !file?.resource) {
       link.target = '_blank';

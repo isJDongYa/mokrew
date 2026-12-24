@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { TuiDirection, TuiFocusTarget } from '@mokrew/contracts/tui';
 
 export interface FocusOptions {
@@ -87,7 +88,7 @@ export class FocusManager {
   setDisabled(id: string, disabled: boolean): void {
     const index = this.entries.findIndex((entry) => entry.id === id);
     if (index === -1) return;
-    this.entries[index]!.disabled = disabled;
+    itemAt(this.entries, index).disabled = disabled;
     if (disabled && this.activeIndex === index) {
       this.focusNext();
     } else if (this.activeIndex === -1 && !disabled) {
@@ -97,7 +98,7 @@ export class FocusManager {
 
   focus(id: string): boolean {
     const index = this.entries.findIndex((entry) => entry.id === id);
-    if (index === -1 || this.entries[index]!.disabled) return false;
+    if (index === -1 || itemAt(this.entries, index).disabled) return false;
     this.activeIndex = index;
     return true;
   }
@@ -120,9 +121,9 @@ export class FocusManager {
     let cursor = this.activeIndex;
     for (let attempts = 0; attempts < this.entries.length; attempts += 1) {
       cursor = (cursor + delta + this.entries.length) % this.entries.length;
-      if (!this.entries[cursor]!.disabled) {
+      if (!itemAt(this.entries, cursor).disabled) {
         this.activeIndex = cursor;
-        return this.entries[cursor]!.id;
+        return itemAt(this.entries, cursor).id;
       }
     }
 

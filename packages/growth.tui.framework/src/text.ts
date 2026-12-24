@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { Buffer } from './buffer.js';
 import { type Rect } from './geometry.js';
 import { DEFAULT_STYLE, mergeStyle, type Style } from './style.js';
@@ -69,8 +70,8 @@ export function wrapLine(input: Line, width: number): Line[] {
       const graphemeWidth = measureTextWidth(grapheme);
       if (rowWidth > 0 && rowWidth + graphemeWidth > maxWidth) {
         // Keep closing CJK punctuation with the preceding grapheme, even across styled spans.
-        const previous = rows[rows.length - 1]!;
-        const last = previous[previous.length - 1]!;
+        const previous = itemAt(rows, rows.length - 1);
+        const last = itemAt(previous, previous.length - 1);
         if (previous.length > 1 && /^[，。！？、；：）】》」』”’]$/u.test(grapheme)
           && measureTextWidth(last.text) + graphemeWidth <= maxWidth) {
           previous.pop();
@@ -81,7 +82,7 @@ export function wrapLine(input: Line, width: number): Line[] {
           rowWidth = 0;
         }
       }
-      rows[rows.length - 1]!.push(span(grapheme, nextSpan.style));
+      itemAt(rows, rows.length - 1).push(span(grapheme, nextSpan.style));
       rowWidth += graphemeWidth;
     }
   }

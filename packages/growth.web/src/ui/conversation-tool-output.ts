@@ -103,9 +103,10 @@ function fileOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult, ma
     return output.childElementCount ? output : undefined;
   }
   if (name === 'file_list') {
-    const entries = array(result.value).map(obj).filter(entry => typeof entry.path === 'string' && typeof entry.name === 'string');
+    const entries = array(result.value).map(obj).flatMap(({ path, name, kind }) =>
+      typeof path === 'string' && typeof name === 'string' ? [{ path, name, kind: str(kind) }] : []);
     const total = integer(result.summary?.total) ?? entries.length;
-    return itemsView(display, entries, entry => fileItem(display, str(entry.path)!, str(entry.kind), str(entry.name)), total,
+    return itemsView(display, entries, entry => fileItem(display, entry.path, entry.kind, entry.name), total,
       total ? undefined : app.tr('emptyFolder'));
   }
   if (name === 'file_search' && isList(value.hits)) {

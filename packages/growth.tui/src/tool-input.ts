@@ -41,7 +41,7 @@ export function showToolInput(host: SettingsHost & { showText(title: string, lin
     } });
   };
   host.menu(title, [
-    ...[request.message, request.url].filter(Boolean).map((label, index) => ({ id: 'description:' + index, label: label!, disabled: true, use() {} })),
+    ...[request.message, request.url].filter((label): label is string => !!label).map((label, index) => ({ id: 'description:' + index, label, disabled: true, use() {} })),
     { id: 'accept', label: host.tr('confirm'), use: accept },
     { id: 'details', label: zh ? '查看请求详情' : 'Request details', use: () =>
       host.showText(title, [request.message, request.url ?? JSON.stringify(request.schema, null, 2)].join('\n').split('\n')) },

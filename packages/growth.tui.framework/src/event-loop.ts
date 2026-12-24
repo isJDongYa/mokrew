@@ -104,8 +104,8 @@ export class RuntimeEventQueue<E = AppEvent> {
   drain(limit = Number.POSITIVE_INFINITY): E[] {
     const drained: E[] = [];
     const take = (queue: E[]) => {
-      while (queue.length > 0 && drained.length < limit) {
-        drained.push(queue.shift()!);
+      if (drained.length < limit) {
+        for (const event of queue.splice(0, Math.ceil(limit - drained.length))) drained.push(event);
       }
     };
     take(this.inputEvents);
@@ -732,10 +732,10 @@ export class RuntimeLoop<S, E extends AppEvent = AppEvent> {
 
   private setTimerHandle(callback: () => void, delayMs: number): unknown {
     const fallback = (globalThis as { setTimeout?: (handler: () => void, timeout?: number) => unknown }).setTimeout;
-    if (!this.options.setTimer && !fallback) {
-      throw new Error('RuntimeLoop requires a timer implementation');
-    }
-    return this.options.setTimer?.(callback, delayMs) ?? fallback!(callback, delayMs);
+    const handle = this.options.setTimer?.(callback, delayMs);
+    if (handle != null) return handle;
+    if (!fallback) throw new Error('RuntimeLoop requires a timer implementation');
+    return fallback(callback, delayMs);
   }
 
   private clearTimerHandle(timer: unknown): void {

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { readProvider, readProviderCatalog } from '@mokrew/contracts/action-results';
 import { contextWindowLimit, readContextWindowLimit } from '@mokrew/contracts/context-window';
 import type { ProviderCatalog } from '@mokrew/contracts/model-providers';
@@ -143,7 +144,7 @@ export async function showOnboarding(app: Workbench, state: Snapshot, preview: (
 
   function labels() {
     updateIconButton(close, app.tr('close'), 'x');
-    const step = steps[index]!;
+    const step = itemAt(steps, index);
     list.replaceChildren(...steps.map((item, position) => {
       const row = element('li');
       const mark = element('span', 'setup-step-icon');
@@ -223,7 +224,7 @@ export async function showOnboarding(app: Workbench, state: Snapshot, preview: (
   function draw() {
     dispose?.();
     dispose = saveModel = undefined;
-    const step = steps[index]!;
+    const step = itemAt(steps, index);
     root.dataset.step = step.id;
     labels();
     const page = element('div', 'setup-fields');
@@ -252,7 +253,7 @@ export async function showOnboarding(app: Workbench, state: Snapshot, preview: (
     if (form.inert) return;
     form.inert = true;
     error.textContent = '';
-    const step = steps[index]!.id;
+    const step = itemAt(steps, index).id;
     try {
       if (direction === 'skip') {
         if (step === 'language') draft.language = initial.language;

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { DEFAULT_STYLE, type Style } from './style.js';
 import { line, span, wrapLine, type Line, type Span } from './text.js';
 import { measureTextWidth } from './width.js';
@@ -33,9 +34,9 @@ function parseMarkdownLines(source: string, options: MarkdownRenderOptions): Mar
 
     const fenceMatch = rawLine.match(/^\s*(`{3,}|~{3,})([^\n]*)$/);
     if (fenceMatch) {
-      const marker = fenceMatch[1]![0];
-      const length = fenceMatch[1]!.length;
-      const language = resolveDisplayLanguage(fenceMatch[2]!.trim().split(/\s+/)[0]);
+      const marker = itemAt(fenceMatch, 1)[0];
+      const length = itemAt(fenceMatch, 1).length;
+      const language = resolveDisplayLanguage(itemAt(fenceMatch, 2).trim().split(/\s+/)[0]);
       const blockLines: string[] = [];
       index += 1;
       while (index < rawLines.length) {
@@ -76,7 +77,7 @@ function parseMarkdownLines(source: string, options: MarkdownRenderOptions): Mar
 
     const heading = /^(#{1,6})\s+(.*)$/.exec(rawLine);
     if (heading) {
-      output.push(line(parseInlineMarkdown(heading[2]!, accentStyle, codeStyle, accentStyle)));
+      output.push(line(parseInlineMarkdown(itemAt(heading, 2), accentStyle, codeStyle, accentStyle)));
       continue;
     }
 
@@ -84,7 +85,7 @@ function parseMarkdownLines(source: string, options: MarkdownRenderOptions): Mar
     if (bullet) {
       output.push(line([
         span('• ', baseStyle),
-        ...parseInlineMarkdown(bullet[1]!, baseStyle, codeStyle, accentStyle),
+        ...parseInlineMarkdown(itemAt(bullet, 1), baseStyle, codeStyle, accentStyle),
       ]));
       continue;
     }
@@ -93,7 +94,7 @@ function parseMarkdownLines(source: string, options: MarkdownRenderOptions): Mar
     if (ordered) {
       output.push(line([
         span(`${ordered[2]}. `, baseStyle),
-        ...parseInlineMarkdown(ordered[3]!, baseStyle, codeStyle, accentStyle),
+        ...parseInlineMarkdown(itemAt(ordered, 3), baseStyle, codeStyle, accentStyle),
       ]));
       continue;
     }
@@ -101,7 +102,7 @@ function parseMarkdownLines(source: string, options: MarkdownRenderOptions): Mar
     const quote = /^\s*>\s?(.*)$/.exec(rawLine);
     if (quote) {
       const quoteStyle = { ...baseStyle, dim: true };
-      output.push(line(parseInlineMarkdown(quote[1]!, quoteStyle, codeStyle, { ...accentStyle, dim: true })));
+      output.push(line(parseInlineMarkdown(itemAt(quote, 1), quoteStyle, codeStyle, { ...accentStyle, dim: true })));
       continue;
     }
 
@@ -213,56 +214,56 @@ function parseInlineMarkdown(source: string, baseStyle: Style, codeStyle: Style,
     const rest = source.slice(index);
     const image = /^!\[([^\]]*)\]\(([^)]+)\)/.exec(rest);
     if (image) {
-      spans.push(span(image[1]!, accentStyle));
+      spans.push(span(itemAt(image, 1), accentStyle));
       index += image[0].length;
       continue;
     }
 
     const link = /^\[([^\]]+)\]\(([^)]+)\)/.exec(rest);
     if (link) {
-      spans.push(span(link[1]!, { ...accentStyle, underline: true }));
+      spans.push(span(itemAt(link, 1), { ...accentStyle, underline: true }));
       index += link[0].length;
       continue;
     }
 
     const code = /^`([^`]+)`/.exec(rest);
     if (code) {
-      spans.push(span(code[1]!, codeStyle));
+      spans.push(span(itemAt(code, 1), codeStyle));
       index += code[0].length;
       continue;
     }
 
     const boldAsterisk = /^\*\*([^*]+)\*\*/.exec(rest);
     if (boldAsterisk) {
-      spans.push(span(boldAsterisk[1]!, accentStyle));
+      spans.push(span(itemAt(boldAsterisk, 1), accentStyle));
       index += boldAsterisk[0].length;
       continue;
     }
 
     const boldUnderscore = /^__([^_]+)__/.exec(rest);
     if (boldUnderscore) {
-      spans.push(span(boldUnderscore[1]!, accentStyle));
+      spans.push(span(itemAt(boldUnderscore, 1), accentStyle));
       index += boldUnderscore[0].length;
       continue;
     }
 
     const strike = /^~~([^~]+)~~/.exec(rest);
     if (strike) {
-      spans.push(span(strike[1]!, { ...baseStyle, dim: true }));
+      spans.push(span(itemAt(strike, 1), { ...baseStyle, dim: true }));
       index += strike[0].length;
       continue;
     }
 
     const italicAsterisk = /^\*([^*]+)\*/.exec(rest);
     if (italicAsterisk) {
-      spans.push(span(italicAsterisk[1]!, { ...baseStyle, italic: true }));
+      spans.push(span(itemAt(italicAsterisk, 1), { ...baseStyle, italic: true }));
       index += italicAsterisk[0].length;
       continue;
     }
 
     const italicUnderscore = /^_([^_]+)_/.exec(rest);
     if (italicUnderscore) {
-      spans.push(span(italicUnderscore[1]!, { ...baseStyle, italic: true }));
+      spans.push(span(itemAt(italicUnderscore, 1), { ...baseStyle, italic: true }));
       index += italicUnderscore[0].length;
       continue;
     }

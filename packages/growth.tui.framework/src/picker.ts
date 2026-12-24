@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 export interface PickerEntry<T = string> {
   id: string;
   label: string;
@@ -35,7 +36,7 @@ export class PickerState<T = string> {
 
     while (remaining > 0) {
       index = (index + direction + this.entries.length) % this.entries.length;
-      if (!this.entries[index]!.disabled) {
+      if (!itemAt(this.entries, index).disabled) {
         this.selectedIndex = index;
         return this.selected();
       }

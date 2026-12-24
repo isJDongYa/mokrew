@@ -30,7 +30,7 @@ export async function answerQuestions(context: Context, json: boolean, selector?
   if (!target) throw new Error('找不到待回答的提问，请运行 mk que ls');
   if (skip || supplied) {
     if (!selector) throw new Error('需要指定提问 ID 或列表序号');
-    return submit(context, target, skip ? target.questions.map(() => null) : supplied!.answers);
+    return submit(context, target, !skip && supplied ? supplied.answers : target.questions.map(() => null));
   }
   if (!interactiveTerminal(json)) throw new Error('非交互模式请使用 mk que ans <ID|序号> --from <JSON 文件或 ->');
   const tty = createInterface({ input: process.stdin, output: process.stderr, terminal: true });
@@ -77,7 +77,7 @@ export async function answerQuestions(context: Context, json: boolean, selector?
         touched.delete(form);
         const next = forms.items.find(item => touched.has(item));
         if (!next) return result;
-        print(result.text!);
+        if (result.text !== undefined) print(result.text);
         forms.items.splice(forms.index, 1);
         forms.index = forms.items.indexOf(next);
         continue;

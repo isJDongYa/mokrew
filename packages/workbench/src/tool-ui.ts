@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { integer, obj, str } from '@mokrew/contracts/json-values';
 import type { ApprovalTarget, GoalCheck, ResultView, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
 import { answerText } from '@mokrew/contracts/questions';
@@ -86,7 +86,8 @@ export function toolSession(state: Snapshot | undefined, tool: ToolCall): Sessio
 }
 
 export function toolTitle(name: string, tr: Translate): string {
-  return Object.hasOwn(toolLabels, name) ? tr(toolLabels[name]!) : name;
+  const label = toolLabels[name];
+  return label && Object.hasOwn(toolLabels, name) ? tr(label) : name;
 }
 
 // Status lines expose the current activity only. Tool arguments and outputs
@@ -171,14 +172,14 @@ export function describeTool(state: Snapshot | undefined, session: Session, tool
   const { input, result } = tool;
   const mcp = /^mcp__(.+?)__(.+)$/u.exec(tool.name);
   const action = operationLabel(tool.name, input);
-  const title = action ? tr(action) : mcp ? tr('toolMcpCall', { name: mcp[2]!.replaceAll('_', ' ') }) : toolTitle(tool.name, tr);
+  const title = action ? tr(action) : mcp ? tr('toolMcpCall', { name: itemAt(mcp, 2).replaceAll('_', ' ') }) : toolTitle(tool.name, tr);
   const path = str(input.path);
   const query = str(input.query ?? input.search);
   let target = str(input.path ?? input.url ?? input.query ?? input.command ?? input.resource ?? input.id) || '';
   const join = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(' · ');
   if (tool.question) {
     const { questions, answers } = tool.question;
-    target = answers?.some(Boolean) ? answers.flatMap(answer => answer ? [answerText(answer)] : []).join(' · ') : questions[0]!.question;
+    target = answers?.some(Boolean) ? answers.flatMap(answer => answer ? [answerText(answer)] : []).join(' · ') : itemAt(questions, 0).question;
   } else if (tool.name === 'file_search' || tool.name === 'file_replace_all') target = join(query, path);
   else if (['audio_listen', 'video_watch', 'media_inspect'].includes(tool.name)) {
     const value = obj(result?.value ?? result?.summary);

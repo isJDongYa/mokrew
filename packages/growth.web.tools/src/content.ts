@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { parse, parseFragment } from 'parse5';
 import type { DefaultTreeAdapterTypes as HTML } from 'parse5';
 import { SaxesParser } from 'saxes';
@@ -26,11 +27,11 @@ function children(node: HTML.Node): HTML.Node[] { return 'childNodes' in node ? 
 export function* elements(node: HTML.Node): Generator<HTML.Element> {
   const pending = [node];
   while (pending.length) {
-    const next = pending.pop()!;
-    if (hidden(next)) continue;
+    const next = pending.pop();
+    if (!next || hidden(next)) continue;
     if (element(next)) yield next;
     const items = children(next);
-    for (let index = items.length - 1; index >= 0; index -= 1) pending.push(items[index]!);
+    for (let index = items.length - 1; index >= 0; index -= 1) pending.push(itemAt(items, index));
   }
 }
 
@@ -38,13 +39,13 @@ export function text(node: HTML.Node) {
   const parts: string[] = [];
   const stack: (HTML.Node | string)[] = [node];
   while (stack.length) {
-    const next = stack.pop()!;
+    const next = stack.pop();
     if (typeof next === 'string') { parts.push(next); continue }
-    if (hidden(next)) continue;
+    if (!next || hidden(next)) continue;
     if ('value' in next) parts.push(next.value.replace(/[^\S\n]+/gu, ' '));
     if (element(next) && block.has(next.tagName)) { parts.push('\n'); stack.push('\n'); }
     const items = children(next);
-    for (let index = items.length - 1; index >= 0; index -= 1) stack.push(items[index]!);
+    for (let index = items.length - 1; index >= 0; index -= 1) stack.push(itemAt(items, index));
   }
   return parts.join('').replace(/ *\n */gu, '\n').replace(/\n{3,}/gu, '\n\n').trim();
 }

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
@@ -18,7 +19,7 @@ function unixTerminal(): string | undefined {
     const fields = line.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/u);
     if (!fields) continue;
     const pid = Number(fields[1]);
-    processes.set(pid, { pid, parent: Number(fields[2]), tty: fields[3]!, started: fields[4]! });
+    processes.set(pid, { pid, parent: Number(fields[2]), tty: itemAt(fields, 3), started: itemAt(fields, 4) });
   }
 
   let owner = processes.get(process.pid);

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isBrowserPage } from '@mokrew/workbench/action-results';
 import { finite, flag, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { FitAddon } from '@xterm/addon-fit';
@@ -246,7 +247,7 @@ function addressUrl(text: string, engine: BrowserSearchEngine): string {
     try {
       const address = new URL('https://' + value);
       const host = address.hostname;
-      const authority = value.split(/[/?#]/u, 1)[0]!;
+      const authority = itemAt(value.split(/[/?#]/u, 1), 0);
       const local = host === 'localhost' || host.endsWith('.localhost') || host.startsWith('[')
         || /^\d+(?:\.\d+){3}$/u.test(host) && authority.includes('.') || host.endsWith('.local');
       if (!address.username && !address.password && (local || host.includes('.') && authority.includes('.'))) {

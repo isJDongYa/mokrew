@@ -34,7 +34,7 @@ import type { ResultView, Session, ToolResult, WorkbenchRecord } from '@mokrew/c
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { mergeReferences, parseReferences, referenceLabel } from '@mokrew/contracts/references';
 import { Popups } from './dom.js';
-import { button, cursor, element, field, icon, input, resourceIcon } from '@mokrew/workbench/ui/elements';
+import { requiredElement, button, cursor, element, field, icon, input, resourceIcon } from '@mokrew/workbench/ui/elements';
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
 import { createSessionView, createTreeView } from './conversation.js';
 import type { ComposerDraft, DraftInput } from './composer.js';
@@ -86,12 +86,12 @@ declare global {
   }
 }
 
-const slab = document.querySelector<HTMLElement>('#workbench')!;
-const connection = document.querySelector<HTMLElement>('#connection')!;
-const activity = document.querySelector<HTMLElement>('#activity')!;
-const board = document.querySelector<HTMLElement>('#docks')!;
-const status = document.querySelector<HTMLElement>('#status')!;
-const notice = document.querySelector<HTMLElement>('#notice')!;
+const slab = requiredElement('workbench');
+const connection = requiredElement('connection');
+const activity = requiredElement('activity');
+const board = requiredElement('docks');
+const status = requiredElement('status');
+const notice = requiredElement('notice');
 const compactWidth = 768;
 const centerPages: Record<string, ManagementPage | undefined> = { settings: 'settings' };
 const defaultSideWidth = () => Math.max(1, Math.round(extent * Math.min(.25, 224 / Math.max(1, innerWidth - 48))));
@@ -272,7 +272,7 @@ export class Workbench {
     this.pendingEditorModes = write;
     this.act(() => write);
   }
-  popups = new Popups(document.querySelector<HTMLElement>('#overlays')!);
+  popups = new Popups(requiredElement('overlays'));
   private readonly windows = new Map<WindowKind, MountedWindow>();
   editors = new Map<string, EditorState>();
   private readonly editorLocations = new Map<string, EditorLocation>();
@@ -463,7 +463,7 @@ export class Workbench {
     if (!paths.length) return;
     const changed = new Set(paths);
     const panel = this.windows.get('editor')?.panel;
-    if (panel?.refreshFiles) this.act(() => panel.refreshFiles!(changed));
+    if (panel?.refreshFiles) this.act(() => panel.refreshFiles?.(changed));
   }
   observeFiles(host: HTMLElement, paths: FileObservation[]): void {
     if (paths.length) this.fileObservers.set(host, paths);
@@ -588,7 +588,9 @@ export class Workbench {
       else this.dirtyDocuments.delete(key);
     }
     for (const label of board.querySelectorAll<HTMLElement>('.tab[data-tab-key]')) {
-      if (label.dataset.tabKey === key) label.querySelector<HTMLElement>('.tab-dirty')!.hidden = !dirty;
+      if (label.dataset.tabKey !== key) continue;
+      const indicator = label.querySelector<HTMLElement>('.tab-dirty');
+      if (indicator) indicator.hidden = !dirty;
     }
   }
 
@@ -629,20 +631,20 @@ export class Workbench {
   async objectUrl(id: string): Promise<string> {
     return URL.createObjectURL(await this.resourceBlob(id));
   }
-  async filePage(input: Record<string, unknown>, scope: { workspace?: string; session?: string }, signal?: AbortSignal): Promise<ToolResult> {
+  async filePage(input: Record<string, unknown>, scope: { workspace?: string; session?: string }, signal?: AbortSignal) {
     const report = readToolResult(await this.api('tool.invoke', { name: 'file_read', input, ...scope }, signal));
     if (!report.ok) throw new Error(report.text);
     if (!report.page || (report.page.nextCursor && report.page.nextCursor === input.cursor)) throw new Error(this.tr('resourceUnavailable'));
-    return report;
+    return { ...report, page: report.page };
   }
   async fileText(input: Record<string, unknown>, scope: { workspace?: string; session?: string }, signal?: AbortSignal): Promise<ToolResult> {
     const first = await this.filePage({ ...input, maxBytes: 16_384 }, scope, signal);
     const chunks = [first.text];
-    let cursor = first.page!.nextCursor;
+    let cursor = first.page.nextCursor;
     while (cursor) {
       const next = await this.filePage({ ...input, cursor, maxBytes: 16_384 }, scope, signal);
       chunks.push(next.text);
-      cursor = next.page!.nextCursor;
+      cursor = next.page.nextCursor;
     }
     return { ...first, text: chunks.join(''), page: undefined };
   }
@@ -690,14 +692,14 @@ export class Workbench {
     const fileDrop = (event: DragEvent) => this.desktopLocal && !event.defaultPrevented
       && event.dataTransfer?.types.includes('Files');
     slab.addEventListener('dragover', event => {
-      if (!fileDrop(event)) return;
+      if (!event.dataTransfer || !fileDrop(event)) return;
       event.preventDefault();
-      event.dataTransfer!.dropEffect = 'copy';
+      event.dataTransfer.dropEffect = 'copy';
     });
     slab.addEventListener('drop', event => {
-      if (!fileDrop(event)) return;
+      if (!event.dataTransfer || !fileDrop(event)) return;
       event.preventDefault();
-      const paths = [...event.dataTransfer!.files].map(file => desktop.localFilePath?.(file))
+      const paths = [...event.dataTransfer.files].map(file => desktop.localFilePath?.(file))
         .filter((path): path is string => Boolean(path));
       if (paths.length) this.act(() => openLocalFiles(paths));
     });
@@ -717,7 +719,7 @@ export class Workbench {
           || document.querySelector('dialog[open],.management') || !(event.shiftKey || event.altKey)) return;
       const keys = ['mod', event.altKey && 'alt', event.shiftKey && 'shift', event.key.toLowerCase()].filter(Boolean).join('+');
       const matches = this.growthViews().filter(view => view.shortcut?.toLowerCase() === keys);
-      if (matches.length === 1) { event.preventDefault(); matches[0]!.open() }
+      if (matches.length === 1 && matches[0]) { event.preventDefault(); matches[0].open() }
     });
     document.documentElement.dataset.theme = this.theme;
     document.documentElement.lang = this.language;
@@ -1111,7 +1113,8 @@ export class Workbench {
     if (!currentRequest) this.nextNavigation();
     if (tab.type === 'document') this.documents ??= await loadDocumentWorkspace();
     const owner = this.requireToolOwner(toolOwnerKey(tab) ? tab : undefined);
-    const ownerKey = toolOwnerKey(owner)!;
+    const ownerKey = toolOwnerKey(owner);
+    if (!ownerKey) throw new Error(this.tr('resourceUnavailable'));
     const file = { ...tab, ...owner };
     const key = tabKey(file);
     const current = this.windows.get('editor')?.panel;
@@ -1127,7 +1130,8 @@ export class Workbench {
     this.windows.get('editor')?.panel.reveal?.();
   }
   private async revealBrowserPage(tab: Tab): Promise<void> {
-    const id = tab.resource!;
+    const id = tab.resource;
+    if (!id) throw new Error(this.tr('resourceUnavailable'));
     const owner = this.requireToolOwner(toolOwnerKey(tab) ? tab : undefined);
     const key = toolOwnerKey(owner);
     const find = () => this.state?.browser.find(page => page.id === id && toolOwnerKey(page) === key);
@@ -1277,8 +1281,8 @@ export class Workbench {
     const file = await this.inspectPath(path, workspaceId);
     if (tree !== this.state?.tree) return;
     const viewers = this.growthViews().filter(view => view.module && view.extensions?.some(ext => file.name.toLowerCase().endsWith(ext)));
-    if (viewers.length === 1) {
-      viewers[0]!.open({ type: 'file', name: file.name, path: file.path, workspaceId, readOnly: readOnly || file.readOnly });
+    if (viewers.length === 1 && viewers[0]) {
+      viewers[0].open({ type: 'file', name: file.name, path: file.path, workspaceId, readOnly: readOnly || file.readOnly });
       return;
     }
     if (file.kind === 'document' && !hasDocumentEditor(file.format)) throw new Error('未安装文档编辑器 ' + file.format);
@@ -1647,7 +1651,8 @@ export class Workbench {
     fields.forEach(({enabledWhen},index)=>{
       if (!enabledWhen) return;
       const source = inputs.find(input=>input.id===enabledWhen.id)?.control;
-      const target = inputs[index]!.control;
+      const target = inputs[index]?.control;
+      if (!target) return;
       const refresh = () => { target.disabled = source?.value !== enabledWhen.value };
       source?.addEventListener('input',refresh);
       source?.addEventListener('change',refresh);
@@ -1741,8 +1746,9 @@ export class Workbench {
     this.acceptTypography(value, revision);
   }
   openTerminalWindow(id: string, activate = true): boolean {
-    if (window.mokrew) {
-      this.act(() => window.mokrew!.terminalWindow(id, activate));
+    const bridge = window.mokrew;
+    if (bridge) {
+      this.act(() => bridge.terminalWindow(id, activate));
       return true;
     }
     // The presentation event also arrives after a manual detach. Reuse the
@@ -1832,7 +1838,8 @@ export class Workbench {
     restore?.();
   }
   windowLabel(window: WindowKind): string {
-    return this.tr(windowEntries.find(item => item.id === window)!.label);
+    const entry = windowEntries.find(item => item.id === window);
+    return entry ? this.tr(entry.label) : window;
   }
   private availableWindows() {
     const enabled = new Set<string>(availableViews(this.state).map(view => view.id));
@@ -2135,7 +2142,8 @@ export class Workbench {
           else this.saveDocumentAs(item.scope, { name: item.tab.name, format, revision }, () => saveNext(index + 1));
           return;
         }
-        const draft = item.draft!;
+        const draft = item.draft;
+        if (!draft) throw new Error(this.tr('resourceUnavailable'));
         const content = draft.text;
         if (content === draft.original) { await saveNext(index + 1); return }
         const result = await invoke(this, 'file_write',
@@ -2157,8 +2165,8 @@ export class Workbench {
         ? '保存前，请在演示文稿状态栏恢复文字草稿。' : 'Recover the text drafts from the presentation status bar before saving.'));
       if (workbooks) {
         dialog.classList.add('sheet-close-dialog');
-        const prompt = dirty.length === 1
-          ? (chinese ? '是否保存对“' + dirty[0]!.tab.name + '”的更改？' : 'Save changes to “' + dirty[0]!.tab.name + '”?')
+        const prompt = dirty.length === 1 && dirty[0]
+          ? (chinese ? '是否保存对“' + dirty[0].tab.name + '”的更改？' : 'Save changes to “' + dirty[0].tab.name + '”?')
           : (chinese ? '是否保存对以下工作簿的更改？' : 'Save changes to these workbooks?');
         dialog.setAttribute('aria-label', prompt);
         const message = element('div');
@@ -2658,10 +2666,11 @@ export class Workbench {
         const from = editor.files.findIndex(item => tabKey(item) === this.draggedFile);
         const to = editor.files.indexOf(file);
         this.draggedFile = undefined;
-        if (from < 0 || from === to || !!editor.files[from]!.pinned !== !!file.pinned) return;
-        if (this.pinnedPresentations.has(tabKey(editor.files[from]!))!==pinned) return;
-        const [moved] = editor.files.splice(from, 1);
-        editor.files.splice(to, 0, moved!);
+        const moved = editor.files[from];
+        if (!moved || from === to || !!moved.pinned !== !!file.pinned) return;
+        if (this.pinnedPresentations.has(tabKey(moved)) !== pinned) return;
+        editor.files.splice(from, 1);
+        editor.files.splice(to, 0, moved);
         this.saveContent();
         this.render();
       });

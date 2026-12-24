@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { segmentGraphemes } from './width.js';
 
 export type KeyModifier = 'ctrl' | 'alt' | 'meta' | 'shift';
@@ -170,7 +171,7 @@ export class KeyParser {
         continue;
       }
 
-      const char = data[index]!;
+      const char = itemAt(data, index);
       if (char === ESC) {
         const parsed = this.parseEscape(data, index);
         if (parsed === 'pending') {
@@ -222,7 +223,7 @@ export class KeyParser {
 
   private parseEscape(data: string, index: number): { event: KeyEvent; nextIndex: number } | 'pending' {
     if (index + 1 >= data.length) return 'pending';
-    const next = data[index + 1]!;
+    const next = itemAt(data, index + 1);
 
     if (next === '[') {
       const finalIndex = findCsiFinal(data, index + 2);
@@ -243,7 +244,7 @@ export class KeyParser {
 
     if (next === 'O') {
       if (index + 2 >= data.length) return 'pending';
-      const name = ss3Map[data[index + 2]!] ?? data[index + 2]!;
+      const name = ss3Map[itemAt(data, index + 2)] ?? itemAt(data, index + 2);
       return {
         event: keyFromName(name),
         nextIndex: index + 3,
@@ -289,17 +290,17 @@ function parseModifiedCsi(payload: string): KeyEvent | null {
 
   if (final === 'u' && params.length >= 3 && params[0] === 27 && Number.isFinite(params[1]) && Number.isFinite(params[2])) {
     const modifierParam = parseKittyModifierParam(rawParams[1]);
-    return keyFromCodepoint(params[2]!, modifierParam.modifierCode, modifierParam.phase);
+    return keyFromCodepoint(itemAt(params, 2), modifierParam.modifierCode, modifierParam.phase);
   }
 
   if (final === 'u' && params.length >= 1 && Number.isFinite(params[0])) {
     const modifierParam = parseKittyModifierParam(rawParams[1]);
-    return keyFromCodepoint(params[0]!, modifierParam.modifierCode, modifierParam.phase);
+    return keyFromCodepoint(itemAt(params, 0), modifierParam.modifierCode, modifierParam.phase);
   }
 
   if (final === '~' && params.length >= 3 && params[0] === 27 && Number.isFinite(params[1]) && Number.isFinite(params[2])) {
     const modifierParam = parseKittyModifierParam(rawParams[1]);
-    return keyFromCodepoint(params[2]!, modifierParam.modifierCode, modifierParam.phase);
+    return keyFromCodepoint(itemAt(params, 2), modifierParam.modifierCode, modifierParam.phase);
   }
 
   const modifiedName = final === '~' ? csiMap[`${params[0]}~`] : modifiedCsiFinalMap[final];
@@ -434,7 +435,7 @@ function key(
 }
 
 function keyFromName(name: string): KeyEvent {
-  return name.length === 1 && name.codePointAt(0)! >= 0x20
+  return name.length === 1 && name.charCodeAt(0) >= 0x20
     ? key(name, { text: name })
     : key(name);
 }

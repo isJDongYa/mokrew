@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { ApprovalReview } from '@mokrew/workbench/approval-ui';
 import type { Label } from '@mokrew/workbench/workbench-ui';
 import type { Choice, Pages, Tone, View } from './view.js';
@@ -72,7 +73,7 @@ export class ApprovalPanel {
     const page = view.page('approval-body', { x, y, width: inner, height: Math.max(1, height - fixed) }, body.length, 0, this.pages,
       ' ' + this.tr(kind === 'once' ? 'approvalOnceRequired' : 'approvalRequired') + ' ', undefined, area.y);
     for (let n = page.start; n < page.end; n++) {
-      const row = body[n]!;
+      const row = itemAt(body, n);
       view.text(x, y + n - page.start, row.text, inner, row.tone);
     }
     if (range) {

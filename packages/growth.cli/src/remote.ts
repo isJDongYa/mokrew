@@ -32,7 +32,8 @@ export async function connectSsh(client: Client, host: string | undefined, json:
   }
   if (!json) process.stderr.write('正在连接 ' + safeTerminal(host) + '…\n');
   let state = await client.call('runtime.ssh.connect', { host }, signal).then(readRuntimeConnection);
-  const id = state.attempt!.id;
+  if (!state.attempt) throw new Error('SSH 连接请求已结束');
+  const id = state.attempt.id;
   let used = false;
   try {
     for (;;) {
@@ -41,9 +42,10 @@ export async function connectSsh(client: Client, host: string | undefined, json:
       if (attempt.state === 'failed') throw new Error(attempt.error ?? 'SSH 连接失败');
       if (attempt.state === 'ready') {
         const selected = await client.call('runtime.ssh.use', { id }, signal).then(readRuntimeConnection);
+        if (!selected.target) throw new Error('SSH 连接尚未就绪');
         used = true;
-        return { data: { host: selected.target!.host, connection: 'remote', online: true },
-          text: '运行端  远程 · ' + safeTerminal(selected.target!.host) + ' · 已连接' };
+        return { data: { host: selected.target.host, connection: 'remote', online: true },
+          text: '运行端  远程 · ' + safeTerminal(selected.target.host) + ' · 已连接' };
       }
       if (attempt.prompt) {
         const response = await answer(attempt.prompt, signal);

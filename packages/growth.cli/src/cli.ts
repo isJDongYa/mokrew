@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readAccountStatus, readRuntimeConnection } from '@mokrew/contracts/action-results';
-import { isObject } from '@mokrew/contracts/field-values';
+import { itemAt, isObject } from '@mokrew/contracts/field-values';
 import { choice, finite, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
@@ -37,7 +37,7 @@ function parse(command: Command, args: string[]): Input {
   const flags = new Map<string, string | true>();
   let readFlags = true;
   for (let index = 0; index < args.length; index++) {
-    const arg = args[index]!;
+    const arg = itemAt(args, index);
     if (readFlags && arg === '--') {
       readFlags = false;
     } else if (readFlags && arg.startsWith('--')) {
@@ -174,7 +174,7 @@ async function runService(): Promise<number> {
 
 async function main(args: string[]): Promise<number> {
   if (args[0] === '--terminal-attach' && args.length === 2) {
-    await (await import('./terminal-attach.js')).attachTerminal(args[1]!);
+    await (await import('./terminal-attach.js')).attachTerminal(itemAt(args, 1));
     return 0;
   }
   const separator = args.indexOf('--');
@@ -256,7 +256,8 @@ async function main(args: string[]): Promise<number> {
     }
     try {
       const context = await Context.open(client, profile, controller.signal, Boolean(target || runtimeUrl));
-      return emit(await selected.run!(context, input), input.json);
+      if (!selected.run) throw new Error('命令缺少执行入口 ' + selected.path.join(' '));
+      return emit(await selected.run(context, input), input.json);
     } finally { await client.close() }
   } finally {
     process.removeListener('SIGINT', interrupt);

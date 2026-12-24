@@ -12,7 +12,9 @@ async function copyImage(blob: Blob): Promise<void> {
       const canvas = element('canvas');
       canvas.width = bitmap.width;
       canvas.height = bitmap.height;
-      canvas.getContext('2d')!.drawImage(bitmap, 0, 0);
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('PNG');
+      context.drawImage(bitmap, 0, 0);
       return await new Promise<Blob>((resolve, reject) => canvas.toBlob(result => result ? resolve(result) : reject(new Error('PNG')), 'image/png'));
     } finally { bitmap.close() }
   };
@@ -71,7 +73,8 @@ export function renderMedia(app: Workbench, session: Session, block: MediaBlock,
       label.textContent = `${block.mime.slice(6).toUpperCase()} · ${image.naturalWidth} × ${image.naturalHeight}`;
     }, { signal });
     actions.append(button(english ? 'Copy image' : '复制图片', () => {
-      if (blob) app.act(() => copyImage(blob!));
+      const current = blob;
+      if (current) app.act(() => copyImage(current));
     }, 'copy'));
   }
   actions.append(button(english ? 'Download original' : '下载原件', () => {
@@ -104,7 +107,8 @@ export function renderMedia(app: Workbench, session: Session, block: MediaBlock,
     if (signal.aborted) return;
     blob = value;
     url = URL.createObjectURL(value);
-    (image ?? player!).src = url;
+    if (image) image.src = url;
+    else if (player) player.src = url;
     loading.hidden = true;
     actions.hidden = false;
   }).catch(() => { if (!signal.aborted) onError() });

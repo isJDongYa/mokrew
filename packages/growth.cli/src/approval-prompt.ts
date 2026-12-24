@@ -77,9 +77,9 @@ export class ApprovalPrompt {
     const { range } = this.review;
     if (key === 'y' || key === 'n') { this.decision = key === 'y'; return }
     if (key === 't' && range && range.targets.length > 1) {
-      range.target = range.targets.find(value => value !== range.target)!;
+      range.target = range.targets.find(value => value !== range.target) ?? range.target;
     } else if (key === 's' && range && range.scopes.length > 1) {
-      range.scope = range.scopes.find(value => value !== range.scope)!;
+      range.scope = range.scopes.find(value => value !== range.scope) ?? range.scope;
     } else return;
     this.actions();
   }

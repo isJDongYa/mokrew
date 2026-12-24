@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 
 import { pendingQuestions, validAnswer, type PendingQuestion, type UserAnswer } from '@mokrew/contracts/questions';
 import type { Session } from '@mokrew/contracts/schema';
@@ -10,14 +11,14 @@ export class QuestionForm {
   constructor(readonly request: PendingQuestion) {
     this.answers = request.questions.map(() => ({ selected: [], text: '' }));
   }
-  get current() { return this.request.questions[this.index]! }
-  get answer() { return this.answers[this.index]! }
+  get current() { return itemAt(this.request.questions, this.index) }
+  get answer() { return itemAt(this.answers, this.index) }
   get last() { return this.index === this.answers.length - 1 }
   get customInput() { return this.current.type === 'text' || this.custom.has(this.index) }
   get label() { return this.current.type === 'single' ? 'questionSingle' : this.current.type === 'multiple' ? 'questionMultiple' : 'questionText' }
   ready(i: number) {
-    const answer = this.answers[i]!;
-    return this.skipped.has(i) || ((!this.custom.has(i) || Boolean(answer.text.trim())) && validAnswer(this.request.questions[i]!, answer));
+    const answer = itemAt(this.answers, i);
+    return this.skipped.has(i) || ((!this.custom.has(i) || Boolean(answer.text.trim())) && validAnswer(itemAt(this.request.questions, i), answer));
   }
   get complete() { return this.answers.every((_, i) => this.ready(i)) }
   choose(label?: string) {

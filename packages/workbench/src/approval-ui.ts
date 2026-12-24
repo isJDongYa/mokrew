@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { approvalTargetLabel, commandDiagnosticText, type Session } from '@mokrew/contracts/schema';
 import { approvalDecision, approvalLabels, approvalOptions, pendingApproval } from './session-ui.js';
 import { approvalCapability, describeTool, isTerminalRun } from './tool-ui.js';
@@ -30,11 +31,11 @@ function approvalRange(pending: Pending, state: Snapshot, stop: boolean, tr: Tra
     workspace: tr('approvalWorkspaceName', { name: workspace?.name ?? '' }),
   };
   return {
-    targets, scopes, labels, target: targets[0]!, scope: scopes[0]!,
+    targets, scopes, labels, target: itemAt(targets, 0), scope: itemAt(scopes, 0),
     get summary() { return labels[this.target] + ' · ' + labels[this.scope] },
     get wider() { return this.target === 'directory' || this.scope === 'workspace' },
     get hint() {
-      const who = this.scope === 'workspace' ? tr('approvalAllChats', { name: workspace!.name }) : labels.session;
+      const who = this.scope === 'workspace' && workspace ? tr('approvalAllChats', { name: workspace.name }) : labels.session;
       const key = stop ? 'approvalStopHint' : capability ? 'approvalCapabilityHint'
         : this.target === 'directory' ? 'approvalDirectoryHint' : 'approvalRuleHint';
       return tr(key, { who });

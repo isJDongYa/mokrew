@@ -190,7 +190,8 @@ function renderOutline(body: HTMLElement, article: HTMLElement, app: Workbench):
     paragraph.replaceWith(nav);
   }
   for (const link of body.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')) {
-    const href = link.getAttribute('href')!;
+    const href = link.getAttribute('href');
+    if (href === null) continue;
     const footnoteLabel = footnotes.get(link.getAttribute('aria-describedby') ?? '');
     if (footnoteLabel) link.setAttribute('aria-describedby', footnoteLabel.id);
     link.addEventListener('click', event => {
@@ -280,13 +281,14 @@ export function renderMarkdown(app: Workbench, text: string, options: MarkdownOp
         math.append(rendered);
         rendered.tabIndex = 0;
         math.addEventListener('dblclick', () => app.act(() => navigator.clipboard.writeText(source)));
-        code.parentElement!.replaceWith(math);
+        code.parentElement?.replaceWith(math);
       } else {
         code.replaceWith(rendered);
       }
     }
     for (const code of body.querySelectorAll<HTMLElement>('pre > code')) {
-      const pre = code.parentElement!;
+      const pre = code.parentElement;
+      if (!pre) continue;
       const source = (code.textContent ?? '').replace(/\n$/u, '');
       const declared = [...code.classList].find(name => name.startsWith('language-'))?.slice(9).toLowerCase() ?? 'text';
       const language = declared === 'plaintext' || declared === 'plain' ? 'text' : declared;

@@ -30,7 +30,7 @@ export function canOpenDocument(name: string, format?: keyof Interfaces): boolea
   const dot = name.lastIndexOf('.');
   if (dot < 0) return false;
   const extension = name.slice(dot).toLowerCase();
-  return format === undefined ? extensions.has(extension) : hasDocumentEditor(format) && editors[format]!.includes(extension);
+  return format === undefined ? extensions.has(extension) : hasDocumentEditor(format) && editors[format]?.includes(extension) === true;
 }
 
 // Keep dynamic URLs, but require every function exported by the selected

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { DEFAULT_STYLE, styleEquals, type Style } from './style.js';
 import { measureGraphemeWidth, segmentGraphemes } from './width.js';
 
@@ -43,7 +44,7 @@ export class Buffer {
 
   cellAt(x: number, y: number): Cell {
     this.assertInBounds(x, y);
-    return this.cells[this.indexOf(x, y)]!;
+    return itemAt(this.cells, this.indexOf(x, y));
   }
 
   setCell(x: number, y: number, cell: Cell): void {

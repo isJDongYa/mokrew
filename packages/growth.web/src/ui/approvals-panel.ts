@@ -121,8 +121,11 @@ export function createApprovalsPanel(app: Workbench, tab: Tab, host: HTMLElement
       if (group) group.push(rule);
       else direct.set(rule.sessionId, [rule]);
     }
-    const own = (app.state?.sessions ?? []).filter(session => session.workspaceId === workspace.id && direct.has(session.id))
-      .map(({ id, name }) => ({ id, name, rules: direct.get(id)! }));
+    const own = (app.state?.sessions ?? []).filter(session => session.workspaceId === workspace.id)
+      .flatMap(({ id, name }) => {
+        const rules = direct.get(id);
+        return rules ? [{ id, name, rules }] : [];
+      });
     const next = JSON.stringify([workspace.id, workspace.path, shared, own,
       app.state?.browser.map(tab => tab.id)]);
     if (next === stamp) return;

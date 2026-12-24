@@ -86,16 +86,16 @@ export function createQuestionCard(app: Workbench, layout: (submitted?: boolean)
       form.skipItem();
       render();
     });
-    function sync() {
-      submit.disabled = !form!.complete || busy === rendered;
-      next.hidden = form!.last || form!.complete;
-      submit.hidden = !single && !form!.last && !form!.complete;
-      field.hidden = !form!.customInput || form!.skipped.has(index);
-      field.value = form!.answer.text;
+    const sync = () => {
+      submit.disabled = !form.complete || busy === rendered;
+      next.hidden = form.last || form.complete;
+      submit.hidden = !single && !form.last && !form.complete;
+      field.hidden = !form.customInput || form.skipped.has(index);
+      field.value = form.answer.text;
       for (const input of options.querySelectorAll('input')) {
-        input.checked = !form!.skipped.has(index) && (input.value === '' ? form!.customInput : form!.answer.selected.includes(input.value));
+        input.checked = !form.skipped.has(index) && (input.value === '' ? form.customInput : form.answer.selected.includes(input.value));
       }
-    }
+    };
     field.addEventListener('input', () => { form.setText(field.value); sync() });
     if (skipped) {
       body.append(element('div', 'question-skipped', app.tr('questionSkipped')));

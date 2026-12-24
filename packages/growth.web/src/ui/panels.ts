@@ -189,7 +189,7 @@ export function templatesPanel(app: Workbench, host: HTMLElement, beforeOpen?: (
       { id: 'language', label: app.tr('language'), value: item ? '' : app.language },
       { id: 'body', type: 'textarea', label: app.tr('systemPrompt') },
     ], async fields => {
-      if (item && (!fields.language || item.variants?.some(variant => variant.language?.toLowerCase() === fields.language!.trim().toLowerCase()))) {
+      if (item && (!fields.language || item.variants?.some(variant => variant.language?.toLowerCase() === fields.language?.trim().toLowerCase()))) {
         throw new Error(app.tr('duplicatePromptLanguage'));
       }
       const saved = readTemplate(await app.api('template.save', {
@@ -315,7 +315,8 @@ function emptySessionTool(app: Workbench, host: HTMLElement): Panel {
 function createWorkspaceFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Panel {
   const key = tabKey(tab);
   const draft = app.editorBuffer(key);
-  const path = tab.resource!;
+  if (!tab.resource) throw new Error(app.tr('resourceUnavailable'));
+  const path = tab.resource;
   app.observeFiles(host, [{ kind: 'file', path }]);
   let panel: Panel | undefined;
   let disposed = false;
@@ -462,7 +463,14 @@ export function createPanel(app: Workbench, tab: Tab, host: HTMLElement): Panel 
       unavailable();
       return { key: tabKey(tab) };
     }
-    case 'image': return createImageView(app, tab, host, signal => app.resourceBlob(tab.resource!, signal));
+    case 'image': {
+      const resource = tab.resource;
+      if (!resource) {
+        host.textContent = app.tr('resourceUnavailable');
+        return { key: tabKey(tab) };
+      }
+      return createImageView(app, tab, host, signal => app.resourceBlob(resource, signal));
+    }
     default: host.textContent = tab.name; return { key: '' };
   }
 }

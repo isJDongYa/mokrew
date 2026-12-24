@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { readProvider, readProviderCatalog } from '@mokrew/contracts/action-results';
 import { flag, isObject, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { defaultAppearance, defaultTypography, fontSizeLimits } from '@mokrew/contracts/appearance';
@@ -224,7 +225,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
         const position = ({ [previous]: index - 1, [next]: index + 1, Home: 0, End: sections.length - 1 } as Record<string, number>)[event.key];
         if (position === undefined) return;
         event.preventDefault();
-        const selected = sections[(position + sections.length) % sections.length]!.id;
+        const selected = itemAt(sections, (position + sections.length) % sections.length).id;
         show('settings', selected, selected);
       });
       nav.append(control);

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { Buffer } from './buffer.js';
 import { alignRect, type AlignRectOptions } from './layout.js';
 import { type Rect } from './geometry.js';
@@ -98,7 +99,7 @@ export class Tree implements Widget {
     const rows = flattenTree(this.options.nodes);
     const selected = this.options.selectedPath?.join('.');
     for (let row = 0; row < Math.min(area.height, rows.length); row += 1) {
-      const entry = rows[row]!;
+      const entry = itemAt(rows, row);
       const isSelected = entry.path.join('.') === selected;
       const marker = entry.node.children.length > 0 ? (entry.node.expanded ? 'v' : '>') : '-';
       const text = `${'  '.repeat(entry.depth)}${marker} ${entry.node.label}`;
@@ -136,7 +137,7 @@ export class Table implements Widget {
       const style = index === this.options.selectedRow
         ? this.options.selectedStyle ?? DEFAULT_STYLE
         : this.options.style ?? DEFAULT_STYLE;
-      renderTableRow(buffer, area, index + 1, this.options.rows[index]!, this.options.columns, style);
+      renderTableRow(buffer, area, index + 1, itemAt(this.options.rows, index), this.options.columns, style);
     }
   }
 }

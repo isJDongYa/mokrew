@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 export type PrintablePage = { node: HTMLElement; width: number; height: number };
 export type Caption = readonly [chinese: string, english: string];
 
@@ -26,7 +27,7 @@ export function encodeBase64(...parts: Uint8Array[]): string {
 export function blobBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(',', 2)[1]!);
+    reader.onload = () => resolve(itemAt(String(reader.result).split(',', 2), 1));
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(blob);
   });

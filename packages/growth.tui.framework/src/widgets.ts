@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { Buffer } from './buffer.js';
 import { insetRect, type Rect } from './geometry.js';
 import { type Style, DEFAULT_STYLE } from './style.js';
@@ -50,7 +51,7 @@ export class Paragraph implements Widget {
         y: area.y + index,
         width: area.width,
         height: 1,
-      }, lines[index]!, {
+      }, itemAt(lines, index), {
         align: this.options.align,
         baseStyle: this.options.style,
       });
@@ -114,7 +115,7 @@ export class List implements Widget {
   render(buffer: Buffer, area: Rect): void {
     for (let row = 0; row < Math.min(area.height, this.items.length); row += 1) {
       const itemStyle = row === this.selectedIndex ? this.selectedStyle : this.listStyle;
-      const text = clipTextToWidth(this.items[row]!, area.width).padEnd(area.width, ' ');
+      const text = clipTextToWidth(itemAt(this.items, row), area.width).padEnd(area.width, ' ');
       buffer.writeText(area.x, area.y + row, text, itemStyle);
     }
   }

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { editor as Monaco, languages as MonacoLanguages } from 'monaco-editor';
 import { textEncodings } from '@mokrew/contracts/file-encodings';
@@ -10,7 +11,7 @@ import { editorThemeName } from '@mokrew/workbench/theme/theme';
 import { say } from '@mokrew/workbench/workbench-ui';
 import { tabKey } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
-import { button, element, updateIconButton } from '@mokrew/workbench/ui/elements';
+import { requiredElement, button, element, updateIconButton } from '@mokrew/workbench/ui/elements';
 import { languageForExtension } from './code-languages.js';
 import { csvDecorations } from './csv-alignment.js';
 import { renderMarkdown } from './markdown-renderer.js';
@@ -47,7 +48,7 @@ function monaco(): Promise<MonacoApi> {
 
 function registeredLanguage(path: string, installed: MonacoLanguages.ILanguageExtensionPoint[]) {
   const lower = path.replaceAll('\\', '/').toLowerCase();
-  const name = lower.split('/').at(-1)!;
+  const name = lower.slice(lower.lastIndexOf('/') + 1);
   const exact = installed.find(language => language.filenames?.some(filename => filename.toLowerCase() === name));
   if (exact) return exact;
   for (const language of installed) for (const pattern of language.filenamePatterns ?? []) {
@@ -73,7 +74,8 @@ function wrapOptions(wrapped: boolean): Monaco.IEditorOptions {
 }
 
 export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): Panel {
-  const path = tab.resource!;
+  if (!tab.resource) throw new Error(app.tr('resourceUnavailable'));
+  const path = tab.resource;
   const key = tabKey(tab);
   const name = tab.name.toLowerCase();
   const suffix = name.lastIndexOf('.');
@@ -252,9 +254,9 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
     if (alignTimer !== undefined) window.clearTimeout(alignTimer);
     alignTimer = undefined;
     const model = editor?.getModel();
-    if (!isCsv || !model) return;
+    if (!editor || !isCsv || !model) return;
     if (!buffer?.csvAligned) { alignment?.clear(); return }
-    alignment ??= editor!.createDecorationsCollection();
+    alignment ??= editor.createDecorationsCollection();
     alignment.set(csvDecorations(model));
   }
   function encodingLabel(value: Read): void {
@@ -324,7 +326,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
     const rows = text.split('\n');
     const row = Math.min(Math.max(1, line), rows.length) - 1;
     return rows.slice(0, row).reduce((total, value) => total + value.length + 1, 0)
-      + Math.min(Math.max(0, column - 1), rows[row]!.length);
+      + Math.min(Math.max(0, column - 1), itemAt(rows, row).length);
   }
   function jump(location: EditorLocation): void {
     setPreview(false);
@@ -399,7 +401,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
       currentFont = displayFont();
       // Keep Monaco's overflow widgets outside the clipped Dock, under the workbench's modal layer.
       widgets.classList.add(monacoBase[editorTheme]);
-      document.querySelector('#workbench')!.append(widgets);
+      requiredElement('workbench').append(widgets);
       editor = engine.editor.create(root, {
         fixedOverflowWidgets: true, overflowWidgetsDomNode: widgets,
         value: buffer.text, language, theme: editorThemeName(editorTheme), automaticLayout: true,
@@ -445,7 +447,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
         const value = fallback.value;
         const point = (offset: number) => {
           const rows = value.slice(0, offset).split('\n');
-          return { line: rows.length, column: rows.at(-1)!.length + 1 };
+          return { line: rows.length, column: itemAt(rows, rows.length - 1).length + 1 };
         };
         const start = fallback.selectionStart, end = fallback.selectionEnd;
         app.popups.menu({ x: event.clientX, y: event.clientY, width: 0, height: 0 }, [{ label: app.tr('addToConversation'), icon: 'link',

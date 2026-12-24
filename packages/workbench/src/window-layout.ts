@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { canvas, extent, resize } from './workbench.js';
 import { contains, defaultPartition, minimumSpan, projectPartition, resizedPartition, splitPartition, validPartition } from './dock-partition.js';
 import type { Partition } from './dock-partition.js';
@@ -48,8 +48,8 @@ export function windowKind(type: string): WindowKind | undefined {
 export function initialWindowLayout(sideWidth = 2500): WindowLayout {
   sideWidth = Math.max(minimumSpan, Math.min(extent - minimumSpan, Math.round(sideWidth)));
   const docks: WindowDock[] = dockNumbers.map(id => ({ id }));
-  docks[0]!.window = 'sessions';
-  docks[1]!.window = 'session';
+  itemAt(docks, 0).window = 'sessions';
+  itemAt(docks, 1).window = 'session';
   return { partition: defaultPartition(sideWidth), docks, assignments: { ...defaultAssignments }, focus: 2 };
 }
 
@@ -114,7 +114,7 @@ function addSlot(root: Partition, layout: WindowLayout, id: DockNumber): Partiti
 export function changeWindowLayout(layout: WindowLayout, action: WindowAction): WindowLayout {
   if (action.type === 'reset') return initialWindowLayout(action.sideWidth);
   const next = structuredClone(layout);
-  const slot = (id: DockNumber) => next.docks[id - 1]!;
+  const slot = (id: DockNumber) => itemAt(next.docks, id - 1);
   switch (action.type) {
     case 'show': {
       const target = slot(action.dock ?? next.assignments[action.window]);

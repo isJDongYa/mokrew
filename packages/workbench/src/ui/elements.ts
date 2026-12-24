@@ -119,3 +119,9 @@ export function syncChildren(parent: HTMLElement, children: HTMLElement[]): void
     else parent.insertBefore(child, next);
   }
 }
+
+export function requiredElement(id: string): HTMLElement {
+  const node = document.getElementById(id);
+  if (!node) throw new Error('Missing application element #' + id);
+  return node;
+}

@@ -22,16 +22,17 @@ export function licenseCommand(path:string[], input:Input, directory:string):Res
   const [a,b,c,d,e] = input.positional;
   let data:unknown;
   if (verb === 'quote') {
-    if (!/^\d+(?:\.\d{1,2})?$/u.test(a!) || !/^\d+$/u.test(b!)) throw new Error('请提供美元金额（最多两位小数）和席位数');
-    const [whole,part=''] = a!.split('.');
+    if (!a || !b || !/^\d+(?:\.\d{1,2})?$/u.test(a) || !/^\d+$/u.test(b)) throw new Error('请提供美元金额（最多两位小数）和席位数');
+    const [whole,part=''] = a.split('.');
     data = quote(Number(whole)*100+Number(part.padEnd(2,'0')),Number(b));
   } else {
     const info = licenseInfo(release);
     const request:Record<string,unknown> = { action:verb };
     if (verb === 'import' || verb === 'verify') {
-      const file = statSync(a!);
+      if (!a) throw new Error('缺少凭证文件');
+      const file = statSync(a);
       if (!file.isFile() || file.size > 65536) throw new Error('凭证文件无效');
-      request.document = decodeJson(readFileSync(a!,'utf8'),record);
+      request.document = decodeJson(readFileSync(a,'utf8'),record);
     } else if (verb === 'accept') Object.assign(request,{termsId:a,name:b,authority:c,language:lang});
     else if (verb === 'check') Object.assign(request,{order:a,kind:b,operator:c,deployment:d,right:e});
     else if (verb !== 'status') Object.assign(request,{order:a,kind:b,operator:c,next:d,reason:e});

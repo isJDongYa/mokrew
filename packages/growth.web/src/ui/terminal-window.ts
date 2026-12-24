@@ -1,3 +1,4 @@
+import { requiredElement } from '@mokrew/workbench/ui/elements';
 import { readActionReply, readRuntimeConnection } from '@mokrew/contracts/action-results';
 import { readSnapshot } from '@mokrew/workbench/action-results';
 import { defaultAppearance, readAppearance, readTypography } from '@mokrew/contracts/appearance';
@@ -9,11 +10,11 @@ import { installTypography } from './typography.js';
 import { displayTheme, systemDark } from './theme.js';
 
 export async function showTerminalWindow(id: string): Promise<void> {
-  const host = document.querySelector<HTMLElement>('#workbench')!;
-  const notice = document.querySelector<HTMLElement>('#notice')!;
+  const host = requiredElement('workbench');
+  const notice = requiredElement('notice');
   // The normal activity rail and dock grid would share the terminal's height.
   host.replaceChildren();
-  document.querySelector<HTMLElement>('#status')!.hidden = true;
+  requiredElement('status').hidden = true;
   host.dataset.terminalWindow = '';
   host.hidden = false;
   const life = new AbortController();

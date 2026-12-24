@@ -20,7 +20,8 @@ export function staleQueueEdit(session: Session | undefined, draft: DraftInput):
 }
 
 export function keepQueueEdit(draft: DraftInput): DraftInput {
-  const prior = draft.queueEdit!.previous;
+  if (!draft.queueEdit) return draft;
+  const prior = draft.queueEdit.previous;
   return { ...prior, text: [prior.text, draft.text].filter(Boolean).join('\n'),
     references: mergeReferences(prior.references, draft.references) };
 }
@@ -32,7 +33,8 @@ export function editQueuedDraft(draft: DraftInput, item: PendingItem): DraftInpu
 }
 
 export function queueEditCommand(session: string, draft: DraftInput) {
-  return { session, action: 'edit', target: draft.queueEdit!.target, text: draft.text, references: parseReferences(draft.references) };
+  if (!draft.queueEdit) throw new Error('当前草稿未关联待编辑消息');
+  return { session, action: 'edit', target: draft.queueEdit.target, text: draft.text, references: parseReferences(draft.references) };
 }
 
 export function canSteer(session: Session | undefined, draft: DraftInput) {

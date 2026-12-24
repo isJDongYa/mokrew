@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { readMessageReceipt, readReceipt, readRestoredQueue } from '@mokrew/contracts/action-results';
 import { decodeJson } from '@mokrew/contracts/json-values';
 import { createQueueBar } from './composer-queue.js';
@@ -184,7 +185,9 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   function syncPermission(session?: Session): void {
     const mode = selectedPermission(session);
     if (permission.dataset.mode !== mode) {
-      const label = app.tr(permissions.find(([value]) => value === mode)![1]);
+      const currentPermission = permissions.find(([value]) => value === mode);
+    if (!currentPermission) throw new Error('未知权限模式 ' + mode);
+    const label = app.tr(currentPermission[1]);
       permissionLabel.textContent = label;
       permission.dataset.mode = mode;
       permission.dataset.hint = app.tr('permissionMode') + ' · ' + label;
@@ -334,7 +337,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
       }
     }
     primary.disabled = preventStop || !menuOnly && (approval ? !!pending : disabled);
-    const hint = action === 'stop' ? app.tr(state.stopLabel) : menuOnly ? picker.dataset.hint!
+    const hint = action === 'stop' ? app.tr(state.stopLabel) : menuOnly ? picker.dataset.hint
       : label + (pending ? '' : ' · Enter') + (action === 'steer' ? ' / ⌘+Enter / Ctrl+Enter' : '');
     if (primary.dataset.hint !== hint) primary.dataset.hint = hint;
     const slot = approval ? approvalAction : commands;
@@ -508,11 +511,11 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     chip.dataset.referenceKind = item.kind;
     chip.dataset.hint = 'path' in item && item.path || name;
     const filename = element('span', 'attachment-name');
-    const [base, ...anchor] = name.split(' · ');
-    const dot = base!.lastIndexOf('.');
-    const split = dot > 0 && dot < base!.length - 1;
-    filename.append(element('span', 'attachment-stem', split ? base!.slice(0, dot) : base!));
-    if (split) filename.append(element('span', 'attachment-extension', base!.slice(dot)));
+    const [base = name, ...anchor] = name.split(' · ');
+    const dot = base.lastIndexOf('.');
+    const split = dot > 0 && dot < base.length - 1;
+    filename.append(element('span', 'attachment-stem', split ? base.slice(0, dot) : base));
+    if (split) filename.append(element('span', 'attachment-extension', base.slice(dot)));
     if (anchor.length) filename.append(element('span', 'attachment-anchor', anchor.join(' · ')));
     const remove = button(app.tr('removeAttachment', { name }), () => {
       revise(draft.value.text, draft.value.references.filter(value => referenceKey(value) !== ref), draft.value.replace);
@@ -538,10 +541,10 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     if (!children.length || !tagRow.clientWidth) return;
     for (const child of children) child.hidden = false;
     tagRow.toggleAttribute('data-expanded', expandedRefs);
-    const first = [directive, editIndicator, children[0]!].find(node => !node.hidden)!;
+    const first = !directive.hidden ? directive : !editIndicator.hidden ? editIndicator : itemAt(children, 0);
     const max = first.offsetTop + first.offsetHeight * 2 + 10;
     const fits = (node: HTMLElement) => node.offsetTop + node.offsetHeight <= max;
-    if (fits(children.at(-1)!) && !expandedRefs) return;
+    if (fits(itemAt(children, children.length - 1)) && !expandedRefs) return;
     overflow.hidden = false;
     overflow.setAttribute('aria-expanded', String(expandedRefs));
     const title = expandedRefs ? app.tr('collapse') : app.tr('moreReferences', { count: children.length });
@@ -551,8 +554,8 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     if (expandedRefs) return;
     let visible = children.findIndex(child => !fits(child));
     if (visible < 0) visible = children.length;
-    for (let i = visible; i < children.length; i++) children[i]!.hidden = true;
-    while (visible > 0 && !fits(overflow)) children[--visible]!.hidden = true;
+    for (let i = visible; i < children.length; i++) itemAt(children, i).hidden = true;
+    while (visible > 0 && !fits(overflow)) itemAt(children, --visible).hidden = true;
     overflow.textContent = '+' + (children.length - visible);
   }
 
@@ -585,7 +588,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     chips.hidden = !retained.size;
     editIndicator.hidden = !draft.value.replace && !draft.value.queueEdit;
     const editing = draft.value.queueEdit ? app.tr('queueEdit', { id: draft.value.queueEdit.target.id }) : app.tr('replaceLast');
-    if (editIndicator.children[1]!.textContent !== editing) editIndicator.children[1]!.textContent = editing;
+    if (itemAt(editIndicator.children, 1).textContent !== editing) itemAt(editIndicator.children, 1).textContent = editing;
     tagRow.hidden = !retained.size && editIndicator.hidden && directive.hidden;
     const signature = JSON.stringify([directive.hidden, editIndicator.hidden, editing, ...retained.keys()]);
     if (signature !== lastRefs) {
@@ -667,7 +670,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
 
   function currentThinking(options: ReturnType<typeof thinkingChoices>, current = selection()?.thinking) {
     return options.find(({ thinking }) => thinking && (thinking.level !== undefined
-      ? thinking.level === current?.level : thinking.mode === current?.mode)) ?? options[0]!;
+      ? thinking.level === current?.level : thinking.mode === current?.mode)) ?? options[0];
   }
 
   function thinkingActions(choice: typeof choices[number]): MenuAction[] {
@@ -709,7 +712,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     const label = current?.label ?? app.tr('chooseModel');
     modelName.textContent = label;
     const options = current ? thinkingChoices(current.thinking) : [];
-    effort.textContent = options.length ? currentThinking(options, model?.thinking).label : 'default';
+    effort.textContent = currentThinking(options, model?.thinking)?.label ?? 'default';
     thinking.hidden = !current;
     thinking.disabled = options.length < 2;
     effortArrow.toggleAttribute('hidden', thinking.disabled);

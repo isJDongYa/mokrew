@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 export const mathFenceLanguages = new Set(['katex', 'latex', 'math', 'tex']);
 const BARE_BLOCK_MATH_ENVIRONMENTS = new Set([
   'aligned',
@@ -267,5 +268,5 @@ export function normalizeMarkdownMathContent(content: string, protectedRanges: M
   }
   masked += content.slice(cursor);
   return normalizeTextMathDelimiters(masked).replace(new RegExp(marker + '(\\d+)\uE001', 'gu'),
-    (_token, index: string) => protectedText[Number(index)]!);
+    (_token, index: string) => itemAt(protectedText, Number(index)));
 }

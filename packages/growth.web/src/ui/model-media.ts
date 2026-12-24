@@ -90,9 +90,9 @@ export function modelMediaEditor(app: Workbench, host: HTMLElement, anchor: HTML
     videoAudio.disabled = !videoInput.checked;
     imageDefault.disabled = !imageOutput.checked;
     audioDefault.disabled = !audioOutput.checked;
-    imageApi.parentElement!.hidden = !imageOutput.checked || !openai;
-    audioApi.parentElement!.hidden = !audioOutput.checked || !openai;
-    voice.parentElement!.hidden = !audioOutput.checked;
+    if (imageApi.parentElement) imageApi.parentElement.hidden = !imageOutput.checked || !openai;
+    if (audioApi.parentElement) audioApi.parentElement.hidden = !audioOutput.checked || !openai;
+    if (voice.parentElement) voice.parentElement.hidden = !audioOutput.checked;
     routes.hidden = !audioOutput.checked && !(imageOutput.checked && openai);
     dedicated.hidden = note.hidden = !output;
     feedback.hidden = true;

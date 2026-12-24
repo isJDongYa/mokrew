@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { TuiInput } from '@mokrew/contracts/tui';
 import { measureGraphemeWidth, measureTextWidth, segmentGraphemes, wrapText } from './width.js';
 import { Buffer } from './buffer.js';
@@ -141,7 +142,7 @@ export class TextareaModel {
         const targetIndex = row + (input.name === 'up' ? -1 : 1);
         const target = rows[targetIndex];
         if (target) {
-          const wanted = this.wantedColumn ?? measureTextWidth(this.value.slice(rows[row]!.start, this.cursor));
+          const wanted = this.wantedColumn ?? measureTextWidth(this.value.slice(itemAt(rows, row).start, this.cursor));
           let offset = this.offsetAt(target, wanted);
           // A wrapped boundary belongs to the next visual row.
           if (rows[targetIndex + 1]?.start === offset) {

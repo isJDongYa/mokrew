@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { commands } from './commands.js';
 
 type Command = typeof commands[number];
@@ -83,9 +84,9 @@ function overview() {
 
 export function help(args: string[]) {
   if (!args.length) return overview();
-  const entries = commands.filter(({ path }) => args.length <= path.length && args.every((arg, i) => matches(path[i]!, arg)));
+  const entries = commands.filter(({ path }) => args.length <= path.length && args.every((arg, i) => matches(itemAt(path, i), arg)));
   if (!entries.length) {
-    const group = commands.find(({ path }) => matches(path[0]!, args[0]))?.path[0];
+    const group = commands.find(({ path }) => matches(itemAt(path, 0), args[0]))?.path[0];
     if (group) throw new Error('未知子命令。请运行 mk ' + shortName(group) + ' --help 查看用法');
     throw new Error('未知命令 ' + args[0] + '。请运行 mk --help 查看用法');
   }

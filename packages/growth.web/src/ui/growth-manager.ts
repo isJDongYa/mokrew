@@ -214,7 +214,8 @@ export function createGrowthManager(app: Workbench, body: HTMLElement, dismiss: 
         actions.append(action(view.label, () => { dismiss(); app.open({ type: 'growth', resource: p.id + '/' + view.id, name: view.label }) }, 'panel-right-open'));
       }
       if (!p.locked) {
-        if (p.location) actions.append(button(t('检查更新', 'Check update'), () => inspect(p.location!, p.source === 'development'), 'refresh-cw'));
+        const location = p.location;
+      if (location) actions.append(button(t('检查更新', 'Check update'), () => inspect(location, p.source === 'development'), 'refresh-cw'));
         actions.append(action(p.selected ? t('停用', 'Disable') : t('启用', 'Enable'), () => confirm(p, p.selected ? 'disable' : 'enable')));
         if (!p.selected && !p.live && p.source !== 'builtin') actions.append(action(t('卸载', 'Uninstall'), () => confirm(p, 'uninstall')));
       }

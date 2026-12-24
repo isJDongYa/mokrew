@@ -44,7 +44,7 @@ function resultPager(app: Workbench, session: Session, resource: string, signal:
     try {
       const page = await app.filePage({ resource, cursor, maxBytes: 16_384 }, { session: session.id }, signal);
       if (signal.aborted) return;
-      const next = page.page!.nextCursor;
+      const next = page.page.nextCursor;
       onPage(page.text, next === null);
       cursor = next;
       status.textContent = '';

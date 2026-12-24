@@ -1,3 +1,4 @@
+import { evictOldest, itemAt } from '@mokrew/contracts/field-values';
 import type { Input, Session, Turn } from '@mokrew/contracts/schema';
 import { questionHistory } from '@mokrew/contracts/questions';
 import { referenceLabel } from '@mokrew/contracts/references';
@@ -37,7 +38,7 @@ function settled(turn: Turn, activeId?: string): boolean {
 
 function sameInput(a: Input, b: Input): boolean {
   return a === b || a.text === b.text && a.source.kind === b.source.kind && a.directive === b.directive && a.references.length === b.references.length
-    && a.references.every((item, index) => referenceLabel(item) === referenceLabel(b.references[index]!));
+    && a.references.every((item, index) => referenceLabel(item) === referenceLabel(itemAt(b.references, index)));
 }
 
 function sameTranscript(a: Turn, b: Turn): boolean {
@@ -167,8 +168,8 @@ export class ConversationBody {
     // Retain the completed display blocks if the transcript prefix is identical.
     const reuse = cached?.width === width && cached.today === today && cached.language === language
       && session.turns.length >= cached.settled && cached.offsets.every((_offset, i) => {
-        const turn = session.turns[i]!;
-        return settled(turn, session.activeTurnId) && sameTranscript(cached.turns[i]!, turn);
+        const turn = itemAt(session.turns, i);
+        return settled(turn, session.activeTurnId) && sameTranscript(itemAt(cached.turns, i), turn);
       });
     const index = reuse ? cached.index : this.surface.lineViewport<Row>();
     const offsets = reuse ? cached.offsets : [];
@@ -176,7 +177,7 @@ export class ConversationBody {
     let count = reuse ? cached.settled : 0;
     let columns = reuse ? cached.columns : 0;
     for (; count < session.turns.length; count++) {
-      const turn = session.turns[count]!;
+      const turn = itemAt(session.turns, count);
       if (!settled(turn, session.activeTurnId)) break;
       const rows = this.rows(snapshot, session, turn, width, tr, today);
       offsets.push({ id: turn.id, line: index.length });
@@ -187,7 +188,7 @@ export class ConversationBody {
     const history = { turns: session.turns, today, settled: count, width, language, columns, index, offsets, blocks };
     this.caches.delete(session.id);
     this.caches.set(session.id, history);
-    if (this.caches.size > 8) this.caches.delete(this.caches.keys().next().value!);
+    if (this.caches.size > 8) evictOldest(this.caches);
     return history;
   }
 

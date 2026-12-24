@@ -1,5 +1,5 @@
 import { readPathListing } from '@mokrew/contracts/action-results';
-import { finite, isObject } from '@mokrew/contracts/field-values';
+import { itemAt, finite, isObject } from '@mokrew/contracts/field-values';
 import type { PathEntry, PathListing, PathLocation } from '@mokrew/contracts/paths';
 import type { Label } from '../workbench-ui.js';
 import { button, element, field, icon, input, resourceIcon } from './elements.js';
@@ -132,7 +132,7 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
   go.append(icon('arrow-right'));
   const refresh = button(app.tr('reload'), () => { void navigate(listing?.path) }, 'refresh-cw', 'path-picker-icon');
   for (const action of [close, up, go, refresh]) {
-    action.title = action.getAttribute('aria-label')!;
+    action.title = action.getAttribute('aria-label') ?? action.textContent;
     delete action.dataset.hint;
   }
   toolbar.append(up, address, go, refresh);
@@ -215,7 +215,8 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
     if (!listing) return [];
     if (options.kind === 'directory') return [selected.values().next().value ?? listing.path];
     if (options.kind === 'file') return [...selected];
-    const name = filename!.value;
+    if (!filename) return [];
+    const name = filename.value;
     if (!name.trim() || name === '.' || name === '..' || name.includes('/')
       || (listing.separator === '\\' && /[\\<>:"|?*]/u.test(name))) return [];
     const prefix = listing.path.endsWith(listing.separator) ? listing.path : listing.path + listing.separator;
@@ -240,7 +241,7 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
       if (path === listing?.path) place.setAttribute('aria-current', 'location');
       else place.removeAttribute('aria-current');
     }
-    selection.title = paths.length === 1 ? paths[0]! : '';
+    selection.title = paths.length === 1 ? itemAt(paths, 0) : '';
     selection.textContent = paths.length > 1 ? app.tr('pickerSelected', { count: paths.length }) : paths[0] ?? '';
     empty.hidden = rows.size > 0 || !error.hidden;
     empty.textContent = request && !listing ? app.tr('pickerLoading') : app.tr('pickerEmpty');
@@ -420,7 +421,7 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
       ArrowDown: Math.min(entries.length - 1, index + 1), Home: 0, End: entries.length - 1 } as Record<string, number>)[event.key];
     if (target === undefined) return;
     event.preventDefault();
-    select(entries[target]!, event);
+    select(itemAt(entries, target), event);
   });
   dialog.addEventListener('cancel', event => { event.preventDefault(); if (!cancelResize()) dismiss() });
   document.body.append(dialog);

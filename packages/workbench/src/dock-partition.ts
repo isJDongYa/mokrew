@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { canvas, extent } from './workbench.js';
 import type { Direction, Rect } from './workbench.js';
 import type { DockNumber, OccupiedDock, WindowDock } from './window-layout.js';
@@ -65,7 +66,7 @@ export function projectPartition(root: Partition, docks: WindowDock[]): Occupied
   function measure(node: Partition): Size | undefined {
     let size: Size | undefined;
     if (typeof node === 'number') {
-      if (docks[node - 1]!.window) size = { width: minimumSpan, height: minimumSpan };
+      if (itemAt(docks, node - 1).window) size = { width: minimumSpan, height: minimumSpan };
     } else {
       const a = measure(node.first), b = measure(node.second);
       if (!a || !b) size = a ?? b;
@@ -77,7 +78,11 @@ export function projectPartition(root: Partition, docks: WindowDock[]): Occupied
     return size;
   }
   function place(node: Partition, rect: Rect): void {
-    if (typeof node === 'number') { visible.push({ id: node, window: docks[node - 1]!.window!, rect }); return }
+    if (typeof node === 'number') {
+      const window = itemAt(docks, node - 1).window;
+      if (window) visible.push({ id: node, window, rect });
+      return;
+    }
     const a = sizes.get(node.first), b = sizes.get(node.second);
     if (!a) return place(node.second, rect);
     if (!b) return place(node.first, rect);

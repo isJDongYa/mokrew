@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { answerLimit } from '@mokrew/contracts/questions';
 import type { TuiInput, TuiTextEditor } from '@mokrew/contracts/tui';
 import type { QuestionForms, QuestionForm } from '@mokrew/workbench/question-ui';
@@ -125,7 +126,7 @@ export class QuestionPanel {
     }
     let firstChoice: string | undefined;
     for (let i = page.start; i < page.end; i++) {
-      const line = lines[i]!;
+      const line = itemAt(lines, i);
       if (line.choice) {
         const id = line.choice.id + '-' + i;
         firstChoice ??= id;

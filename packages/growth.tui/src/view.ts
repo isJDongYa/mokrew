@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { TuiFocusTarget, TuiFrame, TuiMarkdownRow, TuiNavigation, TuiPage, TuiRect, TuiStyle, TuiSurface, TuiTextEditor } from '@mokrew/contracts/tui';
 
 export interface Marker { text: string; tone: Tone; open?: boolean }
@@ -125,7 +126,7 @@ export class View {
     const width = prefix ? Number.MAX_SAFE_INTEGER : Math.max(1, body.width - 1);
     const lines = model.rows(width);
     const row = Math.max(0, lines.findLastIndex(line => line.start <= model.cursor));
-    const cursorColumn = this.surface.textWidth(model.value.slice(lines[row]!.start, model.cursor));
+    const cursorColumn = this.surface.textWidth(model.value.slice(itemAt(lines, row).start, model.cursor));
     const left = prefix ? Math.max(0, cursorColumn - body.width + 1) : 0;
     if (editing && pages.follow !== false) pages.v = Math.floor(row / body.height);
     const visible = this.surface.page(lines.length, body.height, pages.v);
@@ -139,7 +140,7 @@ export class View {
       x: body.x + Math.min(body.width - 1, cursorColumn - left), y: body.y + row - visible.start, width: 1, height: 1,
     } : undefined;
     this.fields.set(choice.id, { caret, width,
-      offset: (x, y) => model.offsetAt(lines[Math.max(visible.start, Math.min(visible.end - 1, visible.start + y - body.y))]!,
+      offset: (x, y) => model.offsetAt(itemAt(lines, Math.max(visible.start, Math.min(visible.end - 1, visible.start + y - body.y))),
         Math.max(0, x - body.x + left)) });
     this.controls.set(choice.id, { target: { ...area, id: choice.id, disabled: choice.disabled }, choice,
       draw: focused => {
@@ -153,7 +154,7 @@ export class View {
         if (!model.value) this.put(body.x, body.y, placeholder, body.width, { ...this.styles.muted, bg: style.bg });
         const selected = model.selection;
         for (let i = visible.start; i < visible.end && model.value; i++) {
-          const line = lines[i]!;
+          const line = itemAt(lines, i);
           const y = body.y + i - visible.start;
           const value = options.secret ? '•'.repeat(this.surface.textWidth(line.text)) : line.text;
           this.put(body.x, y, this.surface.columns(value, left, body.width), body.width, style);
@@ -248,7 +249,7 @@ export class View {
     const widest = hasDetails ? choices.reduce((width, choice) => Math.max(width, this.surface.textWidth(choice.label)), 0) : 0;
     const labelWidth = hasDetails ? Math.min(Math.floor(area.width * panelLabelShare), marks + widest + 2) : area.width;
     for (let at = range.start; at < range.end; at++) {
-      const choice = choices[at]!;
+      const choice = itemAt(choices, at);
       const row = { x: area.x, y: area.y + at - range.start, width: area.width, height: 1 };
       const focused = active && selected === at && !choice.disabled;
       const style = this.styles[focused ? 'focus' : choice.disabled ? 'muted' : 'normal'];
@@ -274,7 +275,7 @@ export class View {
     const width = choices.reduce((max, choice) => Math.max(max, this.surface.textWidth(choice.label)), 0);
     const range = this.page(id, area, choices.length, width + 2, pages, title, openHorizontal, headerY);
     for (let i = range.start; i < range.end; i++) {
-      const choice = choices[i]!;
+      const choice = itemAt(choices, i);
       const text = '  ' + this.surface.columns(choice.label, range.left, area.width - 2);
       this.control(area.x, area.y + i - range.start, area.width, choice, text);
     }
