@@ -14,7 +14,7 @@ import { newPptxDrawingId, allocatePptxNativeId, PPTX_MAX_SHAPE_ID, pptxNativeId
 import { captureSelectedTiming, mergeSelectedTiming, replacePaintedTiming } from '../ast/shapeClipboardTiming.js';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
 import { capturePptxTiming } from '../ast/timingModel.js';
-import { decodePptxShapeClipboard, parsePptxClipboardDrawings, legacyClipboardManifestPath, pptxShapeClipboardManifestPath } from '../parser/shapeClipboard.js';
+import { decodePptxShapeClipboard, parsePptxClipboardDrawings, pptxShapeClipboardManifestPath } from '../parser/shapeClipboard.js';
 import { allDescendants, attribute, firstChild, relativeTarget, relationshipPart } from '../presentation/editorXmlSupport.js';
 import { pptxRelationshipsFor } from '../presentation/package.js';
 import { copyNamespaces, directShapes, identityNodes, partTypes, partsComparisonKey,
@@ -198,7 +198,7 @@ export function prepareClipboardGraph(ast: PresentationSnapshot, slide: Presenta
   const overrides: Record<string, string> = {};
   let nextPart = 0;
   const assign = (part: string) => {
-    if (part === manifest.slidePart || part === pptxShapeClipboardManifestPath || part === legacyClipboardManifestPath) {
+    if (part === manifest.slidePart || part === pptxShapeClipboardManifestPath) {
       throw new Error('PPTX clipboard relationship points to fragment metadata');
     }
     const extension = path.extname(part);

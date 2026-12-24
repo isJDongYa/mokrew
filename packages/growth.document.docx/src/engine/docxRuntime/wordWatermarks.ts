@@ -13,7 +13,7 @@ type Relation = { target: string; targetMode?: string; type: string };
 const wordNS = new Set([OOXML_NAMESPACE.wordprocessingml,OOXML_NAMESPACE.strictWordprocessingml]);
 const drawingNS = new Set([OOXML_NAMESPACE.wordprocessingDrawing,OOXML_NAMESPACE.strictWordprocessingDrawing]);
 const relationNS = new Set([OOXML_NAMESPACE.relationshipAttributes,OOXML_NAMESPACE.strictRelationshipAttributes]);
-const standardId = /^(?:MokrewWatermark|EchoInkWatermark|PowerPlusWaterMarkObject|WordPictureWatermark)/iu;
+const standardId = /^(?:MokrewWatermark|PowerPlusWaterMarkObject|WordPictureWatermark)/iu;
 const attribute = (node: WordWatermarkXmlElement | undefined, name: string): string | undefined => getOoxmlAttribute(node,'',name);
 const children = (node: WordWatermarkXmlElement): WordWatermarkXmlElement[] =>
   node.children.filter((child): child is WordWatermarkXmlElement => child.kind === 'element');

@@ -604,7 +604,7 @@ function sectionBreakAtWordCaret(context: WordAstContext, paragraph: OoxmlXmlEle
     const added = createParagraph(context, []);
     added.attributes.push(...paragraph.attributes.filter(({ name }) =>
         !(name.namespaceUri === OOXML_NAMESPACE.word2010 && ['paraId', 'textId'].includes(name.localName))
-        && !((name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers || name.namespaceUri === OOXML_NAMESPACE.legacyWordIdentifiers) && name.localName === 'id')).map(({ name, value }) => ({ name, value })));
+        && !(name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers && name.localName === 'id')).map(({ name, value }) => ({ name, value })));
     const addedProperties = properties ? cloneOoxmlNode(properties) : undefined;
     if (addedProperties) {
         removeDirectWordChild(addedProperties, 'pPrChange');

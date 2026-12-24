@@ -1,3 +1,4 @@
+import { withHarborModels, xlsxLocalCubeFixtures } from '../xlsx-local-cube-fixture.mjs';
 import { fixtureFiles, fixtureTools } from '../document-service-fixture.mjs';
 // 02 fn12. ECMA-376 Part 1 §§18.17.7.65–71 and MS-OI29500 §§2.1.914–916.
 // No server or add-in. Only the internal model and facts of sample 125 are used.
@@ -14,10 +15,9 @@ import {batch,blank,formula,open,read,recalc,round,set,sha,sheet} from '../xlsx-
 
 import { documentCheck, installed as pkg } from '../document-check.mjs';
 const {fixtures:dir,output}=documentCheck('xlsx', 'cube-authorization');
-const [active,detached]=['in-workbook','detached'].map(tag=>{
-  const file='xlsx-125-harbor-'+tag+'-cube.xlsx';
-  const bytes=fs.readFileSync(join(dir,file));
-  return {file,bytes,sha256:sha(bytes)};
+const [active,detached]=xlsxLocalCubeFixtures.map(file=>{
+  const source=fs.readFileSync(join(dir,file));
+  return {file,bytes:withHarborModels(source),sha256:sha(source)};
 });
 const {Documents}=await pkg('growth.documents/dist/documents.js');
 const {Store,atomicWrite,atomicWriteNew}=await pkg('storage/dist/index.js');
@@ -255,17 +255,17 @@ check('seven independently changed precedents, undo, redo and typed reopen',()=>
 for(const [title,source,part,from,to] of [
   ['no provider'],
   ['detached Sales with live Finance',detached],
-  ['unbound external source',active,connections,'Provider=EchoInk.InWorkbookCube;','Provider=MSOLAP;Data Source=https://echoink-fixture.invalid/;'],
+  ['unbound external source',active,connections,'Provider=Mokrew.InWorkbookCube;','Provider=MSOLAP;Data Source=https://echoink-fixture.invalid/;'],
   ['deleted connection with residual dbPr',active,connections,'name="Sales"','name="Sales" deleted="1"'],
   ['Web connection with mismatched marker',active,connections,'name="Sales" type="5"','name="Sales" type="4"'],
   ['malformed model id',active,model,'connectionId="1"','connectionId="0x1"'],
   ['stale model names missing worksheet',active,model,'sheet="Harbor Facts"','sheet="No Such Facts"'],
   ['over-limit declarations including late duplicate',active,rels,'</p:Relationships>',
     Array.from({length:15},(_,i)=>'<p:Relationship Id="rAdditional'+i+'" '+
-      'Type="https://echo.ink/spreadsheet/local-cube/1/workbook-cube" Target="'+
+      'Type="urn:mokrew:spreadsheet:local-cube:1/workbook-cube" Target="'+
       (i===14?'cube/local-model-1.xml':'cube/local-model-2.xml')+'"/>').join('')+'</p:Relationships>'],
   ['duplicate model claim',active,rels,'</p:Relationships>',
-    '<p:Relationship Id="rDuplicate" Type="https://echo.ink/spreadsheet/local-cube/1/workbook-cube" '+
+    '<p:Relationship Id="rDuplicate" Type="urn:mokrew:spreadsheet:local-cube:1/workbook-cube" '+
     'Target="cube/local-model-1.xml"/></p:Relationships>'],
 ]){
   check(title,()=>{
@@ -425,7 +425,7 @@ check('typed properties, all six KPI component references and model-defined aggr
 check('Agent edit, revoke mid-projection, deny later reads and writes, save and reopen',async()=>{
   const root=fs.mkdtempSync(join(tmpdir(),'xlsx-fn12-'));
   const path=join(root,active.file);
-  fs.copyFileSync(join(dir,active.file),path);
+  fs.writeFileSync(path,active.bytes);
   const provider=create(),store=new Store(join(root,'store'));
   const context={callId:'fn12',session:{id:'owner',workspaceId:'book',turns:[]},signal:new AbortController().signal};
   const documents=new Documents(store,{},{
@@ -481,7 +481,7 @@ check('Agent edit, revoke mid-projection, deny later reads and writes, save and 
       const restored=await get();
       assert.deepEqual(restored.content.xlsx.cell,projected);
       assert.equal(restored.document.revision,revision);
-      assert.equal(sha(fs.readFileSync(path)),active.sha256);
+      assert.equal(sha(fs.readFileSync(path)),sha(active.bytes));
       revoked.push({sheetId,ref,...redacted(projected),rejected:['in-flight read','read','edit','save']});
     }
     await invoke('document_save',{id,revision});

@@ -1,4 +1,3 @@
-import { legacyPdfKey } from '../privateEntries.js';
 import { type as osType } from 'node:os';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { writePdfWithFullCrossReference } from '@mokrew/document/pdf/document/pdfIncrementalUpdate';
@@ -66,7 +65,7 @@ function paintOnly(data: Buffer, pageWidth: number, pageHeight: number): boolean
 function signingBuildMatches(value: unknown): boolean {
   const build = entriesOf(value, 'SigQ');
   const quality = entriesOf(build?.SigQ, 'Name R OS');
-  return (isName(quality?.Name, checker) || isName(quality?.Name, legacyPdfKey(checker))) && quality?.R === checkerRevision
+  return isName(quality?.Name, checker) && quality?.R === checkerRevision
     && Array.isArray(quality.OS) && quality.OS.length === 1 && quality.OS[0] === osType();
 }
 

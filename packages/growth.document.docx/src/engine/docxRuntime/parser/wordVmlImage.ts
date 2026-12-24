@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE as ns, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { internalDocxTarget } from '../opc/internalTarget.js';
 
@@ -7,7 +8,7 @@ type Context = {
   partDiagnostics?: import('./model.js').WordDiagnostic[];
 };
 
-type Element = Parameters<typeof getOoxmlAttribute>[0];
+type Element = OoxmlXmlElement | undefined;
 function imageRelationship(element: Element) {
   return getOoxmlAttribute(element, ns.relationshipAttributes, 'id')
     ?? getOoxmlAttribute(element, ns.strictRelationshipAttributes, 'id')

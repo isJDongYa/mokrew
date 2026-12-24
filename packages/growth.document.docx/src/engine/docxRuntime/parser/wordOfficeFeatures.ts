@@ -1,9 +1,10 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute, OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
 import { controlWebExtension } from '../wordControlLinks.js';
 import { wordBoolean, wordDecimal } from './wordSchemaValues.js';
 
 const w14 = OOXML_NAMESPACE.word2010, w15 = OOXML_NAMESPACE.word2012;
-type Node = Parameters<typeof getOoxmlAttribute>[0];
+type Node = OoxmlXmlElement | undefined;
 export const officeChild = (node: Node, ns: string, name: string) =>
     node && childOoxmlElements(node, ns, name)[0];
 const val = (node: Node, ns: string) => getOoxmlAttribute(node, ns, 'val');

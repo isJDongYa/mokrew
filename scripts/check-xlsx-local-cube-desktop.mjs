@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import {copyFileSync,mkdirSync,readFileSync} from 'node:fs';
+import {copyFileSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {unzipSync} from 'fflate';
 
-export const xlsxLocalCubeFixtures=['xlsx-125-harbor-in-workbook-cube.xlsx','xlsx-125-harbor-detached-cube.xlsx'];
+import { withHarborModels, xlsxLocalCubeFixtures } from './xlsx-local-cube-fixture.mjs';
+export { xlsxLocalCubeFixtures };
 const grid='.worksheet-grid';
 const ribbon='.document-ribbon:not([hidden])';
 const modal='.workbook-package-dialog[open]';
@@ -66,7 +67,9 @@ export async function checkXlsxLocalCube(context) {
   for(const [index,filename] of xlsxLocalCubeFixtures.entries()){
     const detached=index===1;
     const path=join(project,filename);
-    const initial=unzipSync(readFileSync(path));
+    const bytes=withHarborModels(readFileSync(path));
+    writeFileSync(path,bytes);
+    const initial=unzipSync(bytes);
     await openOffice(filename,grid);
     await gridValue(sets,'F13',detached?'47':'Needs recalculation');
     if(detached) await offline('F13','cached');

@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { setNativeParagraphId } from './wordAttributeNames.js';
 import { nativeWordIdValue } from '@mokrew/docx-shared/positions';
 import { OOXML_NAMESPACE, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -86,7 +87,7 @@ export function nextDocumentParagraphId(): string {
 
 // A cloned text owner starts a distinct version history. Unstamped rows
 // need only their private row key. Paragraphs require a fresh address.
-export function reidentifyWordText(node:Parameters<typeof setOoxmlAttribute>[0]) {
+export function reidentifyWordText(node:OoxmlXmlElement) {
   const paragraph = node.name.localName === 'p';
   if (paragraph) setOoxmlAttribute(node, ooxmlName('mkid','id',OOXML_NAMESPACE.mokrewWordIdentifiers), undefined);
   if (paragraph || getOoxmlAttribute(node,OOXML_NAMESPACE.word2010,'paraId')) {

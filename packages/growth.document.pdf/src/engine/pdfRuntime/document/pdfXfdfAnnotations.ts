@@ -95,7 +95,7 @@ function decodeFlags(source: string): number {
   return value;
 }
 
-const attribute = (node: Parameters<typeof getOoxmlAttribute>[0], name: string): string | undefined =>
+const attribute = (node: OoxmlXmlElement | undefined, name: string): string | undefined =>
   getOoxmlAttribute(node, '', name);
 
 function annotation(node: XmlElement, parentPage?: number): XfdfAnnotation {

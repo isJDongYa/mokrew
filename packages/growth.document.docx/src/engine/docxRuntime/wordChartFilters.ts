@@ -1,6 +1,7 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlName, OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
 
-type Node = Parameters<typeof getOoxmlAttribute>[0];
+type Node = OoxmlXmlElement | undefined;
 const extension = 'http://schemas.microsoft.com/office/drawing/2012/chart';
 const filterUri = '{02D57815-91ED-43CB-92C2-25804820EDAC}';
 const filtered = new Map<string,string>([

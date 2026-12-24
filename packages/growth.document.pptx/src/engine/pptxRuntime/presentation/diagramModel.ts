@@ -150,7 +150,6 @@ export function projectPptxDiagramMarkup(markup: DiagramMarkup, parseDrawing: Pa
   const id = attribute(layout,'uniqueId');
   const supported = !!appearance.layout || id === 'urn:microsoft.com/office/officeart/2005/8/layout/hierarchy1'
     || id === 'urn:mokrew:drawingml:layout/picture-caption-list/1'
-    || id === 'urn:echoink:drawingml:layout/picture-caption-list/1'
     || Object.keys(pptxDiagramComposites).some(kind => id === pptxDiagramLayoutId(kind as Parameters<typeof pptxDiagramLayoutId>[0]));
   const anchors: ReadonlyMap<string | undefined, string | undefined> = new Map(shapes.filter((shape: PresentationDrawing) => shape.diagramModelId)
     .map((shape: PresentationDrawing) => [shape.diagramModelId, shape.textBody?.properties?.anchor]));

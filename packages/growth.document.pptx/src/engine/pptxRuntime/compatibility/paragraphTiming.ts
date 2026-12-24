@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { isDeepStrictEqual } from 'node:util';
 import {
   childOoxmlElements, cloneOoxmlNode, findOoxmlElements, firstOoxmlElement,
@@ -5,7 +6,7 @@ import {
 } from '@mokrew/document/opc/ooxml/xmlAst';
 import { paragraphBuilds, pptxLocalReferenceId, pptxTimingNodeReference } from '../ast/timingReferences.js';
 
-type Node = Parameters<typeof getOoxmlAttribute>[0];
+type Node = OoxmlXmlElement | undefined;
 type Shape = { id: string; children?: readonly Shape[]; textBody?: { paragraphs: readonly { level?: number }[] } };
 const read = (node: Node, key: string) => getOoxmlAttribute(node, '', key);
 const set = (node: Node, key: string, value?: string) => setOoxmlAttribute(node!, ooxmlName('', key, ''), value);

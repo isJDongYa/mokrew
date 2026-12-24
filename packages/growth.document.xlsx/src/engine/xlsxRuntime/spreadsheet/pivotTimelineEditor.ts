@@ -70,7 +70,7 @@ export function applyXlsxPivotTimeline(entries: Map<string, Uint8Array>,ast: Spr
     const {root}=readPart(entries,report.partPath);
     const ns=root.name.namespaceUri;
     const filters=firstOoxmlElement(root,ns,'filters');
-    if(filters&&childOoxmlElements(filters,ns,'filter').some(item=>(get(item,'name')!==filterName&&get(item,'name')!=='EchoInkTimelineRange')||Number(get(item,'fld'))!==field.index))
+    if(filters&&childOoxmlElements(filters,ns,'filter').some(item=>get(item,'name')!==filterName||Number(get(item,'fld'))!==field.index))
       throw new Error('The selected report has an independent advanced filter');
   }
   const destination=ast.workbook.sheets.find(item=>item.partPath===primary.sourcePart);

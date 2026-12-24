@@ -1,7 +1,8 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
-type NativeElement = Parameters<typeof getOoxmlAttribute>[0];
+type NativeElement = OoxmlXmlElement | undefined;
 
 const presentationShapeTargets = new Set(['spTgt', 'subSp', 'inkTgt', 'bldP', 'bldDgm', 'bldGraphic', 'bldOleChart']);
 

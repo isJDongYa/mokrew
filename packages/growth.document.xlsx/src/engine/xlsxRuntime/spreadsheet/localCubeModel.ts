@@ -1,24 +1,16 @@
-import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlPackageModel, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
 
 export const cubeNamespace = 'urn:mokrew:spreadsheet:local-cube:1';
-// Require the whole profile to match. A provider marker alone never opts in.
-const profiles = [
-  { namespace: cubeNamespace, contentType: 'application/vnd.mokrew.xlsx-cube+xml', marker: 'Provider=Mokrew.InWorkbookCube;' },
-  { namespace: 'https://echo.ink/spreadsheet/local-cube/1', contentType: 'application/vnd.echoink.xlsx-cube+xml', marker: 'Provider=EchoInk.InWorkbookCube;' },
-];
+const cubeContentType = 'application/vnd.mokrew.xlsx-cube+xml';
+const cubeProvider = 'Provider=Mokrew.InWorkbookCube;';
 const aggregations = ['sum', 'count', 'min', 'max', 'average'] as const;
 type Scalar = string | number | boolean;
 type Aggregate = typeof aggregations[number];
 type SourceRange = { start: { row: number; column: number }; end: { row: number; column: number } };
-type XmlElement = { name: { localName: string; namespaceUri: string }; children: unknown[] };
-type PackageLinks = {
-  contentTypes: unknown;
-  relationshipSets: readonly {sourcePart?: string;relationships: readonly { type: string; targetMode: string; resolvedTarget: string }[]}[];
-};
 type WorkbookConnection = {
   connectionId: number; name: string; deleted: boolean; type?: number;
   source?: { kind: string; connectionString?: string };
@@ -38,9 +30,9 @@ export type LocalCubeDefinition = {
 type Fact = { coordinates: Map<string, CubeMember>; values: Map<CubeMember, number> };
 export type LocalCube = LocalCubeDefinition & { facts: readonly Fact[] };
 export const cubeKey = (value: string) => value.trim().toLowerCase();
-const attr = (node: XmlElement, name: string) => getOoxmlAttribute(node, undefined, name) as string | undefined;
-const children = (node: XmlElement, name: string) => childOoxmlElements(node, node.name.namespaceUri, name) as XmlElement[];
-function required(node: XmlElement, name: string): string {
+const attr = (node: OoxmlXmlElement, name: string) => getOoxmlAttribute(node, undefined, name);
+const children = (node: OoxmlXmlElement, name: string) => childOoxmlElements(node, node.name.namespaceUri, name);
+function required(node: OoxmlXmlElement, name: string): string {
   const value = attr(node, name)?.trim();
   if (!value || value.length > 512) throw new TypeError(`Invalid local cube ${name}`);
   return value;
@@ -50,31 +42,30 @@ function unique<Key, Value>(items: Map<Key, Value>, key: Key, value: Value) {
   items.set(key, value);
 }
 
-export function parseXlsxLocalCubeDefinitions(entries: ReadonlyMap<string, Uint8Array>, model: PackageLinks, workbookPath: string,
+export function parseXlsxLocalCubeDefinitions(entries: ReadonlyMap<string, Uint8Array>, model: Pick<OoxmlPackageModel, 'contentTypes' | 'relationshipSets'>, workbookPath: string,
     connections: readonly WorkbookConnection[]): LocalCubeDefinition[] {
   const links = model.relationshipSets.find(({sourcePart}) => sourcePart === workbookPath)?.relationships ?? [];
   const definitions = new Map<string, LocalCubeDefinition[]>();
-  const candidates = links.filter(({type}) => profiles.some(profile => type === `${profile.namespace}/workbook-cube`));
+  const candidates = links.filter(({type}) => type === cubeNamespace + '/workbook-cube');
   // A duplicate beyond the bounded scan must not make the first binding look unique.
   if (candidates.length > 16) return [];
   const active = connections.filter(item => !item.deleted);
   for (const link of candidates) {
-    const profile = profiles.find(item => link.type === `${item.namespace}/workbook-cube`)!;
     const partPath = link.resolvedTarget;
     const bytes = entries.get(partPath);
     if (link.targetMode !== 'Internal' || !bytes || bytes.length > 512 * 1024
-        || ooxmlContentTypeForPart(model.contentTypes as OoxmlContentTypesModel, partPath) !== profile.contentType) continue;
+        || ooxmlContentTypeForPart(model.contentTypes, partPath) !== cubeContentType) continue;
     try {
       const xml = parseOoxmlXml(readArchiveText(entries, partPath), partPath, {maxDepth: 8, maxElements: 4096});
-      if (xml.children.some((item: {kind: string}) => item.kind === 'doctype')) continue;
-      const node = xml.children.find((item: {kind: string}) => item.kind === 'element') as XmlElement | undefined;
-      if (node?.name.namespaceUri !== profile.namespace || node.name.localName !== 'cube') continue;
+      if (xml.children.some(item => item.kind === 'doctype')) continue;
+      const node = xml.children.find(item => item.kind === 'element');
+      if (node?.name.namespaceUri !== cubeNamespace || node.name.localName !== 'cube') continue;
       const id = required(node, 'connectionId');
       if (!/^\+?\d+$/u.test(id)) continue;
       const primary = active.find(item => item.connectionId === Number(id));
       // P1 §18.13.1. A deleted connection can leave stale provider fields.
       // A Web, text or ODBC source cannot opt in by retaining the marker either.
-      if (!primary || primary.source?.kind !== 'database' || primary.source.connectionString !== profile.marker
+      if (!primary || primary.source?.kind !== 'database' || primary.source.connectionString !== cubeProvider
           || primary.type !== undefined && ![2,3,5,7,8].includes(primary.type)
           || active.some(other => other !== primary && cubeKey(other.name) === cubeKey(primary.name))) continue;
       const definition = parseDefinition(node, partPath, primary);
@@ -87,7 +78,7 @@ export function parseXlsxLocalCubeDefinitions(entries: ReadonlyMap<string, Uint8
   return [...definitions.values()].flatMap(matches => matches.length === 1 ? matches : []);
 }
 
-function parseDefinition(root: XmlElement, partPath: string, connection: WorkbookConnection): LocalCubeDefinition {
+function parseDefinition(root: OoxmlXmlElement, partPath: string, connection: WorkbookConnection): LocalCubeDefinition {
   const sheetName = required(root, 'sheet');
   const reference = required(root, 'range');
   const source: SourceRange = parseXlsxCellRangeReference(reference);
@@ -101,7 +92,7 @@ function parseDefinition(root: XmlElement, partPath: string, connection: Workboo
     if (!member) throw new TypeError('Unknown local cube member');
     return member;
   };
-  function addMember(node: XmlElement, group: string, measure?: CubeMember['measure']) {
+  function addMember(node: OoxmlXmlElement, group: string, measure?: CubeMember['measure']) {
     const name = required(node, 'name');
     const properties = new Map<string, Scalar>();
     for (const property of children(node, 'property')) {
@@ -152,8 +143,9 @@ function parseDefinition(root: XmlElement, partPath: string, connection: Workboo
     }
   }
   for (const node of children(root, 'measure')) {
-    const aggregate = required(node, 'aggregate') as Aggregate;
-    if (!aggregations.includes(aggregate)) throw new TypeError('Invalid local cube aggregate');
+    const value = required(node, 'aggregate');
+    const aggregate = aggregations.find(item => item === value);
+    if (!aggregate) throw new TypeError('Invalid local cube aggregate');
     addMember(node, '[measures]', {column: required(node, 'column'), aggregate});
   }
   const defaultMeasure = knownMembers(required(root, 'defaultMeasure'));

@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import type { WordRecipientProblem, WordRecipientRule } from './ast/mailMerge.js';
 export type { WordRecipientProblem, WordRecipientRule } from './ast/mailMerge.js';
 import { childOoxmlElements, getOoxmlAttribute, OOXML_NAMESPACE, parseOoxmlXml } from '@mokrew/document/opc/ooxml/index';
@@ -5,7 +6,7 @@ import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 import { internalDocxTarget } from './opc/internalTarget.js';
 import type { DocxXmlPart } from './ast/xmlPart.js';
 
-type WordChild = Parameters<typeof getOoxmlAttribute>[0];
+type WordChild = OoxmlXmlElement | undefined;
 type Relationship = { id: string; type: string; target: string; resolvedTarget?: string; targetMode?: string };
 export type WordMergePartReader = {
   readText(path: string): string | undefined | null;

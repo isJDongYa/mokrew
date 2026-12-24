@@ -3,12 +3,13 @@ const checkFiles = documentCheck('xlsx', 'local-cube');
 import { xlsxPart } from '../xlsx-session.mjs';
 import { withDocumentWorkspace } from '../document-agent-fixture.mjs';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {unzipSync} from 'fflate';
 
-export const xlsxLocalCubeFixtures=['xlsx-125-harbor-in-workbook-cube.xlsx','xlsx-125-harbor-detached-cube.xlsx'];
+import { withHarborModels, xlsxLocalCubeFixtures } from '../xlsx-local-cube-fixture.mjs';
+export { xlsxLocalCubeFixtures };
 const fixtures = checkFiles.fixtures;
 const output = checkFiles.output;
 const {calculateXlsxWorkbook}=await xlsxPart('spreadsheet/formulaCalculation.js');
@@ -62,7 +63,7 @@ const offlineWhen=(cells,ref,value,source)=>{
 for (const [caseIndex,name] of xlsxLocalCubeFixtures.entries()) test('Native active or detached CUBE save/reopen '+name, async()=>{
   const detached=caseIndex===1;
   const fixture=join(fixtures,name);
-  const bytes=readFileSync(fixture);
+  const bytes=withHarborModels(readFileSync(fixture));
   const original=unzipSync(bytes);
   for (const [i,cases] of officialCases.entries()) {
     const parsed=nativeValues(original[`xl/worksheets/sheet${i+1}.xml`]);
@@ -99,7 +100,7 @@ for (const [caseIndex,name] of xlsxLocalCubeFixtures.entries()) test('Native act
 
   await withDocumentWorkspace(checkFiles.output, 'Harbor multidimensional calculation witness', async (root, call) => {
     const path=join(root,name);
-    copyFileSync(fixture,path);
+    writeFileSync(path,bytes);
     const open=async()=>(await call('document.open',{path})).id;
     const preview=async(id,index)=>asCells((await call('document.preview',{id,...info(index)})).content);
     const id=await open();

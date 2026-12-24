@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -5,7 +6,7 @@ import { getMimeTypeByPartPath } from '@mokrew/document/opc/projection/pathUtils
 import { PPTX_DRAWING_ACTION_DEFAULTS, readPptxActionSetting } from '../ast/drawingAction.js';
 import type { PptxDrawingAction } from '../ast/drawingAction.js';
 
-type Syntax = Parameters<typeof getOoxmlAttribute>[0];
+type Syntax = OoxmlXmlElement | undefined;
 type Relationship = Readonly<{
   type: string;
   target: string;

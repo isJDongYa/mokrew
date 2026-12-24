@@ -3,6 +3,7 @@ import type {
   OoxmlXmlParent, OoxmlXmlParseLimits, ResolvedOoxmlXmlParseLimits,
 } from './types.js';
 import type { SaxesAttributeNS } from 'saxes';
+import { isList, isObject } from '@mokrew/contracts/field-values';
 import { activeOoxmlBudget } from '../readBudget.js';
 import { SaxesParser } from 'saxes';
 import { OOXML_NAMESPACE } from './namespaces.js';
@@ -229,39 +230,39 @@ export function childOoxmlElements(parent: OoxmlElementSource, namespaceUri?: st
         && (namespaceUri === undefined || node.name.namespaceUri === namespaceUri)
         && (localName === undefined || node.name.localName === localName));
 }
-export function getOoxmlAttribute(element: OoxmlElementSource | undefined, namespaceUri: string | undefined, localName: string): string | undefined;
-export function getOoxmlAttribute(element: OoxmlXmlElement | undefined, namespaceUri: string | undefined, localName: string): string | undefined;
-export function getOoxmlAttribute(element: OoxmlElementSource | undefined, namespaceUri: string | undefined, localName: string): string | undefined {
-    const value = (element as OoxmlXmlElement | undefined)?.attributes.find(({ name }) => name.localName === localName && (namespaceUri === undefined || name.namespaceUri === namespaceUri))?.value;
-    if (value !== undefined || namespaceUri !== OOXML_NAMESPACE.mokrewWordIdentifiers) return value;
-    return (element as OoxmlXmlElement | undefined)?.attributes.find(({ name }) => name.localName === localName && name.namespaceUri === OOXML_NAMESPACE.legacyWordIdentifiers)?.value;
+function xmlAttribute(value: unknown): value is OoxmlXmlAttribute {
+    if (!isObject(value) || typeof value.value !== 'string' || !isObject(value.name)) return false;
+    const { localName, namespaceUri, qualifiedName, prefix } = value.name;
+    return typeof localName === 'string' && typeof namespaceUri === 'string'
+        && typeof qualifiedName === 'string' && typeof prefix === 'string';
 }
-export function setOoxmlAttribute(element: OoxmlElementSource, name: OoxmlQualifiedName, value: string | undefined): void;
-export function setOoxmlAttribute(element: OoxmlXmlElement, name: OoxmlQualifiedName, value: string | undefined): void;
+
+export function getOoxmlAttribute(element: OoxmlElementSource | undefined, namespaceUri: string | undefined, localName: string): string | undefined {
+    for (const attribute of element?.attributes ?? []) {
+        if (xmlAttribute(attribute) && attribute.name.localName === localName
+            && (namespaceUri === undefined || attribute.name.namespaceUri === namespaceUri)) return attribute.value;
+    }
+    return undefined;
+}
+
 export function setOoxmlAttribute(element: OoxmlElementSource, name: OoxmlQualifiedName, value: string | undefined): void {
-    // Migrate only the specific identifier being edited. Preserve unrelated
-    // extensions and remove stale aliases even when clearing an identifier.
-    if (name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers) {
-        const old = (element as OoxmlXmlElement).attributes.findIndex(({ name: key }) => key.namespaceUri === OOXML_NAMESPACE.legacyWordIdentifiers && key.localName === name.localName);
-        if (old >= 0) (element as OoxmlXmlElement).attributes.splice(old, 1);
-    }
-    const index = (element as OoxmlXmlElement).attributes.findIndex((attribute) => attribute.name.namespaceUri === name.namespaceUri && attribute.name.localName === name.localName);
+    const attributes = element.attributes;
+    if (!isList(attributes) || !attributes.every(xmlAttribute)) throw new TypeError('Invalid XML attributes');
+    const index = attributes.findIndex(attribute => attribute.name.namespaceUri === name.namespaceUri && attribute.name.localName === name.localName);
+    const current = attributes[index];
     if (value === undefined) {
-        if (index >= 0)
-            (element as OoxmlXmlElement).attributes.splice(index, 1);
-    }
-    else if (index >= 0) {
-        (element as OoxmlXmlElement).attributes[index]!.value = value;
-    }
-    else {
-        (element as OoxmlXmlElement).attributes.push({ name, value });
+        if (current) attributes.splice(index, 1);
+    } else if (current) {
+        current.value = value;
+    } else {
+        attributes.push({ name, value });
     }
 }
 export function ooxmlElement(name: OoxmlQualifiedName, attributes: OoxmlXmlAttribute[] = [], children: OoxmlXmlNode[] = []): OoxmlXmlElement {
     return { kind: 'element', name, attributes, children };
 }
 export function ooxmlName(prefix: string | undefined, localName: string, namespaceUri: string): OoxmlQualifiedName {
-    return { qualifiedName: prefix ? `${prefix}:${localName}` : localName, prefix: prefix!, localName, namespaceUri };
+    return { qualifiedName: prefix ? `${prefix}:${localName}` : localName, prefix: prefix ?? '', localName, namespaceUri };
 }
 export function cloneOoxmlNode<T extends OoxmlElementSource | { name: { localName: string }; value: string }>(node: T): T;
 export function cloneOoxmlNode(node: OoxmlXmlNode | OoxmlXmlDocument): OoxmlXmlNode | OoxmlXmlDocument {

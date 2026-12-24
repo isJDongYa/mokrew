@@ -9,7 +9,7 @@ export function wordSupplementarySymbolMarker(node: OoxmlXmlElement | undefined,
     if (!node || text.length !== 2 || text.codePointAt(0)! <= 0xffff) return undefined;
     const code = text.codePointAt(0)!.toString(16).toUpperCase();
     return node.attributes.find(({ name, value }) =>
-        (name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers || name.namespaceUri === OOXML_NAMESPACE.legacyWordIdentifiers) && name.localName === 'symbol' && value === code);
+        name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers && name.localName === 'symbol' && value === code);
 }
 
 // MS-DOCX §§2.6.2.3–4 restrict paraId and textId to positive 31-bit

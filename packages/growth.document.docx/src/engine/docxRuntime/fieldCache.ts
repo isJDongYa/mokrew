@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { createHash } from 'node:crypto';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 
@@ -20,7 +21,7 @@ export function fieldSourceStamp(bytes:Uint8Array,sourceName:string,
   }
   return { digest, encoding };
 }
-export function readFieldStamp(node: Parameters<typeof getOoxmlAttribute>[0]){
+export function readFieldStamp(node: OoxmlXmlElement | undefined){
   const get=(key:string)=>String(getOoxmlAttribute(node,cacheNamespace,key)??'');
   const sha256=get('digest'),updatedAt=get('updatedAt'),encoding=get('encoding');
   if(!/^[a-f0-9]{64}$/u.test(sha256)||!['utf-8','utf-16le','utf-16be','binary'].includes(encoding)||

@@ -77,7 +77,6 @@ export const OOXML_NAMESPACE = Object.freeze({
     word2024SdtFormatLock: 'http://schemas.microsoft.com/office/word/2024/wordml/sdtformatlock',
     word2026CommentEntityInfo: 'http://schemas.microsoft.com/office/word/2026/wordml/cei',
     mokrewWordIdentifiers: 'urn:mokrew:word-identifiers:2026',
-    legacyWordIdentifiers: 'https://echo.ink/ns/word-identifiers/2026',
 });
 const packageNamespaces = new Set<string>([
     OOXML_NAMESPACE.contentTypes,
@@ -164,7 +163,6 @@ export const SUPPORTED_DOCX_NAMESPACES = new Set<string>([
     OOXML_NAMESPACE.xml,
     OOXML_NAMESPACE.xmlns,
     OOXML_NAMESPACE.mokrewWordIdentifiers,
-    OOXML_NAMESPACE.legacyWordIdentifiers,
 ]);
 const strictSheetDrawingNamespaces = new Set<string>([
     OOXML_NAMESPACE.strictChartDrawing,

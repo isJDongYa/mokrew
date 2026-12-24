@@ -12,7 +12,6 @@ export const pptxShapeClipboardLimits = Object.freeze({
   maxArchiveBytes: 20 * 1024 * 1024, maxContentBytes: 60 * 1024 * 1024, maxParts: 2000,
 });
 export const pptxShapeClipboardManifestPath = 'mokrew/shape-clipboard.json';
-export const legacyClipboardManifestPath = 'echoink/shape-clipboard.json';
 
 interface ClipboardManifest {
   version: number;
@@ -61,8 +60,7 @@ export function decodePptxShapeClipboard(dataBase64: string | undefined, native?
     maxCompressedBytes: maxArchiveBytes, maxTotalUncompressedBytes: maxContentBytes,
     maxPartUncompressedBytes: maxContentBytes, maxEntries: maxParts,
   });
-  const manifest: unknown = JSON.parse(readArchiveText(fragment,
-    fragment.has(pptxShapeClipboardManifestPath) ? pptxShapeClipboardManifestPath : legacyClipboardManifestPath));
+  const manifest: unknown = JSON.parse(readArchiveText(fragment, pptxShapeClipboardManifestPath));
   if (!isClipboardManifest(manifest) || !fragment.has(manifest.slidePart)) throw new Error('Unsupported PPTX clipboard fragment');
   const sourceModel = parseOoxmlPackageModel(fragment, { allowUnnamedCustomProperties: true, packIri: true });
   const document = parseOoxmlXml(readArchiveText(fragment, manifest.slidePart), manifest.slidePart);

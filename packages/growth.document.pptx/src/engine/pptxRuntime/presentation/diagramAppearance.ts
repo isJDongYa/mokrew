@@ -114,7 +114,7 @@ export function diagramAppearance(model: OoxmlXmlElement, drawing?: OoxmlXmlElem
   const source = logicalProperties(model);
   const palette = colorKey(source);
   const style = Object.keys(styles).find(key => styles[key as keyof typeof styles].id === attribute(source,'qsTypeId'));
-  const mode = layoutId === processDiagramLayout ? 'horizontal' : (layoutId === verticalProcess || layoutId === 'urn:echoink:drawingml:layout/vertical-process/1') ? 'vertical' : undefined;
+  const mode = layoutId === processDiagramLayout ? 'horizontal' : layoutId === verticalProcess ? 'vertical' : undefined;
   return Object.freeze({
     ...(mode && drawing ? { layout: mode } : {}),
     ...(mode === 'horizontal' && drawing && presentationRoot(model) ? { direction: processDirection(model) } : {}),

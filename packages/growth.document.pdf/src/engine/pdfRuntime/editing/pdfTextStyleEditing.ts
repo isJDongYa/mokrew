@@ -1,6 +1,6 @@
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfEnvironment } from '../pdfTypes.js';
-import { privateValue, legacyPdfKey } from '../privateEntries.js';
+import { privateValue } from '../privateEntries.js';
 import { pdfShapeMap } from '../content/pdfShapedSpan.js';
 import { decodePdfTextString, encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { interpretPdfPage } from '../content/pdfPageInterpreter.js';
@@ -282,7 +282,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
       const suffix=ast.nodes.slice(end+1,markerEnd).map(n=>n.operator).join(' ');
       if (pathOpen && lines || suffix!==(lines ? 'cm w'+' m l S'.repeat(lines) : '') ||
         ast.nodes.slice(start,end+1).map(n=>n.operator).join(' ')!=='BT Tf Tc Tw Tz Ts Tr TL Tm Tj ET' ||
-        Object.keys(tags!).some(k=>![typographyKey,legacyPdfKey(typographyKey),'Underline','Strike'].includes(k))) {
+        !tags || Object.keys(tags).some(k=>![typographyKey,'Underline','Strike'].includes(k))) {
         throw new Error('当前文字包含其他绘制内容，不能拆分清除格式。');
       }
       const prefix=ast.nodes.slice(markerIndex-1,start).map(n=>node(n.operator,[...n.operands]));

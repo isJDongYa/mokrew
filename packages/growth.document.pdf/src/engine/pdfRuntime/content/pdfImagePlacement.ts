@@ -6,7 +6,7 @@ const NUMBER_PRECISION = 1e6;
 
 export function pdfImageOpacityResource(node: Pick<PdfContentAstNode,'operator'|'operands'> | undefined) {
     const name = node?.operator === 'gs' && node.operands.length === 1 ? node.operands[0] : undefined;
-    return isPdfName(name) && /^(?:Mokrew|EchoInk)ImageAlpha\d+$/u.test(name.value) ? name.value : undefined;
+    return isPdfName(name) && /^MokrewImageAlpha\d+$/u.test(name.value) ? name.value : undefined;
 }
 
 export function decomposePdfImagePlacement(matrix: readonly number[]) {
