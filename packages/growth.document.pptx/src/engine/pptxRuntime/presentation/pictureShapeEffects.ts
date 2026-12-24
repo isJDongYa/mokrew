@@ -8,11 +8,11 @@ import { assertShapeUnlocked, elementChildren, elementChildrenInNamespace, first
 
 import { isPptxDrawingEffect, normalizePptxDrawingEffect, pptxDrawingEffectOrder } from './drawingEffectValues.js';
 
-export function pptxDrawingEffectElement(effect: string, settings: Record<string, unknown>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+export function pptxDrawingEffectElement(effect: string, settings: NonNullable<PresentationEdit['settings']>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   return drawingEffectElement(effect, normalizePptxDrawingEffect(effect, settings), profile);
 }
 
-function drawingEffectElement(effect: any, { attrs, color }: Record<string, any>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
+function drawingEffectElement(effect: string, { attrs, color }: NonNullable<import('../presentationTypes.js').DrawingEffectEdit['source']>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const xmlns = { name: ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), value: profile.drawingml };
   const name = (local: string) => ooxmlName('a', local, profile.drawingml);
   const plain = (local: string, value: unknown) => ({ name: ooxmlName('', local, ''), value: String(value) });

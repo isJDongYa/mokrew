@@ -101,7 +101,9 @@ export function applyPptxCommentEdit(entries: Map<string, Uint8Array>, command: 
   throw new Error(`PPTX comment was not found: ${commentId}`);
 }
 
-export function applyPptxAddCommentEdit(entries: Map<string, Uint8Array>, command: PresentationEdit, options: Record<string, any> = {}) {
+export function applyPptxAddCommentEdit(entries: Map<string, Uint8Array>, command: PresentationEdit, options: {
+  clock?: { now(): Date }; authorOnly?: boolean; nativeIdentity?: {authorId: string; index: string};
+} = {}) {
   const context = options.authorOnly ? { inspection: inspectPptxPackage(entries) } : slideEditContext(entries, command.slideId);
   const text = nonemptyString(command.text, 'comment text');
   const x = nonnegativeInteger(command.x, 'comment x');
@@ -170,7 +172,7 @@ function legacyCommentAuthorPresenceCommand(command: PresentationEdit) {
   });
 }
 
-function updateLegacyCommentAuthorPresence(author: OoxmlXmlElement, presence: Record<string, any>) {
+function updateLegacyCommentAuthorPresence(author: OoxmlXmlElement, presence: {userId: string; providerId: string}) {
   const namespaceUri = author.name.namespaceUri;
   let extensionList = firstChildInNamespace(author, 'extLst', namespaceUri);
   let extensions = elementChildrenInNamespace(extensionList, 'ext', namespaceUri)
@@ -207,11 +209,11 @@ function updateLegacyCommentAuthorPresence(author: OoxmlXmlElement, presence: Re
   setOoxmlAttribute(node, ooxmlName('', 'providerId', ''), presence.providerId);
 }
 
-function pptxCommentDocuments(entries: OoxmlArchiveEntries, inspection: Record<string, any>) {
-  const partPaths = new Set(inspection.parts.slides.flatMap(({ relationships }: Record<string, any>) => relationships
-    .filter(({ type, targetMode, resolvedTarget }: Record<string, any>) => type === `${inspection.profile.documentRelationships}/comments`
+function pptxCommentDocuments(entries: OoxmlArchiveEntries, inspection: ReturnType<typeof inspectPptxPackage>) {
+  const partPaths = new Set(inspection.parts.slides.flatMap(({ relationships }) => relationships
+    .filter(({ type, targetMode, resolvedTarget }) => type === `${inspection.profile.documentRelationships}/comments`
       && targetMode === 'Internal' && entries.has(resolvedTarget))
-    .map(({ resolvedTarget }: Record<string, any>) => resolvedTarget)));
+    .map(({ resolvedTarget }) => resolvedTarget)));
   return [...partPaths].map((partPath) => {
     const document = parseOoxmlXml(readArchiveText(entries, partPath as string), partPath as string);
     return { partPath, document, root: root(document) };
@@ -244,19 +246,24 @@ function ensureCommentAuthorsPart(entries: Map<string, Uint8Array>, context: Pic
   return { partPath, document, root: root(document as OoxmlXmlDocument) };
 }
 
-function selectCommentAuthor(authorRoot: OoxmlXmlElement | undefined, commentDocuments: any[], identity: Record<string, any>) {
+function selectCommentAuthor(authorRoot: OoxmlXmlElement | undefined, commentDocuments: ReturnType<typeof pptxCommentDocuments>, identity: {name: string; initials: string; id?: string}) {
   const authorElements = elementChildren(authorRoot, 'cmAuthor');
   const matching = authorElements.find((element) => identity.id !== undefined
     ? attribute(element, 'id') === identity.id
     : attribute(element, 'name') === identity.name && attribute(element, 'initials') === identity.initials);
-  if (matching) return { id: attribute(matching, 'id'), element: matching };
-  const declaredIds = new Set(authorElements.map((element) => attribute(element, 'id')).filter(Boolean));
+  if (matching) {
+    const id = attribute(matching, 'id');
+    if (!id) throw new Error('Missing PPTX comment author identity');
+    return { id, element: matching };
+  }
+  const declaredIds = new Set(authorElements.map((element) => attribute(element, 'id')).filter((id): id is string => id !== undefined && id !== ''));
   const referencedIds = new Set(commentDocuments.flatMap(({ root: commentRoot }) => descendants(commentRoot, 'cm')
-    .map((comment) => attribute(comment, 'authorId')).filter(Boolean)));
+    .map((comment) => attribute(comment, 'authorId')).filter((id): id is string => id !== undefined && id !== '')));
   const id = identity.id ?? (authorElements.length === 0 && referencedIds.size > 0
-    ? ([...referencedIds] as string[]).sort(compareNumericText)[0]
-    : allocateNumericTextIdentity(new Set([...declaredIds, ...referencedIds] as string[])));
-  const element = ooxmlElement(ooxmlName(authorRoot!.name.prefix, 'cmAuthor', authorRoot!.name.namespaceUri), [
+    ? [...referencedIds].sort(compareNumericText)[0]
+    : allocateNumericTextIdentity(new Set([...declaredIds, ...referencedIds])));
+  if (!authorRoot || !id) throw new Error('Missing PPTX comment author identity');
+  const element = ooxmlElement(ooxmlName(authorRoot.name.prefix, 'cmAuthor', authorRoot.name.namespaceUri), [
     { name: ooxmlName('', 'id', ''), value: id },
     { name: ooxmlName('', 'name', ''), value: identity.name },
     { name: ooxmlName('', 'initials', ''), value: identity.initials },
@@ -267,7 +274,7 @@ function selectCommentAuthor(authorRoot: OoxmlXmlElement | undefined, commentDoc
   return { id, element };
 }
 
-function nextCommentIndex(author: OoxmlXmlElement, commentDocuments: any[], authorId: string) {
+function nextCommentIndex(author: OoxmlXmlElement, commentDocuments: ReturnType<typeof pptxCommentDocuments>, authorId: string) {
   const values = [attribute(author, 'lastIdx'), ...commentDocuments.flatMap(({ root: commentRoot }) => descendants(commentRoot, 'cm')
     .filter((comment) => attribute(comment, 'authorId') === authorId)
     .map((comment) => attribute(comment, 'idx')))]
@@ -313,7 +320,7 @@ function presentationDocument(profile: PresentationNamespaces, localName: string
   };
 }
 
-function createCommentElement(profile: PresentationNamespaces, comment: Record<string, any>) {
+function createCommentElement(profile: PresentationNamespaces, comment: {authorId: string; createdAt: string; index: string; x: number; y: number; text: string}) {
   return ooxmlElement(ooxmlName('p', 'cm', profile.presentationml), [
     { name: ooxmlName('', 'authorId', ''), value: comment.authorId },
     { name: ooxmlName('', 'dt', ''), value: comment.createdAt },

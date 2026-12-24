@@ -1,6 +1,6 @@
 import type { SlideEditContext } from '../presentation/editorXmlSupport.js';
 import type { PresentationEdit } from '../presentationTypes.js';
-import type { OoxmlArchiveEntries, OoxmlXmlAttribute, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlArchiveEntries, OoxmlXmlAttribute, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import 'node:path';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import '@mokrew/document/opc/ooxml/namespaces';
@@ -31,7 +31,7 @@ import {
 } from './editorXmlSupport.js';
 import { pptxChartSeriesNodes } from './chartSeriesFilter.js';
 
-export function applyPptxChartDataEdit(entries: Map<string, Uint8Array>, command: PresentationEdit, publications: Map<NonNullable<PresentationEdit['sharedBinding']>['publication'], Map<string,string>>, copied: boolean) {
+export function applyPptxChartDataEdit(entries: Map<string, Uint8Array>, command: PresentationEdit, publications: Map<NonNullable<PresentationEdit['sharedBinding']>['publication'], Map<string,Set<string>>>, copied: boolean) {
   const context = slideEditContext(entries, command.slideId);
   const frame = requiredShape(context.slideRoot, command.shapeId);
   if (frame.name.localName !== 'graphicFrame') throw new TypeError(`PPTX shape is not a chart: ${command.shapeId}`);
@@ -43,7 +43,7 @@ export function applyPptxChartDataEdit(entries: Map<string, Uint8Array>, command
     name.localName === 'id' && name.namespaceUri === profile.relationshipAttributes);
   const relationshipId = reference?.value;
   const relationship = context.slide.relationships.find(({ id }: { id: string }) => id === relationshipId);
-  if (!reference || !relationship || relationship.type !== profile.documentRelationships + '/chart'
+  if (!chartReference || !reference || !relationship || relationship.type !== profile.documentRelationships + '/chart'
     || relationship.targetMode !== 'Internal' || !entries.has(relationship.resolvedTarget)) {
     throw new TypeError(`PPTX graphic frame is not a chart: ${command.shapeId}`);
   }
@@ -88,13 +88,13 @@ export function applyPptxChartDataEdit(entries: Map<string, Uint8Array>, command
     }
     // A single source patch can survive on any subset of its original owners.
     // Duplicated slides have their own cloned targets and publication context.
-    const published = publications.get(shared.publication) ?? new Map();
+    const published = publications.get(shared.publication) ?? new Map<string,Set<string>>();
     publications.set(shared.publication, published);
     let refreshed = published.get(workbook.partPath);
     if (!refreshed) {
       const { changes } = shared.publication;
       if (changes.length) entries.set(workbook.partPath, writeChartWorkbook(entries.get(workbook.partPath)!, changes, { simpleText: true, hostFormat: 'pptx' }));
-      refreshed = new Set();
+      refreshed = new Set<string>();
       published.set(workbook.partPath, refreshed);
     }
     if (shared.workbookOnly || refreshed.has(relationship.resolvedTarget)) return;
@@ -103,7 +103,7 @@ export function applyPptxChartDataEdit(entries: Map<string, Uint8Array>, command
   const chart = firstDescendant(chartSpace, 'chart');
   const plotArea = firstDescendant(chart, 'plotArea');
   const chartNode = elementChildren(plotArea).find(({ name }) => /Chart$/u.test(name.localName));
-  const xy = ['scatterChart', 'bubbleChart'].includes(chartNode?.name.localName!);
+  const xy = ['scatterChart', 'bubbleChart'].includes(chartNode?.name.localName ?? '');
   if (!chartNode || !xy && !CATEGORY_VALUE_CHARTS.has(chartNode.name.localName)) {
     throw new TypeError(`PPTX chart family does not use category/value series: ${chartNode?.name.localName ?? 'unknown'}`);
   }
@@ -115,7 +115,7 @@ export function applyPptxChartDataEdit(entries: Map<string, Uint8Array>, command
   const existingByIndex = new Map(existingSeries.map((node, position) => [
     Number(attribute(firstChild(node, 'idx'), 'val') ?? position), node,
   ]));
-  const assignments = new Map();
+  const assignments = new Map<string, WorkbookAssignment>();
   for (const item of series) {
     const seriesNode = existingByIndex.get(item.index);
     if (!seriesNode) throw new Error(`PPTX chart series was not found: ${item.index}`);
@@ -131,8 +131,9 @@ export function applyPptxChartDataEdit(entries: Map<string, Uint8Array>, command
     }
   }
   if (command.title !== undefined) {
-    if (workbook) assignWorkbookCells(assignments, firstChild(firstChild(chart, 'title'), 'tx'), [command.title]);
-    setChartTitle(chart, command.title);
+    const title = string(command.title, 'title');
+    if (workbook) assignWorkbookCells(assignments, firstChild(firstChild(chart, 'title'), 'tx'), [title]);
+    setChartTitle(chart, title);
   }
   const markup = serializeOoxmlXml(document);
   const cells = command.workbookChanges ?? [...assignments.values()].filter(item => item.changed);
@@ -145,24 +146,28 @@ export function applyPptxChartDataEdit(entries: Map<string, Uint8Array>, command
     writeArchiveText(entries, relationship.resolvedTarget, markup);
     return;
   }
-  const output = isolateChartDataTarget(context, chartReference!, reference, relationship, workbook!, cells.length > 0);
-  if (cells.length) entries.set(output.workbookPart, writeChartWorkbook(entries.get(output.workbookPart)!, cells, { simpleText: true, hostFormat: 'pptx' }));
+  const output = isolateChartDataTarget(context, chartReference, reference, relationship, workbook, cells.length > 0);
+  if (cells.length) {
+    const bytes = output.workbookPart && entries.get(output.workbookPart);
+    if (!output.workbookPart || !bytes) throw new Error('PPTX chart workbook is missing');
+    entries.set(output.workbookPart, writeChartWorkbook(bytes, cells, { simpleText: true, hostFormat: 'pptx' }));
+  }
   writeArchiveText(entries, output.chartPart, markup);
 }
 
-function isolateChartDataTarget(context: SlideEditContext, chartReference: OoxmlXmlElement, reference: OoxmlXmlAttribute, relationship: Record<string, any>, workbook: Record<string, any>, editedWorkbook: boolean) {
+function isolateChartDataTarget(context: SlideEditContext, chartReference: OoxmlXmlElement, reference: OoxmlXmlAttribute, relationship: SlideEditContext['slide']['relationships'][number], workbook: {partPath: string} | undefined, editedWorkbook: boolean) {
   const { entries, inspection, slide, slideRoot, slideDocument } = context;
   const model = inspection.packageModel;
   const chartPart = relationship.resolvedTarget;
   const referenceIsShared = allDescendants(slideRoot).some((node: OoxmlXmlElement) => node !== chartReference
     && node.attributes.some(({ name, value }) => name.namespaceUri === reference.name.namespaceUri && value === relationship.id));
-  const chartIsShared = model.relationshipSets.some(({ sourcePart, relationships }) => relationships.some((item: Record<string, any>) =>
+  const chartIsShared = model.relationshipSets.some(({ sourcePart, relationships }) => relationships.some(item =>
     item.targetMode === 'Internal' && item.resolvedTarget === chartPart
     && (sourcePart !== slide.partPath || item.id !== relationship.id)));
 
   if (!referenceIsShared && !chartIsShared) {
     return {
-      chartPart, workbookPart: editedWorkbook ? isolatePptxChartWorkbook(entries, model, chartPart, workbook.partPath) : workbook?.partPath,
+      chartPart, workbookPart: editedWorkbook && workbook ? isolatePptxChartWorkbook(entries, model, chartPart, workbook.partPath) : workbook?.partPath,
     };
   }
 
@@ -196,10 +201,12 @@ export function isolatedChart(entries: OoxmlArchiveEntries, command: Pick<Presen
   return { part, document, chartSpace, plotArea: firstChild(firstChild(chartSpace, 'chart'), 'plotArea'), context };
 }
 
-function assignWorkbookCells(assignments: Map<string, any>, source: OoxmlXmlElement | undefined, values: any) {
+type WorkbookAssignment = {sheet:string; cell:string; value:string | number; changed:boolean};
+
+function assignWorkbookCells(assignments: Map<string, WorkbookAssignment>, source: OoxmlXmlElement | undefined, values: readonly (string | number)[]) {
   const reference = firstChild(source, 'strRef') ?? firstChild(source, 'numRef');
   const formula = elementText(firstChild(reference, 'f')).trim();
-  if (!formula) return;
+  if (!reference || !formula) return;
   const range = sheetRange(formula);
   if (!range?.sheet) throw new Error('PPTX chart workbook source must be a local cell range: ' + formula);
   const rows = range.end.row - range.start.row;
@@ -207,10 +214,10 @@ function assignWorkbookCells(assignments: Map<string, any>, source: OoxmlXmlElem
   if ((rows > 0 && columns > 0) || values.length !== rows + columns + 1) {
     throw new Error('PPTX chart values must match the dimensions of the source range: ' + formula);
   }
-  const points = new Map(descendants(reference!, 'pt').map(point =>
+  const points = new Map(descendants(reference, 'pt').map(point =>
     [Number(attribute(point, 'idx')), elementText(firstChild(point, 'v'))]));
   for (const [index, entry] of values.entries()) {
-    const value = reference!.name.localName === 'numRef' && entry !== '' ? Number(entry) : entry;
+    const value = reference.name.localName === 'numRef' && entry !== '' ? Number(entry) : entry;
     if (typeof value === 'number' && (!Number.isFinite(value) || String(entry).trim() === '')) {
       throw new Error('PPTX chart source requires a number: ' + formula);
     }
@@ -227,13 +234,14 @@ export type ValidatedSeries = {
   values?: readonly (string | number)[]; xValues?: readonly (string | number)[]; bubbleSizes?: readonly (string | number)[];
 };
 
-export function validateChartSeries(value: PresentationEdit['series']) {
-  if (!Array.isArray(value) || value.length === 0) throw new TypeError('PPTX chart series must be a non-empty array');
-  const seen = new Set();
+export function validateChartSeries(input: PresentationEdit['series']) {
+  const value = input ?? [];
+  if (!Array.isArray(input) || input.length === 0) throw new TypeError('PPTX chart series must be a non-empty array');
+  const seen = new Set<number>();
   const series = new Array<ValidatedSeries>(value.length);
   for (let position = 0; position < series.length; position++) {
     if (!(position in value)) continue;
-    const item: NonNullable<PresentationEdit['series']>[number] | undefined = value[position];
+    const item = value[position];
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new TypeError(`PPTX chart series ${position} must be an object`);
     const index = nonnegativeInteger(item.index, `series[${position}].index`);
     if (seen.has(index)) throw new TypeError(`PPTX chart series index is duplicated: ${index}`);
@@ -271,7 +279,7 @@ export function validateChartSeries(value: PresentationEdit['series']) {
   return series;
 }
 
-function setChartTitle(chart: OoxmlXmlElement | undefined, value: any) {
+function setChartTitle(chart: OoxmlXmlElement | undefined, value: string) {
   const title = firstChild(chart, 'title');
   if (!title) throw new Error('PPTX chart has no editable title');
   const textElements = descendants(title, 't');
@@ -282,9 +290,9 @@ function setChartTitle(chart: OoxmlXmlElement | undefined, value: any) {
   for (const target of targets.slice(1)) setElementText(target, '');
 }
 
-function setChartSeriesName(seriesNode: OoxmlXmlElement, value: string, chartSpace: OoxmlXmlNode | undefined) {
-  const namespace = (chartSpace! as OoxmlXmlElement).name.namespaceUri;
-  const prefix = (chartSpace! as OoxmlXmlElement).name.prefix || 'c';
+function setChartSeriesName(seriesNode: OoxmlXmlElement, value: string, chartSpace: OoxmlXmlElement) {
+  const namespace = chartSpace.name.namespaceUri;
+  const prefix = chartSpace.name.prefix || 'c';
   const tx = firstChild(seriesNode, 'tx') ?? ooxmlElement(ooxmlName(prefix, 'tx', namespace));
   if (!firstChild(seriesNode, 'tx')) seriesNode.children.unshift(tx);
   const references = elementChildren(tx).filter(({ name }) => ['strRef', 'numRef'].includes(name.localName));
@@ -297,10 +305,10 @@ function setChartSeriesName(seriesNode: OoxmlXmlElement, value: string, chartSpa
   else tx.children = [ooxmlElement(ooxmlName(prefix, 'v', namespace), [], [{ kind: 'text', value }])];
 }
 
-function setChartSeriesValues(seriesNode: OoxmlXmlElement, localName: string | undefined, values: readonly (number | string)[], dataKind: string, chartSpace: OoxmlXmlNode | undefined) {
-  const namespace = (chartSpace! as OoxmlXmlElement).name.namespaceUri;
-  const prefix = (chartSpace! as OoxmlXmlElement).name.prefix || 'c';
-  const container = firstChild(seriesNode, localName) ?? ooxmlElement(ooxmlName(prefix, localName!, namespace));
+function setChartSeriesValues(seriesNode: OoxmlXmlElement, localName: string, values: readonly (number | string)[], dataKind: string, chartSpace: OoxmlXmlElement) {
+  const namespace = chartSpace.name.namespaceUri;
+  const prefix = chartSpace.name.prefix || 'c';
+  const container = firstChild(seriesNode, localName) ?? ooxmlElement(ooxmlName(prefix, localName, namespace));
   if (!firstChild(seriesNode, localName)) seriesNode.children.push(container);
   const source = elementChildren(container).find(({ name }) => ['strRef', 'numRef', 'strLit', 'numLit'].includes(name.localName));
   if (source && ['strRef', 'numRef'].includes(source.name.localName)) {
@@ -315,6 +323,7 @@ function setChartSeriesValues(seriesNode: OoxmlXmlElement, localName: string | u
 }
 
 export function replaceChartCache(reference: OoxmlXmlElement | undefined, values: readonly (number | string)[], dataKind: string, prefix: string, namespace: string) {
+  if (!reference) throw new Error('PPTX chart cache reference is missing');
   const expected = dataKind === 'number' ? 'numCache' : 'strCache';
   const current = firstChild(reference, expected);
   if (current) {
@@ -322,19 +331,19 @@ export function replaceChartCache(reference: OoxmlXmlElement | undefined, values
     current.children = current.children.filter(child => child.kind !== 'element' || !['ptCount', 'pt'].includes(child.name.localName));
     const ending = current.children.findIndex(child => child.kind === 'element' && child.name.localName === 'extLst');
     current.children.splice(ending < 0 ? current.children.length : ending, 0,
-      ...next.children.filter(child => (child as OoxmlXmlElement).name.localName !== 'formatCode'));
+      ...next.children.filter(child => child.kind === 'element' && child.name.localName !== 'formatCode'));
     return;
   }
-  reference!.children = reference!.children.filter((child) => child.kind !== 'element' || !['numCache', 'strCache'].includes(child.name.localName));
-  const extensionIndex = reference!.children.findIndex((child) => child.kind === 'element' && child.name.localName === 'extLst');
-  reference!.children.splice(extensionIndex < 0 ? reference!.children.length : extensionIndex, 0, chartCacheElement(expected, values, dataKind, prefix, namespace));
+  reference.children = reference.children.filter((child) => child.kind !== 'element' || !['numCache', 'strCache'].includes(child.name.localName));
+  const extensionIndex = reference.children.findIndex((child) => child.kind === 'element' && child.name.localName === 'extLst');
+  reference.children.splice(extensionIndex < 0 ? reference.children.length : extensionIndex, 0, chartCacheElement(expected, values, dataKind, prefix, namespace));
 }
 
-export function chartCacheElement(localName: string, values: readonly any[], dataKind: string, prefix: string, namespace: string) {
+export function chartCacheElement(localName: string, values: readonly (number | string)[], dataKind: string, prefix: string, namespace: string) {
   const children = [];
   if (dataKind === 'number') children.push(ooxmlElement(ooxmlName(prefix, 'formatCode', namespace), [], [{ kind: 'text', value: 'General' }]));
   children.push(ooxmlElement(ooxmlName(prefix, 'ptCount', namespace), [{ name: ooxmlName('', 'val', ''), value: String(values.length) }]));
-  children.push(...values.flatMap((value: string, index: number) => value === '' && dataKind === 'number' ? [] : ooxmlElement(ooxmlName(prefix, 'pt', namespace), [
+  children.push(...values.flatMap((value, index) => value === '' && dataKind === 'number' ? [] : ooxmlElement(ooxmlName(prefix, 'pt', namespace), [
     { name: ooxmlName('', 'idx', ''), value: String(index) },
   ], [ooxmlElement(ooxmlName(prefix, 'v', namespace), [], [{ kind: 'text', value: String(value) }])])));
   return ooxmlElement(ooxmlName(prefix, localName, namespace), [], children);

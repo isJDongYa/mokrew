@@ -208,7 +208,7 @@ function validateLocalDrawingReferences(entries: OoxmlArchiveEntries, partPath: 
       subshape:namespaceUri===profile.presentationml && localName==='subSp' });
     if (timeId) references.push({ id:timeId, valid:timeIds, role:'time node', element:element.name.qualifiedName });
   });
-  let legacy;
+  let legacy: Set<string> | undefined;
   for (const reference of references) {
     if (reference.valid.has(reference.id)) continue;
     if (reference.subshape && (legacy ??= legacySubshapeIds(entries,partPath,inspection)).has(reference.id)) continue;

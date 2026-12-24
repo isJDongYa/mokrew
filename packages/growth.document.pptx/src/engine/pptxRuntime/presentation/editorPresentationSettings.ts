@@ -122,7 +122,7 @@ export function applyPptxShowOrganizationEdit(entries: Map<string, Uint8Array>, 
   writeArchiveText(entries, inspection.parts.presentation, serializeOoxmlXml(document));
 }
 
-function writeSectionRoster(presentation: OoxmlXmlNode | undefined, inspection: Record<string, any>, sections: PresentationEdit['sections'] = []) {
+function writeSectionRoster(presentation: OoxmlXmlNode | undefined, inspection: ReturnType<typeof inspectPptxPackage>, sections: PresentationEdit['sections'] = []) {
   let list = presentationSectionList(presentation as OoxmlXmlElement, inspection.profile.presentationml);
   if (!list && !sections.length) return;
   if (!list) list = createPresentationSectionList(presentation as OoxmlXmlElement, inspection);
@@ -140,7 +140,7 @@ function writeSectionRoster(presentation: OoxmlXmlNode | undefined, inspection: 
   if (!roster.length) cleanupEmptySectionList(presentation! as OoxmlXmlElement, list);
 }
 
-function editCustomShows(entries: Map<string, Uint8Array>, presentation: OoxmlXmlNode | undefined, inspection: Record<string, any>, command: PresentationEdit) {
+function editCustomShows(entries: Map<string, Uint8Array>, presentation: OoxmlXmlNode | undefined, inspection: ReturnType<typeof inspectPptxPackage>, command: PresentationEdit) {
   const namespace = inspection.profile.presentationml;
   let list = firstChildInNamespace(presentation as OoxmlXmlElement, 'custShowLst', namespace);
   const shows = () => elementChildrenInNamespace(list, 'custShow', namespace);
@@ -201,7 +201,7 @@ function editCustomShows(entries: Map<string, Uint8Array>, presentation: OoxmlXm
   }
 }
 
-function setCustomShowSlides(show: OoxmlXmlElement, slideIds: string[], inspection: Record<string, any>) {
+function setCustomShowSlides(show: OoxmlXmlElement, slideIds: string[], inspection: ReturnType<typeof inspectPptxPackage>) {
   const { presentationml, relationshipAttributes } = inspection.profile;
   let slideList = firstChildInNamespace(show, 'sldLst', presentationml);
   if (!slideList) {
@@ -210,7 +210,7 @@ function setCustomShowSlides(show: OoxmlXmlElement, slideIds: string[], inspecti
   }
   slideList.children = slideList.children.filter(child => child.kind !== 'element'
     || child.name.localName !== 'sld' || child.name.namespaceUri !== presentationml);
-  const byId = new Map<string, Record<string, any>>(inspection.parts.slides.map((slide: Record<string, any>) => [slide.id, slide]));
+  const byId = new Map(inspection.parts.slides.map((slide) => [slide.id, slide]));
   for (const slideId of slideIds) {
     slideList.children.push(ooxmlElement(ooxmlName(slideList.name.prefix, 'sld', presentationml), [
       { name: ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), value: relationshipAttributes },
@@ -226,7 +226,7 @@ function allocateCustomShowId(shows: OoxmlXmlElement[]) {
   return String(id);
 }
 
-function editPresentationSections(presentation: OoxmlXmlNode | undefined, inspection: Record<string, any>, command: PresentationEdit) {
+function editPresentationSections(presentation: OoxmlXmlNode | undefined, inspection: ReturnType<typeof inspectPptxPackage>, command: PresentationEdit) {
   let list = presentationSectionList(presentation as OoxmlXmlElement, inspection.profile.presentationml);
   const sections = () => elementChildrenInNamespace(list, 'section', OOXML_NAMESPACE.powerpoint2010);
   if (command.kind === 'presentation.addSection') {
@@ -269,7 +269,7 @@ function editPresentationSections(presentation: OoxmlXmlNode | undefined, inspec
   }
 }
 
-function createPresentationSectionList(presentation: OoxmlXmlElement, inspection: Record<string, any>) {
+function createPresentationSectionList(presentation: OoxmlXmlElement, inspection: ReturnType<typeof inspectPptxPackage>) {
   let extensionList = firstChildInNamespace(presentation, 'extLst', inspection.profile.presentationml);
   if (!extensionList) {
     extensionList = ooxmlElement(ooxmlName(presentation.name.prefix || 'p', 'extLst', inspection.profile.presentationml));
@@ -334,7 +334,7 @@ function allocateSectionId(sections: OoxmlXmlElement[]) {
   throw new RangeError('PPTX section identity space is exhausted');
 }
 
-function presentationSectionSlideIds(value: any, inspection: Record<string, any>, otherSections: OoxmlXmlElement[]) {
+function presentationSectionSlideIds(value: readonly string[] | undefined, inspection: ReturnType<typeof inspectPptxPackage>, otherSections: OoxmlXmlElement[]) {
   const slideIds = presentationSlideIds(value, inspection, 'section slideIds');
   if (new Set(slideIds).size !== slideIds.length) throw new TypeError('PPTX section slideIds must contain unique slide identities');
   const assigned = new Set<string>(otherSections.flatMap((section) => elementChildrenInNamespace(
@@ -346,7 +346,7 @@ function presentationSectionSlideIds(value: any, inspection: Record<string, any>
   if (slideIds.some((slideId) => assigned.has(slideId))) {
     throw new Error('PPTX slide already belongs to another section');
   }
-  const order = new Map(inspection.parts.slides.map((slide: Record<string, any>, index: number) => [slide.id, index]));
+  const order = new Map(inspection.parts.slides.map((slide, index) => [slide.id, index]));
   const indexes = slideIds.map((slideId) => order.get(slideId));
   if (indexes.some((index, position) => position > 0 && index !== (indexes[position - 1] as number) + 1)) {
     throw new TypeError('PPTX section slideIds must be one contiguous range in presentation order');
@@ -354,15 +354,16 @@ function presentationSectionSlideIds(value: any, inspection: Record<string, any>
   return slideIds;
 }
 
-function presentationSlideIds(value: readonly string[] | undefined, inspection: Record<string, any>, label: string) {
+function presentationSlideIds(value: readonly string[] | undefined, inspection: ReturnType<typeof inspectPptxPackage>, label: string) {
+  const slideIds: readonly string[] = value ?? [];
   if (!Array.isArray(value) || value.length === 0) throw new TypeError(`PPTX ${label} must be a non-empty array`);
-  if (value.some((slideId) => typeof slideId !== 'string' || slideId.length === 0)) {
+  if (slideIds.some((slideId) => typeof slideId !== 'string' || slideId.length === 0)) {
     throw new TypeError(`PPTX ${label} must contain non-empty slide identities`);
   }
   const available = new Set(inspection.parts.slides.map(({ id }: { id: string }) => id));
-  const missing = value.find((slideId) => !available.has(slideId));
+  const missing = slideIds.find((slideId) => !available.has(slideId));
   if (missing) throw new Error(`PPTX slide was not found: ${missing}`);
-  return [...value];
+  return [...slideIds];
 }
 
 function presentationCollectionName(value: string | undefined, label: string) {
@@ -373,7 +374,7 @@ function presentationCollectionName(value: string | undefined, label: string) {
   return name;
 }
 
-function validateShowSelection(value: PresentationEdit['selection'], inspection: Record<string, any>, presentation: OoxmlXmlElement) {
+function validateShowSelection(value: PresentationEdit['selection'], inspection: ReturnType<typeof inspectPptxPackage>, presentation: OoxmlXmlElement) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PPTX show selection must be an object');
   if (value.kind === 'all') return Object.freeze({ kind: 'all' });
   if (value.kind === 'range') {
@@ -391,7 +392,7 @@ function validateShowSelection(value: PresentationEdit['selection'], inspection:
   throw new TypeError('PPTX show selection kind is invalid');
 }
 
-function showSelectionElement(selection: Record<string, any>, profile: PresentationNamespaces, prefix: string) {
+function showSelectionElement(selection: NonNullable<PresentationEdit['selection']>, profile: PresentationNamespaces, prefix: string) {
   if (selection.kind === 'all') return ooxmlElement(ooxmlName(prefix, 'sldAll', profile.presentationml));
   if (selection.kind === 'range') return ooxmlElement(ooxmlName(prefix, 'sldRg', profile.presentationml), [
     { name: ooxmlName('', 'st', ''), value: String(selection.start) },

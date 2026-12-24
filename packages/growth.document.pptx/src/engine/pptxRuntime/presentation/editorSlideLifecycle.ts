@@ -99,8 +99,8 @@ function duplicateSlide(entries: Map<string, Uint8Array>, command: PresentationE
   writeArchiveText(entries, inspection.parts.presentation, serializeOoxmlXml(main));
 }
 
-function cloneOwnedSlideParts(entries: Map<string, Uint8Array>, inspection: Record<string, any>, source: Record<string, any>, newSlidePart: string, newSlideId: string, creationId: number | undefined) {
-  const charts = new Map();
+function cloneOwnedSlideParts(entries: Map<string, Uint8Array>, inspection: ReturnType<typeof inspectPptxPackage>, source: ReturnType<typeof requiredSlide>, newSlidePart: string, newSlideId: string, creationId: number | undefined) {
+  const charts = new Map<string, string>();
   for (const relationship of source.relationships) {
     if (isPptxChartRelationship(relationship.type) && relationship.targetMode === 'Internal'
       && entries.has(relationship.resolvedTarget)) {
@@ -230,7 +230,7 @@ function isExclusivelyReferencedBy(packageModel: Pick<OoxmlPackageModel, 'relati
   return references.length > 0 && references.every((sourcePart: string) => sourcePart === ownerPart);
 }
 
-function ownedShapeRelationship(relationship: Record<string, any>) {
+function ownedShapeRelationship(relationship: { type: string }) {
   const kind = relationship.type.slice(relationship.type.lastIndexOf('/') + 1);
   return isPptxChartRelationship(relationship.type)
     || ['audio', 'diagramData', 'diagramDrawing', 'image', 'media', 'oleObject', 'package', 'video'].includes(kind);

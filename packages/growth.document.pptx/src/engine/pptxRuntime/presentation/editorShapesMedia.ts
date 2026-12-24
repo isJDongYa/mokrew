@@ -83,7 +83,7 @@ export function removeUnusedPptxDeletedShapeRelationships(context: SlideEditCont
   if (removableRelationships.length > 0) {
     const removeIds = new Set(removableRelationships.map(({ id }) => id));
     const owned = removableRelationships.filter(relation => relation.targetMode === 'Internal' && !linkTypes.has(relation.type)
-      && !model.relationshipSets.some(({ sourcePart, relationships }) => relationships.some((other: Record<string, any>) =>
+      && !model.relationshipSets.some(({ sourcePart, relationships }) => relationships.some((other) =>
         other.targetMode === 'Internal' && other.resolvedTarget === relation.resolvedTarget
         && (sourcePart !== context.slide.partPath || !removeIds.has(other.id)))));
     const charts = owned.filter(relation => isPptxChartRelationship(relation.type)).map(relation => relation.resolvedTarget);
@@ -99,14 +99,14 @@ export function removeUnusedPptxDeletedShapeRelationships(context: SlideEditCont
   }
 }
 
-function addDetachedDiagramParts(model: Record<string, any>, roots: any, removed: Set<string>, slidePart: any, removeIds: Set<string>) {
+function addDetachedDiagramParts(model: Parameters<typeof pptxRelationshipsFor>[0], roots: readonly string[], removed: Set<string>, slidePart: string, removeIds: Set<string>) {
   // Diagrams may own cache drawings. Images or add-in snapshots may
   // also be shared by other diagrams and ordinary slide drawings.
   if (!roots.length) return;
   const pending = new Set(roots);
-  const dependencies = new Set();
+  const dependencies = new Set<string>();
   for (const owner of pending) {
-    for (const relationship of pptxRelationshipsFor(model as Parameters<typeof pptxRelationshipsFor>[0], owner as string)) {
+    for (const relationship of pptxRelationshipsFor(model, owner)) {
       const { resolvedTarget, targetMode, type } = relationship;
       if (targetMode !== 'Internal' || !resolvedTarget) continue;
       if (type.endsWith('/diagramDrawing')) {
@@ -119,8 +119,8 @@ function addDetachedDiagramParts(model: Record<string, any>, roots: any, removed
   do {
     previous = removed.size;
     for (const target of dependencies) {
-      const retained = model.relationshipSets.some(({ sourcePart, relationships }: Record<string, any>) =>
-        !removed.has(sourcePart) && relationships.some((relation: Record<string, any>) => relation.targetMode === 'Internal'
+      const retained = model.relationshipSets.some(({ sourcePart, relationships }) =>
+        !removed.has(sourcePart) && relationships.some((relation) => relation.targetMode === 'Internal'
           && relation.resolvedTarget === target && (sourcePart !== slidePart || !removeIds.has(relation.id))));
       if (!retained) removed.add(target as string);
     }
@@ -232,7 +232,7 @@ function topLevelShapeNodes(shapeTree: OoxmlXmlElement) {
 function remapDuplicatedShapeIdentities(slideRoot: OoxmlXmlElement | undefined, duplicate: OoxmlXmlElement) {
   const used = new Set(allShapeNodes(slideRoot).map(shapeIdentity));
   const identities = descendants(duplicate, 'cNvPr');
-  const remapped = new Map();
+  const remapped = new Map<string,string>();
   let next = Math.max(1, ...[...used].map(Number).filter(Number.isSafeInteger)) + 1;
   for (const identity of identities) {
     const previous = attribute(identity, 'id') ?? '';
@@ -245,7 +245,7 @@ function remapDuplicatedShapeIdentities(slideRoot: OoxmlXmlElement | undefined, 
   }
   for (const connection of allDescendants(duplicate).filter(({ name }) => ['stCxn', 'endCxn'].includes(name.localName))) {
     const previous = attribute(connection, 'id');
-    if (remapped.has(previous)) setOoxmlAttribute(connection, ooxmlName('', 'id', ''), remapped.get(previous));
+    if (previous && remapped.has(previous)) setOoxmlAttribute(connection, ooxmlName('', 'id', ''), remapped.get(previous));
   }
 }
 
@@ -288,7 +288,7 @@ export function applyPptxAddConnectorEdit(entries: Map<string, Uint8Array>, comm
   });
 }
 
-function insertDrawingMarkup(entries: Map<string, Uint8Array>, command: PresentationEdit, makeShape: (...args: any[]) => any) {
+function insertDrawingMarkup(entries: Map<string, Uint8Array>, command: PresentationEdit, makeShape: (profile: SlideEditContext['inspection']['profile'], id: string, command: PresentationEdit, root: OoxmlXmlElement) => OoxmlXmlElement) {
   const context = slideEditContext(entries, command.slideId);
   const shapeTree = firstDescendant(context.slideRoot, 'spTree');
   if (!shapeTree) throw new Error(`PPTX slide shape tree is missing: ${context.slide.partPath}`);
@@ -335,7 +335,7 @@ export function applyPptxAddImageEdit(entries: Map<string, Uint8Array>, command:
   return shapeId;
 }
 
-function writePictureSources(entries: Map<string, Uint8Array>, context: SlideEditContext, blip: OoxmlXmlElement, image: Record<string, any>) {
+function writePictureSources(entries: Map<string, Uint8Array>, context: SlideEditContext, blip: OoxmlXmlElement, image: ReturnType<typeof preparePptxPictureInput>) {
   const profile = context.inspection.profile;
   const directory = path.posix.join(path.posix.dirname(context.inspection.parts.presentation), 'media');
   const relationships: OoxmlRelationshipMutation[] = [...context.slide.relationships];
@@ -353,7 +353,7 @@ function writePictureSources(entries: Map<string, Uint8Array>, context: SlideEdi
     additions.push(relationship);
     return id;
   };
-  const fallbackId = store(image.bytes, image.mimeType, IMAGE_FORMATS[image.mimeType as keyof typeof IMAGE_FORMATS]);
+  const fallbackId = store(image.bytes, image.mimeType, IMAGE_FORMATS[image.mimeType]);
   const vectorId = image.svg ? store(image.svg, PPTX_SVG_MIME, 'svg') : undefined;
   writePptxPictureSourceMarkup(blip, profile, fallbackId, vectorId);
   updateOoxmlRelationships(entries, context.slide.partPath, { upsert: additions });
@@ -371,7 +371,13 @@ export function applyPptxAddAudioEdit(entries: Map<string, Uint8Array>, command:
   });
 }
 
-function applyPptxAddMediaEdit(entries: Map<string, Uint8Array>, command: PresentationEdit, media: Record<string, any>) {
+type MediaInput = {
+  formats: Readonly<Record<string, string>>;
+  bytes: (command: PresentationEdit) => Uint8Array;
+  stem: string;
+  relationshipKind: 'audio' | 'video';
+};
+function applyPptxAddMediaEdit(entries: Map<string, Uint8Array>, command: PresentationEdit, media: MediaInput) {
   const context = slideEditContext(entries, command.slideId);
   const shapeTree = firstDescendant(context.slideRoot, 'spTree');
   if (!shapeTree) throw new Error(`PPTX slide shape tree is missing: ${context.slide.partPath}`);
@@ -379,6 +385,7 @@ function applyPptxAddMediaEdit(entries: Map<string, Uint8Array>, command: Presen
   const bytes = media.bytes(command);
   if (!command.mimeType) throw new TypeError('PPTX media MIME type is required');
   const extension = media.formats[command.mimeType];
+  if (!extension) throw new TypeError('Unsupported PPTX media MIME type');
   const mediaDirectory = path.posix.join(path.posix.dirname(context.inspection.parts.presentation), 'media');
   const mediaPart = allocatePart(entries, mediaDirectory, media.stem, `.${extension}`);
   entries.set(mediaPart, bytes);
@@ -443,8 +450,8 @@ function retirePictureResources(context: SlideEditContext, ids: (string)[]) {
   const removedIds = new Set(removed.map(({ id }: { id: string }) => id));
   updateOoxmlRelationships(context.entries, context.slide.partPath, { removeIds: [...removedIds] as string[] });
   const retained = context.inspection.packageModel.relationshipSets.flatMap(({ sourcePart, relationships }) => relationships
-    .filter((item: Record<string, any>) => item.targetMode === 'Internal' && (sourcePart !== context.slide.partPath || !removedIds.has(item.id)))
-    .map(({ resolvedTarget }: Record<string, any>) => resolvedTarget));
+    .filter((item) => item.targetMode === 'Internal' && (sourcePart !== context.slide.partPath || !removedIds.has(item.id)))
+    .map(({ resolvedTarget }) => resolvedTarget));
   const unused = new Set(removed.filter((item) => item.targetMode === 'Internal' && !retained.includes(item.resolvedTarget))
     .map(({ resolvedTarget }) => resolvedTarget));
   for (const part of unused) deletePart(context.entries, part as string);
@@ -546,7 +553,7 @@ export function applyPptxAddMediaCaptionEdit(entries: Map<string, Uint8Array>, c
   return shapeIdentity(picture);
 }
 
-export function applyPptxMediaNarrationEdit(entries: Map<string, Uint8Array>, slideId: string, shapeId: string, value: any) {
+export function applyPptxMediaNarrationEdit(entries: Map<string, Uint8Array>, slideId: string, shapeId: string, value: boolean | undefined) {
   const context = slideEditContext(entries, slideId);
   const picture = requiredShape(context.slideRoot, shapeId);
   if (mediaShapeKind(context, picture) !== 'audio') throw new TypeError('PPTX narration applies only to audio');
@@ -623,7 +630,7 @@ export function applyPptxMediaBookmarksEdit(entries: Map<string, Uint8Array>, co
   mediaShapeKind(context, picture);
   if (!Array.isArray(command.bookmarks)) throw new TypeError('PPTX media bookmarks must be an array');
   if (command.bookmarks.length > 1_000) throw new RangeError('PPTX media cannot have more than 1,000 bookmarks');
-  const bookmarks = command.bookmarks.map((bookmark, index: number) => {
+  const bookmarks = command.bookmarks.map((bookmark: NonNullable<PresentationEdit['bookmarks']>[number], index: number) => {
     if (!bookmark || typeof bookmark !== 'object' || Array.isArray(bookmark)) {
       throw new TypeError(`PPTX media bookmark ${index + 1} must be an object`);
     }
@@ -659,7 +666,7 @@ export function applyPptxMediaBookmarksEdit(entries: Map<string, Uint8Array>, co
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
-function assertReferencedMediaBookmarksRemain(slideRoot: OoxmlXmlElement, mediaShapeId: string, bookmarks: any[]) {
+function assertReferencedMediaBookmarksRemain(slideRoot: OoxmlXmlElement, mediaShapeId: string, bookmarks: readonly { name: string; timeMs: number }[]) {
   const retainedNames = new Set(bookmarks.map(({ name }) => name));
   const timing = firstChild(slideRoot, 'timing');
   const referencedNames = allDescendants(timing).flatMap((candidate) => (
@@ -669,7 +676,7 @@ function assertReferencedMediaBookmarksRemain(slideRoot: OoxmlXmlElement, mediaS
       ? [attribute(candidate, 'bmkName')]
       : []
   ));
-  const missingName = referencedNames.find((name) => !retainedNames.has(name));
+  const missingName = referencedNames.find((name) => name !== undefined && !retainedNames.has(name));
   if (missingName !== undefined) {
     throw new Error(`PPTX media bookmark is still referenced by an animation: ${missingName}`);
   }
@@ -714,7 +721,7 @@ function removeUnusedPptxResourceRelationship(context: SlideEditContext, relatio
 
 export { removeUnusedPptxResourceRelationship };
 
-function applyPptxReplaceMediaEdit(entries: Map<string, Uint8Array>, command: PresentationEdit, media: Record<string, any>) {
+function applyPptxReplaceMediaEdit(entries: Map<string, Uint8Array>, command: PresentationEdit, media: MediaInput & { label: string; elementNames: readonly string[]; relationshipKinds: readonly string[] }) {
   const context = slideEditContext(entries, command.slideId);
   const picture = requiredShape(context.slideRoot, command.shapeId);
   if (picture.name.localName !== 'pic') throw new TypeError(`PPTX shape is not ${media.label}: ${command.shapeId}`);
@@ -724,12 +731,13 @@ function applyPptxReplaceMediaEdit(entries: Map<string, Uint8Array>, command: Pr
   const relationshipId = relationshipReferences(mediaElement)[0];
   const relationship = context.slide.relationships.find(({ id }: { id: string }) => id === relationshipId);
   const relationshipKind = relationship?.type.slice(relationship.type.lastIndexOf('/') + 1);
-  if (!relationship || !media.relationshipKinds.includes(relationshipKind)) {
+  if (!mediaElement || !relationship || !relationshipKind || !media.relationshipKinds.includes(relationshipKind)) {
     throw new Error(`PPTX ${media.label} relationship is missing: ${command.shapeId}`);
   }
   const bytes = media.bytes(command);
   if (!command.mimeType) throw new TypeError('PPTX media MIME type is required');
   const extension = media.formats[command.mimeType];
+  if (!extension) throw new TypeError('Unsupported PPTX media MIME type');
   const mediaDirectory = path.posix.join(path.posix.dirname(context.inspection.parts.presentation), 'media');
   const mediaPart = allocatePart(entries, mediaDirectory, media.stem, `.${extension}`);
   entries.set(mediaPart, bytes);
@@ -742,8 +750,8 @@ function applyPptxReplaceMediaEdit(entries: Map<string, Uint8Array>, command: Pr
     throw new Error(`PPTX ${media.label} extension relationship does not match its media source: ${command.shapeId}`);
   }
   const selectedReferences = new Map([[mediaElement, relationship.id]]);
-  if (extensionRelationship) selectedReferences.set(extensionMedia, extensionRelationship.id);
-  const sharedIds = new Set();
+  if (extensionRelationship && extensionMedia) selectedReferences.set(extensionMedia, extensionRelationship.id);
+  const sharedIds = new Set<string>();
   for (const element of [context.slideRoot, ...allDescendants(context.slideRoot)]) {
     for (const item of element.attributes) {
       if ((item.name.localName === 'id' || item.name.localName === 'embed' || item.name.localName === 'link')
@@ -752,8 +760,8 @@ function applyPptxReplaceMediaEdit(entries: Map<string, Uint8Array>, command: Pr
       }
     }
   }
-  const relationshipUpdates = [];
-  const replacements = new Map();
+  const relationshipUpdates: {id:string; type:string; target:string; targetMode:"Internal"}[] = [];
+  const replacements = new Map<string,string>();
   const target = relativeTarget(context.slide.partPath, mediaPart);
   for (const [element, oldId] of selectedReferences) {
     let id = replacements.get(oldId);

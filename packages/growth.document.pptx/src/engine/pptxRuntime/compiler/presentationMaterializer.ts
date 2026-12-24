@@ -234,7 +234,7 @@ function materializeSlideChanges(entries: Map<string, Uint8Array>, ast: SlideCha
   for (const edit of ast.commentEdits) materializeCommentEdit(entries, edit);
   for (const slide of ast.presentation.slides) materializeSlide(entries, ast, slide, dirtyNodeIds, retiredTransitionParts, bindings);
   writePptxModernComments(entries, ast as Parameters<typeof writePptxModernComments>[1]);
-  const publications = new Map();
+  const publications: Parameters<typeof applyPptxChartDataEdit>[2] = new Map();
   for (const edit of ast.chartDataEdits) materializeChartEdit(entries, edit, publications, copied);
   for (const edit of ast.drawingEffectEdits ?? []) writePptxDrawingObjectEffect(entries, edit);
   for (const [slideId, ids] of deletionResources) reconcilePptxDeletedShapeResources(entries, slideId, ids);
@@ -264,7 +264,7 @@ function materializeGroupCopy(entries: Map<string, Uint8Array>, edit: Extract<im
   for (const element of flattenElements([snapshot.copy])) {
     materializeElement(entries, properties, { id: slideId }, element, dirtyIds, direct.get(element.id) ?? element);
   }
-  const publications = new Map();
+  const publications: Parameters<typeof applyPptxChartDataEdit>[2] = new Map();
   for (const change of snapshot.chartDataEdits) materializeChartEdit(entries, { ...change, slideId }, publications, true);
   for (const change of snapshot.drawingEffectEdits) writePptxDrawingObjectEffect(entries, { ...change, slideId });
 }

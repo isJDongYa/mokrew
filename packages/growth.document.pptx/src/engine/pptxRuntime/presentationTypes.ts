@@ -301,7 +301,7 @@ export type PresentationEdit = import('./ast/tableStructure.js').TableGridMarkup
   replacements?: readonly {paragraphIndex: number; runIndex: number; expected: string; text: string; afterField?:string; paragraphProperties?:TextSettings}[];
   expectedLinks?: readonly string[];
   hyperlink?: {kind?:string; relationshipId?:string; target:string; tooltip?:string; targetSlideId?: string} | null;
-  textWarp?: {preset:string; adjustments?:readonly number[]};
+  textWarp?: {preset:string; adjustments?:readonly {name:string; value:number}[]};
   properties?: TextSettings;
   from?: string;
   to?: string;

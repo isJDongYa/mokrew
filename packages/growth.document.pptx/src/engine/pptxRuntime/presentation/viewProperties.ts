@@ -40,7 +40,7 @@ function recommendation(settings: OoxmlXmlNode | undefined, p: string) {
   return { list, slot: slots[0], node: values[0], conflict: slots.length > 1 || values.length > 1 };
 }
 
-function writeRecommendation(entries: OoxmlArchiveEntries, inspection: Record<string, any>, value: boolean) {
+function writeRecommendation(entries: OoxmlArchiveEntries, inspection: ReturnType<typeof inspectPptxPackage>, value: boolean) {
   const part = openPptxPresentationPropertiesPart(entries as Map<string, Uint8Array<ArrayBufferLike>>, inspection as Parameters<typeof openPptxPresentationPropertiesPart>[1]);
   const { settings, profile } = part;
   const p = profile.presentationml;
@@ -57,9 +57,9 @@ function writeRecommendation(entries: OoxmlArchiveEntries, inspection: Record<st
   part.write();
 }
 
-export function parsePptxViewProperties(entries: OoxmlArchiveEntries, part: { partPath: string } | undefined, profile: PresentationNamespaces, presentationRoot: OoxmlXmlNode | undefined, theme: PresentationTheme | undefined, settingsRoot: unknown, captureExtensions?: (...args: any[]) => any) {
+export function parsePptxViewProperties(entries: OoxmlArchiveEntries, part: { partPath: string } | undefined, profile: PresentationNamespaces, presentationRoot: OoxmlXmlNode | undefined, theme: PresentationTheme | undefined, settingsRoot: OoxmlXmlNode | undefined, captureExtensions?: (tree: OoxmlXmlDocument, part: string) => void) {
   const defaults: ReturnType<typeof defaultPptxViewProperties> & ReturnType<typeof import('../ast/slideViewport.js').currentPptxView> = defaultPptxViewProperties();
-  const advice = recommendation(settingsRoot as OoxmlXmlNode, profile.presentationml);
+  const advice = recommendation(settingsRoot, profile.presentationml);
   const extended = {
     readOnlyRecommended: xmlBoolean(attribute(advice.node, 'val'), false),
     ...(advice.conflict ? { conflictingRecommendation: true } : {}),
@@ -153,11 +153,12 @@ function parseViewArea(parent: OoxmlXmlElement, profile: PresentationNamespaces)
   });
 }
 
-function writeViewportSettings(common: OoxmlXmlElement, viewport: Record<string, any>, profile: PresentationNamespaces) {
-  const view = child(common, profile.presentationml, 'cViewPr')!;
+function writeViewportSettings(common: OoxmlXmlElement, viewport: NonNullable<import('../presentationTypes.js').PresentationEdit['slideViewport']>, profile: PresentationNamespaces) {
+  const view = child(common, profile.presentationml, 'cViewPr');
+  if (!view || !viewport.scale) throw new TypeError('Missing PPTX slide viewport scale');
   const scale = ensureChild(view, 'scale', profile.presentationml, ['origin']);
   setOoxmlAttribute(view, ooxmlName('', 'varScale', ''), viewport.variableScale ? '1' : '0');
-  for (const name of ['x','y']) {
+  for (const name of ['x','y'] as const) {
     let axis = child(scale, profile.drawingml, 's'+name);
     if (!axis) {
       axis = ooxmlElement(ooxmlName('a','s'+name,profile.drawingml),
@@ -171,12 +172,14 @@ function writeViewportSettings(common: OoxmlXmlElement, viewport: Record<string,
   }
 }
 
-function writePaneSettings(view: OoxmlXmlNode, data: Record<string, any>, profile: PresentationNamespaces) {
-  const normal = ensureChild(view as OoxmlXmlElement, 'normalViewPr', profile.presentationml,
+function writePaneSettings(view: OoxmlXmlElement, data: NonNullable<import('../presentationTypes.js').PresentationEdit['normalView']>, profile: PresentationNamespaces) {
+  const normal = ensureChild(view, 'normalViewPr', profile.presentationml,
     ['slideViewPr','outlineViewPr','notesTextViewPr','sorterViewPr','notesViewPr','gridSpacing','extLst']);
   setOoxmlAttribute(normal, ooxmlName('', 'horzBarState', ''), data.horizontalSplitter);
   setOoxmlAttribute(normal, ooxmlName('', 'vertBarState', ''), data.verticalSplitter);
-  for (const [name, position] of [['restoredLeft',data.left],['restoredTop',data.top]]) {
+  if (!('left' in data) || !('top' in data)) return;
+  for (const [name, position] of [['restoredLeft',data.left],['restoredTop',data.top]] as const) {
+    if (!position) continue;
     const node = ensureChild(normal, name, profile.presentationml, name === 'restoredLeft' ? ['restoredTop','extLst'] : ['extLst']);
     const size = profile.conformance === 'strict' ? position.percentage+'%' : String(Math.round(position.percentage*1000));
     setOoxmlAttribute(node, ooxmlName('', 'sz', ''), size);
@@ -200,7 +203,7 @@ export function applyPptxViewPropertiesEdit(entries: Map<string, Uint8Array>, co
     ? parseOoxmlXml(readArchiveText(entries, partPath), partPath)
     : createViewPropertiesDocument(inspection.profile);
   const view = document.children.find((node) => node.kind === 'element');
-  if (!view) throw new Error(`PPTX view properties root is missing: ${partPath}`);
+  if (!view || view.kind !== 'element') throw new Error(`PPTX view properties root is missing: ${partPath}`);
   const profile = inspection.profile;
   if (dirty.has('lastView')) setOoxmlAttribute(view, ooxmlName('', 'lastView', ''), value.lastView);
   if (dirty.has('normalView') && command.normalView) writePaneSettings(view, command.normalView, profile);
@@ -212,8 +215,8 @@ export function applyPptxViewPropertiesEdit(entries: Map<string, Uint8Array>, co
     const fields = notes ? [flag, guideKey] : [flag, guideKey, 'snapToGrid', 'snapToObjects', 'slideViewport'];
     if (existing && !fields.some(key => dirty.has(key)) || notes && !dirty.has(flag) && !dirty.has(guideKey)) continue;
     const parent = notes
-      ? ensureChild(view as OoxmlXmlElement, 'notesViewPr', profile.presentationml, ['gridSpacing', 'extLst'])
-      : ensureChild(view as OoxmlXmlElement, 'slideViewPr', profile.presentationml, ['outlineViewPr', 'notesTextViewPr', 'sorterViewPr', 'notesViewPr', 'gridSpacing', 'extLst']);
+      ? ensureChild(view, 'notesViewPr', profile.presentationml, ['gridSpacing', 'extLst'])
+      : ensureChild(view, 'slideViewPr', profile.presentationml, ['outlineViewPr', 'notesTextViewPr', 'sorterViewPr', 'notesViewPr', 'gridSpacing', 'extLst']);
     const common = ensureChild(parent, 'cSldViewPr', profile.presentationml, ['extLst']);
     ensureCommonViewProperties(common, profile);
     if (!notes && dirty.has('slideViewport') && command.slideViewport) writeViewportSettings(common, command.slideViewport, profile);
@@ -234,7 +237,7 @@ export function applyPptxViewPropertiesEdit(entries: Map<string, Uint8Array>, co
     replaceGuides(common, guides, profile);
   }
   if (!existing || dirty.has('gridSpacing')) {
-    const grid = ensureChild(view as OoxmlXmlElement, 'gridSpacing', profile.presentationml, ['extLst']);
+    const grid = ensureChild(view, 'gridSpacing', profile.presentationml, ['extLst']);
     setOoxmlAttribute(grid, ooxmlName('', 'cx', ''), String(value.gridSpacing.width));
     setOoxmlAttribute(grid, ooxmlName('', 'cy', ''), String(value.gridSpacing.height));
   }
@@ -314,7 +317,7 @@ function ensureCommonViewProperties(common: OoxmlXmlElement, profile: Presentati
   }
 }
 
-function replaceGuides(common: OoxmlXmlElement, guides: any[], profile: PresentationNamespaces) {
+function replaceGuides(common: OoxmlXmlElement, guides: readonly import('./slideGuides.js').PptxSlideGuide[], profile: PresentationNamespaces) {
   let list = child(common, profile.presentationml, 'guideLst');
   if (!list) {
     list = ooxmlElement(ooxmlName('p', 'guideLst', profile.presentationml));
@@ -332,7 +335,7 @@ function replaceGuides(common: OoxmlXmlElement, guides: any[], profile: Presenta
   )));
 }
 
-function attachViewPropertiesPart(entries: Map<string, Uint8Array>, inspection: Record<string, any>, partPath: string) {
+function attachViewPropertiesPart(entries: Map<string, Uint8Array>, inspection: ReturnType<typeof inspectPptxPackage>, partPath: string) {
   updateOoxmlContentTypes(entries, { overrides: { [partPath]: VIEW_PROPERTIES_CONTENT_TYPE } });
   const relationships = pptxRelationshipsFor(inspection.packageModel, inspection.parts.presentation);
   updateOoxmlRelationships(entries, inspection.parts.presentation, { upsert: [{
@@ -343,7 +346,7 @@ function attachViewPropertiesPart(entries: Map<string, Uint8Array>, inspection: 
   }] });
 }
 
-function allocateRelationshipId(relationships: readonly any[]) {
+function allocateRelationshipId(relationships: readonly {id: string}[]) {
   const used = new Set(relationships.map(({ id }) => id));
   let index = 1;
   while (used.has(`rId${index}`)) index += 1;
