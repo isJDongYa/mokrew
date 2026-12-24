@@ -167,7 +167,8 @@ export function insertWordTableMember(parent: OoxmlXmlElement, members: readonly
         }
         return chain;
     };
-    const before = path(itemAt(members, index - 1)), after = path(itemAt(members, index));
+    const before = index === 0 ? [] : path(itemAt(members, index - 1));
+    const after = index === members.length ? [] : path(itemAt(members, index));
     let owner = parent;
     while (before[0] && before[0] === after[0]) {
         owner = before[0];
