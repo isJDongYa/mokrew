@@ -245,7 +245,7 @@ export function writePdfAttachments({ model, commands, catalogRef, objects, addO
                 Type: name('EmbeddedFile'),
                 ...(command.contentType || command.association
                     ? { Subtype: name(command.contentType ?? 'application/octet-stream') } : {}),
-                Params: dict({ Size: bytes.byteLength, ModDate: command.modifiedAt }),
+                Params: dict({ Size: bytes.byteLength, ...(command.modifiedAt !== undefined ? {ModDate: command.modifiedAt} : {}) }),
             }));
             const filename = pdfNameTreeTextKey(command.filename);
             replaceEntries(fileSpecRef, {
@@ -328,7 +328,7 @@ export function writePdfAttachments({ model, commands, catalogRef, objects, addO
                 streamEntries.Params = dict({
                     ...without(params?.entries ?? {}, 'CheckSum'),
                     Size: data.byteLength,
-                    ModDate: command.modifiedAt,
+                    ...(command.modifiedAt !== undefined ? {ModDate: command.modifiedAt} : {}),
                 });
             }
             addObject(embeddedRef, stream(data, streamEntries));

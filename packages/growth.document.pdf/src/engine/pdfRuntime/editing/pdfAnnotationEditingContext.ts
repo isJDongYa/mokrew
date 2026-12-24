@@ -40,7 +40,7 @@ export function writablePdfAnnotationContext(model: PdfDocumentModel, page: PdfP
     return annotation;
 }
 
-export function validateExistingPdfAnnotationUpdate<T extends AnnotationEdit>(model: PdfDocumentModel, page: PdfPageModel, command: T, subtype: string, validate: (command: T, { update }?: { update?: boolean | undefined; }) => void) {
+export function validateExistingPdfAnnotationUpdate<T extends AnnotationEdit>(model: PdfDocumentModel, page: PdfPageModel, command: T, subtype: string, validate: (command: T, options?: { update?: boolean }) => void) {
     const annotation = writablePdfAnnotationContext(model, page, command);
     const actual = annotation.entries.Subtype;
     if (!isPdfName(actual) || actual.value !== subtype) {

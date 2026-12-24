@@ -1,4 +1,4 @@
-import type { PdfDictValue, PdfNameValue, PdfRefValue, PdfStreamValue } from './valueTypes.js';
+import type { PdfDictValue, PdfNameValue, PdfRefValue, PdfStreamValue, PdfValue } from './valueTypes.js';
 
 export function maxPdfObjectNumber(model: { trailer: PdfDictValue; xref: { entries: ReadonlyMap<string, { objectNumber: number }> }; objects: ReadonlyMap<string, { objectNumber: number }> }) {
     const size = model.trailer.entries.Size;
@@ -10,5 +10,5 @@ export function maxPdfObjectNumber(model: { trailer: PdfDictValue; xref: { entri
 
 export function pdfRef(objectNumber: number): PdfRefValue { return { kind: 'ref', objectNumber, generationNumber: 0 }; }
 export function pdfName(value: string): PdfNameValue { return { kind: 'name', value }; }
-export function pdfDict(entries: Record<string, unknown>): PdfDictValue { return { kind: 'dict', entries } as PdfDictValue; }
-export function pdfStream(data: Buffer, entries: Record<string, unknown> = {}): PdfStreamValue { return { kind: 'stream', dict: pdfDict(entries), data }; }
+export function pdfDict(entries: Record<string, PdfValue>): PdfDictValue { return { kind: 'dict', entries }; }
+export function pdfStream(data: Buffer, entries: Record<string, PdfValue> = {}): PdfStreamValue { return { kind: 'stream', dict: pdfDict(entries), data }; }

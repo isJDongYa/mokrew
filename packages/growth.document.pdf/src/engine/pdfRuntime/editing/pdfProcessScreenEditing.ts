@@ -1,3 +1,4 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { processColorant, processPlateGraphicsState, processPlateOrigin, processScreenResources, roundProcessScreen } from '../graphics/pdfProcessScreenProof.js';
@@ -13,7 +14,7 @@ function validateResource(resource: string) {
   }
 }
 
-function writePageGraphicsState({page, resources, states}: StateContext, resource: string, entries: Record<string, unknown>) {
+function writePageGraphicsState({page, resources, states}: StateContext, resource: string, entries: Record<string, PdfValue>) {
   if (!isPdfRef(page.pageRef) || !isPdfDict(page.dict)) throw new Error('此 PDF 页面的资源无法安全编辑。');
   const pageStates = { ...states.entries, [resource]: pdfDict(entries) };
   const pageResources = { ...resources.entries, ExtGState: pdfDict(pageStates) };

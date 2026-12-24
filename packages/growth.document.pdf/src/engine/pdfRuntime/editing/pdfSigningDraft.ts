@@ -1,7 +1,12 @@
 import { itemAt } from '@mokrew/contracts/field-values';
 import { PdfObjectParser } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
-import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfDictValue, isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
+
+export function signatureDictionary(entries: PdfDictValue['entries'], capacity: number): PdfDictValue {
+  return { kind: 'dict', entries: { ...entries, ByteRange: signingByteRangePlaceholders, Contents: '\0'.repeat(capacity) },
+    hexStringKeys: ['Contents'] };
+}
 
 export const signingByteRangePlaceholders = [0, 9_876_543_211, 9_876_543_212, 9_876_543_213];
 

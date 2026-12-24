@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfMatrix } from '../pdfTypes.js';
 import type { OcrLine } from '@mokrew/document/canvas/image-recognition';
@@ -236,7 +236,7 @@ export function buildPdfOcrLayers(model: PdfDocumentModel, command: OcrCommand) 
         objects.push({ ref: target, value });
         return target;
     };
-    const addContent = (operations: ReturnType<typeof operation>[], metadata?: Record<string, unknown>) => {
+    const addContent = (operations: ReturnType<typeof operation>[], metadata?: Record<string, PdfValue>) => {
         const ref = add(stream(Buffer.alloc(0), metadata));
         contentStreams.push({ ref, ast: createPdfAuthoredContentStreamAst(model, ref, operations) });
         return ref;
@@ -320,7 +320,7 @@ export function buildPdfOcrLayers(model: PdfDocumentModel, command: OcrCommand) 
             fonts[resource] = add(dict({
                 Type:name('Font'), Subtype:name('Type3'), Name:name(resource), MokrewOCRFont:true,
                 FontBBox:bbox, FontMatrix:[.001,0,0,.001,0,0],
-                CharProcs:dict(Object.fromEntries(labels.map((label,index) => [label,refs[index]]))),
+                CharProcs:dict(Object.fromEntries(labels.map((label,index) => [label,itemAt(refs, index)]))),
                 Encoding:dict({ Type:name('Encoding'), Differences:[1,...labels.map(name)] }),
                 FirstChar:1, LastChar:group.length, Widths:widths, Resources:dict({}),
                 ToUnicode:add(stream(unicodeMap(group))),

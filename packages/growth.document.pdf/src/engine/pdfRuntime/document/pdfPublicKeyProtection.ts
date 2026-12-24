@@ -1,3 +1,4 @@
+import { type PdfOutputDict } from '@mokrew/document/pdf/document/pdfIncrementalUpdate';
 import { isList } from '@mokrew/contracts/field-values';
 import { algorithmParameters, cmsContent, extensionValue } from './pdfSignatureAsn1.js';
 import { constants, createDecipheriv, createHash, privateDecrypt, randomFillSync, X509Certificate } from 'node:crypto';
@@ -5,7 +6,7 @@ import { BitString, fromBER, Null, OctetString, Sequence } from 'asn1js';
 import { AlgorithmIdentifier, Certificate, ContentInfo, EnvelopedData, IssuerAndSerialNumber, KeyTransRecipientInfo, RSAESOAEPParams } from 'pkijs';
 import type { PdfCertificateProtectionSettings } from '@mokrew/contracts/document-engine';
 import type { PdfRecipientMaterial } from '../editing/pdfSigningIdentity.js';
-import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
+import { pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -95,12 +96,12 @@ export async function protectPdfCertificates(input: ProtectionSource, plan: PdfC
       .sort((left, right) => left.encoding.compare(right.encoding)).map(({info}) => info);
     const cms = Buffer.from(new ContentInfo({ contentType:envelopeOid, content:envelope.toSchema() }).toSchema().toBER(false));
     fileKey = contentKey(secret.subarray(0,20), [cms], plan.encryptMetadata, cipher);
-    const config = pdfDict({
+    const config: PdfOutputDict = { kind: 'dict', entries: {
       Filter:pdfName(handler), SubFilter:pdfName(subFilter), V:5,
-      CF:pdfDict({ [cryptFilterName]:pdfDict({ Type:pdfName('CryptFilter'), CFM:pdfName(cipher), Length:256, AuthEvent:pdfName('DocOpen'),
-        Recipients:[{ kind:'hex-bytes', data:cms }], EncryptMetadata:plan.encryptMetadata }) }),
+      CF:{ kind: 'dict', entries: { [cryptFilterName]:{ kind: 'dict', entries: { Type:pdfName('CryptFilter'), CFM:pdfName(cipher), Length:256, AuthEvent:pdfName('DocOpen'),
+        Recipients:[{ kind:'hex-bytes', data:cms }], EncryptMetadata:plan.encryptMetadata } } } },
       StmF:pdfName(cryptFilterName), StrF:pdfName(cryptFilterName), EFF:pdfName(cryptFilterName),
-    });
+    }};
     const output = writePdfAes256ProtectedCopy(source, fileKey, plan.encryptMetadata, config);
     const checked = parsePdfDocumentModel(output, { ...pdfCryptographyOptions,
       recipient: { fileKey, filter:cryptFilterName, method:cipher, permissions, encryptMetadata:plan.encryptMetadata } });

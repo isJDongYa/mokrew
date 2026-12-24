@@ -113,7 +113,7 @@ function validatePdfLinkTarget(target: LinkTarget, pageCount: number, namedDesti
     }
 }
 
-function pdfLinkTargetEntries(target: LinkTarget, pages: import('../pdfTypes.js').PdfPageModel[]) {
+function pdfLinkTargetEntries(target: LinkTarget, pages: import('../pdfTypes.js').PdfPageModel[]): Record<string, PdfValue> {
     if (target.kind === 'uri') return { A: dict({ S: name('URI'), URI: target.uri }) };
     if (target.kind === 'named') return { Dest: target.name };
     const page = pages[target.pageNumber - 1];

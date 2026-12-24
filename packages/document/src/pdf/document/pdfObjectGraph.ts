@@ -151,7 +151,7 @@ export function visitSupersededPdfObjects(buffer: Buffer, xref: PdfCrossReferenc
         }
     }
 }
-export function decryptPdfObjects(objects: Map<string, PdfIndirectObject>, decryptValue: (value: PdfValue, objectNumber: number, generationNumber: number) => unknown, encryptObjectKey: string | undefined) {
+export function decryptPdfObjects(objects: Map<string, PdfIndirectObject>, decryptValue: (value: PdfValue, objectNumber: number, generationNumber: number) => PdfValue, encryptObjectKey: string | undefined) {
     if (!decryptValue) {
         return;
     }
@@ -159,7 +159,7 @@ export function decryptPdfObjects(objects: Map<string, PdfIndirectObject>, decry
         if (key === encryptObjectKey || isPdfStream(object.value) && pdfNameValue(object.value.dict.entries.Type) === 'XRef') {
             continue;
         }
-        object.value = decryptValue(object.value, object.objectNumber, object.generationNumber) as PdfValue;
+        object.value = decryptValue(object.value, object.objectNumber, object.generationNumber);
     }
 }
 function addObjectReference(index: PdfObjectReferenceIndex, reference: PdfObjectReference) {

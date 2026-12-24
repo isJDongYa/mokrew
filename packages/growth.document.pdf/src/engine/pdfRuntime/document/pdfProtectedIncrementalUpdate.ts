@@ -1,3 +1,5 @@
+import type { PdfHexBytes, PdfOutputDict, PdfOutputValue } from '@mokrew/document/pdf/document/pdfIncrementalUpdate';
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { isList } from '@mokrew/contracts/field-values';
 import type { PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import * as cryptography from 'node:crypto';
@@ -37,7 +39,7 @@ function existingCryptFilter(model: PdfDocumentModel, dictionary: PdfDictValue['
 
 function streamWithExplicitCrypt(
   model: PdfDocumentModel, entries: PdfDictValue['entries'], selection: CryptSelection,
-) {
+): PdfDictValue['entries'] {
   const filters = filterNames(model, entries);
   const raw = model.resolve(entries.DecodeParms);
   const params = isList(raw) ? raw : filters.length ? [raw ?? null] : [];
@@ -149,7 +151,11 @@ export function createPdfProtectedIncrementalUpdate(
     const cipher = cryptography.createCipheriv(method === 'AESV2' ? 'aes-128-cbc' : 'aes-256-cbc', key, iv);
     return Buffer.concat([iv, cipher.update(clear), cipher.final()]);
   }
-  function protectValue(value: unknown, model: PdfDocumentModel, key: Buffer, explicit?: ExplicitCryptProtection): unknown {
+  function protectDictionary(entries: PdfDictValue['entries'], model: PdfDocumentModel, key: Buffer): PdfOutputDict {
+    return { kind:'dict', entries:Object.fromEntries(Object.entries(entries)
+      .map(([name, entry]) => [name, protectValue(entry, model, key)])) };
+  }
+  function protectValue(value: PdfValue | PdfHexBytes, model: PdfDocumentModel, key: Buffer, explicit?: ExplicitCryptProtection): PdfOutputValue {
     if (typeof value === 'string') {
       if (stringMethod==='Identity') return value;
       const clear = /[^\u0000-\u00ff]/u.test(value)
@@ -158,16 +164,11 @@ export function createPdfProtectedIncrementalUpdate(
       try { return { kind:'hex-bytes', data:protectBytes(clear, key) } }
       finally { clear.fill(0) }
     }
-    if (value && typeof value === 'object' && 'kind' in value && value.kind === 'hex-bytes'
-      && 'data' in value && Buffer.isBuffer(value.data)) {
-      return stringMethod==='Identity' ? value : {kind:'hex-bytes',data:protectBytes(value.data, key)};
+    if (value && typeof value === 'object' && 'kind' in value && value.kind === 'hex-bytes') {
+      return stringMethod === 'Identity' ? value : { kind:'hex-bytes', data:protectBytes(value.data, key) };
     }
     if (isList(value)) return value.map(entry => protectValue(entry, model, key));
-    if (isPdfDict(value)) {
-      const { entries } = value;
-      return { kind:'dict', entries:Object.fromEntries(Object.entries(entries)
-        .map(([name, entry]) => [name,protectValue(entry, model, key)])) };
-    }
+    if (isPdfDict(value)) return protectDictionary(value.entries, model, key);
     if (isPdfStream(value)) {
       const { dict, data } = value;
       const type = pdfNameValue(model.resolve(dict.entries.Type));
@@ -179,7 +180,7 @@ export function createPdfProtectedIncrementalUpdate(
       const streamCrypto = explicit?.method ?? (type==='EmbeddedFile' ? embeddedFileMethod : streamMethod);
       const shouldEncrypt = (security.encryptMetadata !== false || type !== 'Metadata') && streamCrypto===method;
       return {
-        kind:'stream', dict:protectValue({kind:'dict', entries}, model, key),
+        kind:'stream', dict:protectDictionary(entries, model, key),
         data:shouldEncrypt ? protectBytes(data, explicit?.key ?? key) : data,
       };
     }
@@ -187,7 +188,7 @@ export function createPdfProtectedIncrementalUpdate(
   }
   return {
     matches(model: PdfDocumentModel) { return model === authenticated },
-    protectObject(model: PdfDocumentModel, { objectNumber, generationNumber }: Reference, value: unknown) {
+    protectObject(model: PdfDocumentModel, { objectNumber, generationNumber }: Reference, value: PdfValue | PdfHexBytes) {
       if (!fileKey) throw new Error('The protected PDF editing session has ended');
       const key = objectKey(objectNumber, generationNumber);
       if (key === encryptionKey) throw new Error('An ordinary PDF edit cannot replace the protection dictionary');
@@ -198,7 +199,7 @@ export function createPdfProtectedIncrementalUpdate(
       try { return protectValue(value, model, objectEncryptionKey, explicit && {...explicit,key:fileKey}); }
       finally { if (objectEncryptionKey !== fileKey) objectEncryptionKey.fill(0); }
     },
-    trailer() {
+    trailer(): Record<string, PdfOutputValue> {
       return {
         Encrypt:reference,
         ID:[{ kind:'hex-bytes', data:Buffer.from(firstId,'latin1') },{ kind:'hex-bytes', data:cryptography.randomBytes(16) }],

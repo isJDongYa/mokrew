@@ -1,3 +1,4 @@
+import { type PdfOutputValue } from '@mokrew/document/pdf/document/pdfIncrementalUpdate';
 import { isList } from '@mokrew/contracts/field-values';
 import type { Pdf2DocumentEditCommand } from '../pdfTypes.js';
 import type { PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -87,7 +88,7 @@ export function openPdfLegacyPageReorder(locked: PdfDocumentModel, authenticated
       }
       return value;
     },
-    trailer() {
+    trailer(): Record<string, PdfOutputValue> {
       return {
         Encrypt,
         ID: [{ kind: 'hex-bytes', data: Buffer.from(permanentId, 'latin1') }, { kind: 'hex-bytes', data: randomBytes(16) }],

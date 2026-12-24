@@ -68,7 +68,7 @@ export function buildPdfOutlineFonts(source:TextSource,add:(value:import('@mokre
       return add(pdfAuthoredContentDraft([header,...outline,...(path.length?['f']:[])].join('\n')));
     });
     fonts[font]=add(pdfDict({Type:pdfName('Font'),Subtype:pdfName('Type3'),Name:pdfName(font),FontBBox:box,
-      FontMatrix:[.001,0,0,.001,0,0],CharProcs:pdfDict(Object.fromEntries(names.map((value,i)=>[value,refs[i]]))),
+      FontMatrix:[.001,0,0,.001,0,0],CharProcs:pdfDict(Object.fromEntries(names.map((value,i)=>[value,itemAt(refs, i)]))),
       Encoding:pdfDict({Type:pdfName('Encoding'),Differences:[1,...names.map(pdfName)]}),
       FirstChar:1,LastChar:chars.length,Widths:widths,Resources:pdfDict({}),ToUnicode:add(pdfStream(cmap(chars)))}));
   }

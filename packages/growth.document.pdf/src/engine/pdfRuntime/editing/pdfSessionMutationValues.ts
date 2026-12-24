@@ -30,7 +30,7 @@ export function samePdfRef(left: PdfValue | undefined, right: PdfValue | undefin
 
 // An annotation may share its appearance and state dictionaries with other
 // objects. Replace only the edited normal appearance, never the shared input.
-export function setPdfNormalAppearance(model: PdfDocumentModel, entries: Record<string, unknown>, reference: PdfRefValue) {
+export function setPdfNormalAppearance(model: PdfDocumentModel, entries: Record<string, PdfValue>, reference: PdfRefValue) {
     const appearance = resolvedPdfDict(model, entries.AP)?.entries ?? {};
     const states = resolvedPdfDict(model, appearance.N)?.entries;
     let normal: PdfValue = reference;

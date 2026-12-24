@@ -1,3 +1,4 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { isBox } from '@mokrew/contracts/pdf-values';
 import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { privateValue } from '../privateEntries.js';
@@ -69,7 +70,7 @@ function validateStrokeWidth(width: number | undefined) {
     }
 }
 
-const operation = (operator: string, operands: readonly import('@mokrew/document/pdf/syntax/pdfValues').PdfValue[] = []): Operation => ({ operator, operands });
+const operation = (operator: string, operands: readonly PdfValue[] = []): Operation => ({ operator, operands });
 const numeric = (operands: readonly number[], operator: string) => operation(operator, operands.map(value => Number(value.toFixed(6))));
 
 function shapePath({ shape, x, y, width, height }: VectorShape): Operation[] {
@@ -99,7 +100,7 @@ function streamMarker(value: unknown, key: string): string | undefined {
 }
 
 export function isolateVectorPaint(contents: unknown[], resolveValue: (value: unknown) => unknown,
-    makeStream: (program: Operation[], metadata?: Record<string, unknown>) => StreamRef) {
+    makeStream: (program: Operation[], metadata?: Record<string, PdfValue>) => StreamRef) {
     const isOriginal = (source: unknown) => {
         const stream = resolveValue(source);
         return !streamMarker(stream, pdfVectorShapeKey)
@@ -129,7 +130,7 @@ export function writePdfPageVectors({ model, entries, commands, nextRef, addObje
     if (!commands.length) return;
     const resolved = resolveValue(entries.Contents);
     const contents = isList(resolved) ? [...resolved] : entries.Contents == null ? [] : [entries.Contents];
-    const makeStream = (program: Operation[], metadata?: Record<string, unknown>) => {
+    const makeStream = (program: Operation[], metadata?: Record<string, PdfValue>) => {
         const reference = nextRef();
         addObject(reference, pdfStream(Buffer.alloc(0), metadata));
         addContentStream(reference, createPdfAuthoredContentStreamAst(model, reference, program));
@@ -406,6 +407,6 @@ export function planPdfVectorOrder(model: PdfDocument, command: VectorOrder) {
         });
         ordered.push(reference);
     }
-    objects.push({ ref: page.pageRef, value: pdfDict({ ...page.dict.entries, Contents: ordered.length === 1 ? ordered[0] : ordered }) });
+    objects.push({ ref: page.pageRef, value: pdfDict({ ...page.dict.entries, Contents: ordered.length === 1 ? itemAt(ordered, 0) : ordered }) });
     return { objects, contentStreams };
 }

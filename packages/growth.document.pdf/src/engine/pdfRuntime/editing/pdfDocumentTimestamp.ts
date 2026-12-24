@@ -11,7 +11,7 @@ import { maxTimestampReply } from '../document/pdfSignatureTimestamp.js';
 import { pdfStructureStringValue } from '../document/pdfDocumentStructureHelpers.js';
 import { isPdfDict, isPdfRef, type PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef } from '@mokrew/document/pdf/syntax/pdfObjectValues';
-import { preparePdfSigningDraft, signingByteRangePlaceholders } from './pdfSigningDraft.js';
+import { preparePdfSigningDraft, signatureDictionary } from './pdfSigningDraft.js';
 import { signingTrailerEntries } from './pdfSigningPolicy.js';
 import { requestPdfTimestamp } from './pdfTimestampAuthority.js';
 
@@ -78,11 +78,11 @@ export async function appendPdfDocumentTimestamp(source: Uint8Array, authority: 
   for (let number = 2; names.has(fieldName); number++) fieldName = 'Document timestamp ' + number;
 
   const objects = [
-    { ref: signatureRef, value: pdfDict({
+    { ref: signatureRef, value: signatureDictionary({
       Type: pdfName('DocTimeStamp'), Filter: pdfName('Adobe.PPKLite'), SubFilter: pdfName('ETSI.RFC3161'),
       Prop_Build: pdfDict({ App: pdfDict({ Name: pdfName('Mokrew.PDF'), REx: version, OS: [operatingSystem()] }) }),
-      V: 0, ByteRange: signingByteRangePlaceholders, Contents: { kind: 'hex-bytes', data: Buffer.alloc(maxTimestampReply) },
-    }) },
+      V: 0,
+    }, maxTimestampReply) },
     { ref: fieldRef, value: pdfDict({ FT: pdfName('Sig'), T: fieldName, V: signatureRef }) },
   ];
   const form = pdfDict({ ...formEntries, Fields: [...fields, fieldRef], SigFlags: flags | 3 });

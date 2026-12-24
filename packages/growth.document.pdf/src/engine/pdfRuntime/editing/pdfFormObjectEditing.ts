@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfFormLocation, PdfFormEdge, PdfMatrix, PdfNestedImagePath, PdfImageEdit, PdfTextEditTarget } from '../pdfTypes.js';
 import type { PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -68,7 +68,7 @@ function mutation(model: PdfDocumentModel, context: PageContext) {
     const resolve = (value: unknown) => (isPdfRef(value) ? pending.get(objectKey(value.objectNumber, value.generationNumber)) : undefined) ?? model.resolve(value);
     const setContent = (ref: PdfRefValue, ast: Program) => contentStreams.push({ ref, ast });
     const author = (ref: PdfRefValue, operations: Commands, source?: Program) => setContent(ref, createPdfAuthoredContentStreamAst(model, ref, operations, source));
-    const stream = (program: Commands, metadata: Record<string, unknown> = {}) => {
+    const stream = (program: Commands, metadata: Record<string, PdfValue> = {}) => {
         const reference = put(next(), pdfStream(Buffer.alloc(0), metadata));
         author(reference, program);
         return reference;
@@ -83,7 +83,7 @@ function mutation(model: PdfDocumentModel, context: PageContext) {
     const persistPage = () => {
         resourceEntries.XObject = pdfDict(xObjectEntries);
         put(page.pageRef, pdfDict({ ...page.dict.entries, Resources:pdfDict(resourceEntries),
-            Contents:contents.length === 1 ? contents[0] : contents }));
+            Contents:contents.length === 1 ? itemAt(contents, 0) : contents }));
     };
     const place = (name: string, x: number, y: number) => {
         if (![x,y].every(value => Number.isFinite(value) && Math.abs(value) < 1e10)) {

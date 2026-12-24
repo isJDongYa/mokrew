@@ -263,7 +263,8 @@ export function addPdfImageObjects(image: ImportedImage, nextRef: () => import('
         Type: pdfName('XObject'), Subtype: pdfName('Image'),
         Width: image.width, Height: image.height,
         ColorSpace: pdfName(space), BitsPerComponent: 8,
-        Filter: pdfName(jpeg?'DCTDecode':'FlateDecode'), ...mask,
+        Filter: pdfName(jpeg?'DCTDecode':'FlateDecode'), ...(mask.Mask === undefined ? {} : { Mask: mask.Mask }),
+        ...(mask.SMask === undefined ? {} : { SMask: mask.SMask }),
         ...(softMaskRef ? { SMask: softMaskRef } : {}),
     }));
     return imageRef;

@@ -1260,6 +1260,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
                 }
                 else if (addition.kind === 'pdf.addInkAnnotation') {
                     const style = pdfInkStyle(addition);
+                    if (!style.inkList) throw new Error('Missing PDF ink strokes');
                     const appearanceRef = ref(nextObjectNumber++);
                     addObject(appearanceRef, createPdfInkAppearanceStream(style));
                     addObject(annotationRef, dict({ Type: name('Annot'), Subtype: name('Ink'), Rect: style.rect, InkList: style.inkList,

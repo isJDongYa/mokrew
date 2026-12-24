@@ -1,3 +1,4 @@
+import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import { ObjectIdentifier, OctetString, Sequence } from 'asn1js';
@@ -15,7 +16,7 @@ import { pdfSignatureCoverage } from '../document/pdfSignatureCoverage.js';
 import { pdfSignatureRefKey } from '../document/pdfSignatureDeclarations.js';
 import { type PdfDictValue, isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 import { loadPdfSigningMaterial } from './pdfSigningIdentity.js';
-import { preparePdfSigningDraft, signingByteRangePlaceholders } from './pdfSigningDraft.js';
+import { preparePdfSigningDraft, signatureDictionary } from './pdfSigningDraft.js';
 import { pdfSigningPlan, signingPolicyReason, signingTrailerEntries } from './pdfSigningPolicy.js';
 import { pdfSigningFilter, pdfSigningSubFilter as cades, requirePdfSigningSeedCertificate, requirePdfSigningSeedRequest } from './pdfSigningSeed.js';
 import type { PdfExplicitSigningPolicy } from './pdfSigningSeed.js';
@@ -114,7 +115,7 @@ async function detachedCms(material: SigningMaterial, parts: readonly Buffer[], 
   return Buffer.from(envelope.toBER(false));
 }
 
-function transform(method: string, details: Record<string, unknown>, data?: unknown) {
+function transform(method: string, details: Record<string, PdfValue>, data?: PdfValue) {
   return pdfDict({
     Type: pdfName('SigRef'), TransformMethod: pdfName(method),
     ...(data ? { Data: data } : {}),
@@ -160,13 +161,12 @@ export async function signPdf(source: Uint8Array, pfx: Uint8Array, password: str
     Action: pdfName(field.lock.action), ...(field.lock.action === 'All' ? {} : { Fields: field.lock.names }),
   }, catalogRef));
   const time = 'D:' + new Date().toISOString().slice(0, 19).replace(/\D/gu, '') + 'Z';
-  const signature = pdfDict({
+  const signature = signatureDictionary({
     Type: pdfName('Sig'), Filter: pdfName(pdfSigningFilter), SubFilter: pdfName(subFilter), M: time,
     Name: material.identity.subject, ...(request.reason ? { Reason: request.reason } : {}),
     ...(references.length ? { Reference: references } : {}),
     ...(staticQuality ? { Prop_Build: staticSigningBuildProperties() } : {}),
-    ByteRange: signingByteRangePlaceholders, Contents: { kind: 'hex-bytes', data: Buffer.alloc(capacity) },
-  });
+  }, capacity);
   const objects = [
     { ref: signatureRef, value: signature },
     { ref: field.ref, value: pdfDict({ ...field.dictionary.entries, V: signatureRef }) },

@@ -121,7 +121,7 @@ export function removePdfPassword(tree: ReturnType<typeof createPdfDocumentAst>,
 }
 
 export function writePdfAes256ProtectedCopy(source: ReturnType<typeof parsePdfDocumentModel>, fileKey: Buffer, encryptMetadata: boolean,
-  encryptionDictionary: ReturnType<typeof pdfDict>) {
+  encryptionDictionary: PdfOutputDict) {
   const { Root, Info } = source.trailer.entries;
   if (!isPdfRef(Root)) throw new Error('Missing PDF root reference');
   const objects=reachableCopyObjects(source);

@@ -1,6 +1,8 @@
 export interface PdfDictValue {
   kind: 'dict';
   entries: Record<string, PdfValue>;
+  /** Binary string fields that must be emitted as hex strings in an authored dictionary. */
+  hexStringKeys?: readonly string[];
 }
 
 export type PdfValue =

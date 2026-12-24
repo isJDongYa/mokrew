@@ -53,10 +53,10 @@ export function planPdfRedactionAppearancePreview(model: PdfDocumentModel, pageN
     const appearanceRef = ref(maxPdfObjectNumber(model) + 1);
     const contents = useOverlay ? '/Overlay Do\n' : fill
         ? fill.join(' ') + ' rg\n' + polygons.map(points => pdfRedactionPath(points,left,bottom)).join('\n') + '\nf\n' : '';
-    const resources = useOverlay ? { XObject:dict({ Overlay:entries.RO }) } : {};
+    const resources = useOverlay && entries.RO !== undefined ? dict({ XObject:dict({ Overlay:entries.RO }) }) : dict({});
     const mutation = stagePdfAuthoredContentDrafts(model, { objects: [
         { ref:appearanceRef, value:pdfAuthoredContentDraft(contents, {
-            Type:name('XObject'), Subtype:name('Form'), FormType:1, BBox:bbox, Resources:dict(resources),
+            Type:name('XObject'), Subtype:name('Form'), FormType:1, BBox:bbox, Resources:resources,
         }) },
         { ref:target, value:dict({ ...entries, Rect:[left+bbox[0],bottom+bbox[1],left+bbox[2],bottom+bbox[3]], AP:dict({ N:appearanceRef }) }) },
     ] });

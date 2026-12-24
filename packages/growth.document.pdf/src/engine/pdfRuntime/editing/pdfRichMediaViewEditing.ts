@@ -12,7 +12,7 @@ export function planPdfRichMediaInitialView(model:PdfDocumentModel,command:{
     annotationId:string; pageNumber:number; viewRef:string;
 }) {
     const found=selectPdfRichMediaView(model,command.pageNumber,command.annotationId,command.viewRef);
-    if (!found || !isPdfRef(found.annotRef)) throw new RangeError('Choose a view owned by the selected rich media annotation.');
+    if (!found || found.selected === undefined || !isPdfRef(found.annotRef)) throw new RangeError('Choose a view owned by the selected rich media annotation.');
     const {annotation,annotRef,selected}=found;
     const settings=resolvedPdfDict(model,annotation.entries.RichMediaSettings);
     const activation=resolvedPdfDict(model,settings?.entries.Activation);

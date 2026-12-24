@@ -18,8 +18,8 @@ type IncrementalDocument = Parameters<typeof effectivePdfVersion>[0] & {
 
 type IncrementalProtection = {
     matches(model: unknown): boolean;
-    protectObject(model: unknown, ref: { objectNumber: number; generationNumber: number }, value: unknown): unknown;
-    trailer(): Record<string, unknown>;
+    protectObject(model: unknown, ref: { objectNumber: number; generationNumber: number }, value: PdfValue): PdfOutputValue;
+    trailer(): Record<string, PdfOutputValue>;
     seal?: (prefix: Buffer[], suffix: Buffer) => Buffer;
 };
 
@@ -38,7 +38,7 @@ export { serializePdfNumber } from '../syntax/pdfNumberSyntax.js';
 // Binary strings in newly written objects need a hexadecimal representation.
 // Keep this write-only form out of the parser's PdfValue union.
 export type PdfHexBytes = { kind: 'hex-bytes'; data: Buffer };
-export type PdfOutputDict = { kind: 'dict'; entries: Record<string, PdfOutputValue> };
+export type PdfOutputDict = { kind: 'dict'; entries: Record<string, PdfOutputValue>; hexStringKeys?: readonly string[] };
 export type PdfOutputValue =
     | null | boolean | number | string | PdfNameValue | PdfRefValue | PdfKeywordValue
     | PdfHexBytes | PdfOutputDict | { kind: 'stream'; dict: PdfOutputDict; data: Buffer }
@@ -66,7 +66,11 @@ function serializePdfValue(value: PdfOutputValue): string | Buffer {
         return `${value.objectNumber} ${value.generationNumber} R`;
     if (value.kind === 'dict') {
         return `<< ${Object.entries(value.entries)
-            .map(([key, entry]) => `${serializePdfName(key)} ${serializePdfValue(entry).toString()}`)
+            .map(([key, entry]) => {
+                const encoded = typeof entry === 'string' && value.hexStringKeys?.includes(key)
+                    ? serializePdfValue({ kind:'hex-bytes', data:Buffer.from(entry,'latin1') }) : serializePdfValue(entry);
+                return serializePdfName(key) + ' ' + encoded.toString();
+            })
             .join(' ')} >>`;
     }
     if (value.kind === 'stream') {
@@ -154,7 +158,7 @@ export function createPdfIncrementalUpdate(document: IncrementalDocument, mutati
     let xrefOffset = chunks.reduce((length, chunk) => length + chunk.byteLength, 0);
     for (const object of mutation.objects) {
         const value = protection ? protection.protectObject(currentModel,object.ref,object.value) : object.value;
-        const bytes = writeObject(object.ref, value as PdfValue);
+        const bytes = writeObject(object.ref, value);
         xrefEntries.push({ ref:object.ref, offset:xrefOffset, flag:'n' });
         chunks.push(bytes);
         xrefOffset += bytes.byteLength;

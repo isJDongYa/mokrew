@@ -12,8 +12,8 @@ export function pdfModelOverlayDocument(ast:ReturnType<typeof createPdfDocumentA
     const original=model.catalog.entries;
     const transform=[scale,0,0,scale,width/2,height/2].map(serializePdfNumber).join(' ');
     return applyPdfDocumentAstMutation(ast,{trailerEntries:{Root:root},objects:[
-        {ref:root,value:dict({Type:name('Catalog'),Pages:pages,OCProperties:original.OCProperties,
-            OutputIntents:original.OutputIntents})},
+        {ref:root,value:dict({Type:name('Catalog'),Pages:pages,...(original.OCProperties === undefined ? {} : {OCProperties:original.OCProperties}),
+            ...(original.OutputIntents === undefined ? {} : {OutputIntents:original.OutputIntents})})},
         {ref:pages,value:dict({Type:name('Pages'),Kids:[page],Count:1})},
         {ref:page,value:dict({Type:name('Page'),Parent:pages,MediaBox:[0,0,width,height],Contents:drawing,
             Resources:dict({XObject:dict({Overlay:overlay})})})},
