@@ -1,4 +1,4 @@
-import { list } from './validation.js';
+import { list, object } from './validation.js';
 export { isComponent, isDeclaration, isNeed, isTrait } from './validation.js';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 
@@ -98,7 +98,7 @@ export interface Selection {
 }
 
 export function digest(value: unknown): string {
-  const serialized = JSON.stringify(value, (_key, entry: unknown) => entry && typeof entry === 'object' && !Array.isArray(entry)
+  const serialized = JSON.stringify(value, (_key, entry: unknown) => object(entry)
     ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : entry);
   return createHash('sha256').update(serialized).digest('hex');
 }

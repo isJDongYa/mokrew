@@ -12,9 +12,16 @@ import { definition } from '../dist/tree/node_modules/@mokrew/growth/dist/module
 import { componentEntries } from '../dist/tree/node_modules/@mokrew/growth/dist/manifest.js';
 import { Seed } from '../dist/tree/node_modules/@mokrew/seed/dist/index.js';
 import { Soil } from '../dist/tree/node_modules/@mokrew/soil/dist/index.js';
-import { composition, receiptIssuer, trait } from '../dist/tree/node_modules/@mokrew/trait/dist/index.js';
+import { composition, digest, receiptIssuer, trait } from '../dist/tree/node_modules/@mokrew/trait/dist/index.js';
 import { installation } from '../dist/tree/node_modules/@mokrew/tree/dist/installation.js';
 import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
+
+test('trait digests order nested object fields and preserve the order of array elements', () => {
+  const a = { values: [1, null, { y: 2, x: 1 }], enabled: false };
+  const b = { enabled: false, values: [1, null, { x: 1, y: 2 }] };
+  assert.equal(digest(a), digest(b));
+  assert.notEqual(digest(a), digest({ ...b, values: b.values.toReversed() }));
+});
 
 const decl = (id, extra = {}) => ({ id, version: '1.0.0', entry: './dist/index.js',
   needs: [], environment: [], provides: [], dependencies: [], optionalDependencies: [], ...extra });

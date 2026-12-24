@@ -1,6 +1,6 @@
 import type { Component, Declaration, Isolation, Need, Trait } from './index.js';
 
-const object = (value: unknown): value is Record<string, unknown> =>
+export const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 export const list = (value: unknown): value is readonly unknown[] => Array.isArray(value);
 const strings = (value: unknown): value is string[] => list(value) && value.every(item => typeof item === 'string');
