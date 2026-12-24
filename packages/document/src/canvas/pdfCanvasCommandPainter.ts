@@ -98,7 +98,7 @@ export async function paintPdfCanvasCommands(commands: PdfRenderOp[], environmen
             case 'setStrokeTilingPattern': {
                 environment.strokeMeshShading = null;
                 const pattern = await createPdfCanvasTilingPattern(context, command.pattern, environment.browserRuntime,
-                    environment.loadImageResource, environment.signal as Parameters<typeof createPdfCanvasTilingPattern>[4]);
+                    environment.loadImageResource, environment.signal);
                 if (pattern)
                     context.strokeStyle = pattern;
                 break;
@@ -106,7 +106,7 @@ export async function paintPdfCanvasCommands(commands: PdfRenderOp[], environmen
             case 'setFillTilingPattern': {
                 environment.fillMeshShading = null;
                 const pattern = await createPdfCanvasTilingPattern(context, command.pattern, environment.browserRuntime,
-                    environment.loadImageResource, environment.signal as Parameters<typeof createPdfCanvasTilingPattern>[4]);
+                    environment.loadImageResource, environment.signal);
                 if (pattern)
                     context.fillStyle = pattern;
                 break;

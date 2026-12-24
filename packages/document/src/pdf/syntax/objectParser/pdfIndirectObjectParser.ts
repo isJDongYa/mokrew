@@ -31,8 +31,9 @@ export function createPdfIndirectObjectReader(buffer: Buffer) {
     return (offset: number,options: PdfIndirectReadOptions = {})=>readAt(buffer,offset,options,text ??= buffer.toString('latin1'));
 }
 
-export function parsePdfIndirectObjectAt(buffer: Uint8Array, offset: number, options: Record<string, unknown> = {}) {
-    return readAt(buffer as Buffer,offset,options);
+export function parsePdfIndirectObjectAt(buffer: Uint8Array, offset: number, options: PdfIndirectReadOptions = {}) {
+    const bytes = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+    return readAt(bytes,offset,options);
 }
 function readAt(buffer: Buffer,offset: number,options: PdfIndirectReadOptions,text?: string) {
     if (!Number.isSafeInteger(offset) || offset < 0 || offset >= buffer.length) return null;

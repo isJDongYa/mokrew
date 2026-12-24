@@ -1,5 +1,5 @@
 import { itemAt } from '@mokrew/contracts/field-values';
-import type { PdfDictValue, PdfKeywordValue, PdfNameValue, PdfSourceSpan, PdfValue } from '../valueTypes.js';
+import type { PdfDictValue, PdfSourceSpan, PdfValue } from '../valueTypes.js';
 import { isPdfDelimiter, isPdfWhitespace } from './pdfObjectParserChars.js';
 import { readPdfHexString, readPdfKeyword, readPdfLiteralString, readPdfName, readPdfNumber, } from './pdfObjectParserStrings.js';
 import { isPdfKeyword, isPdfName, } from '../pdfValues.js';
@@ -52,7 +52,7 @@ export class PdfObjectParser {
         }
         catch (error) {
             if (error instanceof PdfSyntaxError) throw error;
-            throw this.syntaxError((error as Error).message);
+            throw this.syntaxError(error instanceof Error ? error.message : String(error));
         }
         finally {
             this.depth -= 1;
@@ -76,12 +76,12 @@ export class PdfObjectParser {
             return this.readHexString();
         }
         if (char === '/') {
-            return this.readName() as PdfNameValue;
+            return this.readName();
         }
         if (char === '+' || char === '-' || char === '.' || /\d/.test(char)) {
             return this.readNumberOrRef();
         }
-        return this.readKeyword() as boolean | null | PdfKeywordValue;
+        return this.readKeyword();
     }
     syntaxError(message: string, code?: PdfSyntaxError['code']) {
         return new PdfSyntaxError(message, this.baseOffset + this.index, code);
@@ -92,12 +92,12 @@ export class PdfObjectParser {
     recordValue(start: number, value: PdfValue) {
         const first = this.text[start];
         const raw = typeof value === 'number' ? this.text.slice(start, this.index) : undefined;
-        const kind = raw !== undefined ? (raw.includes('.') ? 'real' : 'integer')
+        const kind = typeof value === 'number' ? (raw?.includes('.') ? 'real' : 'integer')
             : Array.isArray(value) ? 'array'
                 : value === null ? 'null'
                     : typeof value === 'boolean' ? 'boolean'
                         : typeof value === 'string' ? (first === '(' ? 'literal-string' : 'hex-string')
-                            : (value as PdfNameValue).kind;
+                            : value.kind;
         this.locations?.push({ kind, span: this.sourceSpan(start, this.index), ...(raw !== undefined ? { raw } : {}) });
     }
     sourceLocations() {

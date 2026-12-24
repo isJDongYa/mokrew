@@ -4,7 +4,7 @@ import type {
   PdfValue,
 } from '../syntax/valueTypes.js';
 import { createHash } from 'node:crypto';
-import { isPdfName } from '../syntax/pdfValues.js';
+import { isPdfDict, isPdfName, isPdfRef } from '../syntax/pdfValues.js';
 import { encodePdfTextStringHex } from '../syntax/pdfTextString.js';
 import { serializePdfNumber } from '../syntax/pdfNumberSyntax.js';
 import { effectivePdfVersion } from './pdfVersion.js';
@@ -82,7 +82,7 @@ function serializePdfValue(value: PdfOutputValue): string | Buffer {
 }
 function maxObjectNumber(document: IncrementalDocument, mutation: PdfDocumentMutation) {
     const size = document.trailer.entries.Size;
-    let max = Number.isSafeInteger(size) && (size as number) > 0 ? (size as number) - 1 : 0;
+    let max = typeof size === 'number' && Number.isSafeInteger(size) && size > 0 ? size - 1 : 0;
     for (const object of document.objects.values()) {
         max = Math.max(max, object.objectNumber);
     }
@@ -110,8 +110,8 @@ export function fileIdentifiers(chunks: readonly Buffer[], previous: unknown): P
         ? { kind:'hex-bytes', data:Buffer.from(previous,'latin1') } : revision;
     return [permanent,revision];
 }
-function requiresPdf2Identifier(catalog: PdfDictValue | undefined) {
-    return isPdfName(catalog?.entries?.Version) && catalog.entries.Version.value==='2.0';
+function requiresPdf2Identifier(catalog: PdfValue | undefined) {
+    return isPdfDict(catalog) && isPdfName(catalog.entries.Version) && catalog.entries.Version.value==='2.0';
 }
 export function createPdfFile(objects: PdfDocumentMutation['objects'], root: PdfRefValue, info?: PdfRefValue, version = '1.7', previousId: string | undefined = undefined) {
     if (!/^(?:1\.[0-7]|2\.0)$/u.test(version)) throw new Error('Unsupported PDF output version');
@@ -128,7 +128,7 @@ export function createPdfFile(objects: PdfDocumentMutation['objects'], root: Pdf
         rows.push(String(offset).padStart(10, '0') + ' 00000 n \n');
         offset += bytes.byteLength;
     }
-    const ids = version==='2.0' || requiresPdf2Identifier(objects[root.objectNumber-1]?.value as PdfDictValue | undefined) || previousId
+    const ids = version==='2.0' || requiresPdf2Identifier(objects[root.objectNumber-1]?.value) || previousId
         ? fileIdentifiers(chunks,previousId) : undefined;
     const entries = { Size: objects.length + 1, Root: root, ...(info ? { Info: info } : {}), ...(ids ? {ID:ids} : {}) };
     chunks.push(Buffer.from(`xref\n0 ${rows.length}\n${rows.join('')}trailer\n${writeTrailerDict(entries)}\nstartxref\n${offset}\n%%EOF\n`, 'latin1'));
@@ -215,14 +215,14 @@ export function createPdfIncrementalUpdate(document: IncrementalDocument, mutati
     const previousId = document.trailer.entries.ID;
     let ids: PdfValue | ReturnType<typeof fileIdentifiers> | undefined = previousId;
     if (!protection) {
-        const root = document.trailer.entries.Root as PdfRefValue | undefined;
+        const root = isPdfRef(document.trailer.entries.Root) ? document.trailer.entries.Root : undefined;
         const replacement = mutation.objects.find(({ref})=>ref.objectNumber===root?.objectNumber && ref.generationNumber===root?.generationNumber);
         // Older PDFs may omit the ID pair. Once present, the second
         // identifier names this revision, independently of the PDF version.
         const originals = document.resolve(previousId);
         const permanent=Array.isArray(originals)?document.resolve(originals[0]):undefined;
         if (typeof permanent==='string' && permanent.length || effectivePdfVersion(currentModel)==='2.0' ||
-            requiresPdf2Identifier(replacement?.value as PdfDictValue)) {
+            requiresPdf2Identifier(replacement?.value)) {
             ids = fileIdentifiers(chunks,permanent);
         }
     }

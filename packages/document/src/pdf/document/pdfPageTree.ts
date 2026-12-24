@@ -134,7 +134,7 @@ export function collectPdfPages(objects: Map<string, PdfIndirectObject>, catalog
         if (visitedCount > PAGE_TREE_NODE_LIMIT) throw new Error(`PDF Page Tree exceeds node limit ${PAGE_TREE_NODE_LIMIT}`);
         const type = isPdfName(node.entries.Type) ? node.entries.Type.value : undefined;
         if (type !== 'Page' && type !== 'Pages') throw pageTreeFieldError(nodeRef,'Type',`PDF Page Tree node has invalid Type: ${type ?? 'missing'}`);
-        if (parentRef ? !sameRef(node.entries.Parent as PdfRefValue, parentRef) : pdfDictValue(objects, node, 'Parent') !== undefined) {
+        if (parentRef ? !sameRef(node.entries.Parent, parentRef) : pdfDictValue(objects, node, 'Parent') !== undefined) {
             assertAcyclicParents(objects, nodeRef);
             throw pageTreeFieldError(nodeRef,'Parent',parentRef ? 'PDF Page Tree Parent does not match its containing Kids array'
                 : 'PDF Page Tree root must not have a Parent');

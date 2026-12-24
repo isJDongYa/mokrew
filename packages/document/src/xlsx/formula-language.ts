@@ -401,7 +401,7 @@ export function diagnoseXlsxFormula(source: string) {
         return Object.freeze({ valid: true, diagnostics: Object.freeze([]) });
     }
     catch (reason) {
-        return Object.freeze({ valid: false, diagnostics: Object.freeze([xlsxFormulaDiagnostic(source, reason as Record<string, unknown>)]) });
+        return Object.freeze({ valid: false, diagnostics: Object.freeze([xlsxFormulaDiagnostic(source, reason)]) });
     }
 }
 

@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import type { PdfDictValue, PdfKeywordValue, PdfNameValue, PdfRefValue, PdfStreamValue } from './valueTypes.js';
 export type * from './valueTypes.js';
 export type * from '../../canvas/renderTypes.js';
@@ -5,44 +6,33 @@ export function objectKey(objectNumber: number | undefined, generationNumber: nu
     return `${objectNumber} ${generationNumber}`;
 }
 export function isPdfName(value: unknown): value is PdfNameValue {
-    return Boolean(value
-        && typeof value === 'object'
-        && !Array.isArray(value)
-        && (value as Partial<PdfNameValue>).kind === 'name'
-        && typeof (value as Partial<PdfNameValue>).value === 'string');
+    return Boolean(isObject(value)
+        && value.kind === 'name'
+        && typeof value.value === 'string');
 }
 export function isPdfRef(value: unknown): value is PdfRefValue {
-    return Boolean(value
-        && typeof value === 'object'
-        && !Array.isArray(value)
-        && (value as Partial<PdfRefValue>).kind === 'ref'
-        && typeof (value as Partial<PdfRefValue>).objectNumber === 'number'
-        && typeof (value as Partial<PdfRefValue>).generationNumber === 'number');
+    return Boolean(isObject(value)
+        && value.kind === 'ref'
+        && typeof value.objectNumber === 'number'
+        && typeof value.generationNumber === 'number');
 }
 export function isPdfKeyword(value: unknown): value is PdfKeywordValue {
-    return Boolean(value
-        && typeof value === 'object'
-        && !Array.isArray(value)
-        && (value as Partial<PdfKeywordValue>).kind === 'keyword'
-        && typeof (value as Partial<PdfKeywordValue>).value === 'string');
+    return Boolean(isObject(value)
+        && value.kind === 'keyword'
+        && typeof value.value === 'string');
 }
 export function isPdfDict(value: unknown): value is PdfDictValue {
-    return Boolean(value
-        && typeof value === 'object'
-        && !Array.isArray(value)
-        && (value as Partial<PdfDictValue>).kind === 'dict'
-        && typeof (value as Partial<PdfDictValue>).entries === 'object'
-        && (value as Partial<PdfDictValue>).entries !== null);
+    return Boolean(isObject(value)
+        && value.kind === 'dict'
+        && isObject(value.entries));
 }
-const immutableStreamData = new WeakSet();
+const immutableStreamData = new WeakSet<object>();
 export function markPdfStreamDataFrozen(value: PdfStreamValue) {
     immutableStreamData.add(value);
 }
 export function isPdfStream(value: unknown): value is PdfStreamValue {
-    return Boolean(value
-        && typeof value === 'object'
-        && !Array.isArray(value)
-        && (value as Partial<PdfStreamValue>).kind === 'stream'
-        && isPdfDict((value as Partial<PdfStreamValue>).dict)
-        && (immutableStreamData.has(value) || Buffer.isBuffer((value as Partial<PdfStreamValue>).data)));
+    return Boolean(isObject(value)
+        && value.kind === 'stream'
+        && isPdfDict(value.dict)
+        && (immutableStreamData.has(value) || Buffer.isBuffer(value.data)));
 }

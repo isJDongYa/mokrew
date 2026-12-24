@@ -1,8 +1,8 @@
 import type { PdfDictValue, PdfNameValue, PdfRefValue, PdfStreamValue } from './valueTypes.js';
 
 export function maxPdfObjectNumber(model: { trailer: PdfDictValue; xref: { entries: ReadonlyMap<string, { objectNumber: number }> }; objects: ReadonlyMap<string, { objectNumber: number }> }) {
-    const size = model.trailer.entries.Size as number;
-    let maximum = Number.isSafeInteger(size) && size > 0 ? size - 1 : 0;
+    const size = model.trailer.entries.Size;
+    let maximum = typeof size === 'number' && Number.isSafeInteger(size) && size > 0 ? size - 1 : 0;
     for (const entry of model.xref.entries.values()) maximum = Math.max(maximum, entry.objectNumber);
     for (const object of model.objects.values()) maximum = Math.max(maximum, object.objectNumber);
     return maximum;

@@ -1,7 +1,10 @@
 type Point=[number,number];
 
 export function pdfTextMarkupLine(kind:'Underline'|'StrikeOut'|'Squiggly', quad:readonly number[]) {
-  const [x1,y1,x2,y2,x3,y3,x4,y4]=quad as [number,number,number,number,number,number,number,number];
+  const [x1,y1,x2,y2,x3,y3,x4,y4]=quad;
+  if (x1===undefined || y1===undefined || x2===undefined || y2===undefined ||
+      x3===undefined || y3===undefined || x4===undefined || y4===undefined)
+    throw new RangeError('Expected four PDF text markup points');
   const height=Math.max(Math.hypot(x1-x3,y1-y3),Math.hypot(x2-x4,y2-y4));
   const fraction=kind==='Underline' ? .09 : kind==='StrikeOut' ? .5 : .22;
   const start:Point=[x3+fraction*(x1-x3),y3+fraction*(y1-y3)];

@@ -1,3 +1,4 @@
+import { isObject } from './field-values.js';
 export * from './document-compatibility.js';
 import { trait } from '@mokrew/trait';
 import type { PdfAccessPermission } from './pdf-protection.js';
@@ -35,6 +36,9 @@ export interface OpenDocument {
   cleanCursor: number;
 }
 export interface DocumentAsset { bytes: Uint8Array; mimeType: string }
+export function isDocumentAsset(value: unknown): value is DocumentAsset {
+  return isObject(value) && value.bytes instanceof Uint8Array && typeof value.mimeType === 'string';
+}
 /** saveId identifies one ordinary save in this binding. Export/print never receive it. */
 export interface DocumentCompileOptions {
   password?: string;

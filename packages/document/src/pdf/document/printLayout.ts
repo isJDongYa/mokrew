@@ -29,7 +29,7 @@ export function parsePrintedPages(input: Uint8Array) {
   const revisions = buildPdfXrefRevisions(sections);
   const xref = { entries: mergePdfXrefEntries(sections, revisions), revisions };
   const { objects } = parsePdfObjectGraphFromXref(originalBytes, xref, budget);
-  const resolve = (value: unknown) => resolvePdfValue(objects, value as PdfValue | undefined);
+  const resolve = (value: PdfValue | undefined) => resolvePdfValue(objects, value);
   const catalog = resolve(trailer.entries.Root);
   if (!isPdfRef(trailer.entries.Root) || !isPdfDict(catalog) || pdfNameValue(catalog.entries.Type) !== 'Catalog')
     throw new Error('Invalid PDF print catalog.');
@@ -41,10 +41,10 @@ export function parsePrintedPages(input: Uint8Array) {
 
 type PrintedDocument = ReturnType<typeof parsePrintedPages>;
 export function compilePrintedPages(document: PrintedDocument & {
-  objectsToWrite: readonly { ref: { objectNumber: number; generationNumber: number }; value: unknown }[];
-  trailerEntries: Record<string, unknown>;
+  objectsToWrite: PdfDocumentMutation['objects'];
+  trailerEntries: Record<string, PdfValue>;
 }) {
   return createPdfIncrementalUpdate(document, {
-    objects: document.objectsToWrite as PdfDocumentMutation['objects'], trailerEntries: document.trailerEntries as Record<string, PdfValue>,
+    objects: document.objectsToWrite, trailerEntries: document.trailerEntries,
   });
 }

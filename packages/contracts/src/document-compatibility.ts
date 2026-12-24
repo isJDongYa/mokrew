@@ -1,3 +1,4 @@
+import { isObject, strings } from './field-values.js';
 import type { DocumentTarget } from './document-engine.js';
 
 // This is an optional extension of project/serialize. No additional mandatory
@@ -6,6 +7,10 @@ export const compatibilityProtocol = 'document-compatibility/2';
 // Granted by a trusted host, never by a selector from the model. The format
 // owns the meanings of the scopes. Older providers must fail closed.
 export type DocumentReadAccess = Readonly<{id: string; scopes: readonly string[]}>;
+export function isDocumentReadAccess(value: unknown): value is DocumentReadAccess {
+  return isObject(value) && typeof value.id === 'string' && !!value.id.trim()
+    && strings(value.scopes) && value.scopes.length > 0 && value.scopes.every(scope => !!scope.trim());
+}
 export const scopedReadProtocol = 'document-scoped-read/1';
 export const reviewStages = ['inspect', 'display', 'print', 'calculate', 'save'] as const;
 export type ReviewStage = typeof reviewStages[number];

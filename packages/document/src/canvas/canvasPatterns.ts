@@ -22,10 +22,10 @@ export const patternTileSize = (pattern: PdfTilingPattern, ctm?: Pick<DOMMatrix,
     const height=size(dy,Math.hypot(c*u+d*w,c*v+d*z));
     return {width,height,sx:width/dx,sy:height/dy};
 };
-export const applyPdfPatternMatrix = (canvasPattern: PdfPattern, matrix: PdfTilingPattern['matrix'], bbox: number[], sx=1, sy=1) => {
+export const applyPdfPatternMatrix = (canvasPattern: PdfPattern, matrix: PdfTilingPattern['matrix'], bbox: PdfTilingPattern['bbox'], sx=1, sy=1) => {
     if (typeof canvasPattern.setTransform !== 'function') return;
     const [a,b,c,d,e,f] = matrix;
-    const [x,y] = (bbox) as [number, number];
+    const [x,y] = bbox;
     canvasPattern.setTransform({a:a/sx,b:b/sx,c:c/sy,d:d/sy,e:e+a*x+c*y,f:f+b*x+d*y});
 };
 function strokeTilePath(context: PdfPaintContext, graphics: PatternGraphics) {
@@ -72,12 +72,12 @@ export const paintPdfTilingPatternCommand = (context: PdfPaintContext, command: 
         case 'setStrokeShading':
             context.strokeStyle = isPdfCanvasGradientShading(command.shading)
                 ? createPdfCanvasGradient(context, command.shading)
-                : pdfColorToCss(averagePdfMeshColor(command.shading) as [number, number, number]);
+                : pdfColorToCss(averagePdfMeshColor(command.shading));
             break;
         case 'setFillShading':
             context.fillStyle = isPdfCanvasGradientShading(command.shading)
                 ? createPdfCanvasGradient(context, command.shading)
-                : pdfColorToCss(averagePdfMeshColor(command.shading) as [number, number, number]);
+                : pdfColorToCss(averagePdfMeshColor(command.shading));
             break;
         case 'paintShading':
             paintPdfCanvasShading(context, command.shading, browserRuntime);

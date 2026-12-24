@@ -1,10 +1,10 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { isObject, itemAt } from '@mokrew/contracts/field-values';
 import { hasOoxmlZipSignature } from './opc/opc/package.js';
 import { verifyOfficeCompilation } from './opc/ooxml/publication.js';
 import { documentTarget } from '@mokrew/contracts/document-review';
 import { CompatibilitySession, type CompatibilityAdapter } from './compatibility.js';
 import type { TargetDecision } from '@mokrew/contracts/document-engine';
-import { compatibilityProtocol, scopedReadProtocol, type DocumentReadAccess } from '@mokrew/contracts/document-engine';
+import { compatibilityProtocol, scopedReadProtocol, isDocumentReadAccess, isDocumentAsset } from '@mokrew/contracts/document-engine';
 export type { TargetDecision } from '@mokrew/contracts/document-engine';
 export { resolveDecisions, type CompatibilityAdapter, type ReviewContext, type ReviewResult } from './compatibility.js';
 import { createHash } from 'node:crypto';
@@ -197,12 +197,10 @@ export class NativeFormat<Session extends NativeSession = NativeSession> impleme
   async project(id: string, request: DocumentFields, signal?: AbortSignal): Promise<unknown> {
     signal?.throwIfAborted();
     if (request.view === 'document-scoped-read') {
-      const grant=request.access as DocumentReadAccess | undefined;
-      const query=request.query as DocumentFields | undefined;
-      if (!this.driver.scopedReads || request.protocol!==scopedReadProtocol || !grant ||
-          typeof grant.id!=='string' || !grant.id.trim() || !isList(grant.scopes) ||
-          !grant.scopes.length || grant.scopes.some(s=>typeof s!=='string' || !s.trim()) ||
-          typeof request.nonce!=='string' || !request.nonce || !query ||
+      const grant=request.access;
+      const query=request.query;
+      if (!this.driver.scopedReads || request.protocol!==scopedReadProtocol || !isDocumentReadAccess(grant) ||
+          typeof request.nonce!=='string' || !request.nonce || !isObject(query) ||
           !(query.view==='document-compatibility' || query.view===(this.format==='docx'?'word':this.format)+'-agent-ast') ||
           query.destination!==undefined)
         throw Object.assign(new Error('当前引擎无法按授权范围读取文档'),{code:'DOCUMENT_SCOPE_DENIED'});
@@ -305,7 +303,10 @@ export class NativeFormat<Session extends NativeSession = NativeSession> impleme
       : Promise.resolve(value.native?.readPreviewResource?.(resource));
   }
   render(id: string, page: number, signal: AbortSignal): Promise<DocumentAsset> {
-    if (this.format === 'pptx') return this.project(id, { view: 'pptx-agent-page', selector: { page } }, signal) as Promise<DocumentAsset>;
+    if (this.format === 'pptx') return this.project(id, { view: 'pptx-agent-page', selector: { page } }, signal).then(asset => {
+      if (!isDocumentAsset(asset)) throw new TypeError('无效的幻灯片图像');
+      return asset;
+    });
     const { render, device } = this.driver;
     if (!render) throw new Error('请指定此文档中的图像资源 ID');
     const draw = () => render(page, () => this.project(id, { page }, signal), resource => this.asset(id, resource), signal);

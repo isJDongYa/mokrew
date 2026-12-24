@@ -1,4 +1,4 @@
-import { strings } from '@mokrew/contracts/field-values';
+import { numbers, strings } from '@mokrew/contracts/field-values';
 import type { ProcessEnvironment } from '@mokrew/contracts/environment';
 import { fileURLToPath } from 'node:url';
 
@@ -28,7 +28,7 @@ function isRecognitionList(value: unknown): value is readonly unknown[] {
 
 export function imageRecognition(spawn: ProcessEnvironment['spawn'], exists: (path: string) => boolean) {
   if (process.platform !== 'darwin') return {
-    async languages() { return { available: false, languages: [] as string[] } },
+    async languages(): Promise<{ available: false; languages: string[] }> { return { available: false, languages: [] } },
     async recognize(): Promise<OcrLine[]> { throw new Error('Local image text recognition is unavailable on this platform') },
   };
   const executable = fileURLToPath(new URL('../vision-ocr', import.meta.url));
@@ -84,8 +84,9 @@ export function imageRecognition(spawn: ProcessEnvironment['spawn'], exists: (pa
       const [x0, y0, x1, y1] = region;
       const clamp = (n: number) => Math.max(0, Math.min(1, n));
       function mapBox(value: unknown): Box | undefined {
-        if (!Array.isArray(value) || value.length!==4 || !value.every(Number.isFinite)) return;
-        const [left,bottom,right,top]=value.map(clamp) as Box;
+        if (!numbers(value) || value.length!==4) return;
+        const [left,bottom,right,top]=value.map(clamp);
+        if (left===undefined || bottom===undefined || right===undefined || top===undefined) return;
         if (right<=left || top<=bottom) return;
         return [x0+left*(x1-x0),y0+bottom*(y1-y0),x0+right*(x1-x0),y0+top*(y1-y0)];
       }

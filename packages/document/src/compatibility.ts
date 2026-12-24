@@ -1,7 +1,7 @@
 import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { documentTarget, failReview as fail, reviewField as field, reviewObject as fields, reviewRequest } from '@mokrew/contracts/document-review';
 import { createHash } from 'node:crypto';
-import { compatibilityProtocol } from '@mokrew/contracts/document-engine';
+import { compatibilityProtocol, isDocumentReadAccess } from '@mokrew/contracts/document-engine';
 import type { CompatibilityReport, DocumentReadAccess, DocumentFields, DocumentTarget, Format,
   ReviewFindings, ReviewOrigin, ReviewStage, TargetDecision } from '@mokrew/contracts/document-engine';
 import type { NativeSession } from './native.js';
@@ -70,7 +70,8 @@ export class CompatibilitySession {
       policy: ((target: Readonly<DocumentTarget>)=>readonly TargetDecision[]) | undefined,
       request: DocumentFields, signal?: AbortSignal): Promise<CompatibilityReport> {
     const query = reviewRequest(request.review);
-    const access=request.access as DocumentReadAccess | undefined;
+    const access=request.access;
+    if (access !== undefined && !isDocumentReadAccess(access)) fail('无效的文档授权范围', 'DOCUMENT_SCOPE_DENIED');
     if (request.destination!==undefined) fail('文档检查不接受写入路径');
     const owner = fields(request.origin);
     if (typeof owner.revision!=='number' || !Number.isSafeInteger(owner.revision) || owner.revision<0 ||

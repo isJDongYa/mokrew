@@ -1,4 +1,4 @@
-import { isList } from './field-values.js';
+import { isList, isObject, strings } from './field-values.js';
 import { isAbsolute, relative, sep } from 'node:path';
 import type { ApprovalTarget, PermissionMode, Session, ToolAuthorization, ToolDescription, ToolResult } from './schema.js';
 import type { EntryName } from './entries.js';
@@ -106,8 +106,9 @@ function matchesType(value: unknown, type: unknown): boolean {
 }
 
 export function validateToolInput(input: Args, parameters: Args, path = ''): void {
-  const properties = (parameters.properties ?? {}) as Record<string, Args>;
-  const required = isList(parameters.required) ? parameters.required as string[] : [];
+  const properties = isObject(parameters.properties) ? parameters.properties : {};
+  const required = parameters.required ?? [];
+  if (!strings(required)) throw new TypeError('工具必填字段列表无效');
   for (const key of required) {
     if (input[key] === undefined) throw new Error('缺少工具参数 ' + path + key);
   }
@@ -116,12 +117,13 @@ export function validateToolInput(input: Args, parameters: Args, path = ''): voi
       throw new Error('未定义的工具参数 ' + path + key);
     }
     const field = Object.hasOwn(properties, key) ? properties[key] : undefined;
-    if (!field) continue;
+    if (field === undefined) continue;
+    if (!isObject(field)) throw new TypeError('工具参数定义无效 ' + path + key);
     if (!matchesType(value, field.type) || (isList(field.enum) && !field.enum.includes(value))) {
       throw new Error('工具参数类型或取值无效 ' + path + key);
     }
-    if (value && typeof value === 'object' && !Array.isArray(value) && field.properties) {
-      validateToolInput(value as Args, field, path + key + '.');
+    if (isObject(value) && field.properties) {
+      validateToolInput(value, field, path + key + '.');
     }
   }
 }

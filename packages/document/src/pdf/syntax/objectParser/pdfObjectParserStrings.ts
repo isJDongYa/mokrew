@@ -92,7 +92,7 @@ export function readPdfName(text: string, index: number) {
             value += char;
         }
     }
-    return { value: { kind: 'name', value }, nextIndex: cursor };
+    return { value: { kind: 'name' as const, value }, nextIndex: cursor };
 }
 export function readPdfNumber(text: string, index: number) {
     let cursor = index;
@@ -134,5 +134,5 @@ export function readPdfKeyword(text: string, index: number) {
         return { value: false, nextIndex: cursor };
     if (value === 'null')
         return { value: null, nextIndex: cursor };
-    return { value: { kind: 'keyword', value }, nextIndex: cursor };
+    return { value: { kind: 'keyword' as const, value }, nextIndex: cursor };
 }

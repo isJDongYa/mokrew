@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 // Document AST values carried over from the Studio engine.
 
 export const DOCUMENT_DIRTY_STATES = Object.freeze(['clean', 'modified', 'created', 'deleted']);
@@ -53,10 +54,10 @@ function normalizeSourceSpan(value: unknown) {
 }
 
 export function requireRecord(value: unknown, field: string): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isObject(value)) {
     throw new TypeError(`${field} must be an object`);
   }
-  return value as Record<string, unknown>;
+  return value;
 }
 
 export function requireText(value: unknown, field: string): string {

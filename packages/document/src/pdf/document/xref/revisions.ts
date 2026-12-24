@@ -1,5 +1,5 @@
 import { itemAt } from '@mokrew/contracts/field-values';
-import type { PdfRawXrefEntry, PdfValue, PdfXrefRevision, PdfXrefSection } from '../../syntax/valueTypes.js';
+import type { PdfRawXrefEntry, PdfXrefRevision, PdfXrefSection } from '../../syntax/valueTypes.js';
 import { parsePdfIndirectObjectAt } from '../../syntax/objectParser/pdfIndirectObjectParser.js';
 import { isPdfDict } from '../../syntax/pdfValues.js';
 import { pdfOffsetFromValue } from './classic.js';
@@ -30,10 +30,10 @@ function linearizedBase(buffer: Buffer | undefined,sections: readonly PdfXrefSec
     try { object=parsePdfIndirectObjectAt(buffer,first.index); }
     catch { return; }
     if (!object || !isPdfDict(object.value))return;
-    const {Linearized,L,H,N,T}=object.value.entries as Record<string, PdfValue> & { L: number; N: number; T: number };
-    if (typeof Linearized!=='number' || Math.floor(Linearized)!==1 || !Number.isSafeInteger(L) || L>buffer.length || L<=main.startOffset ||
-        !Array.isArray(H) || !(N>0) || !(T>=0&&T<L))return;
-    const end=buffer.toString('latin1',Math.max(main.startOffset,L-1024),L as number | undefined);
+    const {Linearized,L,H,N,T}=object.value.entries;
+    if (typeof Linearized!=='number' || Math.floor(Linearized)!==1 || typeof L!=='number' || !Number.isSafeInteger(L) || L>buffer.length || L<=main.startOffset ||
+        !Array.isArray(H) || typeof N!=='number' || !(N>0) || typeof T!=='number' || !(T>=0&&T<L))return;
+    const end=buffer.toString('latin1',Math.max(main.startOffset,L-1024),L);
     const footer=/[\r\n]startxref\s+(\d+)\s+%%EOF[\0\t\n\f\r ]*$/u.exec(end);
     if (footer && Number(footer[1])===front.startOffset)return front;
 }

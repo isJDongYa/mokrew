@@ -1,3 +1,4 @@
+import { type PdfValue } from './syntax/valueTypes.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { pdfBoxCoordinates, pdfPageAt } from './document/pdfPageTree.js';
 import { parsePrintedPages, compilePrintedPages } from './document/printLayout.js';
@@ -30,7 +31,7 @@ export function labelPrintedPdf(bytes: Uint8Array, plan: readonly PrintedPage[])
 
   let next=maxPdfObjectNumber(pdf)+1;
   const metadata=plan[0]?.wordProperties;
-  const trailerEntries:Record<string,unknown>={};
+  const trailerEntries:Record<string,PdfValue>={};
   if(metadata){
     // The print surface uses a neutral title. Add only the explicitly selected
     // DOCX core fields. Never copy custom properties, edit history or paths.
@@ -46,7 +47,7 @@ export function labelPrintedPdf(bytes: Uint8Array, plan: readonly PrintedPage[])
 
   const withOutline=plan.some(page=>page.wordOutline?.length);
   if(withOutline){
-    type Node={ref:ReturnType<typeof pdfRef>;level:number;entries:Record<string,unknown>;children:Node[]};
+    type Node={ref:ReturnType<typeof pdfRef>;level:number;entries:Record<string,PdfValue>;children:Node[]};
     const tree:Node={ref:pdfRef(next++),level:0,entries:{Type:pdfName('Outlines')},children:[]};
     const stack:Node[]=[tree];
     for(const [i,page] of plan.entries()){

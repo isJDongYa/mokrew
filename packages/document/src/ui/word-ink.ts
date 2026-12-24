@@ -1,12 +1,12 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { itemAt, numeric, records, stringValue } from '@mokrew/contracts/field-values';
+import { isObject, itemAt, numeric, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 
 const svg = 'http://www.w3.org/2000/svg';
 const lengths: Record<string, number> = { pt:1, mm:72/25.4, cm:72/2.54, in:72, px:0.75 };
 
 export function renderWordInk(drawing: Fields, label: string): HTMLElement {
-  const ink = drawing.ink as Fields | undefined;
+  const ink = isObject(drawing.ink) ? drawing.ink : undefined;
   const surface = element('span', 'word-ink');
   surface.dataset.wordInk = stringValue(drawing.drawingId ?? drawing.id);
   surface.setAttribute('role', 'img');
@@ -48,8 +48,8 @@ export function renderWordInk(drawing: Fields, label: string): HTMLElement {
     return {
       stroke, color: CSS.supports('color', shade) ? shade : '#1f2937',
       square: brush?.tip === 'rectangle',
-      points: records(trace.points).filter(point => typeof point.x === 'number' && Number.isFinite(point.x)
-        && typeof point.y === 'number' && Number.isFinite(point.y)) as Array<{ x: number; y: number }>,
+      points: records(trace.points).filter((point): point is { x: number; y: number } => typeof point.x === 'number' && Number.isFinite(point.x)
+        && typeof point.y === 'number' && Number.isFinite(point.y)),
     };
   }).filter(trace => trace.points.length);
   if (!strokes.length) return surface;

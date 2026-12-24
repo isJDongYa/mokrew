@@ -170,7 +170,7 @@ function contextFor(element: OoxmlXmlElement, inherited: MceContext, strict = fa
     for (const name of whitespaceList(getOoxmlAttribute(element, OOXML_NAMESPACE.markupCompatibility, 'ProcessContent'), strict)) {
         const pair = expandedName(name, namespaces, 'ProcessContent');
         if (strict) {
-            const [uri, local] = (pair.split('\u0000')) as [string, string];
+            const [uri = '', local = ''] = pair.split('\u0000');
             if (local !== '*' && !isXmlNcName(local)) throw new Error('MCE ProcessContent invalid local name: ' + name);
             if (!ignorable.has(uri)) throw new Error('MCE ProcessContent requires an ignorable namespace: ' + name);
         }
@@ -218,8 +218,8 @@ function expandedName(value: string, namespaces: Map<string, string>, attribute:
     }
     return `${namespace}\u0000${localName}`;
 }
-function assertMustUnderstand(element: OoxmlXmlElement, context: MceContext, supportedNamespaces: ReadonlySet<string>, strict: unknown): void {
-    for (const prefix of whitespaceList(getOoxmlAttribute(element, OOXML_NAMESPACE.markupCompatibility, 'MustUnderstand'), strict as boolean)) {
+function assertMustUnderstand(element: OoxmlXmlElement, context: MceContext, supportedNamespaces: ReadonlySet<string>, strict = false): void {
+    for (const prefix of whitespaceList(getOoxmlAttribute(element, OOXML_NAMESPACE.markupCompatibility, 'MustUnderstand'), strict)) {
         const namespace = context.namespaces.get(prefix);
         if (!namespace)
             throw new Error(`MCE MustUnderstand prefix is not declared: ${prefix}`);

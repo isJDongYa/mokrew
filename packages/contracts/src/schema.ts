@@ -1,4 +1,4 @@
-import { itemAt, isList } from './field-values.js';
+import { isObject, itemAt, isList } from './field-values.js';
 import type { DocumentEntry } from '@mokrew/growth.documents/documents';
 import type { ConversationReference } from './references.js';
 
@@ -565,10 +565,10 @@ export interface ContextOptions {
 }
 
 export function record(value: unknown, caption = '输入'): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isObject(value)) {
     throw new Error(`${caption}必须是对象`);
   }
-  return value as Record<string, unknown>;
+  return value;
 }
 export function string(value: unknown, caption: string): string {
   if (typeof value !== 'string' || value.trim() === '') throw new Error(`需要${caption}`);

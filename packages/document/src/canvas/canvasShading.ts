@@ -177,7 +177,7 @@ export function paintPdfCanvasShading(context: PdfPaintContext, shading: PdfShad
         context.restore();
     }
 }
-function inverseShadingMatrix([a,b,c,d,e,f]: [number, number, number, number, number, number]) {
+function inverseShadingMatrix([a,b,c,d,e,f]: PdfCanvasMatrix): PdfCanvasMatrix | null {
     const determinant=a*d-b*c;
     if (!Number.isFinite(determinant) || determinant===0) return null;
     return [d/determinant,-b/determinant,-c/determinant,a/determinant,
@@ -197,25 +197,25 @@ export function makePdfCanvasShadingPattern(context: PdfPaintContext, shading: P
         bitmap.height=Math.max(1,Math.floor(height*scale));
         const bitmapContext=bitmap.getContext('2d');
         if (!bitmapContext) return null;
-        const rasterScale=[bitmap.width/width,0,0,bitmap.height/height,0,0];
+        const rasterScale: PdfCanvasMatrix = [bitmap.width/width,0,0,bitmap.height/height,0,0];
         // The pattern uses the initial user space of its content stream, independent of later path transforms.
         const projection=multiplyPdfCanvasMatrix(pageMatrix,shading.patternPaint?.ctm ?? [1,0,0,1,0,0]);
-        bitmapContext.setTransform(...multiplyPdfCanvasMatrix(rasterScale as PdfCanvasMatrix,projection));
+        bitmapContext.setTransform(...multiplyPdfCanvasMatrix(rasterScale,projection));
         paintPdfCanvasShading(bitmapContext,shading,browserRuntime);
         Object.assign(cache,{shading,width,height,bitmap});
     }
     const xScale=bitmap.width/width,yScale=bitmap.height/height;
     const pattern=context.createPattern(bitmap,'no-repeat');
     if (!pattern || typeof pattern.setTransform!=='function') return null;
-    const [pa,pb,pc,pd,pe,pf]=multiplyPdfCanvasMatrix(inverseActual as PdfCanvasMatrix,[1/xScale,0,0,1/yScale,0,0]);
+    const [pa,pb,pc,pd,pe,pf]=multiplyPdfCanvasMatrix(inverseActual,[1/xScale,0,0,1/yScale,0,0]);
     pattern.setTransform({a:pa,b:pb,c:pc,d:pd,e:pe,f:pf});
     return pattern;
 }
-export const averagePdfMeshColor = (shading: Extract<PdfShading, { kind: 'mesh' | 'function' }>) => {
+export const averagePdfMeshColor = (shading: Extract<PdfShading, { kind: 'mesh' | 'function' }>): [number, number, number] => {
     if (shading.kind === 'function') {
         const bytes = decodeBase64Bytes(shading.rgba);
         const index = 4 * (Math.floor(shading.height/2) * shading.width + Math.floor(shading.width/2));
-        return Array.from(bytes.subarray(index,index+3), channel=>channel/255);
+        return [itemAt(bytes, index) / 255, itemAt(bytes, index + 1) / 255, itemAt(bytes, index + 2) / 255];
     }
     const colors = shading.triangles.flatMap((triangle) => triangle.colors);
     if (colors.length === 0) {

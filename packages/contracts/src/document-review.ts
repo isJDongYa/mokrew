@@ -1,4 +1,5 @@
-import { reviewStages, type ReviewRequest, type ReviewStage } from './document-compatibility.js';
+import { isList, isObject } from './field-values.js';
+import { reviewStages, type ReviewRequest } from './document-compatibility.js';
 import type { DocumentFields, DocumentTarget } from './document-engine.js';
 
 export function failReview(message: string, code='DOCUMENT_INVALID_REVIEW'): never {
@@ -10,8 +11,8 @@ export function reviewField(value: unknown, name: string): string {
   return value.trim();
 }
 export function reviewObject(input: unknown): DocumentFields {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) failReview('缺少文档目标');
-  return input as DocumentFields;
+  if (!isObject(input)) failReview('缺少文档目标');
+  return input;
 }
 export function documentTarget(input: unknown): Readonly<DocumentTarget> {
   const data = reviewObject(input);
@@ -23,11 +24,11 @@ export function documentTarget(input: unknown): Readonly<DocumentTarget> {
 
 export function reviewRequest(input: unknown): ReviewRequest {
   const data = reviewObject(input);
-  const stage = data.stage as ReviewStage;
-  if (!reviewStages.includes(stage) || Object.keys(data).some(k=>!['stage','object','viewId','targets'].includes(k)))
+  const stage = reviewStages.find(candidate => candidate === data.stage);
+  if (!stage || Object.keys(data).some(k=>!['stage','object','viewId','targets'].includes(k)))
     failReview('文档检查阶段或范围无效');
   const supplied = data.targets === undefined ? [] : data.targets;
-  if (!Array.isArray(supplied) || supplied.length > (stage==='save' ? 8 : 1))
+  if (!isList(supplied) || supplied.length > (stage==='save' ? 8 : 1))
     failReview('文档检查目标数量无效');
   const targets = Array.from(supplied, documentTarget);
   if (new Set(targets.map(t=>JSON.stringify(t))).size!==targets.length) failReview('文档目标重复');
