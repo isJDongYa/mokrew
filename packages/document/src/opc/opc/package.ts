@@ -148,7 +148,7 @@ class ResourceMap extends Map<string, Uint8Array> {
     *entries(): MapIterator<[string, Uint8Array]> {for(const name of this.keys()) yield [name,archiveBytes(this, name)];}
     [Symbol.iterator](){return this.entries();}
     forEach(cb: (bytes: Uint8Array, name: string, map: Map<string, Uint8Array>) => void, context?: unknown){for(const [name, bytes] of this)cb.call(context,bytes,name,this);}
-    copy(names: Iterable<string> = this.keys()){
+    copy(names: Iterable<string, void, void> = this.keys()){
         const target=new ResourceMap();
         for(const name of names){
             const bytes=super.get(name);
@@ -174,7 +174,7 @@ class ResourceMap extends Map<string, Uint8Array> {
         return {payload:item.payload,size:item.length,compression:item.compression,crc:item.checksum};
     }
 }
-export function cloneOoxmlResources(entries:ReadonlyMap<string,Uint8Array>,names?:Iterable<string>): Map<string,Uint8Array> {
+export function cloneOoxmlResources(entries:ReadonlyMap<string,Uint8Array>,names?:Iterable<string, void, void>): Map<string,Uint8Array> {
     if (entries instanceof ResourceMap)return entries.copy(names);
     if (!names)return new Map(entries);
     const selected=new Map<string,Uint8Array>();
@@ -531,7 +531,7 @@ export function opcPartComparisonKey(partPath: string) {
     });
     return decodedSegments.join('/');
 }
-export function createOoxmlPartLookup(entries: { has(path: string): boolean; keys(): Iterable<string> }, keyFor: (path: string) => string = opcPartComparisonKey) {
+export function createOoxmlPartLookup(entries: { has(path: string): boolean; keys(): Iterable<string, void, void> }, keyFor: (path: string) => string = opcPartComparisonKey) {
     let byName: Map<string, string> | undefined;
     return function resolve(partPath: string | undefined) {
         if (partPath === undefined) return undefined;

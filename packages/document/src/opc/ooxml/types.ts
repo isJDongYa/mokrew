@@ -73,7 +73,7 @@ export interface OoxmlXmlDoctype {
 export type OoxmlArchiveEntries = ReadonlyMap<string, Uint8Array> & { peekXmlTree?(path: string | undefined): OoxmlXmlDocument | undefined };
 export type OoxmlEntrySource = Pick<ReadonlyMap<string, Uint8Array>, 'size' | 'has' | 'get' | 'keys'> & {
   peekXmlTree?(path: string | undefined): OoxmlXmlDocument | undefined;
-  [Symbol.iterator](): IterableIterator<readonly [string, Uint8Array]>;
+  [Symbol.iterator](): IterableIterator<readonly [string, Uint8Array], void, void>;
 };
 
 // Package editors can store resources and pending XML trees separately.

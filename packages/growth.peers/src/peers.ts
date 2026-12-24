@@ -1,3 +1,4 @@
+import { isList, isObject } from '@mokrew/contracts/field-values';
 import { generateKeyPairSync, randomBytes, randomUUID, sign, timingSafeEqual, verify } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { StagedBond } from '@mokrew/bond';
@@ -7,7 +8,7 @@ import type { Declaration, Trait, Tree } from '@mokrew/growth';
 import type { Operations } from '@mokrew/contracts/operations';
 import { record, string, strings } from '@mokrew/contracts/schema';
 import type { Store } from '@mokrew/storage';
-import { digest } from '@mokrew/trait';
+import { digest, isTrait } from '@mokrew/trait';
 
 type QueryName = 'status' | 'sessions' | `growth.${string}`;
 type Directory = Partial<Record<QueryName, (signal?: AbortSignal, input?: unknown) => Promise<unknown>>>;
@@ -54,18 +55,42 @@ function descriptor(id: string, supplies: Trait[] = [], needs: Trait[] = []): De
   return { id, version: '1.0.0', entry: './peers.js', provides: supplies, needs: needs.map(trait => ({ trait })),
     environment: [], dependencies: [], optionalDependencies: [], isolation: 'peer' };
 }
-function decode<T>(value: unknown): Signed<T> {
+type Query = { id: string; transcript: string; operation: QueryName; request: string; input?: unknown };
+function isIdentity(value: unknown): value is Identity {
+  return isObject(value) && typeof value.tree === 'string' && typeof value.boot === 'string' && typeof value.key === 'string';
+}
+function isReceipt(value: unknown): value is Receipt {
+  return isObject(value) && typeof value.transcript === 'string' && isIdentity(value.identity)
+    && typeof value.bond === 'string' && Number.isSafeInteger(value.generation);
+}
+function isTerms(value: unknown): value is Terms {
+  return isObject(value) && typeof value.id === 'string' && typeof value.invitation === 'string'
+    && isIdentity(value.consumer) && isIdentity(value.provider) && typeof value.expires === 'number'
+    && isTrait(value.trait) && value.trait.contract === undefined && typeof value.offer === 'string';
+}
+function isOffer(value: unknown): value is Offer {
+  return isObject(value) && isIdentity(value.issuer) && typeof value.audience === 'string'
+    && typeof value.invitation === 'string' && typeof value.expires === 'number' && typeof value.challenge === 'string'
+    && isList(value.capabilities) && value.capabilities.every(name => typeof name === 'string' && queryName(name));
+}
+function isQuery(value: unknown): value is Query {
+  return isObject(value) && typeof value.id === 'string' && typeof value.transcript === 'string'
+    && typeof value.operation === 'string' && queryName(value.operation) && typeof value.request === 'string';
+}
+function decode<T>(value: unknown, validate: (body: unknown) => body is T): Signed<T> {
   const envelope = record(value);
   const signature = string(envelope.signature, 'Peer 签名');
   if (!/^[\w-]{86}$/u.test(signature)) throw new Error('Peer 签名无效');
-  return { body: record(envelope.body) as T, signature };
+  const body = envelope.body;
+  if (!validate(body)) throw new Error('Peer 消息格式无效');
+  return { body, signature };
 }
 function authentic<T>(envelope: Signed<T>, key: string): boolean {
   try { return verify(null, Buffer.from(digest(envelope.body)), key, Buffer.from(envelope.signature, 'base64url')) }
   catch { return false }
 }
 function verifyReceipt(value: unknown, terms: Terms, identity: Identity): Signed<Receipt> {
-  const receipt = decode<Receipt>(value);
+  const receipt = decode(value, isReceipt);
   if (!authentic(receipt, identity.key) || receipt.body.transcript !== digest(terms)
     || digest(receipt.body.identity) !== digest(identity) || !receipt.body.bond || !Number.isSafeInteger(receipt.body.generation)) {
     throw new Error('Peer 提交收据无效');
@@ -175,7 +200,7 @@ export class Peers {
     const token = this.credentials.get(config.secret);
     const ask = (params: Args) => this.request(config.url, token, params, signal);
     const current = this.identityRecord();
-    const offer = decode<Offer>(await ask({ action: 'describe' }));
+    const offer = decode(await ask({ action: 'describe' }), isOffer);
     const { issuer, audience, invitation, expires, capabilities, challenge } = offer.body;
     if (!issuer || issuer.tree !== config.tree || audience !== current.tree || expires <= Date.now()
       || !authentic(offer, config.key ?? issuer.key) || config.key && issuer.key !== config.key
@@ -193,10 +218,10 @@ export class Peers {
     signal.throwIfAborted();
     const cached = this.outbound.get(config.id);
     const transcript = digest(terms);
-    const calls = Object.fromEntries(config.capabilities.map(name => [name, (requestSignal?: AbortSignal, input?: unknown) => {
+    const calls: Directory = Object.fromEntries(config.capabilities.map(name => [name, (requestSignal?: AbortSignal, input?: unknown) => {
       const query = this.signed({ id, transcript, operation: name, request: randomUUID(), input });
       return this.request(config.url, token, { action: 'query', query }, requestSignal);
-    }])) as Directory;
+    }] as const));
     const local = cached && digest(cached.terms) === transcript ? cached : this.stage(terms, calls, issuer.tree, true);
     if (cached && local !== cached) cached.staged.close();
     this.outbound.set(config.id, local);
@@ -239,7 +264,7 @@ export class Peers {
         return local.receipt;
       }
       case 'query': {
-        const request = decode<{ id: string; transcript: string; operation: QueryName; request: string; input?: unknown }>(data.query);
+        const request = decode(data.query, isQuery);
         const { id, transcript, operation } = request.body;
         const agreement = this.agreement(grant, id);
         if (!authentic(request, agreement.terms.consumer.key) || !grant.capabilities.includes(operation)
@@ -268,7 +293,7 @@ export class Peers {
     });
   }
   private acceptCommit(grant: Invitation, value: unknown) {
-    const proposal = decode<Terms>(value);
+    const proposal = decode(value, isTerms);
     const terms = proposal.body;
     const { consumer, provider } = terms;
     const operations = selected(terms.trait?.operations);
@@ -349,7 +374,8 @@ export class Peers {
   private stage(terms: Terms, value: Directory, remote: string, outgoing: boolean): LocalBond {
     const transcript = digest(terms);
     const identity = 'mokrew.peer.' + (outgoing ? 'out.' : 'in.') + transcript.slice(0, 32);
-    const contract = terms.trait as Trait<Directory>;
+    const { contract: embedded, ...contract } = terms.trait;
+    if (embedded !== undefined) throw new Error('Peer 声明不能携带本地实现');
     const staged = this.tree.stagePeer(descriptor(identity + '.consumer', [], [contract]),
       descriptor(identity + '.provider', [contract]), contract, value,
       { id: terms.id, transcript, remote }, terms.expires - Date.now());

@@ -88,8 +88,8 @@ export class TerminalSession {
 
   async waitUntilReady(signal: AbortSignal): Promise<void> {
     if (this.prompt === 'waiting' && !this.job && this.active) {
-      let wake!: () => void;
-      const ready = new Promise<void>(resolve => { wake = resolve; this.readyWaiters.add(resolve) });
+      const { promise: ready, resolve: wake } = Promise.withResolvers<void>();
+      this.readyWaiters.add(wake);
       try { await Promise.race([ready, delay(4500, undefined, { signal, ref: false })]) }
       finally { this.readyWaiters.delete(wake) }
     }
@@ -103,8 +103,7 @@ export class TerminalSession {
   }): Run {
     if (!this.idle) throw new Error('终端不在空闲提示符，命令未执行');
     const id = randomUUID();
-    let complete!: () => void;
-    const done = new Promise<void>(resolve => { complete = resolve });
+    const { promise: done, resolve: complete } = Promise.withResolvers<void>();
     const run: Run = { id, cwd, status: 'starting', capture, tail: '', bytes: 0, done, complete, permission: options.permission };
     this.runs.set(id, run);
     if (this.runs.size > 128) evictOldest(this.runs);

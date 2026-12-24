@@ -239,7 +239,7 @@ function parseContentTypes(document: OoxmlXmlDocument, allowEquivalentDefaults: 
         throw new Error('OPC content types root is missing');
     const defaults: Record<string, string> = {};
     const overrides: Record<string, string> = {};
-    const overrideKeys = new Map();
+    const overrideKeys = new Map<string, string>();
     const diagnostics: NonNullable<OoxmlContentTypesModel['diagnostics']>[number][] = [];
     for (const element of childOoxmlElements(root, OOXML_NAMESPACE.contentTypes)) {
         if (element.name.localName !== 'Default' && element.name.localName !== 'Override')

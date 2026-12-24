@@ -1,7 +1,7 @@
 import { decodeJson, obj } from './json-values.js';
 import type { Obj } from './json-values.js';
 
-export async function* jsonFrames(response: Response, onDone?: () => void): AsyncGenerator<Obj> {
+export async function* jsonFrames(response: Response, onDone?: () => void): AsyncGenerator<Obj, void, void> {
   if (!response.headers.get('content-type')?.includes('text/event-stream')) {
     const value: unknown = await response.json();
     yield* (Array.isArray(value) ? value.map(obj) : [obj(value)]);
@@ -35,7 +35,7 @@ export async function* jsonFrames(response: Response, onDone?: () => void): Asyn
 
 // Node stream iterators can also yield object-mode values. Only consume bytes
 // and explicitly encoded text at file, terminal, and transport boundaries.
-export async function* byteChunks(input: AsyncIterable<unknown>): AsyncGenerator<Buffer> {
+export async function* byteChunks(input: AsyncIterable<unknown, void, void>): AsyncGenerator<Buffer, void, void> {
   for await (const chunk of input) {
     if (Buffer.isBuffer(chunk)) yield chunk;
     else if (typeof chunk === 'string' || chunk instanceof Uint8Array) yield Buffer.from(chunk);

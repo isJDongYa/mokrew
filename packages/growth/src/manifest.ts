@@ -44,7 +44,7 @@ export function componentDeclaration(metadata: PackageIdentity, declaration: Dec
   return declaration;
 }
 
-export function packageEvidence(files: Iterable<readonly [string, string]>): string {
+export function packageEvidence(files: Iterable<readonly [string, string], void, void>): string {
   return digest([...files].sort(([first], [second]) => first.localeCompare(second)));
 }
 

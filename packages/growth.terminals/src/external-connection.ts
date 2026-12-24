@@ -56,8 +56,7 @@ export class ExternalTerminals {
     const selected = application === undefined ? this.detect()[0] : this.detect().find(app => app.id === application);
     if (!selected) throw new Error('当前运行端没有可接入的外部终端');
     const id = randomUUID();
-    let resolve!: Request['resolve'];
-    const result = new Promise<Grant | undefined>(done => { resolve = done });
+    const { promise: result, resolve } = Promise.withResolvers<Grant | undefined>();
     const timeout = setTimeout(() => this.cancel(id), 90_000);
     timeout.unref();
     this.request = { ...owner, id, application: selected, source, resolve, result, timeout };

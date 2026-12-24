@@ -24,7 +24,7 @@ function hidden(node: HTML.Node): boolean {
 }
 function children(node: HTML.Node): HTML.Node[] { return 'childNodes' in node ? node.childNodes : [] }
 
-export function* elements(node: HTML.Node): Generator<HTML.Element> {
+export function* elements(node: HTML.Node): Generator<HTML.Element, void, void> {
   const pending = [node];
   while (pending.length) {
     const next = pending.pop();

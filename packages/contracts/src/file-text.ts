@@ -140,7 +140,7 @@ export function positive(input: unknown, fallback: number, label: string): numbe
   return input;
 }
 
-type TextSource = Buffer | ((offset: number) => AsyncIterable<Buffer>);
+type TextSource = Buffer | ((offset: number) => AsyncIterable<Buffer, void, void>);
 type PageCursor = { offset: number; line: number };
 
 function decodeCursor(value: unknown, version: string, size: number): PageCursor {
@@ -278,7 +278,7 @@ export class TextFileReader {
     let bom = 0;
     let lines = 1;
     let afterCR = false;
-    const stream: AsyncIterable<unknown> = this.files.createReadStream(path, { signal });
+    const stream: AsyncIterable<unknown, void, void> = this.files.createReadStream(path, { signal });
     for await (const chunk of stream) {
       if (!Buffer.isBuffer(chunk)) throw new TypeError('文件读取没有返回字节');
       if (first) {

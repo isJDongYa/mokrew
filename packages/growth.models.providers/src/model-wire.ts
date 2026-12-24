@@ -321,7 +321,7 @@ function orderedValues<T>(map: ReadonlyMap<number, T>): T[] {
   return [...map].sort(([left], [right]) => left - right).map(([, value]) => value);
 }
 
-async function* modelFrames(response: Response, signal: AbortSignal, onDone?: () => void): AsyncGenerator<Obj> {
+async function* modelFrames(response: Response, signal: AbortSignal, onDone?: () => void): AsyncGenerator<Obj, void, void> {
   try { yield* jsonFrames(response, onDone) }
   catch (error) {
     signal.throwIfAborted();

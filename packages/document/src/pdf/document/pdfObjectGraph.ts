@@ -244,7 +244,7 @@ export function inspectPdfReferenceCycles(index: PdfObjectReferenceIndex, limit 
     const finished = new Set<string>();
     const active = new Map<string, number>();
     const cycles: { objectRefs: string[]; closingPath: string[] }[] = [];
-    const stack: {key: string; edges: IterableIterator<PdfObjectReference>}[] = [];
+    const stack: {key: string; edges: IterableIterator<PdfObjectReference, void, void>}[] = [];
     const push = (key: string) => {
         active.set(key, stack.length);
         stack.push({ key, edges: (index.outgoing.get(key) ?? []).values() });

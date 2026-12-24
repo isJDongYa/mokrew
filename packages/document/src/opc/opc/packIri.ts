@@ -43,7 +43,7 @@ export function packItemKey(path: string) {
 
 // Appending a slash before sorting places every derivable key directly after
 // its first existing ancestor, even if "a.bin" sorts between "a" and "a/b".
-export function assertPackPartHierarchy(paths: Iterable<string>) {
+export function assertPackPartHierarchy(paths: Iterable<string, void, void>) {
   const sorted = Array.from(paths,path=>packItemKey(path)+'/').sort();
   for (let i=1;i<sorted.length;i++) {
     if (itemAt(sorted, i).startsWith(itemAt(sorted, i-1))) throw new Error('Derivable OPC part name: '+itemAt(sorted, i).slice(0,-1));

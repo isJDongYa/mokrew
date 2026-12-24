@@ -10,7 +10,7 @@ import { OOXML_NAMESPACE } from './namespaces.js';
 
 export type OoxmlPartDrafts = {
     has(path: string): boolean;
-    keys(): Iterable<string>;
+    keys(): Iterable<string, void, void>;
     read(path: string): ReturnType<typeof parseOoxmlXml>;
     write(path: string, tree: ReturnType<typeof parseOoxmlXml>): void;
 };
