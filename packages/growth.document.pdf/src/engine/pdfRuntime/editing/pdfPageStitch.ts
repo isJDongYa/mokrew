@@ -116,7 +116,7 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
                 throw new Error('拼接只能迁移独立链接，其他批注和表单请先另存扁平化副本。');
             known.add(key(ref));
             const r=rectangle(place,model.resolve(value.entries.Rect));
-            const clipped=[Math.max(x,r[0]!),Math.max(y,r[1]!),Math.min(x+w,r[2]!),Math.min(y+h,r[3]!)];
+            const clipped=[Math.max(x,r[0]),Math.max(y,r[1]),Math.min(x+w,r[2]),Math.min(y+h,r[3])];
             if(clipped[0]!>=clipped[2]!||clipped[1]!>=clipped[3]!){
                 // A cut page may contain an annotation belonging entirely to the other half.
                 const {P:_parent,...detached}=value.entries;

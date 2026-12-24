@@ -1,4 +1,4 @@
-import { object as obj, records as list, numeric as number, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object as obj, records as list, numeric as number, type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { button, cursor, element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { safeFilename, downloadFile } from '@mokrew/workbench/ui/download';
@@ -82,7 +82,7 @@ export function createPdfTextClipboard(context: ClipboardHost, output: Pick<Retu
         throw new Error(local(['请先选中文字，或双击文字块定位输入。','Select text or double-click a text block to position the insertion point.']));
       }
       const bounds=list(context.snapshot.pageSizes)[page-1];
-      const box=Array.isArray(bounds?.cropBox) ? bounds.cropBox as number[] : [0,0,612,792];
+      const box=isList(bounds?.cropBox) ? bounds.cropBox as number[] : [0,0,612,792];
       const location=target.point ?? {x:box[0]!+28,y:box[3]!-44};
       const lines=plain.split('\n');
       const commands=lines.flatMap((line,index)=>line

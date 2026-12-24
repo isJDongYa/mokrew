@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import {pdfTableGrids} from './pdfTableGeometry.js';
 
 type Attributes={owner:string;values?:Record<string,unknown>};
@@ -119,9 +120,9 @@ export function tableCells<T extends Item,B extends Block>(layout:Layout,fields:
           occupied.add(rowId(y,x));
         }
         const group=content.get(element.id);
-        const direct=Array.isArray(attrs.Headers)?attrs.Headers.filter((v):v is string=>typeof v==='string'):[];
+        const direct=isList(attrs.Headers)?attrs.Headers.filter((v):v is string=>typeof v==='string'):[];
         const referenced:string[]=[];
-        if(attrs.Headers!==undefined && (!Array.isArray(attrs.Headers)||direct.length!==attrs.Headers.length))
+        if(attrs.Headers!==undefined && (!isList(attrs.Headers)||direct.length!==attrs.Headers.length))
           issue('invalid-headers',element.id,{raw:attrs.Headers});
         for(const id of direct){
           const target=anchors.get(id),header=target?parents.get(target):undefined;

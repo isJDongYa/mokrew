@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfCidSetSnapshot, PdfEmbeddedFontSnapshot, PdfFontStructureSnapshot, PdfResolvedFontDict } from '../pdfTypes.js';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -53,9 +54,9 @@ function simpleFontEncoding(document: PdfDocumentModel, font: PdfDictValue) {
     if (!dict) return undefined;
     const base=pdfNameValue(pdfDictValue(document.objects,dict,'BaseEncoding'));
     const differences=pdfDictValue(document.objects,dict,'Differences');
-    const glyphs=[];
-    let code;
-    for(const value of Array.isArray(differences) ? differences : []){
+    const glyphs: { code: number; glyph: string; }[]=[];
+    let code: PdfValue | undefined;
+    for(const value of isList(differences) ? differences : []){
         if(Number.isInteger(value)) code=value;
         else {
             const glyph=pdfNameValue(value);
@@ -105,7 +106,7 @@ function parseCidSet(document: PdfDocumentModel, descriptor: PdfDictValue | null
 }
 function firstDescendantFont(document: PdfDocumentModel, font: PdfDictValue): PdfResolvedFontDict | null {
     const descendants = pdfDictValue(document.objects, font, 'DescendantFonts');
-    if (!Array.isArray(descendants)) {
+    if (!isList(descendants)) {
         return null;
     }
     const first = descendants[0];

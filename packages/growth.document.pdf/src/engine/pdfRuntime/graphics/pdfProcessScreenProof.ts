@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
@@ -57,7 +58,7 @@ function supportedCoordinate(value: unknown): value is number {
 
 export function processPlateOrigin(model: PdfDocumentModel, value: unknown): Point {
   const items = model.resolve(value);
-  const point: unknown[] = Array.isArray(items) ? items.map(item => model.resolve(item)) : [];
+  const point: unknown[] = isList(items) ? items.map(item => model.resolve(item)) : [];
   if (effectivePdfVersion(model) !== '2.0' || point.length !== 2 || !point.every(supportedCoordinate)) unsupported();
   return [point[0]!, point[1]!];
 }

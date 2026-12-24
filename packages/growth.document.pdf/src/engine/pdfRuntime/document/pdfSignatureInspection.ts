@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { cmsContent } from './pdfSignatureAsn1.js';
 import { createHash } from 'node:crypto';
 import { ContentInfo, SignedData } from 'pkijs';
@@ -64,7 +65,7 @@ function declaredSignatureQuality(buildProperties: unknown) {
   const revision = entries.R;
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0x1_0000 || revision > 0xffff_ffff) return;
   const name = pdfNameValue(entries.Name) as string | null;
-  const systems = Array.isArray(entries.OS) && entries.OS.length <= 16
+  const systems = isList(entries.OS) && entries.OS.length <= 16
     ? entries.OS.map(value => pdfStructureStringValue(value) as string | undefined) : [];
   return { profileVersion: revision >>> 16, checkerRevision: revision & 0xffff,
     ...(name ? { name } : {}),

@@ -4,7 +4,7 @@ function jpegFrame(data: Buffer | Uint8Array) {
     if (!Buffer.isBuffer(data)) data = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
     if (data[0] !== 0xff || data[1] !== 0xd8) throw new Error('Invalid JPEG start marker');
     let cursor = 2;
-    let frame;
+    let frame: { samples: number; components: number } | undefined;
     let adobeMarker = false;
     while (cursor < data.length) {
         if (data[cursor] !== 0xff) throw new Error('Invalid JPEG marker');

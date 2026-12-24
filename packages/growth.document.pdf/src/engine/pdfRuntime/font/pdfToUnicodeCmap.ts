@@ -83,7 +83,7 @@ function parseMapping(text: string,base: PdfToUnicodeMap | null | undefined): Pd
     function rangeSources(value: string) {
         if (!value || !lengths.has(value.length)) return [];
         const target=BigInt('0x'+Buffer.from(value,'utf16le').swap16().toString('hex'));
-        const candidates=[];
+        const candidates: string[]=[];
         for (const span of spans) {
             if (span.targetLength!==value.length*4) continue;
             const delta=target-span.value;

@@ -12,7 +12,11 @@ const phases=['N','R','D'] as const;
 type Selected={source:'authored'|'normal-fallback';reference?:string;state?:string};
 
 export function inspectPdfAnnotationAppearances(model:PdfDocumentModel,signal?:AbortSignal) {
-  const entries=[];
+  const entries: {
+    id:string; subtype:string; standard:boolean; page:number; ref?:string; name?:string;
+    view:boolean; print:boolean; use:'authored'|'embedded-poster'|'generated'|'interactive-popup'|'none';
+    appearances:Partial<Record<typeof phases[number],Selected>>; state?:string; rect?:number[];
+  }[]=[];
   const screenLayers=createPdfOptionalContentVisibilityContext(model,{usage:'View'});
   const printLayers=createPdfOptionalContentVisibilityContext(model,{usage:'Print'});
   for (const page of model.getPages()) {

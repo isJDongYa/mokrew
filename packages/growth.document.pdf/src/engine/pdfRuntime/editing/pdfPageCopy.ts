@@ -79,7 +79,7 @@ export function selectPdfCopyPages(source:Ast, pageNumbers:unknown, omitUnselect
     // annotation still accessible via the catalog, a reply or a retained page.
     const reachable=new Set(omitted);
     inspectReachablePdfValues(draft.model,reachable);
-    const objects=[];
+    const objects: Array<import('@mokrew/document/pdf/syntax/pdfValues').PdfDocumentMutation['objects'][number]>=[];
     for (const key of owned) {
         if (reachable.has(key)) throw new Error('未选页的批注仍被引用，无法安全抽取。');
     }

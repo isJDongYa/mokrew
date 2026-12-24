@@ -112,7 +112,7 @@ export function paragraphRegions<T extends Block>(omit:boolean, emit:(item:T & {
         reason:'repeated-margin',peerPage:peer.page} : role(b,s.height,headings.get(s.page)?.get(b.text.trim().normalize('NFC')));
       const here=endpoint(s,b);
       const anchor=region.kind==='note' && region.marker ? references.get(region.marker) : undefined;
-      let link;
+      let link: ReturnType<typeof continuation>;
       if (region.kind==='body' || region.kind==='list-item') {
         for (const marker of b.text.matchAll(/\[(\d{1,4})\]/gu)) references.set(marker[1]!,here);
         const rect=b.parts[first ? 0 : b.parts.length-1]!.rect;

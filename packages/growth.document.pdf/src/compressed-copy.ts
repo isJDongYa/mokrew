@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type {CanvasEnvironment} from '@mokrew/contracts/environment';
 import {createPdfImageEncodingContext} from './engine/pdfRuntime/content/pdfStreamContexts.js';
 import {applyPdfDocumentAstMutation,parsePdfDocumentAst} from './engine/pdfRuntime/document/pdfDocumentAst.js';
@@ -34,7 +35,7 @@ export async function compressedPdfCopy(ast:Ast,quality:unknown,drawing:CanvasEn
   signal.throwIfAborted();
   const before=serializePdfDocumentAst(ast).length;
   const context=createPdfImageEncodingContext(ast.model.objects,undefined,undefined);
-  const objects=[];
+  const objects: Array<import('@mokrew/document/pdf/syntax/pdfValues').PdfDocumentMutation['objects'][number]>=[];
   let skipped=0,reduced=0;
   for(const {objectNumber,generationNumber,value} of ast.model.objects.values()){
     signal.throwIfAborted();
@@ -43,7 +44,7 @@ export async function compressedPdfCopy(ast:Ast,quality:unknown,drawing:CanvasEn
     const e=value.dict.entries;
     const width=ast.model.resolve(e.Width),height=ast.model.resolve(e.Height);
     const filter=context.imageFilters!(value.dict);
-    const chain=(Array.isArray(filter)?filter:filter?[filter]:[]).map(pdfNameValue);
+    const chain=(isList(filter)?filter:filter?[filter]:[]).map(pdfNameValue);
     const jpeg=chain.at(-1)==='DCTDecode';
     if(pdfNameValue(e.ColorSpace)!=='DeviceRGB'||e.BitsPerComponent!==8||Object.keys(e).some(k=>!allowed.has(k))
       ||typeof width!=="number"||typeof height!=="number"

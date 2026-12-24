@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import { readPdfSemanticAst } from '../document/pdfSemanticAst.js';
 import { readPdfAstOperation } from '../document/pdfDocumentAst.js';
@@ -33,12 +34,12 @@ function placement(value:unknown): value is Target {
         && (!('transformOperatorIndex' in value) || value.transformOperatorIndex===undefined || typeof value.transformOperatorIndex==='number');
 }
 function numbers(value: unknown): value is number[] {
-    return Array.isArray(value) && value.every(v => typeof v === 'number' && Number.isFinite(v));
+    return isList(value) && value.every(v => typeof v === 'number' && Number.isFinite(v));
 }
 
 export function readObjectTransform(request:Record<string,unknown>):Request {
     const {pageNumber,members,arrangement,pageTransform,aroundCenter}=request;
-    if(typeof pageNumber!=='number' || !Array.isArray(members) || !members.length || members.length>256)
+    if(typeof pageNumber!=='number' || !isList(members) || !members.length || members.length>256)
         throw new Error('请在同一页选取 1 至 256 个对象。');
     if(!members.every(isMember))throw new Error('对象选择与当前 AST 版本不一致。');
     if(arrangement!==undefined && typeof arrangement!=='string')throw new TypeError('排列操作无效。');
@@ -61,7 +62,7 @@ function userBounds(box:number[],matrix:number[]) {
 // caller cannot replace the geometry of a selection with cached screen bounds.
 function selection(ast:Ast,{members,pageNumber}:Request,environmentBonds: PdfEnvironment | undefined) {
     const page=ast.pages[pageNumber-1];
-    if(!Number.isSafeInteger(pageNumber)||!page||!Array.isArray(members)||!members.length||members.length>256)
+    if(!Number.isSafeInteger(pageNumber)||!page||!isList(members)||!members.length||members.length>256)
         throw new Error('请在同一页选取 1 至 256 个对象。');
     const key=(type:string,t:Selection)=>[type,t.nodeId,t.streamIndex??''].join('/');
     const wanted=new Set<string>();

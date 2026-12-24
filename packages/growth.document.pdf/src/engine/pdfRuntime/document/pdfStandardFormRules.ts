@@ -1,3 +1,4 @@
+import { strings } from '@mokrew/contracts/field-values';
 import type { PdfAdditionalActionSnapshot, PdfFormFieldSnapshot } from '../pdfTypes.js';
 
 type FieldAction = PdfAdditionalActionSnapshot;
@@ -40,7 +41,7 @@ export function pdfStandardCalculation(actions: FieldAction[] = []): Calculation
     try {
         const list: unknown = JSON.parse(match[3]);
         const names: unknown = typeof list === 'string' ? list.split(',').map(name=>name.trim()) : list;
-        if (Array.isArray(names) && names.length > 0 && names.length <= 64
+        if (strings(names) && names.length > 0 && names.length <= 64
             && names.every(name=>typeof name === 'string' && name.length > 0 && name.length <= 256)) {
             return {operation, names};
         }
@@ -51,7 +52,7 @@ export function pdfStandardCalculation(actions: FieldAction[] = []): Calculation
 // and the same parser used on import must recognize the entire declaration.
 export function pdfCalculationScript(rule:Calculation) {
     const {operation,names}=rule;
-    if(!['AVG','SUM','PRD','MIN','MAX'].includes(operation) || !Array.isArray(names) || names.length>64 ||
+    if(!['AVG','SUM','PRD','MIN','MAX'].includes(operation) || !strings(names) || names.length>64 ||
        names.some(name=>typeof name!=='string'||name.length>256))throw new RangeError('计算规则无效。');
     const script='AFSimple_Calculate("'+operation+'",'+JSON.stringify(names)+');';
     if(script.length>4096 || !pdfStandardCalculation([{event:'C',action:{type:'JavaScript',script}}]))

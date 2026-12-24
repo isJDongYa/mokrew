@@ -18,7 +18,7 @@ function outputProfileSnapshot(document: PdfDocumentModel, value: PdfValue | und
     const alternate = pdfNameValue(profile.dict.entries.Alternate) ?? undefined;
     let byteLength = profile.data.byteLength;
     let decodingError = false;
-    let colorSpace;
+    let colorSpace: string | undefined;
     let validHeader = false;
     try {
         const decoded = decodePdfEmbeddedStreamData(document.objects,profile);

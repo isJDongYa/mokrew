@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { type FreeText, type Rectangle, finiteArray, isRectangle, rgb } from './pdfAnnotationCommands.js';
 import { isPdfName, isPdfDict, type PdfDictValue, type PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
@@ -16,10 +17,10 @@ export function validatePdfFreeTextCommand(command: FreeText, { update = false }
         }
     }
     if (!update || command.text !== undefined) validateFreeText(command.text);
-    if (command.calloutElbow!==undefined && (!Array.isArray(command.calloutElbow) || command.calloutElbow.length!==2 ||
+    if (command.calloutElbow!==undefined && (!isList(command.calloutElbow) || command.calloutElbow.length!==2 ||
         !command.calloutElbow.every(Number.isFinite))) throw new TypeError('引线折点必须是有效的页面坐标。');
     if (command.calloutTarget !== undefined) {
-        if (!Array.isArray(command.calloutTarget) || command.calloutTarget.length !== 2 || !command.calloutTarget.every(Number.isFinite)) {
+        if (!isList(command.calloutTarget) || command.calloutTarget.length !== 2 || !command.calloutTarget.every(Number.isFinite)) {
             throw new TypeError('引线目标必须是有效的页面坐标。');
         }
         if (hasGeometry) calloutGeometry(pdfFreeTextRect(command), command.calloutTarget,command.calloutElbow);
@@ -169,7 +170,7 @@ export function pdfFreeTextAppearanceProgram(style: ReturnType<typeof pdfFreeTex
 }
 
 function wrapAppearanceText(source: string, max: number, rows: number) {
-    const lines=[];
+    const lines: string[]=[];
     for (const paragraph of source.replaceAll('\t','    ').split(/\r\n?|\n/u)) {
         if (!paragraph) lines.push('');
         let start=0;
@@ -200,7 +201,7 @@ function validateFreeText(value: string | undefined) {
 }
 
 function validateRgb(value: number[], nameValue: string) {
-    if (!Array.isArray(value) || value.length !== 3 || value.some((item) => !Number.isFinite(item) || item < 0 || item > 1)) {
+    if (!isList(value) || value.length !== 3 || value.some((item) => !Number.isFinite(item) || item < 0 || item > 1)) {
         throw new TypeError(`PDF FreeText ${nameValue} must contain three numbers from 0 through 1`);
     }
 }

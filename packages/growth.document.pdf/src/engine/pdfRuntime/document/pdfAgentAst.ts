@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import { publicPdfDiagnostics, publicContentDiagnostics } from './pdfAgentDiagnostics.js';
 import { pdfPageViewportSize,pdfPageUserSpaceTransform,pdfPageToUserTransform } from '../geometry/pdfPageGeometry.js';
@@ -38,7 +39,7 @@ function previewValue(value: unknown, depth = 0): unknown {
   if (Buffer.isBuffer(value)) return { bytes: value.length };
   if (isPdfRef(value)) return value;
   if (depth === 3) return { truncated: true };
-  if (Array.isArray(value)) {
+  if (isList(value)) {
     const items = value.slice(0, 16).map(item => previewValue(item, depth + 1));
     return value.length > items.length ? { items, length: value.length } : items;
   }
@@ -67,7 +68,7 @@ type PdfExpansion = {
 };
 function expand(value:PdfValue | undefined, request:Record<string,unknown>, changed?:boolean):PdfExpansion {
   if (request.path===undefined) return {};
-  const rawPath: readonly unknown[] | undefined=Array.isArray(request.path) ? request.path : undefined;
+  const rawPath: readonly unknown[] | undefined=isList(request.path) ? request.path : undefined;
   if (!rawPath || rawPath.length>16 || !rawPath.every((key): key is string | number =>
     typeof key==='string' ? key.length<=512 : typeof key==='number' && Number.isSafeInteger(key) && key>=0))
     throw new RangeError('PDF 节点展开路径无效');
@@ -83,7 +84,7 @@ function expand(value:PdfValue | undefined, request:Record<string,unknown>, chan
       } else missing();
     } else if (isPdfDict(entry) && typeof key==='string' && Object.hasOwn(entry.entries,key)) {
       entry=entry.entries[key];
-    } else if (Array.isArray(entry) && typeof key==='number' && key<entry.length) entry=entry[key];
+    } else if (isList(entry) && typeof key==='number' && key<entry.length) entry=entry[key];
     else missing();
   }
   const offset=integer(request.offset??0,'节点起点',0);
@@ -103,7 +104,7 @@ function expand(value:PdfValue | undefined, request:Record<string,unknown>, chan
     const keys=Object.keys(entry.entries);
     return page('dict',keys.length,keys.slice(offset,offset+limit).map(key=>({key,value:previewValue(entry.entries[key],2)})));
   }
-  if (Array.isArray(entry)) return page('array',entry.length,entry.slice(offset,offset+limit).map(item=>previewValue(item,2)));
+  if (isList(entry)) return page('array',entry.length,entry.slice(offset,offset+limit).map(item=>previewValue(item,2)));
   return page(typeof entry==='object' ? entry.kind : typeof entry,1,offset===0?[previewValue(entry)]:[]);
 }
 
@@ -118,7 +119,7 @@ function textTargets(ast:PdfAst,ref:PdfRef,options:Options) {
       const pages=ast.pages.flatMap((entry,index:number)=>{
         const raw=entry.dict.entries.Contents;
         const value=ast.model.resolve(raw);
-        return (Array.isArray(value) ? value : [raw]).filter(r=>isPdfRef(r) &&
+        return (isList(value) ? value : [raw]).filter(r=>isPdfRef(r) &&
           r.objectNumber===ref.objectNumber && r.generationNumber===ref.generationNumber).map(()=>index+1);
       });
       if (pages.length!==1) return undefined;
@@ -144,7 +145,7 @@ function inspectOperation(operation: Operation, index: number, ast: PdfAst, edit
   const { operator, operands, meta, sourceSpan } = operation;
   const base = { documentId: ast.documentId, revision: ast.revision, nodeId: meta.nodeId };
   const last = operands.at(-1);
-  const textCount = operator === 'TJ' && Array.isArray(last)
+  const textCount = operator === 'TJ' && isList(last)
     ? last.filter(item => typeof item === 'string').length
     : (operator === 'Tj' || operator === "'" || operator === '"') && typeof last === 'string' ? 1 : 0;
   // Return the exact target issued for this revision and operand. Recreating
@@ -185,7 +186,7 @@ function inspectPage(ast: PdfAst, page: number) {
       return [name,{rect:entry[key],kind,source}];
     })),
     viewport:'CropBox',paper:'MediaBox',rotation:entry.rotation,userUnit:entry.userUnit,
-    streams: (Array.isArray(contents) ? contents : [raw]).filter(isPdfRef),
+    streams: (isList(contents) ? contents : [raw]).filter(isPdfRef),
     resources: previewValue(entry.dict.entries.Resources ?? entry.resources),
   };
 }
@@ -290,7 +291,7 @@ export function readPdfAgentAst(ast: PdfAst, value: unknown, options: Options = 
   }
   if ((request.point!==undefined || request.intent!==undefined) &&
       ((request.scope!=='page' && request.scope!=='selection' && !(request.scope==='objects' && request.intent===undefined))
-      || !Array.isArray(request.point) || request.point.length!==2 || !request.point.every(Number.isFinite)))
+      || !isList(request.point) || request.point.length!==2 || !request.point.every(Number.isFinite)))
     throw new Error('请为 PDF 页面指定有效的点坐标');
   if ((request.measurePath!==undefined || request.measureKind!==undefined) &&
       (request.scope!=='page' || request.measurePath===undefined)) throw new Error('请为 PDF 页面指定测量路径');
@@ -315,7 +316,7 @@ function query(ast: PdfAst, value: unknown, options: Options) {
     const expansion=expand(data,request,changed);
     const section=expansion.section;
     if (section?.kind==='bytes' && section.path.length===1 && section.path[0]==='data'
-        && isPdfStream(current) && Array.isArray(section.items)) {
+        && isPdfStream(current) && isList(section.items)) {
       const start=section.offset,end=start+section.items.length;
       const node=ast.objectNodes.get(key)!;
       const span=current.source?.dataSpan;
@@ -435,7 +436,7 @@ function query(ast: PdfAst, value: unknown, options: Options) {
     const page = ast.pages[integer(request.page,'PDF 页码',1,ast.pages.length)-1]!;
     const raw = page.dict.entries.Contents;
     const resolved = model.resolve(raw);
-    const refs = Array.isArray(resolved) ? resolved : [raw];
+    const refs = isList(resolved) ? resolved : [raw];
     const indexes = refs.flatMap((entry,index)=>isPdfRef(entry) && entry.objectNumber===ref.objectNumber &&
       entry.generationNumber===ref.generationNumber ? [index] : []);
     if (request.streamIndex!==undefined) {

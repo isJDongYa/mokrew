@@ -24,7 +24,7 @@ export function pdfObjectClipOverlay(item:PdfObjectPick,width:number,height:numb
   overlay.append(rect(item.originalBounds,'original'));
   const commands=['M','L','C','Z'];
   for (const clip of item.clips) {
-    const geometry=[];
+    const geometry: string[]=[];
     for (let index=0;index<clip.points.length;) {
       const op=clip.points[index++]!;
       const length=op===3 ? 0 : op===2 ? 6 : 2;

@@ -1,3 +1,4 @@
+import { isBox } from '@mokrew/contracts/pdf-values';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
 import { deflateSync } from 'node:zlib';
 
@@ -43,9 +44,9 @@ function appearance(value: unknown) {
   const color = [...source.matchAll(new RegExp('(?:^|\\s)(' + number + '(?:\\s+' + number + '){0,3})\\s+(g|rg|k)(?=\\s|$)', 'gu'))].at(-1);
   const channels = color?.[1]?.split(/\s+/u).map(value => Math.min(1, Math.max(0, Number(value)))) ?? [];
   let rgb = [0, 0, 0];
-  if (color?.[2] === 'g' && channels.length === 1) rgb = Array(3).fill(channels[0]);
+  if (color?.[2] === 'g' && channels.length === 1 && channels[0] !== undefined) rgb = Array<number>(3).fill(channels[0]);
   if (color?.[2] === 'rg' && channels.length === 3) rgb = channels;
-  if (color?.[2] === 'k' && channels.length === 4) rgb = channels.slice(0, 3).map(channel => 1 - Math.min(1, channel + channels[3]!));
+  if (color?.[2] === 'k' && isBox(channels)) rgb = channels.slice(0, 3).map(channel => 1 - Math.min(1, channel + channels[3]));
   return { family, size, color: 'rgb(' + rgb.map(value => Math.round(value * 255)).join(', ') + ')' };
 }
 

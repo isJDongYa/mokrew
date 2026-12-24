@@ -14,7 +14,7 @@ function pdfBoundary(item:Fields|undefined,offset:number) {
   if (!item || !Number.isSafeInteger(offset) || offset<0 || offset>value.length) throw unavailable();
   if (offset===0 || offset===value.length) return;
   if (pdfGraphemes.segment(value).containing(offset)?.index!==offset ||
-      (Array.isArray(item.glyphs) && !list(item.glyphs).some(glyph=>glyph.start===offset)) ||
+      (isList(item.glyphs) && !list(item.glyphs).some(glyph=>glyph.start===offset)) ||
       (isList(item.compoundGlyphRanges) && item.compoundGlyphRanges.some(span=>
         isPair(span) && span[0]<offset && span[1]>offset))) throw unavailable();
 }
@@ -32,7 +32,7 @@ function pdfTargetIndex(items: Fields[], address: Fields): number {
     const keys = ['occurrenceId', 'id', 'key', 'objectRef', 'ref', 'name', 'resourceId', 'streamObjectNumber',
       'streamGenerationNumber', 'operatorIndex', 'textOperandIndex', 'paintOrder', 'formName']
       .filter(key => address[key] !== undefined);
-    return keys.length > 0 && keys.every(key => Array.isArray(address[key])
+    return keys.length > 0 && keys.every(key => isList(address[key])
       ? JSON.stringify(address[key]) === JSON.stringify(source[key]) : address[key] === source[key]);
   });
 }

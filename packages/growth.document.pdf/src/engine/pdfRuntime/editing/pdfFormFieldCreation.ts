@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { Entries, ObjectWriter } from './pdfCatalogWriter.js';
 import type { PdfPageModel, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -38,7 +39,7 @@ export function validatePdfFormFieldCreation(model: PdfDocumentModel, page: PdfP
     if (command.description !== undefined && typeof command.description !== 'string') throw new TypeError('PDF field description must be text');
     if (command.fieldType === 'choice' || command.fieldType === 'radio') {
         const { options } = command;
-        if (!Array.isArray(options) || options.length < (command.fieldType === 'radio' ? 2 : 1)
+        if (!isList(options) || options.length < (command.fieldType === 'radio' ? 2 : 1)
             || options.some(option => typeof option !== 'string' || !option.trim()) || new Set(options).size !== options.length) {
             throw new TypeError('PDF choice or radio field requires distinct options');
         }
@@ -95,7 +96,7 @@ export function writePdfFormFieldCreation({ model, page, command, addObject, nex
     };
     const { x, y, width, height } = command;
     const rectangle = (top: number) => [x, top - height, x + width, top];
-    let widgets;
+    let widgets: PdfRefValue[];
     if (type === 'radio') {
         widgets = command.options.map((option, index) => {
             const rect = rectangle(y - (height + 6) * index);
@@ -146,7 +147,7 @@ function duplicateFieldPlan(model: PdfDocumentModel, page: PdfPageModel, command
     const ref=parseRefSnapshot(selected.ref);
     const widget=ref && resolvedPdfDict(model,ref)?.entries;
     const sourceRef=parseRefSnapshot(source.ref);
-    if (!widget || !sourceRef || !Array.isArray(selected.rect) || selected.rect.length!==4) {
+    if (!widget || !sourceRef || !isList(selected.rect) || selected.rect.length!==4) {
         throw new TypeError('The original PDF field has no editable widget rectangle');
     }
     const [left,bottom,right,top]=selected.rect;

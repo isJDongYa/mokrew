@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { isPdfDict, isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 
 const exactTypes: Readonly<Record<string, string>> = Object.freeze({
@@ -22,8 +23,8 @@ function matchesOperand(type: string, value: unknown): boolean {
         case 'N': return isPdfName(value);
         case 's': return typeof value === 'string';
         case 'p': return isPdfName(value) || isPdfDict(value);
-        case 'a': return Array.isArray(value) && value.every(numeric);
-        case 't': return Array.isArray(value) && value.every(item => typeof item === 'string' || numeric(item));
+        case 'a': return isList(value) && value.every(numeric);
+        case 't': return isList(value) && value.every(item => typeof item === 'string' || numeric(item));
         default: return false;
     }
 }

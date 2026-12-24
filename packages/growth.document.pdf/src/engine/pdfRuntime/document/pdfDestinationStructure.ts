@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -27,10 +28,10 @@ function pageNumbersByRef(document: PdfDocumentModel) {
 
 function explicitDestinationArray(document: PdfDocumentModel, value: PdfValue | undefined) {
     const resolved = pdfStructureResolvedValue(document, value);
-    if (Array.isArray(resolved)) return resolved;
+    if (isList(resolved)) return resolved;
     if (isPdfDict(resolved)) {
         const destination = pdfStructureResolvedValue(document, resolved.entries.D);
-        return Array.isArray(destination) ? destination : null;
+        return isList(destination) ? destination : null;
     }
     return null;
 }
@@ -60,7 +61,7 @@ function destinationArraySnapshot(document: PdfDocumentModel, value: PdfValue | 
 
 export function collectPdfNamedDestinationContexts(document: PdfDocumentModel) {
     const pages = pageNumbersByRef(document);
-    const contexts = [];
+    const contexts: { pageRef?: string; pageNumber?: number; fit?: string; parameters?: (number | null)[]; structureDestination?: ReturnType<typeof snapshotPdfStructureDestination>; id: string; name: string; rawName?: string; source: 'catalog-dests' | 'name-tree'; nameTreeValue?: PdfValue; catalogDestsValue?: PdfValue; entryValue: PdfValue; }[] = [];
     const names = pdfStructureResolvedDict(document, document.catalog.entries.Names);
     const nameTreeValue = names?.entries.Dests;
     for (const entry of collectPdfNameTree(document, nameTreeValue).entries) {

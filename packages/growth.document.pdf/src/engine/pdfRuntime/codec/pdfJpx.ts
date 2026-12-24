@@ -18,8 +18,8 @@ function* jpxBoxes(data: Buffer) {
 function imageChannelDefinition(data: Buffer) {
     const rows=data.length>=2 ? data.readUInt16BE(0) : 0;
     if (data.length!==2+rows*6 || rows>32) return undefined;
-    const colors=[];
-    let alpha;
+    const colors: { channel: number; association: number; }[]=[];
+    let alpha: number | undefined;
     for (let offset=2;offset<data.length;offset+=6) {
         const channel=data.readUInt16BE(offset), type=data.readUInt16BE(offset+2), association=data.readUInt16BE(offset+4);
         if (type===0 && association>0 && association<65535) colors.push({channel,association});
@@ -32,11 +32,11 @@ function imageChannelDefinition(data: Buffer) {
 }
 function jpxContainer(data: Buffer) {
     if (data[0]===0xff && data[1]===0x4f) return {stream:data};
-    let channelDefinition;
+    let channelDefinition: ReturnType<typeof imageChannelDefinition>;
     for (const box of jpxBoxes(data)) {
         if (box.type==='jp2c') return {stream:box.data,channelDefinition};
         if (box.type!=='jp2h') continue;
-        let mapped=false, channels;
+        let mapped=false, channels: Buffer | undefined;
         for (const field of jpxBoxes(box.data)) {
             if (field.type==='cmap') { mapped=true; break; }
             if (field.type==='cdef') channels=field.data;

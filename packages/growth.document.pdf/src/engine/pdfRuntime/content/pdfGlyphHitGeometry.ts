@@ -29,8 +29,8 @@ const complexPaintOps = new Set([
 ]);
 export function type3PdfGlyphHit(commands: PdfRenderOpSnapshot[], matrix: PdfMatrix) {
     if (commands.length > 2000) return undefined;
-    const matrices = [];
-    const fills = [];
+    const matrices: PdfMatrix[] = [];
+    const fills: { points: number[]; rule: "evenodd" | "nonzero"; }[] = [];
     let points: number[] = [];
     for (const command of commands) {
         if (complexPaintOps.has(command.type)) return undefined;

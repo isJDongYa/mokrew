@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { algorithmParameters, cmsContent, extensionValue } from './pdfSignatureAsn1.js';
 import { constants, createDecipheriv, createHash, privateDecrypt, randomFillSync, X509Certificate } from 'node:crypto';
 import { BitString, fromBER, Null, OctetString, Sequence } from 'asn1js';
@@ -149,7 +150,8 @@ function openCmsKey(recipient: KeyTransRecipientInfo, privateKey: PdfRecipientMa
 
 function openCmsPayload(cms: EnvelopedData, identities: readonly PdfRecipientMaterial[], expectedLength: number) {
   const content = cms.encryptedContentInfo;
-  const { algorithmId, algorithmParams } = content.contentEncryptionAlgorithm;
+  const { algorithmId } = content.contentEncryptionAlgorithm;
+  const algorithmParams: unknown = content.contentEncryptionAlgorithm.algorithmParams;
   const algorithm = ciphers.get(algorithmId);
   if (!algorithm || !(algorithmParams instanceof OctetString) || cms.recipientInfos.length > 256) return;
   const iv = Buffer.from(algorithmParams.getValue());
@@ -182,7 +184,7 @@ function recipientPermissions(payload: Buffer, modern: boolean) {
 }
 
 function cmsRecipientEnvelopes(model: PdfDocumentModel, recipients: unknown) {
-  if (!Array.isArray(recipients) || !recipients.length || recipients.length > 256) return;
+  if (!isList(recipients) || !recipients.length || recipients.length > 256) return;
   const resolved = recipients.map(value => model.resolve(value));
   if (!resolved.every(value => typeof value === 'string') || resolved.reduce((total, value) => total + value.length, 0) > 8 * 1024 * 1024) return;
   return resolved.map(value => Buffer.from(value, 'latin1'));

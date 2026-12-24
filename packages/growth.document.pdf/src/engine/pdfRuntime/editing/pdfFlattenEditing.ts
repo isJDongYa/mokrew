@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { Entries, ObjectWriter } from './pdfCatalogWriter.js';
 import type { AddContentStream } from './pdfFlattenAppearance.js';
 import type { PdfFormFieldSnapshot, Pdf2DocumentEditCommand } from '../pdfTypes.js';
@@ -30,7 +31,7 @@ export function planPdfFlatten(model: PdfDocumentModel, command: Flatten) {
     const deleting = command.kind === 'pdf.deleteFormFields';
     const flattenFields = command.kind !== 'pdf.flattenAnnotations';
     const ids = flattenFields ? command.fieldIds : command.annotationIds;
-    if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length || ids.some(id => typeof id !== 'string')) {
+    if (!isList(ids) || !ids.length || new Set(ids).size !== ids.length || ids.some(id => typeof id !== 'string')) {
         throw new TypeError('Select distinct PDF fields or annotations to flatten');
     }
     const requested = new Set(ids);
@@ -109,7 +110,7 @@ function removeFormFields(model: PdfDocumentModel, form: PdfDictValue | null, fi
     if (!form) throw new Error('PDF form dictionary is missing');
     const removed = new Set(selected.flatMap(field => field.ref ?? []));
     function prune(list: PdfValue[], ancestors = new Set<PdfDictValue>()): PdfValue[] {
-        const kept = [];
+        const kept: PdfValue[] = [];
         for (const value of list) {
             const key = isPdfRef(value) ? keyOf(value) : undefined;
             if (key && removed.has(key)) continue;
@@ -140,7 +141,7 @@ function removeFormFields(model: PdfDocumentModel, form: PdfDictValue | null, fi
 function updateReferences(model: PdfDocumentModel, source: PdfValue, tags: Map<string, PdfRefValue>, removed: Set<string>, fieldRefs: Set<string>, fieldNames: Set<string>) {
     function visit(value: PdfValue, depth: number): PdfValue {
         if (depth > 128) return value;
-        if (Array.isArray(value)) {
+        if (isList(value)) {
             const edited = value.map(item => visit(item, depth + 1));
             return edited.some((item, index) => item !== value[index]) ? edited : value;
         }
@@ -188,13 +189,13 @@ export function writePdfFlatten(model: PdfDocumentModel, command: Flatten, addOb
         const resources = page.resources?.entries ?? {};
         const xobjects = { ...dictionary(model, resources.XObject)?.entries };
         const properties = { ...dictionary(model, resources.Properties)?.entries };
-        const operations = [];
+        const operations: string[] = [];
         let count = 0;
         for (const { value, placement } of selected.values()) {
             if (!placement) continue;
             const ref = flattenAppearanceObject(model, placement, put, addContentStream, nextRef);
             if (placement.structParent !== undefined && isPdfRef(value)) tags.set(keyOf(value), ref);
-            let alias;
+            let alias: string;
             do { alias = 'MokrewFlatten' + ++count; } while (alias in xobjects || alias in properties);
             xobjects[alias] = ref;
             if (placement.optionalContent !== undefined) {
@@ -208,7 +209,7 @@ export function writePdfFlatten(model: PdfDocumentModel, command: Flatten, addOb
         if (operations.length) {
             entries.Resources = dict({ ...resources, XObject: dict(xobjects), ...(Object.keys(properties).length ? { Properties: dict(properties) } : {}) });
             const raw = model.resolve(entries.Contents);
-            const originals = Array.isArray(raw) ? raw : entries.Contents !== undefined && raw !== null ? [entries.Contents] : [];
+            const originals = isList(raw) ? raw : entries.Contents !== undefined && raw !== null ? [entries.Contents] : [];
             const previous = originals.filter(value => value != null).map(value => {
                 if (!isPdfStream(value)) return value;
                 const ref = nextRef(); put(ref, value); return ref;

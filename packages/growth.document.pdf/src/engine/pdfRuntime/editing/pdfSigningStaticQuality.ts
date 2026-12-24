@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { type as osType } from 'node:os';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { writePdfWithFullCrossReference } from '@mokrew/document/pdf/document/pdfIncrementalUpdate';
@@ -30,7 +31,7 @@ function isName(value: unknown, name: string): boolean {
 }
 
 function rect(value: unknown): value is number[] {
-  return Array.isArray(value) && value.length === 4
+  return isList(value) && value.length === 4
     && value.every(item => typeof item === 'number' && Number.isFinite(item) && Math.abs(item) <= 14_400);
 }
 
@@ -66,7 +67,7 @@ function signingBuildMatches(value: unknown): boolean {
   const build = entriesOf(value, 'SigQ');
   const quality = entriesOf(build?.SigQ, 'Name R OS');
   return isName(quality?.Name, checker) && quality?.R === checkerRevision
-    && Array.isArray(quality.OS) && quality.OS.length === 1 && quality.OS[0] === osType();
+    && isList(quality.OS) && quality.OS.length === 1 && quality.OS[0] === osType();
 }
 
 // This closed-world check only accepts PDF/SigQ 1-A's static vector subset.
@@ -92,8 +93,8 @@ function checkStaticRevision(model: PdfDocumentModel, fieldRef: Ref, signatureRe
   const pages = entriesOf(take(catalog?.Pages), 'Type Count Kids');
   const form = entriesOf(take(catalog?.AcroForm), 'Fields SigFlags');
   if (!isName(catalog?.Type, 'Catalog') || !isName(pages?.Type, 'Pages')
-    || !Array.isArray(pages?.Kids) || pages.Kids.length === 0 || pages.Kids.length > 32 || pages.Count !== pages.Kids.length
-    || !Array.isArray(form?.Fields) || form.Fields.length !== 1 || !samePdfRef(form.Fields[0], fieldRef)
+    || !isList(pages?.Kids) || pages.Kids.length === 0 || pages.Kids.length > 32 || pages.Count !== pages.Kids.length
+    || !isList(form?.Fields) || form.Fields.length !== 1 || !samePdfRef(form.Fields[0], fieldRef)
     || (signatureRef ? form.SigFlags !== 3 : ![undefined, 0, 1, 3].includes(form.SigFlags as number | undefined))) return false;
 
   const widget = entriesOf(take(fieldRef), signatureRef ? 'Type Subtype FT T P Rect F V' : 'Type Subtype FT T P Rect F');
@@ -113,7 +114,7 @@ function checkStaticRevision(model: PdfDocumentModel, fieldRef: Ref, signatureRe
     if (entriesOf(stream.dict, 'Length')?.Length !== stream.data.length
       || !paintOnly(stream.data, page.MediaBox[2]!, page.MediaBox[3]!)) return false;
     if (samePdfRef(ref, widget.P as import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined)) {
-      if (!Array.isArray(page.Annots) || page.Annots.length !== 1 || !samePdfRef(page.Annots[0], fieldRef)) return false;
+      if (!isList(page.Annots) || page.Annots.length !== 1 || !samePdfRef(page.Annots[0], fieldRef)) return false;
       matchedPage = true;
     } else if (page.Annots !== undefined) return false;
   }

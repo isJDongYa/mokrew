@@ -142,7 +142,7 @@ function mountPdfPrintLayout(app: Workbench, preview: ReturnType<PrintPreviews['
     () => exportPdfPrintLayout(printTitle(),pages,signal))),'file-down');
   const partial=element('label','pdf-print-comment-switch',local(['仅输出就绪文件','Print ready files only']));
   const acceptPartial=input('','','checkbox');
-  acceptPartial.setAttribute('aria-label',partial.textContent!);
+  acceptPartial.setAttribute('aria-label',partial.textContent);
   partial.prepend(acceptPartial);
   partial.hidden=true;
   toolbar.insertBefore(partial,progress);

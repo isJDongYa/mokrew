@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { createPdfOptionalContentVisibilityContext } from '../content/pdfOptionalContentVisibility.js';
 import { applyPdfDocumentAstMutation, readPdfAstContentStream, replacePdfContentStreamAstNodes } from '../document/pdfDocumentAst.js';
 import { inspectReachablePdfValues } from '../document/pdfFullRewrite.js';
@@ -21,7 +22,7 @@ export function inspectCleanScope(model:Model, values=inspectReachablePdfValues(
     const notes=new Set<Dictionary>();
     const fields=new Set<Dictionary>();
     const roots=resolve(form?.entries?.Fields);
-    const stack=Array.isArray(roots)?[...roots]:[];
+    const stack=isList(roots)?[...roots]:[];
     for(const d of dicts){
         const type=pdfNameValue(resolve(d.entries.Subtype));
         if(type==='Widget'||d.entries.FT!==undefined) stack.push(d);
@@ -32,21 +33,21 @@ export function inspectCleanScope(model:Model, values=inspectReachablePdfValues(
         const parent=resolve(d.entries.Parent);
         if(isPdfDict(parent)&&notes.has(parent)) notes.add(d);
     }
-    let invalidField=form?.entries?.Fields!==undefined&&!Array.isArray(roots);
+    let invalidField=form?.entries?.Fields!==undefined&&!isList(roots);
     while(stack.length){
         const field=resolve(stack.pop());
         if(!isPdfDict(field)){invalidField=true;continue}
         if(fields.has(field))continue;
         fields.add(field);
         const kids=resolve(field.entries.Kids);
-        if(Array.isArray(kids))for(const child of kids)stack.push(child);
+        if(isList(kids))for(const child of kids)stack.push(child);
         else if(field.entries.Kids!==undefined)invalidField=true;
     }
     const layers=pdfDictFromValue(resolve(model.catalog.entries.OCProperties));
     const refs=resolve(layers?.entries?.OCGs);
     const context=createPdfOptionalContentVisibilityContext(model,{usage:'View'});
     const hidden=new Set<Dictionary>();
-    if(Array.isArray(refs)) for(const ref of refs) {
+    if(isList(refs)) for(const ref of refs) {
         const group=resolve(ref);
         if(isPdfDict(group)&&!context.isOptionalContentVisible(ref,undefined))hidden.add(group);
     }
@@ -64,25 +65,25 @@ export function stripHiddenSections(ast:Parameters<typeof readPdfAstContentStrea
     const model=ast.model;
     const {hidden,dicts,layers,refs}=inspectCleanScope(model);
     const config=model.resolve(layers?.entries?.D);
-    if(!Array.isArray(refs)||!isPdfDict(config)||pdfNameValue(config.entries.BaseState)==='Unchanged'||model.catalog.entries.StructTreeRoot!==undefined||
+    if(!isList(refs)||!isPdfDict(config)||pdfNameValue(config.entries.BaseState)==='Unchanged'||model.catalog.entries.StructTreeRoot!==undefined||
         refs.some(ref=>!isPdfRef(ref)||pdfNameValue(pdfDictFromValue(model.resolve(ref))?.entries.Type)!=='OCG')||
         dicts.some(d=>d.entries.OC!==undefined||pdfNameValue(d.entries.Type)==='OCMD'||
             pdfNameValue(d.entries.S)==='SetOCGState')||
         valuesHaveNestedContent(ast))throw new Error(unsafeLayers);
     const seen=new Set<string>();
-    const contentStreams=[];
+    const contentStreams: { ref: import('@mokrew/document/pdf/syntax/pdfValues').PdfRefValue; ast: import('../document/pdfDocumentContentAst.js').ContentAst }[]=[];
     for(const page of model.getPages()){
         const raw=page.dict.entries.Contents;
         if(raw===undefined) continue;
         const items=model.resolve(raw);
         const resources=pdfDictFromValue(model.resolve(page.resources));
         const properties=pdfDictFromValue(model.resolve(resources?.entries.Properties));
-        for(const ref of Array.isArray(items)?items:[raw]){
+        for(const ref of isList(items)?items:[raw]){
             if(!isPdfRef(ref)||seen.has(ref.objectNumber+':'+ref.generationNumber))throw new Error(unsafeLayers);
             seen.add(ref.objectNumber+':'+ref.generationNumber);
             const source=readPdfAstContentStream(ast,ref);
             if(!source||source.opaque||source.trailingOperandCount)throw new Error(unsafeLayers);
-            const keep=[];
+            const keep: typeof source.nodes[number][]=[];
             let removing=false, depth=0, saved=0, text=false, path=false;
             for(const node of source.nodes){
                 const {operator:op,operands}=node;

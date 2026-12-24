@@ -86,7 +86,7 @@ export function inspectPdfPrintProfile(document: PdfDocumentModel, label: string
     list.push(intent);
     byPage.set(intent.pageNumber,list);
   }
-  const missingCoverage = [];
+  const missingCoverage: string[] = [];
   const covered = new Map<string,Profile>();
   for (const { pageNumber } of pages) {
     const perPage = byPage.get(pageNumber);

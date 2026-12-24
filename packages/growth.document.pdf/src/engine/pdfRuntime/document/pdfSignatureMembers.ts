@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { isPdfName, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 
 const timestampIgnored = new Set([
@@ -24,8 +25,8 @@ export function pdfSignatureMember(entries: Record<string, unknown>, key: string
 }
 
 export function validPdfSignatureMember(entries: Record<string, unknown>, key: string, value: unknown) {
-  if (key === 'ByteRange') return Array.isArray(value) && value.length >= 2 && value.length % 2 === 0 &&
-    value.every(component => Number.isSafeInteger(component) && component >= 0);
+  if (key === 'ByteRange') return isList(value) && value.length >= 2 && value.length % 2 === 0 &&
+    value.every(component => typeof component==='number' && Number.isSafeInteger(component) && component >= 0);
   if (key === 'V' && isPdfDocumentTimestamp(entries)) return value === 0;
   if (key === 'Prop_AuthTime') return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
   return true;

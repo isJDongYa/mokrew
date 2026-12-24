@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfFormValue } from '../pdfTypes.js';
 import type { FormCommand, FormChange, FormImport } from './pdfFormEditingValues.js';
 
@@ -33,7 +34,7 @@ function inspectPdfFormImport(model: PdfDocumentModel, command: FormImport) {
     }
     const data = fdf?.fields ?? parsePdfXfdfFields(bytes,model);
     const selected=command.fieldNames;
-    if(selected!==undefined && (!Array.isArray(selected)||!selected.length||new Set(selected).size!==selected.length
+    if(selected!==undefined && (!isList(selected)||!selected.length||new Set(selected).size!==selected.length
         ||selected.some(name=>typeof name!=='string'||!data.has(name))))throw new Error('待导入字段为空、重复或已从交换文件中移除。');
     const fields = extractPdfAcroFormFields(model);
     const rows: ImportRow[] = [];
@@ -68,7 +69,7 @@ export function previewPdfFormImport(model: PdfDocumentModel, command: FormImpor
     const {format,rows,signature}=inspectPdfFormImport(model,command);
     const proposed=new Map<string, FormChange>();
     for (const row of rows) if (row.edit) proposed.set(row.name, row.edit.value);
-    let error;
+    let error: string | undefined;
     if(proposed.size)try {applyPdfStandardCalculations(model,proposed)}catch(cause){error=cause instanceof Error ? cause.message : String(cause)}
     return {format,error,...(signature?{signature}:{}),ready:!error&&rows.some(row=>row.edit) && !rows.some(row=>row.problem),
         rows:rows.map(({edit,problem,result,...row})=>({...row,result:problem ? 'invalid' : result,

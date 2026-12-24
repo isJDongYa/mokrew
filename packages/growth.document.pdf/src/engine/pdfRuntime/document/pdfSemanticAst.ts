@@ -1,3 +1,5 @@
+import { isObject, isList } from '@mokrew/contracts/field-values';
+import { type PdfPageInterpretation } from '../pdfTypes.js';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfEnvironment, PdfFormFieldSnapshot, PdfImageResourceSnapshot, PdfPathHit, PdfFormHit } from '../pdfTypes.js';
 import { unlabelledOutlines } from './pdfTextSource.js';
@@ -58,7 +60,7 @@ function fieldSummary(field:PdfFormFieldSnapshot) {
   if(!sensitiveField(field)) return field;
   const {id,ref,parentRef,childRefs,terminal,type,name,partialName,flags,maxLength}=field;
   return {id,ref,parentRef,childRefs,terminal,type,name,partialName,flags,maxLength,masked:true,
-    ...(Array.isArray(field.widgets)?{widgets:field.widgets.map(widgetSummary)}:{})};
+    ...(isList(field.widgets)?{widgets:field.widgets.map(widgetSummary)}:{})};
 }
 
 function integer(value:unknown, min:number,max:number) {
@@ -130,7 +132,7 @@ function paintOrder(object:PageObject) {
 }
 
 function validRect(rect:unknown): rect is [number, number, number, number] {
-  if (!Array.isArray(rect) || rect.length!==4) return false;
+  if (!isList(rect) || rect.length!==4) return false;
   const [x1,y1,x2,y2]: readonly unknown[]=rect;
   return typeof x1==='number' && typeof y1==='number' && typeof x2==='number' && typeof y2==='number'
     && [x1,y1,x2,y2].every(Number.isFinite) && x1<x2 && y1<y2;
@@ -193,7 +195,7 @@ function describeRun(run:Run, readOnly:boolean, details=false) {
   });
   const direct=glyphs && run.advances?.map(g=>g[0]).join('')===run.text;
   const legalOffsets=direct ? clusterOffsets(run.text,glyphs) : [];
-  const clusters=[];
+  const clusters: { start:number; end:number; text:string; glyphStart:number; glyphEnd:number; byteStart?:number; byteEnd?:number }[]=[];
   if(details && direct && glyphs) {
     let first=0;
     for (const end of legalOffsets.slice(1)) {
@@ -240,7 +242,7 @@ function pointCandidates(request:Request,page:Request,runs:Run[],annotations:Req
   const inside=(rect:readonly number[])=>x>=rect[0]! && y>=rect[1]! && x<=rect[2]! && y<=rect[3]!;
   const candidates:{kind:string;id:string;layer:string;order:number;rect:readonly number[];visible:boolean;intents:string[];subtype?:string}[]=[];
   const widgets=new Map<string,PdfFormFieldSnapshot>();
-  for(const f of fields) if(Array.isArray(f.widgets)) for(const w of f.widgets)widgets.set(w.ref??w.id,f);
+  for(const f of fields) if(isList(f.widgets)) for(const w of f.widgets)widgets.set(w.ref??w.id,f);
   for(const [order,item] of annotations.entries()){
     const rect=annotationBounds(item.rect,matrix);
     if(!rect || !inside(rect))continue;
@@ -450,7 +452,7 @@ function groups(runs:Run[], elements:Element[], tables:boolean, linesOnly=false)
   }
   for (const run of runs) {
     let parent = linesOnly ? undefined : byId.get(run.structureElementId ?? '');
-    let block,table,row;
+    let block: { id: string; role: string; } | undefined,table: string | undefined,row: string | undefined;
     for(let depth=0;parent && depth<80;depth++) {
       const role=parent.effectiveRole?.role ?? parent.type;
       if (role==='Table') table??=parent.id;
@@ -532,7 +534,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
         visible:base[group.id],printable:printable[group.id],exclusiveWith:radio.filter(r=>r.includes(group.id)).flat().filter(id=>id!==group.id)}));
     } else {
       const values=request.layerVisibility===undefined ? {} : request.layerVisibility;
-      if (!values || typeof values!=='object' || Array.isArray(values) || request.layerVisibility!==undefined && !Object.keys(values).length || Object.keys(values).length>128)
+      if (!isObject(values) || request.layerVisibility!==undefined && !Object.keys(values).length || Object.keys(values).length>128)
         throw new Error('PDF 图层选择无效');
       const visibility:Record<string,boolean>={};
       for (const [key,value] of Object.entries(values)) {
@@ -584,7 +586,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
       ? target.meta.nodeId : undefined;
     return {...item,handle:handle(item.ref),
       ...(pageId?{pageId,pageHandle:{documentId:ast.documentId,revision:ast.revision,nodeId:pageId}}:{}),
-      ...(Array.isArray(item.items)?{items:item.items.map(bookmark)}:{})};
+      ...(isList(item.items)?{items:item.items.filter(isObject).map(bookmark)}:{})};
   }
   const fixed = scope==='diagnostics' ? ast.diagnostics : scope==='outline' ? structure.outline : layerGroups;
   if (scope==='fields') {
@@ -619,7 +621,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
       const meta = {page,pageId:pageNode.meta.nodeId,label:structure.pageLabels![page-1]?.label ?? String(page)};
       const annotations = structure.pageAnnotations.get(page) ?? [];
       visited.push(page);
-      const selected=pdfPageAt(doc.pages,page)!;
+      const selected=pdfPageAt(doc.pages,page);
       const matrix=pdfPageUserSpaceTransform(selected);
       const toUser=pdfPageToUserTransform(selected);
       const rect=request.rect!==undefined && request.space==='user'
@@ -641,7 +643,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
         }
         continue;
       }
-      let result;
+      let result: PdfPageInterpretation;
       const visible=new Set<string>();
       const layerEvidence=(type:string,item:unknown)=>{
         if(!layers) return {};
@@ -676,7 +678,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
         continue;
       }
       const contents=pageNode.dict.entries.Contents;
-      const hasContents=Array.isArray(contents)||typeof contents==='string' ? contents.length>0
+      const hasContents=isList(contents)||typeof contents==='string' ? contents.length>0
         : contents!==null && typeof contents==='object';
       if (!result.textItems.length && !result.images?.length && !result.operations?.length && !annotations.length
         && !hasContents) emptyPages.push(page);
@@ -779,7 +781,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
             : type!=='image' && calls?.length ? 'nested-form-content'
             : type==='image' && !item.editTarget && !item.replacementTarget ? 'no-image-instance'
             : !source?.nodeId ? 'no-native-target' : undefined;
-          const clipEffects=[];
+          const clipEffects: Request[]=[];
           for(const clip of clips??[])if(clip.source?.nodeId){
             const {nodeId}=clip.source;
             if(!clipImpacts.has(nodeId)){
@@ -790,7 +792,8 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
                 clipImpacts.set(nodeId,{source:clip.source,readOnly:true,reason:'unbounded-or-shared-clip'});
               }
             }
-            clipEffects.push(clipImpacts.get(nodeId));
+            const effect=clipImpacts.get(nodeId);
+            if(effect)clipEffects.push(effect);
           }
           const definition=type==='image'?item.definition:undefined;
           const definitionHandle=definition ? handle(definition.objectNumber+':'+definition.generationNumber) : undefined;

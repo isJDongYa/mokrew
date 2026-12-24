@@ -1,6 +1,6 @@
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { element, icon, input } from '@mokrew/workbench/ui/elements';
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 
 type LayerEdit = { operation: 'setOptionalContentGroupVisibility'; groupId: string; visible: boolean };
@@ -18,11 +18,11 @@ export function createPdfLayers(app: Workbench, load: () => Promise<void>, save:
     const groups = new Map(list(info.groups).map(group => [text(group.id), group]));
     const config = obj(info.defaultConfig);
     const values = obj(snapshot.layerVisibility);
-    const ids = (items: unknown) => Array.isArray(items) ? items.filter((item): item is string => typeof item === 'string') : [];
+    const ids = (items: unknown) => isList(items) ? items.filter((item): item is string => typeof item === 'string') : [];
     const locked = new Set(ids(config.locked));
     const on = new Set(ids(config.on));
     const off = new Set(ids(config.off));
-    const radio = Array.isArray(config.radioButtonGroups) ? config.radioButtonGroups.map(ids) : [];
+    const radio = isList(config.radioButtonGroups) ? config.radioButtonGroups.map(ids) : [];
     const visible = (id: string) => editable ? on.has(id) || !off.has(id) && config.baseState !== 'OFF' : values[id] === true;
     const notice=element('p','pdf-layer-purpose muted',local(editable
       ? ['编辑文件中的默认图层状态。打印可见性由 PDF 设置。','Editing the saved default layer state. PDF settings determine print visibility.']

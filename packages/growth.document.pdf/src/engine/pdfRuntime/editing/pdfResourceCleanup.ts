@@ -218,7 +218,7 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
       if (bits.length===1 && streams.has(stream)) continue;
       streams.add(stream);
       if (stream.dict.entries.F!==undefined) { scope.incomplete=true; continue }
-      let decoded;
+      let decoded: ReturnType<typeof decodePdfStreamDataWithDiagnostics>;
       try { decoded=decodePdfStreamDataWithDiagnostics(stream.data,stream.dict,{limits:{maxDecodedBytes:8*1024*1024}}) }
       catch { scope.incomplete=true; continue }
       if (decoded.unsupportedFilters.length) { scope.incomplete=true; continue }
@@ -235,7 +235,7 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
   }
   function annotations(raw:unknown,scope:Scope,scan:Scan) {
     const values=resolve(raw);
-    if (!Array.isArray(values)) { if (raw!==undefined) scope.incomplete=true; return }
+    if (!isList(values)) { if (raw!==undefined) scope.incomplete=true; return }
     for (const value of values) {
       step();
       const annotation=dict(value);
@@ -272,7 +272,7 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
     // Defaults can also be used implicitly by device-color painting and by image samples.
     keepDefaults(root,scan);
     const contents=resolve(page.dict.entries.Contents);
-    if (page.dict.entries.Contents!==undefined) program(Array.isArray(contents) ? contents : [contents],root,scan,0);
+    if (page.dict.entries.Contents!==undefined) program(isList(contents) ? contents : [contents],root,scan,0);
     annotations(page.dict.entries.Annots,root,scan);
   }
 
@@ -325,7 +325,7 @@ export function createPdfResourceCleanupCopy(source:CleanupSource,signal?:AbortS
   signal?.throwIfAborted();
   // Each direct resource dictionary belongs to a page, pages node, program
   // stream or font. Indirect dictionaries are replaced at their own object.
-  const objects=[];
+  const objects: Array<import('@mokrew/document/pdf/syntax/pdfValues').PdfDocumentMutation['objects'][number]>=[];
   for (const {objectNumber,generationNumber,value} of model.objects.values()) {
     signal?.throwIfAborted();
     const owner=isPdfStream(value) ? value.dict : value;

@@ -19,7 +19,7 @@ function reaches(value: number,left: number,right: number) {
     return left-spreadTolerance<=value && value<=right+spreadTolerance;
 }
 function relation(mark: Box,box: Box) {
-    const alignedEdges=[];
+    const alignedEdges: ('left'|'bottom'|'right'|'top')[]=[];
     if(reaches(box[0],mark[0],mark[2])) alignedEdges.push('left');
     if(reaches(box[1],mark[1],mark[3])) alignedEdges.push('bottom');
     if(reaches(box[2],mark[0],mark[2])) alignedEdges.push('right');

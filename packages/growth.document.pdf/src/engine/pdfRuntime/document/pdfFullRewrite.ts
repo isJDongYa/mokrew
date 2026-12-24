@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { createLinearizedPdf } from './pdfLinearizedWriter.js';
@@ -10,7 +11,7 @@ export const omitPdfValue = Symbol('omit PDF value');
 export function inspectReachablePdfValues(model: PdfDocumentModel, references = new Set<string>()) {
     const pending = [model.trailer.entries.Root, model.trailer.entries.Info];
     const visited = new Set<object>();
-    const values = [];
+    const values: PdfValue[] = [];
     while (pending.length) {
         let value = pending.pop();
         if (isPdfRef(value)) {
@@ -22,7 +23,7 @@ export function inspectReachablePdfValues(model: PdfDocumentModel, references = 
         if (!value || typeof value !== 'object' || visited.has(value)) continue;
         visited.add(value);
         values.push(value);
-        if (Array.isArray(value)) for (const item of value) pending.push(item);
+        if (isList(value)) for (const item of value) pending.push(item);
         else if (isPdfDict(value)) for (const item of Object.values(value.entries)) pending.push(item);
         else if (isPdfStream(value)) pending.push(value.dict);
         else if (isPdfRef(value)) pending.push(value);
@@ -86,7 +87,7 @@ export function rewritePdfDocument(model: PdfDocumentModel, filter: PdfRewriteFi
         const output: Record<string, PdfValue> = {};
         for (const [key,value] of Object.entries(entries)) {
             const remapped = map(value, key);
-            if (remapped === omitPdfValue || (key === 'AF' || key === 'Annots') && Array.isArray(remapped) && !remapped.length) continue;
+            if (remapped === omitPdfValue || (key === 'AF' || key === 'Annots') && isList(remapped) && !remapped.length) continue;
             Object.defineProperty(output, key, { value:remapped, enumerable:true });
         }
         return output;
@@ -100,7 +101,7 @@ export function rewritePdfDocument(model: PdfDocumentModel, filter: PdfRewriteFi
     }
     function mapDirect(value: MappedValue, entry: string): MappedValue {
         if (value === omitPdfValue) return value;
-        if (Array.isArray(value)) return value.map(item => map(item, entry)).filter(item => item !== omitPdfValue);
+        if (isList(value)) return value.map(item => map(item, entry)).filter(item => item !== omitPdfValue);
         if (isPdfRef(value)) return map(value, entry);
         if (isPdfDict(value)) return { ...value, entries:mapEntries((value).entries) };
         if (isPdfStream(value)) {
@@ -130,6 +131,6 @@ export function rewritePdfDocument(model: PdfDocumentModel, filter: PdfRewriteFi
     if (info !== undefined && info !== omitPdfValue && info !== null && !isPdfRef(info)) throw new Error('Invalid PDF Info dictionary');
     const ids = model.resolve(model.trailer.entries.ID);
     const write=options.linearized ? createLinearizedPdf : createPdfFile;
-    const bytes = write(records, root, isPdfRef(info) ? info : undefined, model.header.version, Array.isArray(ids) && typeof ids[0] === 'string' ? ids[0] : undefined);
+    const bytes = write(records, root, isPdfRef(info) ? info : undefined, model.header.version, isList(ids) && typeof ids[0] === 'string' ? ids[0] : undefined);
     return { bytes, pages:pages.length, objects:records.length };
 }

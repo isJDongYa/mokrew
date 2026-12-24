@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { attributeValue } from '../document/pdfSignatureAsn1.js';
 import { createPrivateKey, createPublicKey, X509Certificate } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
@@ -45,7 +46,7 @@ async function signingBags(input: Uint8Array, password: ArrayBuffer): Promise<Ba
     throw new Error('The PKCS #12 file has an unsupported privacy mode.');
   await safe.parseInternalValues({ safeContents: safe.safeContents.map(() => ({ password })) });
   const decoded: unknown = safe.parsedValue;
-  if (!decoded || typeof decoded !== 'object' || !('safeContents' in decoded) || !Array.isArray(decoded.safeContents))
+  if (!decoded || typeof decoded !== 'object' || !('safeContents' in decoded) || !isList(decoded.safeContents))
     throw new Error('Missing PKCS #12 safe contents.');
   const entries: readonly unknown[] = decoded.safeContents;
   return entries.flatMap((entry, index) => {

@@ -17,7 +17,7 @@ function local([x,y]:Point,matrix:readonly number[] | undefined):Point|undefined
   const inverse=invertPdfMatrix(matrix);
   if(!inverse)return;
   const [a,b,c,d,e,f]=inverse;
-  const u=a!*x+c!*y+e!,v=b!*x+d!*y+f!;
+  const u=a*x+c*y+e,v=b*x+d*y+f;
   if(Number.isFinite(u) && Number.isFinite(v))return [u,v];
 }
 

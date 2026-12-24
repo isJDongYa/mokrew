@@ -3,7 +3,7 @@ import type { CcittBitReader } from './pdfCcittTypes.js';
 import { readCcitt2DMode, readCcittRunLength, } from './pdfCcittTables.js';
 export function readCcittEol(reader: CcittBitReader) {
     const start = reader.offset;
-    let bit;
+    let bit: number | null;
     let zeroCount = 0;
     while ((bit = reader.readBit()) === 0) zeroCount += 1;
     if (bit === 1 && zeroCount >= 11) return true;
@@ -12,7 +12,7 @@ export function readCcittEol(reader: CcittBitReader) {
 }
 export function seekCcittEol(reader: CcittBitReader) {
     let zeros = 0;
-    let bit;
+    let bit: number | null;
     while ((bit = reader.readBit()) !== null) {
         if (bit === 0) zeros += 1;
         else if (zeros >= 11) {

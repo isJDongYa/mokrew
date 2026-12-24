@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 // Keep archived XDP byte streams in the native graph and inspect only their PDF envelope.
@@ -11,12 +12,12 @@ export function snapshotPdfLegacyXfa(document: PdfDocumentModel,value: PdfValue 
         const stream=pdfStructureResolvedValue(document,pointer);
         return isPdfStream(stream) ? {name,ref:pdfStructureRefKey(pointer as PdfRefValue | null) ?? undefined,storageByteLength:stream.data.length} : undefined;
     };
-    let mode;
-    let packets;
+    let mode: 'xdp' | 'packets';
+    let packets: ReturnType<typeof packet>[];
     if (isPdfStream(source)) {
         mode='xdp';
         packets=[packet('XDP',value)];
-    } else if (Array.isArray(source)) {
+    } else if (isList(source)) {
         if (source.length > 2_048) return {mode:'packets',packets:[],unavailable:'packet-limit'};
         mode='packets';
         packets=[];

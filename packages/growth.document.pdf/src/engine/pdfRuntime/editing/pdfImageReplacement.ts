@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfPageModel } from '../pdfTypes.js';
 import type { PdfStreamValue, PdfValue, PdfDictValue, PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -212,7 +213,7 @@ function retainedMask(source: PdfValue | undefined,model: PdfDocumentModel | und
         if(e.Mask || e.SMask)throw new Error('图片蒙版引用不可用。');
         return {};
     }
-    if(soft && !isPdfStream(soft) || !soft && !isPdfStream(hard) && !Array.isArray(hard))
+    if(soft && !isPdfStream(soft) || !soft && !isPdfStream(hard) && !isList(hard))
         throw new Error('无法解析图片蒙版。');
     const pixels=image.width*image.height;
     let alpha=image.kind==='png' && image.alpha?inflateSync(image.alpha,{maxOutputLength:pixels}):undefined;
@@ -221,12 +222,12 @@ function retainedMask(source: PdfValue | undefined,model: PdfDocumentModel | und
     if(!alpha && isPdfStream(soft) && !soft.dict.entries.Matte)return {SMask:e.SMask};
     if(!alpha && !soft && isPdfStream(hard))return {Mask:e.Mask};
     const context=createPdfImageEncodingContext(model.objects,undefined,undefined);
-    let opacity;
-    if(!soft && Array.isArray(hard)){
+    let opacity: ((x:number,y:number)=>number) | undefined;
+    if(!soft && isList(hard)){
         const mask=context.resolveValues!(e.Mask),dimensions=pdfImageDimensions(context,source);
         const space=resolvePdfImageColorSpace(context.colorContext,e.ColorSpace);
         const n=space && pdfColorComponentCount(space);
-        if(!dimensions || !n || !Array.isArray(mask) || mask.length!==2*n || !mask.every((v): v is number => typeof v==='number' && Number.isSafeInteger(v)))
+        if(!dimensions || !n || !isList(mask) || mask.length!==2*n || !mask.every((v): v is number => typeof v==='number' && Number.isSafeInteger(v)))
             throw new Error('颜色键蒙版与原图采样不一致。');
         const {width,height,bitsPerComponent}=dimensions;
         const size=Math.ceil(width*bitsPerComponent*n/8)*height;

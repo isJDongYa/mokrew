@@ -32,7 +32,7 @@ export function selectPdfProofProfile(document: PdfDocumentModel, pageNumber: nu
   const table=components===4 && pdfCmykLabTable(bytes);
   const convert=(values: number[],intentName: string) => table && intentName==='RelativeColorimetric' ? table(values)
     : transformPdfIccColor(environmentBonds,bytes,components,values,intentName) ?? (table ? table(values) : null);
-  if (!convert(new Array(components).fill(0),'RelativeColorimetric')) {
+  if (!convert(new Array<number>(components).fill(0),'RelativeColorimetric')) {
     throw new Error('The selected ICC profile cannot be used for this color simulation.');
   }
   return { profile, bytes, proofSpace:{ kind:'ICCBased' as const, components, range:Array.from({length:components},()=>[0,1]).flat(),

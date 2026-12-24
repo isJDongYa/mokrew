@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { writeObject, writeTrailerDict, fileIdentifiers } from '@mokrew/document/pdf/document/pdfIncrementalUpdate';
 import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -18,7 +19,7 @@ function linked(value:unknown) {
   while(pending.length){
     const next=pending.pop();
     if(isPdfRef(next))refs.push(next as Ref);
-    else if(Array.isArray(next))for(const item of next)pending.push(item);
+    else if(isList(next))for(const item of next)pending.push(item);
     else if(isPdfDict(next))for(const item of Object.values(entries(next)))pending.push(item);
     else if(isPdfStream(next))pending.push((next as {dict:unknown}).dict);
   }
@@ -32,7 +33,7 @@ function plan(objects:Body[],root:Ref) {
   const catalog=object(root);
   const tree=object(entries(catalog.value).Pages as Ref);
   const kids=entries(tree.value).Kids as Ref[];
-  if(!Array.isArray(kids)||!kids.length||kids.some(k=>!isPdfRef(k)))throw new Error('线性化要求页树完整。');
+  if(!isList(kids)||!kids.length||kids.some(k=>!isPdfRef(k)))throw new Error('线性化要求页树完整。');
   const pages=kids.map(object);
   if(new Set(pages).size!==kids.length || pages.some(p=>(entries(p.value).Type as {value?:string})?.value!=='Page'))
     throw new Error('快速 Web 查看要求每个页面都有独立的页面对象。');

@@ -232,7 +232,7 @@ function cffFontFromOpenType(data: Buffer, preferred: string) {
     const collection = data.toString('ascii',0,4)==='ttcf';
     const count = collection ? data.readUInt32BE(8) : 1;
     if (count<1 || collection && 12+count*4>data.length) return null;
-    let fallback;
+    let fallback: PdfCffFont | undefined;
     for (let index=0;index<count;index++) {
         const offset = collection ? data.readUInt32BE(12+index*4) : 0;
         const tables = readPdfSfntTables(data,offset);
@@ -244,7 +244,7 @@ function cffFontFromOpenType(data: Buffer, preferred: string) {
         const unicode = cmap && parsePdfTrueTypeCmap(cmap).unicode;
         const hhea=pdfSfntTableSlice(data,tables,'hhea');
         const hmtx=pdfSfntTableSlice(data,tables,'hmtx');
-        const count=hhea!?.length!>=36 ? hhea!.readUInt16BE(34) : 0;
+        const count=hhea!?.length>=36 ? hhea!.readUInt16BE(34) : 0;
         const face = {...font,glyphIndexForCodePoint:(code: number)=>unicode?.get(code) ?? null,
             advanceWidth(index: number) {
                 if (!Number.isInteger(index) || index<0 || !count || !hmtx || count*4>hmtx.length) return null;

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfFunctionComponentStop, PdfFunctionContext, PdfFunctionDict } from '../pdfTypes.js';
 import { pdfArrayValue as arrayValue, pdfDictFromValue as dictFromValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue as streamFromValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { evaluateCalculatorPdfFunction } from './pdfCalculatorFunction.js';
@@ -66,13 +67,13 @@ function pdfFunctionDictionary(context: PdfFunctionContext, value: import('@mokr
 }
 export function evaluatePdfShadingFunctions(context: PdfFunctionContext, value: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, inputs: number[]) {
     const resolved = resolvePdfFunctionValue(context, value);
-    if (!Array.isArray(resolved)) return evaluatePdfFunctionValue(context, resolved, inputs);
+    if (!isList(resolved)) return evaluatePdfFunctionValue(context, resolved, inputs);
     const channels = resolved.map(component => evaluatePdfFunctionValue(context, component, inputs)?.[0]);
     return channels.length && channels.every((channel):channel is number => typeof channel==='number' && Number.isFinite(channel)) ? channels : null;
 }
 export function pdfFunctionGradientComponentStops(context: PdfFunctionContext, value: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, domain = [0, 1]): PdfFunctionComponentStop[] {
     const resolved = resolvePdfFunctionValue(context, value);
-    const functions = Array.isArray(resolved) ? resolved : [resolved];
+    const functions = isList(resolved) ? resolved : [resolved];
     const [first,last] = domain;
     if(first===undefined || last===undefined)return [];
     if (!Number.isFinite(last-first)) return [];
@@ -94,7 +95,7 @@ export function pdfFunctionGradientComponentStops(context: PdfFunctionContext, v
             }
         }
     }
-    const output = [];
+    const output: PdfFunctionComponentStop[] = [];
     const sorted = [...breakpoints].sort((a,b)=>a!-b!);
     for (let segment = 0; segment < sorted.length - 1; segment += 1) {
         const left = sorted[segment]!;

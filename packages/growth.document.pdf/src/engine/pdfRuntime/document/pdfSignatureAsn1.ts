@@ -71,7 +71,7 @@ export function oneAttribute(attributes: Attribute[], kind: string) {
   return matches.length === 1 && matches[0]?.values.length === 1 ? attributeValue(matches[0]) : undefined;
 }
 
-export function certificateBinding(attribute: Attribute, certificate: Buffer) {
+export function certificateBinding(attribute: {type:string; values:readonly unknown[]}, certificate: Buffer) {
   if (attribute.values.length !== 1) return false;
   const sequence = attributeValue(attribute);
   const certificates = sequence instanceof Sequence ? sequence.valueBlock.value[0] : undefined;

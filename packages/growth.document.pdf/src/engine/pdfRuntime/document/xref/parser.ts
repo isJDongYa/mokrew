@@ -33,7 +33,7 @@ const externalXrefFilters = new Set(['ASCIIHexDecode', 'ASCII85Decode', 'FlateDe
 const predictorKeys = new Set(['Predictor', 'Colors', 'BitsPerComponent', 'Columns']);
 
 function decodeExternalXref(buffer: Buffer, dictionary: PdfDictValue, indexArray: number[], entryWidth: number, options: PdfXrefOptions, offset: number) {
-    if (!/^1\.[5-7]$/u.test(parsePdfDocumentHeader(buffer).version!)) {
+    if (!/^1\.[5-7]$/u.test(parsePdfDocumentHeader(buffer).version)) {
         throw new PdfSyntaxError('External cross-reference streams require a PDF 1.5 to 1.7 header', offset);
     }
     const { F: file, FFilter: filters, FDecodeParms: params } = dictionary.entries;
@@ -142,7 +142,7 @@ export function parseXrefStreamSection(buffer: Buffer, startOffset: number, sour
         const startObjectNumber = indexArray[indexOffset] ?? 0;
         const count = indexArray[indexOffset + 1] ?? 0;
         const end = startObjectNumber + count;
-        if (startObjectNumber < previousEnd || end > size!) {
+        if (startObjectNumber < previousEnd || end > size) {
             throw new PdfSyntaxError('PDF xref stream Index overlaps or exceeds Size', startOffset);
         }
         previousEnd = end;

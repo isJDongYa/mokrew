@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 const segments=new Intl.Segmenter('und',{granularity:'grapheme'});
 
 // The keys are untrusted PDF data. Cluster metadata is useful only for a
@@ -5,9 +6,9 @@ const segments=new Intl.Segmenter('und',{granularity:'grapheme'});
 export function pdfShapeMap(text:string,properties:Record<string,unknown>,length:number){
   const {Ranges:ranges,Advance:advance,MokrewShape:version,First:first}=properties;
   if(version!==1 || !text || text.length>4000 || !length || length>8192 ||
-    !Array.isArray(ranges) || ranges.length!==2*length || typeof advance!=='number' ||
+    !isList(ranges) || ranges.length!==2*length || typeof advance!=='number' ||
     !Number.isFinite(advance) || !(advance>0 && advance<=1e7) ||
-    !Array.isArray(first) || first.length!==2 || !first.every(k=>typeof k==='number' && Number.isFinite(k) && Math.abs(k)<=1e7))return;
+    !isList(first) || first.length!==2 || !first.every(k=>typeof k==='number' && Number.isFinite(k) && Math.abs(k)<=1e7))return;
   const [x,y]:readonly unknown[]=first;
   if(typeof x!=='number'||typeof y!=='number')return;
   const boundaries=new Set(Array.from(segments.segment(text),segment=>segment.index));

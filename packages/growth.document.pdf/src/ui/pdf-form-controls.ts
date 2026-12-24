@@ -97,7 +97,7 @@ function formControl(app: Workbench, item: Fields, set: SetValue, widget?: Field
   const control = radioValue ? input('', '', 'radio') : checkbox ? input('', '', 'checkbox') : item.type === 'Btn' || choice && !(flags & (1 << 18))
     ? element('select') : item.type === 'Tx' && (flags & (1 << 12)) ? element('textarea')
       : input(name, '', dateInput ? 'date' : item.type === 'Tx' && (flags & (1 << 13)) ? 'password' : 'text');
-  let value: FormValue = Array.isArray(item.value) ? item.value.map(stringValue) : item.value === undefined ? null : stringValue(item.value);
+  let value: FormValue = isList(item.value) ? item.value.map(stringValue) : item.value === undefined ? null : stringValue(item.value);
   let confirmed = value;
   let revision = 0;
   let pending: Promise<void> | undefined;
@@ -128,7 +128,7 @@ function formControl(app: Workbench, item: Fields, set: SetValue, widget?: Field
   function showValue(next: FormValue, indexes?: number[]) {
     if (checkbox || radioValue) (control as HTMLInputElement).checked = next === (radioValue ?? checkValue);
     else if (control instanceof HTMLSelectElement) {
-      const values = new Set(Array.isArray(next) ? next : next === null ? [] : [next]);
+      const values = new Set(isList(next) ? next : next === null ? [] : [next]);
       control.selectedIndex = -1;
       const chosen = indexes && new Set(indexes);
       for (const option of control.options) {
@@ -217,7 +217,7 @@ function formControl(app: Workbench, item: Fields, set: SetValue, widget?: Field
     if (!validateDraft()) throw new Error(issue.textContent ?? 'Invalid PDF form value');
     await change(selected());
   }
-  showValue(value, duplicates && Array.isArray(item.selectedIndexes) ? item.selectedIndexes.map(Number) : undefined);
+  showValue(value, duplicates && isList(item.selectedIndexes) ? item.selectedIndexes.map(Number) : undefined);
   let valueIndexes = selectedIndexes();
   let confirmedIndexes = valueIndexes;
   // The DOM can represent an unset value as an empty string and unselected
@@ -311,7 +311,7 @@ export function pdfPageFormWidget(app: Workbench, field: Fields, widget: Fields,
   const frame = element('div', 'pdf-page-widget');
   frame.dataset.pdfWidget = stringValue(widget.id);
   const label=stringValue(field.alternateName) || name;
-  const widgets=Array.isArray(field.widgets) ? field.widgets : [];
+  const widgets=isList(field.widgets) ? field.widgets : [];
   const shared=widgets.length>1 ? officeLabel(app, ['共用 '+widgets.length+' 处控件', 'Shared by '+widgets.length+' widgets']) : '';
   frame.title = shared ? label+' · '+shared : label;
   frame.toggleAttribute('data-readonly', control.disabled);

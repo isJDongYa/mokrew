@@ -106,7 +106,7 @@ export function pdfAnnotationVertexHandles(vertices:Point[], options: {
         x:Math.max(left,Math.min(right,initial.x+nextPoint.x-first.x)),
         y:Math.max(bottom,Math.min(top,initial.y+nextPoint.y-first.y)),
       };
-      if (next.altKey && options.snap) draft[index]=options.snap(draft[index]!);
+      if (next.altKey && options.snap) draft[index]=options.snap(draft[index]);
       paint(draft,true);
     }
     grip.setPointerCapture(event.pointerId);

@@ -57,7 +57,7 @@ export function openPdfTextStyleMenu(app:Workbench,anchor:HTMLElement,options:{l
     if (!value || value===options.current) return;
     const controller=request=new AbortController();
     timer=window.setTimeout(()=>{
-      void options.preview(value,controller.signal).catch(error=>{
+      void options.preview(value,controller.signal).catch((error: unknown) =>{
         if (!controller.signal.aborted) report.textContent=error instanceof Error ? error.message : String(error);
       });
     },110);

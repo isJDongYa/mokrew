@@ -94,7 +94,7 @@ export function planPdfContentTransform(model:PdfDocumentModel,command:Transform
   // Surround the existing stream sequence with authored AST nodes. No other
   // page sharing these streams sees this transform, even before the first save.
   if(entries.Contents!==undefined && entries.Contents!==null) {
-    const contents=Array.isArray(resolve(entries.Contents))?array(entries.Contents):[entries.Contents];
+    const contents=isList(resolve(entries.Contents))?array(entries.Contents):[entries.Contents];
     let depth=0;
     for(const r of contents) {
       const v=resolve(r);
@@ -127,7 +127,7 @@ export function planPdfContentTransform(model:PdfDocumentModel,command:Transform
     add(dict(value)?value.entries.D:value);
   }
   const scan=(v:unknown)=>{
-    if(Array.isArray(v)) { for(const element of v) scan(element);return; }
+    if(isList(v)) { for(const element of v) scan(element);return; }
     if(!dict(v)) return;
     const e=v.entries;
     if(e.Dest!==undefined) add(e.Dest);
@@ -137,7 +137,7 @@ export function planPdfContentTransform(model:PdfDocumentModel,command:Transform
   };
   for(const {value} of model.objects.values()) scan(value);
   function map(v:PdfValue):PdfValue {
-    if(Array.isArray(v)) {
+    if(isList(v)) {
       if(explicit.has(v)) {
         const fit=pdfNameValue(resolve(v[1]));
         if(fit==='Fit'||fit==='FitB') return v;

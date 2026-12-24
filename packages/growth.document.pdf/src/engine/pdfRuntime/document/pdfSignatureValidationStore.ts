@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { cmsContent } from './pdfSignatureAsn1.js';
 import { describePdfDate } from '../syntax/pdfDate.js';
 import { createHash } from 'node:crypto';
@@ -96,7 +97,7 @@ export function readPdfValidationStore(document: PdfDocumentModel, signal?: Pick
   const list = (kind: MaterialKind, value: unknown) => {
     if (value === undefined) return [];
     const entries = document.resolve(value);
-    if (!Array.isArray(entries)) { faults.malformed++; return [] }
+    if (!isList(entries)) { faults.malformed++; return [] }
     if (entries.length > maxEntries) faults.limited = true;
     const values = new Map<string, Material>();
     for (const entry of entries.slice(0, maxEntries)) {

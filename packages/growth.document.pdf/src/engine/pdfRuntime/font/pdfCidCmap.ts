@@ -19,7 +19,7 @@ function codeRange(low: string | undefined,high: string | undefined) {
     return min<=max ? { bytes:first.length/2,min,max } : null;
 }
 export function pdfCmapCodeSpaces(text: string) {
-    const spaces=[];
+    const spaces: { bytes: number; min: number; max: number; }[]=[];
     for(const block of text.matchAll(/begincodespacerange\b([\s\S]*?)\bendcodespacerange/gu)){
         const values=Array.from(block[1]!.matchAll(hexPair),token=>token[1]);
         for(let i=0; i+1<values.length; i+=2){
@@ -40,7 +40,7 @@ export function readPdfCmapCode(spaces: ReturnType<typeof pdfCmapCodeSpaces>,byt
     return null;
 }
 function inlineCmap(text: string) {
-    const mappings=[];
+    const mappings: { cid: number; increment: boolean; notdef: boolean; bytes: number; min: number; max: number; }[]=[];
     for(const block of text.matchAll(/begin(cidchar|cidrange|notdefchar|notdefrange)\b([\s\S]*?)\bend\1/gu)){
         const kind=block[1]!;
         const isRange=kind.endsWith('range');

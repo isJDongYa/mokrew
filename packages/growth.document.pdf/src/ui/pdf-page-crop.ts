@@ -230,7 +230,7 @@ export function showPdfPageCrop(options: {
     event.preventDefault();
     if (apply.disabled) return;
     applying = apply.disabled = true;
-    void options.apply(pages(),[...box]).then(()=>owner.abort(),error=>{
+    void options.apply(pages(),[...box]).then(()=>owner.abort(), (error: unknown) => {
       if (signal.aborted) return;
       applying = false;
       apply.disabled = false;

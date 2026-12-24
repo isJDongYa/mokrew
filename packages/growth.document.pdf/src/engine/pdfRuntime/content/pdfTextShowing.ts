@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type {
   PdfDecodedGlyph, PdfDecodedTextRun, PdfFontDefinition, PdfGlyphPathCommand, PdfMatrix,
   PdfTextItemSnapshot, PdfTextShowingContext, PdfTextTrace, PdfTextState,
@@ -180,7 +181,7 @@ function appendPdfTextItem(context: PdfTextShowingContext, rawText: string, text
     if (font.subtype === 'Type3') {
         const type3 = hasVisibleGlyphs ? context.appendType3Glyphs(font, decoded, glyphHits) : null;
         if ((type3)?.handled) {
-            glyphOutlineStatus = type3!.painted ? 'rendered' : 'not-painted';
+            glyphOutlineStatus = type3.painted ? 'rendered' : 'not-painted';
         }
         else if (!hasVisibleGlyphs || paintOutlines()) {
             glyphOutlineStatus = 'rendered';
@@ -218,7 +219,7 @@ function appendPdfTextItem(context: PdfTextShowingContext, rawText: string, text
 function verticalGlyphSelection([a,b,c,d,x,y]: [number, number, number, number, number, number], glyphs: PdfDecodedGlyph[], size: number, ascent: number, descent: number) {
     let position = 0;
     let offset = 0;
-    const bounds = [];
+    const bounds: { start: number; end: number; points: number[]; }[] = [];
     for (const glyph of glyphs) {
         const [left,origin] = glyph.origin ?? [0,0];
         const high = position + origin + Math.max(0,ascent)*Math.abs(size)/1000;
@@ -265,7 +266,7 @@ export function applyPdfTextShowingOperator(context: PdfTextShowingContext, oper
     }
     if (operator === 'TJ') {
         const array = operands[operands.length - 1];
-        if (Array.isArray(array)) {
+        if (isList(array)) {
             let textOperandIndex = 0;
             for (const entry of array) {
                 if (typeof entry === 'string') {

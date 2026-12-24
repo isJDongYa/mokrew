@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDictValue as Dict, PdfStreamValue as Stream, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createHash } from 'node:crypto';
@@ -83,15 +84,15 @@ function paintResources(document:PdfDocumentModel){
   function space(raw:PdfValue|undefined,pool:Dict,depth=0):Space {
     if (depth>8) return {family:'Unresolved'};
     const value=resolve(raw);
-    const name=asName(Array.isArray(value)?resolve(value[0]):value) ?? '';
+    const name=asName(isList(value)?resolve(value[0]):value) ?? '';
     const family=deviceNames.get(name) ?? name;
-    if (Array.isArray(value)){
+    if (isList(value)){
       if (family==='Indexed' || family==='Pattern' && value.length>1)
         return {...space(value[1],pool,depth+1),named:family};
       if (family==='ICCBased') return {family,profile:profile(value[1])};
       if (family==='Separation' || family==='DeviceN'){
         const colors=resolve(value[1]);
-        const inks=(Array.isArray(colors)?colors:[colors]).map(n=>asName(resolve(n))??'');
+        const inks=(isList(colors)?colors:[colors]).map(n=>asName(resolve(n))??'');
         const alternate=space(value[2],pool,depth+1);
         return {family,inks,alternate:alternate.family,...(alternate.profile&&{profile:alternate.profile})};
       }
@@ -138,7 +139,13 @@ export function inspectPdfPrintContent(document:PdfDocumentModel,edition:string,
   const {refs,streams,resolve,fields,profile,space}=paintResources(document);
   const legacy=base==='PDF/X-1a' || base==='PDF/X-1';
   const violations:string[]=[], dependencies:string[]=[], unmapped:string[]=[], boxes:string[]=[], misaligned:string[]=[];
-  const pageReports=[];
+  const pageReports: {
+    page:number; target?:string; paints:(PaintSource & {color:Space;problems:string[]})[];
+    references:(PaintSource & {file?:string;embedded:boolean;targetPage?:PdfValue})[];
+    incomplete:boolean; transparency:ReturnType<typeof inspectPdfPageTransparency>;
+    mediaBox:number[]; cropBox:number[]; trimBox?:number[]; artBox?:number[]; bleedBox?:number[];
+    marks:ReturnType<typeof pdfPrinterMarkDetails>[];
+  }[]=[];
   const byPage=new Map(targets.flatMap(t=>t.pages.map(p=>[p,t] as const)));
   const details=intents.map(intent=>{
     const ref=intent.destinationOutputProfile?.ref;
@@ -158,8 +165,8 @@ export function inspectPdfPrintContent(document:PdfDocumentModel,edition:string,
     if (trim===art || !boundary || !bleed || !inside(boundary,bleed) || !inside(bleed,page.cropBox)
         || !inside(page.cropBox,page.mediaBox)) boxes.push(String(n));
     const annotations=resolve(page.dict.entries.Annots);
-    const marks=[];
-    for(const annotation of Array.isArray(annotations)?annotations:[]){
+    const marks: ReturnType<typeof pdfPrinterMarkDetails>[]=[];
+    for(const annotation of isList(annotations)?annotations:[]){
       const entry=fields(annotation);
       if (asName(resolve(entry.Subtype))!=='PrinterMark' || !(Number(resolve(entry.F))&4)) continue;
       const resolved=resolve(annotation);

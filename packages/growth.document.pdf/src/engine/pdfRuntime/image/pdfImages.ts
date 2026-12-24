@@ -50,10 +50,10 @@ export function resolvePdfImageMask(context: PdfImageContext, stream: PdfImageSt
     const jpxMask = jpxImage && decodeJpxStencil(jpxImage, width, height);
     if (jpxImage && !jpxMask) return null;
     const data = jpxMask ? jpxMask.data : context.decodeStream(stream);
-    if (data.length < Math.ceil(width!/8)*height!) return null;
+    if (data.length < Math.ceil(width/8)*height) return null;
     return {
-        width:width!,
-        height:height!,
+        width:width,
+        height:height,
         opaqueBit: imageMaskOpaqueBit(context.resolveValues!(stream.dict.entries.Decode)),
         data,
         ...(jpxMask?.alpha ? {softMask:{width, height, interpolate:read('Interpolate')===true,

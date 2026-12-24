@@ -43,7 +43,7 @@ function describeTable(id:string, group:Cell[], objects:Obstacle[],locked:boolea
     return {cell,frame:backing?.rect??source,backing:backing?.occurrenceId,precise,target};
   });
   function edges(count:number,vertical:boolean){
-    const values=[];
+    const values: number[]=[];
     for(let i=0;i<=count;i++){
       const left:number[]=[],right:number[]=[];
       for(const {cell,frame,precise} of candidates){
@@ -95,7 +95,7 @@ export function pdfTableBoundaryReview(ast:Ast,page:unknown,options:Options){
     groups.get(cell.table)!.push(cell);
   }
   const warnings=(table.tableWarnings??[]).map(row=>String((row as {code:string}).code));
-  const tables=[];
+  const tables: NonNullable<ReturnType<typeof describeTable>>[]=[];
   for(const [id,cells] of groups) {
     const described=describeTable(id,cells,objects,!!options.readOnly||!!warnings.length);
     if(described)tables.push(described);
@@ -126,7 +126,7 @@ export function planPdfTableColumns(review:ReturnType<typeof pdfTableBoundaryRev
       ||edges[0]!==table.xs[0]||edges.at(-1)!==table.xs.at(-1)
       ||!separated(edges))
     throw new Error('只能调整具有独立原生色块的标记表格内部列宽。');
-  const commands=[];
+  const commands: import('../pdfTypes.js').Pdf2DocumentEditCommand[]=[];
   for(const cell of table.cells){
     const i=cell.column-1,j=i+cell.columnSpan;
     const dx=edgeAt(edges,i)-edgeAt(table.xs,i),dr=edgeAt(edges,j)-edgeAt(table.xs,j);

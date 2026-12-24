@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import {countPdfSignatures} from './pdfSignatureEditingPolicy.js';
 import {extractPdfAcroFormFields} from '../document/pdfAcroformStructure.js';
 import {createPdfAnnotationSnapshot} from '../document/pdfAnnotationStructure.js';
@@ -22,7 +23,7 @@ export function pdfFinalizationInventory(ast:Ast,signal?:AbortSignal){
       selectable:!signed&&field.type!=='Sig'&&!!widgets.length&&widgets.every(w=>w.ref&&w.pageNumber)&&
         !(field.type==='Tx'&&((field.flags??0)&8192))};
   });
-  const annotations=[];
+  const annotations: { id:string; page:number; subtype:string; locked:boolean; selectable:boolean }[]=[];
   for(const page of model.getPages()){
     signal?.throwIfAborted();
     let at=0;
@@ -42,7 +43,7 @@ export function pdfFinalizationInventory(ast:Ast,signal?:AbortSignal){
 
 function selection(raw:unknown,allowed:{id:string;selectable:boolean}[]){
   const available=new Set(allowed.filter(item=>item.selectable).map(item=>item.id));
-  if(!Array.isArray(raw)||raw.length>1000||new Set(raw).size!==raw.length||
+  if(!isList(raw)||raw.length>1000||new Set(raw).size!==raw.length||
       raw.some(id=>typeof id!=='string'||!available.has(id)))throw new Error('选择中含不可固化或已失效的对象。');
   return raw as string[];
 }

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfMatrix, PdfTextState } from '../pdfTypes.js';
 import type { PdfDictValue, PdfPageModel, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -33,7 +34,7 @@ function glyphSource(model: PdfDocumentModel, font: PdfDictValue, code: number, 
     const encoding = model.resolve(font.entries.Encoding);
     const mapping = isPdfDict(encoding) && model.resolve(encoding.entries.Differences);
     const procedures = model.resolve(font.entries.CharProcs);
-    if (font.entries.FirstChar !== 1 || !Array.isArray(widths) || !Array.isArray(mapping) || mapping[0] !== 1) throw invalidOcr();
+    if (font.entries.FirstChar !== 1 || !isList(widths) || !isList(mapping) || mapping[0] !== 1) throw invalidOcr();
     const name = pdfNameValue(mapping[code]);
     const width = widths[code-1];
     const stream = name && isPdfDict(procedures) && model.resolve(procedures.entries[name]);
@@ -93,11 +94,11 @@ export function verifyNativePdfOcrBounds(model: PdfDocumentModel, page: PdfPageM
         match(boxPolygon([x,y,x+width,y+height]).map(p => point(matrix,p)));
     }
     const names = privateValue(entries,'MokrewOCRFonts');
-    const fontNames = new Set(Array.isArray(names) ? names.filter(isPdfName).map(font=>font.value) : []);
+    const fontNames = new Set(isList(names) ? names.filter(isPdfName).map(font=>font.value) : []);
     const fonts = model.resolve(page.resources?.entries.Font);
     const cache = new Map<PdfStreamValue,GlyphGeometry>();
     let cursor = 0;
-    let lineHeight;
+    let lineHeight: number | undefined;
     for (let i=nodes.findIndex(node => node.operator === 'Tf'); nodes[i]?.operator === 'Tf'; i+=2) {
         const set=nodes[i], show=nodes[i+1];
         if(!set || !show || set.operands.length!==2 || show.operands.length!==1) throw invalidOcr();
@@ -108,7 +109,7 @@ export function verifyNativePdfOcrBounds(model: PdfDocumentModel, page: PdfPageM
         if (!isPdfDict(font)) throw invalidOcr();
         const matrix=font.entries.FontMatrix;
         if (privateValue(font.entries, 'MokrewOCRFont') !== true || pdfNameValue(font.entries.Subtype) !== 'Type3'
-            || !Array.isArray(matrix) || matrix.length !== 6 || matrix.some((n,i) => n !== (i === 0 || i === 3 ? .001 : 0))) throw invalidOcr();
+            || !isList(matrix) || matrix.length !== 6 || matrix.some((n,i) => n !== (i === 0 || i === 3 ? .001 : 0))) throw invalidOcr();
         if (lineHeight !== undefined && lineHeight !== size) throw invalidOcr();
         lineHeight = size;
         const horizontal = size * scale / 100;

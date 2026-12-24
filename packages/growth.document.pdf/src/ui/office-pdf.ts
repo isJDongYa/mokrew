@@ -1,4 +1,5 @@
-import { isList, isObject } from '@mokrew/contracts/field-values';
+import { isMatrix } from '@mokrew/contracts/pdf-values';
+import { numbers, isList, isObject } from '@mokrew/contracts/field-values';
 import { pdfOfficeTargets } from './pdf-batch-output.js';
 import {markPdfHelp} from './pdf-local-help.js';
 import type { PdfSelection } from './pdf-selection.js';
@@ -59,7 +60,7 @@ const imageAlignment: readonly OfficeOption[] = [
 
 function placeAlignedImage(image: Fields, placement: Fields, crop: Fields, width:number, height:number, rotation: number, alignment: string): Fields | undefined {
   const matrix: unknown = image.transform;
-  if (!Array.isArray(matrix) || matrix.length !== 6 || !matrix.every(Number.isFinite)) return;
+  if (!isList(matrix) || matrix.length !== 6 || !matrix.every(Number.isFinite)) return;
   const [a, b, c, d, e, f] = matrix as [number, number, number, number, number, number];
   const determinant = a * d - b * c;
   if (!determinant) return;
@@ -96,7 +97,7 @@ export const pdfFieldOptions = (value: Fields): OfficeOption[] => {
       || value.value === undefined || value.value === 'Off';
     return [...new Set([...(mayClear ? ['Off'] : []), ...states])].map(key => [key, [key === 'Off' ? '关闭' : key, key]]);
   }
-  return (Array.isArray(value.options) ? value.options : []).map(choice => {
+  return (isList(value.options) ? value.options : []).map(choice => {
     const selected = typeof choice === 'string' ? choice : stringValue(object(choice).exportValue ?? object(choice).value ?? object(choice).display);
     const label = typeof choice === 'string' ? choice : stringValue(object(choice).displayValue ?? object(choice).label) || selected;
     return [selected, [label, label]];
@@ -211,8 +212,8 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const size = records(snapshot.pageSizes)[pageNumber - 1] ?? {};
   const pageWidth = numeric(size.width) || 612;
   const pageHeight = numeric(size.height) || 792;
-  const mediaBox = Array.isArray(size.mediaBox) ? size.mediaBox as number[] : [0, 0, pageWidth, pageHeight];
-  const cropBox = Array.isArray(size.cropBox) ? size.cropBox as number[] : mediaBox;
+  const mediaBox = isList(size.mediaBox) ? size.mediaBox as number[] : [0, 0, pageWidth, pageHeight];
+  const cropBox = isList(size.cropBox) ? size.cropBox as number[] : mediaBox;
   const defaultPoint = target.point ?? { x: cropBox[0]! + 28, y: cropBox[3]! - 44 };
   const box = target.box ?? { ...defaultPoint, width: 128, height: 30 };
   const field = (id: string, label: Caption, value = '', type = 'text', options?: readonly OfficeOption[]) => ({ id, label, value, type, options });
@@ -332,7 +333,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
           dy:(x*Math.sin(turn)+y*Math.cos(turn))/unit}));
       } else {
         const matrix=item.value.transform;
-        if (!Array.isArray(matrix) || matrix.length!==6 || !matrix.every(Number.isFinite)) return;
+        if (!isMatrix(matrix)) return;
         const [a,b,c,d]=matrix,det=a*d-b*c;
         if (!det) return;
         const placement=object(item.value.editablePlacement);
@@ -490,7 +491,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         if(!groups.has(id))groups.set(id,[]);
         groups.get(id)!.push(item);
       }
-      if(!groups.size||Array.isArray(result.ambiguous)&&result.ambiguous.length){
+      if(!groups.size||isList(result.ambiguous)&&result.ambiguous.length){
         tools.app.alert(tools.label(['未找到可唯一定位的文字水印组。','Cannot identify unique text watermark groups.']));
         return;
       }
@@ -752,7 +753,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     summary('size',['字号','Size'],styles.map(({text})=>text.fontSize ? Number(numeric(text.fontSize).toFixed(2))+' pt' : ''));
     summary('color',['字色','Color'],styles.map(({appearance})=>{
       const color=appearance.color;
-      return Array.isArray(color) && color.length===3 && color.every(Number.isFinite)
+      return numbers(color) && color.length===3
         ? '#'+color.map(channel=>Math.round(Math.max(0,Math.min(1,channel))*255).toString(16).padStart(2,'0')).join('').toUpperCase() : '';
     }));
     for (const [key,caption] of [['bold',['粗体','Bold']],['italic',['斜体','Italic']]] as const) {
@@ -987,7 +988,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     const rotation=numeric(size.rotation);
     const point=(x:number,y:number) => {
       const [u,v] = rotation===90 ? [y,x] : rotation===180 ? [1-x,y] : rotation===270 ? [1-y,1-x] : [x,1-y];
-      return [left+u!*(right-left),bottom+v!*(top-bottom)] as const;
+      return [left+u*(right-left),bottom+v*(top-bottom)] as const;
     };
     const copies=Array.from({length:count-1},(_,index)=>action('duplicatePage',{position:pageNumber+index+1,preserveSourceLabel:true}));
     const regions=Array.from({length:count},(_,index)=>{
@@ -1266,7 +1267,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         const title = stringValue(object(part.metadata).Batch ?? part.levelName) || partNumber;
         return [field(index + '.start', ['起始页 · ' + title, 'Start page · ' + title], stringValue(part.pageStart), 'number'),
           field(index + '.end', ['结束页 · ' + title, 'End page · ' + title], stringValue(part.pageEnd), 'number')];
-      }), Array.isArray(documentParts.issues) && documentParts.issues.length === 0
+      }), isList(documentParts.issues) && documentParts.issues.length === 0
         ? values => ({ operation: 'setDocumentPartRanges', ranges: partLeaves.map((part, index) => ({ id: part.id,
           start: Number(values[index + '.start']), end: Number(values[index + '.end']),
         })) }) : undefined) : undefined),

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfEnvironment } from './pdfTypes.js';
 import type {
@@ -66,7 +67,7 @@ function createDocumentSnapshot(filePath: string, document: RenderDocument, opti
            || (pageLimit!==undefined && page.pageNumber>pageOffset+pageLimit)) return page;
         const rect=page[printBox];
         if(!['mediaBox','bleedBox','trimBox','artBox'].includes(printBox) || options.layers?.usage!=='Print' ||
-            !Array.isArray(rect) || rect.length!==4 || !rect.every(Number.isFinite)
+            !isList(rect) || rect.length!==4 || !rect.every(Number.isFinite)
             || rect[0]!>=rect[2]! || rect[1]!>=rect[3]!) throw new Error('无效的 PDF 打印区域');
         return {...page,cropBox:rect};
     };
@@ -337,7 +338,7 @@ class ParsedPdfPreviewDocumentSource {
         };
     }
     readTextPages(query?: string, pageNumbers?: unknown, unreadable?: number[], search?: { truncated:boolean; signal?:AbortSignal; remaining?:number; matchCase?:boolean; wholeWord?:boolean }) {
-        const validSelection=(input:unknown):input is number[]=>Array.isArray(input) && input.length>0
+        const validSelection=(input:unknown):input is number[]=>isList(input) && input.length>0
             && input.every(page=>typeof page==='number' && Number.isSafeInteger(page) && page>=1 && page<=this.document.pages.length);
         if (pageNumbers !== undefined && !validSelection(pageNumbers)) {
             throw new RangeError('PDF text export requires a valid page selection');
@@ -349,10 +350,10 @@ class ParsedPdfPreviewDocumentSource {
             .map(term=>term.replace(/[.*+?^${}()|[\]\\]/gu,'\\$&')).join('\\s+') : undefined;
         const pattern = source ? new RegExp(search?.wholeWord
             ? '(?<![\\p{L}\\p{N}\\p{M}_])'+source+'(?![\\p{L}\\p{N}\\p{M}_])' : source,search?.matchCase ? 'gu' : 'giu') : undefined;
-        const text = [];
+        const text: ({page:number; text:string; source?:'mixed'|'ocr'} | ({ page:number } & ReturnType<typeof searchPdfPageText>['hits'][number]))[] = [];
         for (const page of selected) {
             search?.signal?.throwIfAborted();
-            let interpreted;
+            let interpreted: ReturnType<typeof interpretPdfPage>;
             try {
                 interpreted = interpretPdfPage(this.filePath, this.document, page, this.glyphResources, this.options.environmentBonds, this.options.layers);
                 if (interpreted.unreadableContent) throw new Error(interpreted.unreadableContent);
@@ -406,7 +407,7 @@ class ParsedPdfPreviewDocumentSource {
         const { data } = resolvePdfStreamStorage(objects,stream);
         const context = createPdfImageEncodingContext(objects,this.options.environmentBonds);
         const filter = context.imageFilters!(stream.dict);
-        const finalFilter = nameValue(Array.isArray(filter) ? filter.at(-1) : filter) ?? '';
+        const finalFilter = nameValue(isList(filter) ? filter.at(-1) : filter) ?? '';
         const encoding = canonicalPdfStreamFilterName(finalFilter);
         const storedBytes = data.byteLength;
         // JPEG alone cannot carry a separate PDF mask. Reconstruct the
@@ -416,7 +417,7 @@ class ParsedPdfPreviewDocumentSource {
             return { ...await this.readImageResourceBuffer(resourceId), storedBytes };
         }
 
-        const buffer = Array.isArray(filter) && filter.length > 1
+        const buffer = isList(filter) && filter.length > 1
             ? context.decodeStream(stream,{withoutLastFilter:true}) : data;
         const jpeg = buffer[0] === 0xff && buffer[1] === 0xd8;
         const jp2 = buffer.subarray(4, 12).toString('hex') === '6a5020200d0a870a';
@@ -483,7 +484,7 @@ function resolvePdfImageStream(document: ParsedPdfDocument, resourceId: string) 
         const page = document.pages[inline.pageNumber - 1];
         const contents = page?.dict.entries.Contents;
         const resolved = resolveValue(document.objects, contents);
-        const parts = Array.isArray(resolved) ? resolved : [contents];
+        const parts = isList(resolved) ? resolved : [contents];
         const reference = parts.find(ref => isPdfRef(ref)
             && ref.objectNumber === inline.objectNumber && ref.generationNumber === inline.generationNumber);
         const content = isPdfRef(reference) ? streamFromValue(resolveValue(document.objects, reference)) : undefined;
@@ -516,7 +517,7 @@ function readPdfImageResourceFromDocument(filePath: string, document: ParsedPdfD
         // Weak values keep ownership with the bounded resource cache or caller.
         const entries=stream.dict.entries;
         const independent=sharedImages && !inline && !resources?.entries?.ColorSpace
-            && !entries.SMask && !entries.Mask && Array.isArray(imageEncodingContext.resolve!(entries.ColorSpace));
+            && !entries.SMask && !entries.Mask && isList(imageEncodingContext.resolve!(entries.ColorSpace));
         const prior=independent && sharedImages.get(stream)?.deref();
         imageBuffer = prior ? Buffer.from(prior) : encodePdfImageStreamAsPng(imageEncodingContext, stream);
         if (independent) sharedImages.set(stream,new WeakRef(imageBuffer));

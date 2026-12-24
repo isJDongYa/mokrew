@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfSelection } from './pdf-selection.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -35,7 +36,7 @@ function pdfPictureCaption(image:Fields,label:Label):string {
 
 export function pdfRunCaption(run:Fields, label:Label):string {
   const style=(run.editorAppearance ?? {}) as Fields;
-  const color=Array.isArray(style.color) && style.color.length===3
+  const color=isList(style.color) && style.color.length===3
     ? '#'+style.color.map(c=>Math.round(Math.min(1,Math.max(0,Number(c)))*255).toString(16).padStart(2,'0')).join('').toUpperCase() : '';
   return [String(style.fontName ?? run.fontName ?? '').replace(/^[A-Z]{6}\+/u,''),
     style.bold && label(['粗体','Bold']),style.italic && label(['斜体','Italic']),

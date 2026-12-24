@@ -230,7 +230,7 @@ export function pdfTextImpact(before:Ast,after:Ast,edit:Edit,environmentBonds: P
     const compare=(old?:Mark,next?:Mark)=>{
       const same=old && next && equivalent(old,next);
       const distance=old&&next?length(old.origin,next.origin):0;
-      if(same && distance<.001 && length(old!.endPoint,next!.endPoint)<.001)return;
+      if(same && distance<.001 && length(old.endPoint,next.endPoint)<.001)return;
       const kind=!old?'insert':!next?'delete':same?'move':'replace';
       const delta=old && next ? [next.origin[0]-old.origin[0],next.origin[1]-old.origin[1]] as Point : undefined;
       if (distance>=.001) {displaced++;maxShift=Math.max(distance,maxShift)}

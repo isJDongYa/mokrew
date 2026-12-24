@@ -40,7 +40,7 @@ function softMaskAlpha(context: PdfImageEncodingContext,stream: PdfStreamValue,w
 }
 
 export function pdfStencilSoftMask(context: PdfImageEncodingContext,stream: PdfStreamValue) {
-    let mask;
+    let mask: ReturnType<typeof graySoftMask>;
     try {
         mask=graySoftMask(context,stream,16_777_216);
     } catch {

@@ -1,3 +1,4 @@
+import { numbers, isList } from '@mokrew/contracts/field-values';
 // Geometry-only preview for local glTF 2.0 and STEP polyline artwork.
 import {samplePdfGltfAnimation} from './pdfGltfAnimation.js';
 import type {PdfModelAnimation,PdfModelAnimationFrame} from './pdfModelTimeline.js';
@@ -12,11 +13,10 @@ const faceLimit = 70_000;
 const vertexLimit = 90_000;
 const nodeLimit = 8_192;
 const identity=[1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
-const object=(value: unknown): Fields => value && typeof value==='object' && !Array.isArray(value) ? value as Fields : {};
-const list=(value: unknown): unknown[] => Array.isArray(value) ? value : [];
+const object=(value: unknown): Fields => value && typeof value==='object' && !isList(value) ? value as Fields : {};
+const list=(value: unknown): unknown[] => isList(value) ? value : [];
 const index=(value: unknown,fallback=-1): number => typeof value==='number' && Number.isSafeInteger(value) && value>=0 ? value : fallback;
-const vector=(value:unknown,length:number): number[] | undefined => Array.isArray(value) && value.length===length
-  && value.every(item=>typeof item==='number' && Number.isFinite(item)) ? value : undefined;
+const vector=(value:unknown,length:number): number[] | undefined => numbers(value) && value.length===length ? value : undefined;
 
 function localMatrix(node: Fields): number[] {
   const matrix=vector(node.matrix,16);

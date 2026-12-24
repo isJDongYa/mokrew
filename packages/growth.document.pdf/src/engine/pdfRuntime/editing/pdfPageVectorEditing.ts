@@ -43,7 +43,7 @@ const pathOperators = new Set(['m', 'l', 'c', 'v', 'y', 'h', 're']);
 const paintOperators = new Set(['S', 's', 'f', 'F', 'f*', 'B', 'B*', 'b', 'b*']);
 
 function isRgb(value: unknown): value is Rgb {
-    return Array.isArray(value) && value.length === 3
+    return isList(value) && value.length === 3
         && Array.from(value).every(component => typeof component === 'number' && component >= 0 && component <= 1);
 }
 
@@ -176,7 +176,7 @@ function requirePageOwnedVector(model: PdfDocument, path: ReturnType<typeof sele
     const { page, raw, reference } = path;
     const pageKey = objectKey(page.pageRef.objectNumber, page.pageRef.generationNumber);
     const owners = new Set([pageKey]);
-    if (isPdfRef(raw) && Array.isArray(model.resolve(raw))) {
+    if (isPdfRef(raw) && isList(model.resolve(raw))) {
         const arrayKey = objectKey(raw.objectNumber, raw.generationNumber);
         if ((model.objectReferences.incoming.get(arrayKey) ?? []).every((owner) => owner.fromKey === pageKey)) owners.add(arrayKey);
     }
@@ -214,7 +214,7 @@ export function planPdfVectorOutline(model: PdfDocument, command: VectorOutline)
     const {dash,phase=0,lineCap,fillColor,fillRule}=command;
     const caps=['butt','round','square'];
     if(lineCap!==undefined&&!caps.includes(lineCap))throw new RangeError('请指定平头、圆头或方头线端。');
-    if(dash!==undefined && (!Array.isArray(dash)||dash.length>128 || dash.some(v=>!Number.isFinite(v)||v<0||v>14400)
+    if(dash!==undefined && (!isList(dash)||dash.length>128 || dash.some(v=>!Number.isFinite(v)||v<0||v>14400)
       ||dash.length>0&&!dash.some(Boolean)) || !Number.isFinite(phase)||phase<0||phase>14400)
         throw new RangeError('无效虚线长度或起始相位。');
     if(fillColor!==undefined && !isRgb(fillColor) || fillRule!==undefined && !['evenodd','nonzero'].includes(fillRule))
@@ -297,7 +297,7 @@ export function planPdfVectorVertices(model:PdfDocument,command:VectorSelection 
     const path=selectedVectorPath(model,command,clip);
     if(clip){
         const {affected}=inspectPdfClipImpact(model,command);
-        if(!Array.isArray(command.expectedAffected)||affected.length!==command.expectedAffected.length ||
+        if(!isList(command.expectedAffected)||affected.length!==command.expectedAffected.length ||
             affected.some((id,i)=>id!==command.expectedAffected![i]))
             throw new Error('请先核实剪裁影响的绘制节点 '+affected.join(', '));
     }
@@ -310,7 +310,7 @@ export function planPdfVectorVertices(model:PdfDocument,command:VectorSelection 
     // Clip edits have a separate impact contract with native operands.
     const expanded=(node:{operator:string})=>!clip && node.operator==='re';
     const {points}=command;
-    if (!Array.isArray(points) || !points.every(point=>Number.isFinite(point) && Math.abs(point)<1e10)
+    if (!isList(points) || !points.every(point=>Number.isFinite(point) && Math.abs(point)<1e10)
         || points.length!==geometry.reduce((total,node)=>total+(expanded(node)?8:node.operands.length),0)) {
         throw new TypeError('PDF path edits must preserve the number and type of vertices and control points');
     }
@@ -358,7 +358,7 @@ export function planPdfVectorMove(model:PdfDocument,command:VectorSelection & {d
 
 // Keep page-local groups as references so full rewrites and page copies can remap members.
 export function planPdfVectorGroup(model:PdfDocument,command:{kind:string;pageNumber:number;targets:VectorTarget[]}) {
-    if (!Array.isArray(command.targets) || command.targets.length<2 || command.targets.length>1000) {
+    if (!isList(command.targets) || command.targets.length<2 || command.targets.length>1000) {
         throw new RangeError('请在同一页选择至少两个独立图形。');
     }
     const paths=command.targets.map(target=>independentVectorPath(model,{pageNumber:command.pageNumber,target}));
@@ -367,7 +367,7 @@ export function planPdfVectorGroup(model:PdfDocument,command:{kind:string;pageNu
     const keys=new Set(members.map(ref=>objectKey(ref.objectNumber,ref.generationNumber)));
     if (keys.size!==members.length) throw new RangeError('不能重复组合相同的路径。');
     const existing=page.dict.entries.MokrewShapeGroups ?? [];
-    if (!Array.isArray(existing) || !existing.every(group=>Array.isArray(group) && group.every(isPdfRef))) {
+    if (!isList(existing) || !existing.every(group=>isList(group) && group.every(isPdfRef))) {
         throw new Error('此页的组合结构无法编辑。');
     }
     const included=(entry:StreamRef)=>keys.has(objectKey(entry.objectNumber,entry.generationNumber));

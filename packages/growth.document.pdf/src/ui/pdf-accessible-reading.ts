@@ -1,15 +1,15 @@
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { numeric, stringValue } from '@mokrew/contracts/field-values';
+import { isList, numeric, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 function record(value: unknown): Fields {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
+  return value && typeof value === 'object' && !isList(value) ? value as Fields : {};
 }
 function records(value: unknown): Fields[] {
-  return Array.isArray(value) ? value.map(record) : [];
+  return isList(value) ? value.map(record) : [];
 }
 
 export type PdfReadingQuality = {state:'available'|'uncertain'|'unavailable';caption:Caption};
@@ -64,7 +64,7 @@ function appendAccessibleFields(main: HTMLElement, snapshot: Fields, page: Field
       section.append(field(label,checkbox));
       continue;
     }
-    const shown=Array.isArray(item.value) ? item.value.map(stringValue).join(', ') : stringValue(item.value);
+    const shown=isList(item.value) ? item.value.map(stringValue).join(', ') : stringValue(item.value);
     const control=input(label,shown);
     control.readOnly=true;
     section.append(field(label,control));
@@ -146,7 +146,7 @@ function accessiblePage(main: HTMLElement, navigation: HTMLSelectElement, snapsh
   const localHeaders=new Map(elements.flatMap((node,index)=>typeof node.structureId==='string' ? [[node.structureId,'pdf-reading-cell-'+index]] : []));
   const scopes=new WeakMap<HTMLTableCellElement,string>();
   const pageId=stringValue(record(page.astSelection).nodeId).replace(/^pdf:page:/u,'');
-  const markedHere=new Set(records(page.markedContent).flatMap(entry=>Array.isArray(entry.elementIds) ? entry.elementIds : []));
+  const markedHere=new Set(records(page.markedContent).flatMap(entry=>isList(entry.elementIds) ? entry.elementIds : []));
   const targets:HTMLElement[]=[];
   const attributesOf=(node:Fields,owner:string)=>record(
     records(node.effectiveAttributes ?? node.attributes).findLast(attribute=>attribute.owner===owner)?.values);
@@ -218,7 +218,7 @@ function accessiblePage(main: HTMLElement, navigation: HTMLSelectElement, snapsh
       const scope=stringValue(attributes.Scope).toLowerCase();
       if (type==='th' && ['column','row','both'].includes(scope)) scopes.set(entry,scope);
       if (type==='th' && (scope==='row'||scope==='column')) entry.scope=scope==='column'?'col':'row';
-      const headers=Array.isArray(attributes.Headers) ? attributes.Headers.map(value=>localHeaders.get(stringValue(value))).filter(Boolean) : [];
+      const headers=isList(attributes.Headers) ? attributes.Headers.map(value=>localHeaders.get(stringValue(value))).filter(Boolean) : [];
       if (headers.length) entry.headers=headers.join(' ');
       const id=localHeaders.get(stringValue(node.structureId));
       if (id) entry.id=id;

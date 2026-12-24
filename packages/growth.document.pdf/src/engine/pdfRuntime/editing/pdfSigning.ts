@@ -12,7 +12,7 @@ import { requestPdfTimestamp } from './pdfTimestampAuthority.js';
 import { canAppendPdfDocumentTimestamp } from './pdfDocumentTimestamp.js';
 import { pdfSignatureCoverage } from '../document/pdfSignatureCoverage.js';
 import { pdfSignatureRefKey } from '../document/pdfSignatureDeclarations.js';
-import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfDictValue, isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 import { loadPdfSigningMaterial } from './pdfSigningIdentity.js';
 import { preparePdfSigningDraft, signingByteRangePlaceholders } from './pdfSigningDraft.js';
 import { pdfSigningPlan, signingPolicyReason, signingTrailerEntries } from './pdfSigningPolicy.js';
@@ -152,7 +152,7 @@ export async function signPdf(source: Uint8Array, pfx: Uint8Array, password: str
   const signatureRef = pdfRef(maxPdfObjectNumber(model) + 1);
   const extraSpace = request.timestampAuthority ? maxTimestampReply : 0;
   const capacity = material.chain.reduce((size, certificate) => size + certificate.toSchema().toBER(false).byteLength, 8192 + extraSpace);
-  const references = [];
+  const references: PdfDictValue[] = [];
   if (certification) references.push(transform('DocMDP', { P: permission }));
   if (field.lock) references.push(transform('FieldMDP', {
     Action: pdfName(field.lock.action), ...(field.lock.action === 'All' ? {} : { Fields: field.lock.names }),

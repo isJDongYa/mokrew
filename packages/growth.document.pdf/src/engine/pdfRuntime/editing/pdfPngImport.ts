@@ -50,7 +50,7 @@ export function decodePdfImportedPng(data: Buffer) {
     if (!Number.isSafeInteger(expectedLength) || expectedLength > MAX_PNG_DECODED_BYTES) {
         throw new RangeError(`PDF imported PNG decoded bytes must be at most ${MAX_PNG_DECODED_BYTES}`);
     }
-    let filtered;
+    let filtered: Buffer;
     try {
         filtered = zlib.inflateSync(compressed, { maxOutputLength: expectedLength });
     }
@@ -74,7 +74,7 @@ export function decodePdfImportedPng(data: Buffer) {
 }
 
 function readPngChunks(data: Buffer) {
-    const chunks = [];
+    const chunks: { type: string; data: Buffer; }[] = [];
     let offset = PNG_SIGNATURE.byteLength;
     let ended = false;
     while (offset < data.byteLength) {

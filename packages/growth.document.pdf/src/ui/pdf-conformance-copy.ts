@@ -1,5 +1,5 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, records, stringValue } from '@mokrew/contracts/field-values';
+import { isList, numeric, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -21,7 +21,7 @@ export function showPdfConformanceCopy(app:Workbench,options:Fields,source:{name
   const profileLabel=local('PDF/A 配置','PDF/A profile');
   const selector=element('select');
   selector.setAttribute('aria-label',profileLabel);
-  if(Array.isArray(options.profiles)) selector.append(...options.profiles.map(value=>new Option('PDF/A-'+value,String(value))));
+  if(isList(options.profiles)) selector.append(...options.profiles.map(value=>new Option('PDF/A-'+value,String(value))));
   label.append(element('span','',profileLabel),selector);
   const status=element('p','muted');
   status.setAttribute('role','status');

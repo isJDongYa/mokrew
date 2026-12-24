@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import type { PdfInUseObjectSource, PdfXrefSection, PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -161,7 +162,7 @@ function matchesMainXref(bytes: Buffer,section: PdfXrefSection,position: number)
 export function inspectPdfLinearization(document: PdfDocumentModel) {
     if (!document.header.span) return undefined;
     const firstOffset = skipPdfTrivia(document.originalBytes, document.header.span.endOffset);
-    let parameterKey: string | undefined, parameterSource;
+    let parameterKey: string | undefined, parameterSource: PdfInUseObjectSource | undefined;
     for (const [key, source] of document.objectSources) {
         if (source.kind !== 'in-use' || source.offset !== firstOffset) continue;
         parameterKey = key;
@@ -209,7 +210,7 @@ export function inspectPdfLinearization(document: PdfDocumentModel) {
     if (P >= N) return fail('invalid', 'P', 'Linearized first page index is outside the page tree');
     const firstPage = pages[P]?.pageRef;
     if (!firstPage || firstPage.objectNumber !== O) return fail('invalid', 'O', 'Linearized first-page object differs from the current page tree');
-    if (!Array.isArray(H) || (H.length !== 2 && H.length !== 4) || !H.every(byteCount)) {
+    if (!isList(H) || (H.length !== 2 && H.length !== 4) || !H.every(byteCount)) {
         return fail('invalid', 'H', 'Linearization requires one or two hint stream byte ranges');
     }
 

@@ -1,5 +1,5 @@
 import { button, element, field, icon, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, stringValue } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -20,7 +20,7 @@ function reviewTime(item:Fields):number {
   const parts=/^D:(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?(Z|[+-]\d{2}(?:'?\d{2})?'?)?$/u.exec(raw);
   if (!parts) return Date.parse(raw);
   const [,year,month='01',day='01',hour='00',minute='00',second='00',zone='Z']=parts;
-  const offset=zone.replaceAll("'",'').replace(/^([+-]\d{2})(\d{2})?$/u,(_,hours,minutes)=>hours+':'+(minutes ?? '00'));
+  const offset=zone.replaceAll("'",'').replace(/^([+-]\d{2})(\d{2})?$/u,(_,hours:string,minutes:string|undefined)=>hours+':'+(minutes ?? '00'));
   return Date.parse(`${year}-${month}-${day}T${hour}:${minute}:${second}${offset}`);
 }
 export function pdfReviewAnnotations(index: Fields[], author='',display?:PdfReviewDisplay): Fields[] {
@@ -301,7 +301,7 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
     if (item.inReplyToRef) row.dataset.reply = '';
     const more=button(local('批注更多操作','More annotation actions'),event=>{
       const anchor=event.currentTarget as HTMLElement;
-      const editable=selectable && Array.isArray(item.rect) && item.rect.length===4;
+      const editable=selectable && isList(item.rect) && item.rect.length===4;
       const completed=state==='Completed';
       panel.dataset.pdfReviewMenuOpen='';
       app.popups.menu(anchor,[{
@@ -318,7 +318,7 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
     more.dataset.pdfReviewMore=id;
     entry.append(row,more);
     list.append(entry);
-    if(id===selected && selectable && Array.isArray(item.rect) && item.rect.length===4) {
+    if(id===selected && selectable && isList(item.rect) && item.rect.length===4) {
       const respond=button(local('回复此批注','Reply to this annotation'),()=>reply(item,respond),undefined,'pdf-card-reply');
       list.append(respond);
     }

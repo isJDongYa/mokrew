@@ -1,3 +1,4 @@
+import { isObject, isList } from '@mokrew/contracts/field-values';
 import type { Pdf2DocumentEditCommand } from '../pdfTypes.js';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { withPdfAnnotationTimestamps } from './pdfAnnotationReviewEditing.js';
@@ -32,7 +33,7 @@ export function preparePdfDocumentCommand(command: PdfReplayCommand, { clock, mo
         validate(model, normalized);
         return normalized;
     }
-    if (!Array.isArray(command.commands) || command.commands.length === 0) {
+    if (!isList(command.commands) || command.commands.length === 0) {
         throw new RangeError('PDF document batch commands must not be empty');
     }
     if (command.commands.length > 1_000) {
@@ -61,7 +62,7 @@ export function freezePdfDocumentCommand<T extends PdfReplayCommand>(command: T)
         if (seen.has(value) || ArrayBuffer.isView(value)) continue;
         seen.add(value);
         Object.freeze(value);
-        const children: readonly unknown[] = Object.values(value);
+        const children = isList(value) ? value : isObject(value) ? Object.values(value) : [];
         for (const child of children) {
             if (child !== null && typeof child === 'object') pending.push(child);
         }

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { pdfDict, pdfName, pdfRef, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
@@ -16,8 +17,8 @@ function prepareGlyphs(source:TextSource) {
     if(output.has(char)) continue;
     const glyph=source.glyphs && Object.hasOwn(source.glyphs,char) ? source.glyphs[char] : undefined;
     if(output.size>=4096 || !glyph || !Number.isFinite(glyph.width) || glyph.width<0 || glyph.width>4000
-      || !Array.isArray(glyph.path)||glyph.path.length>2048||(segments+=glyph.path.length)>120_000
-      || glyph.path.some(segment=>!Array.isArray(segment)||!Object.hasOwn(operands,segment[0])
+      || !isList(glyph.path)||glyph.path.length>2048||(segments+=glyph.path.length)>120_000
+      || glyph.path.some(segment=>!isList(segment)||!Object.hasOwn(operands,segment[0])
         ||segment.length!==operands[segment[0]]+1||segment.slice(1).some(value=>typeof value!=='number'||!Number.isFinite(value)||Math.abs(value)>5000))
       || !glyph.path.length && !/^\s$/u.test(char)) throw new RangeError('无效的 PDF 文字字形');
     const points=glyph.path.flatMap(segment=>segment.slice(1) as number[]);
@@ -30,7 +31,7 @@ function prepareGlyphs(source:TextSource) {
 
 function cmap(chars:string[]) {
   const rows=chars.map((char,i)=>'<'+(i+1).toString(16).padStart(2,'0')+'> <'+encodePdfTextStringHex(char).slice(4)+'>');
-  const maps=[];
+  const maps: string[]=[];
   for(let from=0;from<rows.length;from+=64) {
     const group=rows.slice(from,from+64);
     maps.push(group.length+' beginbfchar\n'+group.join('\n')+'\nendbfchar');

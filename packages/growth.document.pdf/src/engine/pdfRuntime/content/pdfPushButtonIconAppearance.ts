@@ -14,7 +14,7 @@ const operands = (numbers: number[]) => numbers.map(value => Number(value.toFixe
 function paintColor(value: unknown, stroke = false) {
     const components = pdfNumberArray(value);
     const operators = stroke ? { 1: 'G', 3: 'RG', 4: 'K' } : { 1: 'g', 3: 'rg', 4: 'k' };
-    const operator = operators[components!?.length! as keyof typeof operators];
+    const operator = operators[components!?.length as keyof typeof operators];
     return operator ? operands(components!.map(value => Math.max(0, Math.min(1, value)))) + ' ' + operator : null;
 }
 

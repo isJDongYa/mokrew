@@ -38,7 +38,7 @@ export function buildPdfEncodingMaps(objects: Map<string, PdfIndirectObject>, fo
     if (!encodingDict) {
         return { unicode: encoding, glyphNames };
     }
-    let currentCode = null;
+    let currentCode: number | null = null;
     for (const entry of arrayValue(dictValue(objects, encodingDict, 'Differences'))) {
         if (typeof entry === 'number') {
             currentCode = Number.isInteger(entry) && entry >= 0 && entry <= 255 ? entry : null;

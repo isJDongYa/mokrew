@@ -33,10 +33,10 @@ export async function inspectSelectedPdfProfile(document: PdfDocumentModel, labe
             passed:mapping.unmapped.length?false:mapping.unresolved || pagesWithUnreadableContent.length?null:true,
             objects:mapping.unmapped.slice(0,40).map(g=>[g.page,g.font,g.stream,g.operatorIndex,'<'+g.code+'>'].join(' · '))});
         const intents=extractPdfOutputIntents(document).filter(intent=>intent.subtype==='GTS_PDFA1' && intent.destinationOutputProfile?.validHeader);
-        const transparent=[];
-        const unready=[];
-        const unknown=[];
-        const invalid=[],unmanaged: string[]=[];
+        const transparent: { containsTransparency: boolean | null; reasons: string[]; unresolved?: boolean | undefined; page: number; }[]=[];
+        const unready: number[]=[];
+        const unknown: number[]=[];
+        const invalid: number[]=[],unmanaged: string[]=[];
         for (const page of document.getPages()) {
             const intent=intents.find(i=>!i.pageNumber || part===4 && i.pageNumber===page.pageNumber);
             const result=inspectPdfPageTransparency(document,page,signal,(device,resource,ref)=>{
@@ -68,7 +68,7 @@ export async function inspectSelectedPdfProfile(document: PdfDocumentModel, labe
     const logical = extractPdfLogicalStructure(document);
     const elements = logical?.elements ?? [];
     const hierarchy = label === 'PDF/UA-2' ? inspectPdfStructureHierarchy(logical) : undefined;
-    let checks;
+    let checks: ReturnType<typeof pdfDeclaredProfileChecks>;
     if (label === 'PDF/UA-2') checks = pdfDeclaredProfileChecks(document,[{label}],logical,new Map());
     else {
         const invalid = elements.filter(tag => tag.effectiveRole?.cycle

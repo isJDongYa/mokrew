@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { RedactionCommand } from './pdfRedactAnnotationEditing.js';
 
@@ -89,7 +90,7 @@ export interface PdfAnnotationInputs {
 }
 
 export function finiteArray(values: unknown): values is number[] {
-    return Array.isArray(values) && values.every(value => typeof value === 'number' && Number.isFinite(value));
+    return isList(values) && values.every(value => typeof value === 'number' && Number.isFinite(value));
 }
 export function isRectangle(values: PdfValue | undefined): values is [number,number,number,number] {
     return finiteArray(values) && values.length === 4;

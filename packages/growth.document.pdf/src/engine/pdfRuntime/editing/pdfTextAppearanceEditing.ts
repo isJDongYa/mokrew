@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfFormScalar, PdfFormValue, PdfFormFieldSnapshot, PdfAnnotationSnapshot, PdfEnvironment } from '../pdfTypes.js';
 import type { ObjectWriter, PendingWriter } from './pdfCatalogWriter.js';
 import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -98,14 +99,14 @@ export function formTextAppearancePlan(model: PdfDocumentModel, field: PdfFormFi
         if (option && option.exportValue === item) return option.displayValue ?? item;
         return field.options?.find(candidate => candidate.exportValue === item)?.displayValue ?? item;
     };
-    const rawText = Array.isArray(value) ? value.map(display).join(multiSelectChoice ? '\n' : ', ') : String(display(value));
+    const rawText = isList(value) ? value.map(display).join(multiSelectChoice ? '\n' : ', ') : String(display(value));
     const text = (field.flagNames ?? []).includes('Password') ? '*'.repeat([...rawText].length) : pdfNumberAppearance(rawText,field.numberRule);
     const multiline = multiSelectChoice || ((field.flags ?? 0) & 4096) !== 0;
     const dictionary=resolvedDict(model,fontResource);
     const quadding=field.quadding??0;
     if(![0,1,2].includes(quadding)) throw new Error('表单文字对齐方式无效。');
     const advances:number[]=[];
-    let encodedLines;
+    let encodedLines: string[] | undefined;
     if (isPdfName(dictionary?.entries.Subtype) && dictionary.entries.Subtype.value==='Type0' || /[^\u0000-\u00ff]/u.test(text)) {
         if (!dictionary) throw new Error('PDF 表单字体资源缺失。');
         const font=createPdfFontDefinition(model.objects,fontName,dictionary,isPdfRef(fontResource)?fontResource:null);
@@ -129,7 +130,7 @@ export function formTextAppearancePlan(model: PdfDocumentModel, field: PdfFormFi
             {fontSize:1,charSpacing:0,wordSpacing:0,horizontalScale:100}).advance);
     }
     for (const widget of field.widgets ?? []) {
-        if (!Array.isArray(widget.rect) || widget.rect.length !== 4 || widget.rect.some((coordinate) => !Number.isFinite(coordinate))
+        if (!isList(widget.rect) || widget.rect.length !== 4 || widget.rect.some((coordinate) => !Number.isFinite(coordinate))
             || widget.rect[2] <= widget.rect[0] || widget.rect[3] <= widget.rect[1]) throw new Error(`PDF form widget requires a positive rectangle: ${field.name}`);
         if (!parseRefSnapshot(widget.ref)) throw new Error(`PDF form widget requires an editable indirect object: ${field.name}`);
     }
@@ -176,7 +177,7 @@ function replaceVariableText(model: PdfDocumentModel,source: PdfValue,program: s
     if(!isPdfStream(stream)) return;
     const entries=stream.dict.entries;
     const box=model.resolve(entries.BBox);
-    if(!Array.isArray(box)||box.length!==4||box[0]!==0||box[1]!==0||box[2]!==width||box[3]!==height) return;
+    if(!isList(box)||box.length!==4||box[0]!==0||box[1]!==0||box[2]!==width||box[3]!==height) return;
     const {nodes}=readPdfDocumentContentStreamAst(model,stream,{ref:isPdfRef(source)?source:undefined});
     const markers=nodes.flatMap((n,i)=>['BMC','BDC'].includes(n.operator) &&
         isPdfName(n.operands[0]) && n.operands[0].value==='Tx'?[i]:[]);
@@ -235,7 +236,7 @@ export function createFormTextAppearanceStream(plan: TextAppearance, widget: Wid
     const legacyBorder = hasBorderStyle ? undefined : widget.border;
     const stroke = Math.min(width, height, widget.borderStyle?.width ?? legacyBorder?.[2] ?? 1);
     const paintColor = (channels: number[], stroking = false) => `${channels.map(formatNumber).join(' ')} ${{ 1: stroking ? 'G' : 'g', 3: stroking ? 'RG' : 'rg', 4: stroking ? 'K' : 'k' }[channels.length]}`;
-    const chrome = [];
+    const chrome: string[] = [];
     if (backgroundColor && [1, 3, 4].includes(backgroundColor.length)) chrome.push(paintColor(backgroundColor), `0 0 ${formatNumber(width)} ${formatNumber(height)} re f`);
     if (stroke > 0 && borderColor && [1, 3, 4].includes(borderColor.length)) {
         const dash = hasBorderStyle ? widget.borderStyle?.style==='D' ? widget.borderStyle.dashPattern??[3] : undefined : widget.borderDash;
@@ -282,7 +283,7 @@ export function writePdfFormFieldValues({ model, environmentBonds, formValues, f
         const resetting = value === PDF_FORM_VALUE_RESET;
         const requestedValue = resetting ? field.defaultValue : value;
         if (requestedValue != null && typeof requestedValue !== 'string'
-            && (!Array.isArray(requestedValue) || !requestedValue.every(item => typeof item === 'string'))) {
+            && (!isList(requestedValue) || !requestedValue.every(item => typeof item === 'string'))) {
             throw new TypeError('Invalid PDF form default value');
         }
         const choiceSelection = field.type === 'Ch' && requestedValue != null
@@ -291,7 +292,7 @@ export function writePdfFormFieldValues({ model, environmentBonds, formValues, f
             ?? (field.type === 'Btn' ? 'Off' : field.type === 'Ch' ? [] : '');
         const button = field.type === 'Btn';
         if (button && typeof effectiveValue !== 'string') throw new TypeError('Invalid PDF button value');
-        const encodedValue = Array.isArray(effectiveValue) ? effectiveValue.map(encodeFormValue)
+        const encodedValue = isList(effectiveValue) ? effectiveValue.map(encodeFormValue)
             : button ? name(effectiveValue) : encodeFormValue(effectiveValue);
         const fieldEntries = { ...fieldObject.value.entries };
         if (requestedValue === null || resetting && requestedValue === undefined) delete fieldEntries.V;

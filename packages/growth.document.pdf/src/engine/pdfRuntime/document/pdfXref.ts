@@ -18,7 +18,7 @@ function recoverLatestXrefTable(buffer: Buffer, marker: NonNullable<ReturnType<t
     const start = Math.max(0, marker.offset - MAX_STARTXREF_DRIFT);
     const end = Math.min(marker.keywordOffset, marker.offset + MAX_STARTXREF_DRIFT + 4);
     const text = buffer.toString('latin1', start, end);
-    const candidates = [];
+    const candidates: PdfXrefSection[] = [];
     for (const match of text.matchAll(/(?:^|[\r\n])xref(?=[\t \r\n])/gu)) {
         const offset = start + match.index + match[0].lastIndexOf('xref');
         if (offset > 0 && buffer[offset - 1] !== 13 && buffer[offset - 1] !== 10) continue;
@@ -60,7 +60,7 @@ export function parsePdfCrossReference(buffer: Buffer, options: PdfXrefOptions =
         };
     }
     const sections: PdfXrefSection[] = [];
-    const repairs = [];
+    const repairs: { kind:'startxref-offset'; declaredOffset:number; recoveredOffset:number; span:typeof marker.offsetSpan }[] = [];
     const seenOffsets = new Set<number>();
     let nextOffset = marker.offset;
     let nextSource: PdfXrefSectionSource = { kind: 'startxref' };

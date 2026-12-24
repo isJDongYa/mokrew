@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 // ISO 32000-2 clause 12.7.8. Import field values from the FDF root only.
@@ -76,7 +77,7 @@ export function readPdfFdfDocument(bytes: Buffer<ArrayBuffer>,model: PdfDocument
     if (!isPdfDict(catalog) || !isPdfDict(fdf)) throw new TypeError('The FDF catalog is missing');
     if(fdf.entries.ID!==undefined){
         const rawIds = resolve(fdf.entries.ID);
-        const ids = Array.isArray(rawIds) ? rawIds.map(id => resolve(id)) : [];
+        const ids = isList(rawIds) ? rawIds.map(id => resolve(id)) : [];
         if (ids.length !== 2 || !ids.every(id => typeof id === 'string')) throw new Error('FDF 文档标识无效。');
         validatePdfExchangeIds(model,ids.map(id=>Buffer.from(id,'latin1').toString('hex')));
     }
@@ -101,30 +102,30 @@ export function readPdfFdfDocument(bytes: Buffer<ArrayBuffer>,model: PdfDocument
         const name = parent ? parent+'.'+partial : partial;
         const raw = resolve(field.entries.V);
         if (raw != null) {
-            const values = (Array.isArray(raw) ? raw : [raw]).map(text);
+            const values = (isList(raw) ? raw : [raw]).map(text);
             if (!values.every(value=>value!==undefined)) throw new TypeError('Invalid FDF form value for '+name);
             if (fields.has(name)) throw new TypeError('Duplicate FDF field '+name);
             fields.set(name,values);
         }
         const children = resolve(field.entries.Kids);
-        if (children !== undefined && !Array.isArray(children)) throw new TypeError('Invalid FDF child field array');
+        if (children !== undefined && !isList(children)) throw new TypeError('Invalid FDF child field array');
         for (const child of children ?? []) visit(child,name,depth+1);
     }
     const roots = resolve(fdf.entries.Fields);
-    if (roots !== undefined && !Array.isArray(roots)) throw new TypeError('Invalid FDF root field array');
+    if (roots !== undefined && !isList(roots)) throw new TypeError('Invalid FDF root field array');
     for (const root of roots ?? []) visit(root,'',0);
     const declared=Number(pdfNameValue(resolve(catalog.entries.Version)));
     const header=Number(bytes.toString('latin1',5,8));
     const version=Number.isFinite(declared)?Math.max(declared,header):header;
-    let signature;
+    let signature: { state:'malformed'|'unverified'; entries:ReturnType<typeof inspectPdfSignatureReference>[]; issues:{ index?:number; field:string; reason:string }[] } | undefined;
     if (catalog.entries.Sig!=null) {
         const dictionary=resolve(catalog.entries.Sig);
         const references=isPdfDict(dictionary)?resolve(dictionary.entries.Reference):undefined;
         const context={resolve,root:trailer.entries.Root,bytes,version,fdf:true};
-        const entries=Array.isArray(references)?references.slice(0,maxFields).map(pointer=>
+        const entries=isList(references)?references.slice(0,maxFields).map(pointer=>
             inspectPdfSignatureReference(context,resolve(pointer))):[];
         const issues: {index?:number; field:string; reason:string}[]=entries.flatMap((item,index)=>item.issues.map(problem=>({...problem,index})));
-        if (!entries.length || Array.isArray(references) && references.length>maxFields) issues.push({field:'Reference',reason:'count'});
+        if (!entries.length || isList(references) && references.length>maxFields) issues.push({field:'Reference',reason:'count'});
         signature={state:issues.length?'malformed':'unverified',entries,issues};
     }
     return {fields,version,signature};

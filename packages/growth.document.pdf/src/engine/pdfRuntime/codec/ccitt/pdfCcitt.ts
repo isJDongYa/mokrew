@@ -42,7 +42,7 @@ export function decodePdfCcittFaxData(data: Buffer, dict: PdfDictValue, maxOutpu
         }
         if (index >= budgetRows) throw new RangeError('PDF CCITT raster exceeds the resource budget');
         const start = reader.offset;
-        let line;
+        let line: { row: Buffer | undefined; changes: number[] };
         let damaged = false;
         try {
             const hasEol = params.k >= 0 && readCcittEol(reader);

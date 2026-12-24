@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfContentAstNode, PdfContentStreamAst } from '../pdfTypes.js';
 import { isDeepStrictEqual } from 'node:util';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -194,7 +195,7 @@ function immutableDict(value: PdfDictValue): PdfDictValue {
 
 function immutableOperand(value: PdfValue): PdfValue {
   if (!value || typeof value !== 'object') return value;
-  if (Array.isArray(value)) {
+  if (isList(value)) {
     const values = value.map(immutableOperand);
     Object.freeze(values);
     return values;
@@ -319,7 +320,7 @@ function continuedPageStreams(page:number,first:number,head:ContentAst,depth:num
     parts.push({ast,ref:ast.ref,start:length,end:length+source.decoded.length,streamIndex:index,data:source.decoded});
     length+=source.decoded.length;
     if(index===first || !source.decoded.length)continue;
-    let joined;
+    let joined: PdfContentStreamAst;
     try {
       joined=parsePdfContentStreamAst(Buffer.concat(parts.map(part=>part.data),length),depth);
     } catch(error) {

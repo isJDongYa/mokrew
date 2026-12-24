@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import { nonNativeChoices } from './pdfTextSource.js';
 import type { createPdfDocumentAst } from './pdfDocumentAst.js';
@@ -44,7 +45,7 @@ export function pdfEditHints(ast:Tree,scope:string,readOnly:boolean,fields:reado
       if (flags&128) return denied('annotation-locked');
       const anchor={annotationId:data.id,objectHandle:entry.handle};
       const actions=[choice('setAnnotationFlags',anchor,['flags'])];
-      if (Array.isArray(data.rect)&&data.rect.length===4) actions.push(choice('moveAnnotation',anchor,['x','y']));
+      if (isList(data.rect)&&data.rect.length===4) actions.push(choice('moveAnnotation',anchor,['x','y']));
       return {actions,constraints:{contentsLocked:!!(flags&512),flags}};
     }
     if (scope==='text' || scope==='text-sources') {

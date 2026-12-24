@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfDictValue, PdfValue, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { cleanPolicy, cleanScopes, inspectCleanScope, stripHiddenSections } from './pdfCleanScope.js';
@@ -48,7 +49,7 @@ function inspection(model: PdfDocumentModel) {
             payloadFiles.set(stream, files);
         }
     }
-    const groups = [];
+    const groups: AttachmentGroup[] = [];
     const seen = new Set<PdfStreamValue>();
     for (const stream of payloads) {
         if (seen.has(stream)) continue;
@@ -96,7 +97,7 @@ export function pdfCleanCopyOptions(source: Source) {
 function selectedStrings<K extends string>(value: readonly string[] | undefined, known: ReadonlySet<K>, message: string) {
     const selected = new Set<K>();
     if (value === undefined) return selected;
-    if (!Array.isArray(value)) throw new RangeError(message);
+    if (!isList(value)) throw new RangeError(message);
     const allowed: ReadonlySet<string> = known;
     const isAllowed = (key: unknown): key is K => typeof key === 'string' && allowed.has(key);
     for (const key of value) {

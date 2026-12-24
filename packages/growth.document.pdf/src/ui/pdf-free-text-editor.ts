@@ -46,7 +46,7 @@ export function createPdfFreeTextEditor(viewport:HTMLElement,signal:AbortSignal,
     const text=draft.textarea.value;
     if (text===draft.source.value) { close(draft); return }
     draft.accept.disabled=true;
-    draft.pending=Promise.resolve().then(()=>draft.source.write(text)).then(()=>close(draft)).catch(error=>{
+    draft.pending=Promise.resolve().then(()=>draft.source.write(text)).then(()=>close(draft)).catch((error: unknown) =>{
       if (signal.aborted) return;
       draft.error.textContent=error instanceof Error ? error.message : String(error);
       draft.error.hidden=false;

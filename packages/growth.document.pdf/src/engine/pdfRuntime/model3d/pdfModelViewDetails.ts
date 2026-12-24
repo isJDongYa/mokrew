@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import {usesPdfMember} from '../document/pdfFieldUse.js';
 import {createHash} from 'node:crypto';
 import {decodePdfStreamData} from '../filters/pdfFilters.js';
@@ -22,7 +23,7 @@ const compact = <T extends Record<string,unknown>>(value:T) => Object.fromEntrie
     Object.entries(value).filter(([,entry])=>entry!==undefined && entry!==null)) as T;
 const reference = (value:ReaderObject) => isPdfRef(value) ? pdfStructureRefKey(value) : undefined;
 const vector = (value:unknown):Vector3|undefined =>
-    Array.isArray(value) && value.length===3 && value.every(Number.isFinite) ? value as Vector3 : undefined;
+    isList(value) && value.length===3 && value.every(Number.isFinite) ? value as Vector3 : undefined;
 const componentColor = (value:unknown):Vector3|undefined => {
     const rgb=vector(value);
     return rgb?.every(component=>component>=0 && component<=1) ? rgb : undefined;

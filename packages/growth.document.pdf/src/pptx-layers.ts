@@ -1,10 +1,10 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { numbers, isList } from '@mokrew/contracts/field-values';
 import {record} from '@mokrew/contracts/schema';
 
 type Fields=Record<string,unknown>;
 type Label={text:string;x:number;y:number;width:number;height:number;color:string;
   fontFamily:string;fontSize:number;bold:boolean;italic:boolean};
-const rows=(list:unknown):Fields[]=>Array.isArray(list)?list.map(value=>record(value,'PDF page component')):[];
+const rows=(list:unknown):Fields[]=>isList(list)?list.map(value=>record(value,'PDF page component')):[];
 const textState=new Set(['beginText','endText','showGlyphRun','setFillColor','setStrokeColor','save','restore']);
 
 // Promote only unambiguous, visible foreground runs from the current page
@@ -13,7 +13,7 @@ const textState=new Set(['beginText','endText','showGlyphRun','setFillColor','se
 export function pdfPptxLayers(page:Fields,scale:number) {
   const items=rows(page.textItems),ops=rows(page.renderOps);
   const flat={background:page,labels:[] as Label[]};
-  const [x0,y0]=Array.isArray(page.cropBox)?page.cropBox:[0,0];
+  const [x0,y0]=isList(page.cropBox)?page.cropBox:[0,0];
   if(page.rotation || x0 || y0 || page.userUnit!==1 || rows(page.annotations).length
     || !items.length || items.length>256 || !Number.isFinite(scale) || scale<=0) return flat;
   const index=new Map<string,Fields|null>();
@@ -33,12 +33,12 @@ export function pdfPptxLayers(page:Fields,scale:number) {
     const item=index.get(key(glyphs[5],glyphs[6]));
     if(!item?.astSelection || !item.editTarget || !item.paintsVisibleInk || !item.editorAppearance
       || typeof item.text!=='string'||!item.text.trim() || /[\u0000-\u001f\ufffd]/u.test(item.text)
-      || glyphs.length<Array.from(item.text.replace(/\s/gu,'')).length*7||glyphs.length>Array.from(item.text).length*7 || !Array.isArray(item.transform)
+      || glyphs.length<Array.from(item.text.replace(/\s/gu,'')).length*7||glyphs.length>Array.from(item.text).length*7 || !isList(item.transform)
       || item.transform.slice(0,4).join(',')!=='1,0,0,1')break;
     const {text}=item;
     const {fontName,color,opacity,spacing,bold,italic}=record(item.editorAppearance,'PDF text appearance');
     if(typeof fontName!=='string'|| !fontName || /[\u0000-\u001f]/u.test(fontName) || fontName.length>128
-      || opacity!==1 || spacing || !Array.isArray(color)||color.length!==3 ||
+      || opacity!==1 || spacing || !numbers(color)||color.length!==3 ||
       color.some(n=>typeof n!=='number'||!(n>=0&&n<=1))) break;
     const x=Number(item.x),baseline=Number(item.y),width=Number(item.width),fontSize=Number(item.fontSize);
     const height=fontSize*1.3, y=Number(page.height)-baseline-fontSize;

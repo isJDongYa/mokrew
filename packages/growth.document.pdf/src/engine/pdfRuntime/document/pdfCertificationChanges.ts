@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { certifiedFillPages } from './pdfCertifiedFields.js';
 import { isDeepStrictEqual } from 'node:util';
 import { PdfObjectParser } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
@@ -57,7 +58,7 @@ function reachable(document: PdfDocumentModel, roots: unknown[], step: () => voi
       if (found.has(key)) continue;
       found.add(key);
       pending.push({ value: document.objects.get(key)?.value, annotation });
-    } else if (Array.isArray(value)) {
+    } else if (isList(value)) {
       for (const entry of value) pending.push({ value: entry, annotation });
     } else if (isPdfStream(value)) {
       pending.push({ value: (value as Stream).dict, annotation: false });
@@ -74,7 +75,7 @@ function annotationEntries(document: PdfDocumentModel, raw: unknown): { key: str
   if (raw === undefined) return [];
   const array = reference(raw);
   const items: unknown = array ? document.objects.get(array)?.value : raw;
-  if (!Array.isArray(items)) throw new Error('Invalid annotation array');
+  if (!isList(items)) throw new Error('Invalid annotation array');
   return items.map(ref => {
     const key = reference(ref);
     const resolved: unknown = key && document.objects.get(key)?.value;
@@ -169,7 +170,7 @@ function comparableTrailer(document: PdfDocumentModel) {
   const isStream = pdfNameValue(entries.Type) === 'XRef';
   for (const name of ['Size', 'Prev', 'XRefStm']) delete entries[name];
   if (isStream) for (const name of ['Type', 'W', 'Index', 'Length', 'Filter', 'DecodeParms']) delete entries[name];
-  if (Array.isArray(entries.ID) && entries.ID.length === 2) entries.ID = entries.ID.slice(0, 1);
+  if (isList(entries.ID) && entries.ID.length === 2) entries.ID = entries.ID.slice(0, 1);
   return entries;
 }
 
@@ -190,7 +191,7 @@ function isTimestampAppProvenance(value: unknown): boolean {
   const app = (entries.App as Dict).entries;
   return Object.keys(app).length === 3 && Boolean(pdfNameValue(app.Name))
     && typeof app.REx === 'string' && app.REx.length > 0 && app.REx.length <= 128
-    && Array.isArray(app.OS) && app.OS.length > 0 && app.OS.length <= 8
+    && isList(app.OS) && app.OS.length > 0 && app.OS.length <= 8
     && app.OS.every(system => typeof system === 'string' && system.length > 0 && system.length <= 128);
 }
 
@@ -213,7 +214,7 @@ function timestampOnlyChange(before: PdfDocumentModel, after: PdfDocumentModel, 
   if (typeof oldFlags !== 'number' || !Number.isSafeInteger(oldFlags) || currentFlags !== (oldFlags | 3) || !isDeepStrictEqual(oldFormOther, currentFormOther)) return false;
   const previous = oldFormRef === undefined ? [] : before.resolve(oldFields);
   const latest = after.resolve(currentFields);
-  if (!Array.isArray(previous) || !Array.isArray(latest) || latest.length !== previous.length + 1 ||
+  if (!isList(previous) || !isList(latest) || latest.length !== previous.length + 1 ||
       !isDeepStrictEqual(latest.slice(0, -1), previous)) return false;
   const fieldKey = reference(latest.at(-1));
   const field = fieldKey && after.objects.get(fieldKey)?.value;
@@ -240,7 +241,7 @@ function approvalOnlyChange(before: PdfDocumentModel, after: PdfDocumentModel, c
   if (!isPdfDict(value) || pdfNameValue(value.entries.Type) !== 'Sig') return false;
   for (const [key, item] of Object.entries(value.entries)) {
     if (key === 'ByteRange') {
-      if (!Array.isArray(item) || item.length !== 4 || !item.every(Number.isSafeInteger)) return false;
+      if (!isList(item) || item.length !== 4 || !item.every(Number.isSafeInteger)) return false;
     } else if (key === 'Type' || key === 'Filter' || key === 'SubFilter') {
       if (!pdfNameValue(item)) return false;
     } else if (!['M', 'Name', 'Reason', 'Contents', 'Location', 'ContactInfo'].includes(key) || typeof item !== 'string') {

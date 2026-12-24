@@ -17,7 +17,7 @@ export function pdfRedactionPolygons(rect: number[], coordinates: unknown): Poin
       points.push([x, y]);
     }
     const center = points.reduce(([x, y], [px, py]) => [x + px / 4, y + py / 4], [0, 0]);
-    const angle = ([x, y]: Point) => Math.atan2(y - center[1]!, x - center[0]!);
+    const angle = ([x, y]: Point) => Math.atan2(y - center[1], x - center[0]);
     // Both specification-order and Acrobat-order quadrilaterals occur in authored PDFs.
     points.sort((first, second) => angle(first) - angle(second));
     const turns = points.map(([x, y], index) => {

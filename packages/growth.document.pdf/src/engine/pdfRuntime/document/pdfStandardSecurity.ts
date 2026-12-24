@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type {
   PdfCryptFilterSnapshot, PdfStandardAuthenticationResult, PdfStandardCryptMethod, PdfStandardDecryptor,
 } from '../pdfTypes.js';
@@ -128,7 +129,7 @@ export function authenticatePdfStandardSecurity(encryptDict: PdfDictValue, fileI
     const keyLengthBytes = pdfStandardKeyLengthBytes(encryptDict, revision, cryptFilters);
     const encryptMetadata = pdfBooleanValue(encryptDict.entries.EncryptMetadata) ?? true;
     const suppliedPassword = Buffer.from(password, 'latin1');
-    let recoveredUserPassword;
+    let recoveredUserPassword: Buffer | undefined;
     try {
         const userFileKey = computeStandardFileKey(suppliedPassword, ownerEntry, permissions!, fileId, revision, keyLengthBytes, encryptMetadata, cryptography);
         if (userEntryMatches(computeUserEntry(userFileKey, fileId, revision, cryptography), userEntry, revision)) {
@@ -247,13 +248,13 @@ function isEmbeddedFileStream(value: PdfStreamValue): boolean {
 }
 function selectPdfStreamCryptMethod(value: PdfStreamValue, decryptedDict: PdfValue, decryptor: PdfStandardDecryptor) {
     const sourceFilters = decryptor.resolve!(value.dict.entries.Filter);
-    const filters = Array.isArray(sourceFilters) ? sourceFilters : sourceFilters === undefined ? [] : [sourceFilters];
+    const filters = isList(sourceFilters) ? sourceFilters : sourceFilters === undefined ? [] : [sourceFilters];
     const indices = filters.flatMap((filter,index) => pdfNameValue(decryptor.resolve!(filter)) === 'Crypt' ? [index] : []);
     if (!indices.length)
         return { method:isEmbeddedFileStream(value) ? decryptor.embeddedFileMethod : decryptor.streamMethod, dict:decryptedDict };
     if (indices.length !== 1 || indices[0] !== 0) throw new Error('A PDF Crypt filter must be first and unique');
     const nativeParams = decryptor.resolve!(value.dict.entries.DecodeParms);
-    const params = Array.isArray(nativeParams) ? nativeParams : nativeParams === undefined ? [] : [nativeParams];
+    const params = isList(nativeParams) ? nativeParams : nativeParams === undefined ? [] : [nativeParams];
     const filter = pdfCryptParameterName(params[0], item=>decryptor.resolve!(item));
     const method = decryptor.methodForFilter!(filter);
     if (method === 'Unsupported') throw new Error('Unsupported PDF explicit crypt filter');
@@ -272,7 +273,7 @@ export function decryptPdfStandardValue(value: PdfValue, objectNumber: number, g
         const key = objectKeyForMethod(decryptor, objectNumber, generationNumber, decryptor.stringMethod);
         return decryptBytes(Buffer.from(value, 'latin1'), key, decryptor.stringMethod, decryptor.cryptography!).toString('latin1');
     }
-    if (Array.isArray(value)) {
+    if (isList(value)) {
         return value.map((entry) => decryptPdfStandardValue(entry, objectNumber, generationNumber, decryptor));
     }
     if (isPdfStream(value)) {
@@ -290,7 +291,7 @@ export function decryptPdfStandardValue(value: PdfValue, objectNumber: number, g
     if (isPdfDict(value)) {
         const entries: Record<string, PdfValue> = {};
         const type = pdfNameValue(value.entries.Type);
-        const signatureContents = (type === 'Sig' || type === 'DocTimeStamp') && Array.isArray(value.entries.ByteRange);
+        const signatureContents = (type === 'Sig' || type === 'DocTimeStamp') && isList(value.entries.ByteRange);
         for (const [key, entry] of Object.entries(value.entries)) {
             // The signature Contents byte string is left in cleartext by the security handler.
             entries[key] = signatureContents && key === 'Contents'

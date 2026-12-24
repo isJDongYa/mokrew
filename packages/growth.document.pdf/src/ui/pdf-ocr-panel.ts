@@ -414,7 +414,7 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
     available.textContent = ready ? '' : local('本机识别服务未启用。请检查系统文字识别支持，恢复后重新打开扫描识别。',
       'Local recognition is unavailable. Check system recognition support, then reopen Scan recognition.');
     update();
-  }).catch(error => {
+  }).catch((error: unknown) => {
     if (lifetime.signal.aborted) return;
     loading = false;
     available.textContent = error instanceof Error ? error.message : String(error);
@@ -486,5 +486,5 @@ export function showPdfRegionText(app:Workbench,page:number,lifetime:AbortSignal
     }
     field.disabled=copy.disabled=false;
     field.focus();
-  }).catch(e=>{if(!signal.aborted)state.textContent=e instanceof Error?e.message:String(e)});
+  }).catch((e: unknown) =>{if(!signal.aborted)state.textContent=e instanceof Error?e.message:String(e)});
 }

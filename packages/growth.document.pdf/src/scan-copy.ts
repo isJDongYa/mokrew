@@ -1,3 +1,4 @@
+import { numbers } from '@mokrew/contracts/field-values';
 import type { ScanImage } from '@mokrew/contracts/document-engine';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
 import type { imageRecognition, OcrLine } from '@mokrew/document/canvas/image-recognition';
@@ -13,7 +14,7 @@ type Recognition=ReturnType<typeof imageRecognition>;
 export async function rasterPdfCopy(drawing:CanvasEnvironment,ocr:Recognition,request:Record<string,unknown>,
   name:string,dpi:number,count:number,render:(page:number)=>Promise<Rendered>,signal:AbortSignal) {
   const {pageNumbers,textLayer}=request;
-  if(!Array.isArray(pageNumbers)||!pageNumbers.length||pageNumbers.length>64
+  if(!numbers(pageNumbers)||!pageNumbers.length||pageNumbers.length>64
     ||new Set(pageNumbers).size!==pageNumbers.length
     ||pageNumbers.some(n=>!Number.isSafeInteger(n)||n<1||n>count))
     throw new RangeError('扫描版 PDF 需选择 1 至 64 个不重复的页面。');

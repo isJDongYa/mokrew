@@ -171,7 +171,7 @@ export class PdfDocumentModel {
         const { syntaxSpan, valueSpan } = source;
         let bytes = this.originalBytes;
         let space = 'file';
-        let objectStreamRef;
+        let objectStreamRef: string | undefined;
         if (source.kind === 'compressed') {
             const objStreamKey = objectKey(source.objectStreamNumber, source.objectStreamGenerationNumber);
             const stream = this.objects.get(objStreamKey)?.value;

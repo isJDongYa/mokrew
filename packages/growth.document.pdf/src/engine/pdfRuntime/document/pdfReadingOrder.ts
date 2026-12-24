@@ -87,7 +87,7 @@ function inferLineOrder(items: PdfTextItemSnapshot[]): PageOrder {
     if (ambiguous && dirs.size===1 && !items.some(item=>item.writingMode===1)) {
         const splits=lines.map(line=>{
             const cells=line.entries;
-            const gutters=[];
+            const gutters: { left: number; right: number; index: number; }[]=[];
             for (let i=1;i<cells.length;i++) {
                 const prior=cells[i-1],cell=cells[i];
                 if (!prior || !cell) continue;

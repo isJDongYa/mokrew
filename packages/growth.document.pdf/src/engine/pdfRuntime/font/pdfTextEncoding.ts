@@ -3,7 +3,7 @@ export { glyphNameCandidatesForUnicode, glyphNameToUnicode, } from './pdfGlyphNa
 export { parsePdfToUnicodeCMap } from './pdfToUnicodeCmap.js';
 export { winAnsiCharacter, winAnsiGlyphName, } from './pdfWinAnsiEncoding.js';
 export function decodePdfTextBytes(value: string) {
-    const bytes = [];
+    const bytes: number[] = [];
     for (let index = 0; index < value.length; index += 1) {
         bytes.push(value.charCodeAt(index) & 0xff);
     }

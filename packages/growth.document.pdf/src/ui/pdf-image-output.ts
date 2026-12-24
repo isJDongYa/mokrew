@@ -197,5 +197,5 @@ export function showPdfPageCapture(app:Workbench,page:number,lifetime:AbortSigna
     caption.textContent=preview.naturalWidth+' × '+preview.naturalHeight+' px';
     status.textContent='PNG · 144 dpi';
     copy.disabled=download.disabled=false;
-  }).catch(error=>{if(!signal.aborted)status.textContent=error instanceof Error?error.message:String(error)});
+  }).catch((error: unknown) =>{if(!signal.aborted)status.textContent=error instanceof Error?error.message:String(error)});
 }

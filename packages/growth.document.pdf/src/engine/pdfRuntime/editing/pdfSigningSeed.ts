@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { extensionValue } from '../document/pdfSignatureAsn1.js';
 import { createHash, X509Certificate } from 'node:crypto';
 import { BitString } from 'asn1js';
@@ -63,7 +64,7 @@ function entries(model: PdfDocumentModel, value: unknown, key: string): Record<s
 
 function list<T>(model: PdfDocumentModel, raw: unknown, key: string, parse: (value: unknown) => T | undefined): T[] {
   const value: unknown = model.resolve(raw);
-  if (!Array.isArray(value) || value.length > 32) return unsupported(key);
+  if (!isList(value) || value.length > 32) return unsupported(key);
   return value.map(item => parse(model.resolve(item)) ?? unsupported(key));
 }
 

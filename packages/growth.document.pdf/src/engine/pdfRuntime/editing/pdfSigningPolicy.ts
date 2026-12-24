@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { isDeepStrictEqual } from 'node:util';
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
@@ -95,7 +96,7 @@ function fieldRule(model: PdfDocumentModel, entries: Dictionary['entries'], name
   if (action !== 'All' && action !== 'Include' && action !== 'Exclude') return;
   if (action === 'All') return { action, names: [], entries };
   const fields: unknown = model.resolve(entries.Fields);
-  if (!Array.isArray(fields)) return;
+  if (!isList(fields)) return;
   const ordered = fields.map(value => pdfStructureStringValue(model.resolve(value)));
   if (!ordered.every((name): name is string => typeof name === 'string' && names.has(name))) return;
   return { action, names: ordered, entries };
@@ -128,8 +129,8 @@ function earlierRestrictions(model: PdfDocumentModel, row: PriorSignature, field
   const names = knownNames(model);
   const raw = entries.Reference;
   const values = model.resolve(raw);
-  if (raw !== undefined && !Array.isArray(values)) unavailable('An earlier signature has an unsupported PDF transform.');
-  const references = Array.isArray(values) ? values : [];
+  if (raw !== undefined && !isList(values)) unavailable('An earlier signature has an unsupported PDF transform.');
+  const references = isList(values) ? values : [];
   const locks: FieldRule[] = [];
   let permission: 1 | 2 | 3 | undefined;
   let doc = false;
@@ -180,7 +181,7 @@ export function signingTrailerEntries(model: PdfDocumentModel) {
 
 function normalizedTrailer(model: PdfDocumentModel): Record<string, unknown> {
   const entries = signingTrailerEntries(model);
-  if (Array.isArray(entries.ID)) return { ...entries, ID: entries.ID[0] };
+  if (isList(entries.ID)) return { ...entries, ID: entries.ID[0] };
   return entries;
 }
 
@@ -197,9 +198,9 @@ function signatureAppearance(previous: PdfDocumentModel, next: PdfDocumentModel,
   const native = next.objects.get(key)?.value;
   if (!isPdfStream(native) || pdfNameValue(native.dict.entries.Subtype) !== 'Form') return;
   const { BBox: box, Matrix: matrix, FormType: formType } = native.dict.entries;
-  if (!Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite) || box[2]! <= box[0]! || box[3]! <= box[1]!
+  if (!isList(box) || box.length !== 4 || !box.every(Number.isFinite) || box[2]! <= box[0]! || box[3]! <= box[1]!
     || formType !== undefined && formType !== 1
-    || matrix !== undefined && (!Array.isArray(matrix) || matrix.length !== 6 || !matrix.every(Number.isFinite)
+    || matrix !== undefined && (!isList(matrix) || matrix.length !== 6 || !matrix.every(Number.isFinite)
       || (matrix[0]! as number) * (matrix[3]! as number) === (matrix[1]! as number) * (matrix[2]! as number))) return;
   const only = next.objectReferences.incoming.get(key);
   if (only?.length !== 1 || only[0]?.fromKey !== fieldKey || !isDeepStrictEqual(only[0]?.path, ['AP', 'N'])) return;

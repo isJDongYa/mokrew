@@ -70,7 +70,7 @@ export async function extractPdfImage(ast:Tree, filename:string, options:Options
         width:image.width,height:image.height,background:'none',color:'sRGB'});
     }
     rect=match.rect;
-    Object.assign(meta,{occurrenceId,transform:image.transform,clipCount:Array.isArray(image.hitClips)?image.hitClips.length:0,
+    Object.assign(meta,{occurrenceId,transform:image.transform,clipCount:isList(image.hitClips)?image.hitClips.length:0,
       includesPlacement:true,includesPageContent:true,includesMask:source.hasMask});
   }
   const dpi=request.dpi ?? 144;

@@ -104,7 +104,7 @@ export function authenticatePdfStandardAes256Security(encryptDict: PdfDictValue,
         throw new Error('PDF Standard security AES-256 revisions require O, U, OE, UE, and Perms entries');
     }
     const raw = Buffer.from(password, 'utf8');
-    let prepared;
+    let prepared: Buffer;
     try { prepared = preparePdfPassword(password) } catch { prepared = raw }
     try {
         const attempts = prepared.equals(raw) ? [raw] : [raw,prepared];

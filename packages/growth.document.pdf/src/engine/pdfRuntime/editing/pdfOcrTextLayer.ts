@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfMatrix } from '../pdfTypes.js';
 import type { OcrLine } from '@mokrew/document/canvas/image-recognition';
@@ -36,8 +37,8 @@ type OcrCommand =
 
 const operation = (operator: string, operands: PdfValue[] = []) => ({ operator, operands });
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
-const matrixValues = (value: unknown): value is PdfMatrix => Array.isArray(value) && value.length===6 && value.every(finite);
-const fourNumbers = (box: unknown): box is Box => Array.isArray(box) && box.length===4 && box.every(finite);
+const matrixValues = (value: unknown): value is PdfMatrix => isList(value) && value.length===6 && value.every(finite);
+const fourNumbers = (box: unknown): box is Box => isList(box) && box.length===4 && box.every(finite);
 const validBox = (box: unknown): box is Box => fourNumbers(box) && box[2]>box[0] && box[3]>box[1];
 const intersects = (a: Box, b: Box) => a[0]<b[2] && a[2]>b[0] && a[1]<b[3] && a[3]>b[1];
 const validCover = (cover: PdfValue | undefined, rect: Box, region?: Box): cover is Box => validBox(cover) && cover.every((value,i)=>{
@@ -55,7 +56,7 @@ export function transformPdfOcrBox(box: number[], matrix: number[]): Box {
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
 function record(value: unknown): value is Record<string, unknown> {
-    return !!value && typeof value==='object' && !Array.isArray(value);
+    return !!value && typeof value==='object' && !isList(value);
 }
 function recognized(value: unknown): value is Recognition {
     return record(value) && (value.channel==='agent'||value.channel==='editor') && finite(value.revision)
@@ -76,7 +77,7 @@ export function planPdfOcrLayers(model: PdfDocumentModel, command: LayerRequest)
 
 // The preview request arrives before a typed edit command has been constructed.
 export function planPdfOcrPages(model: PdfDocumentModel, input: unknown): Plan[] {
-    if (!Array.isArray(input) || !input.length || input.length > 200) {
+    if (!isList(input) || !input.length || input.length > 200) {
         throw new RangeError('A searchable text layer requires up to 200 recognized PDF pages');
     }
     const pages = model.getPages();
@@ -96,7 +97,7 @@ export function planPdfOcrPages(model: PdfDocumentModel, input: unknown): Plan[]
         const { width, height } = pdfPageViewportSize(page);
         const fits = (box: unknown): box is Box => validBox(box) && box[0] >= -.001 && box[1] >= -.001 && box[2] <= width+.001 && box[3] <= height+.001;
         if (region !== undefined && !fits(region)) throw new RangeError('PDF OCR selection is outside the page');
-        if (!Array.isArray(runs) || !runs.length || runs.length > 1500) throw new RangeError('PDF OCR has no usable lines or exceeds the page limit');
+        if (!isList(runs) || !runs.length || runs.length > 1500) throw new RangeError('PDF OCR has no usable lines or exceeds the page limit');
         if (!runs.every(ocrRun)) throw new RangeError('Invalid PDF OCR line, confidence or geometry');
         for (const run of runs) {
             if (!fits(run.rect) || region && (run.rect[0]<region[0]-.001 || run.rect[1]<region[1]-.001
@@ -117,13 +118,13 @@ function validText(value: unknown): value is string {
 }
 
 const pathOperands = { m: 2, l: 2, c: 6, h: 0 };
-const validColor = (value: unknown): value is Color => Array.isArray(value) && value.length===3
+const validColor = (value: unknown): value is Color => isList(value) && value.length===3
     && value.every((channel: unknown)=>finite(channel) && channel>=0 && channel<=1);
 const editableBlock = (entries: Record<string, PdfValue>) => privateValue(entries, 'MokrewOCR') === true && typeof privateValue(entries, 'MokrewOCRText') === 'string';
 const contentsOf = (model: PdfDocumentModel, page: PdfPageModel) => {
     const current = page.dict.entries.Contents;
     const resolved = model.resolve(current);
-    return Array.isArray(resolved) ? resolved : current === undefined ? [] : [current];
+    return isList(resolved) ? resolved : current === undefined ? [] : [current];
 };
 
 export function readPdfEditableOcrBlock(streamValue: PdfStreamValue, source: PdfRefValue | undefined) {
@@ -157,7 +158,7 @@ export function planPdfOcrBlockEdit(model: PdfDocumentModel, command: BlockReque
 }
 
 function validOutline(segment: unknown): segment is Glyph['path'][number] {
-    if (!Array.isArray(segment)) return false;
+    if (!isList(segment)) return false;
     const values: readonly unknown[] = segment;
     const [op, ...args] = values;
     return (op==='m'||op==='l'||op==='c'||op==='h') && args.length===pathOperands[op]
@@ -172,7 +173,7 @@ function validateEditableGlyphs(plan: Plan[], source: Glyphs['glyphs']) {
             if (glyphs.has(char)) continue;
             const glyph = source && Object.hasOwn(source, char) ? source[char] : undefined;
             if (glyphs.size >= 4096 || !glyph || !Number.isFinite(glyph.width) || glyph.width < 0 || glyph.width > 4000
-                || !Array.isArray(glyph.path) || glyph.path.length > 2048 || (segments += glyph.path.length) > 120_000 || !glyph.path.every(validOutline)) {
+                || !isList(glyph.path) || glyph.path.length > 2048 || (segments += glyph.path.length) > 120_000 || !glyph.path.every(validOutline)) {
                 throw new RangeError('Editable OCR requires a valid outline for each character');
             }
             if (!glyph.path.length && !/^\s$/u.test(char)) throw new RangeError('Editable OCR has an empty outline');
@@ -211,7 +212,7 @@ function visibleTextGeometry(characters: string[], glyphs: (character:string)=>P
 function unicodeMap(characters: string[]) {
     const rows = characters.map((char, index) =>
         '<' + (index+1).toString(16).padStart(2, '0') + '> <' + encodePdfTextStringHex(char).slice(4) + '>');
-    const blocks = [];
+    const blocks: string[] = [];
     for (let offset=0; offset<rows.length; offset+=64) {
         const block=rows.slice(offset, offset+64);
         blocks.push(block.length + ' beginbfchar\n' + block.join('\n') + '\nendbfchar');
@@ -276,7 +277,7 @@ export function buildPdfOcrLayers(model: PdfDocumentModel, command: OcrCommand) 
             const content = model.resolve(value);
             if (!isPdfStream(content) || privateValue(content.dict.entries,'MokrewOCR')!==true) return [];
             const names=privateValue(content.dict.entries,'MokrewOCRFonts');
-            return Array.isArray(names) ? names.filter(isPdfName).map(item=>item.value) : [];
+            return isList(names) ? names.filter(isPdfName).map(item=>item.value) : [];
         }));
         for (const key of Object.keys(fonts)) {
             const source = model.resolve(fonts[key]);
@@ -296,7 +297,7 @@ export function buildPdfOcrLayers(model: PdfDocumentModel, command: OcrCommand) 
         let fontIndex = 0;
         for (let offset=0; offset<characters.length; offset+=255) {
             const group = characters.slice(offset,offset+255);
-            let resource;
+            let resource: string;
             do { resource = 'MokrewOCR' + (++fontIndex) } while (Object.hasOwn(fonts, resource));
             const labels = group.map((char,index) => {
                 const code = index+1;

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { OcrLine } from '@mokrew/document/canvas/image-recognition';
 
 type Box = OcrLine['rect'];
@@ -46,7 +47,7 @@ function textBounds(item:PdfText, start:number, end:number):Box|undefined {
 }
 
 export function pdfOcrCoverage(page:Record<string,unknown>) {
-  const textItems=Array.isArray(page.textItems) ? page.textItems as PdfText[] : [];
+  const textItems=isList(page.textItems) ? page.textItems as PdfText[] : [];
   const native=textItems.filter(item=>item.source!=='ocr' && item.text?.trim());
   const recognized=textItems.filter(item=>item.source==='ocr');
   const boxes=recognized.flatMap(item=>{
@@ -55,7 +56,7 @@ export function pdfOcrCoverage(page:Record<string,unknown>) {
   });
   const overlap=(rect:Box)=>boxes.some(other=>Math.min(other[2],rect[2])>Math.max(other[0],rect[0])
     && Math.min(other[3],rect[3])>Math.max(other[1],rect[1]));
-  const images=Array.isArray(page.images) ? page.images.length : 0;
+  const images=isList(page.images) ? page.images.length : 0;
   return {native,existing:recognized.length,images,overlap};
 }
 

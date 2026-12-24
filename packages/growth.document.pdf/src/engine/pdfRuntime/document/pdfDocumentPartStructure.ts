@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { pdfIntegerValue, pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef, isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 import {
@@ -37,7 +38,7 @@ function readableDpm(document: PdfDocumentModel, value: unknown, seen = new Set<
   if (typeof value === 'boolean' || typeof value === 'number') return value;
   const name = pdfNameValue(value);
   if (name !== null) return name;
-  if (Array.isArray(value)) return value.flatMap(item => {
+  if (isList(value)) return value.flatMap(item => {
     const result = readableDpm(document,item,seen,budget,depth + 1);
     return result === undefined ? [] : [result];
   });

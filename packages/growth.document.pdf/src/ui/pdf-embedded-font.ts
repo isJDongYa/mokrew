@@ -102,7 +102,7 @@ export function showPdfEmbeddedFont(tools: OfficeTools, file: OfficeFile, initia
           ? ' · '+label(['已核对行尾空间','Line-end clearance checked']) : '' : ' · '+label(['超出原选区宽度，请缩短替换文字或扩大选区。',
           'The replacement exceeds the original width. Shorten it or select a wider range.']));
         refresh();
-      }).catch(error=>{
+      }).catch((error: unknown) =>{
         if (controller.signal.aborted) return;
         width.dataset.fits='false';
         width.textContent=error instanceof Error ? error.message : String(error);

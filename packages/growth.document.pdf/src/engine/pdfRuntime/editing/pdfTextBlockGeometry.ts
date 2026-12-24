@@ -159,12 +159,12 @@ function sameLayout(left: Run, right: Run) {
 function blockLines(runs: Run[], marker?: Record<string, unknown>) {
     const first = runs[0]!;
     const [a, b, c, d] = first.sourceMatrix;
-    const scaleX=Math.hypot(a!,b!),scaleY=Math.hypot(c!,d!);
-    const rotated=!close(b!,0)||!close(c!,0)||a!<=0||d!<=0;
+    const scaleX=Math.hypot(a,b),scaleY=Math.hypot(c,d);
+    const rotated=!close(b,0)||!close(c,0)||a<=0||d<=0;
     // A frame created by the editor records its line gaps in local text
     // coordinates. Reuse them after rotation, including for a 90-degree turn.
     if (!(scaleX>0&&scaleY>0) || !Number.isFinite(scaleX+scaleY)
-        || rotated && (!Array.isArray(marker?.Gaps)||a!*d!-b!*c!<=0)
+        || rotated && (!Array.isArray(marker?.Gaps)||a*d-b*c<=0)
         || first.textState.fontSize <= 0 || first.textState.horizontalScale <= 0
         || runs.some(run => run.decoded.vertical || !sameLayout(first, run))) return undefined;
     const inverse = invertPdfMatrix(first.sourceMatrix);
@@ -172,7 +172,7 @@ function blockLines(runs: Run[], marker?: Record<string, unknown>) {
     const baselines: { y: number; right: number; text: string }[] = [];
     const size = first.textState.fontSize;
     for (const run of runs) {
-        const [x, y] = point(run.sourceMatrix[4]!, run.sourceMatrix[5]!, inverse);
+        const [x, y] = point(run.sourceMatrix[4], run.sourceMatrix[5], inverse);
         const current = baselines.at(-1);
         if (current && Math.abs(y - current.y) < .1) {
             const gap = x - current.right;
@@ -309,8 +309,8 @@ function documentBlocks(model: Model, page: Page, observed: ObservedRun[], sourc
                 }
             } else if ((reflow || mixedInline) && (storedWidth !== undefined || storedHeight !== undefined)) {
                 if (storedWidth !== undefined) bounds[2] = bounds[0] + storedWidth;
-                if (reflow) bounds[3] += reflow.leadingBlanks * reflow.lineHeight * reflow.first.sourceMatrix[3]!;
-                if (reflow) bounds[1] -= reflow.trailingBlanks * reflow.lineHeight * reflow.first.sourceMatrix[3]!;
+                if (reflow) bounds[3] += reflow.leadingBlanks * reflow.lineHeight * reflow.first.sourceMatrix[3];
+                if (reflow) bounds[1] -= reflow.trailingBlanks * reflow.lineHeight * reflow.first.sourceMatrix[3];
                 if (storedHeight !== undefined) bounds[1] = bounds[3] - storedHeight;
             }
             blocks.push({ source, stream, first: begin, last: index, runs, bounds, reflow, storedWidth, storedHeight, minimumHeight, mixedInline,

@@ -48,7 +48,7 @@ export function decodePdfImagePixels(context: PdfImageEncodingContext, stream: P
                 const straight=jpx?.maskMode===2 ? opacity===0 ? 0 : Math.min(sampleMax,sample/opacity) : sample;
                 return decodePdfImageSample(straight, bitsPerComponent, decode, component);
             });
-            let rgb;
+            let rgb: number[];
             if (!matte) {
                 rgb = colorFromPdfPaintingSpace(colorContext, colorSpace, decodedSamples);
             } else if (opacity === 0) {

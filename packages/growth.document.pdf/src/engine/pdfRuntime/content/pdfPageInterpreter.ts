@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type {
     PdfContentOwner, PdfFormHit, PdfFormInvocation, PdfResourceScope, PdfGlyphHits, PdfMatrix,
     PdfGraphicsState, PdfPathState, PdfTextTrace, PdfTextState, PdfObservedText, PdfXObjectContext,
@@ -148,8 +149,8 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
     let activeVectorLayer = false;
     const groups=page.dict.entries.MokrewShapeGroups;
     const membership=new Map<string,number>();
-    if (Array.isArray(groups)) groups.forEach((group,index)=>{
-        if (!Array.isArray(group) || group.length<2 || group.length>1000) return;
+    if (isList(groups)) groups.forEach((group,index)=>{
+        if (!isList(group) || group.length<2 || group.length>1000) return;
         for (const item of group) if (isPdfRef(item)) membership.set(objectKey(item.objectNumber,item.generationNumber),index+1);
     });
     let activeStreamIndex = -1;
@@ -160,7 +161,7 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
         const stream=page.contents[index],ref=contentEntries[index];
         return stream && isPdfRef(ref) ? document.readContentStreamAst?.(stream,ref,0) : undefined;
     });
-    let unreadableContent;
+    let unreadableContent: string | undefined;
     const readContentAst = (content: PdfStreamValue | string, reference: PdfRefValue | undefined, compatibilityDepth = 0) => {
         if (isPdfStream(content)) {
             return document.readContentStreamAst?.(content, reference, compatibilityDepth)
@@ -185,7 +186,7 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
             const area=Math.abs(a*d-b*c);
             const width=graphicsState.lineWidth*area;
             record.markedContent!.initialStyle={
-                ...(graphicsState.fillColorSpace!=='Pattern' && Array.isArray(graphicsState.fillColor)
+                ...(graphicsState.fillColorSpace!=='Pattern' && isList(graphicsState.fillColor)
                     ? {fillColor:[...graphicsState.fillColor]}:{}),
                 ...(area>0 ? {horizontal:width/Math.hypot(a,b),vertical:width/Math.hypot(c,d)}:{}),
             };
@@ -631,9 +632,9 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
     };
     const rawContents = page.dict.entries.Contents;
     const resolvedContents = resolvePdfValue(document.objects, rawContents);
-    const contentEntries = rawContents === undefined ? [] : Array.isArray(resolvedContents) ? resolvedContents : [rawContents];
+    const contentEntries = rawContents === undefined ? [] : isList(resolvedContents) ? resolvedContents : [rawContents];
     const annotations=resolvePdfValue(document.objects,page.dict.entries.Annots);
-    const separatesAnnotations=!analysis && Array.isArray(annotations) && annotations.length>0;
+    const separatesAnnotations=!analysis && isList(annotations) && annotations.length>0;
     if (separatesAnnotations) renderOps.push({type:'save'});
     for (const [index, stream] of page.contents.entries()) {
         const raw = contentEntries[index];

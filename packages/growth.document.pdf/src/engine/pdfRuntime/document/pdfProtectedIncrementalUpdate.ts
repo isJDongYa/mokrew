@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import * as cryptography from 'node:crypto';
 import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -18,7 +19,7 @@ type ExplicitCryptProtection = CryptSelection & { key: Buffer };
 
 function filterNames(model: PdfDocumentModel, dictionary: PdfDictValue['entries']) {
   const filter = model.resolve(dictionary.Filter);
-  return Array.isArray(filter) ? filter : filter == null ? [] : [filter];
+  return isList(filter) ? filter : filter == null ? [] : [filter];
 }
 
 function existingCryptFilter(model: PdfDocumentModel, dictionary: PdfDictValue['entries'],
@@ -26,7 +27,7 @@ function existingCryptFilter(model: PdfDocumentModel, dictionary: PdfDictValue['
   const filters = filterNames(model, dictionary);
   if (!filters.some(filter => pdfNameValue(model.resolve(filter)) === 'Crypt')) return;
   const raw = model.resolve(dictionary.DecodeParms);
-  const name = pdfCryptParameterName(Array.isArray(raw) ? raw[0] : raw, value=>model.resolve(value));
+  const name = pdfCryptParameterName(isList(raw) ? raw[0] : raw, value=>model.resolve(value));
   const method = select(name);
   if (method !== 'Identity' && method !== 'AESV2' && method !== 'AESV3' && method !== 'AESV4') {
     throw new Error('Unsupported explicit crypt filter in a protected PDF');
@@ -39,7 +40,7 @@ function streamWithExplicitCrypt(
 ) {
   const filters = filterNames(model, entries);
   const raw = model.resolve(entries.DecodeParms);
-  const params = Array.isArray(raw) ? raw : filters.length ? [raw ?? null] : [];
+  const params = isList(raw) ? raw : filters.length ? [raw ?? null] : [];
   const aligned = filters.map((_, index) => params[index] ?? null);
   return {
     ...entries,
@@ -56,7 +57,7 @@ function existingGcmNonces(document: PdfDocumentModel) {
   };
   const visit = (value: unknown) => {
     if (typeof value === 'string') remember(Buffer.from(value.slice(0,28),'latin1'));
-    else if (Array.isArray(value)) value.forEach(visit);
+    else if (isList(value)) value.forEach(visit);
     else if (isPdfStream(value)) {
       const { data, dict } = value as { data:Buffer; dict:unknown };
       remember(data);
@@ -89,7 +90,7 @@ export function createPdfProtectedIncrementalUpdate(
     || security.decryption.method !== method || security.decryption.keyLengthBits !== keyLength * 8
     || security.integrity && (security.integrity.location !== 'Standalone' || security.integrity.status !== 'validated')
     || (!isPdfRef(reference) && !isPdfDict(reference)) || !isPdfDict(encryption)
-    || !Array.isArray(ids) || ids.length!==2 || ids.some(id=>typeof id!=='string')) return;
+    || !isList(ids) || ids.length!==2 || ids.some(id=>typeof id!=='string')) return;
   const { stringFilter, streamFilter, embeddedFileFilter } = security;
   const revision = publicKey ? method === 'AESV2' ? 4 : 6 : security.revision;
   const selected = (filter?: string) => pdfCryptMethodForFilter(security.cryptFilters, filter, revision!);
@@ -158,7 +159,7 @@ export function createPdfProtectedIncrementalUpdate(
       && 'data' in value && Buffer.isBuffer(value.data)) {
       return stringMethod==='Identity' ? value : {kind:'hex-bytes',data:protectBytes(value.data, key)};
     }
-    if (Array.isArray(value)) return value.map(entry => protectValue(entry, model, key));
+    if (isList(value)) return value.map(entry => protectValue(entry, model, key));
     if (isPdfDict(value)) {
       const { entries } = value;
       return { kind:'dict', entries:Object.fromEntries(Object.entries(entries)

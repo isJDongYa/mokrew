@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import {isDeepStrictEqual} from 'node:util';
 import {pdfNameValue} from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import {isPdfDict,isPdfRef,isPdfStream,objectKey} from '@mokrew/document/pdf/syntax/pdfValues';
@@ -20,13 +21,13 @@ function dict(value:unknown) {return isPdfDict(value)?(value as Dict).entries:un
 export function certifiedCheckboxes(model:PdfDocumentModel) {
   const formRef=model.catalog.entries.AcroForm;
   const form=dict(model.resolve(formRef));
-  if(!form || form.XFA!==undefined || form.CO!==undefined || form.NeedAppearances===true || !Array.isArray(form.Fields))return [];
+  if(!form || form.XFA!==undefined || form.CO!==undefined || form.NeedAppearances===true || !isList(form.Fields))return [];
   const formOwner=ref(formRef)??ref(model.trailer.entries.Root);
   if(!formOwner)return [];
   const pages=new Map<string,number>();
   for(const page of model.getPages()){
     const id=ref(page.pageRef);
-    if(id && Array.isArray(page.dict.entries.Annots))pages.set(id,page.pageNumber);
+    if(id && isList(page.dict.entries.Annots))pages.set(id,page.pageNumber);
   }
   const result:Field[]=[];
   const counts=new Map<string,number>();
