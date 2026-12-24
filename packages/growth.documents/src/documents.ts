@@ -778,18 +778,6 @@ export class Documents {
       bundle:this.pdfCertificateFile(data.recipientIdentityPath, context, /\.p(?:12|fx)$/iu, 8 * 1024 * 1024),
     };
     try {
-      if (shared && !existing && data.draft !== undefined) {
-        const prior = this.get(this.documentInScope(string(data.draft, '文档草稿 ID'), context));
-        if (prior.path !== path || prior.resourceId || prior.cursor === prior.cleanCursor) throw new Error('文档草稿已变更');
-        const promoted = this.update(prior.id, prior.revision, item => {
-          item.shared = true;
-          if (item.format==='pdf') item.pdfEditorOwner=this.pdfEditorOwner(context);
-          delete item.sessionId;
-          delete item.homeWorkspaceId;
-          delete item.workspaceId;
-        });
-        return client ? this.openingView(this.get(prior.id), editor, client) : promoted;
-      }
       if (existing) {
         if (client) return this.openingView(existing, editor, client, true);
         const current = await this.refreshSource(this.get(existing.id));

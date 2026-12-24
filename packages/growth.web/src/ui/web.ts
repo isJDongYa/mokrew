@@ -1,6 +1,6 @@
 import { isWorkbenchRecord, readAccountStatus, readActionReply, readConversationReferences, readRuntimeConnection, readToolResult, readWorkbenchRecords } from '@mokrew/contracts/action-results';
 import { isFileRevisions, isResource, readSnapshot } from '@mokrew/workbench/action-results';
-import { choice, finite, flag, nullable, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
+import { choice, finite, flag, list, nullable, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import type { DesktopBridge, OfficeWindow, WordWindow } from '@mokrew/contracts/desktop-bridge';
@@ -41,8 +41,8 @@ import type { ComposerDraft, DraftInput } from './composer.js';
 import { createPanel } from './panels.js';
 import { invoke, output } from '@mokrew/workbench/ui/panel-tools';
 import type { Panel } from './panels.js';
-import type { EditorLocation, EditorState } from './editor.js';
-import { editorStateForStorage, restoreEditorState } from './editor.js';
+import type { EditorLocation } from './editor.js';
+import { editorStateForStorage, restoreEditorState, type EditorState } from './editor-state.js';
 import { createManagement } from './management.js';
 import { AccountControl } from './account.js';
 import { showOnboarding } from './onboarding.js';
@@ -135,12 +135,14 @@ function initialTheme() {
   return theme === 'dark' || theme === 'light' ? theme : defaultAppearance.theme;
 }
 
-function savedExtension(value: unknown): value is Tab {
-  return isObject(value) && value.type === 'growth' && typeof value.name === 'string' &&
-    ['sessionId', 'homeWorkspaceId', 'resource', 'workspaceId', 'path', 'localFile', 'mime'].every(
-      key => value[key] === undefined || typeof value[key] === 'string'
-    ) && (value.readOnly === undefined || typeof value.readOnly === 'boolean');
-}
+const savedTab = shape<EditorFile>({
+  type: text, name: text, sessionId: optional(text), homeWorkspaceId: optional(text), resource: optional(text),
+  workspaceId: optional(text), path: optional(text), localFile: optional(text), mime: optional(text),
+  readOnly: optional(flag), pinned: optional(flag),
+});
+const readEditorTabs = reader(shape<EditorTabs>({ files: list(savedTab), activeFile: optional(text) }), 'editor tabs');
+const readToolLocations = reader(shape({ terminal: optional(text), browser: optional(text) }), 'tool locations');
+
 const presentationTab = (tab: Tab) => installedTab(tab, 'pptx') && /\.pptx$/iu.test(tab.name);
 const workbookTab = (tab: Tab) => installedTab(tab, 'xlsx');
 const wordTab = (tab: Tab) => installedTab(tab, 'docx');
@@ -148,16 +150,16 @@ const wordTab = (tab: Tab) => installedTab(tab, 'docx');
 type WordFileTab = Tab & {wordPinned?:boolean; wordDraftOrigin?:string};
 const pinnedWordTab = (tab:WordFileTab) => wordTab(tab) && tab.wordPinned === true;
 
-function restoreEditor(data?: Partial<EditorTabs>, owner: ToolOwner = {}): EditorTabs {
+function restoreEditor(data: EditorTabs, owner: ToolOwner): EditorTabs {
   const files = new Map<string, Tab>();
   let activeFile: string | undefined;
-  for (const tab of Array.isArray(data?.files) ? data.files : []) {
-    if (!tab || typeof tab.name !== 'string' || typeof tab.resource !== 'string' || !editorTab(tab)) continue;
+  for (const tab of data.files) {
+    if (!editorTab(tab) || tab.type === 'editor' && !tab.localFile || tab.type === 'document' && tab.path && !tab.localFile) continue;
     const scoped = { ...tab, sessionId: owner.sessionId, homeWorkspaceId: owner.homeWorkspaceId };
     if (scoped.type === 'document') scoped.workspaceId ??= owner.homeWorkspaceId;
     const key = tabKey(scoped);
     files.set(key, scoped);
-    if (data?.activeFile === tabKey(tab)) activeFile = key;
+    if (data.activeFile === tabKey(tab)) activeFile = key;
   }
   return { files: [...files.values()], activeFile: activeFile ?? [...files.keys()].at(-1) };
 }
@@ -862,8 +864,8 @@ export class Workbench {
         if (value) this.drafts.set(item.slot, { value });
       }
       if (item.kind === 'editor') this.editors.set(item.slot, restoreEditorState(item.value));
-      if (!this.officeWindow && item.kind === 'editors') this.storedEditors[item.slot] = item.value as EditorTabs;
-      if (item.kind === 'tools') this.locations.set(item.slot, item.value as { terminal?: string; browser?: string });
+      if (!this.officeWindow && item.kind === 'editors') this.storedEditors[item.slot] = readEditorTabs(item.value);
+      if (item.kind === 'tools') this.locations.set(item.slot, readToolLocations(item.value));
     }
     this.restoreWorkspace();
     if (Object.values(this.content.editors).some(editor => editor.files.some(file => file.type === 'document'))) {
@@ -898,7 +900,7 @@ export class Workbench {
       if (isObject(content.home)) this.content.home = {
         workspace: typeof content.home.workspace === 'string' ? content.home.workspace : undefined,
       };
-      if (savedExtension(content.extension)) this.content.extension = content.extension;
+      if (savedTab(content.extension) && content.extension.type === 'growth') this.content.extension = content.extension;
     }
     this.layout = this.supportedLayout(restoreWindowLayout(saved, defaultSideWidth()));
     this.writeLayoutPresets(this.layoutPresets());
@@ -1298,26 +1300,11 @@ export class Workbench {
     const alreadyOpen = files.find(tab => tab.localFile === localFile);
     if(!alreadyOpen&&file.kind==='document'&&file.format==='docx'&&this.localRuntime&&
         await window.mokrew?.wordWorkspace?.('locate',scoped))return;
-    const aliases = [...new Map(files.filter(tab => !tab.localFile && (tab.path === path || tab.path === localFile
-      || tab.type === 'editor' && (tab.resource === path || tab.resource === localFile))).map(tab => [tabKey(tab), tab])).values()];
-    const legacy = await Promise.all(aliases.map(async tab => {
-      const key = tabKey(tab);
-      if (tab.type !== 'document') {
-        const draft = this.editorBuffer(key);
-        return { tab, key, dirty: Boolean(draft && draft.text !== draft.original), draft };
-      }
-      const status = await this.api('document.status', this.documentScope(tab)).then(readOpenDocument).catch(() => undefined);
-      return { tab, key, dirty: status?.dirty };
-    }));
     if (tree !== this.state?.tree || !current()) return;
-    const recovered = alreadyOpen ? undefined : legacy.find(item => item.dirty);
-    const retired = new Set(legacy.filter(item => item.dirty === false).map(item => item.key));
     let tab: Tab;
     let releaseUnused: (() => void) | undefined;
     if (file.kind === 'document') {
       const scope = { workspace: workspaceId, ...toolOwnerArgs(owner) };
-      const recovery = recovered?.tab.type === 'document' ? recovered : undefined;
-      const args = recovery ? { ...this.documentScope(recovery.tab), draft: recovery.tab.resource } : scope;
       const priorClient = this.pptxEditors.get(localFile);
       const pptxEditorClient = presentation ? priorClient ?? crypto.randomUUID() : undefined;
       // Keep listening for the original response. If the server has already
@@ -1325,11 +1312,11 @@ export class Workbench {
       if (pptxEditorClient && !priorClient) this.cancelPptxOpen = () => {
         void this.api('document.cancelPptxOpen', { ...scope, path: localFile, client: pptxEditorClient }).catch(() => undefined);
       };
-      const value = await this.requestDocument(file.name, { ...args, path: localFile, editor: true, pptxEditorClient }).finally(() => {
+      const value = await this.requestDocument(file.name, { ...scope, path: localFile, editor: true, pptxEditorClient }).finally(() => {
         if (request === this.pptxNavigation) this.cancelPptxOpen = undefined;
       }).catch(async (error: unknown) => {
         if (!current()) return;
-        if (!recovery && tree === this.state?.tree && error instanceof Error && 'code' in error && error.code === pptxDirectoryErrorCode && /\.pptx$/iu.test(file.name)) {
+        if (tree === this.state?.tree && error instanceof Error && 'code' in error && error.code === pptxDirectoryErrorCode && /\.pptx$/iu.test(file.name)) {
           const { offerPresentationRecovery } = await loadDocumentClient('pptx');
           if (!current() || tree !== this.state?.tree) return;
           return offerPresentationRecovery(this, file.name, localFile, error.message, scope,
@@ -1359,7 +1346,6 @@ export class Workbench {
         notice.textContent = '';
       }
       tab = { type: 'document', resource: value.id, name: value.name, ...scoped };
-      if (recovery && recovery.tab.resource === value.id) retired.add(recovery.key);
       const preferred = scoped.readOnly || value.readOnlyRecommended ? 'read' : this.editorMode(value.format);
       if (!alreadyOpen && !value.dirty && preferred && preferred !== value.mode) {
         // A protected document can still be previewed when its remembered mode needs a password.
@@ -1370,19 +1356,7 @@ export class Workbench {
     } else {
       tab = { type: 'editor', resource: localFile, name: file.name, ...scoped };
       const key = tabKey(tab);
-      if (recovered?.draft && !this.editorBuffer(key)) {
-        await this.saveEditor(key, recovered.draft);
-        retired.add(recovered.key);
-      }
       if (location) this.editorLocations.set(key, location);
-    }
-    for (const editor of Object.values(this.content.editors)) {
-      const active = editor.activeFile && retired.has(editor.activeFile);
-      if (active || editor.files.some(item => retired.has(tabKey(item)))) {
-        editor.files = editor.files.filter(item => !retired.has(tabKey(item)));
-        if (!editor.files.some(item => tabKey(item) === tabKey(tab))) editor.files.push(tab);
-        if (active) editor.activeFile = tabKey(tab);
-      }
     }
     if (tree !== this.state?.tree) return;
     await this.openEditorTab(tab, current);
@@ -1392,7 +1366,6 @@ export class Workbench {
       if (current() && tree === this.state?.tree) rememberWordDocument(this, workspaceId, localFile, file);
     }
     this.windows.get('editor')?.panel.update?.();
-    for (const key of retired) if (this.editors.has(key)) await this.saveEditor(key, null);
   }
   private creatingWordDraft=false;
   async newWordDraft(origin:Tab, initialText?:string, wordTemplate?:string) {

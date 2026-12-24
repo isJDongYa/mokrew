@@ -38,26 +38,20 @@ const rowKey = (row: Pick<Row, 'collection' | 'id'>) => row.collection + '\0' + 
 type ContentRef = { contentId: string };
 function packWorkbench(row: WorkbenchRecord, keep: (text: string) => ContentRef): WorkbenchRecord {
   if (row.kind !== 'editor') return row;
-  const { original, text, draft, ...view } = obj(row.value);
+  const { draft, ...view } = obj(row.value);
   const edit = obj(draft);
   if (typeof edit.base === 'string' && typeof edit.replacement === 'string') {
     return { ...row, value: { ...view, storedEdit: { ...edit, base: keep(edit.base), replacement: keep(edit.replacement) } } };
-  }
-  if (typeof original === 'string' && typeof text === 'string') {
-    return { ...row, value: original === text ? view : { ...view, storedOriginal: keep(original), storedText: keep(text) } };
   }
   return row;
 }
 
 function unpackWorkbench(row: WorkbenchRecord, load: (content: ContentRef) => string): WorkbenchRecord {
   if (row.kind !== 'editor') return row;
-  const { storedEdit, storedOriginal, storedText, ...view } = obj(row.value);
+  const { storedEdit, ...view } = obj(row.value);
   if (storedEdit) {
     const edit = obj(storedEdit);
     return { ...row, value: { ...view, draft: { ...edit, base: load(readReference(edit.base)), replacement: load(readReference(edit.replacement)) } } };
-  }
-  if (storedOriginal && storedText) {
-    return { ...row, value: { ...view, original: load(readReference(storedOriginal)), text: load(readReference(storedText)) } };
   }
   return row;
 }

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { editorStateForStorage, restoreEditorState } from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/editor-state.js'
 import { Store, storagePaths } from '../dist/tree/node_modules/@mokrew/storage/dist/index.js'
 
 function profile(t) {
@@ -113,4 +114,32 @@ test('MCP requires a current global registration and never infers launch approva
     } finally { store.close() }
     assert.throws(() => new Store(paths.root), /数据版本不受支持/)
   }
+})
+
+test('editor drafts store a single replacement and restore the current editor view', t => {
+  const paths = profile(t)
+  const position = { lineNumber: 1, column: 3 }
+  const view = {
+    cursorState: [{ inSelectionMode: false, selectionStart: position, position }],
+    viewState: { scrollLeft: 0, firstPosition: position, firstPositionDeltaTop: 0 },
+    contributionsState: {},
+  }
+  const buffer = { original: 'a中c', text: 'a文🙂c', version: 'test', encoding: 'utf-8', view, wrap: true }
+  const value = editorStateForStorage(buffer)
+  assert.deepEqual(value.draft, { base: 'a中c', start: 1, end: 2, replacement: '文🙂' })
+  const slot = JSON.stringify(['local-file', 'test.txt'])
+  const store = new Store(paths.root)
+  try {
+    store.write(next => {
+      next.workbench = [{ kind: 'editor', key: JSON.stringify(['', '', 'editor', slot]), slot, revision: 1, value }]
+    })
+  } finally { store.close() }
+  const reopened = new Store(paths.root)
+  try {
+    assert.deepEqual(restoreEditorState(reopened.read().workbench[0].value), buffer)
+  } finally { reopened.close() }
+  assert.throws(() => restoreEditorState({ draft: { ...value.draft, start: -1 } }), /draft range/)
+  assert.throws(() => restoreEditorState({ draft: { ...value.draft, replacement: 1 } }), /editor state/)
+  assert.throws(() => restoreEditorState({ view: { ...view, cursorState: [{}] } }), /editor state/)
+  assert.deepEqual(editorStateForStorage({ original: 'saved', text: 'saved', wrap: false }), { wrap: false })
 })
