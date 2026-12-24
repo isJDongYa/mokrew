@@ -43,7 +43,7 @@ export function renderWordVmlShape(drawing: Fields, label: string, editable=fals
     frame.style.backgroundColor = 'transparent';
     if (a && b && drawing.stroked !== false) {
       const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
-      const line = document.createElementNS(svg.namespaceURI!, 'line');
+      const line = document.createElementNS(svg.namespaceURI, 'line');
       svg.style.cssText = 'display:block;width:100%;height:100%;overflow:visible';
       for (const axis of ['x','y']) {
         const delta=numeric(b[axis])-numeric(a[axis]);

@@ -17,7 +17,7 @@ const familyKey = (name: string) => name.trim().normalize('NFKC').toLowerCase();
 let localFamilies: string[] | undefined;
 export async function discoverWordFonts(): Promise<string[]> {
   if (localFamilies) return localFamilies;
-  const api = window as Window & { queryLocalFonts?: () => Promise<{ family: string;style?:string }[]> };
+  const api: Window & { queryLocalFonts?(): Promise<{family:string;style?:string}[]> } = window;
   if (api.queryLocalFonts) {
     try {
       const fonts = await api.queryLocalFonts();
@@ -333,7 +333,7 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
         if(familyKey(item).includes(search) || familyKey(tools.label(name)).includes(search))return true;
         if(size || !term)return false;
         if(!lookup.has(item))lookup.set(item,fontSearchKeys(item));
-        return lookup.get(item)!.some(key=>key.includes(term));
+        return lookup.get(item)?.some(key=>key.includes(term)) ?? false;
       });
       const themes = !localOnly && !search ? themeFonts : [];
       // Identical display names can represent distinct heading/body bindings.

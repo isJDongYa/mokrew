@@ -230,7 +230,7 @@ export function createWordMailMerge(view: WordWorkbench, actions: WordMergeActio
       const offset = position - prompts.length;
       const field = offset < 0 ? itemAt(prompts, position) : itemAt(repeated, offset % repeated.length);
       const row = offset < 0 ? 0 : 1 + Math.floor(offset / repeated.length);
-      return {row, field, data:object(field.interactive), values:answers[stringValue(field.id)]!};
+      return {row, field, data:object(field.interactive), values:answers[stringValue(field.id)] ??= []};
     }
     function save() {
       const {values,row} = current();
@@ -375,7 +375,8 @@ export function createWordMailMerge(view: WordWorkbench, actions: WordMergeActio
     ], table && !active && !protectedFile && word.trackChanges!==true ? values=>({
       kind:'word.setGreetingFallback',fieldId:values.field,fallback:values.fallback,
     }) : undefined,'position',form=>{
-      const select=form.querySelector('select')!,text=form.querySelector('input')!;
+      const select=form.querySelector('select'),text=form.querySelector('input');
+      if (!select || !text) return;
       const sync=()=>{
         const field=greetings.find(f=>f.id===select.value);
         text.value=stringValue(object(field?.mergeField).fallback);
@@ -389,7 +390,8 @@ export function createWordMailMerge(view: WordWorkbench, actions: WordMergeActio
     const insert = (instruction: string, result = '') => insertion && !protectedFile && !active
       ? { ...insertion, kind: 'word.insertField', representation: 'simple', instruction, result } : undefined;
     const mergeField = table ? tools.form(['插入合并域', 'Insert merge field'], 'braces', [{ id: 'name', label: ['合并列', 'Merge column'], options: choices(source) }],
-      insertion && !active && !protectedFile ? values => insert('MERGEFIELD ' + JSON.stringify(values.name), '«' + values.name + '»')! : undefined)
+      insertion && !active && !protectedFile ? values => ({...insertion, kind:'word.insertField', representation:'simple',
+        instruction:'MERGEFIELD ' + JSON.stringify(values.name), result:'«' + values.name + '»'}) : undefined)
       : tools.action(['插入合并域', 'Insert merge field'], 'braces', anchor => {
           openWordSettings(tools, anchor, ['插入域', 'Insert field'], [{
             name: ['地址域', 'Address fields'], submitName: ['插入', 'Insert'], fields: [

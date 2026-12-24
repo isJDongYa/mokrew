@@ -1,3 +1,4 @@
+import { object } from '@mokrew/contracts/field-values';
 import type { WordFloatingPlacement } from './word-floating-layout.js';
 
 // A hairline border is snapped to one native pixel by Blink. The window's
@@ -45,7 +46,7 @@ export function recordWordPageUsage(page:HTMLElement, bodyHeight:number, notesHe
 
 export function recordWordPlacement(page:HTMLElement, placement:WordFloatingPlacement) {
   const {id, x,y,width,height,anchor,anchorParagraph,displacement}=placement;
-  const axis=(value:unknown,fallback:string)=>String((value as {relativeFrom?:string})?.relativeFrom ?? fallback);
+  const axis=(value:unknown,fallback:string)=>String(object(value).relativeFrom ?? fallback);
   const objects=details(page).objects;
   if (objects.length<256) objects.push({id,x,y,width,height,anchorParagraph,behind:anchor.behindText===true,
     z:Number(anchor.relativeHeight)||0, horizontal:axis(anchor.horizontal,'column'),

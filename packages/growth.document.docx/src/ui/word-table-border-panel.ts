@@ -16,6 +16,9 @@ const presets = [
   ...edges, ['all',['所有边框','All borders']], ['none',['无边框','No borders']],
 ] as const;
 type Preset = typeof presets[number][0];
+export function isWordTableBorderPreset(value:string):value is Preset {
+  return presets.some(([id])=>id===value);
+}
 export type WordTablePen = { border?: Border; preset?: Preset; start: () => void };
 type Border = { style: string; size: number; color: string };
 export type WordPreviewTableBorder = (tableId: string, edge?: Edge, border?: Border) => void;
@@ -40,7 +43,8 @@ export function wordTableBorderCommands(table: Fields, cells: Fields[], preset: 
   for (const [i,row] of rows.entries()) {
     const slots:Fields[] = [];
     for (const cell of records(row.cells)) {
-      const from = index.get(starts(cell))!, to = index.get(ends(cell))!;
+      const from = index.get(starts(cell)), to = index.get(ends(cell));
+      if (from===undefined || to===undefined) continue;
       const owner = cell.verticalMerge==='continue' ? grid[i-1]?.[from] ?? cell : cell;
       for (let col=from; col<to; col++) slots[col] = owner;
     }
@@ -78,8 +82,11 @@ export function wordTableBorderSplit(tools: OfficeTools, table: Fields, cells: F
     tools.app.act(()=>tools.dispatch(commands.length===1 ? itemAt(commands, 0) : {kind:'document.batch',commands}));
   }
   const main = tools.action(['边框','Borders'],'grid-2x2',()=>apply(current),{compact:true,disabled:!enabled(current)});
-  main.dataset.hint = tools.label(presets.find(([id])=>id===current)![1]);
-  main.setAttribute('aria-description',main.dataset.hint);
+  const preset=presets.find(([id])=>id===current);
+  if(preset){
+    main.dataset.hint = tools.label(preset[1]);
+    main.setAttribute('aria-description',main.dataset.hint);
+  }
   const menu = tools.menu(['边框选项','Border options'],'square',pen && cells.length ? presets.map(([id,label])=>({
     label:tools.label(label),checked:id===current,disabled:!enabled(id),run:()=>apply(id),
   })) : [],true);

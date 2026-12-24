@@ -34,7 +34,7 @@ export function wordNativeMenu(signal:AbortSignal,active:()=>boolean,
     if(next===last)return;
     last=next;
     const generation=++version;
-    void publish!(token,generation,rows).catch(()=>{if(version===generation)last=''});
+    void publish?.(token,generation,rows).catch(()=>{if(version===generation)last=''});
   }
   function sync(){
     frame=0;

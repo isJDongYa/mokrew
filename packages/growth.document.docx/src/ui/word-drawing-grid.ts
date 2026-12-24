@@ -27,12 +27,12 @@ export function wordDrawingGrid(host:HTMLElement,tools:OfficeTools,refresh:()=>v
     });
   }
   function snap(placement:WordFloatingPlacement,x:number,y:number) {
-    if (!snapping) return;
+    if (!snapping || !placement.referenceX.margin || !placement.referenceY.margin) return;
     function nearest(value:number,origin:number,step:number){
       const pixels=step*4/3;
       return origin+Math.round((value-origin)/pixels)*pixels;
     }
-    return {x:nearest(x,placement.referenceX.margin![0],horizontal),y:nearest(y,placement.referenceY.margin![0],vertical)};
+    return {x:nearest(x,placement.referenceX.margin[0],horizontal),y:nearest(y,placement.referenceY.margin[0],vertical)};
   }
   return {visible,toggle,settings,snap};
 }

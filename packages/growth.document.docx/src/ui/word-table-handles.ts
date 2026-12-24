@@ -1,3 +1,4 @@
+import { cloneWordElement } from './word-dom.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import { scrollWordPaperEdge } from './word-paper-edge-scroll.js';
@@ -10,7 +11,7 @@ import { isWordTableBandSelected, wordTableBandDrag } from './word-table-reorder
 function tableResizeMeasurement(table: HTMLTableElement, metrics: WordTableMetrics) {
   const parent = table.parentElement;
   if (!parent) return;
-  const sample = table.cloneNode(true) as HTMLTableElement;
+  const sample = cloneWordElement(table, HTMLTableElement, true);
   const columns = [...sample.querySelectorAll<HTMLElement>(':scope > colgroup > col')];
   const rows = new Map([...sample.rows].map(row => [row.dataset.wordRow, row]));
   const point = wordTablePointFactor(table);
@@ -157,8 +158,8 @@ export function mountWordTableHandles(root: HTMLElement, signal: AbortSignal, op
       });
       if (!row) return;
       const overlapping = cellsOf(table).filter(cell => {
-        const source = cell.closest('tr')!;
-        return source.rowIndex <= row.rowIndex && source.rowIndex + cell.rowSpan > row.rowIndex;
+        const source = cell.closest('tr');
+        return source && source.rowIndex <= row.rowIndex && source.rowIndex + cell.rowSpan > row.rowIndex;
       }).sort((a, b) => Number(a.dataset.wordColumn) - Number(b.dataset.wordColumn));
       const first = overlapping[0], last = overlapping.at(-1);
       if (first && last) return { row, cell: [...row.cells].find(cell => cell.hasAttribute('data-word-cell')) ?? first, first, last };
@@ -251,10 +252,11 @@ export function mountWordTableHandles(root: HTMLElement, signal: AbortSignal, op
       const viewport = root.getBoundingClientRect();
       const dx = last.clientX - event.clientX, dy = last.clientY - event.clientY;
       if (axis && reorder) {
-        const fragment = fragmentsOf(table).find(candidate => {
+        const pointer=last;
+          const fragment = fragmentsOf(table).find(candidate => {
           const bounds = candidate.getBoundingClientRect();
-          return last!.clientX >= bounds.left - (axis === 'row' ? 22 : 0) && last!.clientX <= bounds.right
-            && last!.clientY >= bounds.top - (axis === 'column' ? 16 : 0) && last!.clientY <= bounds.bottom;
+          return pointer.clientX >= bounds.left - (axis === 'row' ? 22 : 0) && pointer.clientX <= bounds.right
+            && pointer.clientY >= bounds.top - (axis === 'column' ? 16 : 0) && pointer.clientY <= bounds.bottom;
         });
         const bounds = fragment?.getBoundingClientRect();
         const target = fragment && bounds && cellAt(fragment, axis === 'row' ? bounds.left + 3 : last.clientX,

@@ -36,8 +36,9 @@ export function mountWordPaperSelection(host: SelectionHost) {
   const { documentRoot, signal, app, wordTarget, wordEditable, wordCarets, surface: wordSurface,
     prepareWordQuickAction, syncRibbon, flushWordRibbon, scheduleRibbon, showWordFormatBar } = host;
   const paper = documentRoot.ownerDocument;
-  const view = paper.defaultView;
-  if (!view) throw new Error('Word selection requires a mounted document');
+  const ownerView = paper.defaultView;
+  if (!ownerView) throw new Error('Word selection requires a mounted document');
+  const view = ownerView;
   const selection = wordSelectionTarget(host);
   const { selectWord, selectWordCells } = selection;
   const table = wordTableNavigation(host, selection);
@@ -51,7 +52,7 @@ export function mountWordPaperSelection(host: SelectionHost) {
     selectWord(target);
     if (!wordEditable() || !target.matches('[data-word-picture][data-selected]')) return;
     const members = host.groupMembers();
-    const grouped = members.length > 1 && members.includes(target.getAttribute('data-word-picture')!);
+    const grouped = members.length > 1 && members.includes(target.getAttribute('data-word-picture') ?? '');
     syncRibbon();
     host.activate(grouped ? 'word-shapes' : 'picture');
   }, { signal });
@@ -201,7 +202,13 @@ export function mountWordPaperSelection(host: SelectionHost) {
         clearWordInactiveSelection();
         if (host.focus.equation || wordTarget.picture || wordTarget.attachment || wordTarget.chart || wordTarget.diagram || wordTarget.shape || wordTarget.textBox || wordTarget.cellRange) {
           host.focus.equation = undefined;
-          for (const key of Object.keys(wordTarget) as (keyof WordSelection)[]) delete wordTarget[key];
+          const keys:(keyof WordSelection)[]=[
+            'attachment','webLayout','paragraph','picture','chart','diagram',
+            'shape','textBox','textBoxes','floatingPeers','start','end',
+            'typingFormat','listRange','revisionRange','nestedTextRange','backward','cellRange',
+            'tableMetrics','table','row','cell',
+          ];
+          for (const key of keys) delete wordTarget[key];
           documentRoot.querySelectorAll(':is([data-word-picture],[data-word-graphic],[data-word-equation-ordinal])[data-selected]')
             .forEach(node => node.removeAttribute('data-selected'));
           documentRoot.querySelector('[data-word-text-edit]')?.removeAttribute('data-word-text-edit');

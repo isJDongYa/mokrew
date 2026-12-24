@@ -191,7 +191,7 @@ export function createWordEquationEditor(host: EquationHost) {
       font: wordFormulaFont(equationData(address)) || wordMathFont(obj(word().mathSettings)) || 'Cambria Math',
       restore() {
         const term = host.term();
-        if (term?.isConnected) (term as MathMLElement).focus({ preventScroll: true });
+        if (term instanceof HTMLElement && term.isConnected) term.focus({ preventScroll: true });
         else revealWordEquation(address, true);
       },
       switch: (linear: boolean) => app.act(() => switchWordEquationView(linear)),

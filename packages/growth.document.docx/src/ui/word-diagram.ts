@@ -108,7 +108,7 @@ function surfaces(items: Fields[], extent: Rect, scaleWidth: number, picture?: (
         }
         if (form === 'roundRect') shape.style.borderRadius = '12% / 18%';
         else if (form === 'ellipse') shape.style.borderRadius = '50%';
-        else if (clip.has(form)) shape.style.clipPath = clip.get(form)!;
+        else if (clip.has(form)) shape.style.clipPath = clip.get(form) ?? '';
       }
       node.append(shape);
       const content = words(item, local, scaleWidth);
@@ -160,9 +160,9 @@ export function renderWordShapeGroup(drawing: Fields, label: string, picture: (i
         groupViewport.set(parent,bounds(object(group.padding)));
         const members=records(group.items);
         for (const node of parent.querySelectorAll<HTMLElement>(':scope > [data-diagram-model]')) {
-          const id=node.dataset.diagramModel!;
+          const id=node.dataset.diagramModel;
           const member=members.find(m=>m.modelId===id);
-          if(!member||!/^\d+$/u.test(id))continue;
+          if(!member||!id||!/^\d+$/u.test(id))continue;
           const address=[...path,id];
           node.dataset.wordGroupChild=address.join('/');
           node.dataset.wordGroupLabel=stringValue(member.name) || stringValue(member.geometry || member.kind)+' '+address.join(' › ');
@@ -315,7 +315,7 @@ export function wordDiagramEditor(view:WordWorkbench,layout:DiagramLayout,afterP
     const move=(from:number,to:number)=>{
       if(from===to||from<0||to<0||to>=items.length)return;
       const [item]=items.splice(from,1);
-      items.splice(to,0,item!);paint(to);
+      if(item){items.splice(to,0,item);paint(to)}
     };
     function refresh(){
       add.disabled=items.length>=18;
@@ -393,7 +393,8 @@ export function wordDiagramEditor(view:WordWorkbench,layout:DiagramLayout,afterP
       choice.add(new Option(L('基本流程','Basic process'),'process'));
       for(const option of ['flow','mind'] as const)choice.add(new Option(tools.label(diagramLabels[option]),option));
       choice.onchange=()=>{
-        kind=choice.value as DiagramLayout;
+        if(choice.value!=='process' && choice.value!=='flow' && choice.value!=='mind')return;
+        kind=choice.value;
         mind=kind==='mind';flow=kind==='flow';
         items.forEach((item,i)=>{
           item.depth=mind&&i?1:0;

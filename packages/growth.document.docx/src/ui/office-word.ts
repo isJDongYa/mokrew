@@ -19,7 +19,7 @@ import { wordManuscript } from './word-manuscript.js';
 import { wordLineNumberTools, wordPageBorderTools } from './word-page-margin-tools.js';
 import { itemAt, isList, numeric, object, records, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeOption, OfficeTab } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeField, OfficeOption, OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import { alignments, officeViewTools, type OfficeFile } from '@mokrew/document/ui/office-workbench';
 import { wordBuildingBlockTool, wordInsertTools } from './word-insert-tools.js';
 import { wordNoteTools } from './word-note-tools.js';
@@ -135,6 +135,12 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
   const canTypeFormat = !across && (simple || isWordTextEditable(runs.map(({href: _, ...run})=>run)));
   const formatting = wordRunFormatting(selectionTools?.formatting ?? parts, canTypeFormat ? target.typingFormat : undefined, permitted);
   const { canFormat, format, patch } = formatting;
+  function selectionCommand<T extends Fields>(command:T|undefined):T {
+    if(!command)throw new Error(tools.label(['请先选择可编辑的文字','Select editable text first']));
+    return command;
+  }
+  const fontChange = (changes:Fields) => selectionCommand(patch(changes));
+  const paragraphChange = (changes:Fields) => selectionCommand(paragraphCommand(changes));
   const listRange = target.listRange ?? { startParagraphId: paragraphId, endParagraphId: paragraphId };
   const listCommand = (action: string, values: Fields = {}) => paragraphId && word.trackChanges !== true && !protection.enforcement
     ? { kind: 'word.editList', action, ...listRange, ...values } : undefined;
@@ -344,7 +350,8 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
     const update=()=>{
       const off=read().variant==='none';
       for (const input of form.querySelectorAll('input')) input.disabled=off;
-      form.querySelector<HTMLButtonElement>('[type=submit]')!.disabled=off&&!initial.variant;
+      const submit=form.querySelector<HTMLButtonElement>('[type=submit]');
+      if(submit)submit.disabled=off&&!initial.variant;
     };
     form.addEventListener('change',update);
     update();
@@ -524,7 +531,7 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
     }
     return tools.command(label,icon,command,{compact:true});
   }
-  font.firstElementChild!.append(
+  font.firstElementChild?.append(
     detail(sizeStep(['增大字号','Grow font'], 'a-arrow-up', 1)),
     detail(sizeStep(['减小字号','Shrink font'], 'a-arrow-down', -1)),
     detail(split(phonetic,readingMenu)),
@@ -542,7 +549,7 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
     {label:tools.label(['双行合一…','Two lines in one…']),leadingSample:characterIcon('[=]'),disabled:itemAt(typography, 1).disabled,run:()=>itemAt(typography, 1).click()},
     {label:tools.label(['调整宽度…','Fit text…']),leadingSample:characterIcon('↔'),disabled:!canFormat || !fontSample || !!across || /[\t\n\r]/u.test(fontSample),run:()=>{
       const size=numeric(format.fontSize)||11;
-      const units=[...fontSample].reduce((total,c)=>total+(c.codePointAt(0)!>255?1:0.5),0);
+      const units=[...fontSample].reduce((total,c)=>total+((c.codePointAt(0) ?? 0)>255?1:0.5),0);
       const current=numeric(format.fitWidth)||size*units;
       const width=(pt:number)=>(pt/size).toFixed(1)+tools.label([' 字符，约 ',' characters, about '])+(pt*2.54/72).toFixed(2)+' cm';
       openWordSettings(tools,eastAsian,['调整宽度','Fit text'],[{name:['字符宽度','Width'],fields:[
@@ -556,21 +563,21 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
   ],true);
   const characterSpacing = tools.form(['字符间距', 'Character spacing'], 'letter-text', [
     { id: 'spacing', label: ['字距（pt）', 'Character spacing (pt)'], type: 'number', value: stringValue(format.characterSpacing ?? 0) },
-  ], canFormat ? values => patch({ characterSpacing: Number(values.spacing) })! : undefined);
+  ], canFormat ? values => fontChange({ characterSpacing: Number(values.spacing) }) : undefined);
   const glyphFill = tools.form(['字形填充', 'Glyph fill'], 'paint-bucket', [
     { id: 'fill', label: ['填充颜色', 'Fill color'], value: solidColor(format.glyphFill) || solidColor(format.color) || '#222222', type: 'color' },
     { id: 'mode', label: ['字形填充模式', 'Glyph fill mode'], value: format.glyphFill === 'none' ? 'none' : 'solid', options: [
       ['solid', ['纯色', 'Solid']], ['none', ['无填充', 'No fill']], ['default', ['使用样式设置', 'Use style settings']],
     ] },
-  ], canFormat ? values => patch({ glyphFill: values.mode === 'solid' ? values.fill : values.mode === 'none' ? 'none' : null })! : undefined);
+  ], canFormat ? values => fontChange({ glyphFill: values.mode === 'solid' ? values.fill : values.mode === 'none' ? 'none' : null }) : undefined);
   const glyphOutline = tools.form(['字形描边', 'Glyph outline'], 'pen-line', [
     { id: 'outline', label: ['描边颜色', 'Outline color'], value: solidColor(object(format.glyphOutline).color) || '#222222', type: 'color' },
     { id: 'width', label: ['描边宽度（pt）', 'Outline width (pt)'], type: 'number', value: stringValue(object(format.glyphOutline).width ?? .75) },
     { id: 'mode', label: ['字形描边模式', 'Glyph outline mode'], value: format.glyphOutline === 'none' ? 'none' : 'solid', options: [
       ['solid', ['实线', 'Solid']], ['none', ['无描边', 'No outline']], ['default', ['使用样式设置', 'Use style settings']],
     ] },
-  ], canFormat ? values => patch({ glyphOutline: values.mode === 'solid'
-    ? { color: values.outline, width: Number(values.width) } : values.mode === 'none' ? 'none' : null })! : undefined);
+  ], canFormat ? values => fontChange({ glyphOutline: values.mode === 'solid'
+    ? { color: values.outline, width: Number(values.width) } : values.mode === 'none' ? 'none' : null }) : undefined);
   const specialIndent = numeric(properties.hangingIndent) ? 'hanging' : numeric(properties.firstLineIndent) ? 'first' : 'none';
   const indentAmount = numeric(properties.hangingIndent) || numeric(properties.firstLineIndent);
   const indentValues = (values: Record<string, string>) => {
@@ -580,7 +587,7 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
       changes.firstLineIndent = special === 'hanging' ? null : special === 'first' ? Number(amount) : 0;
       changes.hangingIndent = special === 'hanging' ? Number(amount) : null;
     }
-    return paragraphCommand(changes)!;
+    return paragraphChange(changes);
   };
   const stops = records(properties.tabStops);
   const currentStop = stops[0] ?? {};
@@ -609,7 +616,7 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
     else if((stopDirty||position!==Number(currentStop.position??0)||values.alignment!==(currentStop.alignment??'left')||values.leader!==(currentStop.leader??'none'))&&position!==0)tabDraft.set(position,values.action==='remove'?{position,alignment:'clear'}:{position,alignment:values.alignment,leader:values.leader});
     const authored=records(object(paragraph?.directParagraphFormat).tabStops);
     const modified=[...tabDraft.values()].filter(item=>!stops.includes(item)||authored.some(stop=>stop.position===item.position));
-    const command=paragraphCommand({tabStops:modified.sort((a,b)=>Number(a.position)-Number(b.position))})!;
+    const command=paragraphChange({tabStops:modified.sort((a,b)=>Number(a.position)-Number(b.position))});
     if(values.distance!==(defaultDistance/tabEm).toFixed(2)){
       const first='commands' in command?itemAt(command.commands, 0):command;
       Object.assign(first,{defaultTabStop:Math.round(distance*20)/20});
@@ -623,15 +630,16 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
     form.setAttribute('role','dialog');form.setAttribute('aria-label',title);
     const list=element('div','word-stop-list'),removed=element('div'),actions=element('div','word-stop-actions');
     const [at,align,leader,op,step]=Array.from(form.querySelectorAll<HTMLInputElement|HTMLSelectElement>('input,select'));
-    op!.parentElement!.hidden=true;step!.disabled=word.trackChanges===true || !!protection.enforcement;
+    if (!at || !align || !leader || !op?.parentElement || !step) return;
+    op.parentElement.hidden=true;step.disabled=word.trackChanges===true || !!protection.enforcement;
     const buttons=(['set','remove','clear'] as const).map((action,i)=>{
       const b=element('button','',tools.label(itemAt(([['设置','Set'],['清除','Clear'],['全部清除','Clear all']] as const), i)));
       b.type='button';b.setAttribute('aria-label',b.textContent);actions.append(b);
       b.onclick=()=>{
-        const position=Math.round(Number(at!.value)*20)/20;
+        const position=Math.round(Number(at.value)*20)/20;
         if(action==='clear')for(const key of tabDraft.keys())tabDraft.set(key,{position:key,alignment:'clear'});
-        else tabDraft.set(position,action==='remove'?{position,alignment:'clear'}:{position,alignment:align!.value,leader:leader!.value});
-        stopDirty=false;at!.value='0';refresh();
+        else tabDraft.set(position,action==='remove'?{position,alignment:'clear'}:{position,alignment:align.value,leader:leader.value});
+        stopDirty=false;at.value='0';refresh();
       };
       return b;
     });
@@ -644,13 +652,13 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
       for(const [key,stop] of [...tabDraft].sort(([a],[b])=>a-b)){
         if(stop.alignment==='clear'){deleted.push(key);continue;}
         const button=element('button','',key+' pt');button.type='button';
-        button.onclick=()=>{at!.value=String(key);align!.value=stringValue(stop.alignment).replace('start','left').replace('end','right');leader!.value=stringValue(stop.leader)||'none';stopDirty=false;refresh()};
+        button.onclick=()=>{at.value=String(key);align.value=stringValue(stop.alignment).replace('start','left').replace('end','right');leader.value=stringValue(stop.leader)||'none';stopDirty=false;refresh()};
         list.append(button);
       }
       removed.textContent=tools.label(['待删除的位置 ','Tab stops to clear '])+deleted.join('、');
     };
     form.prepend(element('strong','',title),list);
-    form.lastElementChild!.before(removed,actions);
+    form.lastElementChild?.before(removed,actions);
     for(const type of ['input','change'])form.addEventListener(type,event=>{if(event.target!==step)stopDirty=true;refresh()});
     refresh();return undefined;
   });
@@ -703,7 +711,7 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
     { id: 'size', label: ['边框宽度（pt）', 'Border width (pt)'], type: 'number', value: stringValue(border.size ?? .75) },
     { id: 'space', label: ['距正文（pt）', 'Distance from text (pt)'], type: 'number', value: stringValue(border.space ?? 2) },
     { id: 'color', label: ['边框颜色', 'Border color'], type: 'color', value: solidColor(border.color) || '#222222' },
-  ], paragraphId && permitted ? values => paragraphCommand(paint.rememberBorder(values.side!,borderOptions(values)))! : undefined, 'position', surfaceDecorator(borderOptions, paragraphBorderSides));
+  ], paragraphId && permitted ? values => paragraphChange(paint.rememberBorder(values.side ?? "all",borderOptions(values))) : undefined, 'position', surfaceDecorator(borderOptions, paragraphBorderSides));
   const paint=wordParagraphPaint(view,word,aligned,permitted,paragraphCommand,target,
     word.trackChanges===true||protection.enforcement===true?undefined:tableBorders?.pen,
     canFormat && (across || end>start)?{format,patch}:undefined);
@@ -716,7 +724,7 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
     ] },
     { id: 'fill', label: ['底纹背景色', 'Background color'], type: 'color', value: solidColor(shade.fill) || '#eeeff1' },
     { id: 'color', label: ['底纹图案色', 'Pattern color'], type: 'color', value: solidColor(shade.color) || '#222222' },
-  ], paragraphId && permitted ? values => paragraphCommand(paint.rememberShading(shadeOptions(values)))! : undefined, 'position', surfaceDecorator(shadeOptions));
+  ], paragraphId && permitted ? values => paragraphChange(paint.rememberShading(shadeOptions(values))) : undefined, 'position', surfaceDecorator(shadeOptions));
   const spacing:OfficeOption[] = ['1.0','1.5','2.0','2.5','3.0'].map(value => [value,[value,value]]);
   const spacingKeys=new Map([['1.0','1'],['1.5','5'],['2.0','2']]);
   const mixedSpacing = new Set(aligned.map(block=>{
@@ -770,7 +778,7 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
   });
   const reviewComments = records(word.comments);
   const hasReviewItems = revisions.length > 0 || reviewComments.length > 0;
-  const displayLabel = wordReviewModes.find(([value])=>value===review.displayMode)![1];
+  const displayLabel = (wordReviewModes.find(([value])=>value===review.displayMode) ?? itemAt(wordReviewModes,0))[1];
   const reviewMode = tools.action(displayLabel, 'git-compare', review.showModes, { disabled: !hasReviewItems });
   reviewMode.setAttribute('aria-label',tools.label(['修订显示', 'Revision display']));
   reviewMode.dataset.wordReviewCurrent = review.displayMode;
@@ -1129,15 +1137,16 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
       return {kind:'document.batch',commands:[{kind:'word.setParagraphFormat',paragraphId,paragraphFormat:{tabStops}},insert]};
     } : undefined,'position',(form,read)=>{
       const [,,,leader]=form.querySelectorAll('select');
-      const right=form.querySelector('input')!;
+      const right=form.querySelector('input');
+      if (!right || !leader) return;
       const auto=button(tools.label(['自动标记…','AutoMark…']),()=>autoMarkIndex(read().identifier?.trim()??''),undefined,'flat-button');
-      const preview=wordIndexPreview(tools,word,object(fieldView?.refresh().pagination));
+      const preview=wordIndexPreview(tools,word,fieldView?.refresh().pagination);
       form.querySelector('button[type=submit]')?.before(preview.node,auto);
       right.type='checkbox';
       const sync=()=>{
         right.disabled=read().layout==='runIn';
         right.value=String(right.checked&&!right.disabled);
-        leader!.disabled=right.value!=='true';
+        leader.disabled=right.value!=='true';
         preview.update(read());
       };
       form.addEventListener('input',sync);
@@ -1148,7 +1157,7 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
   ];
   const bodyFields = records(word.fields).filter(item => item.sourcePartPath === word.documentPart);
   const fieldChoices = bodyFields.map(item => [stringValue(item.id), [stringValue(item.instruction), stringValue(item.instruction)]] as const);
-  const chosenField = { id: 'id', label: ['域', 'Field'] as Caption, options: fieldChoices };
+  const chosenField: OfficeField = { id: 'id', label: ['域', 'Field'], options: fieldChoices };
   const changeHyperlink = tools.form(['修改超链接域目标', 'Edit hyperlink field target'], 'link-2', [
     { ...chosenField, options: fieldChoices.filter(([, [instruction]]) => /^HYPERLINK(?:\s|$)/iu.test(instruction)) },
     { id: 'link', label: ['目标地址或书签', 'Address or bookmark'] },
@@ -1253,7 +1262,7 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
     tools.action(['显示域代码', 'Show field codes'], 'code', () => fieldView.toggle(), { disabled: !fieldChoices.length, pressed: fieldView.codes }),
     tools.form(['更新选定域', 'Update selected field'], 'refresh-cw', [{ ...chosenField,
       options: fieldChoices.filter(([id]) => bodyFields.some(item => item.id === id && item.locked !== true)) }],
-    bodyFields.some(item => item.locked !== true) ? values => fieldView.settle(fieldView.refresh([values.id!])) : undefined,'position',
+    bodyFields.some(item => item.locked !== true) ? values => fieldView.settle(fieldView.refresh(values.id ? [values.id] : [])) : undefined,'position',
     (form,read)=>{
       const missing=wordMissingReferences(word);
       const missingProperties=new Map(bodyFields.flatMap(field=>{
@@ -1264,7 +1273,8 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
       const message=element('span','word-ref-update-error');
       message.setAttribute('role','alert');
       const locate=button(tools.label(['返回原域','Return to field']),()=>{
-        const id=read().id!;
+        const id=read().id;
+        if(!id)return;
         tools.app.popups.close();
         // A condensed ribbon restores its saved caret when the form closes.
         // Resolve the current field after that restoration, using the live DOM.
@@ -1274,7 +1284,7 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
       form.append(message,locate);
       form.addEventListener('change',()=>{locate.hidden=message.hidden=true});
       form.addEventListener('submit',event=>{
-        const id=read().id!,property=missingProperties.get(id),name=missing.get(id);
+        const id=read().id ?? '',property=missingProperties.get(id),name=missing.get(id);
         if (!property && !name) return;
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -1445,11 +1455,11 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
   const sortControl=tools.form(['排序段落', 'Sort paragraphs'], 'arrow-down-up', [
     {id:'column',label:['主要关键字','Sort by'],options:[['0',['段落数','Paragraphs']],...sortColumns]},
     {id:'dataType',label:['数据类型','Type'],options:sortTypes},itemAt(wordSortFields, 0),
-    ...['2','3'].flatMap(i=>[
-      {id:'column'+i,label:(i==='2'?['次要关键字','Then by']:['第三关键字','Third key']) as Caption,
-       options:[['',['无','None']] as OfficeOption,...sortColumns]},
-      {id:'dataType'+i,label:['类型 '+i,'Type '+i] as Caption,options:sortTypes},
-      {...itemAt(wordSortFields, 0),id:'order'+i,label:['顺序 '+i,'Order '+i] as Caption},
+    ...['2','3'].flatMap((i):OfficeField[]=>[
+      {id:'column'+i,label:(i==='2'?['次要关键字','Then by']:['第三关键字','Third key']),
+       options:[['',['无','None']],...sortColumns]},
+      {id:'dataType'+i,label:['类型 '+i,'Type '+i],options:sortTypes},
+      {...itemAt(wordSortFields, 0),id:'order'+i,label:['顺序 '+i,'Order '+i]},
     ]),
     {id:'headers',label:['列表','List'],options:[['none',['无标题行','No header row']],['first',['有标题行','Header row']]]},
     {id:'separator',label:['域分隔符','Separate fields at'],options:[['tab',['制表符','Tabs']],['comma',['逗号','Commas']],['custom',['其他字符','Other']]]},
@@ -1464,7 +1474,7 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
       form.classList.add('word-sort-keys');
       const options=element('details'),title=element('summary','',tools.label(['选项…','Options…']));
       options.append(title,...Array.from(form.children).slice(10,-1));
-      form.lastElementChild!.before(options);
+      form.lastElementChild?.before(options);
       const inputs=form.querySelectorAll<HTMLInputElement|HTMLSelectElement>('select,input');
       const toggle=()=>{
         const values=read();
@@ -1585,8 +1595,8 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
   ]);
   const documentOutput:HTMLButtonElement|undefined=view.wordDocumentOutput && tools.menu(
     ['文档拆分合并','Split or merge documents'],'files',[
-      {label:tools.label(['文档拆分','Split document']),icon:'split',run:()=>view.wordDocumentOutput?.(documentOutput!,'split')},
-      {label:tools.label(['文档合并','Merge documents']),icon:'files',run:()=>view.wordDocumentOutput?.(documentOutput!,'merge')},
+      {label:tools.label(['文档拆分','Split document']),icon:'split',run:()=>documentOutput && view.wordDocumentOutput?.(documentOutput,'split')},
+      {label:tools.label(['文档合并','Merge documents']),icon:'files',run:()=>documentOutput && view.wordDocumentOutput?.(documentOutput,'merge')},
     ]);
   const buildingBlock = wordBuildingBlockTool(tools,word,
     !locked&&!target.table&&!target.textBox&&!paragraph?.parentContentControlId ? paragraphId : undefined);
@@ -1631,7 +1641,7 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
       { id: 'custom', label: ['自定义字符','Custom separator'], value:'|' },
     ], selectedBodyText ? fields => ({ kind: 'word.convertTextToTable', ...commentSelection,
       separator: fields.separator==='custom'?fields.custom:fields.separator }) : undefined,
-    anchor,tableConversionPreview(tools,()=> (across ? bodyBlocks.slice(from!,to!+1) : aligned)
+    anchor,tableConversionPreview(tools,()=> (across && to !== undefined ? bodyBlocks.slice(from,to+1) : aligned)
       .map(block=>stringValue(block.text).slice(block.id===commentSelection.startParagraphId ? commentSelection.startOffset : 0,
         block.id===commentSelection.endParagraphId ? commentSelection.endOffset : undefined)),true));
   const insertPicture=(anchor:HTMLElement)=>{
@@ -1787,7 +1797,8 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
             return { kind:'word.insertParagraph',text:values.text,...(paragraphId?{afterParagraphId:paragraphId}:{}),
               ...(styled?{styleId:next}:{}) };
           },'element',(form,read)=>{
-            const confirm=form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+            const confirm=form.querySelector<HTMLButtonElement>('button[type=submit]');
+            if (!confirm) return;
             const sync=()=>{ confirm.disabled=!read().text?.trim() };
             form.addEventListener('input',sync);
             form.addEventListener('change',sync);
@@ -1941,7 +1952,7 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
         ], paragraphId ? values => {
           const height = Number(values.height);
           if (!Number.isFinite(height) || height <= 0 || height > 1584) throw new Error(tools.label(['请输入有效的行高', 'Enter a valid line height']));
-          return paragraphCommand({ lineSpacing: height, lineRule: values.rule === 'atLeast' ? 'atLeast' : 'exact' })!;
+          return paragraphChange({ lineSpacing: height, lineRule: values.rule === 'atLeast' ? 'atLeast' : 'exact' });
         } : undefined, 'element', form => {
           const field = form.querySelector<HTMLInputElement>('input[type=number]');
           if (field) { field.min='0.05'; field.max='1584'; field.step='0.05'; field.required=true; }
@@ -2055,8 +2066,8 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
             { id: 'scope', label: ['处理范围', 'Scope'], options: scopes, value: 'current' },
             { id: 'id', label: ['修订', 'Revision'], options: revisionOptions, value: id },
           ], allowResolution && all.length ? values => {
-            if (values.scope === 'current') return resolve(values.id!);
-            const ids = batches.get(values.scope!);
+            if (values.scope === 'current') return resolve(values.id ?? '');
+            const ids = batches.get(values.scope ?? '');
             if (!ids?.length) throw new Error(tools.label(['范围内没有修订', 'No changes in scope']));
             const command = resolveBatch({ ids }, resolution);
             return values.scope === 'stop'
@@ -2064,14 +2075,15 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
               : command;
           } : undefined, 'position', (form, read) => {
             const [scope, change] = form.querySelectorAll('select');
-            const submit = form.querySelector('button')!;
-            for (const option of scope!.options) {
+            const submit = form.querySelector('button');
+            if (!submit || !scope || !change) return;
+            for (const option of scope.options) {
               if (option.value !== 'current') option.disabled = !batches.get(option.value)?.length;
             }
             const update = () => {
               const values = read();
-              change!.disabled = values.scope !== 'current' || !id;
-              const count = values.scope === 'current' ? Number(!!values.id) : batches.get(values.scope!)?.length ?? 0;
+              change.disabled = values.scope !== 'current' || !id;
+              const count = values.scope === 'current' ? Number(!!values.id) : batches.get(values.scope ?? '')?.length ?? 0;
               submit.disabled = !count;
               submit.textContent = tools.label(accept ? ['确认接受','Confirm accept'] : ['确认拒绝','Confirm reject']) + ' · ' + count;
             };
@@ -2185,7 +2197,8 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
         { id: 'id', label: ['内容控件', 'Control'], options: annotationOptions(contentControls) }, textField(['值', 'Value']),
       ], contentControls.length ? values => ({ kind: 'word.updateContentControl', contentControlId: values.id, value: values.text,
         emptyPrompt:tools.label(['请选择日期','Choose a date']) }) : undefined,'element',form=>{
-        const choice=form.querySelector('select')!,field=form.querySelector('input')!;
+        const choice=form.querySelector('select'),field=form.querySelector('input');
+        if (!choice || !field) return;
         selectPaperControl(choice);
         const refresh=()=>{
           const item=contentControls.find(c=>c.contentControlId===choice.value);
@@ -2213,7 +2226,8 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
         return { kind: 'word.updateContentControlOptions', contentControlId: values.id, options,
           selectedValue: !removed && (selected || options.some(o=>o.value==='')) ? selected : options[0]?.value };
       } : undefined,'element',form=>{
-        const choice=form.querySelector('select')!,options=form.querySelector('textarea')!,selected=form.querySelector('input')!;
+        const choice=form.querySelector('select'),options=form.querySelector('textarea'),selected=form.querySelector('input');
+        if (!choice || !options || !selected) return;
         selectPaperControl(choice);
         const load=()=>{
           const item=dropdownControls.find(c=>c.contentControlId===choice.value);
@@ -2315,7 +2329,7 @@ export function wordRibbon(view: WordWorkbench, editing: ReturnType<typeof creat
           ...tools.item([font,font],applyFont(font)),checked:font===equation.font,
         }))},
         {...tools.item(['公式编号','Equation number'],{kind:'word.toggleMathNumber',...equation.address}),icon:'list-ordered'},
-        {label:tools.label(['更多设置','More settings']),run:()=>format(document.querySelector<HTMLElement>('[data-word-equation-ordinal][data-selected]')!)},
+        {label:tools.label(['更多设置','More settings']),run:()=>{const anchor=document.querySelector<HTMLElement>('[data-word-equation-ordinal][data-selected]');if(anchor)format(anchor)}},
       ]:[]),wordLauncher(tools,['公式设置','Equation settings'],format,enabled)),
       tools.group(['公式结构','Structures'],wordMathGallery(tools,at,enabled),wordMathSymbols(tools,at,enabled,equation.term)),
       ...equationLibrary(tools,at,enabled,equation.term));

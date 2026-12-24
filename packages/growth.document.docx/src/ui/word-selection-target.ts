@@ -145,7 +145,7 @@ export function wordSelectionTarget(host: TargetHost) {
     const textBox = graphic?.drawingKind === 'text-box' ? graphic : undefined;
     const floatPlane = pictureElement?.closest('[data-word-float-plane]');
     const floatingPeers = floatPlane
-      ? [...floatPlane.querySelectorAll<HTMLElement>('[data-word-picture]')].map(frame => frame.dataset.wordPicture!)
+      ? [...floatPlane.querySelectorAll<HTMLElement>('[data-word-picture]')].map(frame => frame.dataset.wordPicture)
       : undefined;
     if (!block && !table && !attachment) return;
     const equation = host.equationAt(node);

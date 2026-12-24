@@ -142,7 +142,8 @@ function visualWordCaret(owner:HTMLElement,selection:Selection,current:number,ri
     const boundaries=clusters.segment(text)[Symbol.iterator]();
     let boundary=boundaries.next();
     let best:{node:Text;offset:number;distance:number;steps:number}|undefined;
-    for(let node=walker.nextNode() as Text|null;node;node=walker.nextNode() as Text|null) {
+    for(let node=walker.nextNode();node;node=walker.nextNode()) {
+      if(!(node instanceof Text))continue;
       range.selectNodeContents(node);
       const bounds=range.getBoundingClientRect();
       if (bounds.bottom>=lineY && bounds.top<=lineY) {
@@ -232,12 +233,14 @@ function moveInsideBox(root: HTMLElement, owner: HTMLElement, selection: Selecti
   const increasing = horizontal ? (event.key === 'ArrowRight') !== (vertical ? style.writingMode === 'vertical-rl' : style.direction === 'rtl')
     : event.key === 'ArrowDown';
   const forward = byLine ? event.key === 'End' || event.key === 'ArrowRight' : increasing !== reversed;
-  const point = wordPaperPoint(root,selection.focusNode!,selection.focusOffset);
+  if (!selection.focusNode) return;
+  const point = wordPaperPoint(root,selection.focusNode,selection.focusOffset);
   if (!point) return;
   if (!byLine && !event.shiftKey && !selection.isCollapsed) {
     if (forward) selection.collapseToEnd(); else selection.collapseToStart();
     event.preventDefault();
-    const focus = selection.focusNode!;
+    const focus = selection.focusNode;
+    if (!focus) return;
     const target = (focus instanceof Element ? focus : focus.parentElement)?.closest<HTMLElement>('[data-word-paper-text]') ?? owner;
     revealCaret(root,target,focus,selection.focusOffset);
     return target;
@@ -255,7 +258,8 @@ function moveInsideBox(root: HTMLElement, owner: HTMLElement, selection: Selecti
       .containing(forward ? offset : offset - 1);
     if (segment) return moveTo(root,selection,owner,start + segment.index + (forward ? segment.segment.length : 0),event);
   } else {
-    const anchor = selection.anchorNode!, original = selection.focusNode!;
+    const anchor = selection.anchorNode, original = selection.focusNode;
+    if (!anchor || !original) return;
     const from = selection.anchorOffset, to = selection.focusOffset;
     selection.modify(event.shiftKey ? 'extend' : 'move',forward ? 'forward' : 'backward',byLine ? 'lineboundary' : 'line');
     const focus = selection.focusNode;

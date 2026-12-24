@@ -1,3 +1,4 @@
+import { cloneWordElement } from './word-dom.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { button } from '@mokrew/workbench/ui/elements';
@@ -14,6 +15,7 @@ type PaperProjection = {
 };
 type Paper = {
   node: HTMLElement;
+  page: number;
   parked: DocumentFragment;
   images: HTMLImageElement[];
   fonts: Set<OfficeFontPart>;
@@ -27,7 +29,7 @@ type Paper = {
 const imagesIn = (root: ParentNode) => [...root.querySelectorAll<HTMLImageElement>('img[data-word-page-image]')];
 
 async function loadImage(image: HTMLImageElement, signal: AbortSignal, read: ReadAsset, temporary: boolean): Promise<string> {
-  try { return await readImage(image, image.dataset.wordPageImage!, signal, read, temporary) }
+  try { return await readImage(image, image.dataset.wordPageImage ?? '', signal, read, temporary) }
   catch (error) {
     signal.throwIfAborted();
     const fallback = image.dataset.wordPageImageFallback;
@@ -66,7 +68,7 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
     matches.push(part);
     byFamily.set(part.family, matches);
   }
-  const papers: Paper[] = nodes.map(node => {
+  const papers: Paper[] = nodes.map((node,index) => {
     const fonts = new Set<OfficeFontPart>();
     if (byFamily.size) for (const run of node.querySelectorAll<HTMLElement>('[style*="font-family"]')) {
       for (const family of run.style.fontFamily.split(',')) {
@@ -74,10 +76,10 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
       }
     }
     const height = windowed ? node.offsetHeight : 0;
-    return { node, parked: document.createDocumentFragment(), images: imagesIn(node), fonts, urls: new Map(),
+    return { node, page:index+1, parked: document.createDocumentFragment(), images: imagesIn(node), fonts, urls: new Map<HTMLImageElement, string>(),
       ...(height > Math.ceil(parseFloat(node.style.minBlockSize)) ? { placeholderHeight: height } : {}) };
   });
-  const owners = new Map<ParentNode, number>();
+  const owners = new Map<Node, number>();
   for (const [index, paper] of papers.entries()) {
     owners.set(paper.parked, index + 1);
     owners.set(paper.node, index + 1);
@@ -88,22 +90,22 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
   // never use that object as an event or selection target after eviction.
   const retired=new WeakMap<Node,{page:number;ordinal:number}>();
   let fresh:HTMLElement[]|undefined;
-  function source(paper:Paper) {
+  function source(paper:Paper,projection:PaperProjection) {
     if(!fresh){
-      fresh=projection!.compose();
+      fresh=projection.compose();
       queueMicrotask(()=>{fresh=undefined});
     }
-    const page=owners.get(paper.node)!;
-    if(!fresh[page-1]?.childNodes.length)fresh=projection!.compose();
+    const page=paper.page;
+    if(!fresh[page-1]?.childNodes.length)fresh=projection.compose();
     return itemAt(fresh, page-1);
   }
   const paragraphs=(node:ParentNode)=>Array.from(node.querySelectorAll<HTMLElement>('p[data-paragraph]'));
   function replace(paper:Paper,old:HTMLElement[],updated:HTMLElement[]){
-    const page=owners.get(paper.node)!;
+    const page=paper.page;
     for(const [ordinal,p]of old.entries()){
-      const list=projection!.paragraphs.get(p.dataset.paragraph!);
+      const list=projection?.paragraphs.get(p.dataset.paragraph ?? '');
       const index=list?.indexOf(p)??-1;
-      if(index>=0)list![index]=itemAt(updated, ordinal);
+      if(list && index>=0)list[index]=itemAt(updated, ordinal);
       retired.set(p,{page,ordinal});
     }
   }
@@ -114,7 +116,7 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
       '[data-word-continues],[data-word-fragment-start],.word-page-notes,[data-word-repeated-header],[data-word-text-box]'))return;
     const old=paragraphs(paper.parked);
     if(!old.length)return;
-    const page=owners.get(paper.node)!;
+    const page=paper.page;
     const addresses=old.map((p,ordinal)=>{
       const marker=document.createElement('p');
       retired.set(marker,{page,ordinal});
@@ -133,8 +135,8 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
     paper.node.dataset.wordPageReleased='';
   }
   function hydrate(paper:Paper){
-    if(!paper.released||signal.aborted)return;
-    const projected=source(paper);
+    if(!projection||!paper.released||signal.aborted)return;
+    const projected=source(paper,projection);
     const old=paragraphs(paper.parked),next=paragraphs(projected);
     if(old.length!==next.length || old.some((p,i)=>p.dataset.paragraph!==next[i]?.dataset.paragraph))
       throw new Error('页面依赖已改变，请重新分页');
@@ -277,9 +279,10 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
   }
 
   function pageOf(node?: Node | null): number | undefined {
-    if(node && retired.has(node))return retired.get(node)!.page;
+    const previous = node && retired.get(node);
+    if(previous)return previous.page;
     for (let current = node; current; current = current.parentNode) {
-      const owner = owners.get(current as ParentNode);
+      const owner = owners.get(current);
       if (owner !== undefined) return owner;
     }
   }
@@ -314,8 +317,8 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
   function printSource(printSignal: AbortSignal) {
     preserveFonts(printSignal);
     const pages = papers.map(paper => {
-      const clone = paper.node.cloneNode(false) as HTMLElement;
-      const logical = paper.released ? source(paper) : rootAt(paper);
+      const clone = cloneWordElement(paper.node, HTMLElement);
+      const logical = paper.released && projection ? source(paper,projection) : rootAt(paper);
       clone.style.removeProperty('block-size');
       delete clone.dataset.wordPageAssets;
       for (const node of logical.childNodes) clone.append(node.cloneNode(true));

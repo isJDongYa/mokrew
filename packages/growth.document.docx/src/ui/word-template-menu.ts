@@ -29,7 +29,7 @@ export function wordTemplateMenu(context: WordEditingContext, wordFileReturn: ()
       const cancelled=wordFileReturn();
       const extra=element('label','word-default-template');
       const setDefault=input(local(['设为当前工作区的默认模板','Set as default for this workspace']),'','checkbox');
-      extra.append(setDefault,setDefault.ariaLabel!);
+      extra.append(setDefault,setDefault.ariaLabel ?? '');
       openPathPicker(app,{
         kind:'file',title:label,accept:local(['新建','Create']),workspace:tab.workspaceId,
         path:tab.localFile,accepts:name=>/\.dotx$/iu.test(name),cancelled,extra:app.localRuntime?extra:undefined,

@@ -18,6 +18,7 @@ export type WordComparison = {
   content: { hasRevisions?: boolean; rows: { left?: Side; right?: Side; kind: string }[]; changes: Change[] };
 };
 
+const structure:Caption = ['文档结构', 'Document structure'];
 const names: Record<string, Caption> = {
   text: ['文字', 'Text'],
   'insert-paragraph': ['新增段落', 'Inserted paragraph'],
@@ -25,7 +26,7 @@ const names: Record<string, Caption> = {
   'move-paragraph': ['移动段落', 'Moved paragraph'],
   'run-format': ['文字格式', 'Character formatting'],
   'paragraph-format': ['段落格式', 'Paragraph formatting'],
-  structure: ['文档结构', 'Document structure'],
+  structure,
 };
 
 const properties: Record<string, Caption> = {
@@ -201,7 +202,7 @@ export function openWordComparison(app: Workbench, options: {
   });
   const scope = () => changes().filter(change => change.mergeable);
   const label = (change: Change) => local((change.kind==='structure'&&change.areas?.[0]&&categories[change.areas[0]])
-    || names[change.kind] || names.structure!);
+    || names[change.kind] || structure);
   const formatValue = (value: unknown) => value === undefined || value === null ? local(['默认', 'Default'])
     : typeof value === 'boolean' ? local(value ? ['开启', 'On'] : ['关闭', 'Off'])
     : String(value);

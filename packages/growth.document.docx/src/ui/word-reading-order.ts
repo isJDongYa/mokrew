@@ -48,11 +48,11 @@ export function wordReadingOrder(pages: HTMLElement[], id: string, local: (capti
   const seenHeadings = new Set<string>();
   for (const [index, page] of pages.entries()) {
     for (const heading of page.querySelectorAll<HTMLElement>('[data-paragraph][data-word-outline-level]')) {
-      const source = heading.dataset.paragraph!;
-      if (seenHeadings.has(source)) continue;
+      const source = heading.dataset.paragraph;
+      if (!source || !heading.dataset.wordOutlineLevel || seenHeadings.has(source)) continue;
       seenHeadings.add(source);
       heading.setAttribute('role', 'heading');
-      heading.setAttribute('aria-level', heading.dataset.wordOutlineLevel!);
+      heading.setAttribute('aria-level', heading.dataset.wordOutlineLevel);
     }
     const footnotes = page.querySelector<HTMLElement>('.word-page-notes');
     if (footnotes) {
@@ -64,11 +64,13 @@ export function wordReadingOrder(pages: HTMLElement[], id: string, local: (capti
     }
     references.push(...page.querySelectorAll<HTMLAnchorElement>('a[data-word-note-ref][href]'));
     for (const backlink of page.querySelectorAll<HTMLAnchorElement>('a[data-word-note-back]')) {
-      const key = backlink.dataset.wordNoteBack!;
+      const key = backlink.dataset.wordNoteBack;
       const number = backlink.textContent;
+      if (!key) continue;
       const isFootnote = key.startsWith('footnote:');
       const noteLabel = local(isFootnote ? ['脚注', 'Footnote'] : ['尾注', 'Endnote']) + ' ' + number;
-      const entry = backlink.closest<HTMLElement>('.word-note-entry')!;
+      const entry = backlink.closest<HTMLElement>('.word-note-entry');
+      if (!entry) continue;
       entry.id = prefix + '-note-' + key;
       if (isFootnote) entry.setAttribute('role', 'doc-footnote');
       else entry.setAttribute('role', 'group');
@@ -82,12 +84,14 @@ export function wordReadingOrder(pages: HTMLElement[], id: string, local: (capti
     }
   }
   for (const [index, reference] of references.entries()) {
-    const key = reference.dataset.wordNoteRef!;
+    const key = reference.dataset.wordNoteRef;
+    if (!key) continue;
     const backlink = backlinks.get(key);
-    if (!backlink) continue;
+    const entry = backlink?.closest<HTMLElement>('.word-note-entry');
+    if (!backlink || !entry) continue;
     reference.id = prefix + '-reference-' + index;
-    reference.href = '#' + backlink.closest<HTMLElement>('.word-note-entry')!.id;
-    const preview = backlink.closest('.word-note-entry')?.querySelector('.word-note-content')?.textContent?.trim();
+    reference.href = '#' + entry.id;
+    const preview = entry.querySelector('.word-note-content')?.textContent?.trim();
     if (preview) reference.title = preview.length > 160 ? preview.slice(0, 157) + '…' : preview;
     reference.setAttribute('role', 'doc-noteref');
     if (editable) { reference.contentEditable = 'false'; reference.tabIndex = 0 }

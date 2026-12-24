@@ -1,3 +1,4 @@
+import { wordCanvasContext } from './word-dom.js';
 import { corrections, comparePictures, retouchPicture, type Correction } from './word-picture-retouch.js';
 import { imageOutputs, imageOutputOptions, type ImageOutput } from './word-picture-output.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -64,7 +65,7 @@ function clipped(image:HTMLImageElement,crop:Crop,scale:number){
   const width=w*(100-crop.left-crop.right)/100,height=h*(100-crop.top-crop.bottom)/100;
   const canvas=element('canvas');
   canvas.width=Math.max(1,Math.round(width*scale));canvas.height=Math.max(1,Math.round(height*scale));
-  const g=canvas.getContext('2d')!;
+  const g=wordCanvasContext(canvas);
   g.imageSmoothingQuality='high';
   g.drawImage(image,w*crop.left/100,h*crop.top/100,width,height,0,0,canvas.width,canvas.height);
   return canvas;
@@ -82,8 +83,10 @@ function resize(item:Fields,width:number,height:number,locked:boolean) {
 
 export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureTask,current:string,host:Host){
   const label=(value:Caption)=>tools.label(value);
-  const correction=Object.hasOwn(corrections,task)?task as Correction:undefined;
-  const exportTask=Object.hasOwn(imageOutputs,task)?task as keyof typeof imageOutputs:undefined;
+  const isCorrection=(value:string):value is Correction=>Object.hasOwn(corrections,value);
+  const isExport=(value:string):value is keyof typeof imageOutputs=>Object.hasOwn(imageOutputs,value);
+  const correction=isCorrection(task)?task:undefined;
+  const exportTask=isExport(task)?task:undefined;
   const single=['png','jpeg','raw'].includes(task);
   const pictures=bodyPictures(records(word.blocks)).filter(item=>!single||item.drawingId===current);
   const dialog=element('dialog','word-settings word-picture-batch');
@@ -146,12 +149,15 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
   const checked=(id:string)=>range.value==='all'||range.value==='current'&&current===id;
   const cache=new Map<string,Promise<Asset>>();
   const source=(key:string)=>{
-    if(!cache.has(key))cache.set(key,host.read(key).then(async data=>{
+    const saved=cache.get(key);
+    if(saved)return saved;
+    const loading=host.read(key).then(async data=>{
       if(!['image/png','image/jpeg'].includes(data.mime))throw new Error(label(['需要 PNG 或 JPEG 图片','Use a PNG or JPEG picture']));
       const image=new Image();image.src='data:'+data.mime+';base64,'+data.base64;await image.decode();
       return {...data,image,bytes:bytes(data.base64)};
-    }));
-    return cache.get(key)!;
+    });
+    cache.set(key,loading);
+    return loading;
   };
   const rows=pictures.map((item,i)=>{
     const id=stringValue(item.drawingId),resource=stringValue(item.resourceId);
@@ -267,7 +273,7 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
           let width=image.naturalWidth,height=image.naturalHeight;
           if(output.format.value!=='source'){
             const canvas=clipped(image,output.visible.checked?cropOf(row.item):blank,1);
-            const url=output.draw(canvas);next.raster=url.split(',')[1]!;
+            const url=output.draw(canvas);next.raster=url.split(',')[1];
             row.thumbnail.src=url;width=canvas.width;height=canvas.height;
           }
           row.description.textContent=name+' · '+width+' × '+height+' px';

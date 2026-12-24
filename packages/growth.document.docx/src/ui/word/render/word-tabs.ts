@@ -9,7 +9,7 @@ const pt = (value: number) => value * 4 / 3;
 const tabsIn = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[data-word-tab]')];
 
 function readLayout(paragraph: HTMLElement): TabLayout {
-  const parsed: unknown = JSON.parse(paragraph.dataset.wordTabLayout!);
+  const parsed: unknown = JSON.parse(paragraph.dataset.wordTabLayout ?? '');
   const layout = object(parsed);
   return { stops: readStops(layout.stops), distance: numeric(layout.distance) || 36,
     separator: typeof layout.separator === 'string' ? layout.separator : '.' };
@@ -42,7 +42,7 @@ export function prepareWordTabs(paragraph: HTMLElement, format: Fields, settings
   }
   for (const token of tokens) {
     const pieces = token.data.split('\t');
-    const children = [document.createTextNode(itemAt(pieces, 0)) as Node];
+    const children: Node[] = [document.createTextNode(itemAt(pieces, 0))];
     for (const piece of pieces.slice(1)) {
       const tab = document.createElement('span');
       tab.textContent = '\t';
@@ -141,6 +141,7 @@ function followingAnchor(paragraph: HTMLElement, tab: HTMLElement, next: HTMLEle
   const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
   const text: TextSlice[] = [];
   for (let node = walker.nextNode(); node instanceof Text; node = walker.nextNode()) {
+    if(!(node instanceof Text))continue;
     if (tab.contains(node) || !(tab.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
     if (next && (next.contains(node) || next.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
     const lineEnd = node.data.indexOf('\n');
@@ -160,7 +161,8 @@ function followingAnchor(paragraph: HTMLElement, tab: HTMLElement, next: HTMLEle
     left: '0px', top: '0px', textIndent: '0', maxWidth: 'none' });
   for (const item of text) {
     if (count <= 0) break;
-    const style = getComputedStyle(item.source.parentElement!);
+    if (!item.source.parentElement) continue;
+    const style = getComputedStyle(item.source.parentElement);
     const piece = document.createElement('span');
     for (const property of ['font-family', 'font-size', 'font-style', 'font-weight', 'font-stretch', 'font-variant-caps',
       'font-kerning', 'word-spacing', 'letter-spacing', 'text-transform']) piece.style.setProperty(property, style.getPropertyValue(property));

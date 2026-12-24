@@ -69,7 +69,8 @@ export function renderWordTable(block: Fields, options: TableOptions) {
       if (started) {
         started.rowSpan++;
         nextMerges.set(key, started);
-        cellBorders.get(started)!.last = { cell, row };
+        const border=cellBorders.get(started);
+        if (border) border.last = { cell, row };
         continue;
       }
       const td = element(header ? 'th' : 'td');

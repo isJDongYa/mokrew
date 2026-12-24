@@ -1,3 +1,4 @@
+import { cloneWordElement } from './word-dom.js';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -11,8 +12,10 @@ export function wordCitationTool(tools:OfficeTools, at:Fields, options:OfficeOpt
     ...at, kind:'word.insertCitation',
     sources:[{tag:values.tag, pages:values.pages}, ...additional.map(row=>({tag:row.tag.value,pages:row.pages.value}))],
   }) : undefined,'position', form=>{
-    const first=form.querySelector('select')!;
-    const submit=form.querySelector('button[type=submit]')!;
+    const first=form.querySelector('select');
+    if (!first) return;
+    const submit=form.querySelector<HTMLButtonElement>('button[type=submit]');
+    if (!submit) return;
     const update=()=>{
       const used=new Set([first.value,...additional.map(row=>row.tag.value)]);
       for (const select of [first,...additional.map(row=>row.tag)]) {
@@ -21,7 +24,7 @@ export function wordCitationTool(tools:OfficeTools, at:Fields, options:OfficeOpt
       add.disabled=used.size>=options.length;
     };
     const add=button(tools.label(['添加文献来源','Add source']),()=>{
-      const tag=first.cloneNode(true) as HTMLSelectElement;
+      const tag=cloneWordElement(first, HTMLSelectElement, true);
       const available=Array.from(tag.options).find(o=>!o.disabled && o.value!==first.value);
       if (!available) return;
       tag.value=available.value;

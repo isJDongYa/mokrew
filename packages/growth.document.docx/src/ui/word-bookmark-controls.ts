@@ -7,7 +7,8 @@ export function bookmarkActions(tools:OfficeTools, word:Fields, selected:()=>Fie
   const rename=button(tools.label(['重命名书签','Rename bookmark']),event=>{
     const mark=selected();
     if (!mark) return;
-    tools.app.form((event.currentTarget as HTMLElement).getBoundingClientRect(),[
+    if (!(event.currentTarget instanceof HTMLElement)) return;
+    tools.app.form(event.currentTarget.getBoundingClientRect(),[
       {id:'name',label:tools.label(['书签名','Bookmark name']),value:stringValue(mark.name),selectText:true},
     ],values=>tools.dispatch({kind:'word.renameBookmark',bookmarkId:mark.id,name:values.name}));
   },'pencil');
@@ -16,7 +17,8 @@ export function bookmarkActions(tools:OfficeTools, word:Fields, selected:()=>Fie
     if (!mark) return;
     const name=stringValue(mark.name);
     const refs=records(word.fields).filter(f=>wordFieldBookmark(stringValue(f.instruction))?.name.toLowerCase()===name.toLowerCase()).length;
-    tools.app.popups.menu((event.currentTarget as HTMLElement).getBoundingClientRect(),[{
+    if (!(event.currentTarget instanceof HTMLElement)) return;
+    tools.app.popups.menu(event.currentTarget.getBoundingClientRect(),[{
       label:tools.label(['确认删除，受影响的引用域','Confirm deletion, affected fields'])+' · '+refs,
       run:()=>tools.app.act(()=>tools.dispatch({kind:'word.deleteBookmark',bookmarkId:mark.id})),
     }],{caption:name});
@@ -28,8 +30,10 @@ export function bookmarkActions(tools:OfficeTools, word:Fields, selected:()=>Fie
 // navigation action may move it while the user is looking up existing names.
 export function bookmarkControls(tools:OfficeTools, word:Fields, navigate?: (name:string)=>void) {
   return (form:HTMLFormElement,read:()=>Record<string,string>) => {
-    const input=form.querySelector('input')!;
-    const submit=form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    const input=form.querySelector('input');
+    if (!input) return;
+    const submit=form.querySelector<HTMLButtonElement>('button[type=submit]');
+    if (!submit) return;
     const marks=records(word.bookmarks).filter(item=>item.shadowedBy===undefined);
     const names=new Set(marks.map(item=>stringValue(item.name).toLowerCase()));
     const issue=element('span','form-popover-error');

@@ -1,3 +1,4 @@
+import { cloneWordElement, wordCanvasContext } from './word-dom.js';
 import { fitDrawingLine, isDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
 import { frameWordPicture, pictureBatchMenu } from './word-picture-batch.js';
 import { wordSplitButton } from './word-split-button.js';
@@ -33,7 +34,7 @@ export type WordPictureCropActions = {
 export function insertWordPictureControl(view:WordWorkbench,afterParagraphId:string) {
   const canvas=element('canvas');
   canvas.width=384;canvas.height=240;
-  const g=canvas.getContext('2d')!;
+  const g=wordCanvasContext(canvas);
   g.fillStyle='#f3f6fa';g.fillRect(0,0,384,240);
   g.strokeStyle='#8a9ab1';g.lineWidth=3;g.setLineDash([9,6]);g.strokeRect(3,3,378,234);
   g.setLineDash([]);g.lineWidth=6;g.lineJoin='round';
@@ -214,7 +215,7 @@ export function wordPictureRibbon(view: WordWorkbench, picture: Fields, readOnly
       if (!img) return;
       const width = numeric(next.width), height = numeric(next.height);
       const scale = Math.min(1, 124 / Math.max(width,height,1));
-      const source = img.cloneNode() as HTMLImageElement;
+      const source = cloneWordElement(img, HTMLImageElement);
       source.style.filter = '';
       source.style.opacity = '';
       const thumb = renderWordPicture({...next,width:width*scale,height:height*scale},source);
@@ -418,7 +419,7 @@ export function wordPictureCrop(frame: HTMLElement, picture: Fields, local: (cap
     transformOrigin: 100 * (.5 + offsetX) / stageSize.x + '% ' + 100 * (.5 + offsetY) / stageSize.y + '%',
     width: 100 * stageSize.x + '%', height: 100 * stageSize.y + '%', transform: pictureTransform(picture),
   });
-  const source = original.cloneNode() as HTMLImageElement;
+  const source = cloneWordElement(original, HTMLImageElement);
   source.alt = '';
   Object.assign(source.style, { width: 10000 / bounds.width + '%', height: 10000 / bounds.height + '%',
     left: -100 * origin.x / bounds.width + '%', top: -100 * origin.y / bounds.height + '%' });
@@ -515,7 +516,7 @@ export function wordPictureCrop(frame: HTMLElement, picture: Fields, local: (cap
       field.min = String(i < 2 && !isBox ? cm(itemAt(fields, i)) : cm(low * points));
       field.max = String(i < 2 && !isBox ? cm(itemAt(fields, i)) : cm(high * points));
       field.disabled = i >= 2 && high - low < .0005;
-      const name=local((isBox?boxLabels:imageLabels)[i]!);
+      const name=local(isBox?itemAt(boxLabels,i):itemAt(imageLabels,i));
       field.setAttribute('aria-label',name);
       field.title=field.readOnly ? name+local(['（只读）',' (read only)']) : name;
       field.value = String(cm(itemAt(fields, i)));
@@ -647,8 +648,9 @@ export function wordPictureCrop(frame: HTMLElement, picture: Fields, local: (cap
       if (plane) delete plane.dataset.wordCropping;
     },
     change() {
-      const cropValues = Object.fromEntries(Object.entries(crop).map(([side, value]) => [side, Math.round(value * 1000) / 1000])) as PictureCrop;
-      if ((Object.keys(initial) as CropSide[]).every(side => Math.abs(initial[side] - cropValues[side]) < .001)) return;
+      const round = (value:number) => Math.round(value * 1000) / 1000;
+      const cropValues: PictureCrop = {left:round(crop.left), top:round(crop.top), right:round(crop.right), bottom:round(crop.bottom)};
+      if ((['left','top','right','bottom'] as const).every(side => Math.abs(initial[side] - cropValues[side]) < .001)) return;
       const extent = visible(cropValues);
       const nextWidth = width * extent.width / previous.width;
       const nextHeight = height * extent.height / previous.height;
@@ -772,7 +774,7 @@ export function mountWordDrawingControls(frame: HTMLElement, surface: HTMLElemen
         const drawingId=frame.dataset.wordPicture;
         const dialog = element('dialog','word-picture-preview');
         dialog.setAttribute('aria-label',local(['图片预览','Picture preview']));
-        const content = surface.cloneNode(true) as HTMLElement;
+        const content = cloneWordElement(surface, HTMLElement, true);
         content.style.position = 'relative';
         content.style.width = 'min(75vw, ' + 65 * width / height + 'vh)';
         content.style.aspectRatio = width + '/' + height;
@@ -1097,7 +1099,8 @@ export function clipWordPaper(root:HTMLElement,life:AbortSignal,tools:import('@m
       try{
         await new Promise<void>(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())));
         if(life.aborted||!paper.isConnected)return;
-        const base64=await window.mokrew!.wordClip!();
+        if (!window.mokrew?.wordClip) return;
+      const base64=await window.mokrew.wordClip();
         const scale=Math.min(.75,380/width,480/height);
         if(!life.aborted&&paper.isConnected)await tools.dispatch({kind:'word.insertImage',...target,fileName:'Screenshot.png',
           mimeType:'image/png',base64,width:width*scale,height:height*scale});

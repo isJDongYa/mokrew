@@ -1,3 +1,4 @@
+import { isWordGeometry } from './word-geometry-input.js';
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -101,8 +102,8 @@ function paintWordConnections(root: HTMLElement, resolve: typeof import('@mokrew
     if (!registered) continue;
     const fields = object(registered.drawing.geometryDetail);
     const viewport = object(fields.view);
-    const geometry = fields as DrawingGeometrySource;
-    if (!geometry.source) continue;
+    const geometry = fields;
+    if (!isWordGeometry(geometry) || !geometry.source) continue;
     const draft = structuredClone(geometry.source);
     applyWordConnectedEndpoints(node, draft);
     const resolved = resolve({ ...geometry, source: draft }, numeric(viewport.width), numeric(viewport.height));

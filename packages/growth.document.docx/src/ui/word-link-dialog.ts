@@ -163,7 +163,7 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
     buttons.forEach((b,index)=>b.setAttribute('aria-pressed',String(i===index)));
     if (i===0) pane.replaceChildren(field(label(['地址','Address']),url),browse,element('small','',label([
       '支持 HTTP、HTTPS 网址。选取本地文件时仅保存相对路径。','Use HTTP or HTTPS. A local file is stored as a relative path.'])));
-    if (i===1) pane.replaceChildren(element('span','',destinations.getAttribute('aria-label')!),destinations);
+    if (i===1) pane.replaceChildren(element('span','',destinations.getAttribute('aria-label') ?? ''),destinations);
     if (i===2) pane.replaceChildren(field(mail.placeholder,mail),field(subject.placeholder,subject));
     sync();
     if (dialog.open) (i===0?url:i===1?destinations:mail).focus();

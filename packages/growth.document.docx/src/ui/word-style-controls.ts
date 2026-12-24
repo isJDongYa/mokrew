@@ -62,7 +62,7 @@ export function paragraphStyleCreator(tools:OfficeTools,styles:Fields[],current:
     {id:'apply',label:['创建后','After creation'],value:source()?.ids.length?'apply':'only',options:[
       ['apply',['应用于当前段落','Apply to selected paragraphs']],['only',['仅创建样式','Create only']]]},
   ],fields=>{
-    const name=fields.name!.trim(),problem=validate(name);
+    const name=(fields.name ?? '').trim(),problem=validate(name);
     if (problem) throw new Error(problem);
     const base=name.normalize('NFKC').replace(/[^\p{L}\p{N}_-]/gu,'').slice(0,200)||'Style';
     const occupied=new Set(styles.map(item=>fold(stringValue(item.id))));
@@ -86,9 +86,10 @@ export function paragraphStyleCreator(tools:OfficeTools,styles:Fields[],current:
     active=source();
     const feedback=element('output');
     feedback.setAttribute('role','status');
-    const ok=form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    const ok=form.querySelector<HTMLButtonElement>('button[type=submit]');
+    if (!ok) return;
     const check=()=>{
-      const warning=validate(read().name!.trim());
+      const warning=validate((read().name ?? '').trim());
       feedback.textContent=warning||'';
       ok.disabled=!!warning;
     };
@@ -141,7 +142,8 @@ export function wordStyleControls(tools: OfficeTools, word: Fields, currentStyle
   } : undefined,'position',(form,read)=>{
     const feedback=element('output');
     feedback.setAttribute('role','status');
-    const ok=form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    const ok=form.querySelector<HTMLButtonElement>('button[type=submit]');
+    if (!ok) return;
     const check=()=>{
       const item=deletable.find(style=>style.id===read().id);
       const reason=item && deletionReason(word,definitions,item);
@@ -215,9 +217,9 @@ function editFields(style: Fields, definitions: Fields[]): OfficeField[] {
     ...(type === 'character' ? [] : [
       relation('alignment', ['样式段落对齐', 'Paragraph alignment'], p.alignment,
         [inheritance, ...alignments.map(([id, label]): OfficeOption => [id, label]), ['start', ['起始', 'Start']], ['end', ['末尾', 'End']]]),
-      { id: 'spaceBefore', label: ['样式段前距（pt）', 'Space before (pt)'] as Caption, type: 'number', value: stringValue(p.spaceBefore) },
-      { id: 'spaceAfter', label: ['样式段后距（pt）', 'Space after (pt)'] as Caption, type: 'number', value: stringValue(p.spaceAfter) },
-    ]),
+      { id: 'spaceBefore', label: ['样式段前距（pt）', 'Space before (pt)'], type: 'number', value: stringValue(p.spaceBefore) },
+      { id: 'spaceAfter', label: ['样式段后距（pt）', 'Space after (pt)'], type: 'number', value: stringValue(p.spaceAfter) },
+    ] satisfies OfficeField[]),
     { id: 'fontFamily', label: ['样式字体', 'Style font'], value: stringValue(r.fontFamily) },
     { id: 'fontSize', label: ['样式字号（pt）', 'Style font size (pt)'], type: 'number', value: stringValue(r.fontSize) },
     { id: 'color', label: ['样式字体颜色（#RRGGBB）', 'Style font color (#RRGGBB)'], value: stringValue(r.color) },
@@ -271,15 +273,16 @@ export function wordStyleSetStorage(tools:OfficeTools,word:Fields){
       : name.length>100 ? tools.label(['名称不能超过 100 个字符。','Use at most 100 characters.'])
       : conflict(name) ? tools.label(['已有同名样式集，请更换名称。','A style set with this name already exists.']) : '';
     tools.app.form(anchor.getBoundingClientRect(),[{id:'name',label:tools.label(['样式集名称','Style set name'])}],fields=>{
-      const name=fields.name!.trim(),problem=error(name);
+      const name=(fields.name ?? '').trim(),problem=error(name);
       if(problem)throw new Error(problem);
       localStorage.setItem(catalog,JSON.stringify([...readNamed(),{name,formats:saved}]));
       // Keep the previous one-click "My style set" shortcut readable.
       localStorage.setItem(key,JSON.stringify(saved));
     },tools.label(['保存到本机','Save locally']),(form,read)=>{
-      const feedback=element('output'),ok=form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+      const feedback=element('output'),ok=form.querySelector<HTMLButtonElement>('button[type=submit]');
+      if (!ok) return;
       feedback.setAttribute('role','status');
-      const check=()=>{const message=error(read().name!.trim());feedback.textContent=message;ok.disabled=!!message};
+      const check=()=>{const message=error((read().name ?? '').trim());feedback.textContent=message;ok.disabled=!!message};
       form.insertBefore(feedback,ok);form.addEventListener('input',check);form.addEventListener('change',check);check();
       return undefined;
     });
@@ -384,12 +387,13 @@ export function wordStyleSets(tools:OfficeTools,word:Fields,disabled:boolean){
       const preview=element('div','word-set-preview');
       const paragraphs=records(word.blocks).filter(b=>b.type==='paragraph'&&stringValue(b.text).trim());
       const sample=()=>{
-        const choice=choices[list.selectedIndex]!;
+        const choice=choices[list.selectedIndex];
+        if(!choice)return;
         const elements=paragraphs.map(b=>paragraph(b,choice.formats));
         preview.replaceChildren(...elements);preview.scrollTop=0;
       };
       list.addEventListener('change',sample);sample();
-      const ok=button(tools.label(['应用样式集','Apply style set']),()=>apply(choices[list.selectedIndex]!.formats));
+      const ok=button(tools.label(['应用样式集','Apply style set']),()=>{const choice=choices[list.selectedIndex];if(choice)return apply(choice.formats)});
       const cancel=button(tools.label(['取消','Cancel']),()=>tools.app.popups.close());
       dialog.append(list,preview,ok,cancel);
       tools.app.popups.open(anchor,dialog);

@@ -15,8 +15,9 @@ const sizeKeys=['fontSize','complexScriptFontSize'];
 // the same draft as typing into the underlying field.
 export function attachWordFontFields(dialog:HTMLDialogElement,tools:OfficeTools,word:Fields,
   typography:OfficeTypography|undefined,ink:Ink) {
-  const page=dialog.querySelector<HTMLElement>('.word-settings-page')!;
-  const field=(key:string)=>page.querySelector<HTMLInputElement>('input[name="'+key+'"]')!;
+  const page=dialog.querySelector<HTMLElement>('.word-settings-page');
+  if(!page)return;
+  const field=(key:string)=>page.querySelector<HTMLInputElement>('input[name="'+key+'"]');
   const label=tools.label.bind(tools);
   const box=element('div','word-font-field-popup');
   box.popover='manual';
@@ -42,7 +43,7 @@ export function attachWordFontFields(dialog:HTMLDialogElement,tools:OfficeTools,
     if(box.matches(':popover-open'))box.hidePopover();
     finished();
   };
-  box.addEventListener('beforetoggle',e=>{if((e as ToggleEvent).newState==='closed')finished()});
+  box.addEventListener('beforetoggle',e=>{if((e).newState==='closed')finished()});
   const point=(index:number)=>{
     active=index;
     for(const [i,b] of choices.entries())b.toggleAttribute('data-active',i===active);
@@ -53,7 +54,7 @@ export function attachWordFontFields(dialog:HTMLDialogElement,tools:OfficeTools,
   };
   const position=()=>{
     if(!current)return;
-    const r=current.parentElement!.getBoundingClientRect();
+    const r=(current.parentElement ?? current).getBoundingClientRect();
     const w=Math.min(innerWidth-20,Math.max(r.width,current.type==='color'?248:current.name.endsWith('Size')?160:248));
     const up=innerHeight-r.bottom<210&&r.top>innerHeight-r.bottom;
     Object.assign(box.style,{width:w+'px',left:Math.max(6,Math.min(r.left,innerWidth-w-8))+'px',
@@ -152,6 +153,7 @@ export function attachWordFontFields(dialog:HTMLDialogElement,tools:OfficeTools,
   };
   for(const key of [...familyKeys,...sizeKeys,'color','underlineColor']){
     const input=field(key),wrapper=element('span','word-font-field');
+    if(!input)continue;
     wrapper.dataset.auto=label(['自动','Automatic']);
     const trigger=button('⌄',()=>show(input));
     trigger.setAttribute('aria-label',label(['选择','Choose '])+input.ariaLabel);

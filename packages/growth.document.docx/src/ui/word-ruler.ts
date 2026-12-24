@@ -204,7 +204,8 @@ export function wordRulers(ruler: HTMLElement, center: HTMLElement, viewport: HT
     return active;
   }
 
-  const handles = (Object.entries(labels.indents) as [WordIndentKind, string][]).map(([kind, label]) => {
+  const handles = (['first','hanging','left','right'] as const).map(kind => {
+    const label = labels.indents[kind];
     const handle = button(label, () => {}, undefined, 'word-indent-handle');
     handle.textContent = '';
     handle.setAttribute('role', 'slider');

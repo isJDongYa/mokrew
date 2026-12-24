@@ -292,7 +292,7 @@ export function createWordWorkspace(context: WordEditingContext, wordEditing: Re
       const viewport = documentRoot.getBoundingClientRect();
       const targets = new Set(ids);
       for (const paragraph of documentRoot.querySelectorAll<HTMLElement>('p[data-paragraph]')) {
-        if (!targets.has(paragraph.dataset.paragraph!)) continue;
+        if (!targets.has(paragraph.dataset.paragraph ?? '')) continue;
         const bounds = paragraph.getBoundingClientRect();
         if (!bounds.height || bounds.bottom < viewport.top || bounds.top > viewport.bottom) continue;
         const shell = element('div', 'word-paragraph-surface-preview');

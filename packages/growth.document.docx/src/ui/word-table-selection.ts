@@ -78,7 +78,8 @@ export function wordCellParagraph(cell: HTMLTableCellElement): HTMLElement | und
 export function wordTableCells(root: HTMLElement, tableId: string): HTMLTableCellElement[] {
   const cells = new Map<string, HTMLTableCellElement>();
   for (const cell of root.querySelectorAll<HTMLTableCellElement>('[data-word-cell]')) {
-    const id = cell.dataset.wordCell!;
+    const id = cell.dataset.wordCell;
+    if (!id) continue;
     if (!cells.has(id) && !cell.closest('[data-word-repeated-header]')
       && cell.closest<HTMLElement>('[data-word-table]')?.dataset.wordTable === tableId) cells.set(id, cell);
   }
@@ -100,7 +101,7 @@ export function retainedWordCells(range: WordCellRange, table: Fields | undefine
 
 function selectedCellIds(root: HTMLElement, table: Fields, range: WordCellRange) {
   const ids = new Set(wordTableCells(root, stringValue(table.id))
-    .filter(cell => cell.hasAttribute('data-word-cell-selected')).map(cell => cell.dataset.wordCell!));
+    .filter(cell => cell.hasAttribute('data-word-cell-selected')).flatMap(cell => cell.dataset.wordCell ?? []));
   if (!ids.has(range.startCellId) || !ids.has(range.endCellId)) return;
   return ids;
 }

@@ -147,7 +147,8 @@ export function resolveWordTableBorders(table: HTMLTableElement, source: Fields,
     // Resolve both sides independently. There is no collapsed shared edge
     // across the gap, but the same style and row exceptions still apply.
     for (const [node, owner] of sources) {
-      const row = (node.parentElement as HTMLTableRowElement).rowIndex;
+      if (!(node.parentElement instanceof HTMLTableRowElement)) return;
+    const row = node.parentElement.rowIndex;
       for (const side of sides) {
         const outer = isPerimeter(node, side, row, physicalColumn(table, node, columns), table.rows.length, columns);
         const stroke = edgeBorder(owner, side, source, outer);

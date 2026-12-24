@@ -66,7 +66,7 @@ export function openWordThesis(tools:OfficeTools,anchor:HTMLElement,word:Fields,
     if(d.action==='apply')return template&&command(template.formats);
     const current=read();
     if(create(d)){
-      const school=d.schoolName!.trim(),major=d.majorName!.trim();
+      const school=(d.schoolName ?? '').trim(),major=(d.majorName ?? '').trim();
       if(!template||!valid(school)||!valid(major))throw new Error(label(['请填写院校和专业。','Enter an institution and a program.']));
       const found=current.filter(row=>normalized(row.school)===normalized(school));
       if(found.some(row=>normalized(row.major)===normalized(major)))
@@ -83,7 +83,7 @@ export function openWordThesis(tools:OfficeTools,anchor:HTMLElement,word:Fields,
     const action=create(d)?label(['只在本机保存院校、专业与样式集的对应关系。','Save this association locally without editing the document.'])
       :remove(d)?label(['只移除本机对应关系，保留样式集和原文。','Remove only the association. Keep the style set and document.'])
       :label(['更新全文的正文、文档标题、一级和二级标题样式。保留直接格式。','Update Normal, Title, Heading 1 and Heading 2 throughout the document. Keep direct formatting.']);
-    preview(node,d.scope!,selected(d)?.formats,action);
+    preview(node,d.scope ?? '',selected(d)?.formats,action);
   },hold?.());
   dialog.classList.add('word-thesis');
 }

@@ -142,7 +142,8 @@ export function createWordFileSession(shell: FileHost, wordDirtyStatus: HTMLElem
   const extension = (name: string) => wordFileExtension(name, expectedExtension());
 
   function saveAs(source: Source) {
-    saveWordAs(app, scope, wordSaveDestination(source, true, expectedExtension())!, () => shell.reload());
+    const destination=wordSaveDestination(source, true, expectedExtension());
+    if(destination)saveWordAs(app, scope, destination, () => shell.reload());
   }
 
   async function saving(commit: () => Promise<void>) {

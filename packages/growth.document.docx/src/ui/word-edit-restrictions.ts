@@ -30,16 +30,18 @@ export function stopWordProtection(tools:OfficeTools, protection:Fields, markup:
     if (!algorithm || !Array.from(methods.values()).includes(algorithm) || !salt || salt.length>512)
       throw new Error(tools.label(['不支持此文档的编辑限制验证方式。','This editing restriction is not supported.']));
     const prefix = decodeBase64(salt);
-    const bytes = new Uint8Array(prefix.length+values.password!.length*2);
+    const password=values.password ?? '';
+    const bytes = new Uint8Array(prefix.length+password.length*2);
     bytes.set(prefix);
     const data = new DataView(bytes.buffer);
-    for(let i=0;i<values.password!.length;i++) data.setUint16(prefix.length+2*i,values.password!.charCodeAt(i),true);
+    for(let i=0;i<password.length;i++) data.setUint16(prefix.length+2*i,password.charCodeAt(i),true);
     try {
       const proof = await crypto.subtle.digest(algorithm,bytes);
       return {kind:'word.setDocumentProtection',protection:null,editRestrictionProof:btoa(String.fromCharCode(...new Uint8Array(proof)))};
     } finally { bytes.fill(0);values.password=''; }
   } : undefined,'element',form=>{
-    const input = form.querySelector('input')!;
+    const input = form.querySelector('input');
+    if (!input) return;
     input.required = true;
     input.maxLength = 255;
     input.autocomplete = 'off';
@@ -48,7 +50,8 @@ export function stopWordProtection(tools:OfficeTools, protection:Fields, markup:
     cancel.onclick = ()=>tools.app.popups.close();
     const actions = element('div','actions');
     actions.style.justifyContent = 'flex-end';
-    actions.append(cancel,form.querySelector('button[type=submit]')!);
+    const submit=form.querySelector('button[type=submit]');
+    if(submit)actions.append(cancel,submit);
     form.append(actions);
     form.dataset.wordStopProtection = '';
     return ()=>{input.value=''};

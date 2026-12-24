@@ -181,7 +181,7 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
     refreshRulers = wordRulers(ruler, center, documentRoot, rulerPage, kind => {
       const id = text(wordTarget.paragraph?.id);
       const paper = rulerPage();
-      if (!wordEditable() || wordTarget.table || !id || !paper || wordPageStoryParagraphs.has(id) || wordNoteParagraphs.has(id)
+      if (!wordEditable() || !wordTarget.paragraph || wordTarget.table || !id || !paper || wordPageStoryParagraphs.has(id) || wordNoteParagraphs.has(id)
         || wordTextBoxParagraphs.has(id) || wordControlParagraphs.has(id)) return undefined;
       const selection = currentWordRange();
       const blocks = list(word.blocks);
@@ -189,7 +189,7 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
       const to = blocks.findIndex(block => block.id === selection?.end.paragraphId);
       const paragraphs = from >= 0 && to > from
         ? blocks.slice(from, to + (selection?.end.offset ? 1 : 0)).filter(block => block.type === 'paragraph')
-        : [wordTarget.paragraph!];
+        : [wordTarget.paragraph];
       const firstLine = (amount: number) => amount < 0 ? { hangingIndent: -amount } : { firstLineIndent: amount };
       const targets = paragraphs.map(paragraph => {
         const id = text(paragraph.id);
@@ -282,7 +282,7 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
         const key = side === 'header' ? 'headerDistance' : 'footerDistance';
         const region = paper.querySelector<HTMLElement>('[data-word-story="' + side + '"][data-word-story-active]');
         if (!region) return;
-        const points = typeof layout[key] === 'number' ? layout[key] as number : 36;
+        const points = typeof layout[key] === 'number' ? layout[key] : 36;
         const padding = '--page-' + edge;
         const margin = paper.style.getPropertyValue(padding);
         const computed = getComputedStyle(paper);

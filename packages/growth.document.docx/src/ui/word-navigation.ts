@@ -198,7 +198,8 @@ export function createWordNavigation(options: WordNavigationHost) {
           const section=sections[activeSection], next=sections[activeSection+1];
           if (!next || !section) {app.alert(local(['末节没有后续分节符。','The last section has no following break.'])); return}
           const layout=obj(next.pageLayout);
-          app.popups.menu(event.currentTarget as HTMLElement,[{
+          if (!(event.currentTarget instanceof HTMLElement)) return;
+          app.popups.menu(event.currentTarget,[{
             label:local(['合并后使用下一节版式','Merge using following layout'])+' · '+number(layout.width)+' × '+number(layout.height)+' pt',
             run:()=>app.act(()=>commit({kind:'word.deleteSectionBreak',sectionId:section.id})),
           }]);
@@ -207,7 +208,8 @@ export function createWordNavigation(options: WordNavigationHost) {
       const deleteSection=button(local(['删除本节','Delete section']),event=>{
         const section=sections[activeSection];
         if (!section || !canEditNavigation || activeSection<1) return;
-        app.popups.menu(event.currentTarget as HTMLElement,[{
+        if (!(event.currentTarget instanceof HTMLElement)) return;
+        app.popups.menu(event.currentTarget,[{
           label:local(['删除第 '+(activeSection+1)+' 节及其正文','Delete section '+(activeSection+1)+' and its contents']),
           run:()=>app.act(()=>commit({kind:'word.deleteSection',sectionId:section.id})),
         },{label:local(['取消','Cancel']),run:()=>{}}]);
@@ -228,7 +230,8 @@ export function createWordNavigation(options: WordNavigationHost) {
         const row = navigationItem(local(['第 ' + (i+1) + ' 节','Section ' + (i+1)]),first ? String(pageOf(first)) : '',()=>{
           if (!first) return;
           jumpToParagraph(first);
-          const point = {paragraphId:first.dataset.paragraph!,offset:0};
+          if(!first.dataset.paragraph)return;
+            const point = {paragraphId:first.dataset.paragraph,offset:0};
           placeWordRange({start:point,end:point});
           activeSection=i;
           refreshSectionActions();

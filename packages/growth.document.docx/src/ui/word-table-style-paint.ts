@@ -4,7 +4,7 @@ import { itemAt, type Fields, object, records, solidColor, stringValue } from '@
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { wordTableMergeTarget } from './word-table-tools.js';
-import { wordTableBorderCommands, type WordTablePen } from './word-table-border-panel.js';
+import { isWordTableBorderPreset, wordTableBorderCommands, type WordTablePen } from './word-table-border-panel.js';
 import { wordColorPalette, wordShadingColor } from './word-color-picker.js';
 import { openWordSurfaceBorders, type SurfaceTarget } from './word-borders.js';
 import { changes } from './word-settings.js';
@@ -44,8 +44,9 @@ export function openWordCellBorders(tools:OfficeTools,target:WordSelection,ancho
     id,name,source,apply:properties=>{
       const commands:Fields[]=[];
       for(const [side,value] of Object.entries(object(properties.borders))){
+        if(!isWordTableBorderPreset(side))continue;
         const edge=object(value);
-        commands.push(...wordTableBorderCommands(table,options,side as Preset,
+        commands.push(...wordTableBorderCommands(table,options,side,
           {style:stringValue(edge.style),size:Number(edge.size??.5),color:solidColor(edge.color)||'auto'}));
       }
       if(properties.shading)commands.push(...fillCommands(table,options,object(properties.shading)));
@@ -85,15 +86,15 @@ function sample(stroke:Stroke) {
   return line;
 }
 export function wordTablePaintButtons(tools:OfficeTools,target:WordSelection,word:Fields,pen:WordTablePen|undefined,compact=false) {
-  const table=target.table!,cells=selection(target);
-  const enabled=!!pen&&cells.length>0;
+  const table=target.table,cells=selection(target);
+  const enabled=!!table&&!!pen&&cells.length>0;
   const dispatch=(commands:Fields[])=>{
     if(!enabled||!commands.length)return;
     if(compact)tools.app.popups.closeAll();
     tools.app.act(()=>tools.dispatch(changes(commands)));
   };
-  const fill=()=>!pen?null:fills.has(pen)?fills.get(pen)!:{pattern:'clear',fill:'#FFFF00'};
-  const paint=()=>dispatch(fillCommands(table,cells,fill()));
+  const fill=()=>!pen?null:fills.has(pen)?fills.get(pen) ?? null:{pattern:'clear',fill:'#FFFF00'};
+  const paint=()=>{if(table)dispatch(fillCommands(table,cells,fill()))};
   const fillPalette=wordColorPalette(tools,word,object(cells[0]?.shading).fill,choice=>{
     if(pen)fills.set(pen,wordShadingColor(choice));
     paint();
@@ -103,7 +104,7 @@ export function wordTablePaintButtons(tools:OfficeTools,target:WordSelection,wor
   bucket.style.setProperty('--office-swatch',solidColor(fill()?.fill)||'transparent');
   const fillOptions=tools.action(fillPalette.option,'chevron-down',fillPalette.open,{compact:true,disabled:!enabled});
   const ink=():Stroke=>pen?.border??{style:'single',size:.5,color:'auto'};
-  const lines=(id:Preset)=>wordTableBorderCommands(table,cells,id,ink());
+  const lines=(id:Preset)=>table?wordTableBorderCommands(table,cells,id,ink()):[];
   function apply(id:Preset){
     const commands=lines(id);
     if(pen&&commands.length){pen.preset=id;dispatch(commands)}

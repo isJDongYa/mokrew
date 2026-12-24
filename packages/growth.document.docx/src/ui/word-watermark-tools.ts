@@ -67,13 +67,13 @@ export function wordWatermarkTools(view: WordWorkbench, section: Fields | undefi
         unit('rotation',['旋转角度（°）','Rotation (°)'],-35,-180,180),
         {key:'scope',title:['应用范围','Apply to'],value:'entire',options:[['entire',all],...(id?[['section',current] as const]:[])]},
       ]}],values=>{
-        const text=values.text!.trim();
+        const text=values.text?.trim() ?? '';
         if(!text||Array.from(text).length>90)throw new Error(tools.label(['请输入 1 至 90 个字符。','Enter 1 to 90 characters.']));
         return {kind:'word.setSectionWatermark',watermark:'text',text,color:values.color,
           opacity:Number(values.opacity),rotation:Number(values.rotation),...(values.scope==='section' && id?{sectionId:id}:{})};
       },(preview,values)=>{
         const sample=element('span','word-watermark-text-sample',values.text||tools.label(textLabel));
-        sample.style.color=values.color!;
+        sample.style.color=values.color ?? '';
         sample.style.opacity=String(Number(values.opacity)/100);
         sample.style.transform='rotate('+Number(values.rotation)+'deg)';
         const paper=element('span','word-background-sample');paper.append(sample);

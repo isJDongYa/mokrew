@@ -33,7 +33,7 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
     return draft.action==='enclose' && draft.fit==='shrink' ? Math.max(1,Math.round(size*2/1.55)/2) : size;
   };
   const openTypography = (anchor:HTMLElement,mode='enclose',title=caption)=>{
-    openWordSettings(tools,anchor,title,[{name:['字符','Characters'],submitDisabled:d=>!canSet(d.action!),fields:[
+    openWordSettings(tools,anchor,title,[{name:['字符','Characters'],submitDisabled:d=>!canSet(d.action ?? ''),fields:[
       {key:'action',title:['版式','Layout'],value:mode,options:opt(['enclose','带圈字符','Enclose characters'],
         ['combine','合并字符','Combine characters'],['uncover','还原带圈字符','Remove enclosure'],['restore','取消合并字符','Separate characters'])},
       {key:'symbol',title:['外圈','Enclosure'],value:'○',options:['○','□','△','◇'].map(c=>[c,[c,c]] as const),disabled:d=>d.action!=='enclose'},
@@ -44,7 +44,7 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
       {key:'glyphSize',title:['字形大小（磅）','Character size (pt)'],value:glyphSize,type:'number',
         min:1,max:1638,step:.5,required:true,disabled:d=>d.action!=='enclose'&&d.action!=='combine'},
     ]}],d=>{
-      if (!first?.paragraph || !canSet(d.action!)) return;
+      if (!first?.paragraph || !canSet(d.action ?? '')) return;
       if (d.action === 'uncover') return transform(first,'uncover');
       if (d.action === 'restore') return patch({eastAsianLayout:{vertical:false,combine:false,combineBrackets:'none'}});
       const size=effectiveSize(d);
@@ -53,7 +53,7 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
         eastAsianLayout:{vertical:false,combine:true,combineBrackets:'none'}})
         : {...transform(first,'enclose'),symbol:d.symbol,...format};
     },(node,d)=>{
-      if (!canSet(d.action!)) {
+      if (!canSet(d.action ?? '')) {
         node.textContent=tools.label(d.action==='combine'?['请选择一至六个字母、汉字或数字','Select 1–6 letters or digits']
           :['请选择一至两个字母、汉字或数字','Select 1–2 letters or digits']);
         return;
@@ -78,8 +78,11 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
       ['apply',['双行合一','Combine']],['restore',['恢复单行','Restore single line']],
     ]},
   ], !disabledTypography && count>=2 && !/[\t\r\n]/u.test(value) && patch({eastAsianLayout:{combine:true}})
-    ? values=>patch({eastAsianLayout:{vertical:false,combine:values.action!=='restore',
-      combineBrackets:values.action==='restore'?'none':values.brackets}})!:undefined,'position',(form,read)=>{
+    ? values=>{const change=patch({eastAsianLayout:{vertical:false,combine:values.action!=='restore',
+      combineBrackets:values.action==='restore'?'none':values.brackets}});
+      if (!change) throw new Error(tools.label(['请先选择可编辑的文字','Select editable text first']));
+      return change;
+    }:undefined,'position',(form,read)=>{
     const preview=element('div','word-two-lines-preview');
     preview.setAttribute('aria-label',tools.label(['双行预览','Two-line preview']));
     form.insertBefore(preview,form.querySelector('button[type=submit]'));
@@ -119,7 +122,8 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
         ...(selected.length?opt(['selection','所选文字','Selection']):[]),...opt(['paragraph','当前段落','Paragraph'],['body','全文（正文及表格）','Body and tables'])]},
     ]}],d=>{
       const source = d.scope==='body'?all(body):d.scope==='selection'?selected:aligned.map(full);
-      return conversion(source,d.action!,['traditional','simplified'].includes(d.action!) && d.unit!=='default'?d.unit:undefined);
+      if (!d.action) return;
+      return conversion(source,d.action,['traditional','simplified'].includes(d.action ?? '') && d.unit!=='default'?d.unit:undefined);
     },(node,d)=>{
       if(letters && d.action!=='sentence'){
         const text=(d.scope==='selection'?value:d.scope==='paragraph'?stringValue(first?.paragraph?.text):stringValue(body.find(p=>p.text)?.text)).slice(0,65);
@@ -201,7 +205,8 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
         if (action==='blankStyle' && numeric(props.firstLineIndent)>0) format({firstLineIndent:null});
         if (action!=='join' && action!=='separate' && action!=='blankStyle') continue;
         const next=targets[i+1];
-        if (!safe(next) || body[positions.get(p)!+1]!==next || !text.trim() || !stringValue(next.text).trim()) continue;
+        const index=positions.get(p);
+        if (index===undefined || !safe(next) || body[index+1]!==next || !text.trim() || !stringValue(next.text).trim()) continue;
         if (action==='separate' || action==='blankStyle') split(text.length);
         if (action==='join' && p.styleId===next.styleId) commands.push({kind:'word.joinParagraphs',paragraphId,nextParagraphId:next.id});
       }
@@ -226,7 +231,7 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
           (breaks?tools.label([' · '+breaks+' 个换行符',' · '+breaks+' manual breaks']):'')
         : tools.label([count+' 段正文',count+' body paragraphs']);
       node.textContent=summary + ' · ' + tools.label(['跳过标题、列表、表格、分节段落、内容控件和对象。','Skip headings, lists, tables, section breaks, content controls and objects.']) + ' ' +
-        tools.label(['indent','hang'].includes(d.action!)?['更改段落属性','Paragraph formatting']:['更改文字或段落结构','Changes text or paragraph structure']);
+        tools.label(['indent','hang'].includes(d.action ?? '')?['更改段落属性','Paragraph formatting']:['更改文字或段落结构','Changes text or paragraph structure']);
     });
   };
   const cleanup=tools.action(clean,'list-restart',anchor=>openCleanup(anchor),{

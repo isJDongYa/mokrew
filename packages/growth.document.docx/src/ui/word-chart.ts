@@ -3,7 +3,7 @@ import { element } from '@mokrew/workbench/ui/elements';
 import { renderOfficeChart, type OfficeChartRegion } from './word-chart-render.js';
 import { itemAt, isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTab } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeField, OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import type { WordWorkbench } from './word-workbench.js';
 import { bindWordChartParts, type WordChartPartOptions } from './word-chart-parts.js';
 
@@ -147,9 +147,9 @@ export function wordChartRibbon(view: WordWorkbench, drawing: Fields, readOnly: 
   const editSeries = (source: boolean) => editableSeries.map(({ plotIndex, seriesIndex, series, cached }, index) => {
     const name = stringValue(series.name);
     const caption: Caption = name ? [name, name] : [`系列 ${index + 1}`, `Series ${index + 1}`];
-    const field = source
-      ? { id: 'range', label: ['工作表区域', 'Worksheet range'] as Caption, value: stringValue(series.valueFormula) }
-      : { id: 'values', label: ['数据值（每行一个）', 'Values, one per line'] as Caption, type: 'textarea' as const, value: cached.join('\n') };
+    const field: OfficeField = source
+      ? { id: 'range', label: ['工作表区域', 'Worksheet range'], value: stringValue(series.valueFormula) }
+      : { id: 'values', label: ['数据值（每行一个）', 'Values, one per line'], type: 'textarea' as const, value: cached.join('\n') };
     const numbers = (values: ChartFields) => (cached.includes(null) ? values.values ?? '' : (values.values ?? '').trim())
       .split(/\r?\n/u).map((row,i) => row.trim() ? Number(row) : cached[i] === null ? null : NaN);
     const control: HTMLButtonElement = tools.form(caption, source ? 'table-2' : 'list-ordered', [field], values => {

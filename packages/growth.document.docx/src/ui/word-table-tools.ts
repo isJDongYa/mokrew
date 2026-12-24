@@ -10,7 +10,7 @@ import { wordTableDirectionOption } from './word-table-appearance.js';
 import { itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeField, OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { WordWorkbench, WordSelection } from './word-workbench.js';
 import type { WordTableBorderMode } from './word-table-border-tool.js';
 import { openWordTableBorderPanel, wordTableBorderSplit, type WordTablePen, type WordPreviewTableBorder } from './word-table-border-panel.js';
@@ -37,7 +37,8 @@ export function tableConversionPreview(tools:OfficeTools, input:()=>string[]|str
     const content = input();
     const preview = element('div','word-table-conversion-preview');
     preview.setAttribute('aria-live','polite');
-    const accept=form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    const accept=form.querySelector<HTMLButtonElement>('button[type=submit]');
+    if (!accept) return;
     accept.before(preview);
     const refresh = () => {
       const values = read();
@@ -48,7 +49,7 @@ export function tableConversionPreview(tools:OfficeTools, input:()=>string[]|str
         preview.textContent = tools.label(['请输入一个分隔字符','Enter one separator']);
         return;
       }
-      const rows = toTable ? (content as string[]).map(row=>split==='\n' ? [row] : row.split(split)) : content as string[][];
+      const rows = content.map(row=>typeof row === 'string' ? (split==='\n' ? [row] : row.split(split)) : row);
       const width = rows.reduce((max,r)=>Math.max(max,r.length),0);
       const info = tools.label([rows.length+' 行 × '+width+' 列',rows.length+' rows × '+width+' columns']);
       preview.replaceChildren(element('strong','',info));
@@ -80,13 +81,13 @@ export function tableConversionPreview(tools:OfficeTools, input:()=>string[]|str
   };
 }
 
-export const wordSortFields = [
-  { id: 'order', label: ['顺序', 'Order'] as Caption, options: [
+export const wordSortFields: OfficeField[] = [
+  { id: 'order', label: ['顺序', 'Order'], options: [
     ['ascending', ['升序', 'Ascending']], ['descending', ['降序', 'Descending']],
-  ] as readonly OfficeOption[] },
-  { id: 'dataType', label: ['数据类型', 'Data type'] as Caption, options: [
+  ] },
+  { id: 'dataType', label: ['数据类型', 'Data type'], options: [
     ['text', ['文本', 'Text']], ['number', ['数字', 'Numbers']],
-  ] as readonly OfficeOption[] },
+  ] },
 ];
 
 function convertTableButton(tools:OfficeTools,table:Fields|undefined,anchor:'position'|'element'){
@@ -346,11 +347,11 @@ function showTableShift(tools:OfficeTools,target:WordSelection,anchor:HTMLElemen
         ['insertRight','插入，右移单元格','Insert and shift right'],['insertDown','插入，下移单元格','Insert and shift down'],
         ['deleteLeft','删除，左移单元格','Delete and shift left'],['deleteUp','删除，上移单元格','Delete and shift up'],
         ['row','插入整行','Insert row'],['column','插入整列','Insert column'],['removeRow','删除整行','Delete row'],['removeColumn','删除整列','Delete column'])},
-    ]}], d=>plan(d.direction!),(node,d)=>{
-      const allowed=!!plan(d.direction!);
+    ]}], d=>plan(d.direction ?? initial),(node,d)=>{
+      const allowed=!!plan(d.direction ?? initial);
       const submit=node.closest('form')?.querySelector<HTMLButtonElement>('button[type=submit]');
       if(submit) submit.disabled=!allowed;
-      node.textContent=tools.label(!allowed ? !['row','column','removeRow','removeColumn'].includes(d.direction!) ?
+      node.textContent=tools.label(!allowed ? !['row','column','removeRow','removeColumn'].includes(d.direction ?? initial) ?
         ['移位区域含合并或缺失单元格，请选择整行或整列操作。','Select an entire row or column for a merged or incomplete grid.']:
         ['表格至少需要保留一行和一列。','At least one row and column must remain.'] :
         d.direction==='insertRight'?['行末增加一列，其余行末补空格。','Append a column and pad the other rows.']:
@@ -376,7 +377,7 @@ function cellAlignmentChoices(tableId:unknown,cells:Fields[],enabled:boolean) {
         ...cells.map(cell=>({kind:'word.setTableCellProperties',tableId,cellId:cell.id,properties:{verticalAlign:v}})),
         ...paragraphs.map(p=>({kind:'word.setParagraphFormat',paragraphId:p.id,paragraphFormat:{alignment:h}})),
       ]} : undefined;
-      result.push({caption:[zhV+zhH,v+' '+h] as Caption,vertical:v,glyph:'align-'+h,selected,command});
+      result.push({caption:[zhV+zhH,v+' '+h],vertical:v,glyph:'align-'+h,selected,command});
     }
   }
   return result;
@@ -456,7 +457,7 @@ export function wordTableMergeTarget(target: WordSelection) {
     || row.reduce((width, item) => width + item.end - item.start, 0) !== right - left)) return;
   const head = itemAt(rows, 0);
   if (head.some(item => item.cell.verticalMerge === 'continue')) return;
-  const tail = rows.at(-1)!;
+  const tail = itemAt(rows, rows.length - 1);
   if (grid[bottom + 1]?.some(item => item.cell.verticalMerge === 'continue' && tail.some(prior =>
     prior.start === item.start && prior.end === item.end && ['continue', 'restart'].includes(String(prior.cell.verticalMerge))))) return;
   const primary = head[0]?.cell.id;
@@ -706,7 +707,7 @@ export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readO
     ])),
     tools.group(['单元格', 'Cell'],
       tools.form(['单元格边距', 'Cell margins'], 'box-select', marginSides.map(([id, label]) => ({
-        id, label: label as Caption, type: 'number', value: String(numeric(margins[id])),
+        id, label: label, type: 'number', value: String(numeric(margins[id])),
       })), layout && cells.length ? fields => changes(propertiesForCells({
         margins: Object.fromEntries(marginSides.map(([id]) => [id, Number(fields[id])])),
       })) : undefined),

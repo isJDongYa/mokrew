@@ -96,7 +96,7 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
       try { windows.validate() }
       catch (error) { feedback.textContent = String(error instanceof Error ? error.message : error); return }
       const values:Values = {};
-      for (const key of changes) values[key] = draft[key]!;
+      for (const key of changes) if (draft[key] !== undefined) values[key] = draft[key];
       dialog.close();
       return {page:currentPage,values};
     }));
@@ -111,8 +111,9 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
     for(const button of footer.querySelectorAll<HTMLElement>('[data-word-settings-page]'))button.hidden=!!footerPage;
     Array.from(tabs.children).forEach((tab,i) => {
       tab.setAttribute('aria-selected',String(i === index));
-      (tab as HTMLElement).tabIndex = i === index ? 0 : -1;
-      (fields.children[i] as HTMLElement).hidden = i !== index;
+      if (tab instanceof HTMLElement) tab.tabIndex = i === index ? 0 : -1;
+      const field = fields.children[i];
+      if (field instanceof HTMLElement) field.hidden = i !== index;
     });
   };
   let parent:{page:number; draft:Values; changes:Set<string>; trigger:HTMLButtonElement}|undefined;
@@ -124,7 +125,7 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
       for (const key of parent.changes) changes.add(key);
       for (const [key,{node,spec,page}] of controls) if (page===currentPage) {
         if (spec.type==='check' && node instanceof HTMLInputElement) node.checked=draft[key]==='true';
-        else node.value=draft[key]!;
+        else node.value=draft[key] ?? '';
       }
     }
     selectTab(parent.page);
@@ -140,9 +141,9 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
     feedback.textContent = '';
     for (const [key,{node,spec}] of controls) {
       const hidden = spec.visible?.(draft) === false;
-      if (spec.visible) node.parentElement!.hidden = hidden;
+      if (spec.visible && node.parentElement) node.parentElement.hidden = hidden;
       node.disabled = hidden || Boolean(spec.disabled?.(draft));
-      if (spec.inheritedValue !== undefined) node.value = node.disabled ? spec.inheritedValue : draft[key]!;
+      if (spec.inheritedValue !== undefined) node.value = node.disabled ? spec.inheritedValue : draft[key] ?? '';
       if (!changes.has(key) && spec.derive) {
         const value = spec.derive(draft,changes);
         if (value !== undefined && Number.isFinite(value)) draft[key] = node.value = String(value);
@@ -153,7 +154,7 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
         if (node.dataset.choices !== signature) {
           node.dataset.choices = signature;
           node.replaceChildren(...items.map(([value,title])=>new Option(text(title),value)));
-          if (items.some(([value])=>value===draft[key])) node.value = draft[key]!;
+          if (items.some(([value])=>value===draft[key])) node.value = draft[key] ?? '';
           draft[key] = node.value;
         }
       }
@@ -284,7 +285,7 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
               draft[key] = stringValue(spec.value);
               changes.delete(key);
             } else if (dirty.has(key)) {
-              draft[key] = values[key]!;
+              draft[key] = values[key] ?? '';
               if (draft[key] === stringValue(spec.value)) changes.delete(key);
               else changes.add(key);
             }
@@ -307,7 +308,8 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
     const index = (current + count + (event.key === 'ArrowRight' ? 1 : -1)) % count;
     selectTab(index);
     refresh();
-    (tabs.children[index] as HTMLElement).focus();
+    const tab = tabs.children[index];
+    if (tab instanceof HTMLElement) tab.focus();
   });
   const resume = windows?.resume;
   if (resume) for (const [key,value] of Object.entries(resume.values)) {

@@ -373,7 +373,7 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
         for (const node of doc.querySelectorAll<HTMLElement>('[data-word-revision]')) paint(node);
         filtersChanged(revisions, refresh);
       };
-      item.append(toggle,element('span','',toggle.getAttribute('aria-label')!));
+      item.append(toggle,element('span','',toggle.getAttribute('aria-label') ?? ''));
       panel.append(item);
     }
     app.popups.open(anchor.getBoundingClientRect(),panel);
@@ -406,7 +406,7 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
     if (mode === 'original-markup') {
       const ids = new Set(revisions.filter(visible).map(item => stringValue(item.id)));
       for (const node of doc.querySelectorAll<HTMLElement>('[data-word-original-changes]')) {
-        const shown = node.dataset.wordOriginalChanges!.split(' ').some(id => ids.has(id));
+        const shown = (node.dataset.wordOriginalChanges ?? '').split(' ').some(id => ids.has(id));
         node.toggleAttribute('data-word-original-visible', shown);
         if (!shown) node.removeAttribute('data-word-revision-located');
       }
@@ -442,8 +442,8 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
   }
 
   function modeButton(): HTMLButtonElement {
-    const current = wordReviewModes.find(([value]) => value === mode)![1];
-    const control = button(label(['修订显示', 'Revision display']), event => showModes(event.currentTarget as HTMLButtonElement), 'git-compare');
+    const current = (wordReviewModes.find(([value]) => value === mode) ?? itemAt(wordReviewModes,0))[1];
+    const control = button(label(['修订显示', 'Revision display']), event => {if(event.currentTarget instanceof HTMLElement)showModes(event.currentTarget)}, 'git-compare');
     control.setAttribute('aria-haspopup', 'menu');
     control.dataset.wordReviewCurrent = mode;
     control.title = label(current);

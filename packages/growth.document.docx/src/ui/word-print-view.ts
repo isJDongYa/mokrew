@@ -17,7 +17,6 @@ import { wordImageControls, type WordImageTarget } from './word-print-images.js'
 import { wordPdfProtection, type WordPdfProtection } from './word-pdf-protection.js';
 import { wordPdfFolders } from './word-pdf-folders.js';
 
-type Scope = 'between' | 'all' | 'current' | 'range' | 'odd' | 'even' | 'section' | 'selection';
 const paperSizes = new Map<string, readonly [number,number]>([
   ['A4', [210 * 72 / 25.4, 297 * 72 / 25.4]], ['A5', [148 * 72 / 25.4, 210 * 72 / 25.4]],
   ['A3', [297 * 72 / 25.4, 420 * 72 / 25.4]], ['Letter', [612,792]], ['Legal', [612,1008]],
@@ -133,7 +132,8 @@ function commentsByPage(source: WordPrintSource) {
   for (const [index, page] of source.pages.entries()) {
     for (const paragraph of page.querySelectorAll<HTMLElement>('[data-paragraph]')) {
       if (paragraph.closest('.word-page-story, .word-notes, tr[data-word-repeated-header]')) continue;
-      const id = paragraph.dataset.paragraph!;
+      const id = paragraph.dataset.paragraph;
+      if (!id) continue;
       const fragments = paragraphs.get(id) ?? [];
       fragments.push(paragraph);
       paragraphs.set(id, fragments);
@@ -145,7 +145,8 @@ function commentsByPage(source: WordPrintSource) {
   for (const comment of roots) {
     const paragraph = wordCommentAnchor(comment, paragraphs);
     if (!paragraph) continue;
-    const index = owners.get(paragraph)!;
+    const index = owners.get(paragraph);
+    if (index === undefined) continue;
     const id = stringValue(comment.id);
     const threads = assignments.get(index) ?? [];
     threads.push({ id, messages: [comment, ...(replies.get(id) ?? [])], paragraph });
@@ -240,7 +241,8 @@ function isolatePrintLinks(papers: readonly WordPrintPaper[], bookmarks: readonl
   const links=new Map<string,string>();
   if(targets.size)for(const {node} of [...papers].sort((a,b)=>a.index-b.index)){
     for(const p of node.querySelectorAll<HTMLElement>('p[data-paragraph]')){
-      const key=p.dataset.paragraph!;
+      const key=p.dataset.paragraph;
+      if (!key) continue;
       const names=targets.get(key);
       if(!names)continue;
       const destination=p.id||('word-destination-'+links.size);
@@ -250,7 +252,7 @@ function isolatePrintLinks(papers: readonly WordPrintPaper[], bookmarks: readonl
     }
   }
   for(const {node} of papers)for(const a of node.querySelectorAll<HTMLAnchorElement>('a[data-word-bookmark-ref]')){
-    const target=links.get(a.dataset.wordBookmarkRef!);
+    const target=links.get(a.dataset.wordBookmarkRef ?? '');
     if(target)a.setAttribute('href','#'+target);
     else a.removeAttribute('href');
   }
@@ -265,7 +267,7 @@ function isolatePrintLinks(papers: readonly WordPrintPaper[], bookmarks: readonl
       cell.headers = cell.headers.split(/\s+/u).map(id => ids.get(id) ?? id).join(' ');
     }
     for (const link of node.querySelectorAll<HTMLAnchorElement>('a[href^="#word-"]')) {
-      const id = ids.get(link.getAttribute('href')!.slice(1));
+      const id = ids.get(link.getAttribute('href')?.slice(1) ?? '');
       if (id) link.href = '#' + id;
       else link.removeAttribute('href');
     }
@@ -368,7 +370,7 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
     duplexMode.addEventListener('change', updateManualSummary);
     settings.append(field(title('打印机', 'Printer'), printer), field(title('份数', 'Copies'), copies),
       field(title('双面设置', 'Sides'), duplexMode), manualSummary);
-    void window.mokrew!.wordPrinters().then(devices => {
+    void window.mokrew?.wordPrinters().then(devices => {
       if (controller.signal.aborted) return;
       for (const device of devices) printer.add(new Option(device.displayName || device.name, device.name));
     }, () => { /* The system print dialog remains available. */ });
@@ -415,17 +417,17 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
   if (exportPdf && options.exportPdf) exportPdf.classList.add('primary-button');
   if (exportImages) exportImages.dataset.wordPrintExportImages = '';
   if (exportImages && options.imageTarget) exportImages.classList.add('primary-button');
-  const controls = [print, exportPdf, exportImages].filter(control => Boolean(control));
+  const controls = [print, exportPdf, exportImages].filter(control => control !== undefined);
   if (options.quickPrint && desktop) {
     settings.replaceChildren(field(title('打印机','Printer'),printer),
       element('span','muted',title('全部页面，1 份。确认后打印。','All pages, one copy. Confirm to print.')));
   }
-  for (const control of controls) control!.disabled = true;
+  for (const control of controls) control.disabled = true;
   // Workbench hints sit behind native modal dialogs and could consume the first Escape.
   const close = button(app.tr('close'), () => dialog.close(), 'x');
   close.title = app.tr('close');
   delete close.dataset.hint;
-  toolbar.append(element('strong', '', caption), element('span', 'spacer'), status, print, ...(exportPdf ? [exportPdf, exportImages!] : []),
+  toolbar.append(element('strong', '', caption), element('span', 'spacer'), status, print, ...(exportPdf && exportImages ? [exportPdf, exportImages] : []),
     close);
 
   let task:AbortController|undefined;
@@ -455,7 +457,8 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
           try{
             await projectWordDrawingConnections(stage,signal);
             const {base64,plan}=await prepareWordPrintPdf(name,logical,signal,undefined,quality,[]);
-            return await file.folder!.save(path,name,base64,plan,signal,protection?.read());
+            if(!file.folder)throw new Error(title('未选择输出文件夹','Missing output folder'));
+            return await file.folder.save(path,name,base64,plan,signal,protection?.read());
           }finally{stage.remove()}
         },
       };
@@ -463,12 +466,12 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
   if(pdf){
     dialog.dataset.wordPdfExport='';
     print.remove();exportImages?.remove();
-    if(exportPdf)exportPdf.lastChild!.textContent=title('开始输出','Export');
+    if(exportPdf?.lastChild)exportPdf.lastChild.textContent=title('开始输出','Export');
   }
   function printSettings(): PrintDeviceSettings | undefined {
     const number = copies.valueAsNumber;
     if (!Number.isInteger(number) || number < 1 || number > 99) return;
-    const duplex = duplexMode.value === 'manual' ? 'simplex' : duplexMode.value as PrintDeviceSettings['duplex'];
+    const duplex = duplexMode.value === 'longEdge' || duplexMode.value === 'shortEdge' ? duplexMode.value : 'simplex';
     return { deviceName: printer.value, copies: number, collate: Boolean(collate && collate.checked), duplex, background: background.checked };
   }
 
@@ -543,7 +546,7 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
     task=new AbortController();
     const signal=AbortSignal.any([controller.signal,task.signal]);
     pdf?.report('running',title('正在生成 PDF…','Creating PDF…'));
-    for (const control of controls) control!.disabled = true;
+    for (const control of controls) control.disabled = true;
     status.textContent = kind === 'print' ? title('准备打印…', 'Preparing print…')
       : kind === 'pdf' ? title('正在生成 PDF…', 'Creating PDF…') : title('正在生成图片…', 'Creating images…');
     try {
@@ -560,8 +563,8 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
         pdf?.created(name);
         pdf?.report('complete',title('已生成 ','Created ')+name);
       }
-      else if (desktop && duplexMode.value === 'manual') await printManualDuplex(papers, settings!);
-      else if (desktop) await printWordPagesWithSettings(options.name, papers, controller.signal, settings!);
+      else if (desktop && settings && duplexMode.value === 'manual') await printManualDuplex(papers, settings);
+      else if (desktop && settings) await printWordPagesWithSettings(options.name, papers, controller.signal, settings);
       else await printOfficePages(options.name, papers, options.fonts, 'word');
     } catch (error) {
       if(pdf&&!controller.signal.aborted){
@@ -633,7 +636,7 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
     if (paper) {
       const w=Math.round(paper.width*25.4/96),h=Math.round(paper.height*25.4/96);
       const size=[Math.min(w,h),Math.max(w,h)].join('x');
-      const type=({ '210x297':'A4','148x210':'A5','297x420':'A3','216x279':'Letter','216x356':'Legal' } as Record<string,string>)[size];
+      const type=({ '210x297':'A4','148x210':'A5','297x420':'A3','216x279':'Letter','216x356':'Legal' })[size];
       orientation.textContent=(paper.width>paper.height?title('横向','Landscape'):title('纵向','Portrait'))+
         ' · '+(type?type+' ':'')+w+' × '+h+' mm';
     }
@@ -696,7 +699,8 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
       if (preview) preview.style.zoom = String(scale);
       for (const margin of paper.node.querySelectorAll<HTMLElement>('.word-print-comments')) {
         margin.style.zoom = '1';
-        const available = parseFloat(margin.parentElement!.style.blockSize) - 48;
+        if (!margin.parentElement) continue;
+        const available = parseFloat(margin.parentElement.style.blockSize) - 48;
         if (margin.scrollHeight > available) margin.style.zoom = String(available / margin.scrollHeight);
       }
     }
@@ -704,7 +708,7 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
 
   function render(): void {
     const ticket = ++generation;
-    const scope = rangeMode.value as Scope;
+    const scope = rangeMode.value;
     const markup = revisions.checked;
     pdf?.ready(false);
     if(pdf&&!pdf.included()){
@@ -718,7 +722,7 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
     range.hidden = scope !== 'range' && scope !== 'section';
     range.placeholder=scope==='section'?title('节号:页码，如 1:iv,2:31','Section:page, e.g. 1:iv,2:31'):'2,4-6';
     updateFields.disabled=!options.fieldsAvailable||scope==='selection';
-    const paperLayout = layout.value as WordPrintLayout;
+    const paperLayout = layout.value === 'two' || layout.value === 'four' || layout.value === 'booklet' ? layout.value : 'single';
     bindingField.hidden = paperLayout !== 'booklet';
     print.disabled = true;
     if (exportPdf) exportPdf.disabled = true;
@@ -729,7 +733,10 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
     let pending = source.get(key);
     if (!pending) {
       pending = options.read(markup, controller.signal,projection);
-      if(source.size>=3)source.delete(source.keys().next().value!);
+      if(source.size>=3){
+        const first=source.keys().next();
+        if(!first.done)source.delete(first.value);
+      }
       source.set(key, pending);
     }
     void pending.then(async content => {
@@ -762,13 +769,13 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
       isolatePrintLinks(logical,options.bookmarks??[]);
       pdf?.decorate(logical);
       images?.decorate(logical);
-      papers = wordPrintSides(logical, paperLayout, binding.value as WordPrintBinding, options.pagesPerBooklet);
+      papers = wordPrintSides(logical, paperLayout, binding.value === 'right' ? 'right' : 'left', options.pagesPerBooklet);
       if (reverse.checked && paperLayout === 'booklet') {
-        const sheetOrder = new Map<number, WordPrintSide[]>();
+        const sheetOrder = new Map<number | undefined, WordPrintSide[]>();
         for (const paper of papers) {
-          const order = sheetOrder.get(paper.sheet!) ?? [];
+          const order = sheetOrder.get(paper.sheet) ?? [];
           order.push(paper);
-          sheetOrder.set(paper.sheet!, order);
+          sheetOrder.set(paper.sheet, order);
         }
         papers = [...sheetOrder.values()].reverse().flat();
       }

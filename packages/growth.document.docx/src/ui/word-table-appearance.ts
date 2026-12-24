@@ -85,8 +85,8 @@ export function wordTableCellContent(cellNode: HTMLTableCellElement, cell: Field
     const padding = points(margins[side]);
     if (padding) cellNode.style.setProperty('padding-' + side, padding);
   }
-  const diagonals = [['diagonalDown','top right'],['diagonalUp','bottom right']].flatMap(([name, corner])=>{
-    const line = object(object(cell.borders)[name!]);
+  const diagonals = ([['diagonalDown','top right'],['diagonalUp','bottom right']] as const).flatMap(([name, corner])=>{
+    const line = object(object(cell.borders)[name]);
     if (!line.style || line.style === 'nil' || line.style === 'none') return [];
     const weight = Math.max(.25,numeric(line.size)/2);
     const ink = typeof line.color === 'string' && /^#?[0-9a-f]{6}$/iu.test(line.color) ? '#' + line.color.replace('#','') : 'currentColor';

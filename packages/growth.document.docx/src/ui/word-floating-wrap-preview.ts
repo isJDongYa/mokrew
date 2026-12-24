@@ -1,3 +1,5 @@
+import { itemAt } from '@mokrew/contracts/field-values';
+import { cloneWordElement } from './word-dom.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { wordFloatingPlacement, type WordFloatingPlacement } from './word/render/word-floating-layout.js';
 import { planWordWrappedParagraph } from './word/render/word-wrapped-paragraph.js';
@@ -41,7 +43,7 @@ export function wordFloatingWrapPreview() {
       const box = column.getBoundingClientRect();
       return { left: (box.left - bounds.left) / scale, top: (box.top - bounds.top) / scale,
         width: box.width / scale, bottom: (box.bottom - bounds.top) / scale, sources: [column],
-        copy: () => column.cloneNode(true) as HTMLElement };
+        copy: () => cloneWordElement(column, HTMLElement, true) };
     });
     // A single-column section uses the page itself as its flow container.
     const body = Array.from(sheet.querySelectorAll<HTMLElement>(':scope > p, :scope > table:not([data-word-floating-anchor])'));
@@ -49,7 +51,7 @@ export function wordFloatingWrapPreview() {
       const style = getComputedStyle(sheet);
       const left = parseFloat(style.paddingLeft), top = parseFloat(style.paddingTop);
       const width = sheet.offsetWidth - left - parseFloat(style.paddingRight);
-      const bottom = (body.at(-1)!.getBoundingClientRect().bottom - bounds.top) / scale;
+      const bottom = (itemAt(body,body.length-1).getBoundingClientRect().bottom - bounds.top) / scale;
       columns.unshift({ left, top, width, bottom, sources: body, copy: () => {
         const copy = element('div', 'word-column');
         copy.append(...body.map(block => block.cloneNode(true)));

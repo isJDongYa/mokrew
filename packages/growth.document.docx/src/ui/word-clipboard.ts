@@ -1,5 +1,7 @@
+import { finite, flag, isObject, list, optional, shape, text } from '@mokrew/contracts/response-checks';
+import { cloneWordElement } from './word-dom.js';
 import { newWordParagraphId } from './word-paragraphs.js';
-import { allowedFormat } from '@mokrew/document/clipboard';
+import { type ClipboardRun, allowedFormat } from '@mokrew/document/clipboard';
 import { officeClipboardRuns, normalizeNewlines, qualifiedImages, type OfficePasteMode, type OfficeClipboardData } from '@mokrew/document/ui/office-clipboard';
 import { clipboardList, serializeList, pasteLists, importedRuns, planWordFragment,
   type ClipboardList, type Fragment, type SelectedWordRange, type WordClipboardStyle } from '@mokrew/docx-shared/clipboard-paste';
@@ -14,12 +16,19 @@ export function wordClipboardEvent(source: DataTransfer): OfficeClipboardData {
     images: [...source.files].filter(file => qualifiedImages.has(file.type)) };
 }
 
+// Chromium supports this permission although it is absent from PermissionName.
+declare global {
+  interface Permissions {
+    query(permission: {name:'clipboard-read'}): Promise<PermissionStatus>;
+  }
+}
+
 // Right-click must not request access or decode clipboard contents.
 // Unknown availability retains the normal user-initiated Paste action.
 export async function wordPasteFormats(allowImages: boolean) {
   try {
     if (!navigator.clipboard?.read || !navigator.permissions?.query) return;
-    const access = await navigator.permissions.query({ name: 'clipboard-read' as PermissionName });
+    const access = await navigator.permissions.query({ name: 'clipboard-read' });
     if (access.state !== 'granted') return;
     const items = await navigator.clipboard.read();
     const types = new Set(items.flatMap(item => [...item.types]));
@@ -95,14 +104,15 @@ function wordClipboardRangeMarkup(range: Range): string {
     decoration.remove();
   }
   if (range.commonAncestorContainer instanceof Text && range.commonAncestorContainer.parentElement) {
-    const inserted = range.commonAncestorContainer.parentElement.cloneNode(false) as HTMLElement;
+    const parent = range.commonAncestorContainer.parentElement;
+    const inserted = cloneWordElement(parent, Element);
     inserted.append(...wrapper.childNodes);
     wrapper.append(inserted);
   }
   const ancestor = range.commonAncestorContainer;
   const link = (ancestor instanceof Element ? ancestor : ancestor.parentElement)?.closest('a.office-word-link');
   if (link && !wrapper.querySelector('a')) {
-    const copy = link.cloneNode(false) as HTMLElement;
+    const copy = cloneWordElement(link, Element);
     copy.append(...wrapper.childNodes);
     return copy.outerHTML;
   }
@@ -348,11 +358,28 @@ export function captureWordCopy(workspace:string|undefined, value:OfficeClipboar
   };
 }
 
+// Only the locally captured transfer token carries this structured payload.
+// Validate the engine response before letting any tab reuse the fragment.
+const clipboardRun=shape<ClipboardRun>({
+  text, href:optional(text), styleId:optional(text), paragraphBreak:optional(flag),
+  symbol:optional(shape({codePoint:finite,fontFamily:text,extended:optional(flag)})), format:optional(isObject),
+  named:optional(shape({name:text,format:isObject,direct:optional(isObject)})),
+});
+const clipboardParagraph=shape({
+  runs:list(clipboardRun),
+  paragraphStyle:optional(shape({name:text,runFormat:optional(isObject),paragraphFormat:optional(isObject)})),
+});
+const isFragment=shape<Fragment>({
+  completeList:optional(flag), paragraphs:list(clipboardParagraph),
+  tables:list(shape({after:finite,rows:list(list(text))})),
+  images:list(shape({index:finite,offset:finite,mimeType:text,base64:text,width:finite,height:finite,alt:optional(text)})),
+  marks:list(shape({begin:finite,finish:finite,start:finite,end:finite,name:text})),
+});
 export function rememberWordFragment(html:string, read?:()=>Promise<unknown>):string {
   transfer=undefined;
   if(!read||!html)return html;
   const key=crypto.randomUUID();
-  transfer={key,data:read().then(data=>data as Fragment|undefined).catch(()=>undefined)};
+  transfer={key,data:read().then(data=>isFragment(data) ? data : undefined).catch(()=>undefined)};
   // Preserve the top-level selection marker for HTML-only transfers, including
   // numbered paragraphs pasted after the source document has closed.
   const marker = '<div data-mokrew-clip="'+key+'"';

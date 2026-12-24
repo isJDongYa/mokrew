@@ -128,11 +128,12 @@ function wordDateCalendar({tools}:WordWorkbench, selected:string, commit:(date:s
   days.addEventListener('keydown',event=>{
     const delta:Record<string,number>={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7};
     const target=event.target;
-    if(!(target instanceof HTMLButtonElement) || !delta[event.key]) return;
+    const shift=delta[event.key];
+    if(!(target instanceof HTMLButtonElement) || !shift) return;
     event.preventDefault();
     event.stopPropagation();
     const date=new Date(target.getAttribute('aria-label')+'T00:00:00Z');
-    date.setUTCDate(date.getUTCDate()+delta[event.key]!);
+    date.setUTCDate(date.getUTCDate()+shift);
     if(date.getUTCFullYear()<1 || date.getUTCFullYear()>9999) return;
     shown.setUTCFullYear(date.getUTCFullYear(),date.getUTCMonth(),1);
     draw(date);
@@ -221,9 +222,12 @@ export function renderWordControlDesigner(view: WordWorkbench, word: Fields, act
   ], !available.length || word.trackChanges || object(object(word.settings).documentProtection).enforcement
       ? undefined : values=>({kind:'word.updateContentControl',contentControlId:values.id,newPlaceholder:values.prompt}),
   'element',(form,read)=>{
-    const choice=form.querySelector('select')!;
-    const field=form.querySelector('input')!;
-    const submit=form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    const choice=form.querySelector('select');
+    if (!choice) return;
+    const field=form.querySelector('input');
+    if (!field) return;
+    const submit=form.querySelector<HTMLButtonElement>('button[type=submit]');
+    if (!submit) return;
     const current=selectedControl();
     if (current && available.some(c=>c.contentControlId===current)) choice.value=current;
     field.maxLength=255;
@@ -349,9 +353,9 @@ export function renderWordControlIcons({tools}:WordWorkbench, controls:WordContr
   for (const button of Object.values(controls)) {
     button.classList.add('office-compact');
     button.querySelector('.office-action-label')?.remove();
-    const name=button.getAttribute('aria-label')!;
+    const name=button.getAttribute('aria-label');
     const description=button.getAttribute('aria-description');
-    button.dataset.hint=description ? name+' · '+description : name;
+    if(name)button.dataset.hint=description ? name+' · '+description : name;
   }
   // Legacy embedded controls are document data. Never start an external
   // control host or invoke document callbacks from the insertion palette.

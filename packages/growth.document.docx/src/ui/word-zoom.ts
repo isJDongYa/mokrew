@@ -67,7 +67,7 @@ export function wordZoomTools(tools:OfficeTools, root:HTMLElement) {
     });
     function refresh() {
       const valid=!manual||entry.checkValidity();
-      const percent=valid?zoom!.preview(choice):undefined;
+      const percent=valid?zoom?.preview(choice):undefined;
       sample.hidden=!valid;
       sample.style.fontSize=(percent??100)*.16+'px';
       ratio.value=valid?percent+'%':label(['请输入 10 到 500 的整数','Enter a whole number from 10 to 500']);
@@ -81,7 +81,7 @@ export function wordZoomTools(tools:OfficeTools, root:HTMLElement) {
     // own draft so toggling a preset never overwrites a previously typed value.
     entry.oninput=()=>{manual=true;choice=entry.valueAsNumber;refresh()};
     options.addEventListener('keydown',event=>{
-      const i=buttons.indexOf(event.target as HTMLButtonElement);
+      const i=buttons.findIndex(button=>button===event.target);
       if (i<0 || !['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return;
       event.preventDefault();
       const next=itemAt(buttons, (i+buttons.length+(['ArrowLeft','ArrowUp'].includes(event.key)?-1:1))%buttons.length);
@@ -190,7 +190,7 @@ function mountWordZoomStatus(app:OfficeTools['app'],tools:HTMLElement,toolbar:HT
       return control;
     });
     list.addEventListener('keydown',event=>{
-      const i=radios.indexOf(event.target as HTMLButtonElement);
+      const i=radios.findIndex(button=>button===event.target);
       if(i<0 || !['ArrowUp','ArrowRight','ArrowDown','ArrowLeft'].includes(event.key))return;
       event.preventDefault();
       const next=itemAt(radios, (i+(event.key==='ArrowUp'||event.key==='ArrowLeft'?-1:1)+radios.length)%radios.length);

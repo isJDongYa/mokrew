@@ -38,8 +38,8 @@ export function equationHandles(span:HTMLElement,local:(name:Caption)=>string,se
           ghost=element('div','word-equation-drag');
           ghost.setAttribute('aria-hidden','true');
           ghost.style.cssText='position:fixed;z-index:99999;pointer-events:none;padding:6px;border:1px solid var(--focus);background:var(--raised);color:var(--text);opacity:.86';
-          const math=span.querySelector('math')?.cloneNode(true) as Element|undefined;
-          if(math){
+          const math=span.querySelector('math')?.cloneNode(true);
+          if(math instanceof Element){
             for(const token of [math,...math.querySelectorAll('*')])for(const key of token.getAttributeNames())
               if(key.startsWith('data-word-')||key==='tabindex')token.removeAttribute(key);
             ghost.append(math);
@@ -162,15 +162,15 @@ export function wordLatexForm(tools:OfficeTools,anchor:HTMLElement,address:WordE
   };
   openWordSettings(tools,anchor,['LaTeX 输入','LaTeX input'],[{
     name:editing?['当前公式','Current equation']:['插入公式','Insert equation'],
-    submitDisabled:values=>!preview(values.tex!),fields:[
+    submitDisabled:values=>!preview(values.tex ?? ''),fields:[
     {key:'tex',title:['LaTeX 表达式','LaTeX expression'],value:latex,required:true},
   ]}],values=>{
     if (latex===values.tex) return;
-    const text=unicodeFromLatex(values.tex!);
+    const text=unicodeFromLatex(values.tex ?? '');
     return editing?{kind:'word.writeMathLinear',...address,expected:original,text}:
       {kind:'word.insertMath',...address,expression:{kind:'unicodeMath',text}};
   },(node,values)=>{
-    const value=preview(values.tex!);
+    const value=preview(values.tex ?? '');
     node.textContent=value?'UnicodeMath   '+value:invalid;
   });
 }

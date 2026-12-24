@@ -20,7 +20,8 @@ type Row={
 
 export function wordPdfFolders(app:Workbench,owner:HTMLDialogElement,source:WordPrintOptions,
   prepare:(options:WordPrintOptions,signal:AbortSignal)=>Promise<Prepared>){
-  const target=source.folder!;
+  const target=source.folder;
+  if(!target)return;
   const title=(zh:string,en:string)=>officeLabel(app,[zh,en]);
   const root=element('dialog','word-pdf-folders');
   const caption=title('输出到文件夹','Export to folder');
@@ -83,7 +84,7 @@ export function wordPdfFolders(app:Workbench,owner:HTMLDialogElement,source:Word
     const pending=Array.from(rows.values()).filter(row=>!row.done);
     const valid=pending.map(row=>row.valid()).every(Boolean);
     const failed=pending.some(row=>row.failed);
-    pathText.title=pathText.textContent=useCustom.checked?custom!:title('每份文稿所在的文件夹','Each document’s folder');
+    pathText.title=pathText.textContent=useCustom.checked?(custom ?? ''):title('每份文稿所在的文件夹','Each document’s folder');
     for(const [index,option] of Array.from(list.options).entries())option.disabled=rows.has(index);
     if(rows.has(list.selectedIndex)||list.selectedIndex<0)
       list.selectedIndex=Array.from(list.options).findIndex(option=>!option.disabled);
@@ -135,8 +136,11 @@ export function wordPdfFolders(app:Workbench,owner:HTMLDialogElement,source:Word
         run:async signal=>{
           status.textContent=title('正在输出…','Exporting…');
           try{
-            const path=await prepared.save(prepared.select(range.value)!,base()+'.pdf',
-              useCustom.checked?custom!:folder(item.path),quality.value,signal);
+            const pages=prepared.select(range.value);
+            if(!pages?.length)throw new Error(title('页码范围无效','Invalid page range'));
+            const directory=useCustom.checked?custom:folder(item.path);
+            if(directory===undefined)throw new Error(title('请选择输出文件夹','Choose an output folder'));
+            const path=await prepared.save(pages,base()+'.pdf',directory,quality.value,signal);
             row.done=true;row.failed=false;
             for(const c of [name,range,quality])c.disabled=true;
             status.textContent=path;

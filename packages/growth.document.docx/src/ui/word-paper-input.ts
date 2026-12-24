@@ -77,8 +77,8 @@ export function bindWordPaperInput(root: HTMLElement, signal: AbortSignal, optio
     // mutations before committing, keeping the original nodes and their event listeners.
     for (const change of active.changes.reverse()) {
       if (change.type === 'characterData') {
-        const node = change.target as CharacterData;
-        if (node.data !== change.oldValue) node.data = change.oldValue ?? '';
+        const node = change.target;
+        if (node instanceof CharacterData && node.data !== change.oldValue) node.data = change.oldValue ?? '';
       } else {
         for (const node of change.addedNodes) if (node.parentNode === change.target) change.target.removeChild(node);
         const next = change.nextSibling?.parentNode === change.target ? change.nextSibling : null;

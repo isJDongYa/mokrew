@@ -1,5 +1,5 @@
 import { docxParagraphGap, docxParagraphLeading, docxLineRules } from '@mokrew/docx-shared/reflow';
-import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
+import { isWordGeometry } from './word-geometry-input.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import { itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -146,11 +146,11 @@ export function renderWordShape(drawing: Fields, fallback: string, selectable: b
 async function mountWordShapeAdjustments(frame: HTMLElement, vector: SVGSVGElement, model: Fields, edit: {
   signal: AbortSignal; label: (index: number) => string; commit: (handle: number, values: Record<string, number>) => void;
 }): Promise<void> {
-  const geometry = model as DrawingGeometrySource;
+  const geometry = model;
   const points = records(model.handles);
   const view = object(model.view);
   const width = numeric(view.width), height = numeric(view.height);
-  if (!points.length || !Array.isArray(geometry.adjustments) || !(width > 0 && height > 0)) return;
+  if (!points.length || !isWordGeometry(geometry) || !(width > 0 && height > 0)) return;
   const { drawingShapeHandleAxes, resolveDrawingShapeGeometry, solveDrawingShapeHandle } = await import('@mokrew/document/drawing/shape-geometry-core');
   if (edit.signal.aborted) return;
   const controls = element('span', 'word-shape-adjustments');
@@ -185,7 +185,8 @@ async function mountWordShapeAdjustments(frame: HTMLElement, vector: SVGSVGEleme
   // Adjustment diamonds stay on the native path. If one covers a resize
   // grip, move only that grip just beyond the frame. Resizing uses deltas.
   for(const grip of frame.querySelectorAll<HTMLElement>('[data-word-resize]')){
-    const [x=0,y=0]=grip.dataset.wordResize!.split(',').map(Number);
+    if (!grip.dataset.wordResize) continue;
+    const [x=0,y=0]=grip.dataset.wordResize.split(',').map(Number);
     const left=width*(x+1)/2,top=height*(y+1)/2;
     if(!points.some((p,i)=>handles[i]&&Math.hypot(numeric(p.x)-left,numeric(p.y)-top)<12*9525))continue;
     const offset=(n:number)=>'calc('+n*17+'px / var(--word-page-zoom, 1))';

@@ -6,7 +6,7 @@ import type { Fields } from '@mokrew/contracts/field-values';
 type Anchor = { paragraphId: string; offset: number };
 type Slide = { title?: string; body: string[] };
 
-function* paragraphs(blocks: Fields[]): Generator<Fields> {
+function* paragraphs(blocks: Fields[]): Generator<Fields, void, void> {
   for (const block of blocks) {
     if (block.type === 'paragraph') yield block;
     else if (block.type === 'table') {
@@ -32,7 +32,7 @@ export function wordSelectionSlides(blocks: Fields[], selection: { start: Anchor
         slides.push({ title: selected, body: [] });
       } else {
         if (!slides.length) slides.push({ body: [] });
-        slides.at(-1)!.body.push(selected);
+        itemAt(slides,slides.length-1).body.push(selected);
       }
     }
     if (end) return slides;

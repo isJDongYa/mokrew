@@ -72,8 +72,8 @@ function artPreview(tools:OfficeTools,source?:Fields){
     preview.setAttribute('aria-label',tools.label(['变形预览','Transform preview']));
     form.insertBefore(preview,form.querySelector('button[type=submit]'));
     const update=()=>{
-      const values=read(),color=values.color!;
-      const effect=source?source:wordArtEffects(values.effect,color);
+      const values=read(),color=values.color ?? '#125a7c';
+      const effect=source?source:wordArtEffects(values.effect ?? '',color);
       const outline=object(source?.glyphOutline);
       const run={bold:true,fontFamily:'Arial',...effect,text:values.text||tools.label(['艺术字','WordArt']),color,
         ...(source?.glyphFill==='none' && outline.width?{glyphOutline:{...outline,color}}:{})};
@@ -84,8 +84,10 @@ function artPreview(tools:OfficeTools,source?:Fields){
       }
     };
     if(!source){
-      const color=form.querySelector<HTMLInputElement>('input[type=color]')!;
-      const effect=form.querySelector<HTMLSelectElement>('select[aria-label="'+tools.label(['文字效果','Text effects'])+'"]')!;
+      const color=form.querySelector<HTMLInputElement>('input[type=color]');
+      if (!color) return;
+      const effect=form.querySelector<HTMLSelectElement>('select[aria-label="'+tools.label(['文字效果','Text effects'])+'"]');
+      if (!effect) return;
       const gallery=element('div','word-art-presets');
       gallery.setAttribute('role','group');gallery.setAttribute('aria-label',tools.label(['艺术字预设','WordArt presets']));
       const search=input(tools.label(['搜索艺术字','Search WordArt']),'','search');

@@ -89,7 +89,7 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
     });
     const selector='table[data-word-table="'+CSS.escape(stringValue(table.id))+'"] [data-word-cell]';
     for (const node of pane.querySelectorAll<HTMLElement>(selector)) {
-      const part=cells.get(node.dataset.wordCell!);
+      const part=cells.get(node.dataset.wordCell ?? '');
       if (!part) continue;
       const direct=object(part.cell.directCellProperties);
       const fill=node.style.backgroundColor, edge=node.style.boxShadow;

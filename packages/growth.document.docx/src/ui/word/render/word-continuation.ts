@@ -45,21 +45,30 @@ function trim(parent:Element,cursor:DocxRemainder) {
 }
 
 export function noteCursor(node:HTMLElement) {
-  return {id:node.dataset.wordNoteKey!,continued:node.hasAttribute('data-word-footnote-continuation'),
-    ...remainder(node.querySelector('.word-note-content')!)};
+  const id=node.dataset.wordNoteKey, content=node.querySelector('.word-note-content');
+  if(!id||!content)throw new Error('无法保存未完整生成的脚注');
+  return {id,continued:node.hasAttribute('data-word-footnote-continuation'),
+    ...remainder(content)};
 }
 
 export function continueNote(node:HTMLElement,saved:WordPageState['notes'][number]){
-  trim(node.querySelector('.word-note-content')!,saved);
+  const content=node.querySelector('.word-note-content');
+  if(!content)throw new Error('无法恢复脚注内容');
+  trim(content,saved);
   if(saved.continued)markWordFootnoteContinuation(node);
   return node;
+}
+
+function tableIdentifier(value:string|undefined) {
+  if(value===undefined)throw new Error('无法保存缺少行或单元格编号的表格');
+  return value;
 }
 
 export function tableCursor(rows:HTMLTableRowElement[],index:number,expansions:DocxTableCursor['expansions']):DocxTableCursor{
   const row=itemAt(rows, index);
   const continued=row.dataset.wordRowFragment==='continuation';
-  return {row:index,rowId:row.dataset.wordRow!,continued,expansions:expansions.slice(),cells:Array.from(row.cells,c=>({
-    id:c.dataset.wordCell!,column:Number(c.dataset.wordColumn),span:c.colSpan,...remainder(c) }))};
+  return {row:index,rowId:tableIdentifier(row.dataset.wordRow),continued,expansions:expansions.slice(),cells:Array.from(row.cells,c=>({
+    id:tableIdentifier(c.dataset.wordCell),column:Number(c.dataset.wordColumn),span:c.colSpan,...remainder(c) }))};
 }
 
 export function continueTable(rows:HTMLTableRowElement[],saved:DocxTableCursor,expanded:Set<HTMLTableRowElement>) {

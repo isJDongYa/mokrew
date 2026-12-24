@@ -50,7 +50,7 @@ function wordObjectPane(items: WordObjectItem[], selected: string | undefined, o
       locked.append(icon('lock'));
       locked.setAttribute('role', 'img');
       locked.setAttribute('aria-label', options.label(['锚点已锁定', 'Locked anchor']));
-      locked.title = locked.getAttribute('aria-label')!;
+      locked.title = locked.getAttribute('aria-label') ?? '';
     }
     const grip = button(options.label(['调整叠放顺序', 'Change stacking order']), () => {}, 'grip-vertical');
     grip.dataset.wordObjectControl = 'order';
@@ -159,9 +159,10 @@ export function renderWordObjects(options: {
     children:item=>{
       const parent=frame(item.id);
       if (!parent?.matches('[data-word-group-kind="shape-group"],[data-word-canvas]')) return [];
-      return [...parent.querySelectorAll<HTMLElement>('[data-word-group-child]')].map(child=>({
-        id:child.dataset.wordGroupChild!,name:child.dataset.wordGroupLabel!,selected:child.hasAttribute('data-word-child-selected'),
-      }));
+      return [...parent.querySelectorAll<HTMLElement>('[data-word-group-child]')].flatMap(child=>{
+        const id=child.dataset.wordGroupChild;
+        return id?[{id,name:child.dataset.wordGroupLabel ?? id,selected:child.hasAttribute('data-word-child-selected')}]:[];
+      });
     },
     selectChild:(id,member,additive)=>{
       const object=frame(id);

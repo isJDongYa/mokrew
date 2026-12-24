@@ -65,7 +65,7 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
       const item = entry({ label: file.name, icon: 'file-text', run: () => open(file.path) });
       item.title = file.path;
       item.setAttribute('aria-description',file.path);
-      item.lastElementChild!.append(element('small', '', wordFolderCaption(file.path)));
+      item.lastElementChild?.append(element('small', '', wordFolderCaption(file.path)));
       files.append(item);
     }
     if (!items.length) files.append(element('p', 'menu-label', local('无最近文件', 'No recent files')));
@@ -83,7 +83,7 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
     files.hidden = item !== initial;
     if (subitems) {
       item.nextElementSibling?.setAttribute('aria-expanded', 'true');
-      secondary.setAttribute('aria-label', item.getAttribute('aria-label')!);
+      secondary.setAttribute('aria-label', item.getAttribute('aria-label') ?? item.textContent ?? '');
       if (create && subitems.includes(create))
         secondary.append(element('strong','menu-label',local('从这里新建文档','Create a document here')));
       for (const sub of subitems) {
@@ -138,7 +138,7 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
     if (initial) { show(initial); initial.focus() }
   }
   window.addEventListener('keydown', event => {
-    if (event.isComposing || !panel.isConnected || !panel.contains(event.target as Node)) return;
+    if (event.isComposing || !panel.isConnected || !(event.target instanceof Element) || !panel.contains(event.target)) return;
     if (event.key==='Enter' && event.target instanceof HTMLButtonElement) {
       event.preventDefault();
       event.stopPropagation();
@@ -151,7 +151,7 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
       app.popups.close(true);
       return;
     }
-    const left = commands.contains(event.target as Node);
+    const left = commands.contains(event.target);
     const side = secondary.hidden ? files : secondary;
     if (event.key === 'Escape' && !secondary.hidden) back();
     else if (event.key === 'ArrowLeft' && current && (!left || !secondary.hidden)) {
@@ -161,15 +161,16 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
       secondary.hidden = true;
       secondary.replaceChildren();
     } else if (event.key === 'ArrowRight' && left) {
-      const owner = (event.target as Element).closest('.word-file-row')?.querySelector<HTMLButtonElement>('[role=menuitem]');
+      const owner = event.target.closest('.word-file-row')?.querySelector<HTMLButtonElement>('[role=menuitem]');
       if (owner) show(owner);
       if (!secondary.hidden) first(secondary)?.focus();
       else if (!files.hidden) first(files)?.focus();
     }
     else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
       const buttons = [...(left ? commands : side).querySelectorAll<HTMLButtonElement>('[role=menuitem]:enabled')];
-      const focused = document.activeElement as HTMLButtonElement;
-      const index = buttons.indexOf(focused.matches('.word-file-expand') && current ? current : focused);
+      const focused = document.activeElement;
+      const focusItem = focused?.matches('.word-file-expand') && current ? current : focused;
+      const index = buttons.findIndex(button=>button===focusItem);
       const step = event.key === 'ArrowUp' ? -1 : 1;
       buttons[event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
         (index + step + buttons.length) % buttons.length]?.focus();

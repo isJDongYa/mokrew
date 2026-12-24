@@ -1,3 +1,4 @@
+import { wordCanvasContext } from './word-dom.js';
 import { wordMenuBranch } from './word-native-menu.js';
 import { button, element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { object, solidColor, type Fields } from '@mokrew/contracts/field-values';
@@ -95,7 +96,7 @@ export function wordBackgroundCommands(view:WordWorkbench, word:Fields, anchor:H
 function backgroundTile(texture:boolean,kind:string,paper:string,ink:string,scale:number) {
   const tile=document.createElement('canvas');
   tile.width=tile.height=Math.max(4,Math.round((texture?40:12)*scale/100));
-  const g=tile.getContext('2d')!,n=tile.width;
+  const g=wordCanvasContext(tile),n=tile.width;
   g.fillStyle=paper;g.fillRect(0,0,n,n);
   g.strokeStyle=ink;g.fillStyle=ink;
   if(texture){
@@ -124,7 +125,7 @@ export function wordBackgroundMenu(view:WordWorkbench,word:Fields,owner:HTMLButt
   const open=(kind:'solid'|'pattern'|'texture')=>{
     const texture=kind==='texture';
     const title=texture?['纹理','Texture'] as const:kind==='pattern'?['图案','Pattern'] as const:['其他填充颜色','More fill colors'] as const;
-    const make=(d:Record<string,string>)=>backgroundTile(texture,d.tile!,d.color!,d.ink!,Number(d.scale));
+    const make=(d:Record<string,string>)=>backgroundTile(texture,d.tile ?? (texture?'weave':'lines'),d.color ?? '#FFFFFF',d.ink ?? (texture?'#A48C69':'#C3D5EA'),Number(d.scale));
     openWordSettings(tools,owner,title,[{name:title,fields:[
       {key:'color',title:['背景色','Background color'],type:'color',value:solidColor(word.pageBackground)||'#FFFFFF'},
       ...(kind==='solid'?[]:[
@@ -133,11 +134,11 @@ export function wordBackgroundMenu(view:WordWorkbench,word:Fields,owner:HTMLButt
         {key:'ink',title:['前景色','Foreground color'] as const,type:'color' as const,value:texture?'#A48C69':'#C3D5EA'},
         {key:'scale',title:['缩放','Scale'] as const,value:'100',options:opt(['50','50%','50%'],['100','100%','100%'],['200','200%','200%'])},
       ]),
-    ]}],d=>kind==='solid'?solid(d.color!):{...solid(d.color!),image:{
+    ]}],d=>kind==='solid'?solid(d.color ?? '#FFFFFF'):{...solid(d.color ?? '#FFFFFF'),image:{
       fileName:'paper-'+d.tile+'.png',base64:make(d).split(',')[1],mimeType:'image/png',tile:true,
     }},(node,d)=>{
       const swatch=element('span','word-background-sample');
-      swatch.style.backgroundColor=d.color!;
+      swatch.style.backgroundColor=d.color ?? '#FFFFFF';
       if(kind!=='solid')swatch.style.backgroundImage='url("'+make(d)+'")';
       node.replaceChildren(swatch);
     });

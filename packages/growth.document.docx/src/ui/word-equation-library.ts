@@ -94,7 +94,7 @@ const formulas:Record<string,Group[]>={
     ['常用运算符结构',['yields','Δ'].map(name=>tile(name,name+' →',limits('→',name,'upper')))],
   ],
   矩阵:[
-    ['空矩阵',[[1,2],[2,1],[1,3],[3,1],[2,2],[2,3],[3,2],[3,3]].map(([m,n])=>tile(m+'×'+n,m+'×'+n,blankMatrix(m!,n!)))],
+    ['空矩阵',([[1,2],[2,1],[1,3],[3,1],[2,2],[2,3],[3,2],[3,3]] as const).map(([m,n])=>tile(m+'×'+n,m+'×'+n,blankMatrix(m,n)))],
     ['点',[...'⋯…⋮⋱⋰'].map(name=>tile(name,name,name))],
     ['单位矩阵',[2,3].flatMap(n=>['0',''].map(z=>tile((z?'零':'空')+n,n+'×'+n+(z?' 0':' □'),blankMatrix(n,n,z))))],
     ['括号矩阵',['()','[]','||','‖‖'].map(p=>tile('矩阵 '+p,p[0]+'2×2'+p[1],fence(p.charAt(0),p.charAt(1),blankMatrix(2,2))))],
@@ -113,7 +113,7 @@ const symbols:Record<string,string>={
   几何学:'∠∡∢⊾∟∥⊥△▽□◇○⌒≅∼∝',
 };
 export function wordEquationRecipes(tools:OfficeTools,at:Fields,slot?:Fields):MenuAction[] {
-  const items=formulas.常用公式!;
+  const items=formulas.常用公式 ?? [];
   const templates=items.flatMap(([,tiles])=>tiles);
   const storage='mokrew.docx.math.favorites.v1';
   let saved:unknown=[];

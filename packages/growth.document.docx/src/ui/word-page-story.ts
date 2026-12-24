@@ -188,8 +188,8 @@ export function wordNumberPresets(tools:OfficeTools,word:Fields,surface:WordStor
     panel.append(more,remove);
     const buttons=[...grid.querySelectorAll('button')];
     panel.addEventListener('keydown',event=>{
-      const index=buttons.indexOf(event.target as HTMLButtonElement);
-      const delta=({ArrowUp:-5,ArrowDown:5,ArrowLeft:-1,ArrowRight:1} as Record<string,number>)[event.key];
+      const index=buttons.findIndex(button=>button===event.target);
+      const delta=({ArrowUp:-5,ArrowDown:5,ArrowLeft:-1,ArrowRight:1})[event.key];
       if(index<0||!delta)return;
       event.preventDefault();
       event.stopPropagation();
@@ -279,7 +279,8 @@ export function openWordPageNumbers(tools:OfficeTools,anchor:HTMLElement,word:Fi
         ? {pageChapterStyle:d.chapterStyle==='off'?null:Number(d.chapterStyle),
           pageChapterSeparator:d.chapterStyle==='off'?null:d.chapterSeparator} : undefined;
       if(d.side==='keep'&&format===undefined&&restart===undefined&&!chapter)return;
-      const actions=scopedNumbers(word,sections.indexOf(section),d.story!,d.variant!,d.side!,d.scope!,boundary,format,restart,chapter);
+      if (!d.story || !d.variant || !d.side || !d.scope) return;
+    const actions=scopedNumbers(word,sections.indexOf(section),d.story,d.variant,d.side,d.scope,boundary,format,restart,chapter);
       if(actions.length)return changes(actions);
     },(node,d)=>{
       node.replaceChildren();
@@ -387,8 +388,8 @@ export function wordStoryTab(view:WordWorkbench, target:WordPageStory, word:Fiel
         {key:'mask',title:['显示格式','Format'],value:itemAt(masks, 0),options:masks.map(mask=>[mask,[wordDate(mask,now),wordDate(mask,now)]] as const)},
         flag('update',['自动更新','Update automatically'],true),
       ],
-    }],v=>command('decorate',{paragraph,...point,field:'DATE',dateFormat:v.mask,result:wordDate(v.mask!),fixed:v.update!=='true'}),
-    (node,v)=>{node.textContent=wordDate(v.mask!,now)+' · '+(v.update==='true'?v.mask:tools.label(['固定文字','Plain text']))});
+    }],v=>command('decorate',{paragraph,...point,field:'DATE',dateFormat:v.mask,result:wordDate(v.mask ?? itemAt(masks,0)),fixed:v.update!=='true'}),
+    (node,v)=>{node.textContent=wordDate(v.mask ?? itemAt(masks,0),now)+' · '+(v.update==='true'?v.mask:tools.label(['固定文字','Plain text']))});
   },{disabled:!!word.trackChanges});
   const automatic = tools.menu(['自动图文集','AutoText'],'hash',[
     tools.item(['－ 页码 －','– Page number –'],command('decorate',{paragraph,pageText:'dash'})),
@@ -533,7 +534,8 @@ export function openWordPageStory(host: HTMLElement, target: WordPageStory, curr
     const links = element('div', 'word-story-options');
     {
       const link = toggle(['链接到上一节', 'Link to previous section'], inherited, inherited ? 'independent' : 'link');
-      link.querySelector('input')!.disabled = !previous;
+      const check=link.querySelector('input');
+      if(check)check.disabled = !previous;
       links.append(link);
     }
     const paragraphs = isList(story?.textParagraphs) ? story.textParagraphs : [];

@@ -17,7 +17,8 @@ export function showWordPasteResult(app: Workbench, documentRoot: HTMLElement, c
   replace: (mode: OfficePasteMode) => Promise<void>, closed: () => void) {
   const toolbar = element('div', 'word-paste-result');
   toolbar.append(button(officeLabel(app, ['粘贴选项', 'Paste options']), event => {
-    const at = (event.currentTarget as HTMLButtonElement).getBoundingClientRect();
+    if (!(event.currentTarget instanceof HTMLElement)) return;
+    const at = event.currentTarget.getBoundingClientRect();
     app.popups.menu(at, wordPasteChoices.map(([mode, title]) => ({
       label: officeLabel(app, title), checked: choice === mode, disabled: choice === mode,
       run: () => app.act(() => replace(mode)),

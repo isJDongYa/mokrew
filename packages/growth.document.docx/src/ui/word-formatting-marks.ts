@@ -98,7 +98,7 @@ export function mountWordFormattingMarks(root: HTMLElement, signal: AbortSignal,
   const layer = element('div', 'word-format-marks');
   layer.contentEditable = 'false';
   const document = root.ownerDocument;
-  const view = document.defaultView!;
+  const view = document.defaultView ?? window;
   type MarkPoint = { node: Node; offset: number };
   const targets = new WeakMap<Element, MarkPoint>();
   const breaks = new WeakMap<HTMLElement, WordBreakTarget>();
@@ -117,7 +117,7 @@ export function mountWordFormattingMarks(root: HTMLElement, signal: AbortSignal,
     const marker = event.target instanceof HTMLElement && event.target.closest<HTMLElement>('[data-word-format-break]');
     if (!marker) return;
     event.stopPropagation();
-    selectedBreak = marker.dataset.wordFormatBreak!;
+    selectedBreak = marker.dataset.wordFormatBreak ?? '';
     markSelection();
   }, { signal });
   layer.addEventListener('keydown', event => {
@@ -175,7 +175,7 @@ export function mountWordFormattingMarks(root: HTMLElement, signal: AbortSignal,
       if (box.bottom < viewport.top || box.top > viewport.bottom || box.left > viewport.right || box.right < viewport.left) return;
       const mark = target ? element('button', 'word-format-mark', symbol) : element('span', 'word-format-mark', symbol);
       if (target) {
-        (mark as HTMLButtonElement).type = 'button';
+        if (mark instanceof HTMLButtonElement) mark.type = 'button';
         const key = 'sectionId' in target ? target.sectionId : target.paragraphId + ':' + (target.ordinal ?? 'paragraph');
         mark.dataset.wordFormatBreak = key;
         mark.setAttribute('aria-pressed', String(key === selectedBreak));
@@ -199,7 +199,7 @@ export function mountWordFormattingMarks(root: HTMLElement, signal: AbortSignal,
       const pageBounds = page.getBoundingClientRect();
       if (pageBounds.bottom < viewport.top || pageBounds.top > viewport.bottom) continue;
       if (options.bookmarks.missing.size) for (const field of page.querySelectorAll<HTMLElement>('[data-word-field-id]:not([hidden])')) {
-        const name = options.bookmarks.missing.get(field.dataset.wordFieldId!);
+        const name = options.bookmarks.missing.get(field.dataset.wordFieldId ?? '');
         if (!name) continue;
         const bounds = field.getBoundingClientRect();
         if (!bounds.height && !bounds.width) continue;
@@ -238,7 +238,7 @@ export function mountWordFormattingMarks(root: HTMLElement, signal: AbortSignal,
         if (!bounds.height || bounds.bottom < viewport.top || bounds.top > viewport.bottom) continue;
         const start = wordFragmentStart(paragraph);
         const finish = wordFragmentEnd(paragraph);
-        if (includes('bookmark') && !paragraph.closest('[data-word-repeated-header]')) for (const mark of options.bookmarks.boundaries.get(paragraph.dataset.paragraph!) ?? []) {
+        if (includes('bookmark') && !paragraph.closest('[data-word-repeated-header]')) for (const mark of options.bookmarks.boundaries.get(paragraph.dataset.paragraph ?? '') ?? []) {
           if (mark.offset < start || mark.offset > finish
             || (mark.opening ? mark.offset === finish && paragraph.hasAttribute('data-word-continues')
               : mark.offset === start && start > 0)) continue;
@@ -255,7 +255,8 @@ export function mountWordFormattingMarks(root: HTMLElement, signal: AbortSignal,
         }
         if (includes('space')) {
           const texts = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
-          for (let node = texts.nextNode() as Text | null; node; node = texts.nextNode() as Text | null) {
+          for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+            if(!(node instanceof Text))continue;
             if (node.parentElement?.closest('[hidden],[data-word-inline-length], [contenteditable=false], .word-list-marker')) continue;
             for (const space of node.data.matchAll(/[ \u00a0]/gu)) {
               range.setStart(node, space.index);
@@ -282,7 +283,7 @@ export function mountWordFormattingMarks(root: HTMLElement, signal: AbortSignal,
         }
       }
     }
-    const focusedBreak = (document.activeElement as HTMLElement | null)?.dataset.wordFormatBreak;
+    const focusedBreak = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.wordFormatBreak : undefined;
     layer.replaceChildren(output);
     if (!layer.isConnected) root.append(layer);
     if (focusedBreak) layer.querySelector<HTMLElement>('[data-word-format-break="' + CSS.escape(focusedBreak) + '"]')?.focus({ preventScroll: true });

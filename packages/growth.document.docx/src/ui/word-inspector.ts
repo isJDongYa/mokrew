@@ -58,11 +58,12 @@ function renderSelection(options: Inspector): void {
   fields.append(element('legend', '', local(picture ? ['图片位置和尺寸', 'Picture position and size']
     : table ? ['选中单元格', 'Selected cell'] : ['当前文字和段落', 'Selected text and paragraph'])));
   const numericField = (label: Caption, value: number, bounds: { min: number; max: number; precision: number },
-    valid: () => boolean, plan: (value: number) => Fields) => {
+    valid: () => boolean, plan: (value: number) => Fields | undefined) => {
     const restoreSelection = () => { if (range && current()) restore(range) };
     fields.append(wordInspectorNumber(label, value, bounds, local, next => {
       if (!valid() || !current()) return;
-      app.act(() => apply(plan(next), range));
+      const command = plan(next);
+      if(command)app.act(() => apply(command, range));
     }, restoreSelection));
   };
   if (picture) {
@@ -90,7 +91,7 @@ function renderSelection(options: Inspector): void {
         horizontalRelativeFrom: 'page', verticalRelativeFrom: 'page',
         horizontalOffset: placement.x * .75, verticalOffset: placement.y * .75,
       } : {};
-      const references = {
+      const references: Record<string,string> = {
         page: local(['页面', 'Page']), margin: local(['页边距', 'Margin']),
         column: local(['栏', 'Column']), character: local(['字符', 'Character']),
         paragraph: local(['段落', 'Paragraph']), line: local(['行', 'Line']),
@@ -110,14 +111,15 @@ function renderSelection(options: Inspector): void {
           : ['page', 'margin', 'paragraph', 'line', 'topMargin', 'bottomMargin'];
         options.push('insideMargin', 'outsideMargin');
         if (reference && !options.includes(reference)) options.push(reference);
-        const display = (value: string) => references[value as keyof typeof references] ?? value;
+        const display = (value: string) => references[value] ?? value;
         const commitPosition = (position: number, relativeFrom?: string) => ({
           kind: 'word.setImageProperties', drawingId: id, ...simple, [axis + 'Offset']: position,
           ...(relativeFrom ? { [axis + 'RelativeFrom']: relativeFrom } : {}),
         });
         const choice = button(label, event => {
           if (!placement || !valid() || !current()) return;
-          app.popups.menu(event.currentTarget as HTMLElement, options.map(next => ({
+          if (!(event.currentTarget instanceof HTMLElement)) return;
+          app.popups.menu(event.currentTarget, options.map(next => ({
             label: display(next), checked: next === reference,
             run: () => {
               if (next === reference || !valid() || !current()) return;
@@ -159,7 +161,8 @@ function renderSelection(options: Inspector): void {
         }
       }
       const wrap = button(local(['图片环绕方式', 'Picture wrapping']), event => {
-        if (current() && valid()) app.popups.menu(event.currentTarget as HTMLElement, wordPictureWrapActions(wordView, picture, true));
+        if (!(event.currentTarget instanceof HTMLElement)) return;
+        if (current() && valid()) app.popups.menu(event.currentTarget, wordPictureWrapActions(wordView, picture, true));
       }, 'text-wrap');
       wrap.setAttribute('aria-haspopup', 'menu');
       fields.append(wrap);
@@ -200,7 +203,7 @@ function renderSelection(options: Inspector): void {
           wordTarget.revisionRange?.start.paragraphId === range.start.paragraphId &&
           wordTarget.revisionRange.end.paragraphId === range.end.paragraphId &&
           wordTarget.revisionRange.start.offset === start && wordTarget.revisionRange.end.offset === end),
-        value => paragraphCommand({ spaceBefore: value })!);
+        value => paragraphCommand({ spaceBefore: value }));
     }
   }
   if (fields.children.length > 1) inspector.append(fields);

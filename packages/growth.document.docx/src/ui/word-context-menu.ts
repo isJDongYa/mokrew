@@ -436,7 +436,8 @@ export function wordContextMenu(event: MouseEvent, target: Element, ctx: Context
       }
       // A context click may have moved directly from another table. Reuse
       // the refreshed ribbon commands for this target and its edit permissions.
-      actions.push(...wordTableContextMenu(tools,{...wordTarget},target.closest<HTMLElement>('[data-word-cell]')!,
+      const cell=target.closest<HTMLElement>('[data-word-cell]');
+      if(cell)actions.push(...wordTableContextMenu(tools,{...wordTarget},cell,
         word.trackChanges===true,ctx.menuCommands()));
       actions.push({label:local(['全选表格','Select table']),icon:'table-2',separated:true,
         run:()=>wordView.selectWordTablePart?.('table')});

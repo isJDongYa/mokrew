@@ -66,7 +66,8 @@ export function phoneticGuideTool(tools:OfficeTools,paragraphId:string,runs:Fiel
   }:undefined,'position',(form,read)=>{
     const preview=element('div','word-phonetic-preview');
     preview.setAttribute('aria-label',tools.label(['注音预览','Reading preview']));
-    const submit=form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    const submit=form.querySelector<HTMLButtonElement>('button[type=submit]');
+    if (!submit) return;
     form.insertBefore(preview,submit);
     const update=()=>{
       const values=read();

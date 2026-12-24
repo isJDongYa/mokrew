@@ -90,9 +90,10 @@ export function insertGallery(tools:OfficeTools,anchor:HTMLElement,kind:'icons'|
     if(i<0)return;
     const columns=getComputedStyle(grid).gridTemplateColumns.split(' ').length;
     const next:Record<string,number>={ArrowUp:i-columns,ArrowDown:i+columns,ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:tiles.length-1};
-    if(!Object.hasOwn(next,event.key))return;
+    const position=next[event.key];
+    if(position===undefined)return;
     event.preventDefault();
-    activate(Math.max(0,Math.min(tiles.length-1,next[event.key]!)),true);
+    activate(Math.max(0,Math.min(tiles.length-1,position)),true);
   });
   search.addEventListener('keydown',event=>{
     if(event.isComposing)return;

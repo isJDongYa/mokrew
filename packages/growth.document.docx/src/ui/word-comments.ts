@@ -217,7 +217,8 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
   function deleteButton(commentId: string, caption: Caption): HTMLButtonElement {
     const title = label(caption);
     return button(title, event => {
-      app.popups.menu(event.currentTarget as HTMLElement, [{ label: title, icon: 'trash-2',
+      if (!(event.currentTarget instanceof HTMLElement)) return;
+      app.popups.menu(event.currentTarget, [{ label: title, icon: 'trash-2',
         run: () => app.act(() => options.write({ kind: 'word.deleteComment', commentId })) }]);
     }, 'trash-2');
   }
@@ -315,7 +316,8 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
       }, resolved ? 'rotate-ccw' : 'check');
       toggle.dataset.wordCommentResolve = id;
       const more = button(label(['更多批注操作', 'More comment actions']), event => {
-        const anchor = event.currentTarget as HTMLElement;
+        if (!(event.currentTarget instanceof HTMLElement)) return;
+        const anchor = event.currentTarget;
         const edit = label(['编辑批注', 'Edit comment']);
         const remove = label(['删除批注线程', 'Delete comment thread']);
         app.popups.menu(anchor, [
@@ -449,7 +451,7 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
       const caret = document.caretPositionFromPoint(event.clientX, event.clientY);
       if (!caret || !paragraph.contains(caret.offsetNode)) return;
       const offset = wordSourceOffset(paragraph, { node: caret.offsetNode, offset: caret.offset });
-      const index = at(paragraph.dataset.paragraph!);
+      const index = at(paragraph.dataset.paragraph ?? '');
       const hits = threads.filter(thread => {
         const { comment, ranges } = thread;
         const first = at(startId(comment));

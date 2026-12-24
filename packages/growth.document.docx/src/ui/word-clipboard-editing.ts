@@ -1,5 +1,5 @@
 import type { createWordTyping } from './word-typing.js';
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { isObject, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { WordEditingContext } from './word-editing.js';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { WordClipboardStyle } from '@mokrew/docx-shared/clipboard-paste';
@@ -63,7 +63,10 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
   }
 
   function wordClipboardStyles(word = context.model): WordClipboardStyle[] {
-    return list(obj(word.styleSheet).styles).filter(item => typeof item.id === 'string' && typeof item.name === 'string') as WordClipboardStyle[];
+    return list(obj(word.styleSheet).styles).filter((item):item is WordClipboardStyle =>
+      typeof item.id === 'string' && typeof item.name === 'string' && typeof item.type === 'string'
+      && (item.runFormat===undefined || isObject(item.runFormat))
+      && (item.paragraphFormat===undefined || isObject(item.paragraphFormat)));
   }
   function wordClipboardSelection(range: WordHistorySelection | undefined = wordTarget.revisionRange &&
     { ...wordTarget.revisionRange, backward:wordTarget.backward }): WordClipboardTarget | undefined {

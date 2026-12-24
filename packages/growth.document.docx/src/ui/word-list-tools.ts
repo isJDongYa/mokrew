@@ -5,7 +5,7 @@ import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contr
 import { wordSymbolGlyph } from './word-typography.js';
 import type { OfficeTools, OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import { openWordSettings, opt, unit, type Values, type Page } from './word-settings.js';
+import { openWordSettings, opt, unit, type Values, type Page, type Field } from './word-settings.js';
 
 const formats=opt(['decimal','1 2 3','1 2 3'],['chineseCounting','一 二 三','一 二 三'],['chineseLegalSimplified','壹 贰 叁','壹 贰 叁'],
   ['lowerLetter','a b c','a b c'],['upperLetter','A B C','A B C'],['lowerRoman','i ii iii','i ii iii'],['upperRoman','I II III','I II III'],
@@ -117,7 +117,7 @@ export function openWordListDialog(tools:OfficeTools, owner:HTMLElement, range:F
   if(canContinue)choices.push(...opt(['continue','继续编号','Continue numbering']));
   if(numbered)choices.push(...opt(['restart','重新编号','Restart numbering']));
   if(selected.some(p=>p.listType))choices.push(...opt(['none','无列表','None']));
-  const hasStart=(draft:Values)=>['decimal','multi','restart'].includes(draft.list!);
+  const hasStart=(draft:Values)=>['decimal','multi','restart'].includes(draft.list ?? '');
   const initial=selected.every(p=>p.listType==='bullet')?'bullet':'decimal';
   openWordSettings(tools,owner,title,[{name:title,fields:[
     {key:'list',title:['类型','Type'],options:choices,value:initial},
@@ -130,16 +130,17 @@ export function openWordListDialog(tools:OfficeTools, owner:HTMLElement, range:F
     if(d.list==='restart')return {...base,action:'restart',start};
     if(d.list==='continue')return {...base,action:'continue'};
     if(d.list==='none')return {...base,action:'set',listType:'none'};
-    const levels=preset(d.list!);
+    const levels=preset(d.list ?? initial);
     if(hasStart(d))itemAt(levels, 0).start=start;
     return {...base,action:'set',listType:d.list==='bullet'?'bullet':'number',scope:'selected',levels};
   },(node,d)=>{
     if(d.list==='continue'||d.list==='none'||d.list==='restart'){
-      const caption=choices.find(([key])=>key===d.list)![1];
+      const caption=choices.find(([key])=>key===d.list)?.[1];
+      if(!caption)return;
       node.replaceChildren(element('strong','',tools.label(caption)+(d.list==='restart'?' '+d.start:'')));
       for(const p of selected.slice(0,3))node.append(element('p','',stringValue(p.text).slice(0,32)));
     }else{
-      const levels=preset(d.list!);
+      const levels=preset(d.list ?? initial);
       if(hasStart(d))itemAt(levels, 0).start=Number(d.start);
       if(d.list==='multi')preview(node,levels,3);
       else examples(node,levels);
@@ -176,18 +177,18 @@ export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOpti
       const references=(v:Values)=>{
         const choice=v['previous'+key];
         const ancestors=choice==='all'?earlier.map(([id])=>id):choice?[choice]:[];
-        const pattern=v['pattern'+key]!;
+        const pattern=v['pattern'+key] ?? l.pattern;
         const current='%'+key;
         const rest=pattern.includes(current)?pattern.slice(pattern.indexOf(current)):current;
         return {['pattern'+key]:[...ancestors.map(id=>'%'+id),rest].join(v['separator'+key]??'.')};
       };
       return {name:[key+' 级','Level '+key],fields:[
         {key:'format'+key,title:['编号样式','Number style'],value:l.format,options:formats},
-        ...(i?[{key:'previous'+key,title:['包含前级编号','Include previous levels'] as Caption,value:'all',
+        ...(i?[{key:'previous'+key,title:['包含前级编号','Include previous levels'],value:'all',
           options:[...opt(['all','所有前级','All previous levels'],['','无','None']),...earlier],
-          disabled:(d:Values)=>d['format'+key]==='bullet',link:references}]:[]),
-        ...(i && kind==='multi'?[{key:'separator'+key,title:['分隔符','Level separator'] as Caption,value:'.',
-          disabled:(v:Values)=>v['format'+key]==='bullet' || !v['previous'+key],link:references}]:[]),
+          disabled:(d:Values)=>d['format'+key]==='bullet',link:references}] satisfies Field[]:[]),
+        ...(i && kind==='multi'?[{key:'separator'+key,title:['分隔符','Level separator'],value:'.',
+          disabled:(v:Values)=>v['format'+key]==='bullet' || !v['previous'+key],link:references}] satisfies Field[]:[]),
         {key:'pattern'+key,title:['编号格式','Number format'],value:l.pattern,required:true},
         {...unit('start'+key,['起始值','Start at'],1,0,2147483647),step:1,
           derive:(v:Values)=>v.scope==='following' && i<Number(current?.numberingLevel)
@@ -204,8 +205,8 @@ export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOpti
     itemAt(pages, 0).fields.unshift({key:'scope',title:['应用范围','Apply to'],value:'selected',options:scope});
     const read=(v:Values)=>initial.map((l,i)=>{
       const k=String(i+1);
-      return {...l,format:v['format'+k]!,pattern:v['pattern'+k]!,start:Number(v['start'+k]),restart:Number(v['restart'+k]),
-        font:v['font'+k]!,styleId:v['style'+k]!,indent:Number(v['indent'+k]),hanging:Number(v['indent'+k])-Number(v['align'+k]),suffix:v['suffix'+k]!};
+      return {...l,format:v['format'+k] ?? l.format,pattern:v['pattern'+k] ?? l.pattern,start:Number(v['start'+k]),restart:Number(v['restart'+k]),
+        font:v['font'+k] ?? l.font,styleId:v['style'+k] ?? '',indent:Number(v['indent'+k]),hanging:Number(v['indent'+k])-Number(v['align'+k]),suffix:v['suffix'+k] ?? l.suffix};
     });
     const dialog=openWordSettings(tools,anchor,customTitle,pages,v=>{
       const definitions=read(v);
@@ -213,14 +214,16 @@ export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOpti
         [...level.pattern.matchAll(/%([1-9])/gu)].some(match=>Number(match[1])>i+1));
       if (invalid>=0) throw new Error(tools.label(['第 '+(invalid+1)+' 级请核对编号引用和对齐位置，对齐位置不能超过文本缩进。',
         'Check level '+(invalid+1)+' for later-level references or alignment beyond the text indent.']));
-      return command(definitions,v.scope!);
+      return command(definitions,v.scope ?? 'selected');
     },
       (frame,v)=>{frame.classList.add('word-numbering-sample');preview(frame,read(v),9)},undefined,
       v=>{ if(kind!=='multi') remember(tools,customTitle,read(v)) });
     if(kind==='multi') {
-      const fields=dialog.querySelector<HTMLElement>('.word-settings-fields')!;
+      const fields=dialog.querySelector<HTMLElement>('.word-settings-fields');
+      if (!fields) return;
       const apply=element('div','word-settings-page');
-      apply.append(fields.querySelector('[name=scope]')!.closest('label')!);
+      const scopeLabel=fields.querySelector('[name=scope]')?.closest('label');
+      if(scopeLabel)apply.append(scopeLabel);
       fields.before(apply);
       for(const page of fields.querySelectorAll<HTMLElement>('[role=tabpanel]')) {
         const details=element('details');
@@ -230,8 +233,9 @@ export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOpti
         advanced.style.marginBlockStart='10px';
         details.append(summary,advanced);
         for(const control of page.querySelectorAll('[name]')) {
-          if (/^(restart|style|font|align|indent|suffix)/u.test(control.getAttribute('name')!)) {
-            advanced.append(control.closest('label')!);
+          if (/^(restart|style|font|align|indent|suffix)/u.test(control.getAttribute('name') ?? '')) {
+            const label=control.closest('label');
+            if(label)advanced.append(label);
           }
         }
         page.append(details);
@@ -379,7 +383,7 @@ export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOpti
       event.preventDefault();
       event.stopPropagation();
       const items=Array.from(menu.querySelectorAll<HTMLButtonElement>('button:enabled'));
-      const index=items.indexOf(document.activeElement as HTMLButtonElement);
+      const index=items.findIndex(item=>item===document.activeElement);
       const step=event.key==='ArrowDown'||event.key==='ArrowRight'?1:-1;
       const next=event.key==='Home'?0:event.key==='End'?items.length-1:(index+step+items.length)%items.length;
       items[next]?.focus();

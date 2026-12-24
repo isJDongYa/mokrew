@@ -164,7 +164,7 @@ export function createWordProofing(context: WordEditingContext, selection: Retur
     });
   }
   const wordLanguage=button(local(['校对语言', 'Proofing language']),
-    event=>chooseWordLanguage(event.currentTarget as HTMLElement),undefined,'word-proofing-status');
+    event=>{if(event.currentTarget instanceof HTMLElement)chooseWordLanguage(event.currentTarget)},undefined,'word-proofing-status');
   function syncWordLanguage(): void {
     wordLanguage.hidden = context.document?.format !== 'docx';
     if (wordLanguage.hidden) return;

@@ -1,3 +1,4 @@
+import { wordCanvasContext } from './word-dom.js';
 import { pictureExportNames } from '@mokrew/document/drawing/picture-export';
 import { element } from '@mokrew/workbench/ui/elements';
 import { itemAt, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -61,7 +62,7 @@ export function imageOutputOptions(mode:keyof typeof imageOutputs,{label,add,num
     return new Map(items.map((row,i)=>[row.id,itemAt(names, i)]));
   };
   const draw=(canvas:HTMLCanvasElement)=>{
-    const w=canvas.width,h=canvas.height,g=canvas.getContext('2d')!;
+    const w=canvas.width,h=canvas.height,g=wordCanvasContext(canvas);
     if(marked){
       const text=content.value.trim();
       if(!text)throw new Error(label(['请填写文字','Enter text']));

@@ -1,3 +1,4 @@
+import { cloneWordElement } from './word-dom.js';
 import { wordMenuBranch } from './word-native-menu.js';
 import type { WordWorkbench } from './word-workbench.js';
 import { itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -117,17 +118,18 @@ export function wordPageControls(view:WordWorkbench, sections:Fields[], id:strin
       const horizontal = d.orientation === 'landscape';
       const wide = horizontal ? Math.max(w,h) : Math.min(w,h);
       const tall = horizontal ? Math.min(w,h) : Math.max(w,h);
-      const m = Object.fromEntries(sides.map(([s])=>[s,read(s,side(s))]));
+      const margin = (key:string) => read(key,side(key));
+      const m = {top:margin('top'),bottom:margin('bottom'),left:margin('left'),right:margin('right')};
       const gutter = read('gutter',numeric(layout.gutter));
       const top = d.binding!=='mirror' && d.gutterPosition==='top';
-      return {wide,tall,m,gutter,top,available:wide - m.left! - m.right! - (top?0:gutter)};
+      return {wide,tall,m,gutter,top,available:wide - m.left - m.right - (top?0:gutter)};
     };
     const columnInput:Field[] = [];
     const custom = () => ({preset:'custom'});
     const syncPreset = (d:Values):Values => {
       if (d.preset==='custom') return {};
       const unequal = d.preset==='left' || d.preset==='right';
-      const values:Values = {count:unequal?'2':d.preset!,equal:String(!unequal)};
+      const values:Values = {count:unequal?'2':d.preset ?? '1',equal:String(!unequal)};
       if (unequal) {
         const space = Math.max(0,measure(d).available-Number(d.spacing));
         const first = Math.round(space*(d.preset==='left'?1:2)/3*20)/20;
@@ -167,7 +169,8 @@ export function wordPageControls(view:WordWorkbench, sections:Fields[], id:strin
       ...wordPaperSizes.map(([caption,w,h])=>[w+'/'+h,caption] as const)];
     const paperSize=(w:number,h:number)=>pageSizes.find(([value])=>{
       const [small,large]=value.split('/').map(Number);
-      return Math.abs(Math.min(w,h)-small!)<.02 && Math.abs(Math.max(w,h)-large!)<.02;
+      if(small===undefined || large===undefined)return false;
+      return Math.abs(Math.min(w,h)-small)<.02 && Math.abs(Math.max(w,h)-large)<.02;
     })?.[0]??'custom';
     const editDimensions=(d:Values)=>({paperSize:paperSize(Number(d.pageWidth),Number(d.pageHeight)),
       orientation:Number(d.pageWidth)>Number(d.pageHeight)?'landscape':'portrait'});
@@ -183,7 +186,7 @@ export function wordPageControls(view:WordWorkbench, sections:Fields[], id:strin
         {key:'orientation',title:['方向','Orientation'],value:layout.orientation ?? (width>height?'landscape':'portrait'),
           options:opt(['portrait','纵向','Portrait'],['landscape','横向','Landscape']),
           link:(d):Values=>(d.orientation==='landscape')!==(Number(d.pageWidth)>Number(d.pageHeight))
-            ? {pageWidth:d.pageHeight!,pageHeight:d.pageWidth!}:{} },
+            && d.pageHeight && d.pageWidth ? {pageWidth:d.pageHeight,pageHeight:d.pageWidth}:{} },
         {key:'binding',title:['多页（整篇）','Multiple pages (document)'],value:context.flags.mirrorMargins?'mirror':'left',
           options:opt(['left','普通','Normal'],['mirror','对称页边距','Mirror margins'])},
         {key:'scope',title:['应用于','Apply to'],value:scope[0]?.[0],options:scope},
@@ -191,8 +194,8 @@ export function wordPageControls(view:WordWorkbench, sections:Fields[], id:strin
       {name:['纸张','Paper'],initial:paperTab,fields:[
         {key:'paperSize',title:['纸张大小','Paper size'],value:paperSize(cm(width),cm(height)),
           options:pageSizes,link:(d):Values=>{
-              const [short,long]=d.paperSize!.split('/');
-              return !long?{}:d.orientation==='landscape'?{pageWidth:long,pageHeight:short!}:{pageWidth:short!,pageHeight:long};
+              const [short,long]=(d.paperSize ?? '').split('/');
+              return !short || !long?{}:d.orientation==='landscape'?{pageWidth:long,pageHeight:short}:{pageWidth:short,pageHeight:long};
           }},
         {...unit('pageWidth',['宽度（厘米）','Width (cm)'],cm(width),1,352),link:editDimensions},
         {...unit('pageHeight',['高度（厘米）','Height (cm)'],cm(height),1,352),link:editDimensions},
@@ -227,7 +230,7 @@ export function wordPageControls(view:WordWorkbench, sections:Fields[], id:strin
           options:[...opt(['custom','自定义','Custom']),...presets],link:syncPreset},
         {...unit('count',['栏数','Columns'],count,1,maxColumns),step:1,link:custom},
         {...unit('spacing',['间距（磅）','Gap (pt)'],spacing),disabled:d=>countOf(d)<2,
-          link:d=>({...Object.fromEntries(Array.from({length:countOf(d)-1},(_,i)=>['s'+i,d.spacing!])),...syncPreset(d)})},
+          link:d=>({...Object.fromEntries(Array.from({length:countOf(d)-1},(_,i)=>['s'+i,d.spacing ?? ''])),...syncPreset(d)})},
         {...flag('equal',['栏宽相等','Equal widths'],!items.length,d=>countOf(d)<2),link:custom},
         flag('separator',['分隔线','Separator'],columns.separator === true,d=>countOf(d)<2),
         ...columnInput,
@@ -241,7 +244,7 @@ export function wordPageControls(view:WordWorkbench, sections:Fields[], id:strin
       const changed:Fields = {};
       for (const key of ['gutter','headerDistance','footerDistance','pageWidth','pageHeight']) if (dirty.has(key)) changed[key] = pts(Number(d[key]));
       if ((dirty.has('headerDistance')||dirty.has('footerDistance')||dirty.has('pageHeight')||dirty.has('orientation')) &&
-          Math.max(pts(Number(d.headerDistance)),m.top!+(top?gutter:0)) + Math.max(pts(Number(d.footerDistance)),m.bottom!) >= tall)
+          Math.max(pts(Number(d.headerDistance)),m.top+(top?gutter:0)) + Math.max(pts(Number(d.footerDistance)),m.bottom) >= tall)
         throw new Error(tools.label(['页眉和页脚之间必须保留正文空间。','Leave space for text between the header and footer.']));
       for (const key of ['orientation','sectionStart','verticalAlignment']) if (dirty.has(key)) changed[key] = d[key];
       const update = sides.filter(([s])=>dirty.has(s)).map(([s])=>[s,m[s]] as const);
@@ -269,7 +272,7 @@ export function wordPageControls(view:WordWorkbench, sections:Fields[], id:strin
       }
       const gridFor = (source:Fields) => {
         if (d.grid==='default') return null;
-        const pitch = dirty.has('lines') ? (tall-m.top!-m.bottom!-(top?gutter:0))/Number(d.lines) : Number(d.pitch);
+        const pitch = dirty.has('lines') ? (tall-m.top-m.bottom-(top?gutter:0))/Number(d.lines) : Number(d.pitch);
         // A pitch edit keeps each section's own increment, including an omitted value.
         const space = dirty.has('characters') ? Math.round((available/Number(d.characters)-context.fontSize)*4096) :
           dirty.has('charSpace') ? Math.round(Number(d.charSpace)*4096) : source.characterSpace;
@@ -367,7 +370,7 @@ export function wordPageControls(view:WordWorkbench, sections:Fields[], id:strin
         else paper.style.paddingLeft = (numeric(m.left)+gutter)*scale+'px';
       }
       if (d.binding === 'mirror') {
-        const even = paper.cloneNode(true) as HTMLElement;
+        const even = cloneWordElement(paper, HTMLElement, true);
         even.style.paddingRight = paper.style.paddingLeft;
         even.style.paddingLeft = paper.style.paddingRight;
         node.append(tools.label(['偶','Even']),even,tools.label(['奇','Odd']));

@@ -1,3 +1,4 @@
+import { cloneWordElement } from '../../word-dom.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -11,7 +12,7 @@ export function scaleWordText(span:HTMLElement,percent:number) {
   if(!Number.isFinite(percent)||percent<1||percent>600||percent===100)return;
   const walker=document.createTreeWalker(span,NodeFilter.SHOW_TEXT);
   const nodes:Text[]=[];
-  for(let node=walker.nextNode();node;node=walker.nextNode())nodes.push(node as Text);
+  for(let node=walker.nextNode();node;node=walker.nextNode())if(node instanceof Text)nodes.push(node);
   for(const node of nodes){
     const fragments=document.createDocumentFragment();
     for(const {segment} of words.segment(node.data)){
@@ -135,7 +136,7 @@ export function paintWordCombinedRuns(runs:WordCombinedRun[]):void {
     for(const [index,{node}] of group.entries()){
       const value=itemAt(parts, index);
       if(remaining>0 && remaining<value.length){
-        const tail=node.cloneNode(false) as HTMLElement;
+        const tail=cloneWordElement(node, HTMLElement);
         node.textContent=value.slice(0,remaining);
         tail.textContent=value.slice(remaining);
         top.append(node);bottom.append(tail);

@@ -202,7 +202,7 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
     if (background) page.style.backgroundColor = background;
     addWordPageBackground(page, word);
     const render: WordRender = { word, markup: context.review.mode === 'markup', printing: mirror, deferredImages: false, webLayout: mode === 'web',
-      floats: new Map(), textBoxFlows: wordTextBoxFlows(list(word.blocks)) };
+      floats: new Map<string, import('./word/render/word-floating-layout.js').WordFloatingFrame>(), textBoxFlows: wordTextBoxFlows(list(word.blocks)) };
     const blocks = list(word.blocks).flatMap(block => block.type === 'alt-chunk' && list(block.blocks).length
       ? list(block.blocks).map(child => ({ ...child, wordAltChunkPath: block.partPath })) : [block]);
     if (mode === 'outline') for (const block of blocks) {
@@ -235,7 +235,8 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
       const collection = element('section', 'word-flow-notes');
       collection.setAttribute('aria-label', local(type === 'footnote' ? ['脚注', 'Footnotes'] : ['尾注', 'Endnotes']));
       for (const reference of page.querySelectorAll<HTMLAnchorElement>(`[data-word-note-ref^="${type}:"]`)) {
-        const key = reference.dataset.wordNoteRef!;
+        const key = reference.dataset.wordNoteRef;
+        if(!key)continue;
         const note = notes.get(key.slice(type.length + 1));
         if (!note) continue;
         let index = registered.get(key);
@@ -292,12 +293,12 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
       false,!editable,foldedBlocks,transfer);
     const layout=()=>{
       if (flowMode) return [renderWordFlow(word,flowMode)];
-      if (!yieldFlow && !continued) return paint();
+      if ((!yieldFlow && !continued) || !context.document) return paint();
       const environment=()=>JSON.stringify([ops.layout,context.review.mode,context.review.projection,ops.fields.codes,ops.fields.indexMarks,
         ops.showingMarks(),fontEpoch,wordFontMetricsId(context.typography),navigator.language]);
       const after=continued ? continued.target : 3;
       try {
-        const suffix=paint({revision:context.document!.revision,environment,
+        const suffix=paint({revision:context.document.revision,environment,
           resume:continued?.cursor,after,pause:true,receive:state=>{ cursor=state }});
         return continued ? [...continued.prefix,...suffix] : suffix;
       } catch(error) {
@@ -311,8 +312,8 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
       if (pages[0]) pages[0].dataset.wordResumed=resumeCause;
       resumeCause=undefined;
     }
-    if (boundary!==undefined || cursor) {
-      const revision=context.document!.revision;
+    if ((boundary!==undefined || cursor) && context.document) {
+      const revision=context.document.revision;
       const resume=(reason:'idle'|'jump'|'print',target?:number)=>{
         if (signal.aborted || lifetime.aborted || context.document?.revision!==revision || wordPrefix?.resume!==resume) return;
         wordPrefix=undefined;
@@ -320,7 +321,7 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
         // For parked pages the owner is a detached fragment. Only keep
         // mounted prefix papers when synchronously continuing this view.
         const active=cursor && !context.targets?.stream?.windowed && !measuredDuringFontLoad;
-        continuation = active ? { prefix: pages, cursor: cursor!, target: target && target <= 100 ? target : undefined } : undefined;
+        continuation = active && cursor ? { prefix: pages, cursor, target: target && target <= 100 ? target : undefined } : undefined;
         content();
       };
       wordPrefix={revision,pages:pages.length,resume};
@@ -475,7 +476,7 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
     const bounds = paragraph.getBoundingClientRect();
     const width = paragraph.scrollWidth;
     const [rendered] = ops.blocks([{ ...block, wordPageLayout: previous.wordPageLayout }],
-      { word, markup: true, printing: false, deferredImages: false, floats: new Map(), textBoxFlows: emptyWordBoxFlows });
+      { word, markup: true, printing: false, deferredImages: false, floats: new Map<string, import('./word/render/word-floating-layout.js').WordFloatingFrame>(), textBoxFlows: emptyWordBoxFlows });
     if (!rendered) return false;
     // Keep the existing paragraph node so page, navigation and selection indices still refer to it.
     // Full pagination handles edits that change its footprint or cross a semantic boundary.

@@ -66,7 +66,8 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
     comparisons.delete(comparison.left);
     comparisons.delete(comparison.right);
   }
-  if (pair && !peers().includes(peer()!)) { forget(pair); pair = undefined }
+  const other=peer();
+    if (pair && other && !peers().includes(other)) { forget(pair); pair = undefined }
   let enabled = !!pair || localStorage.getItem(key + ':enabled') === 'true';
   const saved = localStorage.getItem(key + ':layout');
   let layout: PairMode = pair ? 'compare' : enabled && (saved === 'secondary' || saved === 'both') ? saved : 'primary';
@@ -202,7 +203,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
         switchWindow:take=>swap(undefined,()=>{
           const draft=take();
           if (!draft) return false;
-          (active.paragraphDrafts ??= new Map()).set(tab,{target,draft});
+          (active.paragraphDrafts ??= new Map<Tab, { target: string; draft: WordSettingsDraft; }>()).set(tab,{target,draft});
           return true;
         }),
       });
@@ -402,7 +403,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       if (!peers().includes(other)) return;
       forget(comparisons.get(other));
       ratio=50;
-      pair={left:tab,right:other,positions:new Map(),linked:false};
+      pair={left:tab,right:other,positions:new Map<Tab, Position>(),linked:false};
       comparisons.set(tab,pair);
       comparisons.set(other,pair);
       set('compare');
@@ -490,23 +491,26 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
     checkTabs() {
       const others=peers();
       if (otherCount!==others.length) { otherCount=others.length; handlers.changed() }
-      if (pair && !others.includes(peer()!)) close();
+      const other=peer();
+      if (pair && other && !others.includes(other)) close();
       if (child.other && !others.includes(child.other)) {closeWindow();handlers.changed()}
     },
     setPrimaryPages(pages?: Pages) { primaryPages = pages },
     rebuild() {
       if(hasWindow())requestAnimationFrame(child.refresh);
       const previous = mounted && viewport.clientHeight ? position(viewport) : undefined;
-      if (previous && pair && peer()) pair.positions.set(peer()!,previous);
+      const other=peer();
+      if (previous && pair && other) pair.positions.set(other,previous);
       request?.abort();
       mounted=false;
       if (previous && layout === 'split' && applied === layout && active()) refresh(previous);
       else visibility(false);
     },
     stop() {
-      if (pair && peer() && mounted && primary.isConnected && primary.clientHeight) {
+      const other=peer();
+      if (pair && other && mounted && primary.isConnected && primary.clientHeight) {
         pair.positions.set(tab,position(primary));
-        pair.positions.set(peer()!,position(viewport));
+        pair.positions.set(other,position(viewport));
       }
       stopped=true;child.stop();
       primary.removeEventListener('scroll',onPrimary);
@@ -515,7 +519,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       request?.abort();
     },
     button() {
-      return button(local(['文档视图','Document views']),event => open(event.currentTarget as HTMLElement),'columns-2');
+      return button(local(['文档视图','Document views']),event => {if(event.currentTarget instanceof HTMLElement)open(event.currentTarget)},'columns-2');
     },
   };
 }

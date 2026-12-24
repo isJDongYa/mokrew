@@ -76,8 +76,8 @@ export function mountWordSectionColumns(track: HTMLElement, viewport: HTMLElemen
       const next = itemAt(columns, index + 1);
       const left = column.getBoundingClientRect().right;
       const right = next.getBoundingClientRect().left;
-      const control = rulerButtons.children[index] as HTMLElement | undefined;
-      if (control) control.style.left = ((left + right) / 2 - rail.left) + 'px';
+      const control = rulerButtons.children[index];
+      if (control instanceof HTMLElement) control.style.left = ((left + right) / 2 - rail.left) + 'px';
     }
   }
   for (const band of viewport.querySelectorAll<HTMLElement>('.word-section-flow[data-word-section]')) {

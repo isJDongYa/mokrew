@@ -11,7 +11,8 @@ export function wordMenuCommands(app: Workbench,
   const actions=available.flatMap(tab=>tab.groups.flatMap((group,index)=>{
     const buttons=groupCommands(group).filter(control=>control instanceof HTMLButtonElement);
     return buttons.flatMap((target):WordMenuEntry[]=>{
-      const label=target.dataset.officeCommand!;
+      const label=target.dataset.officeCommand;
+      if(!label)return [];
       const caption=target.dataset.officeCommandId;
       const tabId=tab.id;
       const section=tabId==='home'?officeLabel(app,homeEdit.has(caption??'')?['编辑','Edit']:['格式','Format']):

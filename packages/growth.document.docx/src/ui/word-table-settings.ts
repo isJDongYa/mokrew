@@ -18,10 +18,8 @@ import { cm, pts, wordCentimeters, openWordSettings, changes, unit, flag, opt, t
 const title:Caption = ['表格属性','Table properties'];
 const sides = [['top',['上边距（厘米）','Top (cm)']],['bottom',['下边距（厘米）','Bottom (cm)']],
   ['left',['左边距（厘米）','Left (cm)']],['right',['右边距（厘米）','Right (cm)']]] as const;
-function cellMetrics(target:WordSelection) {
-  const table = target.table!, row = target.row!, cell = target.cell!;
+function cellMetrics(table:Fields,row:Fields,cell:Fields,metrics:WordSelection['tableMetrics']) {
   const tableId = table.id, rowId = row.id, cellId = cell.id;
-  const metrics = target.tableMetrics;
   const height = numeric(row.height) || metrics?.autoHeights?.[stringValue(rowId)] || metrics?.rows.find(r=>r.rowId===rowId)?.height || 0;
   const columns = metrics?.columns ?? (isList(table.columnWidths) ? table.columnWidths.map(numeric) : []);
   const column = numeric(cell.gridColumnIndex);
@@ -46,8 +44,8 @@ function columnChanges(table:Fields, columns:number[], values:Map<number,number>
   return result;
 }
 export function tableSizeControls(tools:OfficeTools, target:WordSelection, enabled:boolean, cells:Fields[]) {
-  if (!target.row || !target.cell) return;
-  const {table,columns} = cellMetrics(target);
+  if (!target.table || !target.row || !target.cell) return;
+  const {table,columns} = cellMetrics(target.table,target.row,target.cell,target.tableMetrics);
   const ids = new Set(cells.map(c=>c.id));
   const rows = records(table.rows).filter(r=>records(r.cells).some(c=>ids.has(c.id)));
   const indices = [...new Set(cells.map(c=>numeric(c.gridColumnIndex)))];
@@ -66,7 +64,7 @@ export function tableSizeControls(tools:OfficeTools, target:WordSelection, enabl
 }
 export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HTMLElement,restore?:()=>void) {
   if (!target.table || !target.cell || !target.row) return;
-  const {table,row,cell,columns,column,setTable,setCell} = cellMetrics(target);
+  const {table,row,cell,columns,column,setTable,setCell} = cellMetrics(target.table,target.row,target.cell,target.tableMetrics);
   const columnKey = (index:number)=>index===column?'column':'column'+index;
   const rows = records(table.rows), index = rows.findIndex(r=>r.id === row.id);
   const inherited:Fields = {top:0,bottom:0,left:5.4,right:5.4,...object(table.cellMargins)};
@@ -114,7 +112,7 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
     const disabled=()=>!width || !gridWidth;
     let previous='cm';
     const changed=(d:Record<string,string>):Record<string,string>=>{
-      const next=d[unitKey]!;
+      const next=d[unitKey] ?? previous;
       if (next===previous) return {};
       previous=next;
       if (!d[key] || disabled()) return {};
@@ -158,7 +156,7 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
         link:d=>switchWidth(d.specifiedWidth==='true'?'point':'auto',Number(d.tableWidth))},
       {key:'widthType',title:['首选宽度单位','Width unit'],value:preferredUnit,
         options:opt(['auto','自动','Auto'],['point','厘米','cm'],['percent','百分比','Percent']),
-        link:d=>switchWidth(d.widthType!,Number(d.tableWidth))},
+        link:d=>switchWidth(d.widthType ?? 'auto',Number(d.tableWidth))},
       {...unit('tableWidth',['首选宽度','Preferred width'],tableWidth.type==='percent'?tableWidth.value:cm(numeric(tableWidth.value)),.01),
         disabled:d=>d.widthType==='auto'},
       flag('floating',['文字环绕','Wrap text'],!!table.floatingPosition),
@@ -274,7 +272,8 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
 
 export function tableFormPreview(describe:(fields:Record<string,string>)=>{message:string;valid:boolean}) {
   return (form:HTMLFormElement,read:()=>Record<string,string>)=>{
-    const accept = form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    const accept = form.querySelector<HTMLButtonElement>('button[type=submit]');
+    if (!accept) return;
     const summary = element('output','word-table-form-preview');
     summary.setAttribute('aria-live','polite');
     accept.before(summary);
@@ -324,26 +323,27 @@ export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fi
   const multiple=target.cellRange && target.cellRange.startCellId!==target.cellRange.endCellId;
   const selection=multiple ? quickRange(target,word) : undefined;
   const paragraphId = multiple ? selection?.paragraphId??'' : stringValue(target.paragraph?.id);
-  const table = target.table!;
+  const table = target.table;
+  const tables = table ? [table] : [];
   const fields = records(word.fields).filter(field=>field.paragraphId===paragraphId && /^\s*=/u.test(stringValue(field.instruction)));
   const existing = fields[0];
-  const available = paragraphId && !readOnly && (!multiple || selection?.writable) && fields.length<2 && !existing?.locked;
+  const available = table && paragraphId && !readOnly && (!multiple || selection?.writable) && fields.length<2 && !existing?.locked;
   const compute = (instruction:string) => {
-    const result = wordTableFormula([table],paragraphId,instruction);
+    const result = wordTableFormula(tables,paragraphId,instruction);
     if (result===undefined) throw new Error(tools.label(['请检查函数、单元格引用、计算方向及数值。','Check the function, cell references, direction and numeric values.']));
     return existing ? {kind:'word.updateField',fieldId:existing.id,instruction,result}
       : {kind:'word.insertField',paragraphId,offset:multiple?0:target.end??0,representation:'simple',instruction,result};
   };
   const ops = ['SUM','AVERAGE','MAX','MIN','COUNT','SUM'];
   const names = ['求和','平均值','最大值','最小值','计数','人民币大写'];
-  const preferred = selection?.range ?? (wordTableFormula([table],paragraphId,'=SUM(ABOVE)')!==undefined ? 'ABOVE'
-    : wordTableFormula([table],paragraphId,'=SUM(LEFT)')!==undefined?'LEFT':'ABOVE');
+  const preferred = selection?.range ?? (wordTableFormula(tables,paragraphId,'=SUM(ABOVE)')!==undefined ? 'ABOVE'
+    : wordTableFormula(tables,paragraphId,'=SUM(LEFT)')!==undefined?'LEFT':'ABOVE');
   const base = (!multiple && stringValue(existing?.instruction)) || '=SUM('+preferred+')';
   const format = base.match(/\\#\s*"([^"]+)"|\\\*\s*DBNUM2/iu);
   const expression=(d:Record<string,string>)=>(d.formula??'').trim() +
     (!d.number?'':d.number==='DBNUM2'?' \\* DBNUM2':' \\# "'+d.number+'"');
   const preview=tableFormPreview(d=>{
-    const info=wordTableFormulaDetails([table],paragraphId,expression(d));
+    const info=wordTableFormulaDetails(tables,paragraphId,expression(d));
     if (!info) return {valid:false,message:tools.label(['请检查公式、引用范围及计算方向。','Check the formula, range and direction.'])};
     const {range,target,numeric,blank,text,result}=info;
     const empty=tools.label(['无可用数值','No numeric result']);
@@ -351,7 +351,7 @@ export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fi
       numeric+' numeric, skipped '+blank+' blanks and '+text+' text cells']);
     return {valid:result!==undefined,message:(range||'∅')+' → '+target+'   '+(result??empty)+'\n'+counts};
   });
-  const quick=wordTableFormulaDetails([table],paragraphId,'=SUM('+preferred+')');
+  const quick=wordTableFormulaDetails(tables,paragraphId,'=SUM('+preferred+')');
   return tools.group(['计算','Calculate'],tools.form(['表格公式','Table formula'],'function-square',[
     {id:'formula',label:['公式','Formula'],value:base.split('\\')[0]?.trim()},
     {id:'number',label:['数字格式','Number format'],value:format?.[1]??(format?'DBNUM2':''),
@@ -360,7 +360,8 @@ export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fi
       ['', ['插入函数','Insert function']],...['SUM','AVERAGE','MIN','MAX','COUNT','PRODUCT','ABS','AND','OR','NOT','DEFINED','IF','INT','MOD','ROUND','SIGN'].map(name=>[name,[name,name]] as const),
     ]},
   ],available ? d=>compute(expression(d)):undefined,'position',(form,read)=>{
-    const entry=form.querySelector('input')!;
+    const entry=form.querySelector('input');
+    if (!entry) return;
     const library=itemAt(form.querySelectorAll('select'), 1);
     library.addEventListener('change',()=>{
       const name=library.value;
@@ -377,7 +378,7 @@ export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fi
   }),
   wordTableSubmenu(tools,['快速计算','Quick calculation'],'sigma',available||selection?ops.map((op,i)=>{
     const instruction='='+op+'('+preferred+')'+(i===5?' \\* DBNUM2':'');
-    const info=selection ? wordTableFormulaDetails([table],paragraphId,instruction) : quick;
+    const info=selection ? wordTableFormulaDetails(tables,paragraphId,instruction) : quick;
     const temporary=tools.label(['仅预览','Preview only']);
     return [i===5?'currency':op,{
       label:tools.label([itemAt(names, i),op])+' ('+preferred+')',
@@ -394,7 +395,8 @@ export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fi
 }
 
 export function wordTableStyleTab(tools:OfficeTools, target:WordSelection, word:Fields, readOnly:boolean, tab:OfficeTab, pen?:WordTablePen):OfficeTab {
-  const table = target.table!;
+  const table = target.table;
+  if (!table) return tab;
   const selected = target.cell;
   const diagonal = (name:string) => {
     const borders = {...object(selected?.borders)};
@@ -404,7 +406,8 @@ export function wordTableStyleTab(tools:OfficeTools, target:WordSelection, word:
   };
   const blocks = records(selected?.blocks);
   const labels = tools.action(['编辑斜线表头','Edit diagonal header'],'pencil',anchor=>{
-    const {height,width,setRow,resize} = cellMetrics(target);
+    if (!target.table || !target.row || !target.cell) return;
+    const {height,width,setRow,resize} = cellMetrics(target.table,target.row,target.cell,target.tableMetrics);
     const top = stringValue(blocks[0]?.text), bottom = stringValue(blocks[1]?.text);
     const direction = object(selected?.borders).diagonalUp ? 'diagonalUp' : 'diagonalDown';
     openWordSettings(tools,anchor,['编辑斜线表头','Edit diagonal header'],[{
@@ -418,7 +421,9 @@ export function wordTableStyleTab(tools:OfficeTools, target:WordSelection, word:
       ],
     }],(d,dirty)=>{
       const down = d.direction === 'diagonalDown';
-      const commands:Fields[] = [diagonal(d.direction!)!];
+      const border = diagonal(d.direction ?? "diagonalDown");
+      if (!border || d.top === undefined || d.bottom === undefined) return;
+      const commands:Fields[] = [border];
       if (dirty.has('height')) commands.push(setRow({height:pts(Number(d.height)),heightRule:'at-least'}));
       if (dirty.has('width')) commands.push(resize(pts(Number(d.width))));
       const first = itemAt(blocks, 0).id;
@@ -426,11 +431,11 @@ export function wordTableStyleTab(tools:OfficeTools, target:WordSelection, word:
         if (before !== after) commands.push({kind:'word.editTextSelection',paragraphId,startOffset:0,endOffset:before.length,text:after});
         commands.push({kind:'word.setParagraphFormat',paragraphId,paragraphFormat:{alignment:right?'right':'left'}});
       }
-      label(first,top,d.top!,down);
+      label(first,top,d.top,down);
       if (blocks[1] || d.bottom) {
         const second = blocks[1]?.id ?? newWordParagraphId();
-        if (!blocks[1]) commands.push({kind:'word.splitAtSelection',paragraphId:first,startOffset:d.top!.length,endOffset:d.top!.length,newParagraphId:second});
-        label(second,bottom,d.bottom!,!down);
+        if (!blocks[1]) commands.push({kind:'word.splitAtSelection',paragraphId:first,startOffset:d.top.length,endOffset:d.top.length,newParagraphId:second});
+        label(second,bottom,d.bottom,!down);
       }
       return changes(commands);
     }, (node,d)=>{

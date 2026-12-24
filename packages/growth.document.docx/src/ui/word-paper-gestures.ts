@@ -30,7 +30,8 @@ export function bindWordGestures(context: WordEditingContext, wordEditing: Retur
       || event.target.closest('dialog[open], .form-popover, .overlay-layer')) return;
     const surfaces = [documentRoot, ribbon.hidden ? reading : ribbon, navigation, properties, ops.comments.pane]
       .filter(node => !node.hidden && node.getClientRects().length);
-    const from = surfaces.findIndex(node => node === event.target || node.contains(event.target as Node));
+    const target=event.target;
+    const from = surfaces.findIndex(node => node === target || node.contains(target));
     const direction = event.shiftKey ? -1 : 1;
     const next = surfaces[(Math.max(0, from) + direction + surfaces.length) % surfaces.length];
     if (!next) return;

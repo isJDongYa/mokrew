@@ -1,4 +1,5 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { cloneWordElement } from '../../word-dom.js';
+import { object, records as items, itemAt } from '@mokrew/contracts/field-values';
 import { balanceDocxColumns, docxOrphanLines, docxConstraintOrigins, docxFloatFeedback, sameDocxFloatPositions, docxContinuationLimit, type DocxLayoutProfile, exactLineExtent, exactLineGrid, fragmentRoom, paragraphPlacement, reflowKeys, docxCheckpointIdentity, resumeDocxPageCheckpoint, saveDocxPageCheckpoint, type DocxTableCursor } from '@mokrew/docx-shared/reflow';
 import { continueNote, continueParagraph, continueTable, noteCursor, tableCursor, type WordPageState, type WordPageTransfer } from './word-continuation.js';
 import { wordFragmentStart, planWordParagraphSplit } from './word-paragraph-flow.js';
@@ -23,8 +24,6 @@ import { wordFootnoteCounter, wordFootnotesRestartByPage } from '@mokrew/docx-sh
 type Fields = Record<string, unknown>;
 type RenderBlock = (block: Fields, story?: true) => HTMLElement;
 
-const object = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
-const items = (value: unknown): Fields[] => Array.isArray(value) ? value.map(object) : [];
 const visibleBlocks = (value: unknown) => items(value).filter(block => block.inParagraph !== true);
 const points = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback;
@@ -227,11 +226,11 @@ function paintNoteReferenceLabel(marker: HTMLAnchorElement, label: string): void
 function repaintFootnoteLabels(papers: readonly Paper[], labels: ReadonlyMap<string, string>): void {
   for (const { node } of papers) {
     for (const marker of node.querySelectorAll<HTMLAnchorElement>('a[data-word-note-ref]')) {
-      const label = labels.get(marker.dataset.wordNoteRef!);
+      const label = marker.dataset.wordNoteRef && labels.get(marker.dataset.wordNoteRef);
       if (label !== undefined) paintNoteReferenceLabel(marker, label);
     }
     for (const entry of node.querySelectorAll<HTMLElement>('[data-word-note-key]')) {
-      const label = labels.get(entry.dataset.wordNoteKey!);
+      const label = entry.dataset.wordNoteKey && labels.get(entry.dataset.wordNoteKey);
       if (label !== undefined && entry.firstElementChild) entry.firstElementChild.textContent = label;
     }
   }
@@ -262,7 +261,7 @@ export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlo
     checkpoint=result.checkpoint;
     return result;
   };
-  let footnoteLabels = new Map<string, string>() as ReadonlyMap<string, string>;
+  let footnoteLabels: ReadonlyMap<string, string> = new Map<string, string>();
   function compose(floating: readonly WordFloatingPlacement[]): Paper[] {
     let result = layout(floating,footnoteLabels);
     // A restart can change the measured width of the reference and the note.
@@ -296,7 +295,7 @@ export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlo
         // Feedback crosses the proposed physical cut. Require a new complete
         // pass for this revision instead of publishing a speculative prefix.
         if(resume)throw Object.assign(new Error('浮动对象需要完整分页'),{code:'docx-checkpoint-stale'});
-        pinned=new Map();
+        pinned=new Map<string, number>();
         for(const item of result.pinned)if(result.changed.has(item.id)) {
           pinned.set(item.anchorParagraph,Math.max(pinned.get(item.anchorParagraph)??0,item.page));
         }
@@ -373,8 +372,8 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
   const reverseMirror = officeSettings.doNotFlipMirrorIndents === true;
   const wrapTableBreak = officeSettings.allowTextAfterFloatingTableBreak === true;
   function labelReference(marker: HTMLAnchorElement, section: Fields): void {
-    const key = marker.dataset.wordNoteRef!;
-    if (!noteStories.has(key)) return;
+    const key = marker.dataset.wordNoteRef;
+    if (!key || !noteStories.has(key)) return;
     let label = labels.get(key);
     if (label === undefined) {
       if (key.startsWith('endnote:')) pendingEndnotes.set(key,section);
@@ -398,9 +397,10 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     marker.href = '#word-note-' + key;
   }
   function noteBody(key: string): HTMLElement {
-    const note = noteStories.get(key)!;
+    const note = noteStories.get(key);
     const entry = element('div', 'word-note-entry');
     entry.dataset.wordNoteKey = key;
+    if (!note) return entry;
     const marker = element('a', 'word-note-back', labels.get(key));
     marker.dataset.wordNoteBack = key;
     marker.id = 'word-note-' + key;
@@ -620,8 +620,8 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       return height;
     }
     for (const marker of probe.querySelectorAll<HTMLAnchorElement>('a[data-word-note-ref]')) {
-      const key = marker.dataset.wordNoteRef!;
-      if (!key.startsWith('footnote:') || !labels.has(key) || notes.has(key)) continue;
+      const key = marker.dataset.wordNoteRef;
+      if (!key?.startsWith('footnote:') || !labels.has(key) || notes.has(key)) continue;
       const node = noteBody(key);
       notes.set(key, { node, height: measureNote(node) });
     }
@@ -642,14 +642,14 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     // Width-specific measurements precede wrapping and can be reused even
     // when an anchor moves. Placement decisions depend on current obstacles.
     const pass=vertical || initials.size || start ? undefined : reflow;
-    const identities = pass && reflowKeys(flow.map(({node})=>node.dataset.paragraph));
+    const identities = pass ? reflowKeys(flow.map(({node})=>node.dataset.paragraph)) : [];
     const sources = pass && flow.map(({block,node,before})=>
       node.querySelector('img,canvas,video,svg,[data-word-note-ref],[data-word-floating-origin],[data-word-scale]') ? undefined
         : JSON.stringify([block,before,node.className,node.style.cssText,node.textContent,
           Array.from(node.querySelectorAll<HTMLElement>('[data-word-font-revision]'),span=>
             [span.dataset.wordDeclaredFont,span.dataset.wordFontRevision])]));
     const remeasured = new Set<number>();
-    const origins = pass && docxConstraintOrigins(flow);
+    const origins = pass ? docxConstraintOrigins(flow) : [];
     const dependencies = new Map<number,number[]>();
     const measured = [...widths].map(width => {
       probeBody.style.width = width + 'px';
@@ -659,7 +659,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           observed=true;
           if (pass && !remeasured.has(index)) {
             remeasured.add(index);
-            const origin=itemAt(origins!, index);
+            const origin=itemAt(origins, index);
             if (origin < index) {
               const group=dependencies.get(origin)??[];
               group.push(index);
@@ -674,12 +674,17 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
             ...(rows.length ? { tableStart: wordTableStartHeight(rows, heights) } : {}),
             tableGeometry: node instanceof HTMLTableElement ? wordTableGeometry(node) : undefined };
         };
-        const result = pass ? pass.measure(sectionIndex+'/'+width+'/'+identities![index],sources?.[index],read) : read();
+        const result = pass ? pass.measure(sectionIndex+'/'+width+'/'+identities[index],sources?.[index],read) : read();
         if (result.rows.length) pass?.rowCount(result.rows.length,observed);
         return result;
       })] as const;
     });
     const measurements = new Map(measured);
+    function columnMeasurements(width: number) {
+      const values = measurements.get(width);
+      if (!values) throw new Error('缺少文档栏宽对应的排版测量结果');
+      return values;
+    }
     probeBody.replaceChildren();
     probe.remove();
 
@@ -692,7 +697,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         const previous=pages.at(-1);
         if(previous) {
           blank.section=previous.section;
-          blank.node.dataset.wordSection=blank.node.dataset.section=previous.node.dataset.wordSection!;
+          blank.node.dataset.wordSection=blank.node.dataset.section=previous.node.dataset.wordSection;
           blank.width=previous.width;
           blank.height=previous.height;
           blank.node.style.inlineSize=previous.width+'px';
@@ -744,12 +749,12 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     let body = itemAt(containers, 0);
     let trailingMargin = 0;
     const remainingNotes: HTMLElement[] = [];
-    const measure = (index: number) => itemAt(measurements.get(itemAt(columns, column).width)!, index);
+    const measure = (index: number) => itemAt(columnMeasurements(itemAt(columns, column).width), index);
     function footnotes(nodes: readonly HTMLElement[]): string[] {
       const keys = new Set<string>();
       for (const node of nodes) for (const marker of node.querySelectorAll<HTMLElement>('[data-word-note-ref]')) {
-        const key = marker.dataset.wordNoteRef!;
-        if (notes.has(key) && !assignedFootnotes.has(key)) keys.add(key);
+        const key = marker.dataset.wordNoteRef;
+        if (key && notes.has(key) && !assignedFootnotes.has(key)) keys.add(key);
       }
       return [...keys];
     }
@@ -757,7 +762,8 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       if (!keys.length) return 0;
       let reserved = page.separator ? 0 : itemAt(separators, 0).height;
       for (const key of keys) {
-        const note = notes.get(key)!;
+        const note = notes.get(key);
+        if (!note) continue;
         if (reserved + note.height > capacity - anchorHeight) {
           // An oversized note can continue, but its first line still belongs
           // on the reference page, even when the authored line height is large.
@@ -775,7 +781,8 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       for (const key of keys) {
         assignedFootnotes.add(key);
         if (restartByPage) footnotePages.set(key,completed + pages.length);
-        remainingNotes.push(notes.get(key)!.node);
+        const note = notes.get(key);
+        if (note) remainingNotes.push(note.node);
       }
       if (remainingNotes.length) fillNotes();
     }
@@ -789,7 +796,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           const part = fitted.part ?? (allowOversized && !page.notes.length ? entry : undefined);
           if (!part) break;
           if (separator) {
-            page.separator = separator.node.cloneNode(true) as HTMLElement;
+            page.separator = cloneWordElement(separator.node, HTMLElement, true);
             page.reserved += separator.height;
           }
           page.notes.push(part);
@@ -866,7 +873,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     }
     function complete() {
       if (!recording) return;
-      pass!.store(recording.key,{input:recording.input,advances:recording.advances,used,trailing:trailingMargin});
+      pass?.store(recording.key,{input:recording.input,advances:recording.advances,used,trailing:trailingMargin});
       recording=undefined;
     }
     function invalidate() {
@@ -989,12 +996,12 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       if(pinned && (pinned.get(String(block.id))??-1)>=pages.length && (used>0||tallest>0||offset>0))advance('page');
       if (node.tagName === 'P') {
         for (const source of dependencies.get(index)??[]) {
-          pass!.dependency(pages.length,itemAt(identities!, index),itemAt(identities!, source),source-index+1);
+          pass?.dependency(pages.length,itemAt(identities, index),itemAt(identities, source),source-index+1);
         }
         // Keep chains depend on the following block. Split, wrapped and
         // note-bearing paragraphs always go through the full fitting path.
         const independent = object(block.paragraphFormat).keepWithNext !== true && sources?.[index];
-        const old = independent && checkpoint('p/'+identities![index], independent, false);
+        const old = independent && checkpoint('p/'+identities[index], independent, false);
         if (old) {
           for (const kind of old.advances) advance(kind);
           restoreWordInlineStyles(node,measure(index).inlineStyles);
@@ -1053,7 +1060,8 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         addNotes(keys);
         continue;
       }
-      const rows = [...node.rows];
+      const tableNode = node;
+      const rows = [...tableNode.rows];
       const firstDataRow = rows.findIndex(row => !row.hasAttribute('data-word-repeat-header'));
       // An all-header table has no body to repeat over. If the headers
       // themselves exceed a full sheet, paginate the authored rows once.
@@ -1075,7 +1083,8 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           // The row heights omit the outer collapsed borders. At the end
           // reserve those and the authored bottom distance before the text.
           if (last) {
-            const item = floating.find(f => f.id === spacer!.dataset.wordFloatingOrigin && f.page === pages.length - 1);
+            const origin = spacer.dataset.wordFloatingOrigin;
+          const item = floating.find(f => f.id === origin && f.page === pages.length - 1);
             if (item?.tableOrigin) used = Math.max(used, startHeight + item.y - item.tableOrigin.y + item.height + item.distances.bottom);
           }
           spacer.style.height = Math.max(0, used - startHeight) + 'px';
@@ -1090,7 +1099,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       }
       function openTable(repeatHeader: boolean): HTMLTableElement {
         if (table) return table;
-        table = wordTableFragment(node as HTMLTableElement, measure(index).tableGeometry);
+        table = wordTableFragment(tableNode, measure(index).tableGeometry);
         if (frame && floatingTable) {
           const id = part ? floatingTable + ':part:' + part : floatingTable;
           const picture = part ? { anchor: { ...tableAnchor, vertical: { relativeFrom: 'paragraph', offset: 0 } } } : frame.picture;
@@ -1100,7 +1109,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           if (!draftingFloat) spacer = origin;
         } else body.append(table);
         if (repeatHeader) for (let header = 0; header < repeat; header++) {
-          const clone = itemAt(rows, header).cloneNode(true) as HTMLTableRowElement;
+          const clone = cloneWordElement(itemAt(rows, header), HTMLTableRowElement, true);
           clone.dataset.wordRepeatedHeader = '';
           restoreWordInlineStyles(clone, measure(index).rowStyles[header] ?? []);
           for (const marker of clone.querySelectorAll<HTMLElement>('[data-word-note-ref][id]')) marker.removeAttribute('id');
@@ -1156,14 +1165,14 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           const repeatHeader = !table && (continued || rowIndex >= repeat);
           const repeated = repeatHeader ? headerHeight() : 0;
           const headerPrefix = individual && !continued && rowIndex === 0 ? headerHeight() : 0;
-          const geometry = measure(index).tableGeometry!;
+          const geometry = measure(index).tableGeometry ?? wordTableGeometry(tableNode);
           let total = measure(index).rows.slice(rowIndex, end).reduce((sum, height) => sum + height, 0);
           if (continued || expanded.has(last)) {
             // Native rowspan distributed its height over several tracks. Use
             // the actual content and the width of the destination column now.
             viewport.append(probe);
             try {
-              total = measureWordTableContinuation(node, last, geometry, probeBody)
+              total = measureWordTableContinuation(tableNode, last, geometry, probeBody)
                 + (continued ? 0 : headerPrefix);
             } finally { probe.remove() }
           }
@@ -1184,7 +1193,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
             function fitPart(notesHeight: number) {
               viewport.append(probe);
               try {
-                return planWordTableRowSplit(node as HTMLTableElement, last, geometry, probeBody,
+                return planWordTableRowSplit(tableNode, last, geometry, probeBody,
                   capacity - used - page.reserved - repeated - headerPrefix - notesHeight - .75);
               } finally { probe.remove() }
             }
@@ -1282,16 +1291,17 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       if (nodes.length>=columns.length && start>=0 && tail.every(({node,block,before},i)=>
         node===nodes[i] && node.tagName==='P' && (!i||!before) && !wordFragmentStart(node)
         && !node.hasAttribute('data-word-continues') && object(block.paragraphFormat).keepWithNext!==true)) {
-        const sizes=columns.map(({width})=>measurements.get(width)!.slice(start));
+        const sizes=columns.map(({width})=>columnMeasurements(width).slice(start));
         const fit=balanceDocxColumns(sizes,capacity);
-        if(fit){
+        if(fit?.length){
           for(const [i,part] of fit.entries())for(let j=part.start;j<part.end;j++){
             restoreWordInlineStyles(itemAt(tail, j).node,itemAt(itemAt(sizes, i), j).inlineStyles);
             itemAt(containers, i).append(itemAt(tail, j).node);
           }
           tallest=Math.max(...fit.map(p=>p.height));
-          used=fit.at(-1)!.height;
-          itemAt(containers, 0).parentElement!.dataset.wordBalanced=fit.map(item=>item.end).join(',');
+          used=itemAt(fit,fit.length-1).height;
+          const parent = itemAt(containers, 0).parentElement;
+          if (parent) parent.dataset.wordBalanced=fit.map(item=>item.end).join(',');
         }
       }
     }
@@ -1312,7 +1322,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     }
     if (!chapters) { chapter=undefined; return number }
     const id=String(section.id??'');
-    const ids=Array.from(node.querySelectorAll<HTMLElement>('p[data-paragraph]'),p=>p.dataset.paragraph!);
+    const ids=Array.from(node.querySelectorAll<HTMLElement>('p[data-paragraph]'),p=>p.dataset.paragraph ?? '');
     const {current,next}=chapters(ids,chapter?.section===id?chapter.prefix:'');
     chapter={section:id,prefix:next};
     return number?current+number:'';

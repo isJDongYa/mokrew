@@ -256,9 +256,9 @@ function pdfMetadataSettings(title:Localize,source?:WordPdfSource){
       const paper=node.getBoundingClientRect();
       const outline:NonNullable<PrintedPage['wordOutline']>=[];
       for(const paragraph of node.querySelectorAll<HTMLElement>('p[data-paragraph]')){
-        const id=paragraph.dataset.paragraph!;
+        const id=paragraph.dataset.paragraph;
         if(!id||seen.has(id)||!byParagraph.has(id))continue;
-        const style=byParagraph.get(id)!;
+        const style=byParagraph.get(id) ?? '';
         const level=(headings.active()?Number(paragraph.dataset.wordOutlineLevel):0)||other(style)||custom(style);
         const names=named.get(id);
         if(!level&&!names?.length)continue;

@@ -86,8 +86,8 @@ export function wordStylePane(tools:OfficeTools, workspace:HTMLElement, key:stri
     const changed=force||rendered?.word!==word;
     if(changed||rendered?.canEdit!==canEdit||rendered?.current!==current)clearPreview();
     if(changed||rendered?.canEdit!==canEdit||rendered.current!==current) {
-      const [create,edit]=wordStyleControls(tools,word,current,()=>state?.source);
-      actions.replaceChildren(...(canEdit?[create!,edit!]:[]),clear);
+      const buttons=wordStyleControls(tools,word,current,()=>state?.source);
+      actions.replaceChildren(...(canEdit?buttons:[]),clear);
     }
     clear.disabled=!state.clear;
     if(changed) {

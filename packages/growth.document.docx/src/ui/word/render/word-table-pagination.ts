@@ -1,3 +1,4 @@
+import { cloneWordElement } from '../../word-dom.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { planWordParagraphSplit } from './word-paragraph-flow.js';
 import { layoutWordTabs } from './word-tabs.js';
@@ -32,8 +33,9 @@ export function wordTableStartHeight(rows: HTMLTableRowElement[], heights: numbe
 }
 
 export function wordTableFragment(table: HTMLTableElement, geometry?: WordTableGeometry): HTMLTableElement {
-  const fragment = table.cloneNode(false) as HTMLTableElement;
-  const columns = table.querySelector(':scope > colgroup')?.cloneNode(true) as HTMLElement | undefined;
+  const fragment = cloneWordElement(table, HTMLTableElement);
+  const group = table.querySelector(':scope > colgroup');
+  const columns = group ? cloneWordElement(group, HTMLElement, true) : undefined;
   if (columns) fragment.append(columns);
   if (geometry?.columns.length && geometry.width > 0) {
     fragment.style.width = geometry.width + 'px';
@@ -60,7 +62,7 @@ export function expandWordTableMerges(rows: HTMLTableRowElement[], headerRows: n
     const parts = [cell];
     for (let offset = 1; offset < span; offset++) {
       const target = itemAt(rows, index + offset);
-      const continuation = cell.cloneNode(false) as HTMLTableCellElement;
+      const continuation = cloneWordElement(cell, HTMLTableCellElement);
       continuation.dataset.wordMergeContinuation = '';
       // Retain gridBefore and gridAfter placeholders around the real cells.
       const after = [...target.cells].find(other => Number(other.dataset.wordColumn) > column)
@@ -100,7 +102,7 @@ export function expandWordTableMerges(rows: HTMLTableRowElement[], headerRows: n
         const from = Math.max(start, top);
         const to = Math.min(end, top + size);
         if (to > from + .001) {
-          const segment = edge.cloneNode(false) as HTMLElement;
+          const segment = cloneWordElement(edge, HTMLElement);
           segment.style.top = (from - top) / size * 100 + '%';
           segment.style.height = (to - from) / size * 100 + '%';
           itemAt(parts, offset).append(segment);
@@ -119,7 +121,7 @@ export function planWordTableRowSplit(table: HTMLTableElement, row: HTMLTableRow
   probe: HTMLElement, room: number) {
   if (room < 12 || [...row.cells].some(cell => cell.rowSpan > 1 || cell.querySelector(':scope > .word-vertical-cell'))) return;
   const measurement = wordTableFragment(table, geometry);
-  const sampled = row.cloneNode(true) as HTMLTableRowElement;
+  const sampled = cloneWordElement(row, HTMLTableRowElement, true);
   sampled.style.height = '';
   for (const cell of sampled.cells) cell.style.verticalAlign = 'top';
   measurement.append(sampled);
@@ -138,7 +140,7 @@ export function planWordTableRowSplit(table: HTMLTableElement, row: HTMLTableRow
       const parts: HTMLElement[] = [];
       let cut: SplitParagraph | undefined;
       for (const [position, child] of children.entries()) {
-        const display = test.children[position]!;
+        const display = itemAt(test.children, position);
         const box = display.getBoundingClientRect();
         const margin = parseFloat(getComputedStyle(display).marginBottom) || 0;
         if (child.hasAttribute('data-word-table-shared-border')) continue;
@@ -167,18 +169,18 @@ export function planWordTableRowSplit(table: HTMLTableElement, row: HTMLTableRow
       preview: sampled,
       height,
       take() {
-        const head = row.cloneNode(false) as HTMLTableRowElement;
+        const head = cloneWordElement(row, HTMLTableRowElement);
         head.style.height = row.style.height = '';
         head.dataset.wordRowFragment = row.dataset.wordRowFragment ? 'continuation' : 'start';
         row.dataset.wordRowFragment = 'continuation';
         for (const [index, cell] of [...row.cells].entries()) {
           const { parts, cut } = itemAt(pieces, index);
-          const leading = cell.cloneNode(false) as HTMLTableCellElement;
+          const leading = cloneWordElement(cell, HTMLTableCellElement);
           leading.style.verticalAlign = cell.style.verticalAlign = 'top';
           leading.append(...parts, ...(cut ? [cut.take()] : []));
           for (const edge of cell.querySelectorAll<HTMLElement>(':scope > [data-word-table-shared-border]')) {
             if (edge.dataset.wordTableSharedBorder === 'top') leading.append(edge);
-            else if (edge.dataset.wordTableSharedBorder !== 'bottom') leading.append(edge.cloneNode(false));
+            else if (edge.dataset.wordTableSharedBorder !== 'bottom') leading.append(cloneWordElement(edge, HTMLElement));
           }
           head.append(leading);
         }
@@ -191,7 +193,7 @@ export function planWordTableRowSplit(table: HTMLTableElement, row: HTMLTableRow
 export function measureWordTableContinuation(table: HTMLTableElement, row: HTMLTableRowElement, geometry: WordTableGeometry, probe: HTMLElement,
   naturalHeight = false): number {
   const measurement = wordTableFragment(table, geometry);
-  const replica = row.cloneNode(true) as HTMLTableRowElement;
+  const replica = cloneWordElement(row, HTMLTableRowElement, true);
   if (naturalHeight) replica.style.height = '';
   measurement.append(replica);
   probe.append(measurement);

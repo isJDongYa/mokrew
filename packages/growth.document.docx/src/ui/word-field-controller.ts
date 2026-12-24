@@ -32,7 +32,7 @@ export function createWordFieldController(context: WordEditingContext, layout: F
         || !documentRoot.contains(selection.focusNode)) return [];
     const range=selection.getRangeAt(0);
     const targets=[...documentRoot.querySelectorAll<HTMLElement>('.office-page:not(.word-measure) [data-word-control-id]')];
-    return [...new Set(targets.filter(node=>range.intersectsNode(node)).map(node=>node.dataset.wordControlId!))];
+    return [...new Set(targets.filter(node=>range.intersectsNode(node)).flatMap(node=>node.dataset.wordControlId ?? []))];
   }
 
   function isWordPageField(field: Fields): boolean {
@@ -74,7 +74,7 @@ export function createWordFieldController(context: WordEditingContext, layout: F
           newParagraphId: newWordParagraphId(), followNextStyle: true }
       : undefined;
     const place = (contents: Fields) => split ? { kind: 'document.batch', commands: [split, contents] } : contents;
-    const result = await settleWordPagination(request, initial, rebuild ? contentsRows : new Set(),
+    const result = await settleWordPagination(request, initial, rebuild ? contentsRows : new Set<string>(),
       rebuild ? [] : affectedFields.map(field => text(field.id)), async candidate => {
         const reply = await context.read({ view: 'word-field-layout', viewId:pagination.reports.viewId,command: place(candidate) });
         if (context.lifetime.aborted || reply.document.revision !== revision || context.document?.revision !== revision || !wordEditable()) {
@@ -164,7 +164,7 @@ export function createWordFieldController(context: WordEditingContext, layout: F
       const response = await context.read({ view: 'word-referenced-document', ...source });
       return measure(obj(response.content.word), false);
     },
-    refresh(ids?: string[]): Fields {
+    refresh(ids?: string[]) {
       return {
         kind: 'word.refreshFields',
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,

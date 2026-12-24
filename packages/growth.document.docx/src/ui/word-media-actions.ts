@@ -47,7 +47,8 @@ export function wordMediaActions(context: WordEditingContext, tools: OfficeTools
         },
         save:(plan,finish)=>{
           const title=local(['另存压缩副本','Save compressed copy']);
-          const name=context.document!.name.replace(/\.do[ct][xm]$/iu,'')+local(['-压缩','-compressed'])+'.docx';
+          if(!context.document)return;
+          const name=context.document.name.replace(/\.do[ct][xm]$/iu,'')+local(['-压缩','-compressed'])+'.docx';
           let saved:string|undefined;
           openPathPicker(app,{workspace:scope.workspace,title,kind:'save',name,path:context.document?.path,accept:app.tr('save'),
             confirm:async([path])=>{
@@ -158,7 +159,9 @@ export function wordMediaActions(context: WordEditingContext, tools: OfficeTools
         previous=paragraphId;
         return command;
       });
-      const end=commands.at(-1)!.text.length;
+      const last=commands.at(-1);
+      if (!last) return;
+      const end=last.text.length;
       await context.write({command:{kind:'document.batch',commands}},{after:wordParagraphSelection(previous,end,end)});
     };
     else if(!locked && !picture && selected)insert=async value=>{

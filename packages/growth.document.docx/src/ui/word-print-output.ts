@@ -1,3 +1,4 @@
+import { cloneWordElement } from './word-dom.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import type { PrintDeviceSettings, PrintedPage } from '@mokrew/contracts/document-engine';
@@ -15,7 +16,7 @@ function prepareDestinations(output: HTMLElement) {
     target.id=id;
   }
   for(const a of output.querySelectorAll<HTMLAnchorElement>('a[href^="#print-word-"]')){
-    const target=ids.get(a.getAttribute('href')!.slice(1));
+    const target=ids.get(a.getAttribute('href')?.slice(1) ?? '');
     if(target)a.setAttribute('href','#'+target);
     else a.removeAttribute('href');
   }
@@ -31,8 +32,9 @@ export function printWordPagesWithSettings(name: string, pages: readonly Printab
 }
 
 async function wordPrintPdfSource(name: string, pages: readonly (PrintablePage & PrintedPage)[], signal: AbortSignal) {
-  if (!window.mokrew?.wordPrintPdf || !pages.length) throw new Error('Word PDF output is unavailable.');
-  const bytes = await withPrintPages(name, pages, signal, () => window.mokrew!.wordPrintPdf(), 'word', prepareDestinations);
+  const client=window.mokrew;
+  if (!client?.wordPrintPdf || !pages.length) throw new Error('Word PDF output is unavailable.');
+  const bytes = await withPrintPages(name, pages, signal, () => client.wordPrintPdf(), 'word', prepareDestinations);
   signal.throwIfAborted();
   const base64 = await printPdfBase64(bytes);
   const plan = pages.map(({ label, width, height }) => ({ label, width, height }));
@@ -84,7 +86,7 @@ async function prepareWordPdfPictures(pages:readonly (PrintablePage & PrintedPag
   for(const page of pages){
     const images=Array.from(page.node.querySelectorAll('img'));
     if(!images.length){output.push(page);continue}
-    const node=page.node.cloneNode(true) as HTMLElement;
+    const node=cloneWordElement(page.node, HTMLElement, true);
     const copies=node.querySelectorAll('img');
     for(const [index,image] of images.entries()){
       if(image.hidden||!image.offsetWidth||!image.offsetHeight||image.src.startsWith('data:image/svg+xml'))continue;
