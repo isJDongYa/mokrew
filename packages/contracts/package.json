@@ -134,6 +134,7 @@
       "types": "./src/file-observation.ts",
       "default": "./dist/file-observation.js"
     },
+    "./action-results": { "types": "./src/action-results.ts", "default": "./dist/action-results.js" },
     "./json-values": {
       "types": "./src/json-values.ts",
       "default": "./dist/json-values.js"

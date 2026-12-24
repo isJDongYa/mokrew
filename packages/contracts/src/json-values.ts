@@ -11,7 +11,7 @@ export function decodeJson<T>(text: string, decode: (value: unknown) => T): T {
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
 // Growth invocation accepts arbitrary JSON, including lists and primitives.
-function jsonValue(value: unknown): value is JsonValue {
+export function isJsonValue(value: unknown): value is JsonValue {
   const pending=[value];
   while(pending.length) {
     const next=pending.pop();
@@ -26,7 +26,7 @@ function jsonValue(value: unknown): value is JsonValue {
 
 export function parseJson(text:string): JsonValue {
   const value:unknown=JSON.parse(text);
-  if(!jsonValue(value))throw new TypeError('Invalid JSON value');
+  if(!isJsonValue(value))throw new TypeError('Invalid JSON value');
   return value;
 }
 
