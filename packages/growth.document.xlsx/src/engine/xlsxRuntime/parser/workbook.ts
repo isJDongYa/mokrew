@@ -26,7 +26,7 @@ export function parseXlsxWorkbookAst(resources: Map<string, Uint8Array>, filePat
   return bindWorkbook(resources, filePath, options, authoredParts);
 }
 
-export function bindXlsxSourceChanges(previous: Record<string, any>, draft: Record<string, any>, filePath: string, options: Record<string, any>) {
+export function bindXlsxSourceChanges(previous: import('../spreadsheet/spreadsheetTypes.js').SpreadsheetSnapshot, draft: Record<string, any>, filePath: string, options: Record<string, any>) {
   if (!draft.changedParts.length) return previous;
   return bindWorkbook(draft.entries, filePath, options, draft.xmlParts, previous, draft.changedParts);
 }

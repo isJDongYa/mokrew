@@ -80,7 +80,7 @@ interface Sheet { id: string; name: string; sheetId?: number; state?: string; ki
 interface WorkbookAst {
   metadataCatalog?: {richValues?:unknown};
   columnDigitWidth: number;
-  conditionalStyles: readonly unknown[];
+  conditionalStyles: readonly ReturnType<typeof import('../spreadsheet/styles.js').resolveXlsxDifferentialFormat>[];
   sharedStrings?: { text?: string; kind?: string; phoneticRuns?: readonly {text:string}[] }[];
   textResources?: import('../spreadsheet/styles.js').StyleResources;
   workbook: import('../spreadsheet/calculationTypes.js').CalendarWorkbook & {
@@ -717,7 +717,11 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     return {number,count,header:sections(header,'header'),footer:sections(footer,'footer')};
   }
   if (request.view === 'filter-values') return xlsxFilterChoices(ast.worksheets.get(String(request.sheet)) as NonNullable<ReturnType<typeof ast.worksheets.get>> & Parameters<typeof xlsxFilterChoices>[0],request.columnId as number,
-    ast.sharedStrings ?? [],ast.conditionalStyles,(row: number,column: number) => view.byIndex.get(row)?.cells.find(cell=>cell.column===column),
+    ast.sharedStrings ?? [],ast.conditionalStyles,(row, column) => {
+      const cell = view.byIndex.get(row)?.cells.find(cell=>cell.column===column);
+      const format = cell?.style?.numberFormat;
+      return cell && {value:String(cell.value ?? ''),style:{numberFormat:typeof format === 'string' ? format : undefined}};
+    },
     ast.workbook.properties.dateSystem, request.tableId as string,ast as typeof ast & Parameters<typeof xlsxFilterChoices>[7]);
   if (request.view === 'selection-summary') {
     const manual=manualCalculationPending(ast,ast.workbook.calculation,view.outline.id);

@@ -112,7 +112,8 @@ export interface OfficeWordChartSeries {
   bubbleSizeFormula?: string;
   categories: Array<string | {index: number; value: string}>;
   categoryLevels?: (string | {index: number; value: number | string})[][];
-  pointColors?: readonly unknown[] | Record<string, string>;
+  pointColors?: readonly unknown[] | Record<string, string>
+    | Record<string, {fillColor?: string; lineColor?: string; shadow?: boolean}>;
   values?: Array<number | {index: number; value: number}>;
   xValues?: (number | string)[];
   yValues?: (number | string)[];

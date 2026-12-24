@@ -1,4 +1,4 @@
-import type { SpreadsheetEdit, XlsxCellFormulaModel, XlsxGridAxisMutationEdit, XlsxWorksheetModel } from './spreadsheetTypes.js';
+import type { XlsxGridAxisMutationEdit, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode, XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
 import { controlChoice } from '../compatibility/controlHosts.js';
 import { moveXlsxBoundObject, rebaseXlsxFormControls } from './worksheetFormControls.js';
@@ -107,7 +107,7 @@ export function applyXlsxGridAxisMutationEdit(entries: Map<string, Uint8Array>, 
 function assertReorderScope(model: XlsxWorksheetModel,edit: XlsxGridAxisMutationEdit) {
     const first = Math.min(edit.start,edit.before!);
     const last = Math.max(edit.start + edit.count,edit.before!) - 1;
-    const intersects = (range: string) => {
+    const intersects = (range: string | ReturnType<typeof parseXlsxCellRangeReference>) => {
         const bounds = typeof range === 'string' ? parseXlsxCellRangeReference(range) : range;
         // Reordering shifts the intervening strip. An overwrite touches
         // only the source and the full destination, including its last row.
@@ -130,7 +130,7 @@ function assertReorderScope(model: XlsxWorksheetModel,edit: XlsxGridAxisMutation
     if (model.autoFilter?.reference && intersects(model.autoFilter.reference) || model.tables.some(table => !translatedAxisRange(table.range,edit as Parameters<typeof translatedAxisRange>[1])))
         throw new Error('重排范围包含筛选区域或结构化表格。');
     if (model.mergedRanges.some(range => intersects(range.reference))
-        || model.cells.some(cell => (cell.formula as { range?: boolean })?.range && intersects((cell.formula as XlsxCellFormulaModel & { range: any }).range)))
+        || model.cells.some(cell => cell.formula && 'range' in cell.formula && cell.formula.range && intersects(cell.formula.range)))
         throw new Error('重排范围包含合并单元格或公式组。');
 }
 
@@ -745,11 +745,11 @@ export function rewriteDrawingAnchors(entries: Map<string, Uint8Array>, model: X
         writeXlsxPartTree(entries, part, xml);
     }
 }
-export function rewriteTableAxisParts(entries: Map<string, Uint8Array>, model: XlsxWorksheetModel, namespace: string, edit: SpreadsheetEdit) {
+export function rewriteTableAxisParts(entries: Map<string, Uint8Array>, model: XlsxWorksheetModel, namespace: string, edit: XlsxGridAxisMutationEdit) {
     for (const table of model.tables) {
         if (edit.orthogonal && translatedAxisRange(table.range,edit as Parameters<typeof translatedAxisRange>[1]) === table.range) continue;
         const before = parseXlsxCellRangeReference(table.range);
-        const after = transformAnchorReference(table.range, edit as XlsxGridAxisMutationEdit);
+        const after = transformAnchorReference(table.range, edit);
         if (!after || before.reference === after.reference) continue;
         const xml = readXlsxPartTree(entries, table.partPath);
         const root = xml.children.find(node => node.kind === 'element')!;
@@ -758,8 +758,8 @@ export function rewriteTableAxisParts(entries: Map<string, Uint8Array>, model: X
         if (edit.axis === 'column') {
             const nodes = childOoxmlElements(columns, namespace, 'tableColumn');
             if (edit.mutation === 'insert' && edit.start > before.start.column && edit.start <= before.end.column) {
-                let cursor = Math.max(0, ...table.columns.map((column: Record<string, any>) => column.id));
-                const names = new Set(table.columns.map((column: Record<string, any>) => column.name.toLocaleLowerCase()));
+                let cursor = Math.max(0, ...table.columns.map((column) => column.id));
+                const names = new Set(table.columns.map((column) => column.name.toLocaleLowerCase()));
                 const position = columns.children.indexOf(nodes[edit.start - before.start.column]!);
                 for (let offset = 0; offset < edit.count; offset++) {
                     let counter = edit.start + offset - after.start.column + 1;
@@ -784,14 +784,14 @@ export function rewriteTableAxisParts(entries: Map<string, Uint8Array>, model: X
             setOoxmlAttribute(columns, ooxmlName('', 'count', ''), String(childOoxmlElements(columns, namespace, 'tableColumn').length));
         }
         setOoxmlAttribute(root, ooxmlName('', 'ref', ''), after.reference);
-        rewriteWorksheetFilterAnchors(root, namespace, edit as XlsxGridAxisMutationEdit);
+        rewriteWorksheetFilterAnchors(root, namespace, edit);
         writeXlsxPartTree(entries, table.partPath, xml);
         for (const {cell, name} of headers) applyXlsxWorksheetTypedCellEdit(entries, {
             sheetId: edit.sheetId, cell, content: { kind: 'inlineString', value: { kind: 'plain', text: name } },
         });
     }
 }
-function rewriteCrossPartFormulaReferences(entries: Map<string, Uint8Array>, workbook: ReturnType<typeof parseXlsxWorkbookModel>, sheet: Record<string, any>, spreadsheetNamespace: string, edit: XlsxGridAxisMutationEdit): void {
+function rewriteCrossPartFormulaReferences(entries: Map<string, Uint8Array>, workbook: ReturnType<typeof parseXlsxWorkbookModel>, sheet: ReturnType<typeof parseXlsxWorkbookModel>['sheets'][number], spreadsheetNamespace: string, edit: XlsxGridAxisMutationEdit): void {
     const targetSheetIndex = workbook.sheets.indexOf(sheet as typeof workbook.sheets[number]);
     const owners = relatedFormulaOwners(entries, new Map(workbook.sheets.map((item) => [item.partPath,item.name])));
     const {mutation,range} = referenceTransform(edit);

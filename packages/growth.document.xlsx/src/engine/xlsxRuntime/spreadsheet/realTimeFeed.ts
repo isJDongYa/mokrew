@@ -1,3 +1,4 @@
+import {isList} from './array.js';
 import { offlineFormulaSources } from './offlineFormulaSources.js';
 
 export type RtdScalar = number | boolean | string | null;
@@ -6,9 +7,12 @@ export type RtdReader = (program: string, server: string, topics: RtdScalar[]) =
 const maxFeedLength = 262_144;
 const maxTopicCount = 253;
 
-function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Invalid real-time feed record');
-  return value as Record<string, unknown>;
+function isRecord(value: unknown): value is Record<string,unknown> {
+  return !!value && typeof value === 'object' && !isList(value);
+}
+function record(value: unknown) {
+  if (!isRecord(value)) throw new TypeError('Invalid real-time feed record');
+  return value;
 }
 
 function scalar(value: unknown): value is RtdScalar {
@@ -18,21 +22,22 @@ function scalar(value: unknown): value is RtdScalar {
 
 function feedValue(value: unknown): value is RtdValue {
   if (scalar(value)) return true;
-  if (!Array.isArray(value) || !Array.isArray(value[0])) return false;
+  if (!isList(value) || !isList(value[0])) return false;
   const width = value[0].length;
   return width > 0 && width * value.length <= 10_000
-    && value.every(row => Array.isArray(row) && row.length === width && row.every(scalar));
+    && value.every(row => isList(row) && row.length === width && row.every(scalar));
 }
 
 export function readXlsxRtdFeed(input: unknown): RtdReader {
   if (typeof input !== 'string' || input.length > maxFeedLength) throw new RangeError('The real-time feed must be a JSON file up to 256 KiB');
-  const { program, server = '', topics } = record(JSON.parse(input));
+  const payload: unknown = JSON.parse(input);
+  const { program, server = '', topics } = record(payload);
   if (typeof program !== 'string' || !program.trim() || program.length > 255 || typeof server !== 'string' || server.length > 255
-      || !Array.isArray(topics) || !topics.length || topics.length > 1_000) throw new TypeError('Invalid real-time feed program, server or topics');
+      || !isList(topics) || !topics.length || topics.length > 1_000) throw new TypeError('Invalid real-time feed program, server or topics');
   const values = new Map<string, RtdValue>();
   for (const item of topics) {
     const { arguments: args, value } = record(item);
-    if (!Array.isArray(args) || !args.length || args.length > maxTopicCount || !args.every(scalar) || !feedValue(value)) {
+    if (!isList(args) || !args.length || args.length > maxTopicCount || !args.every(scalar) || !feedValue(value)) {
       throw new TypeError('Invalid real-time feed topic arguments or value');
     }
     const key = JSON.stringify(args);

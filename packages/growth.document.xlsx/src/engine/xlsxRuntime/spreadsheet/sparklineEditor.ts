@@ -1,5 +1,5 @@
 import type {
-  SpreadsheetEdit, XlsxDeleteSparklineGroupEdit, XlsxSetSparklineGroupEdit, XlsxSparklineColor,
+  XlsxSparklineType, XlsxDeleteSparklineGroupEdit, XlsxSetSparklineGroupEdit, XlsxSparklineColor,
   XlsxSparklineColorRole,
 } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -18,7 +18,7 @@ const COLOR_ELEMENTS: Readonly<Record<XlsxSparklineColorRole, string>> = Object.
     series: 'colorSeries', negative: 'colorNegative', axis: 'colorAxis', markers: 'colorMarkers',
     first: 'colorFirst', last: 'colorLast', high: 'colorHigh', low: 'colorLow',
 });
-export function applyXlsxInsertSparklineEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxInsertSparklineEdit(entries: Map<string, Uint8Array>, edit: {sheetId:string; source:string; destination:string; type:XlsxSparklineType}) {
     const context = resolveContext(entries, edit.sheetId);
     const input = typeof edit.source === 'string' && sheetRange(edit.source.trim().replace(/^=/u, ''));
     const destination = typeof edit.destination === 'string' && sheetRange(edit.destination.trim());
@@ -51,7 +51,7 @@ export function applyXlsxInsertSparklineEdit(entries: Map<string, Uint8Array>, e
     return applyXlsxSetSparklineGroupEdit(entries, { sheetId:edit.sheetId, type:edit.type, sparklines });
 }
 
-export function applyXlsxSetSparklineTypeEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxSetSparklineTypeEdit(entries: Map<string, Uint8Array>, edit: {sheetId:string; groupId:string; type:XlsxSparklineType}) {
     if (!['line','column','stacked'].includes(edit.type)) throw new TypeError('Invalid XLSX sparkline type');
     const { model, sheet, spreadsheetNamespace } = resolveContext(entries, edit.sheetId);
     const selected = model.sparklineGroups.find(group => group.id === edit.groupId);

@@ -78,7 +78,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   for(const owner of [model,...(model.customViews??[])]) {
     const filter=owner.autoFilter;
     const rich=filter?.columns.some((column:{criteria?:{kind:string}})=>column.criteria?.kind==='rich');
-    const sort=(owner as typeof owner & { sortState: any }).sortState;
+    const sort='sortState' in owner ? owner.sortState : undefined;
     const areas=[...(rich || filter?.sortState?.richConditions?.length ? [filter!.reference]:[]),
       ...(sort?.richConditions?.length ? [sort.reference]:[])];
     if(areas.some(reference=>!reference || affects(shift,parseXlsxCellRangeReference(reference))))
@@ -89,7 +89,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
     throw new Error('移位区域包含合并单元格或结构化表格。');
   }
   for (const cell of model.cells) {
-    if ((cell.formula as { range?: boolean })?.range && affects(shift,(cell.formula as { range: any }).range)) throw new Error('移位区域包含共享或数组公式区域。');
+    if (cell.formula && 'range' in cell.formula && cell.formula.range && affects(shift,cell.formula.range)) throw new Error('移位区域包含共享或数组公式区域。');
   }
   const ns = inspectXlsxPackage(entries).profile.spreadsheetml;
   shiftVolatileDependencies(entries,workbook,sheet,shift);

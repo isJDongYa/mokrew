@@ -30,7 +30,7 @@ export type CalculationSheet = Pick<XlsxWorksheetModel,'partPath'|'protection'|'
         alignment?:{horizontal?:string}; numberFormat?:{code?:string}}}>;
     tables?:readonly (Omit<import('./formulaAreas.js').ReferenceTable,'columns'> & {
         id:string; numericId:number; columns:readonly {id:number;name:string}[];
-        filter?:{reference:string;columns:readonly {columnId:number;criteria?:unknown}[]};
+        filter?:{reference:string;columns:readonly {columnId:number;criteria?:import('./spreadsheetTypes.js').XlsxFilterCriteria}[]};
     })[];
     cells:readonly CalculationCell[];
     columnRanges:readonly Pick<XlsxWorksheetModel['columnRanges'][number],'min'|'max'|'width'|'styleIndex'>[];

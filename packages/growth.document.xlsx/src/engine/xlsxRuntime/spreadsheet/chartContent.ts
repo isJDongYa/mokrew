@@ -416,7 +416,7 @@ function parseChartSeries(element: OoxmlXmlElement): OfficeWordChartSeries {
         ...chartColors(element),
         pointColors:Object.fromEntries(childElements(element,'dPt').map(n=>{
             const source=descendants(n,'sourcePoint').find(item=>item.name.namespaceUri==='urn:mokrew:xlsx:source-point:1');
-            return [integerValue(source)??integerValue(firstChild(n,'idx')),chartColors(n)];
+            return [String(integerValue(source)??integerValue(firstChild(n,'idx'))),chartColors(n)] as const;
         })),
         index: integerValue(firstChild(element, 'idx')) ?? 0,
         order: integerValue(firstChild(element, 'order')) ?? 0,

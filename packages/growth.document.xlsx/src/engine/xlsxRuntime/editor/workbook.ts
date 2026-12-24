@@ -64,15 +64,18 @@ export function applyXlsxWorkbookAstCommand(ast: SpreadsheetSnapshot, command: S
       throw new Error('需要完整加载筛选区域后重新应用。');
     if(!sort&&['dynamic','top10'].includes(command.criteria?.kind))
       throw Object.assign(new Error('需要完整加载区域后应用排名或动态筛选。'),{code:'XLSX_GRID_NEEDS_FULL_LOAD'});
-    const edit: SpreadsheetEdit=sort ? command : normalizeXlsxFilterColumn(reapply?
-      {...command,criteria:sheet.autoFilter.columns[0].criteria}:command,sheet);
-    const autoFilter=sort ? sheet.autoFilter : !edit.criteria ? undefined : updateXlsxFilterColumn(sheet.autoFilter,edit,sheet.id);
+    const normalized = sort ? undefined : normalizeXlsxFilterColumn({
+      columnId:command.columnId,reference:command.reference,
+      criteria:reapply?sheet.autoFilter.columns[0].criteria:command.criteria
+    },sheet);
+    const edit=normalized ?? command;
+    const autoFilter=sort ? sheet.autoFilter : !normalized?.criteria ? undefined : updateXlsxFilterColumn(sheet.autoFilter,normalized,sheet.id);
     if(!sort && !reapply && sheet.autoFilter===autoFilter) return {ast,changed:false,changedNodeIds:[],structuralChanges:[]};
     const pages=sort ? sortPagedRecords(sheet.pages,edit as Parameters<typeof sortPagedRecords>[1],options.signal) : filterPagedRecords(sheet.pages,edit as Parameters<typeof filterPagedRecords>[1],options.signal);
     if(pages===sheet.pages) return {ast,changed:false,changedNodeIds:[],structuralChanges:[]};
     const nodeId=sheet.meta.nodeId;
     return {changed:true,ast:updatePagedWorksheet(ast,{...sheet,autoFilter},pages,[nodeId]),changedNodeIds:[nodeId],
-      structuralChanges:[{kind:'property',nodeId,property:sort?'rowOrder':'autoFilter',range:edit.reference??edit.range}],
+      structuralChanges:[{kind:'property',nodeId,property:sort?'rowOrder':'autoFilter',range:edit.reference??command.range}],
       inverse:{kind:'xlsx.internal.restore',commandKind:command.kind}};
   }
   if (ast.paged && command.kind==='sheet.insertRows' && independentPages(ast)) {
@@ -255,10 +258,10 @@ export function applyXlsxWorkbookAstCommand(ast: SpreadsheetSnapshot, command: S
     const pending=prior.unattributed.size,excluded=prior.excluded.size;
     if(pending){
       for(const table of [undefined,...source.tables]){
-        const filter=table?table.filter:source.autoFilter;
+        const filter: import('../spreadsheet/spreadsheetTypes.js').XlsxAutoFilterModel | undefined=table?table.filter:source.autoFilter;
         if(!filter?.reference)continue;
         const range=parseXlsxCellRangeReference(filter.reference);
-        const keys=new Set(filter.columns.filter((c: Record<string, any>)=>c.criteria).map((c: Record<string, any>)=>range.start.column+c.columnId));
+        const keys=new Set(filter.columns.filter(c=>c.criteria).map(c=>range.start.column+c.columnId));
         const touched=new Set(results.filter(({reference:r})=>prior.unattributed.has(r.row)&&
           r.row>range.start.row&&r.row<=range.end.row&&keys.has(r.column)).map(p=>p.reference.row));
         if(touched.size)prior=previousTableFilterVisibility({...source,filterVisibility:prior},table,
@@ -1129,17 +1132,18 @@ function applyRowPropertiesMutation(ast: SpreadsheetSnapshot, command: Spreadshe
   const sheet = ast.workbook.sheets.find(({ id }) => id === command.sheetId);
   const worksheet = ast.worksheets.get(command.sheetId);
   if (!sheet || !worksheet) throw new Error(`XLSX worksheet was not found: ${command.sheetId}`);
-  const previous = worksheet.rows.find(({ index }: { index: number }) => index === command.row);
-  const base = previous ?? defaultWorksheetRow(sheet.id, command.row);
+  type Row = import('../spreadsheet/spreadsheetTypes.js').XlsxWorksheetRowModel & {declaredCustomHeight?:boolean};
+  const previous: Row | undefined = worksheet.rows.find(({ index }: { index: number }) => index === command.row);
+  const base: Row = previous ?? defaultWorksheetRow(sheet.id, command.row);
   const visibility = command.hidden !== undefined && (worksheet.autoFilter || worksheet.filterVisibility || worksheet.tables.some((table: any[])=>table.filter))
     ? xlsxFilterVisibility(worksheet) : undefined;
   const nextRow = { ...base };
-  if (base.dyDescent !== undefined) nextRow.customHeight = base.declaredCustomHeight;
-  for (const field of ['styleIndex', 'height', 'dyDescent']) {
+  if (base.dyDescent !== undefined) nextRow.customHeight = base.declaredCustomHeight ?? false;
+  for (const field of ['styleIndex', 'height', 'dyDescent'] as const) {
     if (command[field] === null) delete nextRow[field];
     else if (command[field] !== undefined) nextRow[field] = command[field];
   }
-  for (const field of ['customFormat', 'hidden', 'customHeight', 'collapsed', 'thickTop', 'thickBottom', 'phonetic']) {
+  for (const field of ['customFormat', 'hidden', 'customHeight', 'collapsed', 'thickTop', 'thickBottom', 'phonetic'] as const) {
     if (command[field] === null) nextRow[field] = false;
     else if (command[field] !== undefined) nextRow[field] = command[field];
   }
@@ -1154,7 +1158,7 @@ function applyRowPropertiesMutation(ast: SpreadsheetSnapshot, command: Spreadshe
   let filterVisibility = worksheet.filterVisibility;
   let manualChanged = false;
   if (visibility) {
-    const edit = editXlsxManualRowVisibility(worksheet, command, visibility, ast.sharedStrings, ast.conditionalStyles,xlsxCalendarSystem(ast.workbook));
+    const edit = editXlsxManualRowVisibility(worksheet, {row:command.row,hidden:command.hidden}, visibility, ast.sharedStrings, ast.conditionalStyles,xlsxCalendarSystem(ast.workbook));
     filterVisibility = edit.visibility;
     manualChanged = edit.changed;
     nextRow.hidden = filterVisibility.manual.has(command.row) || filterVisibility.excluded.has(command.row);
@@ -1252,7 +1256,7 @@ function applyFilterColumnMutation(ast: SpreadsheetSnapshot, command: Spreadshee
   const refreshed=reapply?refreshedFilter(sheet,previousFilter,command.criteria.asOf,dateSystem,strict):undefined;
   const edit: SpreadsheetEdit = reapply ? {reference:previousFilter.reference,thresholds:refreshed!.changes} :
     refreshVisibility ? {reference:sheet.autoFilter.reference} :
-    replacing ? normalizeXlsxAutoFilter(command.filter,sheetId,dateSystem,strict) : normalizeXlsxFilterColumn(command,sheet);
+    replacing ? normalizeXlsxAutoFilter(command.filter,sheetId,dateSystem,strict) : normalizeXlsxFilterColumn({columnId:command.columnId,reference:command.reference,criteria:command.criteria},sheet);
   if(edit.criteria?.kind==='top10'||edit.criteria?.kind==='dynamic'){
     // Calculate against all data rows, including rows hidden by another
     // column. Cached thresholds supplied by a client are never authoritative.
@@ -1268,7 +1272,7 @@ function applyFilterColumnMutation(ast: SpreadsheetSnapshot, command: Spreadshee
       throw new Error('XLSX cannot replace rich filter or sort settings with ordinary criteria');
   }
   const nextFilter = reapply ? refreshed!.filter : refreshVisibility ? previousFilter : replacing ? edit.replacement ?? undefined :
-    updateXlsxFilterColumn(previousFilter,edit,table?.id ?? sheetId);
+    updateXlsxFilterColumn(previousFilter,{reference:edit.reference,columnId:edit.columnId,criteria:edit.criteria},table?.id ?? sheetId);
   if (!refreshVisibility && !reapply && nextFilter===previousFilter) return Object.freeze({...noChange(ast),validateMaterialization:true});
   const autoFilter = table ? sheet.autoFilter : nextFilter;
   const tables = table ? Object.freeze(sheet.tables.map((item: any)=>item===table ? Object.freeze({...item,filter:nextFilter}) : item)) : sheet.tables;

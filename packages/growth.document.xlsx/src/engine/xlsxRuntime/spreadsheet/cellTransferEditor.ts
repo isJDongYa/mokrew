@@ -25,14 +25,15 @@ import { applyXlsxDeleteDataValidationEdit, applyXlsxSetDataValidationEdit, } fr
 import { applyXlsxDeleteConditionalFormattingRuleEdit, applyXlsxSetConditionalFormattingRuleEdit, } from './conditionalFormattingEditor.js';
 import { applyXlsxDeleteSparklineGroupEdit, applyXlsxSetSparklineGroupEdit, } from './sparklineEditor.js';
 /** Copies one cell with explicit paste semantics and metadataType propagation. */
-export function applyXlsxCopyCellEdit(entries: Map<string, Uint8Array>, edit: XlsxCopyCellEdit, options: Record<string, any> = {}): readonly string[] {
+type TransferOptions = {deferRangeRules?:boolean; deferConditionalFormatting?:boolean};
+export function applyXlsxCopyCellEdit(entries: Map<string, Uint8Array>, edit: XlsxCopyCellEdit, options: TransferOptions = {}): readonly string[] {
     return applyXlsxCellTransfer(entries, { ...edit, kind: 'copy' }, options);
 }
 /** Moves one complete cell; metadata follows the cell and is removed at source. */
-export function applyXlsxMoveCellEdit(entries: Map<string, Uint8Array>, edit: XlsxMoveCellEdit, options: Record<string, any> = {}): readonly string[] {
+export function applyXlsxMoveCellEdit(entries: Map<string, Uint8Array>, edit: XlsxMoveCellEdit, options: TransferOptions = {}): readonly string[] {
     return applyXlsxCellTransfer(entries, { ...edit, kind: 'move' }, options);
 }
-function applyXlsxCellTransfer(entries: Map<string, Uint8Array>, edit: XlsxCellTransfer, options: Record<string, any> = {}): readonly string[] {
+function applyXlsxCellTransfer(entries: Map<string, Uint8Array>, edit: XlsxCellTransfer, options: TransferOptions = {}): readonly string[] {
     const before = snapshotXlsxPartState(entries);
     validateTransfer(edit);
     if (edit.sourceSheetId === edit.destinationSheetId && edit.sourceCell === edit.destinationCell) {
@@ -118,7 +119,7 @@ function applyXlsxCellTransfer(entries: Map<string, Uint8Array>, edit: XlsxCellT
 }
 function retainTransferredNamespaces(source: WorksheetXmlContext, reference: XlsxCellReference, destination: WorksheetXmlContext, destinationRow: OoxmlXmlElement, destinationCell: OoxmlXmlElement) {
     const row = resolveXlsxRows(source.sheetData, source.root.name.namespaceUri).find(item => item.index === reference.row)?.element;
-    const partBindings = (ancestors: any[]) => new Map(ancestors.flatMap((owner: OoxmlXmlElement) => owner?.attributes
+    const partBindings = (ancestors: readonly (OoxmlXmlElement | undefined)[]) => new Map(ancestors.flatMap((owner) => owner?.attributes
         .filter(attribute => attribute.name.namespaceUri === OOXML_NAMESPACE.xmlns && attribute.name.prefix === 'xmlns')
         .map(attribute => [attribute.name.localName, attribute.value]) ?? []));
     const sourceBindings = partBindings([source.root,source.sheetData,row]);
@@ -416,13 +417,15 @@ function createTranslatedConditionalFormattingRule(entries: Map<string, Uint8Arr
     applyXlsxSetConditionalFormattingRuleEdit(entries, conditionalFormattingTransfer(source, sheetId, [destinationCell], null, priority),
         undefined, undefined, {sheetId: sourceSheetId, rule: source});
 }
-export function conditionalFormattingTransfer(model: XlsxConditionalFormattingRuleModel, sheetId: string, ranges: readonly any[], ruleId: string | null = model.id, priority = model.priority) {
+export function conditionalFormattingTransfer(model: XlsxConditionalFormattingRuleModel, sheetId: string, ranges: readonly string[], ruleId: string | null = model.id, priority = model.priority) {
     if (!model.type)
         throw new Error(`XLSX conditional formatting rule has no transferable type: ${model.id}`);
     // Relative formulas belong to the first sqref, not to the chosen source
     // cell. The anchor can change on both a clipped copy and a split move.
     const anchor = parseXlsxCellRangeReference(model.ranges[0]!).start;
-    const destination = parseXlsxCellRangeReference(ranges[0]).start;
+    const first = ranges[0];
+    if (!first) throw new Error('XLSX conditional formatting requires a destination range');
+    const destination = parseXlsxCellRangeReference(first).start;
     const rowDelta = destination.row - anchor.row;
     const columnDelta = destination.column - anchor.column;
     return {

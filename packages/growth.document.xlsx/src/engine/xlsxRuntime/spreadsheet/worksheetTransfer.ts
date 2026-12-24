@@ -1,3 +1,4 @@
+import {isList} from './array.js';
 import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { posix as path } from 'node:path';
@@ -72,7 +73,8 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
   const ns=inspection.profile.spreadsheetml;
   const sourceDateSystem=ast.workbook.properties.dateSystem;
   const renames=new Map<string,string>();
-  if(Array.isArray(peers))for(const peer of peers){
+  if(isList(peers))for(const peer of peers){
+    if(!peer || typeof peer!=='object' || !('sheet' in peer) || !('name' in peer))continue;
     const sibling=ast.workbook.sheets.find(item=>item.id===peer?.sheet&&item.id!==sheet.id&&item.kind==='worksheet');
     if(sibling&&typeof peer.name==='string'&&peer.name)renames.set(sibling.name,peer.name);
   }

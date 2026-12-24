@@ -140,9 +140,10 @@ function applyColumnAttributes(root: OoxmlXmlElement, column: OoxmlXmlElement, e
 // (including local namespaces and extension metadata) when splitting runs.
 export function rewriteWorksheetColumns(root: OoxmlXmlElement, ns: string, edits: readonly XlsxWorksheetColumnPropertiesEdit[], coordinate:(index:number)=>number|undefined = index=>index) {
     const sections = childOoxmlElements(root, ns, 'cols');
-    if (!sections.length) return;
-    const output = new Map(sections.map(group => [group, [] as OoxmlXmlElement[]]));
-    const effective = new Array(MAX_XLSX_COLUMN + 1);
+    const firstSection = sections[0];
+    if (!firstSection) return;
+    const output = new Map<OoxmlXmlElement, OoxmlXmlElement[]>(sections.map(group => [group, []]));
+    const effective = new Array<{group:OoxmlXmlElement;column:OoxmlXmlElement} | undefined>(MAX_XLSX_COLUMN + 1);
     for (const group of sections) {
         for (const column of childOoxmlElements(group, ns, 'col')) {
             const min = Number(getOoxmlAttribute(column, undefined, 'min'));
@@ -157,16 +158,17 @@ export function rewriteWorksheetColumns(root: OoxmlXmlElement, ns: string, edits
         }
     }
     // Assign gaps to the preceding section before applying edits in any order.
-    const owners = new Array(MAX_XLSX_COLUMN + 1);
-    let owner = sections[0];
+    const owners = new Array<OoxmlXmlElement>(MAX_XLSX_COLUMN + 1);
+    let owner = firstSection;
     for (let i = 1; i <= MAX_XLSX_COLUMN; ++i) {
         owner = effective[i]?.group ?? owner;
         owners[i] = owner;
     }
     for (const edit of edits) {
         for (let i = edit.min; i <= edit.max; i++) {
-            const group = owners[i];
-            const column = effective[i] ? cloneOoxmlNode(effective[i].column)
+            const group = owners[i] ?? firstSection;
+            const current = effective[i];
+            const column = current ? cloneOoxmlNode(current.column)
                 : ooxmlElement(ooxmlName(group.name.prefix, 'col', ns));
             applyColumnAttributes(root, column, edit);
             effective[i] = {group, column};
@@ -180,8 +182,11 @@ export function rewriteWorksheetColumns(root: OoxmlXmlElement, ns: string, edits
         }
         const signature = columnSignature(slot.column);
         let max = index;
-        while (max < MAX_XLSX_COLUMN && effective[max+1]?.group === slot.group
-            && columnSignature(effective[max+1].column) === signature) max++;
+        while (max < MAX_XLSX_COLUMN) {
+            const next = effective[max+1];
+            if (next?.group !== slot.group || columnSignature(next.column) !== signature) break;
+            max++;
+        }
         const column = cloneOoxmlNode(slot.column);
         setOoxmlAttribute(column, ooxmlName('', 'min', ''), String(index));
         setOoxmlAttribute(column, ooxmlName('', 'max', ''), String(max));

@@ -2,7 +2,7 @@ import type {
   XlsxAutoFilterModel, XlsxDateGroupItem, XlsxFilterCriteria, XlsxIconSetType, XlsxSortConditionModel,
   XlsxSortStateModel,
 } from './spreadsheetTypes.js';
-import type { OoxmlXmlElement, XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellRangeReference } from './cellReference.js';
 import { xmlDateTime } from './xmlDateTime.js';
@@ -100,7 +100,7 @@ export function parseXlsxAutoFilter(element: OoxmlXmlElement | undefined, namesp
             } else if (criteriaElement.name.namespaceUri !== namespaceUri)
                 throw new Error('XLSX filterColumn criteria namespace is unsupported');
             else criteria = criteriaElement.name.localName === 'extLst'
-                ? readRichFilter(criteriaElement as Parameters<typeof readRichFilter>[0],parseCriteria) : parseCriteria(criteriaElement, namespaceUri);
+                ? readRichFilter(criteriaElement,parseCriteria) : parseCriteria(criteriaElement, namespaceUri);
         }
         return Object.freeze({
             id: `${stableId}:column:${columnId}`,
@@ -119,7 +119,7 @@ export function parseXlsxAutoFilter(element: OoxmlXmlElement | undefined, namesp
         ...(sortState ? { sortState } : {}),
     });
 }
-export function parseXlsxSortState(element: OoxmlXmlElement | undefined, namespaceUri: string, stableId: string, table: Record<string, any> | undefined = undefined): XlsxSortStateModel | undefined {
+export function parseXlsxSortState(element: OoxmlXmlElement | undefined, namespaceUri: string, stableId: string, table?: Parameters<typeof tableHeaderSortKey>[0]): XlsxSortStateModel | undefined {
     if (!element)
         return undefined;
     const rawReference = getOoxmlAttribute(element, '', 'ref');
@@ -153,10 +153,11 @@ export function parseXlsxSortState(element: OoxmlXmlElement | undefined, namespa
         let referenceKey = key;
         if (key.start.row<range.start.row || key.end.row>range.end.row ||
             key.start.column<range.start.column || key.end.column>range.end.column) {
-            referenceKey = (table && !columnSort && !rich && conditions.length === 1 &&
-                tableHeaderSortKey(table as Parameters<typeof tableHeaderSortKey>[0], range, key)) as XlsxCellRangeReference;
-            if (!referenceKey)
+            const headerKey = table && !columnSort && !rich && conditions.length === 1 &&
+                tableHeaderSortKey(table, range, key);
+            if (!headerKey)
                 throw new Error('XLSX sortCondition '+rawConditionReference+' is outside sortState '+reference);
+            referenceKey = headerKey;
         }
         const sortBy = enumAttribute(condition, 'sortBy', ['value', 'cellColor', 'fontColor', 'icon'], 'value', 'sortCondition');
         const extended=isExtended(condition);
@@ -167,7 +168,7 @@ export function parseXlsxSortState(element: OoxmlXmlElement | undefined, namespa
             validateIconId(iconSet ?? '3Arrows', iconId, 'sortCondition');
         const differentialFormatId = optionalUnsigned(condition, 'dxfId', 'sortCondition');
         const customList = getOoxmlAttribute(condition, '', 'customList');
-        const record: Record<string, any> = {
+        const record: { -readonly [K in keyof XlsxSortConditionModel]: XlsxSortConditionModel[K] } & {sourceReference?:string} = {
             id: `${stableId}:${rich?'rich-condition':'condition'}:${index}`,
             index,
             reference: referenceKey.reference,
@@ -193,7 +194,7 @@ export function parseXlsxSortState(element: OoxmlXmlElement | undefined, namespa
             record.extensionNamespace=x14;
             if(sortBy==='icon')record.noIcon=iconId===undefined||iconSet===undefined||iconSet==='NoIcons';
         }
-        return (rich ? richSortFields(condition as Parameters<typeof richSortFields>[0],key,columnSort,record as Parameters<typeof richSortFields>[3]) : Object.freeze(record)) as XlsxSortConditionModel;
+        return rich ? richSortFields(condition,key,columnSort,record) : Object.freeze(record);
     };
     const parsedConditions = conditions.map((condition,index)=>parseCondition(condition,index));
     const richConditions = extensionSeen ? richSortEntries(children.at(-1) as Parameters<typeof richSortEntries>[0]).map(({item},index)=>parseCondition(item,index,true)) : [];

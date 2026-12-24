@@ -173,9 +173,9 @@ export interface XlsxFilterColumnModel {
 
 export type XlsxFilterCriteria =
   | NonNullable<ReturnType<typeof import('./richFilterSort.js').readRichFilter>>
-  | Readonly<{ readonly kind: 'values'; readonly values: readonly (string | undefined)[]; readonly dateGroups: readonly XlsxDateGroupItem[]; readonly blank: boolean; readonly calendarType?: XlsxCalendarType }>
-  | Readonly<{ readonly kind: 'custom'; readonly and: boolean; readonly conditions: readonly Readonly<{ readonly operator: XlsxFilterOperator; readonly value?: string }>[] }>
-  | Readonly<{ readonly kind: 'dynamic'; readonly type: XlsxDynamicFilterType; readonly value?: number; readonly valueIso?: string; readonly maximumValueIso?: string }>
+  | Readonly<{ readonly kind: 'values'; readonly missingValues?: boolean; readonly values: readonly (string | undefined)[]; readonly dateGroups: readonly XlsxDateGroupItem[]; readonly blank: boolean; readonly calendarType?: XlsxCalendarType }>
+  | Readonly<{ readonly kind: 'custom'; readonly missingValues?: boolean; readonly and: boolean; readonly conditions: readonly Readonly<{ readonly operator: XlsxFilterOperator; readonly value?: string }>[] }>
+  | Readonly<{ readonly kind: 'dynamic'; readonly type: XlsxDynamicFilterType; readonly value?: number; readonly valueIso?: string; readonly maximumValue?: number; readonly maximumValueIso?: string }>
   | Readonly<{ readonly kind: 'color'; readonly differentialFormatId?: number; readonly cellColor: boolean }>
   | Readonly<{ readonly kind: 'icon'; readonly iconSet: XlsxIconSetType; readonly iconId?: number }>
   | Readonly<{ readonly kind: 'top10'; readonly top: boolean; readonly percent: boolean; readonly value: number; readonly filterValue?: number }>;

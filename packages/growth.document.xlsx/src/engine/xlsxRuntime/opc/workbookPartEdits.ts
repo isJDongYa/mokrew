@@ -100,7 +100,7 @@ function projectDomainEdits(entries: Map<string, Uint8Array>, ast: SpreadsheetSn
     if (edit.kind === 'sheet.setDataValidation') applyXlsxSetDataValidationEdit(entries, edit, uid);
     else applyXlsxDeleteDataValidationEdit(entries, edit);
   }
-  for (const [sheetId, edits] of Map.groupBy(ast.filterEdits, (edit: Record<string, any>) => edit.sheetId)) {
+  for (const [sheetId, edits] of Map.groupBy(ast.filterEdits, (edit: import('../spreadsheet/filterEditor.js').FilterPlan & {sheetId:string}) => edit.sheetId)) {
     applyXlsxAutoFilterColumnEdits(entries, sheetId, edits);
     const database = (edits.findLast((edit: Record<string, any>) => edit.database) as Record<string, any>)?.database;
     if (database) applyXlsxDefinedNameEdit(entries, { kind: 'setDefinedName', scopeSheetId: sheetId, ...database });

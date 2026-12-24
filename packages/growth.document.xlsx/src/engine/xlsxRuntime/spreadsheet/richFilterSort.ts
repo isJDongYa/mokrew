@@ -1,3 +1,4 @@
+import type { XlsxDateGroupItem, XlsxFilterOperator, XlsxSortConditionModel, XlsxRichValueScalar } from './spreadsheetTypes.js';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import type { XmlElement as Element } from './xmlMappedFields.js';
@@ -70,7 +71,7 @@ function bool(item:Element,field:string) {
   throw new Error('XLSX rich filter '+field+' is not a boolean');
 }
 
-type Parsed = {kind:string;conditions?:readonly object[];dateGroups?:readonly object[]};
+type Parsed = {kind:string;conditions?:readonly {operator:XlsxFilterOperator;value?:string}[];dateGroups?:readonly XlsxDateGroupItem[]};
 type ParseCriteria = (element:Element,namespace:string)=>Parsed | undefined;
 const attributes:Record<string,string[]>={
   filters:[],customFilters:['and'],filter:['key','val','blank','nodata'],customFilter:['key','val','operator'],
@@ -122,7 +123,7 @@ export function richSortEntries(list:Element) {
   return payloads(list,'richSortCondition');
 }
 type KeyRange = {start:{column:number;row:number};end:{column:number;row:number}};
-type SortKey = {sortBy:string;iconSet?:string;iconId?:number;differentialFormatId?:number;customList?:string};
+type SortKey = XlsxSortConditionModel;
 export function richSortFields(item:Element,range:KeyRange,columnSort:boolean,condition:SortKey) {
   checkAttributes(item,['descending','sortBy','ref','customList','dxfId','iconSet','iconId','richSortKey']);
   const {sortBy,iconSet,iconId,differentialFormatId,customList,...rest}=condition;
@@ -156,12 +157,12 @@ export function rebaseRichSort(state:Element,spreadsheet:string,transform:(ref:s
 }
 
 
-type RichEntry = {key:string;value:unknown};
+type RichEntry = {key:string;value:XlsxRichValueScalar};
 type RichRecord = {entries:readonly RichEntry[]};
-type FilterRule = {kind?:string;keyPath?:readonly string[];blank?:boolean;nodata?:boolean;value?:number|string;
-  operator?:string;type?:string;filterValue?:number;top?:boolean;maximumValue?:number};
+type FilterRule = Partial<XlsxDateGroupItem> & {kind?:string;keyPath?:readonly string[];blank?:boolean;nodata?:boolean;value?:number|string;
+  operator?:XlsxFilterOperator;type?:string;filterValue?:number;top?:boolean;maximumValue?:number};
 type RichCriteria = FilterRule & {family:string;conditions?:readonly FilterRule[];and?:boolean;hasExtensions?:boolean};
-type Test = (value:unknown)=>boolean|undefined;
+type Test = (value:number|string|boolean)=>boolean|undefined;
 const missing=Symbol('no-key');
 const unresolved=Symbol('unresolved-value');
 
