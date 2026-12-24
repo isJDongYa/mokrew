@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand } from './slide-command.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { slideTextWarps } from './slide-word-art.js';
 import { itemAt, object, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -24,8 +25,8 @@ const samples = [
   ['深灰色', 'Charcoal', '#334155', '#0F172A'],
 ] as const;
 
-export function slideStyleStrip(tools: OfficeTools, type: 'text' | 'shape', targets: Fields[],
-  apply: (style: Fields) => Fields | undefined) {
+export function slideStyleStrip(tools: OfficeTools<SlideCommand>, type: 'text' | 'shape', targets: Fields[],
+  apply: (style: Fields) => SlideCommand | undefined) {
   const text = type === 'text';
   const gallery = element('div', 'office-slide-style-strip');
   gallery.setAttribute('role', 'group');
@@ -57,7 +58,7 @@ export function slideStyleStrip(tools: OfficeTools, type: 'text' | 'shape', targ
   return gallery;
 }
 
-export function slideShapeThemeStrip(tools:OfficeTools, theme:Fields, apply:(style:Fields)=>Fields|undefined) {
+export function slideShapeThemeStrip(tools:OfficeTools<SlideCommand>, theme:Fields, apply:(style:Fields)=>SlideCommand|undefined) {
   const colors=object(theme.colors),mapping=object(theme.colorMap);
   const presets=Array.from({length:6},(_,i)=>{
     const scheme='accent'+(i+1);
@@ -101,7 +102,7 @@ const localIcons: readonly [Caption, string, string][] = [
   [['信封', 'Envelope'], 'mail', 'M2 5H22V19H2ZM4 7L12 13 20 7V9L12 15 4 9Z'],
   [['旗帜', 'Flag'], 'flag', 'M3 2H6V3C10 0 14 6 21 3V14C14 17 10 11 6 14V22H3Z'],
 ];
-export function slideEquationButton(tools: OfficeTools, create: ((text: string) => Fields) | undefined) {
+export function slideEquationButton(tools: OfficeTools<SlideCommand>, create: ((text: string) => SlideCommand) | undefined) {
   const split = element('div', 'office-slide-insert-split');
   const label: Caption = ['公式（UnicodeMath）', 'Equation (UnicodeMath)'];
   const choices: [Caption, string, string][] = [
@@ -129,7 +130,7 @@ const iconGroups: [Caption, string[]][] = [
   [['办公','Office'],['calendar','mail','folder','clock']],
 ];
 
-export function slideIconLibrary(tools: OfficeTools, slideId: string, available: () => { x: number; y: number; width: number; height: number }) {
+export function slideIconLibrary(tools: OfficeTools<SlideCommand>, slideId: string, available: () => { x: number; y: number; width: number; height: number }) {
   const caption:Caption=['图标','Icons'];
   const trigger=tools.action(caption,'shapes',anchor=>{
     const panel=element('div','menu pptx-local-icons');
@@ -189,8 +190,8 @@ export function slideIconLibrary(tools: OfficeTools, slideId: string, available:
   return trigger;
 }
 
-export function slideWordArtPicker(tools:OfficeTools, enabled:boolean,
-  insert:(text:string,preset:string,color:string,style?:Fields)=>Fields) {
+export function slideWordArtPicker(tools:OfficeTools<SlideCommand>, enabled:boolean,
+  insert:(text:string,preset:string,color:string,style?:Fields)=>SlideCommand) {
   const caption:Caption=['插入艺术字','Insert WordArt'];
   const trigger=tools.action(caption,'type',anchor=>{
     const panel=element('div','menu form-popover pptx-word-art-picker');
@@ -209,9 +210,11 @@ export function slideWordArtPicker(tools:OfficeTools, enabled:boolean,
     warp.setAttribute('aria-label',transform);
     const colorName=tools.label(['文字颜色','Text color']);
     const ink=input(colorName,'#25729a','color');
-    let style:Fields|undefined;
+    type WordArt = Pick<Exclude<NonNullable<SlideCommand['style']>, string>, 'textEffect'>
+      & { textOutline: { kind: 'solid'; color: string; width: number } };
+    let style: WordArt | undefined;
     const reset=button(tools.label(['仅填充','Fill only']),()=>choose(reset,undefined),undefined,'flat-button');
-    function choose(item:HTMLButtonElement,next:Fields|undefined) {
+    function choose(item:HTMLButtonElement,next:WordArt|undefined) {
       style=next;
       for(const option of [reset,...gallery.querySelectorAll('button')]) option.setAttribute('aria-pressed',String(item===option));
     }
@@ -256,7 +259,7 @@ export function slideWordArtPicker(tools:OfficeTools, enabled:boolean,
   return trigger;
 }
 
-export function slideSymbolPicker(tools:OfficeTools,create:((glyph:string)=>Fields|undefined)|undefined,
+export function slideSymbolPicker(tools:OfficeTools<SlideCommand>,create:((glyph:string)=>SlideCommand|undefined)|undefined,
   binding?:{ begin:()=>void; valid:()=>boolean; focus:()=>void; track:(dismiss:()=>void)=>void }) {
   const trigger=tools.action(['符号','Symbol'],'omega',anchor=>{
     if(!create)return;

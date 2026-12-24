@@ -8,6 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordRibbonCommand, WordTools } from './word-tools.js';
+import type { WordRunPatch } from '../engine/docxRuntime/wordCommandInputs.js';
+import type { WordDocumentEditCommand, WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { wordPermissionOrder, wordPublicRanges, wordReadOnlyPermission } from '@mokrew/docx-shared/permissions';
 import type { WordRevisionRange } from '@mokrew/docx-shared/revision-selection';
 import { paragraphStyleCreator, wordStyleSetStorage, type WordStyleSource } from './word-style-controls.js';
@@ -15,7 +18,7 @@ import { wordStyleLabels, wordStylePreview, wordStyleShortcuts, wordStylePriorit
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
 import { omitUndefined, optionalField, itemAt, object, records, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { alignments, fontSizes, typefaces } from '@mokrew/document/ui/office-workbench';
 import { wordColorPalette, wordColorPicker } from './word-color-picker.js';
 import { wordRangeFamily } from './word-typography.js';
@@ -92,13 +95,13 @@ export function wordFormattingTarget(bodyBlocks: Fields[], paragraph: Fields | u
     end: block.id === range.end.paragraphId ? range.end.offset : stringValue(block.text).length,
   })).filter(item => item.start < item.end) : [{ ...optionalField('paragraph', paragraph), start, end }];
   const paragraphCommand = (changes: Fields) => {
-    const commands = aligned.map(block => ({ kind: 'word.setParagraphFormat', paragraphId: block.id, paragraphFormat: changes }));
-    return commands.length > 1 ? { kind: 'document.batch', commands } : commands[0];
+    const commands = aligned.map(block => ({ kind: 'word.setParagraphFormat' as const, paragraphId: stringValue(block.id), paragraphFormat: changes }));
+    return commands.length > 1 ? { kind: 'document.batch' as const, commands } : commands[0];
   };
   return { from, to, aligned, across, parts, paragraphCommand };
 }
 
-const batch = (commands: Fields[]): Fields | undefined => commands.length > 1 ? { kind: 'document.batch', commands } : commands[0];
+const batch = (commands: WordDocumentEditCommand[]): WordDocumentEditCommand | undefined => commands.length > 1 ? { kind: 'document.batch', commands } : commands[0];
 
 // Keep disjoint ranges separate so applying a format cannot touch an intervening run.
 export function wordSimilarText(source:Fields, from:number, to:number, paragraphs:Fields[]) {
@@ -132,9 +135,9 @@ export function wordParagraphStyles(word: Fields): OfficeOption[] {
     .map(style => [stringValue(style.id), [stringValue(style.name ?? style.id), stringValue(style.name ?? style.id)]] as const)];
 }
 
-export function wordParagraphStyleGallery(tools: OfficeTools, word: Fields, current: string | 'mixed',
+export function wordParagraphStyleGallery(tools: WordTools, word: Fields, current: string | 'mixed',
   apply?: (style: string) => void, holdTarget?: () => ((() => void) & {isCurrent?:()=>boolean}) | undefined,
-  previewFont?: (format?: Fields, paragraph?: boolean) => void, source?: WordStyleSource, clear?: Fields): HTMLElement {
+  previewFont?: (format?: Fields, paragraph?: boolean) => void, source?: WordStyleSource, clear?:WordRibbonCommand): HTMLElement {
   const caption: Caption = ['样式图库', 'Style gallery'];
   const action = tools.action(caption, 'layout-grid', anchor => {
     if (!apply) return;
@@ -432,8 +435,8 @@ export function wordRunFormatting(ranges: WordFormatRange[], typingFormat?: Fiel
       return isWordTextEditable([run]);
     });
   });
-  const patch = (changes: Fields): Fields | undefined => insertionMode
-    ? { kind: 'word.setTypingFormat', paragraphId: first.paragraphId, offset: first.start, format: changes }
+  const patch = (changes: WordRunPatch) => insertionMode
+    ? { kind: 'word.setTypingFormat' as const, paragraphId: first.paragraphId, offset: first.start, format: changes }
     : canFormat ? batch(selections.map(({ paragraphId, start, end }) =>
       ({ kind: 'word.setRunFormat', paragraphId, startOffset: start, endOffset: end, format: changes }))) : undefined;
   const uniform = (key: string) => formats.every(item => item[key] === format[key]
@@ -463,7 +466,7 @@ export function wordRunFormatting(ranges: WordFormatRange[], typingFormat?: Fiel
       const size = nextSize(format.fontSize, step);
       return size === format.fontSize ? undefined : patch({fontSize: size});
     }
-    const commands:Fields[]=[];
+    const commands:WordCommand<'word.setRunFormat'>[]=[];
     for (const {paragraphId,startOffset,endOffset,format} of selectedRuns()) {
       const fontSize=nextSize(format.fontSize,step);
       if (fontSize!==format.fontSize) commands.push({kind:'word.setRunFormat',paragraphId,startOffset,endOffset,format:{fontSize}});
@@ -479,8 +482,8 @@ export function wordRunFormatting(ranges: WordFormatRange[], typingFormat?: Fiel
 }
 
 type LastFormat = { strike:'single'|'double'; script:'superscript'|'subscript'; underlineStyle:string; underlineColor?:string; color:Fields; highlightName:string };
-const lastFormats=new WeakMap<OfficeTools,LastFormat>();
-export function lastWordFormat(tools:OfficeTools):LastFormat {
+const lastFormats=new WeakMap<WordTools,LastFormat>();
+export function lastWordFormat(tools:WordTools):LastFormat {
   let last=lastFormats.get(tools);
   if(!last) {
     last={strike:'single',script:'superscript',underlineStyle:'single',color:{color:'#FF0000',themeColor:null},highlightName:'yellow'};
@@ -489,7 +492,7 @@ export function lastWordFormat(tools:OfficeTools):LastFormat {
   return last;
 }
 
-export function wordFontControls(tools: OfficeTools, formatting: ReturnType<typeof wordRunFormatting>, floating = false,
+export function wordFontControls(tools: WordTools, formatting: ReturnType<typeof wordRunFormatting>, floating = false,
   word: Fields = {}, previewColor?: (color?: string) => void, holdColorTarget?: () => (() => void) | undefined,
   previewFont?: (format?: Fields) => void, typography?: OfficeTypography, split=false, moreUnderlines?:(anchor:HTMLElement)=>void,
   sample?:import('./word-color-sample.js').WordColorSampler) {
@@ -607,8 +610,8 @@ export function wordFontControls(tools: OfficeTools, formatting: ReturnType<type
   return { family, size, switches, underline, highlight, color };
 }
 
-export function wordSelectionFormatBar(tools: OfficeTools, ranges: WordFormatRange[], word: Fields, actions: {
-  ribbon: OfficeTools; copy: () => void; cut?: () => void; paste?: () => void; options: (anchor: HTMLElement) => void;
+export function wordSelectionFormatBar(tools: WordTools, ranges: WordFormatRange[], word: Fields, actions: {
+  ribbon: WordTools; copy: () => void; cut?: () => void; paste?: () => void; options: (anchor: HTMLElement) => void;
   available?: Promise<boolean | undefined>; paint?: () => void; typography?: OfficeTypography;
   previewFont: (format?: Fields) => void; previewColor: (color?: string) => void; hold: () => (() => void) | undefined;
 }): HTMLElement | undefined {
@@ -621,7 +624,7 @@ export function wordSelectionFormatBar(tools: OfficeTools, ranges: WordFormatRan
     actions.previewColor, actions.hold, actions.previewFont, actions.typography, true);
   const styles = tools.menu(['段落样式', 'Paragraph style'], 'heading', wordParagraphStyles(word).map(([styleId, caption]) =>
     tools.item(caption, batch(ranges.map(({ paragraph }) => ({
-      kind: 'word.setParagraphFormat', paragraphId: paragraph?.id, paragraphFormat: { styleId: styleId || null },
+      kind: 'word.setParagraphFormat', paragraphId: stringValue(paragraph?.id), paragraphFormat: { styleId: styleId || null },
     }))))), true, 'position');
   const toolbar = element('div', 'word-selection-toolbar');
   toolbar.setAttribute('role', 'toolbar');
@@ -659,7 +662,7 @@ export function wordSelectionFormatBar(tools: OfficeTools, ranges: WordFormatRan
   if (!object(object(word.settings).documentProtection).enforcement) {
     const properties = ranges.map(({paragraph})=>object(paragraph?.paragraphFormat));
     const paragraph = (paragraphFormat:Fields) => batch(ranges.map(({paragraph})=>({
-      kind:'word.setParagraphFormat', paragraphId:paragraph?.id, paragraphFormat,
+      kind:'word.setParagraphFormat', paragraphId:stringValue(paragraph?.id), paragraphFormat,
     })));
     second.append(tools.menu(['行距','Line spacing'],'move-vertical',['1.0','1.5','2.0','2.5','3.0'].map(value=>({
       ...tools.item([value,value],paragraph({lineSpacing:Number(value),lineRule:'auto'})),
@@ -675,7 +678,7 @@ export function wordSelectionFormatBar(tools: OfficeTools, ranges: WordFormatRan
   return toolbar;
 }
 
-export function wordTextFormatMenu(tools: OfficeTools, ranges: WordFormatRange[]) {
+export function wordTextFormatMenu(tools: WordTools, ranges: WordFormatRange[]) {
   const formatting = wordRunFormatting(ranges);
   return formatting.canFormat ? [
     ...emphasis.map(([key, caption, glyph]) => ({

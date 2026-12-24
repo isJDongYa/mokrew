@@ -63,11 +63,12 @@ export function playbackVisibility(slide: Slide, options: Fields, enabled: boole
   const atMs = clock(options.timeMs);
   const schedule = pptxSlideSchedule(slide,enabled);
   const {history,gates,completed} = triggerHistory(options.history,atMs,new Set(schedule.map(c=>c.branch)));
-  const effects = new Map((slide.animations ?? []).map(effect=>[effect.id,effect]));
+  const effects = new Map(slide.animations.map(effect => [effect.id, effect]));
+  const animation = (cue: Cue) => effects.get(cue.animationId);
   const byShape = new Map<string,Cue[]>();
   if (enabled) for (const cue of schedule) {
     if (!cue.enabled || cue.timingOnly) continue;
-    const kind = effects.get(cue.animationId)?.presetClass;
+    const kind = animation(cue)?.presetClass;
     if (kind !== 'entr' && kind !== 'exit') continue;
     const key = String(cue.shapeId);
     const list = byShape.get(key) ?? [];
@@ -75,7 +76,7 @@ export function playbackVisibility(slide: Slide, options: Fields, enabled: boole
     byShape.set(key,list);
   }
   function evaluate(cues: Cue[]): Visibility {
-    const entering = (cue:Cue)=>effects.get(cue.animationId)?.presetClass === 'entr';
+    const entering = (cue:Cue)=>animation(cue)?.presetClass === 'entr';
     let state: Visibility = cues[0] && entering(cues[0]) ? 'hidden' : 'visible';
     const reached = cues.flatMap(cue=>{
       const gate = gates.get(cue.branch);
@@ -86,7 +87,7 @@ export function playbackVisibility(slide: Slide, options: Fields, enabled: boole
     }).sort((a,b)=>a.start-b.start);
     for (const {cue,start,end,done} of reached) {
       if (!done && atMs<start) continue;
-      if (effects.get(cue.animationId)?.autoReverse || end===Infinity) state='unknown';
+      if (animation(cue)?.autoReverse || end===Infinity) state='unknown';
       else if (!done && atMs===start) state=entering(cue)?'hidden':'visible';
       else if (!done && atMs<end) state=entering(cue)?'entering':'exiting';
       else state=entering(cue)?'visible':'hidden';

@@ -8,12 +8,12 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordTools } from './word-tools.js';
 import { cloneWordElement } from './word-dom.js';
 import { literalWordSearch, wordSearchRanges } from '@mokrew/docx-shared/search';
 import { countWordText, hiddenFromWordCount, omittedFromWordCount, wordStatistics, type CountPart } from '@mokrew/docx-shared/word-statistics';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { optionalField, itemAt, type Fields, records, stringValue, object } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 export { countWordText, wordStatistics };
 
@@ -75,7 +75,7 @@ export function countWordBody(word: Fields): number {
   return total;
 }
 
-export function showWordCount(tools:OfficeTools, anchor:HTMLElement, selected:string, word:Fields, pages:number,
+export function showWordCount(tools:WordTools, anchor:HTMLElement, selected:string, word:Fields, pages:number,
   ranges?:CountPart[],restore?:()=>void) {
   const title=tools.label(['字数统计','Word Count']);
   const panel=element('dialog','word-settings word-count-panel');

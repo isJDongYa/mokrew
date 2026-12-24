@@ -8,6 +8,8 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { list as arrayOf, flag, optional, shape, finite } from '@mokrew/contracts/response-checks';
+import type { SlideCommand } from './slide-command.js';
 import { button, element, updateIconButton } from '@mokrew/workbench/ui/elements';
 import { optionalField, isObject, itemAt, strings, isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
@@ -54,7 +56,7 @@ interface PlaybackTools {
   render(base: Fields, page: Fields, source: SlideShowSource, revision: number, playback?: PlaybackFrame):
     { surface: HTMLElement; ready(): Promise<number> };
   media(resource: string, source: SlideShowSource): Promise<string>;
-  commit(commands: Fields[]): Promise<void>;
+  commit(commands: SlideCommand[]): Promise<void>;
   focusTarget(anchor?: HTMLElement, command?: string): HTMLElement | undefined;
   download(asset: Blob, filename: string): void;
 }
@@ -437,7 +439,8 @@ export function createSlidePlayer(deck: SlideEditorHost, cursor: SlideEditorCurs
       viewport.replaceChildren(surface);
       const recording = obj(page.showRecording);
       if (useTimings && settings.showNarration === true && !recording.ambiguous && !options.recording && !reducedMotion) {
-        playSlideLaserRecording(surface, list(recording.points), width, height, text(settings.laserColor), slidePlayback.signal);
+        const points = recording.points;
+        if (laserTrace(points)) playSlideLaserRecording(surface, points, width, height, text(settings.laserColor), slidePlayback.signal);
       }
       stage.dataset.slideId = text(page.id);
       slideInkEvents?.abort();
@@ -791,3 +794,5 @@ export function createSlidePlayer(deck: SlideEditorHost, cursor: SlideEditorCurs
   const player = { present, keepInk: false, get active() { return slideshow } };
   return player;
 }
+
+const laserTrace = arrayOf(shape({ last: flag, timeMs: optional(finite), x: optional(finite), y: optional(finite) }));

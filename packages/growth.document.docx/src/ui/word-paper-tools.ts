@@ -8,17 +8,18 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordCommand, WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
 import { wordPaperSelectionBand } from './word-paper-selection-band.js';
 import { wordColumnResize } from './word-column-resize.js';
 import { mountWordFloatingMove } from './word-floating-move.js';
 import { mountWordFormattingMarks, wordMarkOptions, wordBookmarkMarks, type WordBreakTarget } from './word-formatting-marks.js';
 import { mountWordPaperTouch } from './word-paper-touch.js';
-import { wordRulers } from './word-ruler.js';
+import { isWordTabStops, wordRulers } from './word-ruler.js';
 import { mountWordTableBorderTool, type WordTableBorderMode } from './word-table-border-tool.js';
 import { mountWordTableHandles } from './word-table-handles.js';
 import { wordDisplayedInsets } from './word/render/word-paragraph-width.js';
 import { wordParagraphSelection } from './word-paragraphs.js';
-import { optionalField, itemAt, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object as obj, records as list, numeric as number, stringValue as text } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { createOfficeRibbon } from '@mokrew/document/ui/office-ribbon';
@@ -52,14 +53,14 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
   const { wordNodes, wordNoteParagraphs, wordPageStoryParagraphs, wordTextBoxParagraphs, wordControlParagraphs } = context.paragraphs;
   const { signal, editable, ruler, center, officeRibbon, wordActions, wordTablePen, syncRibbon } = ops;
   const local = (caption: Caption) => officeLabel(app, caption);
-  const command = (edit: { command: Fields }) => app.act(() => context.write(edit));
+  const command = (edit: { command: WordCommand<'word.setParagraphFormat' | 'word.setSectionLayout'> }) => app.act(() => context.write(edit));
   const { structural } = wordEditing;
   const canSelect = () => wordEditable() && !context.inStory && !ops.drawing && !wordEditing.painter.current;
 
   function removePaperBreak(target: WordBreakTarget, anchor: HTMLElement): void {
     const revision = context.document?.revision;
     if (!structural()) return;
-    const write = (command: Fields) => app.act(async () => {
+    const write = (command: WordCommand<'word.setParagraphFormat' | 'word.deleteHardBreak' | 'word.deleteSectionBreak'>) => app.act(async () => {
       await context.commitInline();
       if (context.document?.revision !== revision || !wordEditable()) return;
       await context.write({ command });
@@ -103,7 +104,7 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
   let clearBorder: (() => void) | undefined;
   let tableResize: ReturnType<typeof wordColumnResize> | undefined;
   if (structural()) {
-    const writeTable = (native: Fields) => {
+    const writeTable = (native: WordDocumentEditCommand) => {
       const revision = context.document?.revision;
       app.act(async () => {
         await context.commitInline();
@@ -235,7 +236,7 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
         ...optionalField('scope', targets.length > 1 ? local([targets.length + ' 个段落', targets.length + ' paragraphs']) : undefined),
         mixed: targets.some(target => target.value !== anchor.value || target.base !== anchor.base || target.direction !== anchor.direction),
         commit: value => {
-          const commands = targets.map(target => ({ kind: 'word.setParagraphFormat', paragraphId: target.id,
+          const commands = targets.map<WordCommand<'word.setParagraphFormat'>>(target => ({ kind: 'word.setParagraphFormat', paragraphId: target.id,
             paragraphFormat: target.format(target.value + value - anchor.value) }));
           app.act(() => context.write({ command: commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands } },
             selection && { before: selection, after: selection }));
@@ -267,9 +268,10 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
       if (!id || !wordEditable() || wordTarget.table || wordPageStoryParagraphs.has(id) || wordNoteParagraphs.has(id) || wordTextBoxParagraphs.has(id)
         || wordControlParagraphs.has(id)) return;
       const format = obj(paragraph?.paragraphFormat);
-      const authored = list(obj(paragraph?.directParagraphFormat).tabStops);
-      const stops = list(format.tabStops).filter(stop => stop.alignment !== 'clear')
-        .map(stop => ({ position: number(stop.position), alignment: text(stop.alignment), ...optionalField('leader',text(stop.leader) || undefined) }));
+      const authored = obj(paragraph?.directParagraphFormat).tabStops ?? [];
+      const visible = format.tabStops ?? [];
+      if (!isWordTabStops(authored) || !isWordTabStops(visible)) return;
+      const stops = visible.filter(stop => stop.alignment !== 'clear');
       return { stops, direction: format.bidi === true ? 'rtl' : 'ltr',
         commit: (from, to) => {
           const next = authored.filter(stop => stop.position !== from?.position && stop.position !== to?.position);
@@ -282,7 +284,7 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
       const focus = wordSurface.focusElement();
       const id = focus && paper?.contains(focus) ? wordSurface.sectionAt(focus) : paper?.dataset.section;
       const section = paper && list(word.sections).find(item => item.id === id);
-      if (!paper || !section || !structural()) return;
+      if (!paper || !section || !id || !structural()) return;
       const layout = obj(section.pageLayout);
       const flags = obj(obj(word.settings).flags);
       if (side === 'header' || side === 'footer') {
@@ -311,7 +313,7 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
             if (region.hasAttribute('data-empty') || typeof authored === 'number' && authored < 0) return;
             paper.style.setProperty(padding, value === undefined ? margin : Math.max(minMargin, distance + regionHeight) + 'px');
           },
-          commit: value => command({ command: { kind: 'word.setSectionLayout', sectionId: section.id, [key]: value } }),
+          commit: value => command({ command: { kind: 'word.setSectionLayout', sectionId: id, [key]: value } }),
         };
       }
       if (ops.story) return;
@@ -326,7 +328,7 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
       const size = .75 * (vertical ? paper.offsetHeight : paper.offsetWidth);
       const maximum = Math.max(points, points + size - padding(side) - padding(opposite) - 24);
       return { points, maximum, commit: value => command({ command: {
-        kind: 'word.setSectionLayout', sectionId: section.id, margins: { [key]: value },
+        kind: 'word.setSectionLayout', sectionId: id, margins: { [key]: value },
       } }) };
     }, {
       top: local(['上页边距', 'Top page margin']), right: local(['右页边距', 'Right page margin']),
@@ -349,10 +351,11 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
       editable: band => structural() && !ops.story && Number(band.dataset.columns) > 1,
       label: index => local(['分栏宽度 ' + index, 'Column width ' + index]),
       commit: (band, items) => {
-        const section = list(word.sections).find(item => item.id === band.dataset.wordSection);
-        if (!section) return;
+        const id = band.dataset.wordSection;
+        const section = list(word.sections).find(item => item.id === id);
+        if (!section || !id) return;
         const columns = obj(obj(section.pageLayout).columns);
-        command({ command: { kind: 'word.setSectionLayout', sectionId: section.id,
+        command({ command: { kind: 'word.setSectionLayout', sectionId: id,
           columns: { count: items.length, spacing: number(columns.spacing), separator: columns.separator === true, items },
         } });
       },

@@ -11,7 +11,7 @@
 import { wordCanvasContext } from './word-dom.js';
 import { wordMenuBranch } from './word-native-menu.js';
 import { button, element, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, solidColor, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, solidColor, type Fields } from '@mokrew/contracts/field-values';
 import type { WordWorkbench } from './word-workbench.js';
 import { openWordSettings, opt } from './word-settings.js';
 import { wordSplitButton } from './word-split-button.js';
@@ -29,14 +29,18 @@ function backgroundActions(view:BackgroundView,word:Fields,anchor:HTMLElement,re
   const choosePicture=(initial:string)=>{
     close();
     view.file(picture,anchor,['png','jpeg','jpg','gif'],async file=>{
-      const photo=new Image();
+      const mimeType=file.mime;
+    if(mimeType!=='image/png' && mimeType!=='image/jpeg' && mimeType!=='image/gif') {
+      throw new Error(tools.label(['不支持的图片格式', 'Unsupported picture format']));
+    }
+    const photo=new Image();
       photo.alt=file.name;
       photo.src='data:'+file.mime+';base64,'+file.base64;
       await photo.decode();
       openWordSettings(tools,anchor,picture,[{name:picture,fields:[
         {key:'backgroundMode',title:['填充方式','Fill mode'],value:initial,options:[['tile',tile],['frame',stretch]]},
-      ]}],d=>({kind:'word.setPageBackground',color:fill,image:{
-        fileName:file.name,base64:file.base64,mimeType:file.mime,tile:d.backgroundMode==='tile',
+      ]}],d=>({kind:'word.setPageBackground' as const,color:fill,image:{
+        fileName:file.name,base64:file.base64,mimeType,tile:d.backgroundMode==='tile',
       }}),(preview,d)=>{
         const box=element('span','word-background-sample');
         box.style.backgroundImage='url("'+photo.src+'")';
@@ -56,7 +60,7 @@ function backgroundActions(view:BackgroundView,word:Fields,anchor:HTMLElement,re
       {key:'start',title:['起始颜色','Start color'],type:'color',value:fill},
       {key:'end',title:['结束颜色','End color'],type:'color',value:solidColor(old.endColor)||'#a8cbea'},
       {key:'angle',title:['角度','Angle'],value:old.angle??45,options:opt(['0','0°','0°'],['45','45°','45°'],['90','90°','90°'],['135','135°','135°'])},
-    ]}],d=>({kind:'word.setPageBackground',color:d.start,image:null,gradient:{angle:Number(d.angle),endColor:d.end}}),
+    ]}],d=>({kind:'word.setPageBackground' as const,color:d.start??fill,image:null,gradient:{angle:Number(d.angle),endColor:d.end??'#a8cbea'}}),
     (preview,d)=>{
       const box=element('span','word-background-sample');
       box.style.background='linear-gradient('+(180-Number(d.angle))+'deg,'+d.start+','+d.end+')';
@@ -131,7 +135,7 @@ export function wordBackgroundMenu(view:WordWorkbench,word:Fields,owner:HTMLButt
   const group=tools.label(['背景','Background']);
   const format=tools.label(['格式','Format']);
   const disabled=word.documentFamily==='strict';
-  const solid=(color:string)=>({kind:'word.setPageBackground',color,image:null});
+  const solid=(color:string)=>({kind:'word.setPageBackground' as const,color,image:null});
   const open=(kind:'solid'|'pattern'|'texture')=>{
     const texture=kind==='texture';
     const title=texture?['纹理','Texture'] as const:kind==='pattern'?['图案','Pattern'] as const:['其他填充颜色','More fill colors'] as const;
@@ -145,7 +149,7 @@ export function wordBackgroundMenu(view:WordWorkbench,word:Fields,owner:HTMLButt
         {key:'scale',title:['缩放','Scale'] as const,value:'100',options:opt(['50','50%','50%'],['100','100%','100%'],['200','200%','200%'])},
       ]),
     ]}],d=>kind==='solid'?solid(d.color ?? '#FFFFFF'):{...solid(d.color ?? '#FFFFFF'),image:{
-      fileName:'paper-'+d.tile+'.png',base64:make(d).split(',')[1],mimeType:'image/png',tile:true,
+      fileName:'paper-'+d.tile+'.png',base64:itemAt(make(d).split(','),1),mimeType:'image/png',tile:true,
     }},(node,d)=>{
       const swatch=element('span','word-background-sample');
       swatch.style.backgroundColor=d.color ?? '#FFFFFF';

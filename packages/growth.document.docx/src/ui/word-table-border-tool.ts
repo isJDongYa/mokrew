@@ -8,9 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordCommand, WordTableBorderEdit } from '../engine/docxRuntime/wordTypes.js';
 import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
-import type { Fields } from '@mokrew/contracts/field-values';
 import type { WordTablePen } from './word-table-border-panel.js';
 import { wordCell } from './word-table-selection.js';
 
@@ -24,13 +24,14 @@ const sides = [
 ] as const;
 
 type Edge = { tableId: string; side: typeof sides[number]; cell: HTMLTableCellElement; peer?: HTMLTableCellElement; box: DOMRect };
-type Patch = { tableId: string; cellId: string; borders: Fields };
+type Side = Edge['side']['edge'];
+type Patch = { tableId: string; cellId: string; borders: Partial<Record<Side, WordTableBorderEdit>> };
 
 export function mountWordTableBorderTool(root: HTMLElement, signal: AbortSignal, options: {
   mode: () => WordTableBorderMode | undefined;
   pen: WordTablePen;
   exit: () => void;
-  commit: (command: Fields) => void;
+  commit: (command: WordCommand<'word.patchTableCellBorders' | 'word.splitTableCell' | 'document.batch'>) => void;
 }) {
   const layer = element('div', 'word-table-border-preview');
   const ink = () => options.pen.border ?? { style:'single', color:'#405A73', size:.75 };
@@ -166,10 +167,10 @@ export function mountWordTableBorderTool(root: HTMLElement, signal: AbortSignal,
     show(event);
     const changes = new Map<string, Patch>();
     const property = mode === 'erase' ? { style: 'nil' } : ink();
-    function apply(cell: HTMLTableCellElement | undefined, side: string, tableId: string): void {
+    function apply(cell: HTMLTableCellElement | undefined, side: Side, tableId: string): void {
       const cellId = cell?.dataset.wordCell;
       if (!cellId) return;
-      const patch = changes.get(cellId) ?? { tableId, cellId, borders: {} };
+      const patch: Patch = changes.get(cellId) ?? { tableId, cellId, borders: {} };
       patch.borders[side] = property;
       changes.set(cellId, patch);
     }
@@ -178,7 +179,7 @@ export function mountWordTableBorderTool(root: HTMLElement, signal: AbortSignal,
       apply(edge.peer, edge.side.opposite, edge.tableId);
     }
     clear();
-    const commands = [...changes.values()].map(({ tableId, cellId, borders }) =>
+    const commands = [...changes.values()].map<WordCommand<'word.patchTableCellBorders'>>(({ tableId, cellId, borders }) =>
       ({ kind: 'word.patchTableCellBorders', tableId, cellId, borders }));
     if (commands.length) options.commit(commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands });
   }, { signal, capture: true });

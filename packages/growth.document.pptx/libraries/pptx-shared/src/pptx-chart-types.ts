@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 export { pptxSeriesColors, chartTypes, newPptxChartSpec, type PptxNewChart } from './pptx-chart-specification.js';
-import { isList, numbers, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { isObject, isList, numbers, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 export const pptxChartTypes = ['bar','horizontal','line','radar','stock','area','combo','pie','scatter','bubble'] as const;
 export type PptxChartType = typeof pptxChartTypes[number];
@@ -76,10 +76,11 @@ export function pptxChartPreview(chart: Fields, target: PptxChartType): Fields {
     chartAppearance: { ...object(chartAppearance), plot: target === 'bar' ? 'column' : 'line' },
     plotOptions:{grouping: target === 'bar' ? 'clustered' : 'standard'} };
   const series = records(chart.series);
-  const paints: Fields = {};
+  const paints: Record<string, Fields> = {};
   for (const style of records(object(chartAppearance).series)) {
     if (target === 'bubble' && style.index !== series[0]?.index) continue;
-    const paint = style.fillPaint ?? (style.fillColor ? Object.freeze({color:style.fillColor}) : undefined);
+    const paint = isObject(style.fillPaint) ? style.fillPaint
+      : typeof style.fillColor === 'string' && style.fillColor ? Object.freeze({color:style.fillColor}) : undefined;
     if (paint) paints[String(style.index)] = paint;
   }
   const base = { ...rest, chartType:target, chartAppearance:undefined, canChangeChartType:false, plotOptions:Object.freeze({}),

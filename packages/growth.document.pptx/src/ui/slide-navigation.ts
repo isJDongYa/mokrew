@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand } from './slide-command.js';
 import { mountPaneWidth } from '@mokrew/document/ui/pane-width';
 import { button, cursor, element, field, icon, input, textButton } from '@mokrew/workbench/ui/elements';
 import { optionalField, itemAt, isList, object, records, stringValue } from '@mokrew/contracts/field-values';
@@ -91,7 +92,7 @@ export function slideRosterSignature(slideIds: readonly unknown[], sections: rea
 }
 
 export function planSlideThumbnailDrop(target: SlideInsertionPoint, slideIds: readonly string[], active: string, copy: boolean):
-  { commands: Fields[]; intent: SlideNavigationEdit } {
+  { commands: SlideCommand[]; intent: SlideNavigationEdit } {
   if (copy) return {
     commands: slideIds.map((slideId, index) => ({ kind: 'presentation.duplicateSlide', slideId,
       position: target.position + index, sectionId: target.sectionId })),
@@ -123,7 +124,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
   key: string;
   current: () => number;
   jump: (index: number) => void;
-  edit?: { selection: SlidePageSelection; apply: (commands: Fields[], intent: SlideNavigationEdit) => Promise<void>; present: () => void;
+  edit?: { selection: SlidePageSelection; apply: (commands: SlideCommand[], intent: SlideNavigationEdit) => Promise<void>; present: () => void;
     copy: (ids: readonly string[], active: string) => Promise<void>; cut: (ids: readonly string[], active: string) => Promise<void>;
     paste: (position: number) => Promise<void>;
     replaceBackground: (anchor: HTMLElement, ids: readonly string[], active: string) => void;
@@ -158,7 +159,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
   const edit = options.edit;
   const selection = edit?.selection;
   const layouts = records(presentation.layouts);
-  const layoutTools = edit && new OfficeTools(app, command => edit.apply([command], { kind: 'insert' }));
+  const layoutTools = edit && new OfficeTools<SlideCommand>(app, command => edit.apply([command], { kind: 'insert' }));
   const sections = records(presentation.sections);
   const groups = slideSectionGroups(slideIds, sections);
   const sectionBySlide = new Map(sections.flatMap(section => isList(section.slideIds)
@@ -190,7 +191,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
     selecting = -1;
     paintSelection();
   }
-  function run(commands: Fields[], intent: SlideNavigationEdit): void {
+  function run(commands: SlideCommand[], intent: SlideNavigationEdit): void {
     if (edit && commands.length) app.act(() => edit.apply(commands, intent));
   }
   function choosePages(id: string): string[] {
@@ -215,7 +216,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
       ?? layouts.find(layout => layout.type === 'blank');
     openSlideLayoutPicker(layoutTools, anchor, presentation, layouts.filter(layout => layout !== blank), path =>
       run([{ kind: 'presentation.addSlide', position: point.position, sectionId: point.sectionId,
-        layoutPartPath: path || stringValue(blank?.partPath) || undefined }], { kind: 'insert' }),
+        ...optionalField('layoutPartPath', path || stringValue(blank?.partPath) || undefined) }], { kind: 'insert' }),
     { blank: blank ?? {}, ...optionalField('fromFile', fromFile) });
   }
   if (edit && layouts.length) {
@@ -249,7 +250,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
   function newSlideAfter(index: number): void {
     const point = insertionPoint(index + 1, sectionBySlide.get(itemAt(slideIds, index)));
     const layoutPartPath = stringValue(object(slides[index]?.layout).partPath) || undefined;
-    run([{ kind: 'presentation.addSlide', position: point.position, sectionId: point.sectionId, layoutPartPath }],
+    run([{ kind: 'presentation.addSlide', position: point.position, sectionId: point.sectionId, ...optionalField('layoutPartPath', layoutPartPath) }],
       { kind: 'insert' });
   }
   function openMenu(index: number, row: HTMLElement, event?: MouseEvent) {
@@ -266,8 +267,8 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
     const preserveSlide = local('演示文稿至少保留一页', 'A presentation must keep at least one slide');
     const addSection = local('新增节', 'Add section');
     const changeVisibility = (hidden: boolean) => picked.filter(slide => (slide.hidden === true) !== hidden)
-      .map(slide => ({ kind: 'presentation.setSlideHidden', slideId: slide.id, hidden }));
-    const menuItem = (caption: Caption, glyph: string, commands: Fields[]) => ({
+      .map(slide => ({ kind: 'presentation.setSlideHidden', slideId: stringValue(slide.id), hidden }));
+    const menuItem = (caption: Caption, glyph: string, commands: SlideCommand[]) => ({
       label: officeLabel(app, caption), icon: glyph, disabled: !commands.length,
       run: () => run(commands, { kind: 'retain', active: currentSlideId() }),
     });
@@ -282,7 +283,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
         icon: 'copy', run: () => duplicate(ids, ids.includes(currentSlideId()) ? currentSlideId() : id) },
       { label: local('版式', 'Layout'), icon: 'layout-template', disabled: !layouts.length, run: () => setLayout(row, ids) },
       menuItem(['重设幻灯片', 'Reset slide'], 'rotate-ccw', picked.filter(slide => object(slide.layout).partPath)
-        .map(slide => ({ kind: 'presentation.resetSlidePlaceholders', slideId: slide.id }))),
+        .map(slide => ({ kind: 'presentation.resetSlidePlaceholders', slideId: stringValue(slide.id) }))),
       { label: addSection, icon: 'list-plus', disabled: ids.length !== 1,
         run: () => configureSection(row, addSection, { kind: 'create', slideId: id }) },
       menuItem(['隐藏幻灯片', 'Hide slides'], 'eye-off', changeVisibility(true)),
@@ -291,7 +292,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
         run: () => edit.replaceBackground(row, ids, currentSlideId()) },
       menuItem(['删除背景图片', 'Remove background picture'], 'image-off',
         picked.filter(page => object(object(page.directBackground).fill).kind === 'image')
-          .map(page => ({ kind: 'presentation.setSlideBackgroundImage', slideId: page.id, background: null }))),
+          .map(page => ({ kind: 'presentation.setSlideBackgroundImage', slideId: stringValue(page.id), background: null }))),
       { label: local('背景另存为图片', 'Save background as image'), icon: 'download', disabled: ids.length !== 1,
         run: () => app.act(() => edit.saveBackground(id)) },
       { label: local('设置背景格式', 'Format background'), icon: 'palette', run: () => edit.formatBackground(row) },
@@ -401,7 +402,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
       } else {
         const command = action.kind === 'create'
           ? { kind: 'presentation.addSection', startSlideId: action.slideId, name: name.value.trim() }
-          : { kind: 'presentation.updateSection', sectionId, name: name.value.trim() };
+          : { kind: 'presentation.updateSection', sectionId: action.section.id, name: name.value.trim() };
         run([command], { kind: 'retain', active: currentSlideId() });
       }
     });
@@ -422,7 +423,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
     const members = slideIds.filter(id => ids.has(id));
     const previous = sections[section.order - 1];
     const sectionId = section.id;
-    const retain = (commands: Fields[]) => run(commands, { kind: 'retain', active });
+    const retain = (commands: SlideCommand[]) => run(commands, { kind: 'retain', active });
     const remove = (id: string) => ({ kind: 'presentation.deleteSection', sectionId: id });
     const rename = local('重命名分节', 'Rename section');
     const removeWithSlides = local('删除分节和幻灯片', 'Delete section and slides');
@@ -438,7 +439,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
     app.popups.menu(event && (event.clientX || event.clientY) ? cursor(event) : header,[
       {label:rename,icon:'pencil',run:()=>configureSection(header,rename,{kind:'rename',section})},
       {label:local('删除分节','Remove section'),disabled:!previous,
-        run:()=>retain([{kind:'presentation.mergeSections',sectionId,targetSectionId:previous?.id}])},
+        run:()=>retain([{kind:'presentation.mergeSections',sectionId,targetSectionId:stringValue(previous?.id)}])},
       {label:removeWithSlides,disabled:members.length>=slides.length,danger:true,icon:'trash-2',run:()=>configureSection(header,removeWithSlides,{kind:'remove',section,members,active})},
       {label:local('删除所有分节','Remove all sections'),run:()=>retain(sections.map(item=>remove(stringValue(item.id))))},
       {label:local('分节上移','Move section earlier'),separated:true,disabled:!previous,icon:'arrow-up',

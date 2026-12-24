@@ -12,7 +12,7 @@ import { itemAt } from '@mokrew/contracts/field-values';
 import { pptxEffectPreset } from '@mokrew/pptx-shared/pptx-timeline';
 export const optionalAnimationFields = ['triggerShapeId', 'repeatTimes', 'accelerate', 'decelerate', 'bounceEnd', 'presetBounceEnd', 'autoReverse', 'color', 'motionPath', 'paragraphBuild', 'paragraphStart', 'paragraphEnd', 'textIntervalMs'] as const;
 
-export function validatePptxAnimationSettings(source: Record<string, unknown>, preset: string) {
+export function validatePptxAnimationSettings(source: Pick<import('../presentationTypes.js').PresentationEdit, typeof optionalAnimationFields[number]>, preset: string) {
   const checked: {
     autoReverse?: boolean | null;
     repeatTimes?: number | null;

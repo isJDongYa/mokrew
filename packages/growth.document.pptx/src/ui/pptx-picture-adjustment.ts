@@ -27,11 +27,23 @@ export const pictureModes = {
   watermark: ['文字和图片水印', 'Text and picture watermarks'],
 } as const;
 export type AdjustmentMode = keyof typeof pictureModes;
+type StampImage = { mime: string; dataBase64: string };
+export type PictureAdjustment =
+  | { mode: 'turn'; turn: 'right' | 'left' | 'horizontal' | 'vertical' }
+  | { mode: 'crop'; ratio: boolean; width: number; height: number; x: number; y: number; radius: number }
+  | { mode: 'sharpen'; amount: number }
+  | { mode: 'deskew'; automatic: true }
+  | { mode: 'deskew'; degrees: number }
+  | { mode: 'resize'; percent: number }
+  | { mode: 'resize'; width: number; height: number; lock: boolean }
+  | { mode: 'background'; tolerance: number; color?: string; image?: StampImage }
+  | ({ mode: 'stamp'; size: number; angle: number; opacity: number; x: number; y: number; tile: boolean; gap: number }
+      & ({ image: StampImage } | { text: string; color: string; font: string }));
 type Result = { base64: string; correction?: number };
 type Callbacks = {
-  preview: (picture: LocatedPicture, adjustment: Fields) => Promise<Result>;
-  apply: (pictures: LocatedPicture[], adjustment: Fields) => Promise<void>;
-  download: (pictures: LocatedPicture[], adjustment: Fields) => Promise<void>;
+  preview: (picture: LocatedPicture, adjustment: PictureAdjustment) => Promise<Result>;
+  apply: (pictures: LocatedPicture[], adjustment: PictureAdjustment) => Promise<void>;
+  download: (pictures: LocatedPicture[], adjustment: PictureAdjustment) => Promise<void>;
 };
 
 export function openPictureAdjustment(app: Workbench, mode: AdjustmentMode, slides: Fields[], slideId: string, selected: Fields[],
@@ -99,10 +111,10 @@ export function openPictureAdjustment(app: Workbench, mode: AdjustmentMode, slid
         reader.onerror = () => reject(reader.error);
         reader.readAsDataURL(file);
       });
-      return { mime: file.type, dataBase64: url.split(',')[1] };
+      return { mime: file.type, dataBase64: itemAt(url.split(','), 1) };
     } };
   }
-  function controls(): () => Promise<Fields> {
+  function controls(): () => Promise<PictureAdjustment> {
     if (mode === 'sharpen') {
       const amount = number(t('锐化强度 (%)', 'Sharpness (%)'), 80, 1, 200);
       return async () => ({ mode, amount: amount.valueAsNumber });
@@ -118,7 +130,7 @@ export function openPictureAdjustment(app: Workbench, mode: AdjustmentMode, slid
     if (mode === 'turn') {
       const turn = select(t('旋转与翻转', 'Rotation or reflection'), [t('向右旋转 90°', 'Rotate right 90°'),
         t('向左旋转 90°', 'Rotate left 90°'), t('水平翻转', 'Flip horizontally'), t('垂直翻转', 'Flip vertically')]);
-      return async () => ({ mode, turn: ['right', 'left', 'horizontal', 'vertical'][turn.selectedIndex] });
+      return async () => ({ mode, turn: itemAt(['right', 'left', 'horizontal', 'vertical'] as const, turn.selectedIndex) });
     }
     if (mode === 'crop') {
       const type = select(t('裁剪方式', 'Crop mode'), [t('固定大小（px）', 'Fixed size (px)'), t('固定比例', 'Fixed aspect ratio')]);
@@ -217,7 +229,7 @@ export function openPictureAdjustment(app: Workbench, mode: AdjustmentMode, slid
   }
   const read = controls();
   let generation = 0, timer = 0;
-  let current: Fields | undefined;
+  let current: PictureAdjustment | undefined;
   const disable = (value: boolean) => { apply.disabled = download.disabled = value };
   const commit = async (write: boolean) => {
     if (!current || signal.aborted) return;

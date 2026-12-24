@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand } from './slide-command.js';
 import type { SlideCursor, SlideEditOptions } from './slide-edit-history.js';
 import type { Tab } from '@mokrew/workbench/workbench';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
@@ -33,7 +34,7 @@ export type SlideEditorHost = OutputHost & {
   readonly pending: Promise<void>;
   readonly switchingMode: boolean;
   readonly loading: boolean;
-  view: OfficeView;
+  view: OfficeView<SlideCommand>;
   panes: Omit<Parameters<typeof createSlideViewControls>[2], 'signal' | 'notes'> & {
     properties: HTMLElement; propertiesTitle: HTMLElement; navContent: HTMLElement;
     navigationTitle: HTMLElement; rulerTrack: HTMLElement;
@@ -65,7 +66,7 @@ export type SlideEditorHost = OutputHost & {
   content(): void;
   read(fields?: Fields, signal?: AbortSignal): Promise<{ document: SlideEditorDocument; content: Fields }>;
   apply(data: Fields & SlideEditOptions): Promise<void>;
-  command(data: Fields): void;
+  command(data: SlideEditOptions & { command: SlideCommand }): void;
   reserveSave(prepare: (queued: Promise<void>) => Promise<void>): Promise<void>;
   pictureUrl(key: string): Promise<string>;
   download(resource: string, filename: string): Promise<void>;
@@ -88,7 +89,7 @@ export type SlideEditorCursor = SlideCursor & Pick<SlideEditorHost, 'app' | 'lif
   readonly presentation: Fields;
   readonly editable: boolean;
   readonly pendingMutation: Promise<void>;
-  readonly snapshotRevision: unknown;
+  readonly snapshotRevision: number | undefined;
   readonly page: number;
   readonly slideId: string;
   thumbnails: SlidePageSelection;
@@ -102,5 +103,5 @@ export type SlideEditorCursor = SlideCursor & Pick<SlideEditorHost, 'app' | 'lif
   selectShape(shape: HTMLElement, cell?: string): void;
   found(query: string): void;
   reload(): Promise<void>;
-  edit(command: Fields, navigation?: SlideNavigationEdit): Promise<void>;
+  edit(command: SlideCommand, navigation?: SlideNavigationEdit): Promise<void>;
 };

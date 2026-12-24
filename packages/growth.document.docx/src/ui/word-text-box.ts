@@ -350,9 +350,9 @@ export function wordTextBoxRibbon(view: WordWorkbench, drawing: Fields, candidat
     ? candidates.filter(item=>object(item.box).story===object(drawing.box).story && object(item.box).sequence===0) : [];
   const dimensions = wordCentimeters(tools, [
     { name:['文本框宽度（厘米）','Text box width (cm)'],value:numeric(drawing.width),
-      update:width=>({kind:'word.setImageProperties',drawingId,width}) },
+      update:width=>({kind:'word.setImageProperties' as const,drawingId,width}) },
     { name:['文本框高度（厘米）','Text box height (cm)'],value:numeric(drawing.height),
-      update:height=>({kind:'word.setImageProperties',drawingId,height}) },
+      update:height=>({kind:'word.setImageProperties' as const,drawingId,height}) },
   ], !readOnly && !!drawingId && drawing.noResize !== true && numeric(drawing.width)>0 && numeric(drawing.height)>0);
   for (const field of dimensions.querySelectorAll('input')) field.min = '.01';
   return { ...tools.tab('word-text-box', ['文本框', 'Text box'],tools.group(['大小','Size'],dimensions),tools.group(['文本流', 'Text flow'],
@@ -361,13 +361,13 @@ export function wordTextBoxRibbon(view: WordWorkbench, drawing: Fields, candidat
         ?undefined:{kind:'word.setTextBoxDirection',drawingId,direction},{pressed:direction==='horz'?object(drawing.box).direction==='horz':object(drawing.box).direction!=='horz'})),
     tools.action(directionTitle,'text-cursor',owner=>wordDirectionDialog(tools,owner,'box',stringValue(object(drawing.box).direction)||'horz',
       [['horz',['横排文字','Horizontal text']],['eaVert',['竖排文字','Vertical text']]],
-      direction=>({kind:'word.setTextBoxDirection',drawingId,direction})),{disabled:readOnly||!drawingId||!!linked(drawing)}),
+      direction=>({kind:'word.setTextBoxDirection' as const,drawingId,direction})),{disabled:readOnly||!drawingId||!!linked(drawing)}),
     tools.form(['链接到空文本框', 'Link to an empty text box'], 'link-2', [
       { id: 'target', label: ['目标文本框', 'Destination text box'], options: empty, ...optionalField('value', empty[0]?.[0]) },
     ], readOnly || !drawingId || object(drawing.box).continuation || !empty.length ? undefined : values => ({
       kind: 'word.linkTextBoxes', drawingId, targetDrawingId: values.target,
     })),
     tools.command(['断开文本框链接','Unlink text box'],'unlink',readOnly || !drawingId || head.length!==1 ? undefined : {
-      kind:'word.linkTextBoxes',drawingId:itemAt(head, 0).drawingId,targetDrawingId:drawingId,unlink:true,
+      kind:'word.linkTextBoxes',drawingId:stringValue(itemAt(head, 0).drawingId),targetDrawingId:drawingId,unlink:true,
     }))), contextual: true };
 }

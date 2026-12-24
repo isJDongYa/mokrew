@@ -8,13 +8,15 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordTools } from './word-tools.js';
+import { type WordFieldRequest } from './word-field-controller.js';
+import type { WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
 import { chapterMoves } from '@mokrew/docx-shared/chapter-move';
-import { records, stringValue, object } from '@mokrew/contracts/field-values';
+import { optionalField, records, stringValue, object } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
-export function createWordOutlineTools(root:HTMLElement,tools:OfficeTools,toggle:()=>void,contents:(anchor:HTMLElement)=>void) {
+export function createWordOutlineTools(root:HTMLElement,tools:WordTools,toggle:()=>void,contents:(anchor:HTMLElement)=>void) {
   let enabled = false, first = false, formatted = true, limit = 10;
   // A headings-only outline can be shorter than the viewport. Keep the desired
   // caret offset across that clamp, until the user scrolls or changes paragraph.
@@ -44,7 +46,7 @@ export function createWordOutlineTools(root:HTMLElement,tools:OfficeTools,toggle
       block.toggleAttribute('data-level-hidden',level > limit);
     }
   }
-  function tab(word:Fields, id:string, canWrite:boolean, refresh:()=>void, settle:(command:Fields)=>Promise<Fields>) {
+  function tab(word:Fields, id:string, canWrite:boolean, refresh:()=>void, settle:(command:WordFieldRequest)=>Promise<WordDocumentEditCommand>) {
     const blocks = records(word.blocks);
     const index = blocks.findIndex(block=>block.id===id && block.type==='paragraph');
     const block = blocks[index];
@@ -52,7 +54,7 @@ export function createWordOutlineTools(root:HTMLElement,tools:OfficeTools,toggle
     const allowed = block && !block.parentContentControlId && canWrite && !word.trackChanges && !object(object(word.settings).documentProtection).enforcement;
     const moves = allowed ? chapterMoves(word) : undefined;
     const change = (outlineLevel:number)=>allowed && outlineLevel>=0 && outlineLevel<=9 && outlineLevel!==level
-      ? {kind:'word.setParagraphFormat',paragraphId:id,paragraphFormat:{outlineLevel}}:undefined;
+      ? {kind:'word.setParagraphFormat' as const,paragraphId:id,paragraphFormat:{outlineLevel}}:undefined;
     function movement(name:Caption,glyph:string,step:-1 | 1) {
       const button = tools.command(name,glyph,moves?.adjacent(id,step));
       button.title=tools.label(button.disabled?['只能在本节同级标题之间移动','Move between peer headings in this section only']
@@ -67,7 +69,7 @@ export function createWordOutlineTools(root:HTMLElement,tools:OfficeTools,toggle
         ['all',['更新整个目录','Entire table']],['pages',['只更新页码','Page numbers only']]]},
     ],allowed&&tables.length?values=>{
       if (tables.find(t=>t.id===values.id)?.locked) throw new Error(tools.label(['目录已锁定','Table of contents is locked']));
-      return settle({kind:'word.updateHeadingContents',tableId:values.id,scope:values.scope});
+      return settle({kind:'word.updateHeadingContents',...optionalField('tableId',values.id),...optionalField('scope',values.scope)});
     }:undefined,'position');
     const focusGroup=()=>{
       const paragraph=root.querySelector<HTMLElement>('[data-word-layout=outline] p[data-paragraph="'+CSS.escape(id)+'"]');

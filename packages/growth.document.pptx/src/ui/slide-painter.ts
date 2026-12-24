@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand } from './slide-command.js';
 import { paintSlideText, paintSlideTable, type SlideTextPage } from './slide-text-painter.js';
 import { element, icon } from '@mokrew/workbench/ui/elements';
 import { omitUndefined, isList, object as obj, numeric as number, records as list, stringValue as text, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
@@ -39,7 +40,7 @@ type Page = Pick<SlideTextPage, 'lifetime' | 'measure' | 'slideTypography'> & {
   readonly disposed: boolean;
   actionInShow?: (action: Fields, node: HTMLElement, hover: boolean) => void;
   navigate(page: number): void;
-  submit?(command: Fields): void;
+  submit?(command: SlideCommand): void;
   pictureUrl(resource: string): Promise<string>;
   work?: SlideAssetScope;
   editingSignal?: AbortSignal;
@@ -104,12 +105,13 @@ export function createSlidePainter(host: Page) {
             const cursor = slot.getAttribute('data-word-math-slot') ?? '';
             const source = wordMathNode(data, cursor);
             const expected = source && (wordMathSlot(source) ?? (typeof source.linear === 'string' ? source.linear : undefined));
-            if (expected === undefined) return;
+            if (expected === undefined || typeof data.ordinal !== 'number') return;
+            const equation = data.ordinal;
             event.preventDefault();
             event.stopPropagation();
             app.form(slot.getBoundingClientRect(), [{ id: 'text', label: local(['公式项内容', 'Equation term']), value: expected }],
-              ({ text: value }) => submit({ kind: 'presentation.setMathSlot', slideId: item.id, shapeId: address.shapeId,
-                paragraph: address.paragraph, equation: data.ordinal, address: cursor, expected, text: value ?? '' }));
+              ({ text: value }) => submit({ kind: 'presentation.setMathSlot', slideId: text(item.id), shapeId: address.shapeId,
+                paragraph: address.paragraph, equation, address: cursor, expected, text: value ?? '' }));
           };
           span.addEventListener('click', event => edit(event, true));
           span.addEventListener('dblclick', event => edit(event));

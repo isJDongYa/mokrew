@@ -8,7 +8,8 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { pdfId, type PdfEdit } from './pdf-edit.js';
+import { optionalField, object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { cursor, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -25,7 +26,7 @@ export interface MenuHost {
   readonly reader?: Pick<NonNullable<ReturnType<typeof mountPdfReader>>, 'contextWidget'|'contextImage'> | undefined;
   pageCaption(page:number): string;
   commandControl(tab:string, command:string): HTMLElement | undefined;
-  apply(edit:Fields): Promise<void>;
+  apply(edit:PdfEdit): Promise<void>;
 }
 interface MenuActions {
   host: MenuHost;
@@ -63,7 +64,7 @@ export function createPdfContextMenu(actions: MenuActions) {
         run:()=>app.form(origin,[{id:'description',label:local(['字段说明','Field description']),value:text(field.alternateName)}],
           async values=>{
             if (!current()) throw new Error(local(['PDF 已修改，请重新选择字段','The PDF changed. Select the field again.']));
-            await host.apply({operation:'updateFormField',pageNumber:page,fieldId:field.id,alternateName:values.description});
+            await host.apply({operation:'updateFormField',fieldId:pdfId(field.id),...optionalField('alternateName',values.description)});
           }),
       }],{caption:reason});
       return;

@@ -24,7 +24,7 @@ type Point={paragraphId:string;offset:number};
 type Range={startOffset:number;endOffset:number;expectedLength?:number;expectedText?:string};
 type TextRange=Range & {paragraphId:string;endParagraphId?:string};
 type Insertion={afterParagraphId?:string};
-type StyleEdit={styleId:string;name?:string;styleType?:string;basedOn?:string;next?:string;link?:string;
+type StyleEdit={styleId:string;name?:string;styleType?:string;basedOn?:string|null;next?:string|null;link?:string|null;
   quickFormat?:boolean|null;hidden?:boolean|null;semiHidden?:boolean|null;priority?:number|null;paragraphFormat?:WordParagraphFormatEdit;runFormat?:WordRunPatch};
 type NullableRunKey = 'color'|'themeColor'|'border'|'shading'|'fitWidth'|'glyphFill'|'glyphOutline';
 export type WordDirectRunPatch = Omit<RunProperties, NullableRunKey> & {
@@ -47,7 +47,7 @@ type PictureTarget=StoryTarget & {drawingId:string};
 export type ImageData={mimeType:'image/png'|'image/jpeg'|'image/gif';base64:string;fileName?:string;alt?:string;width?:number;height?:number;svgBase64?:string;vectorTheme?:{name:string;color:string}};
 export type PictureWrap={wrapSide?:string;wrapPolygon?:{x:number;y:number}[]|null;
   wrapDistances?:Partial<Record<'left'|'top'|'bottom'|'right',number>>;effectExtent?:Partial<Record<'left'|'top'|'bottom'|'right',number>>};
-type Box=Insertion & {canvasId?:string;width?:number;height?:number;name?:string;text?:string;geometry?:string;
+type Box=Insertion & {placement?:'inline'|'floating';canvasId?:string;width?:number;height?:number;name?:string;text?:string;geometry?:string;
   fill?:string;border?:string;tailEnd?:string;flipH?:boolean;flipV?:boolean;direction?:string;
   insets?:{left:number;top:number;bottom:number;right:number};horizontalOffset?:number;verticalOffset?:number};
 type DiagramEdit=Insertion & {layout:'process'|'flow'|'mind';items:{text:string;depth:number;shape:string}[]};
@@ -102,18 +102,26 @@ export type WordFieldChange={
 export type WordMergeResult={paragraphId:string;ordinal:number;instruction:string;result:string};
 type FieldPlan={edits:readonly WordFieldChange[];reference?:WordFieldCache};
 export type PermissionRecipients={editor?:string;group?:string};
-export type PageStory={confirmedScope?:string;pageInstance?:{physical:number;viewId?:string;layoutId:string;storyId:string};scope?:string;discardDetached?:boolean;copyDefault?:boolean;picture?:ImageData;alignment?:string;runs?:WordTextRunEdit[];styleMode?:string;split?:boolean;action:string;sectionId:string;story:'header'|'footer';type:string;paragraph?:number;enabled?:boolean;
+type PageStoryTarget =
+  | {action:'oddEven';sectionId?:string;story?:'header'|'footer';type?:string}
+  | {action:'firstPage';sectionId:string;story?:'header'|'footer';type?:string}
+  | {action:'link'|'independent'|'setText'|'editRange'|'insertPageNumber'|'deletePageNumbers'|'clearStory'|'watermark'|'decorate';
+    sectionId:string;story:'header'|'footer';type:string};
+export type PageStory=PageStoryTarget & {confirmedScope?:string;pageInstance?:{physical:number;viewId?:string;layoutId:string;storyId:string};scope?:string;discardDetached?:boolean;copyDefault?:boolean;picture?:ImageData;alignment?:string;runs?:WordTextRunEdit[];styleMode?:string;split?:boolean;paragraph?:number;enabled?:boolean;
   text?:string;pageText?:string;slot?:number;ruleColor?:string;paragraphFormat?:WordParagraphFormatEdit;rule?:string;
   tab?:string;field?:string;dateFormat?:string;result?:string;fixed?:boolean;fieldOffset?:number;
   startOffset?:number;endOffset?:number;expectedLength?:number;format?:WordRunPatch};
-type FieldEvaluation={fieldIds?:string[];report?:boolean;locale?:string;now?:string;timeZone?:string;
+export type WordFieldProfile = { name?: string; initials?: string; address?: string };
+type FieldEvaluation={fieldIds?:string[];userProfile?:WordFieldProfile;report?:boolean;locale?:string;now?:string;timeZone?:string;
   pagination?:WordPageMap;changedParagraphIds?:string[]};
 type MathTarget={paragraphId:string;ordinal:number};
 
 export type WordAdditionalInputs = {
   'document.batch': {commands: WordDocumentEditCommand[]};
   'document.removeDigitalSignatures': {confirm?:boolean};
-  'word.addDropCap': {paragraphId:string;lines:number;variant:string;spacing:number;fontFamily?:string;frameParagraphId?:string};
+  'word.addDropCap': {paragraphId:string;fontFamily?:string;frameParagraphId?:string} & (
+    {variant:'none';lines?:number;spacing?:number} | {variant:'drop'|'margin';lines:number;spacing:number}
+  );
   'word.editTextSelection': TextEdit;
   'word.splitAtSelection': TextRange & {followNextStyle?:boolean;nextParagraphStyle?:string;newParagraphId?:string;beforeInlinePictureId?:string};
   'word.joinParagraphs': {paragraphId:string;nextParagraphId:string;deleteTableIds?:string[]};
@@ -126,7 +134,7 @@ export type WordAdditionalInputs = {
   'word.setParagraphColumnBreak': {paragraphId:string;edge:'before'|'after';enabled:boolean};
   'word.setEditableRange': PermissionRecipients & {remove?:boolean;id?:string;range?:PermissionRecipients & {start:Point;end:Point}};
   'word.sortParagraphs': TableSort & {startParagraphId:string;endParagraphId:string};
-  'word.createStyle': StyleEdit;
+  'word.createStyle': Omit<StyleEdit,'styleId'> & {styleId?:string;name:string};
   'word.updateStyle': StyleEdit;
   'word.deleteStyle': StyleEdit;
   'word.updateComment': {commentId:string;text:string;author?:string;initials?:string;date?:string};
@@ -159,7 +167,7 @@ export type WordAdditionalInputs = {
   'word.extractPages': {range:WordPageSlice};
   'word.autoFitTable': TableTarget & {mode:string;measuredColumns?:number[]};
   'word.convertTableToText': TableTarget & {separator:string};
-  'word.convertTextToTable': TextRange & {startParagraphId:string;endParagraphId:string;separator:string};
+  'word.convertTextToTable': Range & {startParagraphId:string;endParagraphId:string;separator:string};
   'word.deleteTable': TableTarget & {rowId:string;cellId:string;axis?:string};
   'word.deleteLastTableBand': TableTarget & {axis:string;rowId:string;cellId:string};
   'word.distributeTableColumns': TableTarget & {startCellId:string;endCellId:string;measuredColumns?:number[]};
@@ -186,7 +194,10 @@ export type WordAdditionalInputs = {
   'word.insertWordArt': Box & {text:string;preset:string;color:string;effect?:string};
   'word.groupShapes': {drawingIds:string[]};
   'word.ungroupShapes': PictureTarget;
-  'word.transformGroupMembers': PictureTarget & {parentIds?:string[];deltaX:number;deltaY:number};
+  'word.transformGroupMembers': PictureTarget & { parentIds?: string[]; drawingIds: string[] } & (
+    { operation:'move'; deltaX:number; deltaY:number } |
+    { operation:'left'|'right'|'top'|'bottom'|'center'|'middle'|'distributeX'|'distributeY'|'clockwise'|'counterclockwise' }
+  );
   'word.shiftImageLayer': PictureTarget & {direction:string;peerIds?:string[]};
   'word.replaceImage': PictureTarget & ImageData & {preservePhotoSource?:boolean;crop?:PictureCrop};
   'word.moveImageAnchor': PictureTarget & Point;

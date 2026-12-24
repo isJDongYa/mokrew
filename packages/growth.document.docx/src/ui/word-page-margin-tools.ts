@@ -8,9 +8,11 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
 import { wordMenuBranch } from './word-native-menu.js';
 import { itemAt, numeric, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeOption } from '@mokrew/document/ui/office-ribbon';
 
 const sectionEdges: OfficeOption[] = [
   ['all', ['四边', 'All edges']], ['top', ['上边', 'Top']], ['left', ['左边', 'Left']],
@@ -25,7 +27,7 @@ const restarts: OfficeOption[] = [
   ['continuous', ['连续', 'Continuous']],
 ];
 
-export function wordPageBorderTools(tools: OfficeTools, sectionId: string, layout: Fields, writable: boolean): HTMLElement[] {
+export function wordPageBorderTools(tools: WordTools, sectionId: string, layout: Fields, writable: boolean): HTMLElement[] {
   const borders = object(layout.pageBorders);
   const edges = object(borders.edges);
   const first = object(edges.top ?? Object.values(edges)[0]);
@@ -56,14 +58,14 @@ export function wordPageBorderTools(tools: OfficeTools, sectionId: string, layou
   ];
 }
 
-type LineNumberExceptions = { suppressSelected:boolean; blanksSuppressed:boolean; selected?:Fields; blanks?:Fields };
-export function wordLineNumberTools(tools: OfficeTools, sectionId: string, layout: Fields, writable: boolean,
+type LineNumberExceptions = { suppressSelected:boolean; blanksSuppressed:boolean; selected?:WordDocumentEditCommand; blanks?:WordDocumentEditCommand };
+export function wordLineNumberTools(tools: WordTools, sectionId: string, layout: Fields, writable: boolean,
   exceptions:LineNumberExceptions): HTMLElement[] {
   const settings = object(layout.lineNumbering);
   const start = numeric(settings.start) + 1;
   const countBy = numeric(settings.countBy) || 1;
   const distance = typeof settings.distance === 'number' ? settings.distance : null;
-  const command = (restart?: string) => ({ kind: 'word.setSectionLineNumbers', sectionId,
+  const command = (restart?: string) => ({ kind: 'word.setSectionLineNumbers' as const, sectionId,
     numbering: restart ? { start, countBy, distance, restart } : null });
   const active = numeric(settings.countBy) > 0 ? stringValue(settings.restart ?? 'newPage') : '';
   const options = tools.form(['行号设置', 'Line numbering settings'], 'list-ordered', [

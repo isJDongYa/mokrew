@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand } from './slide-command.js';
 import { optionalField, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { mountSlideDrawingTool, type SlideDrawingTool } from './slide-canvas-controls.js';
@@ -22,7 +23,7 @@ type DrawingHost = {
   syncRibbon(): void;
   dismiss(surface: HTMLElement | null): void;
   commitInput(): Promise<void> | undefined;
-  dispatch(request: Fields): void;
+  dispatch(request: { command: SlideCommand; editInsertedTable?: boolean }): void;
 };
 
 export function createSlideDrawingTools(canvas: SlideEditorCursor, bridge: DrawingHost) {
@@ -30,11 +31,11 @@ export function createSlideDrawingTools(canvas: SlideEditorCursor, bridge: Drawi
   const { host, syncRibbon } = bridge;
   const local = (caption: Caption) => officeLabel(app, caption);
   const slideFreeform = new WeakMap<HTMLElement, ReturnType<typeof mountSlideFreeform>>();
-  let slideTableTool: { slideId: unknown; shapeId: string; tool: SlideTableTool } | undefined;
+  let slideTableTool: { slideId: string; shapeId: string; tool: SlideTableTool } | undefined;
   let stopTableToolOverlay: (() => void) | undefined;
   const slideTableToolMounts = new WeakMap<HTMLElement, (tool: SlideTableTool) => () => void>();
   let drawingTool: SlideDrawingTool | undefined;
-  let slideBrush: { kind: 'format' | 'animation'; continuous: boolean; slideId: unknown; shapeId: string;
+  let slideBrush: { kind: 'format' | 'animation'; continuous: boolean; slideId: string; shapeId: string;
     cellId?: string; textStyle?: Fields; textOnly?: boolean; ready: Promise<string> } | undefined;
   const slideInkLayers = new WeakMap<Element, ReturnType<typeof mountSlideInk>>();
   let slideInkPen: SlideInkBrush = { color: '#D42D42', width: 2.5 };
@@ -86,7 +87,7 @@ export function createSlideDrawingTools(canvas: SlideEditorCursor, bridge: Drawi
       if (!node || !mount) return;
       if (drawingTool || slideBrush) configureSlideTool();
       stopSlideTableTool();
-      slideTableTool = { slideId: currentSlide().id, shapeId, tool };
+      slideTableTool = { slideId: text(currentSlide().id), shapeId, tool };
       stopTableToolOverlay = mount(tool);
       node.focus({ preventScroll: true });
       syncRibbon();
@@ -108,7 +109,7 @@ export function createSlideDrawingTools(canvas: SlideEditorCursor, bridge: Drawi
       else configureSlideTool(undefined, { ...slideBrush, continuous });
       return;
     }
-    const slideId = currentSlide().id;
+    const slideId = text(currentSlide().id);
     const shapeId = canvas.shapes[0];
     if (!slideId || canvas.shapes.length !== 1 || !shapeId) return;
     const ready = canvas.pendingMutation.then(async () => {
@@ -138,10 +139,10 @@ export function createSlideDrawingTools(canvas: SlideEditorCursor, bridge: Drawi
     if (brush.kind === 'format' && (brush.textOnly || cellId)) {
       const target = cellId ? list(shape.rows).flatMap(row => list(row.cells)).find(cell => cell.id === cellId) : shape;
       if (!target || !brush.textStyle || !text(target.text) || obj(shape.locks).noTextEdit) return;
-      await canvas.edit({ kind: 'presentation.formatTextRange', slideId: item.id, shapeId: shape.id,
+      await canvas.edit({ kind: 'presentation.formatTextRange', slideId: text(item.id), shapeId: text(shape.id),
         ...(cellId ? { cellId } : {}), style: brush.textStyle });
     } else {
-      await canvas.edit({ kind, slideId: item.id, shapeId: shape.id, clipboardToken });
+      await canvas.edit({ kind, slideId: text(item.id), shapeId: text(shape.id), clipboardToken });
     }
     if (slideBrush === brush && !brush.continuous) configureSlideTool();
   }
@@ -169,7 +170,7 @@ export function createSlideDrawingTools(canvas: SlideEditorCursor, bridge: Drawi
       commit: stroke => bridge.dispatch({ command: slideInkCommand(text(item.id), size, stroke) }),
       erase: event => {
         const shapeId = slideInkHit(surface, event);
-        if (shapeId) bridge.dispatch({ command: { kind: 'presentation.eraseInk', slideId: item.id, shapeId } });
+        if (shapeId) bridge.dispatch({ command: { kind: 'presentation.eraseInk', slideId: text(item.id), shapeId } });
       },
     }));
     slideFreeform.set(surface, mountSlideFreeform(surface, size, editingSignal, () => {
@@ -177,7 +178,7 @@ export function createSlideDrawingTools(canvas: SlideEditorCursor, bridge: Drawi
       return item.id === currentSlide().id && (kind === 'freeform' || kind === 'curve') ? kind : undefined;
     }, (tool, drawing) => {
       configureSlideTool();
-      bridge.dispatch({ command: { kind: 'presentation.addShape', slideId: item.id, ...drawing,
+      bridge.dispatch({ command: { kind: 'presentation.addShape', slideId: text(item.id), ...drawing,
         name: tool === 'curve' ? local(['曲线', 'Curve']) : local(['自由路径', 'Freeform']) } });
     }));
     mountSlideDrawingTool(surface, size, editingSignal, () => item.id === currentSlide().id ? drawingTool : undefined,
@@ -191,7 +192,7 @@ export function createSlideDrawingTools(canvas: SlideEditorCursor, bridge: Drawi
           : tool.kind === 'connector' ? { kind: 'presentation.addConnector', preset: tool.preset ?? 'straightConnector1', ...flips }
           : tool.kind === 'table' ? { kind: 'presentation.addTable', rows: tool.rows, columns: tool.columns,
             ...(tool.headerScheme ? { headerScheme: tool.headerScheme } : {}) } : undefined;
-        if (geometry) bridge.dispatch({ command: { ...geometry, slideId: item.id, bounds }, editInsertedTable: tool.kind === 'table' });
+        if (geometry) bridge.dispatch({ command: { ...geometry, slideId: text(item.id), bounds }, editInsertedTable: tool.kind === 'table' });
       }, () => configureSlideTool());
   }
 

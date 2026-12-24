@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { WordTools } from './word-tools.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { itemAt, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -50,7 +50,7 @@ export function wordSelectionSlides(blocks: Fields[], selection: { start: Anchor
   return [];
 }
 
-export function showWordSelectionSlides(tools: OfficeTools, anchor: HTMLElement, slides: Slide[]): void {
+export function showWordSelectionSlides(tools: WordTools, anchor: HTMLElement, slides: Slide[]): void {
   const label = (chinese: string, english: string) => tools.label([chinese, english]);
   const title = label('演示页序预览', 'Presentation order preview');
   const panel = element('section', 'menu word-presentation-preview');

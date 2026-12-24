@@ -8,19 +8,23 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
 import { wordFieldBookmark } from '@mokrew/docx-shared/field-syntax';
 import { button, element, field } from '@mokrew/workbench/ui/elements';
 import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
-export function bookmarkActions(tools:OfficeTools, word:Fields, selected:()=>Fields|undefined) {
+type BookmarkTools = Pick<WordTools,'app'|'label'> & {
+  dispatch(command: WordCommand<'word.renameBookmark' | 'word.deleteBookmark'>):Promise<void>;
+};
+export function bookmarkActions(tools:BookmarkTools, word:Fields, selected:()=>Fields|undefined) {
   const rename=button(tools.label(['重命名书签','Rename bookmark']),event=>{
     const mark=selected();
     if (!mark) return;
     if (!(event.currentTarget instanceof HTMLElement)) return;
     tools.app.form(event.currentTarget.getBoundingClientRect(),[
       {id:'name',label:tools.label(['书签名','Bookmark name']),value:stringValue(mark.name),selectText:true},
-    ],values=>tools.dispatch({kind:'word.renameBookmark',bookmarkId:mark.id,name:values.name}));
+    ],values=>tools.dispatch({kind:'word.renameBookmark',bookmarkId:stringValue(mark.id),name:stringValue(values.name)}));
   },'pencil');
   const remove=button(tools.label(['删除书签','Delete bookmark']),event=>{
     const mark=selected();
@@ -30,7 +34,7 @@ export function bookmarkActions(tools:OfficeTools, word:Fields, selected:()=>Fie
     if (!(event.currentTarget instanceof HTMLElement)) return;
     tools.app.popups.menu(event.currentTarget.getBoundingClientRect(),[{
       label:tools.label(['确认删除，受影响的引用域','Confirm deletion, affected fields'])+' · '+refs,
-      run:()=>tools.app.act(()=>tools.dispatch({kind:'word.deleteBookmark',bookmarkId:mark.id})),
+      run:()=>tools.app.act(()=>tools.dispatch({kind:'word.deleteBookmark',bookmarkId:stringValue(mark.id)})),
     }],{caption:name});
   },'trash-2');
   return [rename,remove];
@@ -38,7 +42,7 @@ export function bookmarkActions(tools:OfficeTools, word:Fields, selected:()=>Fie
 
 // Keep the original selection captured by the insert form. Only an explicit
 // navigation action may move it while the user is looking up existing names.
-export function bookmarkControls(tools:OfficeTools, word:Fields, navigate?: (name:string)=>void) {
+export function bookmarkControls(tools:WordTools, word:Fields, navigate?: (name:string)=>void) {
   return (form:HTMLFormElement,read:()=>Record<string,string>) => {
     const input=form.querySelector('input');
     if (!input) return;

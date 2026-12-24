@@ -8,9 +8,10 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
 import { selectMatch } from '@mokrew/document/ui/document-search';
 import { omitUndefined, optionalField, itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -32,7 +33,7 @@ interface WordSearchHost {
   host: HTMLElement;
   documentRoot: HTMLElement;
   signal: AbortSignal;
-  tools: OfficeTools;
+  tools: WordTools;
   wordTarget: WordSelection;
   wordNodes: ReadonlyMap<string,Fields>;
   word(): Fields;
@@ -50,7 +51,7 @@ interface WordSearchHost {
   selectComment(id:string): void;
   visibleWordAnchor(rect:DOMRect): DOMRect | undefined;
   found(text:string): void;
-  edit(command: Fields): Promise<void>;
+  edit(command: WordCommand<'word.replaceFoundRanges'>): Promise<void>;
 }
 
 export function createWordSearch(context:WordSearchHost) {

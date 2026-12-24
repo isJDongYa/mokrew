@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
 import { newWordParagraphId, wordParagraphSelection } from './word-paragraphs.js';
 import type { WordPrintSource } from './word-print-snapshot.js';
 import type { createWordPagination } from './word-pagination.js';
@@ -71,11 +72,12 @@ export type WordEditingContext = WordTypingHost & {
   currentWordRange(): WordHistorySelection | undefined;
   refreshMenu(): void;
   read(request: Fields, signal?: AbortSignal): Promise<{ document: { id: string; revision: number; path?: string; name?: string; version?: string }; content: Fields }>;
-  write(edit: { command: Fields; replaceWordPaste?: boolean; selectPlacedDrawing?: boolean },
+  write(edit: { command: WordDocumentEditCommand & { wordPasteId?: string }; replaceWordPaste?: boolean; selectPlacedDrawing?: boolean },
     selection?: { before?: WordHistorySelection; after?: WordHistorySelection }): Promise<void>;
 };
 
-export function createWordEditing(context: WordEditingContext) {
+export function createWordEditing(context: WordEditingContext,
+  forward: (edit:{command:Fields;selectPlacedDrawing?:boolean}, options?:{word:{after:WordHistorySelection}}) => Promise<void>) {
   const { app, host, documentRoot, lifetime, ribbon, wordTarget, wordEditable, wordSurface } = context;
   const typing = createWordTyping(context, (plain, html) => clipboard.copy(plain, html));
   const clipboard = createWordClipboard(context, typing);
@@ -118,6 +120,8 @@ export function createWordEditing(context: WordEditingContext) {
     if (value) await clipboard.copy(value.plain ?? text(wordTarget.paragraph?.text).slice(value.startOffset, value.endOffset), '');
   }
 
+  // Commands from the shared document host may include other editor actions.
+  // Only intercept actions requiring local selection/typing behavior here.
   async function dispatch(native: Fields, activateTable: () => void) {
     const { currentWordRange, targets: wordTargets, scheduleRibbon } = context;
     const { wordNodes } = context.paragraphs;
@@ -137,7 +141,7 @@ export function createWordEditing(context: WordEditingContext) {
         || range.start.offset !== native.offset || range.end.offset !== native.offset) return;
       const format=obj(native.format);
       const keep=!format.clear && typing.current?.paragraphId===range.start.paragraphId && typing.current.offset===range.start.offset;
-      const next:Fields={...(keep?typing.current?.format:undefined)};
+      const next={...(keep?typing.current?.format:undefined)};
       if (format.color!==undefined) {
         delete next.themeColor;
         delete next.themeTint;
@@ -157,21 +161,21 @@ export function createWordEditing(context: WordEditingContext) {
       const {placeCaretAfter,...command}=native;
       const offset=native.kind==='word.insertSymbol'?number(native.offset)+(number(native.codePoint)>0xffff?2:1):number(native.startOffset)
         +(typeof placeCaretAfter==='number'?placeCaretAfter:text(native.text).length);
-      return context.write({ command }, { after: wordParagraphSelection(text(native.paragraphId),offset,offset) });
+      return forward({ command }, { word:{ after:wordParagraphSelection(text(native.paragraphId),offset,offset) } });
     }
     if (wordEditable() && (native.kind==='word.insertImage' ||
         native.kind==='document.batch' && list(native.commands).length>0 && list(native.commands).every(c=>c.kind==='word.insertImage'))) {
-      return context.write({command:native,selectPlacedDrawing:true});
+      return forward({command:native,selectPlacedDrawing:true});
     }
-    if (native.kind === 'word.insertTable' && wordEditable()) {
+    if (native.kind === 'word.insertTable' && typeof native.rows==='number' && typeof native.columns==='number' && wordEditable()) {
       const { paperOffset, ...insert } = native;
       const paragraphId = text(native.afterParagraphId);
       const source = wordNodes.get(paragraphId);
       const length = text(source?.text).length;
       const offset = typeof paperOffset === 'number' ? paperOffset : length;
       const firstParagraphId = newWordParagraphId();
-      const table = { ...insert, firstParagraphId, ...(source && offset === 0 && length ? { position: 'before' } : {}) };
-      const split = source && offset > 0 && offset < length
+      const table: WordDocumentEditCommand = { ...insert, kind:'word.insertTable', rows:native.rows, columns:native.columns, firstParagraphId, ...(source && offset === 0 && length ? { position: 'before' } : {}) };
+      const split: WordDocumentEditCommand | undefined = source && offset > 0 && offset < length
         ? { kind: 'word.splitAtSelection', paragraphId, startOffset: offset, endOffset: offset, newParagraphId: newWordParagraphId() }
         : undefined;
       return context.write({ command: split ? { kind: 'document.batch', commands: [split, table] } : table },
@@ -180,7 +184,7 @@ export function createWordEditing(context: WordEditingContext) {
             activateTable();
         });
     }
-    return context.write({ command: native });
+    return forward({ command: native });
   }
 
   function ribbonActions() {

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand } from './slide-command.js';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { object, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -62,7 +63,7 @@ function preview(colors: string[], layout: string, style: string) {
   return scene;
 }
 
-export function slideDiagramGalleries(tools: OfficeTools, appearance: Fields, theme: Fields, parent: Fields | undefined,
+export function slideDiagramGalleries(tools: OfficeTools<SlideCommand>, appearance: Fields, theme: Fields, parent: Fields | undefined,
   apply: (name:string,fields:Fields)=>void) {
   const colorMap = object(theme.colorMap), themeColors = object(theme.colors);
   const palette = stringValue(appearance.palette);

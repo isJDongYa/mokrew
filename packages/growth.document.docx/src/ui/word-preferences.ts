@@ -8,8 +8,8 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordTools } from './word-tools.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import type { OfficePasteMode } from '@mokrew/document/ui/office-clipboard';
 import { flag, openWordSettings } from './word-settings.js';
@@ -31,7 +31,7 @@ export function wordPreferences(app: Workbench) {
     return value==='plain' || value==='destination' ? value : 'source';
   };
   const setPaste = (mode: OfficePasteMode) => localStorage.setItem(pasteKey, mode);
-  function open(tools: OfficeTools, owner: HTMLElement, restore: () => void) {
+  function open(tools: WordTools, owner: HTMLElement, restore: () => void) {
     openWordSettings(tools, owner, ['文字偏好设置','Word preferences'], [
       {name:['显示','Display'], fields:[
         flag('warm',['新打开文稿默认启用护眼模式','Tint paper in newly opened documents'],tone()==='warm'),

@@ -8,8 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand } from './slide-command.js';
 import { setFieldsHidden } from './pptx-field-visibility.js';
-import { choice, finite, isObject, list, reader, shape, text } from '@mokrew/contracts/response-checks';
+import { choice, either, finite, isObject, list, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
 import { type Fields } from '@mokrew/contracts/field-values';
@@ -22,14 +23,23 @@ const readCompressionPlan = reader(shape<{content: Plan}>({
     revision: finite,
   }),
 }), 'document.preview');
-const readCompression = reader(shape({document: shape({revision: finite}), content: shape({commands: list(isObject), name: text, base64: text})}), 'document.preview');
+const pictureTarget = { slideId: text, shapeId: text };
+const compressionChange = either(
+  shape({ kind: choice('presentation.deleteSlideMaster'), masterPartPath: text }),
+  shape({ kind: choice('presentation.deleteShape'), ...pictureTarget }),
+  shape({ kind: choice('presentation.replaceImage'), ...pictureTarget, sourceResource: text, sourceHash: text,
+    mimeType: text, dataBase64: text, originalResource: optional(text), compressionEditData: optional(choice('retain', 'discard')) }),
+  shape({ kind: choice('presentation.setImageCrop'), ...pictureTarget,
+    crop: shape({ left: finite, top: finite, right: finite, bottom: finite }) }),
+);
+const readCompression = reader(shape({document: shape({revision: finite}), content: shape({commands: list(compressionChange), name: text, base64: text})}), 'document.preview');
 
 type Plan = { before: number; after: number; state: 'already'|'unreachable'|'unchanged'|'ready'; skipped: number;
   images: Fields[]; deletions: Fields[]; confirmation: string; revision: number };
 type Settings = { mode: string; quality: number; ppi: number; target?: number; unusedMasters: boolean; hiddenShapes: boolean; discardImageEditData?: boolean };
 
 export function openPresentationCompression(app: Workbench, scope: { id: string; workspace?: string }, signal: AbortSignal,
-  download: (asset: Blob, name: string) => void, apply: ((commands: Fields[], revision: number) => Promise<void>) | undefined) {
+  download: (asset: Blob, name: string) => void, apply: ((commands: SlideCommand[], revision: number) => Promise<void>) | undefined) {
   signal.throwIfAborted();
   const t = (zh: string, en: string) => officeLabel(app,[zh,en]);
   const title = t('压缩演示文稿','Compress presentation');

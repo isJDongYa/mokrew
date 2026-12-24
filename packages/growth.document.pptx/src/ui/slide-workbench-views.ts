@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand } from './slide-command.js';
 import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { button, element, icon, textButton } from '@mokrew/workbench/ui/elements';
 import { mountSlidePages } from './slide-pages.js';
@@ -137,7 +138,7 @@ export function openSlideSorter(app: Workbench, options: {
   navigate: (index: number) => void;
   isCollapsed: (id: string) => boolean;
   setCollapsed: (id: string, hide: boolean) => void;
-  apply: (commands: Fields[], roster: string, intent?: SlideNavigationEdit) =>
+  apply: (commands: SlideCommand[], roster: string, intent?: SlideNavigationEdit) =>
     Promise<{ ids: string[]; active: string } | undefined>;
   parent: AbortSignal;
 }): SlideViewPanel {
@@ -214,7 +215,7 @@ export function openSlideSorter(app: Workbench, options: {
     if (commands.length) applyChanges(commands, slideRosterSignature(pages.map(page => page.id), sections));
   }
 
-  function applyChanges(commands: Fields[], roster: string, intent?: SlideNavigationEdit, destination?: string | null) {
+  function applyChanges(commands: SlideCommand[], roster: string, intent?: SlideNavigationEdit, destination?: string | null) {
     if (busy) return;
     busy = true;
     paintSelection();

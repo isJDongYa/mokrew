@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordCommand, WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
 import { optionalField, itemAt, object as obj, stringValue as text, records as list, type Fields } from '@mokrew/contracts/field-values';
 import { inlineText, replaceRunText, textReplacement } from '@mokrew/document/ui/document-inline';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -58,12 +59,12 @@ export function createWordParagraphEditing(context: WordEditingContext, proofing
     }
     return { start: fallback, end: fallback };
   }
-  function wordTextMutation(paragraphId: string, original: string, value: string, target?: { start: number; end: number }): Fields | undefined {
+  function wordTextMutation(paragraphId: string, original: string, value: string, target?: { start: number; end: number }): WordCommand<'word.editTextSelection'> | undefined {
     if (original === value) return undefined;
     const changed = textReplacement(original, value, target);
     return { kind: 'word.editTextSelection', paragraphId, startOffset: changed.start, endOffset: changed.end, text: changed.text };
   }
-  function continueWordInput(commands: Fields[], paragraphId: string, offset: number, before: WordHistorySelection): void {
+  function continueWordInput(commands: WordDocumentEditCommand[], paragraphId: string, offset: number, before: WordHistorySelection): void {
     app.act(async () => {
       await context.write({ command: commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands } },
         { before, after: wordParagraphSelection(paragraphId, offset, offset) });
@@ -87,7 +88,7 @@ export function createWordParagraphEditing(context: WordEditingContext, proofing
     let typingStarted = insert !== undefined;
     const tracked = context.model.trackChanges === true;
     inlineText(paragraph, app.tr('paragraph'), original, value => {
-      const change = tracked ? { kind: 'word.setParagraph', paragraphId: id, runs: replaceRunText(list(block.runs), value) }
+      const change: WordCommand<'word.setParagraph' | 'word.editTextSelection'> | undefined = tracked ? { kind: 'word.setParagraph', paragraphId: id, runs: replaceRunText(list(block.runs), value) }
         : wordTextMutation(id, original, value);
       if (change) app.act(() => {
         const task = context.write({ command: change }, { before, after });
@@ -112,7 +113,7 @@ export function createWordParagraphEditing(context: WordEditingContext, proofing
         return true;
       }
       const typed = wordTextMutation(id, original, editor.value);
-      const commands = typed ? [typed] : [];
+      const commands: WordDocumentEditCommand[] = typed ? [typed] : [];
       if (event.key === 'Enter' && !event.shiftKey) {
         const nextId = newWordParagraphId();
         commands.push({ kind: 'word.splitAtSelection', paragraphId: id, startOffset: start, endOffset: end, newParagraphId: nextId });

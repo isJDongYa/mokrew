@@ -120,7 +120,7 @@ function build(raw: Fields, depth: number): PptxPropertyValue {
 }
 
 type Change = {type:string;value:string|number|boolean;typedValue?:PptxPropertyValue};
-export function customPropertyChange(command: Fields): {name:string;mutation:Change|null} {
+export function customPropertyChange(command: import('../presentationTypes.js').PresentationEdit): {name:string;mutation:Change|null} {
   const type = command.valueType;
   if (command.remove===true || typeof type!=='string' || pptxScalarPropertyTypes.has(type)) {
     return normalizeOoxmlCustomPropertyCommand(command);

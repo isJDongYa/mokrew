@@ -8,10 +8,10 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordTools } from './word-tools.js';
 import { tablePaint, tablePatterns, tableTemplates, type TablePaint } from '@mokrew/docx-shared/table-designs';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { itemAt, solidColor, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 const tones=['#000000','#497AB7','#BA4C49','#86AB4B','#78599A','#399FBE','#ED8A42'];
 const names=['简明网格','横线','首列','隔列','彩色表头','隔行','表头与隔列','矩阵','浅色表头','浅色隔行','首行与首列','明细'];
@@ -39,7 +39,7 @@ function preview(paint:TablePaint,cells?:string[][]) {
   return table;
 }
 
-export function insertTableGallery(tools:OfficeTools,palette:Fields,insert:(rows:number,columns:number,options:Fields)=>void) {
+export function insertTableGallery(tools:WordTools,palette:Fields,insert:(rows:number,columns:number,options:Fields)=>void) {
   const root=element('div','word-insert-table-gallery');
   const header=element('div','word-insert-table-header');
   const label=tools.label(['主题颜色','Theme colors']);

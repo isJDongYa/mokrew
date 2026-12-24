@@ -94,7 +94,7 @@ export function paintPptxAstShapeFormat(ast: PresentationSnapshot, command: Pres
         slides: Object.freeze(ast.presentation.slides.map((item: PresentationSlide) => item === slide ? nextSlide : item)) }),
       dirtyFields: Object.freeze({ ...ast.dirtyFields, [nodeId]: fields }),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, frame, nodeId])]),
-      drawingEffectEdits: Object.freeze((ast.drawingEffectEdits ?? []).filter((edit: Record<string, unknown>) =>
+      drawingEffectEdits: Object.freeze((ast.drawingEffectEdits ?? []).filter((edit) =>
         edit.slideId !== slide.id || edit.shapeId !== target.id)),
       shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, nativeEdit]),
       clipboardAssets: Object.freeze({ ...ast.clipboardAssets, ...assets }),

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { pdfId, pdfOperation, projectedPdfEdit } from './pdf-edit.js';
 import { isBox } from '@mokrew/contracts/pdf-values';
 import { readDocumentAsset } from '@mokrew/document/ui/document-results';
 import type { createPdfActivity } from './pdf-activity.js';
@@ -180,7 +181,7 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
       bookmarks:{...navigation.bookmarks,
         ...(canEdit && snapshot.pdfCertifiedAnnotationsOnly!==true && canModify ? {edit:(edit:Fields)=>{
             const location=session.reader?.location();
-            return session.apply(edit, location ? {page:location.page,group:session.selectedPages(),location} : undefined);
+            return session.apply(projectedPdfEdit(edit), location ? {page:location.page,group:session.selectedPages(),location} : undefined);
           }} : {})},
       commentPopups,
       ...(editable ? { selectThumbnail: navigation.pages.selectThumbnail } : {}),
@@ -205,26 +206,26 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
         formFocus: { get: () => tools.mode.widgetFocus, set: widget => { tools.mode.widgetFocus = widget } },
         advanceFormFocus: (from,to) => { if (tools.mode.widgetFocus===from) session.reader?.focusFormWidget(to) },
         transformWidget: (field, widget, placement) => session.apply({
-          operation: 'updateFormField', fieldId: field.id, widgetId: widget.id,
+          operation: 'updateFormField', fieldId: pdfId(field.id), widgetId: pdfId(widget.id),
           x: placement.x, y: placement.y, width: placement.width, height: placement.height,
         }),
         ...(canAnnotate && { writeFreeText: change=>change.operation==='addFreeTextAnnotation'
-          ? tools.addAnnotation(change) : session.apply(change) }),
+          ? tools.addAnnotation(change) : session.apply(pdfOperation(change)) }),
         moveAnnotation: (pageNumber,annotation,placement) => {
           const geometry={x:placement.x,y:placement.y};
           if (annotation.subtype==='FreeText' && isBox(annotation.rect)) {
             const [left,bottom,right,top]=annotation.rect;
             const width=number(placement.width),height=number(placement.height);
             if (annotation.calloutBox || Math.abs(width-(right-left))>.001 || Math.abs(height-(top-bottom))>.001) {
-              return session.apply({operation:'updateFreeTextAnnotation',pageNumber,annotationId:annotation.id,...geometry,width,height});
+              return session.apply({operation:'updateFreeTextAnnotation',pageNumber,annotationId:pdfId(annotation.id),...geometry,width,height});
             }
           }
           if (annotation.subtype==='Stamp') {
-            return session.apply({operation:'moveAnnotation',pageNumber,annotationId:annotation.id,...geometry,
+            return session.apply({operation:'moveAnnotation',pageNumber,annotationId:pdfId(annotation.id),...geometry,
               width:placement.width,height:placement.height});
           }
           if (annotation.subtype!=='Link' || !isBox(annotation.rect)) {
-            return session.apply({operation:'moveAnnotation',pageNumber,annotationId:annotation.id,...geometry});
+            return session.apply({operation:'moveAnnotation',pageNumber,annotationId:pdfId(annotation.id),...geometry});
           }
           const [left,bottom,right,top]=annotation.rect;
           const width=number(placement.width),height=number(placement.height);
@@ -232,12 +233,12 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
           const quadPoints=numbers(quads) && quads.length ? quads.map((coordinate,index)=>index%2
             ? number(placement.y)+(coordinate-bottom)*height/(top-bottom)
             : number(placement.x)+(coordinate-left)*width/(right-left)) : undefined;
-          return session.apply({operation:'updateLinkAnnotation',pageNumber,annotationId:annotation.id,...geometry,width,height,quadPoints});
+          return session.apply({operation:'updateLinkAnnotation',pageNumber,annotationId:pdfId(annotation.id),...geometry,width,height,...optionalField('quadPoints',quadPoints)});
         },
         exitLinkMode:()=>tools.linkEditing(false),
         annotationSelection: () => session.selection.annotation ?? (session.selection.field ? obj(session.selection.field.widget) : undefined),
         editAnnotationVertices:(pageNumber,annotation,geometry)=>app.act(() => session.apply({
-          pageNumber,annotationId:annotation.id,...(annotation.intent==='FreeTextCallout'
+          pageNumber,annotationId:pdfId(annotation.id),...(annotation.intent==='FreeTextCallout'
             ? {operation:'updateFreeTextAnnotation',calloutElbow:geometry.slice(2,4)}
             : {operation:'updateShapeAnnotation',geometry}),
         })),
@@ -248,7 +249,7 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
         editText: (edit,target) => {
           if (session.document?.revision !== viewerRevision) return Promise.reject(new Error(local(
             ['PDF 已修改，请重新选择文字','The PDF changed. Select the text again.'])));
-          return session.apply(edit, target ? {page:target.page,group:session.selectedPages(),...optionalField('location', session.reader?.location()),target} : undefined);
+          return session.apply(projectedPdfEdit(edit), target ? {page:target.page,group:session.selectedPages(),...optionalField('location', session.reader?.location()),target} : undefined);
         },
         chooseReplacementFont(anchor,draft,source,target,signal,restore) {
           session.choose(['选择可嵌入的 TrueType 字体','Choose an embeddable TrueType font'],anchor,['ttf'],async file=>{
@@ -275,8 +276,8 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
           catch (error) { app.act(() => { throw error }); throw error; }
         },
         ...(canModify && { cropImage: objects.cropImage, replaceImage: objects.replaceImage }),
-        transformImage: (pageNumber,image,placement) => session.apply({operation:'setImagePlacement',pageNumber,
-          imageName:image.name,target:image.editTarget,...placement}),
+        transformImage: (pageNumber,image,placement) => session.apply(pdfOperation({operation:'setImagePlacement',pageNumber,
+          imageName:image.name,target:image.editTarget,...placement})),
       } : {}),
       select: page => {
         if (page !== session.selection.page) {

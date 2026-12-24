@@ -8,15 +8,16 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
 import { button } from '@mokrew/workbench/ui/elements';
 import { defaultWordNoteFormat, pageNumberText } from '@mokrew/docx-shared/note-numbering';
 import {wordFragmentStart,wordSourceOffset} from './word/render/word-paragraph-flow.js';
-import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {changes,flag,openWordSettings,opt,unit,wordLauncher,type Field,type Values} from './word-settings.js';
 
-export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,paragraphId:string,offset:number,canInsert:boolean) {
+export function wordNoteTools(tools:WordTools,word:Fields,sectionId:string,paragraphId:string,offset:number,canInsert:boolean) {
   const sections=records(word.sections);
   const current=sections.find(s=>s.id===sectionId)??sections[0];
   const disabled=word.trackChanges===true||object(object(word.settings).documentProtection).enforcement===true;
@@ -66,16 +67,16 @@ export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,par
         insert:{name:['插入','Insert'] as const,disabled:!canInsert}};
     });
     const rules=(d:Values,dirty:Set<string>)=>{
-      const commands:Fields[]=[];
+      const commands: WordDocumentEditCommand[]=[];
       for (const type of types) {
         if (!d[type+'Mark'] && ['Position','Format','Start','Restart','Scope'].some(k=>dirty.has(type+k))) {
           for (const section of d[type+'Scope']==='all'?sections:[current]) {
-            commands.push({kind:'word.setSectionLayout',sectionId:section?.id,noteNumbering:{noteType:type,
-              position:d[type+'Position'],start:Number(d[type+'Start']),format:d[type+'Format'],restart:d[type+'Restart']}});
+            commands.push({kind:'word.setSectionLayout' as const,...optionalField('sectionId',typeof section?.id==='string'?section.id:undefined),noteNumbering:{noteType:type,
+              position:stringValue(d[type+'Position']),start:Number(d[type+'Start']),format:stringValue(d[type+'Format']),restart:stringValue(d[type+'Restart'])}});
           }
         }
-        for (const kind of ['separator','continuation-separator','continuation-notice']) if (dirty.has(type+kind)) {
-          commands.push({kind:'word.updateNoteSpecialStory',noteType:type,storyKind:kind,text:d[type+kind]});
+        for (const kind of ['separator','continuation-separator','continuation-notice'] as const) if (dirty.has(type+kind)) {
+          commands.push({kind:'word.updateNoteSpecialStory' as const,noteType:type,storyKind:kind,text:stringValue(d[type+kind])});
         }
       }
       return commands;
@@ -90,7 +91,7 @@ export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,par
       }).join('     ');
     },undefined,undefined,(d,dirty,index)=>{
       const noteType=itemAt(types, index);
-      return changes([...rules(d,dirty),{kind:'word.insertNote',paragraphId,offset,noteType,customMark:d[noteType+'Mark'],
+      return changes([...rules(d,dirty),{kind:'word.insertNote' as const,paragraphId,offset,noteType,...optionalField('customMark',d[noteType+'Mark']),
         brackets:d[noteType+'Brackets']==='true',text:''}]);
     });
     const foot=records(word.footnotes).filter(n=>n.paragraphId);
@@ -102,11 +103,11 @@ export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,par
           ['endnote','将所有尾注转换成脚注','Convert all endnotes to footnotes'],
           ['swap','脚注和尾注相互转换','Swap footnotes and endnotes'])},
       ]}],d=>{
-        const commands:Fields[]=[];
+        const commands: WordDocumentEditCommand[]=[];
         // Capture the original IDs on both sides before moving any note. The
         // writer assigns fresh IDs if the destination already owns an ID.
-        if (d.direction!=='endnote') for(const note of foot) commands.push({kind:'word.convertFootnoteToEndnote',noteId:note.id});
-        if (d.direction!=='footnote') for(const note of end) commands.push({kind:'word.convertEndnoteToFootnote',noteId:note.id});
+        if (d.direction!=='endnote') for(const note of foot) commands.push({kind:'word.convertFootnoteToEndnote' as const,noteId:stringValue(note.id)});
+        if (d.direction!=='footnote') for(const note of end) commands.push({kind:'word.convertEndnoteToFootnote' as const,noteId:stringValue(note.id)});
         return commands.length?changes(commands):undefined;
       },node=>{node.textContent=tools.label(['脚注','Footnotes'])+' '+foot.length+' · '+tools.label(['尾注','Endnotes'])+' '+end.length},
         undefined,()=>dialog.close());
@@ -121,7 +122,7 @@ export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,par
     dialog.querySelector<HTMLInputElement>('[name=footnoteMark]')?.focus();
   },!disabled&&!!current);
   const separators=tools.action(['脚注和尾注分隔线','Footnote and endnote separators'],'separator-horizontal',anchor=>{
-    const kinds=['separator','continuation-separator','continuation-notice'];
+    const kinds=['separator','continuation-separator','continuation-notice'] as const;
     const captions:Caption[]=[['普通分隔线','Separator'],['延续分隔线','Continuation separator'],['续页提示','Continuation notice']];
     openWordSettings(tools,anchor,['脚注和尾注分隔线','Footnote and endnote separators'],types.map(type=>({
       name:title(type==='footnote'),requireChanges:true,fields:kinds.map((kind,index)=>{
@@ -130,7 +131,7 @@ export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,par
       }),
     })),(d,dirty)=>{
       const commands=types.flatMap(type=>kinds.filter(kind=>dirty.has(type+kind))
-        .map(kind=>({kind:'word.updateNoteSpecialStory',noteType:type,storyKind:kind,text:d[type+kind]})));
+        .map(kind=>({kind:'word.updateNoteSpecialStory' as const,noteType:type,storyKind:kind,text:stringValue(d[type+kind])})));
       return commands.length?changes(commands):undefined;
     });
   },{disabled});

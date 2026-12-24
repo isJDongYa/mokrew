@@ -8,13 +8,13 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { WordTools } from './word-tools.js';
 import { flag, openWordSettings, unit } from './word-settings.js';
 import type { WordFloatingPlacement } from './word/render/word-floating-layout.js';
 
 // The drawing grid is a view aid. Paragraph line pitch and table gridlines
 // have independent owners. Only a completed move enters document history.
-export function wordDrawingGrid(host:HTMLElement,tools:OfficeTools,refresh:()=>void) {
+export function wordDrawingGrid(host:HTMLElement,tools:WordTools,refresh:()=>void) {
   const visible=()=>host.hasAttribute('data-word-screen-grid');
   const toggle=()=>{host.toggleAttribute('data-word-screen-grid');refresh()};
   const title=['绘图网格','Drawing grid'] as const;

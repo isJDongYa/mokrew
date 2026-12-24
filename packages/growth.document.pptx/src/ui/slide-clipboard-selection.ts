@@ -49,8 +49,8 @@ export function createSlideClipboardSelection(host: SlideEditorCursor, operation
       const paragraphs = slideEditableParagraphs(list(obj(cell.textBody).paragraphs), value);
       if (!value || slideTextNeedsNativeEdit(paragraphs)) return [];
       const empty = replaceSlideText(paragraphs, { start: 0, end: value.length }, '', false);
-      return [{ kind: 'presentation.setTableCellText', slideId: currentSlide().id,
-        shapeId: table.id, cellId: cell.id, paragraphs: slideAuthoredParagraphs(empty) }];
+      return [{ kind: 'presentation.setTableCellText', slideId: text(currentSlide().id),
+        shapeId: text(table.id), cellId: text(cell.id), paragraphs: slideAuthoredParagraphs(empty) }];
     });
     if (commands.length) await host.edit(commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands });
   }

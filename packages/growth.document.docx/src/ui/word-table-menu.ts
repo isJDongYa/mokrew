@@ -8,17 +8,17 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordTools } from './word-tools.js';
 import { optionalField } from '@mokrew/contracts/field-values';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { WordMenuEntry } from './word-native-menu.js';
 
 // The ribbon and the document menu share the same typed action objects.
 // Stable keys, rather than translated captions or option indexes, identify
 // individual actions within a submenu.
 const items=new WeakMap<HTMLButtonElement,ReadonlyMap<string,MenuAction>>();
-export function wordTableSubmenu(tools:OfficeTools,caption:Caption,glyph:string,actions:readonly (readonly [string,MenuAction])[]){
+export function wordTableSubmenu(tools:WordTools,caption:Caption,glyph:string,actions:readonly (readonly [string,MenuAction])[]){
   const button=tools.menu(caption,glyph,actions.map(([,entry])=>entry));
   items.set(button,new Map(actions));
   return button;

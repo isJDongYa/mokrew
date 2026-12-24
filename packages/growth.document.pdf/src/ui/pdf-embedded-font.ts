@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { pdfOperation, type PdfEdit } from './pdf-edit.js';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { canEmbedEditablePdfFont, inspectPdfFontEmbedding } from '@mokrew/contracts/pdf-font-embedding';
 import type { PdfFontEmbeddingPermission } from '@mokrew/contracts/pdf-font-embedding';
@@ -28,7 +29,7 @@ const permissionText: Record<PdfFontEmbeddingPermission, Caption> = {
 };
 let previewId = 0;
 
-export function showPdfEmbeddedFont(tools: OfficeTools, file: OfficeFile, initial: string, target: Fields,original:string,
+export function showPdfEmbeddedFont(tools: OfficeTools<PdfEdit>, file: OfficeFile, initial: string, target: Fields,original:string,
   measure?: (edit:Fields,signal:AbortSignal)=>Promise<{width:number;available:number;fits:boolean}>,
   inline?:{signal:AbortSignal;restore:()=>void}): void {
   const label = tools.label.bind(tools);
@@ -82,7 +83,7 @@ export function showPdfEmbeddedFont(tools: OfficeTools, file: OfficeFile, initia
     refresh();
     tools.app.act(async () => {
       try {
-        await tools.dispatch(replacement());
+        await tools.dispatch(pdfOperation(replacement()));
         dialog.close();
       } finally {
         pending = false;

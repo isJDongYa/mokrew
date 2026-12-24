@@ -8,9 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand } from './slide-command.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
 
 type Box = { x:number; y:number; width:number; height:number };
 type Kind = 'flow' | 'mind';
@@ -41,7 +41,7 @@ export function slideDrawingTemplate(kind:Kind, slideId:string, nextId:string, a
     place(['分支四','Topic 4'],0,0);
   }
   const id = (index:number)=>String(Number(nextId)+index);
-  const commands:Fields[] = [];
+  const commands:SlideCommand[] = [];
   nodes.forEach(({bounds,title,preset,main},i) => {
     const target={slideId,shapeId:id(i)},text=label(title);
     const color=main?'#245778':'#E7F3F4';

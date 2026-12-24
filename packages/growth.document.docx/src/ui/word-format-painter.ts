@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
 import { optionalField, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { wordRunFormatting, type WordFormatRange } from './word-format-controls.js';
 
@@ -71,8 +72,8 @@ export function wordFormatSample(paragraph: Fields, start: number, end: number):
   return {format,...optionalField('paragraph', whole ? object(paragraph.directParagraphFormat) : undefined)};
 }
 
-export function wordPaintFormat(sample:WordFormatSample, targets:WordFormatRange[]): Fields | undefined {
-  const commands:Fields[]=[];
+export function wordPaintFormat(sample:WordFormatSample, targets:WordFormatRange[]): WordDocumentEditCommand | undefined {
+  const commands:WordDocumentEditCommand[]=[];
   for (const {paragraph,start,end} of targets) {
     if (!paragraph?.id || paragraph.wordPlainTextControl) return;
     const full=start===0 && end===stringValue(paragraph.text).length;
@@ -82,11 +83,11 @@ export function wordPaintFormat(sample:WordFormatSample, targets:WordFormatRange
         if (sample.paragraph[key]===current[key]) continue;
         patch[key]=sample.paragraph[key]??null;
       }
-      if (Object.keys(patch).length) commands.push({kind:'word.setParagraphFormat',paragraphId:paragraph.id,paragraphFormat:patch});
+      if (Object.keys(patch).length) commands.push({kind:'word.setParagraphFormat',paragraphId:stringValue(paragraph.id),paragraphFormat:patch});
     }
     if (start===end || !Object.keys(sample.format).length) continue;
     const command=wordRunFormatting([{paragraph,start,end}]).patch(sample.format);
-    if (!command) return;
+    if (!command||command.kind==='word.setTypingFormat') return;
     commands.push(command);
   }
   return commands.length>1 ? {kind:'document.batch',commands} : commands[0];

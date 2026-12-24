@@ -8,8 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
 import { wordFormulaFont, wordMathFont, wordMathNode, wordMathSlot } from '@mokrew/document/ui/office-math';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { object as obj, records as list, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -19,14 +20,14 @@ import { wordPaperPoint, type WordPaperRange } from './word-paper-input.js';
 
 interface EquationHost {
   app: Workbench;
-  tools: OfficeTools;
+  tools: WordTools;
   documentRoot: HTMLElement;
   wordNodes: ReadonlyMap<string, Fields>;
   word(): Fields;
   wordEditable(): boolean;
   selection(): WordEquationAddress | undefined;
   term(): Element | undefined;
-  applyCommand(data: { command: Fields }): Promise<void>;
+  applyCommand(data: { command: WordCommand<'word.editMathSlot' | 'word.writeMathLinear' | 'document.batch'> }): Promise<void>;
   place(range: WordPaperRange): boolean;
   page(page: number): void;
   select(node: HTMLElement): void;
@@ -192,7 +193,7 @@ export function createWordEquationEditor(host: EquationHost) {
     const source = wordMathNode(equationData({paragraphId, ordinal}), address);
     const expected = source && wordMathSlot(source);
     if (expected === undefined) return;
-    return { kind:'word.editMathSlot',paragraphId,ordinal,path:address.split('.').map(Number),expected };
+    return { kind:'word.editMathSlot' as const,paragraphId,ordinal,path:address.split('.').map(Number),expected };
   }
   function ribbon(address?: WordEquationAddress) {
     if (!address) return;

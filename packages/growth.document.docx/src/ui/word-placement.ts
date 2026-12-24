@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { numeric, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -18,14 +19,16 @@ type Point = { clientX: number; clientY: number; shiftKey?: boolean };
 type Anchor = string | { paragraphId: string; offset: number } | { canvasId: string };
 type Box = { left: number; top: number; width: number; height: number; direction?: { flipH: boolean; flipV: boolean } };
 type Bounds = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>;
-type Placement = { editInsertedTextBox: boolean; selectPlacedDrawing: boolean; command: Fields };
+type PlacedDrawing = WordCommand<'word.insertShape' | 'word.insertImage' | 'word.insertWordArt' | 'word.insertCanvas'>;
+export type WordPlacementDrawing = PlacedDrawing | { kind:'word.insertTable'; name:string };
+type Placement = { editInsertedTextBox: boolean; selectPlacedDrawing: boolean; command: WordCommand<'word.insertShape' | 'word.insertImage' | 'word.insertWordArt' | 'word.insertCanvas' | 'word.insertTextBox'> };
 
 type PlacementTool = {
   root: HTMLElement;
   controller: AbortController;
   viewSignal: AbortSignal;
   vertical: boolean;
-  drawing?: Fields;
+  drawing?: WordPlacementDrawing;
   mode: string;
   repeat: boolean;
   preview(host: HTMLElement, geometry: string, signal: AbortSignal, tail: string): (width: number, height: number) => void;
@@ -41,7 +44,7 @@ export function wordAnchorParagraphAt(root: HTMLElement, paragraphs: ReadonlyMap
 }
 
 // The page may be zoomed. Keep the preview in viewport pixels and commit in page points.
-export function wordPlacementBox(bounds: Bounds, factor: number, start: Point, end: Point, drawing?: Fields): Box {
+export function wordPlacementBox(bounds: Bounds, factor: number, start: Point, end: Point, drawing?: WordPlacementDrawing): Box {
   const clampX = (value: number) => Math.max(bounds.left, Math.min(bounds.right, value));
   const clampY = (value: number) => Math.max(bounds.top, Math.min(bounds.bottom, value));
   const origin = { x: clampX(start.clientX), y: clampY(start.clientY) };
@@ -77,7 +80,7 @@ export function wordPlacementBox(bounds: Bounds, factor: number, start: Point, e
 }
 
 export function wordPlacementChange(bounds: Bounds, factor: number, start: Point, end: Point | undefined,
-  anchor: Anchor, vertical: boolean, drawing?: Fields, repeat = false): Placement {
+  anchor: Anchor, vertical: boolean, drawing?: PlacedDrawing, repeat = false): Placement {
   const target: Box = end ? wordPlacementBox(bounds, factor, start, end, drawing) : {
     left: start.clientX, top: start.clientY, width: (numeric(drawing?.width) || (vertical ? 64 : 180)) / factor,
     height: (numeric(drawing?.height) || (vertical ? 180 : 64)) / factor,
@@ -104,12 +107,12 @@ export function beginWordPlacement({ root, controller, viewSignal, vertical, dra
   const { signal } = controller;
   const ghost = element('div', 'word-text-box-placement');
   root.dataset.wordPlaceTextBox = mode;
-  ghost.textContent = drawing ? stringValue(drawing.text ?? drawing.name) : vertical ? label(['竖排', 'Vertical']) : label(['横排', 'Horizontal']);
+  ghost.textContent = drawing ? stringValue('text' in drawing ? drawing.text ?? drawing.name : 'name' in drawing ? drawing.name : undefined) : vertical ? label(['竖排', 'Vertical']) : label(['横排', 'Horizontal']);
   const shape = drawing?.kind === 'word.insertShape';
   const picture = drawing?.kind === 'word.insertImage';
   const paint = shape ? preview(ghost, stringValue(drawing.geometry), signal, stringValue(drawing.tailEnd)) : undefined;
   if (shape) ghost.dataset.geometry = stringValue(drawing.geometry);
-  if (repeat) root.dataset.wordRepeatShape = stringValue(drawing?.geometry);
+  if (repeat) root.dataset.wordRepeatShape = shape ? stringValue(drawing.geometry) : '';
   if (picture) {
     const img = element('img');
     img.src = 'data:' + stringValue(drawing.mimeType) + ';base64,' + stringValue(drawing.base64);

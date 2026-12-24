@@ -39,9 +39,9 @@ const fileNames = {
 };
 const fixtures=archive('arlington-static-signature-quality','manifest.json',...Object.values(fileNames));
 const recorded=parsePdfDocumentModel(readFileSync(join(fixtures,fileNames.signed)));
-const checker=recorded.resolve(ref(9)).entries.Prop_Build.entries.SigQ.entries.Name.value;
-assert.match(checker,/\.StaticSigQ$/u);
-assert.equal(digest(checker),'20e39bb7e72798da8050391cc32142b5cd7e1bbb2c3df9a2b390f5794d28e167');
+const archivedChecker=recorded.resolve(ref(9)).entries.Prop_Build.entries.SigQ.entries.Name.value;
+assert.match(archivedChecker,/\.StaticSigQ$/u);
+assert.equal(digest(archivedChecker),'20e39bb7e72798da8050391cc32142b5cd7e1bbb2c3df9a2b390f5794d28e167');
 await withSigningFixture(async (stage, root) => {
   const unknown = parsePdfDocumentModel(readFileSync(join(fixtures,fileNames.unknown)));
 const operator = / BX 1 ([a-z]+FutureMark) EX$/u.exec(unknown.resolve(ref(4)).data.toString('ascii'))[1];
@@ -105,7 +105,7 @@ const issuer=join(stage,'trust.pem');
     return images;
   }
 
-  function independentStaticGraph(file, range) {
+  function independentStaticGraph(file, range, checker, operatingSystem) {
     const { qpdf: [header, graph] } = JSON.parse(run(qpdf, ['--json', '--json-key=qpdf', '--json-stream-data=inline', file]));
     const object = (number) => graph[`obj:${number} 0 R`];
     assert.equal(header.pdfversion, '1.7');
@@ -133,13 +133,16 @@ const issuer=join(stage,'trust.pem');
     return { pages: 2, staticStreamHashes: streamHashes };
   }
 
-  const operatingSystem = run('uname', ['-s']).toString('ascii').trim();
-  const reportedQuality = { profileVersion: 1, checkerRevision: 1, name: checker, operatingSystems: [operatingSystem] };
+  const profile = (name, os) => ({ profileVersion: 1, checkerRevision: 1, name, operatingSystems: [os] });
+  const reportedQuality = profile('Mokrew.StaticSigQ', run('uname', ['-s']).toString('ascii').trim());
+  const archivedQuality = profile(archivedChecker, 'Darwin');
 
-  async function inspectWitness(file, source, { tamper = false } = {}) {
+  async function inspectWitness(file, source, expectedQuality, { tamper = false } = {}) {
+    const { name: checker, operatingSystems: [operatingSystem] } = expectedQuality;
     const bytes = readFileSync(file);
     const pdf = parsePdfDocumentModel(bytes);
-    assert.ok(checkedStaticSigningRevision(pdf, ref(5), ref(9)));
+    // A valid signature from another checker is still verifiable, but is not a Mokrew approval.
+    assert.equal(checkedStaticSigningRevision(pdf, ref(5), ref(9)), checker === reportedQuality.name);
     assert.ok(bytes.subarray(0, source.length).equals(source));
     const signature = pdf.resolve(pdf.resolve(ref(5)).entries.V);
     const { entries } = signature;
@@ -152,7 +155,7 @@ const issuer=join(stage,'trust.pem');
     assert.equal(entries.SubFilter.value, 'adbe.pkcs7.detached');
     const coverage = pdfSignatureCoverage(pdf, '9 0', entries.ByteRange);
     assert.ok(coverage && coverage.end === bytes.length && coverage.laterRevisions === 0);
-    const independent = independentStaticGraph(file, coverage.byteRange);
+    const independent = independentStaticGraph(file, coverage.byteRange, checker, operatingSystem);
     const [a, b, c, d] = coverage.byteRange;
     const signedBytes = Buffer.concat([bytes.subarray(a, a + b), bytes.subarray(c, c + d)]);
     assert.ok(signedBytes.includes(`/Prop_Build << /SigQ << /Name /${checker} /R 65537 /OS [(${operatingSystem})] >> >>`));
@@ -167,7 +170,7 @@ const issuer=join(stage,'trust.pem');
     const report = await inspectPdfSignatures(pdf, { trustAnchors: roots });
     assert.equal(report.entries[0].integrity, 'valid');
     assert.equal(report.entries[0].rangeStatus, 'covered');
-    assert.deepEqual(report.entries[0].declaredQuality, reportedQuality);
+    assert.deepEqual(report.entries[0].declaredQuality, expectedQuality);
     if (tamper) {
       const different = Buffer.from(bytes);
       const marker = different.indexOf('/R 65537 /OS');
@@ -182,7 +185,7 @@ const issuer=join(stage,'trust.pem');
       assert.throws(() => run(openssl, ['cms', '-verify', '-binary', '-inform', 'DER', '-in', cmsFile, '-content', dataFile + '.changed',
         '-CAfile', issuer, '-purpose', 'any', '-out', '/dev/null']));
     }
-    return { sha256: digest(bytes), byteRange: coverage.byteRange, declaredQuality: reportedQuality, independent };
+    return { sha256: digest(bytes), byteRange: coverage.byteRange, declaredQuality: expectedQuality, independent };
   }
 
   const pfx = join(stage, 'signer.p12');
@@ -201,7 +204,7 @@ const issuer=join(stage,'trust.pem');
     run(qpdf, ['--check', path]);
   }
   assert.ok(checkedStaticSigningSource(parsePdfDocumentModel(source), ref(5)));
-  const original = await inspectWitness(join(fixtures, fileNames.signed), source);
+  const original = await inspectWitness(join(fixtures, fileNames.signed), source, archivedQuality);
   const { fields } = await pdfSigningTargets(source);
   assert.equal(fields[0].staticDocumentCheck, true);
   const approval = { fieldId: fields[0].id, fingerprint, kind: 'approval' };
@@ -219,7 +222,7 @@ const issuer=join(stage,'trust.pem');
   const reopened = join(output, 'saved-reopened.pdf');
   writeFileSync(reopened, freshlySigned);
   run(qpdf, ['--check', reopened]);
-  const signed = await inspectWitness(reopened, source, { tamper: true });
+  const signed = await inspectWitness(reopened, source, reportedQuality, { tamper: true });
   const withheld = [];
   for (const variant of ['action', 'unknown', 'syntax']) {
     const negative = readFileSync(join(fixtures, fileNames[variant]));

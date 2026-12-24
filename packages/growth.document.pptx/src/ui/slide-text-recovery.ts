@@ -148,7 +148,7 @@ export function createSlideTextRecovery(cursor: SlideEditorCursor, host: Recover
     options: slideTextDraftOptions,
     show: showSlideTextDrafts,
     restore: restoreSlideTextDraft,
-    pageChanged(slideId: unknown) {
+    pageChanged(slideId: string | undefined) {
       if (requested && requested.address.slideId !== slideId) requested = undefined;
     },
   };

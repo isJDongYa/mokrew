@@ -11,8 +11,9 @@
 import { itemAt } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 
-type Run = Record<string, unknown>;
-const runText = (run: Run) => typeof run.text === 'string' ? run.text : '';
+type Run = { text: string };
+type ProjectedRun = { text?: unknown };
+const runText = (run: ProjectedRun) => typeof run.text === 'string' ? run.text : '';
 
 function characterBoundary(text: string, offset: number): boolean {
   const left = text.charCodeAt(offset - 1);
@@ -46,10 +47,13 @@ export function textReplacement(original: string, value: string, target?: { star
   return { start, end, text: insertion };
 }
 
-export function replaceRunText(runs: Run[], value: string): Run[] {
+export function replaceRunText(runs: ProjectedRun[], value: string): Run[] {
   const original = runs.map(runText).join('');
   if (!runs.length) return [{ text: value }];
-  if (original === value) return runs;
+  if (original === value) {
+    if (runs.every((run): run is Run => typeof run.text === 'string')) return runs;
+    return runs.map(run => ({ ...run, text: runText(run) }));
+  }
   const { start, end, text: insertion } = textReplacement(original, value);
   const prefix: Run[] = [];
   const suffix: Run[] = [];

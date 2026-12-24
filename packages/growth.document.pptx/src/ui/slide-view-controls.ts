@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand } from './slide-command.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { button, element, updateIconButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -37,7 +38,7 @@ type ViewActions = {
 
 // The same controls move between the reader, the editor footer and their
 // overflow panels. Close the panel before changing their owning container.
-export function createSlideViewControls(app: Workbench, view: OfficeView, panes: ViewPanes, actions: ViewActions) {
+export function createSlideViewControls(app: Workbench, view: OfficeView<SlideCommand>, panes: ViewPanes, actions: ViewActions) {
   const { host, workspace, center, documentRoot, navigation, notes, reading, findField, find, signal } = panes;
   const { currentSlide, search, printDocument, saveCurrentAs, comments, presentSlides,
     showSlideSorter, showSlideCompanion } = actions;

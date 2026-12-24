@@ -54,7 +54,7 @@ export function readShowExtensions(show:OoxmlXmlElement,theme:Parameters<typeof 
   return values;
 }
 
-export function editShowExtensions(previous:Values,command:Record<string,unknown>){
+export function editShowExtensions(previous:Values,command:Values){
   const changes:Setting[]=[],values:Values={};
   for(const key of keys){
     const v=command[key]===undefined?previous[key]:command[key];

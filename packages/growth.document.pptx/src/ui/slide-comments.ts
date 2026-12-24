@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand } from './slide-command.js';
 import { button, element, field } from '@mokrew/workbench/ui/elements';
 import { optionalField, itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -24,7 +25,7 @@ type Actions = {
   filter: (author: string) => void;
   showResolved: (visible: boolean) => void;
   locate: (key: string, page: number, target: SlideCommentTarget) => void;
-  write: (command: Fields) => Promise<void>;
+  write: (command: SlideCommand) => Promise<void>;
 };
 
 function localAuthor(app: Workbench) {
@@ -50,7 +51,7 @@ export function composeSlideComment(app: Workbench, anchor: Anchor, slideId: str
     const common = { slideId, text, createdAt: new Date().toISOString(), ...localAuthor(app) };
     await write(target.commentId ? { ...common, kind: 'presentation.replyModernComment', commentId: target.commentId }
       : { ...common, kind: 'presentation.addModernComment',
-        anchor: target.shapeId ? { kind: 'drawing', shapeId: target.shapeId } : { kind: 'slide' } });
+        anchor: target.shapeId ? { kind: 'drawing', shapeId: stringValue(target.shapeId) } : { kind: 'slide' } });
   }, local(target.commentId ? ['发送回复', 'Send reply'] : ['添加批注', 'Add comment']), undefined, {
     label:local(target.commentId ? ['回复批注','Reply to comment'] : ['新建批注','New comment']),
     restoreFocus: () => {
@@ -101,7 +102,7 @@ function confirmRemoval(app:Workbench,anchor:Anchor,title:string,threads:Review[
   ]);
   const commands=threads.map(({modern,slideId,comment})=>({
     kind:modern?'presentation.deleteModernComment':'presentation.deleteComment',slideId,commentId:stringValue(comment.id),
-    ...(!modern?{authorId:comment.authorId}:{}),
+    ...(!modern?{authorId:stringValue(comment.authorId)}:{}),
   }));
   app.form(anchor,[{id:'summary',label:title,value:summary,disabled:true}],async()=>{
     const index=visible.findIndex(item=>item.key===selection.active);
@@ -123,7 +124,7 @@ export type CommentRibbon = {
   create: (anchor: Anchor) => void;
 };
 
-export function slideCommentTools(tools: OfficeTools, slides: readonly Fields[], slideId: string, view: CommentRibbon) {
+export function slideCommentTools(tools: OfficeTools<SlideCommand>, slides: readonly Fields[], slideId: string, view: CommentRibbon) {
   const items = slides.flatMap((slide, i) => slideComments(slide, i + 1));
   const visible = items.filter(item => matches(item, view.selection));
   const index = visible.findIndex(item => item.key === view.selection.active && item.slideId === slideId);

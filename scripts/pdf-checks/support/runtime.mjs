@@ -26,10 +26,10 @@ export function setup(check) {
   return withAgentWorkspace(out, async (project, runtime) => {
     const { id: workspace } = await runtime.dispatch('workspace.add', { path:project, name:'PDF' });
     const send = (action, args) => runtime.dispatch(action, { workspace, ...args });
-    const open = async name => {
+    const open = async (name, bytes = sample(name)) => {
       const path = join(project, name);
       mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, sample(name));
+      writeFileSync(path, bytes);
       const { id } = await send('document.open', { path, editor:true });
       await send('document.mode', { id, edit:true });
       return { id, path };

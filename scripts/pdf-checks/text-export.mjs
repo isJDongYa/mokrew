@@ -8,19 +8,22 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { authorOcrSample, ocrSampleName } from './support/ocr-sample.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setup, out, sample, save, sha } from './support/runtime.mjs';
 
-const samples=['pdf-core-mokrew-k102-fragments-20261214-a62c.pdf','pdf-27-rotated-text-and-native-ocr-redaction.pdf',
+const samples=['pdf-core-mokrew-k102-fragments-20261214-a62c.pdf',ocrSampleName,
   'pdf-84-tagged-and-ruled-table-conversion.pdf','pdf-88-tagged-and-inferred-word-conversion.pdf',
   'pdf-core-mokrew-k113-ledger-20261214-d2c1.pdf','pdf-20-scanned-registration-and-ocr.pdf'];
 test('PDF-K-202 structured and plain output agree on line breaks, OCR, source glyphs, columns and coverage',()=>setup(async({open,send,query})=>{
   const records=[];
   for(const [index,name] of samples.entries()){
-    const {id,path}=await open(name);
+    const original = sample(name);
+    const source = name === ocrSampleName ? authorOcrSample(original) : original;
+    const {id,path}=await open(name,source);
     const get=async(textFormat,pageNumbers)=>send('document.preview',{id,view:'text',textFormat,pageNumbers});
     const {content,pdfOutput}=await get('structured');
     const dest=join(out,'page-'+index+'.json');
@@ -75,8 +78,9 @@ test('PDF-K-202 structured and plain output agree on line breaks, OCR, source gl
     }
     if(index===4)assert.ok(report.pages[3].cells.some(c=>c.text==='Lower deck\nKeep dry'));
     if(index===5)assert.deepEqual(report.unresolved.filter(p=>p.issues.some(r=>r.code==='image-without-text')).map(p=>p.page),[1,2]);
-    assert.deepEqual(readFileSync(path),sample(name));
-    records.push({name,source:sha(sample(name)),output:sha(bytes),complete:report.complete,skipped:report.skipped,unresolved:report.unresolved});
+    assert.deepEqual(readFileSync(path),source);
+    assert.deepEqual(sample(name),original);
+    records.push({name,source:sha(source),output:sha(bytes),complete:report.complete,skipped:report.skipped,unresolved:report.unresolved});
   }
   save('report',{records});
 }));

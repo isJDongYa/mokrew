@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { motionAxes, parseMotionPath } from './slide-motion-coordinates.js';
+import { motionSettings, motionAxes, parseMotionPath } from './slide-motion-coordinates.js';
 import { animateCounter,effectFrames,emphasize,revealEffect } from './slide-effect-frames.js';
 import { pptxEffectPlayback, pptxEffectPreset, pptxEffectTimeline, pptxEffectDuration, pptxLetterUnits } from '@mokrew/pptx-shared/pptx-timeline';
 import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
@@ -333,7 +333,7 @@ function motionFrames(surface: HTMLElement, node: HTMLElement, effect: Fields): 
   if (!segments) return [];
   const rawPath = segments.map(({command, points}) =>
     [command, ...points.flatMap(point=>[point.x, point.y])].join(' ')).join(' ');
-  const { translate } = motionAxes(surface, node, { motionOrigin:effect.motionOrigin, motionAngle:effect.motionAngle });
+  const { translate } = motionAxes(surface, node, motionSettings(effect.motionOrigin, effect.motionAngle));
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   path.setAttribute('d', rawPath);
   const length = path.getTotalLength();

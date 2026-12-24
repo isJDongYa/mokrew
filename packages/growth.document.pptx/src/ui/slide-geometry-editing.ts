@@ -8,7 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { optionalField, object, type Fields } from '@mokrew/contracts/field-values';
+import { readShapeBounds } from './slide-inputs.js';
+import type { SlideCommand } from './slide-command.js';
+import { stringValue, optionalField, object, type Fields } from '@mokrew/contracts/field-values';
 import type { SlideEditorCursor } from './slide-editor-host.js';
 import type { SceneBindings } from './slide-scene.js';
 import { mountSlideAdjustmentHandles, mountSlideResizeHandles } from './slide-canvas-controls.js';
@@ -19,7 +21,7 @@ import { mountSlidePathPoints, type SlidePathFocus } from './slide-path-point-co
 import { slideTableResizeCommand, slideTableResizeMinimum } from './slide-table-resize.js';
 
 type Target = Parameters<SceneBindings['text']>[0];
-type PathTarget = { slideId: unknown; shapeId: string; selection?: SlidePathFocus };
+type PathTarget = { slideId: string; shapeId: string; selection?: SlidePathFocus };
 type Canvas = {
   drawings: SlideDrawingLocations;
   slide: Fields;
@@ -35,9 +37,9 @@ type Host = {
   movementBlocked(): boolean;
   geometryChanged(): void;
   syncRibbon(): void;
-  submit(command: Fields): void;
-  dispatch(command: Fields): Promise<void>;
-  measure(command: Fields, signal: AbortSignal): Promise<unknown>;
+  submit(command: SlideCommand): void;
+  dispatch(command: SlideCommand): Promise<void>;
+  measure(command: SlideCommand, signal: AbortSignal): Promise<unknown>;
 };
 
 // Shape nodes are replaced when a slide is repainted. Path focus belongs to
@@ -69,7 +71,7 @@ export function createSlideGeometryEditing(cursor: SlideEditorCursor, host: Host
     const node = find(currentSlideSurface(), shapeId);
     const reveal = node && editors.get(node);
     if (!reveal) return;
-    path = { slideId: currentSlide().id, shapeId };
+    path = { slideId: stringValue(currentSlide().id), shapeId };
     reveal();
   }
 
@@ -83,7 +85,7 @@ export function createSlideGeometryEditing(cursor: SlideEditorCursor, host: Host
     return true;
   }
 
-  function bindPath(node: HTMLElement, vector: SVGSVGElement, shape: Fields, slideId: unknown, lifetime: AbortSignal) {
+  function bindPath(node: HTMLElement, vector: SVGSVGElement, shape: Fields, slideId: string, lifetime: AbortSignal) {
     const reveal = () => {
       if (lifetime.aborted || !matches(slideId, shape.id)) return;
       controls?.abort();
@@ -102,7 +104,7 @@ export function createSlideGeometryEditing(cursor: SlideEditorCursor, host: Host
         commit: async change => {
           await cursor.pendingMutation;
           signal.throwIfAborted();
-          await cursor.edit({ kind: 'presentation.editShapePath', slideId, shapeId: shape.id, ...change });
+          await cursor.edit({ kind: 'presentation.editShapePath', slideId, shapeId: stringValue(shape.id), ...change });
         },
       });
     };
@@ -113,10 +115,10 @@ export function createSlideGeometryEditing(cursor: SlideEditorCursor, host: Host
   function mount(target: Target, canvas: Canvas): (() => void) | undefined {
     const { shape, node, vector, lineShape, axisRatio, paintRotation, rect, geometry, source } = target;
     const { surface, slide, size, settings, signal, master } = canvas;
-    const address = { slideId: slide.id, shapeId: shape.id };
+    const address = { slideId: stringValue(slide.id), shapeId: stringValue(shape.id) };
     const transform = { kind: 'presentation.setShapeTransform', ...address };
     if (vector && geometry.kind === 'custom' && !object(shape.locks).noEditPoints)
-      bindPath(node, vector, shape, slide.id, signal);
+      bindPath(node, vector, shape, stringValue(slide.id), signal);
     if (!master) {
       mountSlideMove(node, surface, slide, shape, size, settings, signal,
         () => slide.id === currentSlide().id ? cursor.shapes : [],
@@ -126,7 +128,7 @@ export function createSlideGeometryEditing(cursor: SlideEditorCursor, host: Host
         () => cursor.pageChoice, host.geometryChanged, host.submit);
       if (!shape.groupCompensation && !lineShape) {
         mountSlideRotate(app, node, surface, shape, signal, axisRatio, paintRotation,
-          rotation => cursor.edit({ ...transform, bounds: rect, rotation }));
+          rotation => cursor.edit({ ...transform, bounds: readShapeBounds(rect), rotation }));
       }
     }
     if (vector && lineShape) void mountSlideConnectorHandles(app, node, surface, vector, shape, canvas.drawings, size, signal,

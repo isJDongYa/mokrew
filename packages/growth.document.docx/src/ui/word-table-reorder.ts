@@ -8,9 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
 
 type Axis = 'row' | 'column';
 
@@ -39,7 +39,7 @@ export function wordTableBandDrag(root: HTMLElement, tableId: string, axis: Axis
   const firstRowFixed = first.closest('[data-word-repeat-header],[data-word-repeated-header],[data-word-row-fragment]');
   const mac = navigator.platform.startsWith('Mac');
   return {
-    update(event: PointerEvent, table?: HTMLTableElement, target?: HTMLTableCellElement): Fields | undefined {
+    update(event: PointerEvent, table?: HTMLTableElement, target?: HTMLTableCellElement): WordCommand<'word.reorderTableBand'> | undefined {
       const viewport = root.getBoundingClientRect();
       const geometricTarget = byRow ? target?.parentElement : target;
       const edge = geometricTarget?.getBoundingClientRect();

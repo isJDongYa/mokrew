@@ -59,7 +59,7 @@ export function inspectPptxRegion(slide: Slide, size: Size, value: unknown, offs
 
   function visit(shapes: readonly Shape[], frame: DrawingFrame, groupPath: readonly string[]) {
     for (const shape of shapes) {
-      if (shape.hidden || shape.opacity === 0) continue;
+      if (shape.hidden || ('opacity' in shape && shape.opacity === 0)) continue;
       layer++;
       const bounds = shape.bounds;
       if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height, shape.rotation ?? 0].every(Number.isFinite)

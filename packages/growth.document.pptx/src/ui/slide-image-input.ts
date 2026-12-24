@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand } from './slide-command.js';
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { safeFilename, downloadFile } from '@mokrew/workbench/ui/download';
@@ -26,7 +27,7 @@ export function createSlideImageInput(session: PictureSession, raster: (deck: Fi
 
   const textLabel = local(['插入为文本框', 'Insert as text box']);
 
-  function insertText(slideId: string, value: string, fromPicture?: Fields) {
+  function insertText(slideId: string, value: string, fromPicture?: SlideCommand['fromPicture']) {
     const { width, height } = slideDimensions(context.presentation, currentSlide());
     return context.edit({ kind: 'presentation.addTextShape', slideId, ...(fromPicture && { fromPicture }),
       bounds: { x: Math.round(width * .1), y: Math.round(height * .1), width: Math.round(width * .8), height: Math.round(height * .8) },
@@ -49,7 +50,7 @@ export function createSlideImageInput(session: PictureSession, raster: (deck: Fi
       await source.verify();
       const { width, height } = slideDimensions(context.presentation, page);
       const size = Math.round(Math.min(width, height) * 0.27);
-      await context.edit({ kind: 'presentation.addImage', slideId: page.id, name: 'QR code.png',
+      await context.edit({ kind: 'presentation.addImage', slideId: text(page.id), name: 'QR code.png',
         mimeType: 'image/png', dataBase64: png.slice(png.indexOf(',') + 1),
         bounds: { x: Math.round((width - size) / 2), y: Math.round((height - size) / 2), width: size, height: size } });
     });

@@ -8,8 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand } from './slide-command.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { hasKey, numeric, object } from '@mokrew/contracts/field-values';
+import { stringValue, hasKey, numeric, object } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -88,7 +89,7 @@ function resizedCropFrame(frame: Box, image: Box, horizontal: AnchorX, vertical:
 }
 
 export function startSlidePictureCrop(app: Workbench, node: HTMLElement, surface: HTMLElement, slide: Fields, shape: Fields,
-  signal: AbortSignal, commit: (command: Fields) => void): (() => void) | undefined {
+  signal: AbortSignal, commit: (command: SlideCommand) => void): (() => void) | undefined {
   const image = node.querySelector<HTMLImageElement>('[data-slide-picture-source] > img');
   const locks = object(shape.locks);
   if (!image || locks.noCrop || locks.noSelect || signal.aborted) return;
@@ -289,7 +290,7 @@ export function startSlidePictureCrop(app: Workbench, node: HTMLElement, surface
     const frameChanged = (['x','y','width','height'] as const).some(field => Math.round(frame[field]) !== Math.round(originalFrame[field]));
     close();
     if (!frameChanged && (['left','right','top','bottom'] as const).every(side => crop[side] === initial[side])) return;
-    commit({ kind: 'presentation.setImageCrop', slideId: slide.id, shapeId: shape.id, crop,
+    commit({ kind: 'presentation.setImageCrop', slideId: stringValue(slide.id), shapeId: stringValue(shape.id), crop,
       ...(frameChanged ? { frame } : {}) });
   }
   const confirm = button(local(['应用裁剪', 'Apply crop']), apply, 'check');

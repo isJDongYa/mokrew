@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { type PdfPlacement } from './pdf-edit.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 
@@ -15,7 +16,7 @@ type Label=(caption:Caption)=>string;
 type Fields=Record<string,unknown>;
 
 export function pdfImageDimensions(placement:Fields,unit:number,label:Label,
-  apply:(next:Fields)=>void) {
+  apply:(next:PdfPlacement)=>void) {
   const root=element('div','pdf-image-dimensions');
   const precise=(value:number)=>String(Number(value.toFixed(5)));
   function measurement(caption:Caption,short:Caption,name:'width'|'height') {
@@ -38,7 +39,9 @@ export function pdfImageDimensions(placement:Fields,unit:number,label:Label,
   lock.setAttribute('aria-pressed','true');
   const save=button(label(['应用尺寸','Apply size']),()=>{
     if(!width.value || !width.reportValidity() || !height.value || !height.reportValidity())return;
-    apply({...placement,width:width.valueAsNumber/unit,height:height.valueAsNumber/unit});
+    const { x, y } = placement;
+    if (typeof x !== 'number' || typeof y !== 'number') throw new TypeError('Missing PDF image position');
+    apply({...placement,x,y,width:width.valueAsNumber/unit,height:height.valueAsNumber/unit});
   });
   const valid=()=>{save.disabled=!width.validity.valid || !height.validity.valid ||
     !width.value || !height.value || (width.value===width.defaultValue && height.value===height.defaultValue)};

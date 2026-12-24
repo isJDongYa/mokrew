@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { pdfId, pdfOperation, projectedPdfEdit, readPdfTarget, type PdfOperation, type PdfEdit } from './pdf-edit.js';
 import { isBox, isMatrix } from '@mokrew/contracts/pdf-values';
 import { omitUndefined, optionalField, itemAt, numbers, isList, isObject } from '@mokrew/contracts/field-values';
 import { pdfOfficeTargets } from './pdf-batch-output.js';
@@ -117,7 +118,7 @@ export const editablePdfField = (field: Fields) => ['Tx', 'Btn', 'Ch'].includes(
   && field.terminal !== false && typeof field.ref === 'string'
   && !(numeric(field.flags) & 1) && !(field.type === 'Btn' && (numeric(field.flags) & (1 << 16)));
 
-export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelection, output: (kind: 'text' | 'structured' | 'page-image' | 'form-data') => Promise<void>,
+export function pdfRibbon(view: OfficeView<PdfEdit>, snapshot: Fields, target: PdfSelection, output: (kind: 'text' | 'structured' | 'page-image' | 'form-data') => Promise<void>,
   pageAnnotations?: Fields[], openView?: () => { pageNumber: number; zoom: number }, review?: PdfReviewTools): OfficeTab[] {
   const tools = view.tools;
   const geometryPreferences=tools.action(['尺寸与对齐设置','Size and alignment settings'],'ruler',anchor=>{
@@ -164,12 +165,12 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       id: 'relationship', label: tools.label(['关系', 'Relationship']), value: stringValue(attachment.association) || 'Unspecified',
       options: [...choices.map(value => ({ value, label: value })),
         ...(documentLevel ? [{ value: 'detach', label: tools.label(['移除文档关联', 'Remove document association']) }] : [])],
-    }], values => tools.dispatch({ operation: 'updateAttachment', attachmentId: attachment.id,
-      association: values.relationship === 'detach' ? null : values.relationship }));
+    }], values => tools.dispatch({ operation: 'updateAttachment', attachmentId: pdfId(attachment.id),
+      ...optionalField('association',values.relationship === 'detach' ? null : values.relationship) }));
   });
   const replaceAttachment = attachedFiles(['替换附件内容', 'Replace attachment contents'], 'file-up', (attachment, anchor) => {
     view.file(['替换附件内容', 'Replace attachment contents'], anchor, [], data => tools.dispatch({
-      operation: 'updateAttachment', attachmentId: attachment.id, contentType: data.mime, dataBase64: data.base64,
+      operation: 'updateAttachment', attachmentId: pdfId(attachment.id), contentType: data.mime, dataBase64: data.base64,
     }));
   });
   const collectionFiles = attachments.filter(attachment=>records(attachment.collectionFields).some(field=>field.editable===true));
@@ -178,7 +179,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const collectionFolderValues=folders.filter(folder=>folder.canEditThumbnail===true
     && records(folder.collectionFields).some(field=>field.editable===true));
   const collectionFolderThumbnails=folders.filter(folder=>folder.canEditThumbnail===true);
-  const fieldsEditor = (entry: Fields, anchor: HTMLElement, target: Record<string,unknown>, operation: string) => {
+  const fieldsEditor = (entry: Fields, anchor: HTMLElement, target: Record<string,unknown>, operation: 'setAttachmentCollectionValues'|'setCollectionFolderValues') => {
     const values = records(entry.collectionFields).filter(field=>field.editable===true);
     const specs = values.map(value => {
       const raw = String(value.value ?? '');
@@ -193,22 +194,22 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         if (value===undefined || value===spec.value) return [];
         return [{ key:spec.id, value:value==='' ? null : values[index]?.type==='N' ? Number(value) : value }];
       });
-      if (changed.length) await tools.dispatch({operation,...target,values:changed});
+      if (changed.length) await tools.dispatch(pdfOperation({operation,...target,values:changed}));
     });
   };
   const collectionValues=attachedFiles(['集合字段','Collection fields'],'list-checks',(attachment,anchor)=>
     fieldsEditor(attachment,anchor,{attachmentId:attachment.id},'setAttachmentCollectionValues'),collectionFiles);
   const folderValues=attachedFiles(['文件夹字段','Folder fields'],'list-checks',(folder,anchor)=>
     fieldsEditor(folder,anchor,{folderId:folder.id},'setCollectionFolderValues'),collectionFolderValues);
-  const thumbnailEditor=(entry: Fields,anchor: HTMLElement,target: Record<string,unknown>,operation: string)=>{
+  const thumbnailEditor=(entry: Fields,anchor: HTMLElement,target: Record<string,unknown>,operation: 'setAttachmentThumbnail'|'setCollectionFolderThumbnail')=>{
     const choose: Caption = ['选择 PNG 缩略图','Choose PNG thumbnail'];
     tools.app.popups.menu(anchor.getBoundingClientRect(), [
-      { label:tools.label(choose),run:()=>view.file(choose,anchor,['png'],data=>tools.dispatch({
+      { label:tools.label(choose),run:()=>view.file(choose,anchor,['png'],data=>tools.dispatch(pdfOperation({
         operation,...target,dataBase64:data.base64,
-      })) },
-      ...(entry.thumbnailResourceId ? [tools.item(['移除缩略图','Remove thumbnail'],{
+      }))) },
+      ...(entry.thumbnailResourceId ? [tools.item(['移除缩略图','Remove thumbnail'],pdfOperation({
         operation,...target,dataBase64:null,
-      },'trash-2')] : []),
+      }),'trash-2')] : []),
     ]);
   };
   const thumbnail=attachedFiles(['附件缩略图','Attachment thumbnail'],'image',(attachment,anchor)=>
@@ -226,8 +227,8 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const cropBox = isBox(size.cropBox) ? size.cropBox : mediaBox;
   const defaultPoint = target.point ?? { x: cropBox[0] + 28, y: cropBox[3] - 44 };
   const box = target.box ?? { ...defaultPoint, width: 128, height: 30 };
-  const field = (id: string, label: Caption, value = '', type = 'text', options?: readonly OfficeOption[]) => ({ id, label, value, type, ...(options && { options }) });
-  const action = (operation: string, details: Fields = {}) => ({ operation, pageNumber, ...details });
+  const field = <Id extends string>(id: Id, label: Caption, value = '', type = 'text', options?: readonly OfficeOption[]) => ({ id, label, value, type, ...(options && { options }) });
+  const action = (operation: PdfOperation['operation'], details: Fields = {}) => pdfOperation({ operation, pageNumber, ...details });
   const vectorWidth = Math.min(80, cropBox[2] - cropBox[0]);
   const vectorHeight = Math.min(48, cropBox[3] - cropBox[1]);
   const vectorRegion = target.selectedArea && target.box ? target.box : {
@@ -282,8 +283,8 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     const angle=Number(values.angle)*Math.PI/180;
     const x=Number(values.sx)/100,y=Number(values.sy)/100;
     const c=Math.cos(angle),s=Math.sin(angle);
-    return action('transformPageObjects',{members:[{type:formTarget?'form':'path',target:formTarget??vectorTarget}],
-      aroundCenter:true,pageTransform:[x*c,x*s,-y*s,y*c,Number(values.x),Number(values.y)]});
+    return {operation:'transformPageObjects',pageNumber,members:[{type:formTarget?'form':'path',target:readPdfTarget(formTarget??vectorTarget)}],
+      aroundCenter:true,pageTransform:[x*c,x*s,-y*s,y*c,Number(values.x),Number(values.y)]};
   }:undefined);
   const removeGraphic = tools.command(['删除选中图形', 'Delete selected graphic'], 'trash-2',
     formTarget ? action('deleteFormInstance', {target:formTarget})
@@ -315,7 +316,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     item.kind==='image' ? item.value.editablePlacement && item.value.editTarget && item.value.name && !item.clips.length
       : item.kind==='path' && item.value.vectorLayer===true);
   const targets=picks.map(item=>item.value);
-  const arrange=(alignment:string)=>{
+  const arrange=(alignment:string):PdfEdit|undefined=>{
     if (!movable) return;
     const distribute=alignment==='horizontal' || alignment==='vertical';
     if (distribute && picks.length<3) return;
@@ -330,7 +331,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     const min=itemAt(positions, 0).start,max=Math.max(...positions.map(position=>position.end));
     const gap=(itemAt(positions, positions.length-1).end-min-positions.reduce((sum,p)=>sum+p.end-p.start,0))/(positions.length-1);
     let cursor=min;
-    const edits:Fields[]=[];
+    const edits:PdfOperation[]=[];
     for (const {item,start,end} of positions) {
       const offset=distribute ? cursor-start : ['left','bottom'].includes(alignment) ? min-start :
         ['top','right'].includes(alignment) ? max-end : (min+max-start-end)/2;
@@ -400,7 +401,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const decorateForm=(caption:Caption,glyph:string,fields:OfficeField[],prepare:(values:Record<string,string>)=>Fields)=>{
     const preview=review?.previewDecoration;
     return preview ? tools.action(caption,glyph,anchor=>showPdfDecorationForm(tools,anchor,fields,prepare,preview.inspect,
-      {page:pageNumber,total,signal:preview.signal})) : tools.form(caption,glyph,fields,prepare);
+      {page:pageNumber,total,signal:preview.signal})) : tools.form(caption,glyph,fields,values=>projectedPdfEdit(prepare(values)));
   };
   const decoration = (kind: PdfDecoration, caption: Caption, glyph: string) => {
     const numbered = kind === 'page-number' || kind === 'bates';
@@ -578,7 +579,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         const location=anchor.getBoundingClientRect();
         const show=async(asset:WatermarkImage)=>{
           const preview=review?.previewDecoration;
-          if (!preview) { await tools.dispatch({...plan,...asset}); return }
+          if (!preview) { await tools.dispatch(projectedPdfEdit({...plan,...asset})); return }
           showPdfDecorationForm(tools,location,specs.map(spec=>omitUndefined({...spec,value:settings[spec.id]})),
             next=>({...command(next),...asset}),preview.inspect,{page:plan.pageNumber,total,signal:preview.signal,automatic:true,
               ...(watermark && { watermarkImage: asset })});
@@ -641,7 +642,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     field('url', ['网址', 'Address'], url)];
   };
   const linkTarget = (values: Record<string, string>) => values.type === 'uri'
-    ? { kind: 'uri', uri: values.url?.trim() } : { kind: 'page', pageNumber: Number(values.page) };
+    ? { kind: 'uri' as const, uri: values.url?.trim() ?? '' } : { kind: 'page' as const, pageNumber: Number(values.page) };
   const annotations = (pageAnnotations ?? records(records(snapshot.pages).find(page => page.pageNumber === pageNumber)?.annotations))
     .filter(annotation => annotation.subtype !== 'Widget');
   const allFields = records(snapshot.formFields);
@@ -729,7 +730,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const replace = tools.form(['编辑选中文字', 'Edit selected text'], 'square-pen',
     [field('text', ['文字', 'Text'], ocrRef ? stringValue(ocrBlock.text) : textRange
       ? editableText.slice(textRange.start, textRange.end) : editableText)],
-    ocrRef && review ? values => review.editOcr(pageNumber, ocrRef, values.text ?? '')
+    ocrRef && review ? async values => projectedPdfEdit(await review.editOcr(pageNumber, ocrRef, values.text ?? ''))
       : canReplace ? values => replacement(values.text ?? '') : undefined);
   const editWithFont = tools.action(['用替换字体编辑', 'Edit with a replacement font'], 'case-sensitive', anchor => {
     const start = textRange?.start ?? 0, end = textRange?.end ?? editableText.length;
@@ -748,8 +749,8 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const styledRuns=target.textStyleRanges ?? (canStyle && target.text ? [{text:target.text,start:textSelection.start,end:textSelection.end}] : []);
   const styleTargets=styledRuns.every(({text})=>!pdfNativeEditNotice(text) && !text.ocrBlock && Object.keys(object(text.editTarget)).length>0)
     ? styledRuns.map(({text,start,end})=>({pageNumber,target:object(text.editTarget),start,end})) : [];
-  const styleEdit=(operation:'setTextStyle'|'clearTextStyle',style?:Fields): Fields | undefined=>{
-    const edits=styleTargets.map(target=>({operation,...target,...(style ? {style} : {})}));
+  const styleEdit=(operation:'setTextStyle'|'clearTextStyle',style?:Fields): PdfEdit | undefined=>{
+    const edits=styleTargets.map(target=>pdfOperation({operation,...target,...(style ? {style} : {})}));
     // The ribbon also builds these commands with no editable selection.
     return edits.length>1 ? {operation:'batch',edits} : edits[0];
   };
@@ -810,7 +811,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   if(tools.app.language.startsWith('zh'))sizes.push(...pdfNamedSizes());
   const applyFormat=async(style:Fields)=>{
     const edit=styleEdit('setTextStyle',style);
-    if (edit) await tools.dispatch(edit);
+    if (edit) await tools.dispatch(projectedPdfEdit(edit));
   };
   function formatMenu(key:'family'|'size',caption:Caption,glyph:string,current:string,choices:string[]) {
     const control=tools.action(caption,glyph,anchor=>{
@@ -918,7 +919,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
           const destination=replace ? {replacePage:Number(values.target),replacementPolicy:values.policy} : {position:Number(values.position)};
           const edit={operation:'importPages',dataBase64:data.base64,...destination,...(pageNumbers?{pageNumbers}:{})};
           if (review?.previewPageImport) review.previewPageImport([{name:data.name,edit}]);
-          else await tools.dispatch(edit);
+          else await tools.dispatch(projectedPdfEdit(edit));
         });
       });
     });
@@ -959,8 +960,8 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         {value:'grid',label:tools.label(['多列，逐行排列','Grid, row by row'])},
       ]},
       {id:'columns',label:tools.label(['拼接列数','Columns']),value:'2',type:'number',min:'1',step:'1',enabledWhen:{id:'direction',value:'grid'}},
-    ],async values=>tools.dispatch({operation:'stitchPages',pageNumbers:pdfPageRange(values.range??'',total,16),
-      direction:values.direction,...(values.direction==='grid'?{columns:Number(values.columns)}:{})}),undefined,undefined,form=>{
+    ],async values=>tools.dispatch(pdfOperation({operation:'stitchPages',pageNumbers:pdfPageRange(values.range??'',total,16),
+      direction:values.direction,...(values.direction==='grid'?{columns:Number(values.columns)}:{})})),undefined,undefined,form=>{
       const summary=element('div','pdf-range-summary');
       const update=()=>{
         const pages=pdfPageRange(form.querySelector('input')?.value??'',total,16);
@@ -1014,7 +1015,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       return {operation:'setPageGeometry',pageNumber:pageNumber+index,
         cropBox:[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])]};
     });
-    await tools.dispatch({operation:'batch',edits:[...copies,...regions]});
+    await tools.dispatch({operation:'batch',edits:[...copies,...regions].map(pdfOperation)});
     },undefined,()=>cancel.abort(),form=>{
       const grid=element('div','pdf-split-grid'),paper=element('div','pdf-split-sheet');
       const caption=element('div','pdf-range-summary');
@@ -1106,7 +1107,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     tools.app.popups.menu(anchor, signatureWidgets.map(({ field, widget }) => ({
       label: [stringValue(field.alternateName ?? field.name), numeric(widget.pageNumber) || undefined].filter(Boolean).join(' · '),
       run: () => view.file(caption, anchor, ['png', 'jpeg', 'jpg'], data => tools.dispatch({ operation: 'setSignatureAppearance',
-        fieldId: field.id, widgetId: widget.id, mimeType: data.mime, dataBase64: data.base64 })),
+        fieldId: pdfId(field.id), widgetId: pdfId(widget.id), mimeType: data.mime, dataBase64: data.base64 })),
     })));
   }, { disabled: !signatureWidgets.length });
   signatureAppearance.setAttribute('aria-haspopup', 'menu');
@@ -1178,12 +1179,12 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     }})));
   const areaHighlight=tools.action(['区域高亮','Highlight area'],'scan',()=>{
     const highlight=target.selectedArea && markup('Highlight');
-    if(highlight) { tools.app.act(()=>tools.dispatch(highlight));return }
+    if(highlight) { tools.app.act(()=>tools.dispatch(pdfOperation(highlight)));return }
     review?.placeAnnotation?.(true,['区域高亮','Highlight area'],placement=>{
       const [x,y,r,t]=placement.box;
       const edit={operation:'addTextMarkupAnnotation',markupType:'Highlight',pageNumber:placement.page,quadPoints:[x,t,r,t,x,y,r,y]};
       tools.app.act(async()=>{
-        try {await (review.addPlacedAnnotation?.(edit)??tools.dispatch(edit))}
+        try {await (review.addPlacedAnnotation?.(edit)??tools.dispatch(projectedPdfEdit(edit)))}
         finally{placement.anchor.remove()}
       });
     });
@@ -1287,7 +1288,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         return [field(index + '.start', ['起始页 · ' + title, 'Start page · ' + title], stringValue(part.pageStart), 'number'),
           field(index + '.end', ['结束页 · ' + title, 'End page · ' + title], stringValue(part.pageEnd), 'number')];
       }), isList(documentParts.issues) && documentParts.issues.length === 0
-        ? values => ({ operation: 'setDocumentPartRanges', ranges: partLeaves.map((part, index) => ({ id: part.id,
+        ? values => ({ operation: 'setDocumentPartRanges', ranges: partLeaves.map((part, index) => ({ id: pdfId(part.id),
           start: Number(values[index + '.start']), end: Number(values[index + '.end']),
         })) }) : undefined) : undefined),
       ...(structureControls.length || tagTarget ? [tools.group(['结构标签', 'Structure tags'], ...structureControls, tagContent, markArtifact)] : [])),
@@ -1297,7 +1298,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       tools.action(['插入空白页','Insert blank page'],'file-plus',()=>{
         const edit={operation:'insertBlankPage',position:pageNumber+1,width:pageWidth,height:pageHeight};
         if (review?.previewPageImport) review.previewPageImport([{name:tools.label(['空白页','Blank page']),edit}]);
-        else tools.app.act(()=>tools.dispatch(edit));
+        else tools.app.act(()=>tools.dispatch(projectedPdfEdit(edit)));
       }),
       tools.action(['复制页','Duplicate page'],'copy-plus',()=>tools.app.act(()=>review?.duplicatePage
         ? review.duplicatePage(pageNumber) : tools.dispatch(action('duplicatePage',{position:pageNumber+1})))),
@@ -1332,7 +1333,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
             return {operation:'setPageGeometry',pageNumber:page,
               mediaBox:[x,y,x+(sideways?h:w)/unit,y+(sideways?w:h)/unit]};
           });
-          await tools.dispatch({operation:'batch',edits});
+          await tools.dispatch({operation:'batch',edits:edits.map(pdfOperation)});
         },undefined,undefined,form=>{
           form.prepend(element('p','pdf-range-summary',tools.label([
             '按页面显示方向更改纸张，保留已有裁剪框。缩小纸张可能遮住内容。要调整正文比例，请用“缩放与平移内容”。',

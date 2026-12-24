@@ -166,7 +166,7 @@ export function createSlideInspector(cursor: SlideEditorCursor, host: InspectorH
         await cursor.pendingMutation;
         if (!cursor.editable || currentSlide().id !== item.id || cursor.shapes.length !== 1 || cursor.shapes[0] !== diagramShape.id)
           throw new Error(local(['所选图示已更改，请重新选择节点。', 'The selected SmartArt changed. Select its node again.']));
-        await cursor.edit({ kind: 'presentation.' + kind, slideId: item.id, shapeId: diagramShape.id, ...values });
+        await cursor.edit({ kind: 'presentation.' + kind, slideId: text(item.id), shapeId: text(diagramShape.id), ...values });
         if (kind === 'insertDiagramNode' && slideDiagramPane && currentSlide().id === item.id &&
           slideDiagramPane.shape.id === diagramShape.id && panes.inspector === 'diagram') {
           const inserted = slideDiagramNodes(slideDiagramPane.shape).find(node => !nodes.some(old => old.id === node.id));

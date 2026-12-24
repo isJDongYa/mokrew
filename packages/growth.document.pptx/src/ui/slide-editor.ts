@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { choice, either, finite, optional, reader, shape, text as stringCheck } from '@mokrew/contracts/response-checks';
 import { readDocumentAsset, readView } from '@mokrew/document/ui/document-results';
 import { createSlideFileMenu } from './slide-file-menu.js';
 import { createSlideWorkspace } from './slide-workspace.js';
@@ -81,6 +82,11 @@ import { createSlideCanvas, mountSlideScene } from './slide-scene.js';
 import { mountSlideEmbeddedObject } from './slide-embedded-object.js';
 import { openSlideSource as openSlideSourceDialog } from './slide-source.js';
 
+const readInsertSlide = reader(shape({
+  kind: choice('presentation.addSlide'), sectionId: optional(either(stringCheck, choice(null))),
+  position: optional(finite), layoutPartPath: optional(stringCheck),
+}), 'PPTX slide insertion');
+
 export function createPresentationEditor(session: SlideEditorHost) {
   const { app, tab, scope, lifetime, view, pictureUrl, display, displayKey, renderInspector, syncDisplay, content, load,
     syncFontWarning, read: get, apply: applyCommand, command,
@@ -123,7 +129,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
   let preferPresenter=false;
   const inkTargets=(all:boolean)=>(all?list(cursor.presentation.slides):[currentSlide()]).flatMap(page=>
     list(page.elements).filter(item=>item.type==='ink').map(item=>({
-      kind:'presentation.deleteShape',slideId:page.id,shapeId:item.id,
+      kind:'presentation.deleteShape',slideId:text(page.id),shapeId:text(item.id),
     })));
 
   function slideRibbonControl(anchor?: HTMLElement, command?: string) {
@@ -184,7 +190,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
         if (!valid()) throw new Error(local(['图表已更新，请重新打开数据编辑区', 'The chart changed. Reopen its data editor.']));
         applying = true;
         try {
-          await applyCommand({ command: { ...changes, kind: 'presentation.setChartData', slideId: page.id, shapeId: chart.id } });
+          await applyCommand({ command: { ...changes, kind: 'presentation.setChartData', slideId: text(page.id), shapeId: chart.id } });
         } finally { applying = false }
       } : undefined),
     });
@@ -212,7 +218,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
         if (!valid()) throw new Error(local(['图表已更新，请重新打开设置', 'The chart changed. Reopen its settings.']));
         applying = true;
         try {
-          await applyCommand({ command: { ...fields, kind: 'presentation.' + kind, slideId: page.id, shapeId: chart.id } });
+          await applyCommand({ command: { ...fields, kind: 'presentation.' + kind, slideId: text(page.id), shapeId: chart.id } });
         } finally { applying = false }
       },
     });
@@ -439,7 +445,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
   function selectSlideDiagramNode(page: Fields, shape: Fields, nodeId: string): void {
     if (page.id !== currentSlide().id || cursor.shapes.length !== 1 || cursor.shapes[0] !== shape.id) return;
     const changed = cursor.diagram?.nodeId !== nodeId;
-    cursor.diagram = { slideId: page.id, shapeId: shape.id, nodeId };
+    cursor.diagram = { slideId: text(page.id), shapeId: text(shape.id), nodeId };
     paintSlideDiagramSelection();
     if (changed) scheduleRibbon();
     slidePanels.syncDiagram(shape, nodeId);
@@ -546,7 +552,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
           current: () => active() ? cursor.chart : undefined,
           select: element => setSlideSelection([text(shape.id)], surface, undefined, undefined, element),
           commit: (element, position) => applyCommand({ command: { kind: 'presentation.setChartElementPosition',
-            slideId: item.id, shapeId: shape.id, element, position } }),
+            slideId: text(item.id), shapeId: text(shape.id), element, position } }),
         }));
       },
       diagram({ shape, node }, nodeId, control) {
@@ -574,7 +580,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
       insert({ shape, node }, anchor, kind) {
         selectSlideShape(node, undefined);
         anchor.focus({ preventScroll: true });
-        openSlideContentPicker(view, anchor, kind, command => tools.dispatch({ ...command, slideId: item.id, placeholderId: shape.id }),obj(obj(item.theme).colors));
+        openSlideContentPicker(view, anchor, kind, command => tools.dispatch({ ...command, slideId: text(item.id), placeholderId: text(shape.id) }),obj(obj(item.theme).colors));
       },
       text(target, layout) {
         const { shape, node, wordArt } = target;
@@ -701,8 +707,8 @@ export function createPresentationEditor(session: SlideEditorHost) {
           },
           () => leaveSlideSelection(surface),
           (event, ids, dx, dy) => slideKeyboardNudge.move(event, surface, item, { width, height }, ids, dx, dy),
-          ids => app.act(() => slideOperations.objects.remove(item.id, ids)),
-          shapeIds => command({ command: { kind: 'presentation.duplicateShapes', slideId: item.id, shapeIds,
+          ids => app.act(() => slideOperations.objects.remove(text(item.id), ids)),
+          shapeIds => command({ command: { kind: 'presentation.duplicateShapes', slideId: text(item.id), shapeIds,
             dx: 127_000, dy: 127_000 } }));
         if (active()) slideKeyboardNudge.project(surface, item, { width, height });
       }
@@ -839,7 +845,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
     }
     if (native.kind === 'presentation.addSlide') {
       const roster = slideOperations.pages.roster().signature;
-      await slideOperations.pages.edit([native], roster, { kind: 'insert' });
+      await slideOperations.pages.edit([readInsertSlide(native)], roster, { kind: 'insert' });
       return;
     }
     const cellId = ['presentation.formatTextRange', 'presentation.clearTextFormatting', 'presentation.setParagraphProperties'].includes(text(native.kind))
@@ -1355,7 +1361,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
     get document() { return session.document },
     get signal() { return session.signal },
     get presentation() { return obj(session.snapshot.presentation) },
-    get snapshotRevision() { return session.snapshot.revision },
+    get snapshotRevision() { const { revision } = session.snapshot; return typeof revision === 'number' ? revision : undefined },
     get page() { return cursor.slide + 1 },
     get slideId() { return text(currentSlide().id) },
     get editable() { return !lifetime.aborted && session.document?.mode === 'edit' },

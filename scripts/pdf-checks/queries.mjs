@@ -66,7 +66,11 @@ test('PDF-K-027 nested calls, source boundaries, clipped path and current permis
     assert.deepEqual(images[i].item.formPath.calls.map(c=>c.nodeId),[parents[i].item.source.nodeId,source.nodeId]);
     assert.deepEqual(row.rect,images[i].rect);
     assert.equal(row.reason,'nested-form-content');
-    assert.deepEqual(row.editing,{actions:[],reason:row.reason});
+    assert.deepEqual(row.editing,{
+      actions:[{edit:{operation:'transformFormInstance',documentId:id,revision:0,pageId:row.pageId,
+        pageNumber:1,target:source},required:['pageTransform']}],
+      constraints:{scope:'instance',occurrenceId:row.occurrenceId},
+    });
     assert.deepEqual(images[i].editing.actions.map(a=>a.edit.operation),['replaceImageOccurrence']);
     assert.equal((await ctx.query(id,'node',{nodeId:source.nodeId})).node.operator,'Do');
   }
@@ -79,8 +83,20 @@ test('PDF-K-027 nested calls, source boundaries, clipped path and current permis
   assert.deepEqual(cut.rect,[35,54,150,126]);
   assert.ok(!(await ctx.query(source.id,'objects',{page:1,rect:[160,65,167,72]})).items.some(r=>r.occurrenceId===cut.occurrenceId));
   assert.equal(cut.editing.constraints.moveDenied,'not-isolated-path');
-  const snapshot=read(parse(sample(nested)),{scope:'objects',page:1},{readOnly:true});
-  assert.ok(snapshot.items.every(r=>r.readOnly && r.reason==='read-only'));
+  const snapshot=read(parse(sample(nested)),{scope:'objects',page:1,editHints:true},{readOnly:true});
+  assert.ok(snapshot.items.every(r=>r.readOnly && r.reason==='read-only' && r.editing.actions.length===0));
+  const edit={...children[0].editing.actions[0].edit,pageTransform:[1,0,0,1,3,-2]};
+  const {revision}=await ctx.send('document.status',{id});
+  const apply=edit=>ctx.send('document.pdfEdit',{id,revision,edit});
+  const stale=structuredClone(edit);
+  stale.target.formPath.calls[0].revision++;
+  await assert.rejects(apply(stale),/调用路径|stale/);
+  await apply(edit);
+  const moved=(await objects()).items.filter(r=>r.type==='image' && r.item.formPath);
+  // The inner box moves down two units. Its parent's lower edge clips the first unit.
+  assert.deepEqual(images[0].rect,[25,104,85,144]);
+  assert.equal(parents[0].rect[1],103);
+  assert.deepEqual(moved.map(row=>row.rect),[[28,103,88,142],images[1].rect]);
   save('instances',{nested,ruled,images:images.map(i=>i.item.formPath),children,cut});
 }));
 

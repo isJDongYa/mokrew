@@ -249,7 +249,7 @@ export function wordDiagramRibbon(view: WordWorkbench, drawing: Fields, readOnly
     const title='  '.repeat(Math.max(0,numeric(node.depth)-1))+(stringValue(node.title)||tools.label(['空节点','Empty node']));
     return [stringValue(node.id),[title,title]] as const;
   });
-  const move=(direction:'later'|'earlier'|'move')=>({kind:'word.changeDiagramLevel',direction,nodeId:current?.id,drawingId});
+  const move=<D extends 'later'|'earlier'|'move'>(direction:D)=>({kind:'word.changeDiagramLevel' as const,direction,nodeId:stringValue(current?.id),drawingId});
   const local=(['process','flow','mind'] as const).find(layout=>drawing.name==='Mokrew '+layout&&
     /(?:^|\/)diagrams\/mokrew-/u.test(stringValue(object(diagram.parts).data)));
   const limited=!local&&!hierarchy.length&&!diagram.canAppendNode;
@@ -259,7 +259,7 @@ export function wordDiagramRibbon(view: WordWorkbench, drawing: Fields, readOnly
     tools.group(['图形', 'Diagram'],
       local?wordDiagramEditor(view,local,'',readOnly,drawing):notice,
       tools.form(['编辑节点文字', 'Edit node text'], 'pencil', [{ id: 'text', label: ['节点文字', 'Node text'], value: stringValue(active?.text) }],
-        editable && active ? values => ({ kind: 'word.updateDiagram', drawingId, nodes: [{ id: active.id, text: values.text }] }) : undefined),
+        editable && active ? values => ({ kind: 'word.updateDiagram', drawingId, nodes: [{ id: stringValue(active.id), text: values.text }] }) : undefined),
       tools.form(['添加节点', 'Add node'], 'plus', [{ id: 'text', label: ['节点文字', 'Node text'] }],
         editable && diagram.canAppendNode === true ? values => ({ kind: 'word.insertDiagramNode', drawingId, text: values.text }) : undefined),
       tools.command(['刷新图形', 'Refresh drawing'], 'rotate-cw', editable && cache
@@ -267,8 +267,8 @@ export function wordDiagramRibbon(view: WordWorkbench, drawing: Fields, readOnly
     ...(hierarchy.length ? [
       tools.group(['层级', 'Hierarchy'], level('promote'), level('demote'),
         tools.form(['添加子节点','Add child'],'plus',[{id:'text',label:['节点文字','Node text']}],
-          editable&&current?.canInsertChild?values=>({kind:'word.insertDiagramNode',drawingId,nodeId:current.id,position:'child',text:values.text}):undefined),
-        tools.command(['删除节点','Remove node'],'trash-2',canMove?{kind:'word.deleteDiagramNode',drawingId,nodeId:current?.id}:undefined)),
+          editable&&current?.canInsertChild?values=>({kind:'word.insertDiagramNode',drawingId,nodeId:stringValue(current.id),position:'child',text:values.text}):undefined),
+        tools.command(['删除节点','Remove node'],'trash-2',canMove?{kind:'word.deleteDiagramNode',drawingId,nodeId:stringValue(current?.id)}:undefined)),
       tools.group(['顺序','Order'],
         tools.command(['节点前移','Move earlier'],'arrow-up',canMove&&at>0?move('earlier'):undefined),
         tools.command(['节点后移','Move later'],'arrow-down',canMove&&at<siblings.length-1?move('later'):undefined),
@@ -420,7 +420,7 @@ export function wordDiagramEditor(view:WordWorkbench,layout:DiagramLayout,afterP
       accept.disabled=true;
       tools.app.act(async()=>{
         try{
-          await tools.dispatch({...drawing?{kind:'word.editLocalDiagram',drawingId:drawing.drawingId}:
+          await tools.dispatch({...drawing?{kind:'word.editLocalDiagram',drawingId:stringValue(drawing.drawingId)}:
             {kind:'word.insertDiagram',afterParagraphId},layout:kind,items:structuredClone(items)});
           dialog.close();
         }finally{accept.disabled=false}

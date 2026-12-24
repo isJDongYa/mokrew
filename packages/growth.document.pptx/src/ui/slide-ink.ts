@@ -265,7 +265,7 @@ export function slideInkHit(surface: HTMLElement, event: PointerEvent): string |
   return undefined;
 }
 
-export function slideInkCommand(slideId: string, size: Size, stroke: SlideStroke): Fields {
+export function slideInkCommand(slideId: string, size: Size, stroke: SlideStroke) {
   const padding = stroke.width * emuPerPoint * .8;
   const scaled = stroke.points.map(point => ({ x: point.x * size.width, y: point.y * size.height }));
   const left = Math.max(0, Math.round(Math.min(...scaled.map(point => point.x)) - padding));
@@ -294,6 +294,6 @@ export function slideInkCommand(slideId: string, size: Size, stroke: SlideStroke
     ctx.stroke();
   }
   return { kind: 'presentation.addInk', slideId, bounds: { x: left, y: top, width, height }, points,
-    color: stroke.color, width: stroke.width, ...(stroke.highlighter ? { highlighter: true, transparency:stroke.transparency } : {}),
-    previewBase64: canvas.toDataURL('image/png').split(',')[1] };
+    color: stroke.color, width: stroke.width, ...(stroke.highlighter ? { highlighter: true, ...optionalField('transparency', stroke.transparency) } : {}),
+    previewBase64: itemAt(canvas.toDataURL('image/png').split(','), 1) };
 }

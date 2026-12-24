@@ -8,13 +8,15 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordTools } from './word-tools.js';
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { glyphDefaults } from '@mokrew/document/drawing/glyph-defaults';
 import { renderWordArt } from '@mokrew/document/ui/word-art';
 import { wordArtEffects, wordArtPresets } from '@mokrew/docx-shared/word-art';
 import { element, input } from '@mokrew/workbench/ui/elements';
 import { omitUndefined, itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeField, OfficeOption, OfficeTab, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeField, OfficeOption, OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import type { WordWorkbench } from './word-workbench.js';
 import { wordSplitButton } from './word-split-button.js';
 
@@ -26,7 +28,7 @@ const swatches:readonly OfficeOption[]=[
   ['#155982',['深蓝','Ocean blue']],['#b43342',['红色','Red']],['#187168',['青绿','Teal']],
   ['#74479d',['紫色','Purple']],['#ad6313',['金色','Gold']],
 ];
-export function wordTextEffects(paint:(label:Caption,format:Fields)=>ReturnType<OfficeTools['item']>,tools:OfficeTools,disabled:boolean) {
+export function wordTextEffects(paint:(label:Caption,format:Fields)=>ReturnType<WordTools['item']>,tools:WordTools,disabled:boolean) {
   const branch=(title:Caption,children:ReturnType<typeof paint>[])=>({
     label:tools.label(title),children,disabled,hoverOpen:true,run:()=>{},
   });
@@ -69,13 +71,13 @@ const insertFields:OfficeField[]=[
   {id:'effect',label:['文字效果','Text effects'],options:effects,value:'plain'},
 ];
 
-function insertion(tools:OfficeTools,values:Record<string,string>){
+function insertion(tools:WordTools,values:Record<string,string>):WordCommand<'word.insertWordArt'>{
   if(!values.text?.trim())throw new Error(tools.label(['请输入艺术字正文','Enter WordArt text']));
-  const {text,preset,color,effect}=values;
-  return {kind:'word.insertWordArt',text,preset,color,...(effect==='plain'?{}:{effect}),name:tools.label(['艺术字','WordArt'])};
+  const {text,preset=itemAt(presets,0)[0],color=itemAt(swatches,0)[0],effect}=values;
+  return {kind:'word.insertWordArt',text,preset,color,...(effect && effect!=='plain'?{effect}:{}),name:tools.label(['艺术字','WordArt'])};
 }
 
-function artPreview(tools:OfficeTools,source?:Fields){
+function artPreview(tools:WordTools,source?:Fields){
   return (form:HTMLFormElement,read:()=>Record<string,string>)=>{
     form.classList.add('word-art-form');
     const preview=element('div','word-art-preview');
@@ -143,7 +145,7 @@ export function wordInsertArtTool(view:WordWorkbench,disabled:boolean,afterParag
   return wordSplitButton(main,arrow);
 }
 
-export function wordPlaceArtTool(view:WordWorkbench,disabled:boolean,place:(vertical?:boolean,drawing?:Fields)=>void){
+export function wordPlaceArtTool(view:WordWorkbench,disabled:boolean,place:(vertical?:boolean,drawing?:WordCommand<'word.insertWordArt'>)=>void){
   const {tools}=view;
   return tools.action(['放置艺术字','Place WordArt'],'type',anchor=>{
     tools.app.form(anchor.getBoundingClientRect(),insertFields.map(field=>omitUndefined({...field,label:tools.label(field.label),

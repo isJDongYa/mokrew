@@ -8,8 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordCommand, WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
 import type { createWordTyping } from './word-typing.js';
-import { optionalField, isObject, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, isObject, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import type { WordEditingContext } from './word-editing.js';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { WordClipboardStyle } from '@mokrew/docx-shared/clipboard-paste';
@@ -92,7 +93,7 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
       const paragraphs = siblings.slice(first, last + 1);
       if (paragraphs.some(item => item.type !== 'paragraph' || item.parentContentControlId ||
           wordControlParagraphs.has(text(item.id)) || !wordClipboardText(item))) return;
-      const joins: Fields[] = [];
+      const joins: WordCommand<'word.editTextSelection' | 'word.joinParagraphs'>[] = [];
       for (const item of paragraphs.slice(1)) {
         const id = text(item.id);
         const to = id === end.paragraphId ? end.offset : text(item.text).length;
@@ -266,10 +267,10 @@ export function createWordClipboard(context: WordEditingContext, typing: ReturnT
   async function deleteWordSelection(selected: WordClipboardTarget, before?: WordHistorySelection, keepEmptyFormat = false) {
     const { paragraphId, startOffset, endOffset } = selected;
     const control = wordControlParagraphs.get(paragraphId);
-    const edit = control ? wordTextControlEdit(control, { startOffset, endOffset, text: '' })
+    const edit: WordCommand<'word.editTextSelection' | 'word.updateContentControl'> = control ? wordTextControlEdit(control, { startOffset, endOffset, text: '' })
       : { kind: 'word.editTextSelection', paragraphId, startOffset, endOffset, text: '', keepEmptyFormat,
-        expectedLength:wordNoteParagraphs.has(paragraphId)||wordPageStoryParagraphs.has(paragraphId) ? text(wordNodes.get(paragraphId)?.text).length : undefined };
-    const change = selected.joins ? { kind: 'document.batch', commands: [...selected.joins, edit] } : edit;
+        ...optionalField('expectedLength', wordNoteParagraphs.has(paragraphId)||wordPageStoryParagraphs.has(paragraphId) ? text(wordNodes.get(paragraphId)?.text).length : undefined) };
+    const change: WordDocumentEditCommand = selected.joins ? { kind: 'document.batch', commands: [...selected.joins, edit] } : edit;
     await context.write({ command: change }, {
       before: before ?? selected.range ?? wordParagraphSelection(paragraphId, startOffset, endOffset),
       after: wordParagraphSelection(paragraphId, startOffset, startOffset),

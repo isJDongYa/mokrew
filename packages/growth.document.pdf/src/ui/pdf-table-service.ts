@@ -8,8 +8,8 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { projectedPdfEdit, type PdfEdit } from './pdf-edit.js';
 import { hasDocumentEditor } from '@mokrew/workbench/ui/document-modules';
-import { object, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { PdfOutputHost } from './pdf-output.js';
 import { capturePdfSource } from './pdf-output-source.js';
@@ -18,7 +18,7 @@ import { showPdfXlsxConversion } from './pdf-xlsx-conversion.js';
 
 type TableHost = PdfOutputHost & {
   readonly document?: { mode: 'edit' | 'read' } | undefined;
-  apply(edit: Fields): Promise<void>;
+  apply(edit: PdfEdit): Promise<void>;
   status(signal: AbortSignal): Promise<{ id: string; revision: number; astRevision?: number }>;
 };
 
@@ -40,7 +40,7 @@ export function pdfTableReview(host: TableHost): TableReviewService | undefined 
       check(version, true);
       const content = await source.read({ view: 'table-boundary-review', page, tableId, columnEdges }, signal);
       check(version, true);
-      await host.apply(object(content.edit));
+      await host.apply(projectedPdfEdit(content.edit));
     },
     ...((hasDocumentEditor('xlsx')) && { exportTable: async (page, tableId, version, signal) => {
       check(version, false);

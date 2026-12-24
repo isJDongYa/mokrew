@@ -8,6 +8,8 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordCommand, WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
 import { wordMenuBranch, type WordMenuEntry } from './word-native-menu.js';
 import { wordSplitButton } from './word-split-button.js';
 import { pageNumberText } from '@mokrew/docx-shared/note-numbering';
@@ -17,11 +19,12 @@ import { chooseWordPicture } from './word-picture.js';
 import type { WordWorkbench } from './word-workbench.js';
 import { wordDate } from './word-insert-tools.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { itemAt, isList, records, object, strings, type Fields } from '@mokrew/contracts/field-values';
+import { stringValue, optionalField, itemAt, isList, records, object, strings, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type StoryKind = 'header' | 'footer';
+type StoryAction = WordCommand<'word.editPageStory'>['action'];
+type StoryFields = Partial<Omit<WordCommand<'word.editPageStory'>,'action'|'kind'>>;
 type StoryType = 'default' | 'first' | 'even';
 export type WordPageStory = { sectionId: string; story: StoryKind; type: StoryType };
 
@@ -37,11 +40,11 @@ export function wordPageStoryTarget(region: HTMLElement): WordPageStory | undefi
 export type WordStorySurface = {
   settings(target:WordPageStory):void;
   current(story?:StoryKind): (WordPageStory & { page:number }) | undefined;
-  boundary(page:number,sectionId:string):Fields[]|undefined;
+  boundary(page:number,sectionId:string):WordDocumentEditCommand[]|undefined;
   reveal(story:StoryKind,sectionId:string,page:number,mirror:boolean):void;
 };
 
-export function wordInsertHeader(tools:OfficeTools,word:Fields,surface:WordStorySurface|undefined,
+export function wordInsertHeader(tools:WordTools,word:Fields,surface:WordStorySurface|undefined,
   enabled:boolean,open:()=>void) {
   const title:Caption=['页眉','Header'];
   const trigger=tools.action(title,'panel-top',open);
@@ -73,7 +76,7 @@ export function wordInsertHeader(tools:OfficeTools,word:Fields,surface:WordStory
           {key:'ruleColor',title:['横线颜色','Rule color'],type:'color',value:color},
         ]}],v=>{
           if(!v.ruleColor||edge&&color.toLowerCase()===v.ruleColor.toLowerCase())return;
-          return {kind:'word.editPageStory',sectionId,story:'header',type,action:'decorate',paragraph,
+          return {kind:'word.editPageStory' as const,sectionId,story:'header',type,action:'decorate',paragraph,
             ...(!edge?{rule:'single'}:{}),ruleColor:v.ruleColor};
         },(node,v)=>{
           const line=element('div');
@@ -90,19 +93,19 @@ const placement=(side:string|undefined,even:boolean)=>side==='inside' ? even?'ri
   side==='outside' ? even?'left':'right' : side;
 
 // Both the gallery and the detailed dialog must submit the same atomic edit.
-function numberCommands(word:Fields,base:Fields,variant:string|undefined,side:string|undefined) {
-  const commands:Fields[]=[];
+function numberCommands(word:Fields,base:{kind:'word.editPageStory';sectionId:string;story:StoryKind},variant:string,side:string|undefined) {
+  const commands: WordDocumentEditCommand[]=[];
   const mirror=side==='inside'||side==='outside';
   if (mirror&&!word.evenAndOddHeaders) {
-    for (const part of records(word.sections)) for (const story of ['header','footer']) {
+    for (const part of records(word.sections)) for (const story of ['header','footer'] as const) {
       const stories=records(part[story+'s']);
       if (stories.some(s=>s.type==='default'&&!s.inherited)&&!stories.some(s=>s.type==='even'))
-        commands.push({...base,story,sectionId:part.id,action:'independent',type:'even',copyDefault:true});
+        commands.push({...base,story,sectionId:stringValue(part.id),action:'independent',type:'even',copyDefault:true});
     }
     commands.push({...base,action:'oddEven',enabled:true});
   }
   for (const type of mirror?['default','even']:[variant]) commands.push({...base,type,
-    action:'insertPageNumber',alignment:placement(side,type==='even')});
+    action:'insertPageNumber',...optionalField('alignment',placement(side,type==='even'))});
   return commands;
 }
 
@@ -120,7 +123,7 @@ function numberPosition(section:Fields,story:StoryKind,type:StoryType,evenAndOdd
   return alignment(type);
 }
 
-export function wordNumberPresets(tools:OfficeTools,word:Fields,surface:WordStorySurface,enabled:boolean,arrow=false) {
+export function wordNumberPresets(tools:WordTools,word:Fields,surface:WordStorySurface,enabled:boolean,arrow=false) {
   const name=tools.label(['页码预设','Page number presets']);
   const controls=()=>{
     const target=surface.current();
@@ -133,7 +136,7 @@ export function wordNumberPresets(tools:OfficeTools,word:Fields,surface:WordStor
     const other=target.story==='header'?'footer':'header';
     const current=at(target.story)?target.story:at(other)?other:target.story;
     const apply=(story:StoryKind,side:string)=>{
-      const base={kind:'word.editPageStory',sectionId,story};
+      const base={kind:'word.editPageStory' as const,sectionId,story};
       tools.app.act(async()=>{
         await tools.dispatch(changes(numberCommands(word,base,type,side)));
         surface.reveal(story,sectionId,page,side==='inside'||side==='outside');
@@ -235,14 +238,14 @@ export function wordNumberPresets(tools:OfficeTools,word:Fields,surface:WordStor
   });
 }
 
-export function wordPageNumberGallery(tools:OfficeTools, word:Fields, sectionId:string, enabled:boolean, area:StoryKind='footer') {
+export function wordPageNumberGallery(tools:WordTools, word:Fields, sectionId:string, enabled:boolean, area:StoryKind='footer') {
   return tools.action(['页码位置','Page number position'],'hash',
     anchor=>openWordPageNumbers(tools,anchor,word,sectionId,area),
     {disabled:!enabled || !records(word.sections).some(s=>s.id===sectionId)});
 }
 
-export function openWordPageNumbers(tools:OfficeTools,anchor:HTMLElement,word:Fields,sectionId:string,area:StoryKind,
-  variant?:StoryType,boundary?:Fields[],documentWide=false) {
+export function openWordPageNumbers(tools:WordTools,anchor:HTMLElement,word:Fields,sectionId:string,area:StoryKind,
+  variant?:StoryType,boundary?: WordDocumentEditCommand[],documentWide=false) {
   const sections=records(word.sections);
   const section=sections.find(s=>s.id===sectionId);
   if (!section) return;
@@ -290,7 +293,7 @@ export function openWordPageNumbers(tools:OfficeTools,anchor:HTMLElement,word:Fi
         ? {pageChapterStyle:d.chapterStyle==='off'?null:Number(d.chapterStyle),
           pageChapterSeparator:d.chapterStyle==='off'?null:d.chapterSeparator} : undefined;
       if(d.side==='keep'&&format===undefined&&restart===undefined&&!chapter)return;
-      if (!d.story || !d.variant || !d.side || !d.scope) return;
+      if ((d.story!=='header'&&d.story!=='footer') || !d.variant || !d.side || !d.scope) return;
     const actions=scopedNumbers(word,sections.indexOf(section),d.story,d.variant,d.side,d.scope,boundary,format,restart,chapter);
       if(actions.length)return changes(actions);
       return undefined;
@@ -331,7 +334,8 @@ export function wordStoryTab(view:WordWorkbench, target:WordPageStory, word:Fiel
   const index = sections.findIndex(section=>section.id === target.sectionId);
   const section = sections[index];
   if (!section) return;
-  const command = (action:string,fields:Fields={})=>({kind:'word.editPageStory',...target,action,...fields});
+  const command = <Action extends StoryAction>(action:Action, fields:StoryFields={}) =>
+    ({...target,kind:'word.editPageStory' as const,...fields,action});
   const link = (story:StoryKind, name:Caption)=>{
     const value = records(section[story === 'header'?'headers':'footers']).find(v=>v.type === target.type);
     const inherited = index > 0 && (!value || value.inherited === true);
@@ -361,7 +365,7 @@ export function wordStoryTab(view:WordWorkbench, target:WordPageStory, word:Fiel
     const bottom=Math.max(Number(margins.bottom??72),key==='footerDistance'?value:Number(layout.footerDistance??36));
     if (top+bottom>=Number(layout.height??792))
       throw new Error(tools.label(['页眉和页脚之间必须保留正文空间。','Leave space for text between the header and footer.']));
-    return {kind:'word.setSectionLayout',sectionId:target.sectionId,[key]:value};
+    return {kind:'word.setSectionLayout' as const,sectionId:target.sectionId,[key]:value};
   };
   const distances = wordCentimeters(tools, [
     { name:['页眉距顶端（厘米）','Header from top (cm)'], value: Number(layout.headerDistance ?? 36),
@@ -376,7 +380,7 @@ export function wordStoryTab(view:WordWorkbench, target:WordPageStory, word:Fiel
         flag('even',['奇偶页不同','Different odd and even pages'],word.evenAndOddHeaders===true),
       ],
     }],(draft,dirty)=>{
-      const edits:Fields[]=[];
+      const edits: WordDocumentEditCommand[]=[];
       if (dirty.has('first')) edits.push(command('firstPage',{enabled:draft.first==='true'}));
       if (dirty.has('even')) edits.push(command('oddEven',{enabled:draft.even==='true'}));
       return edits.length ? changes(edits) : undefined;
@@ -400,7 +404,7 @@ export function wordStoryTab(view:WordWorkbench, target:WordPageStory, word:Fiel
         {key:'mask',title:['显示格式','Format'],value:itemAt(masks, 0),options:masks.map(mask=>[mask,[wordDate(mask,now),wordDate(mask,now)]] as const)},
         flag('update',['自动更新','Update automatically'],true),
       ],
-    }],v=>command('decorate',{paragraph,...point,field:'DATE',dateFormat:v.mask,result:wordDate(v.mask ?? itemAt(masks,0)),fixed:v.update!=='true'}),
+    }],v=>command('decorate',{paragraph,...point,field:'DATE',...optionalField('dateFormat',v.mask),result:wordDate(v.mask ?? itemAt(masks,0)),fixed:v.update!=='true'}),
     (node,v)=>{node.textContent=wordDate(v.mask ?? itemAt(masks,0),now)+' · '+(v.update==='true'?v.mask:tools.label(['固定文字','Plain text']))});
   },{disabled:!!word.trackChanges});
   const automatic = tools.menu(['自动图文集','AutoText'],'hash',[
@@ -421,7 +425,7 @@ export function wordStoryTab(view:WordWorkbench, target:WordPageStory, word:Fiel
     ]}],v=>{
       const owners=v.scope==='document' ? sections.slice().reverse() : [section];
       const edits=owners.flatMap(part=>slots(part).filter(source=>v.scope!=='variant'||source.type===target.type)
-        .map(source=>command('clearStory',{story,sectionId:part.id,type:source.type})));
+        .map(source=>command('clearStory',{story,sectionId:stringValue(part.id),type:stringValue(source.type)})));
       if (!edits.length) throw new Error(tools.label(['所选范围内没有可删除的内容。','Nothing to remove in this range.']));
       return changes(edits);
     },(node,v)=>{
@@ -460,10 +464,10 @@ export function wordStoryTab(view:WordWorkbench, target:WordPageStory, word:Fiel
           ['wave',['单波浪线','Wave']],['doubleWave',['双波浪线','Double wave']],['dashDotStroked',['斜纹','Slanted dash']],
           ['threeDEmboss',['立体线','Embossed']],['none',['无线型','No line']]]},
         {id:'color',label:['横线颜色','Rule color'],value:'#000000',type:'color'},
-      ],v=>command('decorate',{paragraph,rule:v.rule,ruleColor:v.color}),'position'),
+      ],v=>command('decorate',{paragraph,...optionalField('rule',v.rule),...optionalField('ruleColor',v.color)}),'position'),
       tools.form(['对齐制表位','Alignment tab'],'align-center',[
         {id:'tab',label:['对齐到页边距','Align to margins'],value:'right',options:[['left',['左','Left']],['center',['居中','Center']],['right',['右','Right']]]},
-      ],v=>command('decorate',{paragraph,tab:v.tab}),'position'),
+      ],v=>command('decorate',{paragraph,...optionalField('tab',v.tab)}),'position'),
       tools.command(['插入动态日期','Insert dynamic date'],'calendar',command('decorate',{paragraph,field:'DATE',result:wordDate('yyyy-MM-dd')})),
       tools.command(['插入总页数','Insert page count'],'files',command('decorate',{paragraph,field:'NUMPAGES',result:'1'}))),
     tools.group(['选项','Options'],options,automatic,picture,dates),
@@ -472,7 +476,7 @@ export function wordStoryTab(view:WordWorkbench, target:WordPageStory, word:Fiel
 }
 
 export function openWordPageStory(host: HTMLElement, target: WordPageStory, current: () => Fields,
-  local: (caption: Caption) => string, apply: (command: Fields) => Promise<void>, failed: (error: unknown) => void,
+  local: (caption: Caption) => string, apply: (command: WordCommand<'word.editPageStory'>) => Promise<void>, failed: (error: unknown) => void,
   focusPageNumber?: boolean): void {
   if (host.querySelector('.word-story-dialog[open]')) return;
   const title = local(target.story === 'header' ? ['页眉', 'Header'] : ['页脚', 'Footer']);
@@ -497,10 +501,13 @@ export function openWordPageStory(host: HTMLElement, target: WordPageStory, curr
     row.append(select);
     return row;
   };
-  const mutate = async (action: string, extra: Fields = {}) => {
+  type Change = {action:'oddEven'|'firstPage'|'link'|'independent';enabled:boolean}
+    | {action:'setText';paragraph:number;slot:number;text:string}
+    | {action:'insertPageNumber';paragraph:number};
+  const mutate = async (change:Change) => {
     form.disabled = true;
     try {
-      await apply({ ...target, type, kind: 'word.editPageStory', action, ...extra });
+      await apply({ ...target, type, kind:'word.editPageStory', ...change });
       if (dialog.isConnected) render();
     } catch (error) {
       failed(error);
@@ -525,13 +532,13 @@ export function openWordPageStory(host: HTMLElement, target: WordPageStory, curr
     ];
     const status = element('div', 'word-story-status muted', local(['第 ' + (sectionIndex + 1) + ' 节', 'Section ' + (sectionIndex + 1)]));
     const variants = element('div', 'word-story-options');
-    const toggle = (caption: Caption, checked: boolean, action: string) => {
+    const toggle = (caption: Caption, checked: boolean, action: 'firstPage'|'oddEven'|'link'|'independent') => {
       const name = local(caption);
       const field = element('label');
       const control = input(name, '', 'checkbox');
       control.setAttribute('aria-label', name);
       control.checked = checked;
-      control.addEventListener('change', () => { void mutate(action, { enabled: control.checked }) });
+      control.addEventListener('change', () => { void mutate({action,enabled: control.checked}) });
       field.append(control, element('span', '', name));
       return field;
     };
@@ -558,7 +565,7 @@ export function openWordPageStory(host: HTMLElement, target: WordPageStory, curr
     const editLabel = local(['内容', 'Contents']);
     const edit = input(editLabel, oldText);
     edit.setAttribute('aria-label', editLabel);
-    const applyText = button(local(['应用文字', 'Apply text']), () => { void mutate('setText', { paragraph: position, slot, text: edit.value }) });
+    const applyText = button(local(['应用文字', 'Apply text']), () => { void mutate({action:'setText',paragraph:position,slot,text:edit.value}) });
     applyText.disabled = true;
     edit.addEventListener('input', () => { applyText.disabled = edit.value === oldText });
     edit.addEventListener('keydown', event => {
@@ -566,7 +573,7 @@ export function openWordPageStory(host: HTMLElement, target: WordPageStory, curr
     });
     editRow.append(element('span', '', editLabel), edit);
     const actionBar = element('div', 'word-story-actions');
-    const pageNumber = button(local(['插入页码字段', 'Insert page number field']), () => { void mutate('insertPageNumber', { paragraph: position }) });
+    const pageNumber = button(local(['插入页码字段', 'Insert page number field']), () => { void mutate({action:'insertPageNumber',paragraph:position}) });
     pageNumber.dataset.wordStoryPageNumber = '';
     actionBar.append(applyText, pageNumber);
     form.replaceChildren(status, variants, pageType, links);
@@ -588,14 +595,14 @@ export function openWordPageStory(host: HTMLElement, target: WordPageStory, curr
 
 // Reuse the page boundary instead of combining a manual break with a new
 // next-page section. The fragment start is measured before the break is removed.
-export function pageNumberBoundary(word:Fields,first:HTMLElement|undefined,start:number):Fields[]|undefined {
+export function pageNumberBoundary(word:Fields,first:HTMLElement|undefined,start:number):WordDocumentEditCommand[]|undefined {
   const paragraphId=first?.dataset.paragraph;
   if(!first||!paragraphId)return;
   const blocks=records(word.blocks);
   const index=blocks.findIndex(p=>p.id===paragraphId);
   const paragraph=blocks[index],previous=blocks[index-1];
   if(!paragraph||paragraph.parentContentControlId)return;
-  const ops:Fields[]=[];
+  const ops: WordDocumentEditCommand[]=[];
   let offset=start;
   if(first.dataset.wordHardBreakBefore==='page'){
     if(first.dataset.wordHardBreakParagraph!==paragraphId)return;
@@ -605,24 +612,24 @@ export function pageNumberBoundary(word:Fields,first:HTMLElement|undefined,start
       const mark=records(paragraph.runs).find(run=>run.hardBreakOrdinal===ordinal&&object(run.break).kind==='page');
       if(!mark||typeof mark.text!=='string'||mark.text.length>offset)return;
       offset-=mark.text.length;
-      ops.push({kind:'word.deleteHardBreak',paragraphId,ordinal,breakType:'page'});
-    }else ops.push({kind:'word.setParagraphFormat',paragraphId,paragraphFormat:{pageBreakBefore:false}});
+      ops.push({kind:'word.deleteHardBreak' as const,paragraphId,ordinal,breakType:'page'});
+    }else ops.push({kind:'word.setParagraphFormat' as const,paragraphId,paragraphFormat:{pageBreakBefore:false}});
   }
   const boundary=offset===0&&previous?.type==='paragraph'&&!previous.parentContentControlId
-    ? {afterParagraphId:previous.id} : {paragraphId,offset};
-  ops.push({kind:'word.insertSectionBreak',...boundary,sectionStart:'nextPage'});
+    ? {afterParagraphId:stringValue(previous.id)} : {paragraphId,offset};
+  ops.push({kind:'word.insertSectionBreak' as const,...boundary,sectionStart:'nextPage'});
   return ops;
 }
 
 // A boundary is empty on the first page of a section and unavailable when
 // no editable body fragment owns the top of this page. Never move an edit
 // onto another page if the anchor cannot be resolved.
-function scopedNumbers(word:Fields,index:number,story:string,variant:string,side:string,scope:string,
-  boundary?:Fields[],format?:string,start?:number|null,chapter?:Fields):Fields[] {
+function scopedNumbers(word:Fields,index:number,story:StoryKind,variant:string,side:string,scope:string,
+  boundary?: WordDocumentEditCommand[],format?:string,start?:number|null,chapter?:Fields):WordDocumentEditCommand[] {
   const sections=records(word.sections);
   if(!sections[index]||scope==='following'&&!boundary)return [];
   const split=scope==='following'&&!!boundary?.length;
-  const commands:Fields[]=split?[...boundary]:[];
+  const commands: WordDocumentEditCommand[]=split?[...boundary]:[];
   const mirror=side==='inside'||side==='outside';
   const first=scope==='document'?0:index;
   let even=!!word.evenAndOddHeaders;
@@ -633,7 +640,7 @@ function scopedNumbers(word:Fields,index:number,story:string,variant:string,side
     const section=itemAt(sections, i);
     const layout=object(section.pageLayout);
     const sectionId='word:section:'+(i+Number(split));
-    const base={kind:'word.editPageStory',story,sectionId};
+    const base={kind:'word.editPageStory' as const,story,sectionId};
     if(side!=='remove'){
       const patch:Fields={};
       if(chapter)for(const [key,value] of Object.entries(chapter)){
@@ -643,7 +650,7 @@ function scopedNumbers(word:Fields,index:number,story:string,variant:string,side
       // Set an explicit start only once. Every later section continues it.
       const number=i===first?start:null;
       if(start!==undefined&&((layout.pageNumberStart??null)!==number||split&&i===first))patch.pageNumberStart=number;
-      if(Object.keys(patch).length)commands.push({kind:'word.setSectionLayout',sectionId,...patch});
+      if(Object.keys(patch).length)commands.push({kind:'word.setSectionLayout' as const,sectionId,...patch});
     }
     if(side==='keep')continue;
     const types=scope==='section'?(mirror&&variant==='first'?['default','first']:[variant]):
@@ -666,8 +673,8 @@ function scopedNumbers(word:Fields,index:number,story:string,variant:string,side
 
 // Keep the paper insertion point visible while the user tries positions.
 // Only the confirmation button writes to the document, in one undo step.
-export function paperPageNumbers(tools:OfficeTools,word:Fields,surface:WordStorySurface,atSectionStart:boolean,
-  split?:Fields[]) {
+export function paperPageNumbers(tools:WordTools,word:Fields,surface:WordStorySurface,atSectionStart:boolean,
+  split?:WordDocumentEditCommand[]) {
   const label=(pair:Caption)=>tools.label(pair);
   const title=label(['插入页码','Insert page number']);
   const trigger=button(title,()=>{

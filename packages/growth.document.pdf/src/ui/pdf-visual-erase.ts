@@ -35,7 +35,7 @@ function borderColour(image: HTMLImageElement): string {
 }
 
 export function showPdfVisualErase(app:Workbench,page:number,lifetime:AbortSignal,
-  render:(signal:AbortSignal)=>Promise<ScanExport>,apply:(colour:number[])=>Promise<void>) {
+  render:(signal:AbortSignal)=>Promise<ScanExport>,apply:(colour:[number, number, number])=>Promise<void>) {
   const local=(zh:string,en:string)=>officeLabel(app,[zh,en]);
   const dialog=element('dialog','pdf-scan-preview pdf-visual-erase');
   const title=local('擦除区域','Erase area');
@@ -62,7 +62,8 @@ export function showPdfVisualErase(app:Workbench,page:number,lifetime:AbortSigna
     if (submit.disabled||lifetime.aborted) return;
     submit.disabled=true;
     try {
-      await apply([1,3,5].map(i=>parseInt(fill.value.slice(i,i+2),16)/255));
+      const channel = (i: number) => parseInt(fill.value.slice(i, i+2), 16)/255;
+      await apply([channel(1), channel(3), channel(5)]);
       close();
     } finally { submit.disabled=false }
   }),'check');

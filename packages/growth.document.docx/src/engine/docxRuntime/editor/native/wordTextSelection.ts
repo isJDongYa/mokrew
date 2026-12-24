@@ -434,8 +434,8 @@ function dropCap(context: WordAstContext, source: OoxmlXmlElement, props: OoxmlX
       return;
     }
   }
-  if (!['drop','margin'].includes(variant) || !Number.isSafeInteger(lines) || lines<2 || lines>10
-    || !Number.isFinite(spacing) || spacing<0 || spacing>72) {
+  if (!['drop','margin'].includes(variant) || lines===undefined || !Number.isSafeInteger(lines) || lines<2 || lines>10
+    || spacing===undefined || !Number.isFinite(spacing) || spacing<0 || spacing>72) {
     throw new TypeError('Word drop cap requires 2–10 lines and 0–72 points of spacing');
   }
   if (fontFamily!==undefined) validateWordRunFormat({fontFamily});

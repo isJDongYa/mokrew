@@ -8,10 +8,10 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
 import { scrollWordPaperEdge } from './word-paper-edge-scroll.js';
 import { wordTableContentBounds, wordTableMetrics, wordTablePointFactor } from './word-table-selection.js';
 import { measureWordTableContinuation, wordTableGeometry } from './word/render/word-table-pagination.js';
@@ -31,7 +31,7 @@ export type WordTableResizeEdge = {
   column?: number;
   leading?: boolean;
   rowId?: string;
-  command: (delta: number, shift: boolean) => Fields;
+  command: (delta: number, shift: boolean) => WordCommand<'word.resizeTableColumn' | 'word.setTableRowProperties'>;
 };
 
 const edgeDistance = 4;
@@ -170,7 +170,7 @@ function tableEdge(event: PointerEvent): WordTableResizeEdge | undefined {
   return source ? rowEdge(table, source) : undefined;
 }
 
-export function wordColumnResize(root: HTMLElement, resize: (command: Fields) => void, label: (caption: Caption) => string, signal: AbortSignal) {
+export function wordColumnResize(root: HTMLElement, resize: (command: WordCommand<'word.resizeTableColumn' | 'word.setTableRowProperties'>) => void, label: (caption: Caption) => string, signal: AbortSignal) {
   const guide = element('div', 'word-column-guide');
   const value = element('span', 'word-table-resize-value');
   guide.append(value);

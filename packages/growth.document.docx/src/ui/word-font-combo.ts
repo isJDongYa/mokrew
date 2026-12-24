@@ -8,10 +8,11 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordTools } from './word-tools.js';
 import { optionalField } from '@mokrew/contracts/field-values';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { officeFontAvailable, officeFontFamily, type OfficeTypography } from '@mokrew/document/ui/office-typography';
 import { missingWordFonts, wordFontReplacement } from './word-typography.js';
 import { fontSearchKeys, readPinnedFonts, writePinnedFonts } from './word-font-search.js';
@@ -68,7 +69,7 @@ export function wordSizeValue(value: string): number | undefined {
   return n >= 1 && n <= 1638 && Number.isInteger(n * 2) ? n : undefined;
 }
 
-export function wordSizeLimit(tools: OfficeTools, restore?: () => void): void {
+export function wordSizeLimit(tools: WordTools, restore?: () => void): void {
   tools.app.popups.closeAll();
   const dialog=element('dialog','archive-confirmation word-size-limit');
   const message=tools.label(['请指定字号在 1 和 1638 之间。','Enter a font size between 1 and 1638 points.']);
@@ -85,7 +86,7 @@ export function wordSizeLimit(tools: OfficeTools, restore?: () => void): void {
   dialog.showModal();
 }
 
-export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'family' | 'size', value: string,
+export function wordFontCombo(tools: WordTools, caption: Caption, kind: 'family' | 'size', value: string,
   options: readonly OfficeOption[], change?: (value: string, face?:FontFaceFormat) => void, holdTarget?: () => ((() => void) & { isCurrent?: () => boolean }) | undefined,
   previewOnPaper?: (value?: string) => void, typography?: OfficeTypography, themeFonts:WordThemeFontChoice[]=[]): HTMLElement {
   const label = tools.label(caption);

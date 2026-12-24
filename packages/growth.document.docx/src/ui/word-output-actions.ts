@@ -8,17 +8,17 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordTools } from './word-tools.js';
 import { readPath } from './word-action-results.js';
 import { optionalField, object as obj, stringValue as text } from '@mokrew/contracts/field-values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { wordOutputPages } from './word-output-pages.js';
 import { wordDocumentOutput } from './word-document-output.js';
 import type { WordEditingContext } from './word-editing.js';
 
-export function openWordOutput(context: WordEditingContext, tools: OfficeTools, anchor: HTMLElement, mode: 'split' | 'merge',
+export function openWordOutput(context: WordEditingContext, tools: WordTools, anchor: HTMLElement, mode: 'split' | 'merge',
   openLocalWordDocument: (path: string) => Promise<void>) {
   const { app, scope, host } = context;
   const local = (caption: Caption) => officeLabel(app, caption);

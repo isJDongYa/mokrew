@@ -8,9 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordTools } from './word-tools.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { officeFontAvailable, officeFontFamily, type OfficeTypography } from '@mokrew/document/ui/office-typography';
 
 const groups:readonly [Caption,string[]][]=[
@@ -19,7 +19,7 @@ const groups:readonly [Caption,string[]][]=[
   [['创意','Display'],['Kaiti SC','楷体','KaiTi','STKaiti','Baskerville','Chalkboard','Didot','Optima','Palatino','Courier New']],
 ];
 
-export function wordFontSets(tools:OfficeTools,list:HTMLElement,query:HTMLInputElement,
+export function wordFontSets(tools:WordTools,list:HTMLElement,query:HTMLInputElement,
   current:string,sample:string,typography:OfficeTypography|undefined,choose:(name:string)=>void,preview:(name?:string)=>void) {
   const title=tools.label(['字体集','Font collections']);
   const panel=element('section','word-font-sets');

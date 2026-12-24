@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { CharacterReplacement } from './slide-command.js';
 import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 export type ReviewBlock = {
@@ -37,8 +38,8 @@ export function reviewBlocks(page:Fields, shapes = records(page.elements), cells
 
 // Field, formula and action runs are preserved. Native character replacements
 // count breaks and fields, but omit the separate math nodes.
-export function reviewEdits(paragraphs:Fields[], convert:(value:string)=>string, range?:{start:number;end:number}): Fields[] {
-  const replacements:Fields[]=[];
+export function reviewEdits(paragraphs:Fields[], convert:(value:string)=>string, range?:{start:number;end:number}): CharacterReplacement[] {
+  const replacements:CharacterReplacement[]=[];
   let offset=0;
   paragraphs.forEach((p,paragraphIndex)=>{
     let nativeIndex=0;
@@ -59,7 +60,7 @@ export function reviewEdits(paragraphs:Fields[], convert:(value:string)=>string,
   return replacements;
 }
 
-export function reviewCommand(block:ReviewBlock,replacements:Fields[]) {
+export function reviewCommand(block:ReviewBlock,replacements:CharacterReplacement[]) {
   const { slideId,shapeId,cellId }=block;
   return {kind:cellId?'presentation.setTableCellCharacters':'presentation.setShapeTextCharacters',
     slideId,shapeId,...(cellId?{cellId}:{}),replacements};

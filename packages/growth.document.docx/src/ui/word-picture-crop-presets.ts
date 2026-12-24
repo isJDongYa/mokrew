@@ -8,10 +8,10 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordTools } from './word-tools.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { wordPictureShapeNames } from './word-shape-menu.js';
 
 // Use the same DrawingML geometry as shape insertion. A scalable alpha mask
@@ -65,7 +65,7 @@ const groups: [Caption, RegExp][]=[
   [['标注','Callouts'], /^(wedge|cloudCallout)/],
 ];
 
-export function pictureCropPresets(tools:OfficeTools,anchor:HTMLElement,picture:Fields,start:(ratio:number)=>void) {
+export function pictureCropPresets(tools:WordTools,anchor:HTMLElement,picture:Fields,start:(ratio:number)=>void) {
   const panel=element('div','menu word-picture-presets'),tabs=element('div'),body=element('div');
   tabs.setAttribute('role','tablist');
   panel.append(tabs,body);
@@ -104,7 +104,7 @@ export function pictureCropPresets(tools:OfficeTools,anchor:HTMLElement,picture:
           b.onclick=()=>{
             close();
             if((picture.cropShape??'rect')!==preset)
-              tools.app.act(()=>tools.dispatch({kind:'word.setImageProperties',drawingId:picture.drawingId,cropShape:preset}));
+              tools.app.act(()=>tools.dispatch({kind:'word.setImageProperties',drawingId:stringValue(picture.drawingId),cropShape:preset}));
           };
           row.append(b);
         }

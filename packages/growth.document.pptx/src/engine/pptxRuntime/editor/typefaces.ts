@@ -85,7 +85,7 @@ export function replacePptxAstTypefaces(ast: PresentationSnapshot, command: Pres
       new Set(ids).size !== ids.length || ids.some(id=>typeof id !== 'string' || !deck.slides.some((s: PresentationSlide)=>s.id===id)))) {
       throw new Error('请选择有效且唯一的幻灯片。');
     }
-    if (masterPartPath !== undefined && !deck.masters.some((master: Record<string, unknown>)=>master.partPath===masterPartPath)) throw new Error('未找到指定母版。');
+    if (masterPartPath !== undefined && !deck.masters.some((master)=>master.partPath===masterPartPath)) throw new Error('未找到指定母版。');
     const selected = deck.slides.filter((s: PresentationSlide)=>(!ids || ids.includes(s.id)) && (masterPartPath === undefined || s.master?.partPath===masterPartPath));
     if (!selected.length || ids && selected.length !== ids.length) throw new Error('选择的页面不属于该母版。');
     const partPaths = new Set<string>(), changedSlides: string[] = [], bodies = { ...ast.textBodiesBySlide };

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { pdfOperation } from './pdf-edit.js';
 import { itemAt, records as list, numeric as number, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { pdfSelectionCaption } from './pdf-selection.js';
@@ -41,7 +42,7 @@ export function createPdfTools(session: PdfSession) {
     syncRibbon();
   }
   async function applyEdits(edits: Fields[]) {
-    if (edits.length) await session.apply(edits.length === 1 ? itemAt(edits, 0) : {operation: 'batch', edits});
+    if (edits.length) await session.apply(edits.length === 1 ? pdfOperation(itemAt(edits, 0)) : {operation: 'batch', edits: edits.map(pdfOperation)});
   }
   function applyPdfBrush(value:PdfSelection){
     const sampled=pdfTextBrush;
@@ -116,7 +117,7 @@ export function createPdfTools(session: PdfSession) {
     }
     const before=new Set(list(list(previous.content.pages)[0]?.annotations).map(item=>item.id));
     const repeat=repeatPdfComments && edit.operation==='addShapeAnnotation';
-    await session.apply(edit);
+    await session.apply(pdfOperation(edit));
     if (repeat) return;
     if (session.lifetime.aborted) return;
     const {content}=await session.read({page},session.lifetime);

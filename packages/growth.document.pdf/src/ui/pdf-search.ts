@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { projectedPdfEdit, type PdfEdit } from './pdf-edit.js';
 import { isBox } from '@mokrew/contracts/pdf-values';
 import { omitUndefined, itemAt, isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { selectMatch, waitForDocumentMatch } from '@mokrew/document/ui/document-search';
@@ -41,7 +42,7 @@ type SearchContext = {
   found: (query:string) => void;
   openPage: (page:number) => void;
   read: (fields:Fields, signal?:AbortSignal) => Promise<{document:{id:string; revision:number};content:Fields}>;
-  apply: (edit:Fields) => Promise<void>;
+  apply: (edit:PdfEdit) => Promise<void>;
 };
 
 export function createPdfSearch(context: SearchContext) {
@@ -211,7 +212,7 @@ export function createPdfSearch(context: SearchContext) {
             page:match.page,run:number(range[0]),start:match.start,end:match.end,
             original:match.text.slice(match.start,match.end),after:current.after} : undefined;
         replacingMatch = replaced;
-        try { await context.apply(replacement(commands)); }
+        try { await context.apply(projectedPdfEdit(replacement(commands))); }
         finally { if (replacingMatch === replaced) replacingMatch = undefined; }
       },
     });

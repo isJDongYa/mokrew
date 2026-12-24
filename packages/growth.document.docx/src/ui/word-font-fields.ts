@@ -8,9 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordTools } from './word-tools.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { object, records, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {discoverWordFonts,wordPointSizes,wordSizeValue} from './word-font-combo.js';
 import {fontSearchKeys} from './word-font-search.js';
 import {standardColors,themeColors} from './word-color-picker.js';
@@ -23,7 +23,7 @@ const sizeKeys=['fontSize','complexScriptFontSize'];
 
 // The popup remains inside its modal dialog. Picking an option only updates
 // the same draft as typing into the underlying field.
-export function attachWordFontFields(dialog:HTMLDialogElement,tools:OfficeTools,word:Fields,
+export function attachWordFontFields(dialog:HTMLDialogElement,tools:WordTools,word:Fields,
   typography:OfficeTypography|undefined,ink:Ink) {
   const page=dialog.querySelector<HTMLElement>('.word-settings-page');
   if(!page)return;

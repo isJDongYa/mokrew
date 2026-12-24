@@ -8,13 +8,13 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import type { Fields } from '@mokrew/contracts/field-values';
 import { scrollWordPaperEdge } from './word-paper-edge-scroll.js';
 import { wordFloatingOffset, wordFloatingPlacement, type WordFloatingPlacement } from './word/render/word-floating-layout.js';
 import { wordFloatingWrapPreview } from './word-floating-wrap-preview.js';
 
-export function wordFloatingPositionCommand(frame: HTMLElement, placement: WordFloatingPlacement, position: { x?: number; y?: number }): Fields {
+export function wordFloatingPositionCommand(frame: HTMLElement, placement: WordFloatingPlacement, position: { x?: number; y?: number }): WordCommand<'word.updateDrawing' | 'word.setImageProperties'> {
   const reference = placement.anchor.simple ? 'page' : undefined;
   const kind = frame.hasAttribute('data-word-vml-move') ? 'word.updateDrawing' : 'word.setImageProperties';
   return { kind, drawingId: placement.id,
@@ -28,7 +28,7 @@ export function mountWordFloatingMove(root: HTMLElement, signal: AbortSignal, op
   snap:(placement:WordFloatingPlacement,x:number,y:number)=>{x:number;y:number}|undefined;
   select: (frame: HTMLElement) => void;
   enabled: () => boolean;
-  commit: (command: Fields) => void;
+  commit: (command: WordCommand<'word.updateDrawing' | 'word.setImageProperties'>) => void;
 }) {
   const doc = root.ownerDocument;
   const view = doc.defaultView ?? window;

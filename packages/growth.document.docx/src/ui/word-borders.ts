@@ -8,11 +8,12 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordRibbonCommand, WordTools } from './word-tools.js';
 import { predefinedWordPageBorder } from './word-page-art-borders.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { itemAt, isObject, isList, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { changes, flag, openWordSettings, opt, unit, type Field, type Values } from './word-settings.js';
 
 const sides = ['top','left','bottom','right'] as const;
@@ -51,8 +52,8 @@ function strokeFields(prefix:string,edges:Fields,enabled:boolean) {
   return fields;
 }
 
-export function openWordBorders(tools:OfficeTools,owner:HTMLElement,sections:Fields[],sectionId:string,layout:Fields,
-  paragraph:Fields,format?: (data:Fields)=>Fields|undefined,flags:Fields={}) {
+export function openWordBorders(tools:WordTools,owner:HTMLElement,sections:Fields[],sectionId:string,layout:Fields,
+  paragraph:Fields,format?: (data:Fields)=>WordRibbonCommand|undefined,flags:Fields={}) {
   const page=object(layout.pageBorders),edges=object(page.edges);
   const shade=object(paragraph.shading);
   const paragraphScope=(key:string):Field=>({key,title:['应用于','Apply to'],options:opt(['paragraph','当前段落','Current paragraph']),
@@ -98,7 +99,7 @@ export function openWordBorders(tools:OfficeTools,owner:HTMLElement,sections:Fie
     ],options:{name:['选项…','Options…'],fields:options}},
     {name:['底纹','Shading'],fields:shading},
   ],(d,dirty)=>{
-    const commands:Fields[]=[];
+    const commands: WordDocumentEditCommand[]=[];
     const changed=(prefix:string)=>[...dirty].some(key=>key.startsWith(prefix));
     // Only touch edited sides, retaining heterogeneous source widths, colors and unrecognized edge metadata.
     const paint=(prefix:string,source:Fields,all:boolean)=>{
@@ -135,8 +136,8 @@ export function openWordBorders(tools:OfficeTools,owner:HTMLElement,sections:Fie
       for(const section of targets){
         if(clear && !object(section.pageLayout).pageBorders)continue;
         if(!clear&&!Object.keys(patch).length)continue;
-        commands.push({kind:'word.setSectionPageBorders',sectionId:section.id,borders:clear?null:{
-          display:entire||d.scope==='section'?'allPages':d.scope,offsetFrom:d.offset,zOrder:d.front==='true'?'front':'back',edges:patch,
+        commands.push({kind:'word.setSectionPageBorders',sectionId:stringValue(section.id),borders:clear?null:{
+          display:entire||d.scope==='section'?'allPages':stringValue(d.scope),offsetFrom:stringValue(d.offset),zOrder:d.front==='true'?'front':'back',edges:patch,
         }});
       }
     }
@@ -145,13 +146,14 @@ export function openWordBorders(tools:OfficeTools,owner:HTMLElement,sections:Fie
     if(Object.keys(paragraphPatch).length)props.borders=paragraphPatch;
     if(shading.some(field=>dirty.has(field.key)))props.shading=d.pattern==='nil'?{pattern:'nil'}:{pattern:d.pattern,fill:d.fill,color:d.ink};
     const change=Object.keys(props).length?format?.(props):undefined;
-    if(change?.kind==='document.batch' && isList(change.commands) && change.commands.every(isObject))commands.push(...change.commands);
+    if(change?.kind==='word.setTypingFormat'||change?.kind==='word.insertLineBreak')return change;
+    if(change?.kind==='document.batch')commands.push(...change.commands);
     else if(change)commands.push(change);
     return commands.length?changes(commands):undefined;
   },(node,d)=>preview(tools,node,d));
 }
 
-function preview(tools:OfficeTools,node:HTMLElement,values:Values,surface?:string,shading=false) {
+function preview(tools:WordTools,node:HTMLElement,values:Values,surface?:string,shading=false) {
   const form=node.closest('form');
   if(!form)return;
   const current=Array.from(form.querySelectorAll('.word-settings-tabs [role=tab]')).findIndex(
@@ -203,12 +205,12 @@ function preview(tools:OfficeTools,node:HTMLElement,values:Values,surface?:strin
 }
 
 export type SurfaceTarget = {
-  id:'paragraph'|'text'|'table'|'cell';name:Caption;source:Fields;apply:(patch:Fields)=>Fields|undefined;
+  id:'paragraph'|'text'|'table'|'cell';name:Caption;source:Fields;apply:(patch:Fields)=>WordRibbonCommand|undefined;
 };
 
 // Retain one independent draft per target. A scope change is a view operation,
 // so confirming a different target cannot commit stale edges from the old one.
-export function openWordSurfaceBorders(tools:OfficeTools,owner:HTMLElement,targets:SurfaceTarget[],
+export function openWordSurfaceBorders(tools:WordTools,owner:HTMLElement,targets:SurfaceTarget[],
   initial:SurfaceTarget['id'],restore?:()=>void) {
   if(!targets.length)return;
   const scope=targets.some(t=>t.id===initial)?initial:itemAt(targets, 0).id;

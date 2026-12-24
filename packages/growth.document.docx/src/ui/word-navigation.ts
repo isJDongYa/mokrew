@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { optionalField, itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { chapterMoves } from '@mokrew/docx-shared/chapter-move';
 import { bookmarkActions } from './word-bookmark-controls.js';
@@ -35,7 +36,7 @@ interface WordNavigationHost {
   paragraphId(): string;
   wordEditable(): boolean;
   currentWordRange(): WordPaperRange | undefined;
-  edit(command: Fields, preserve?: WordPaperRange): Promise<void>;
+  edit(command: WordCommand<'word.moveChapter' | 'word.insertSectionBreak' | 'word.deleteSectionBreak' | 'word.deleteSection' | 'word.renameBookmark' | 'word.deleteBookmark'>, preserve?: WordPaperRange): Promise<void>;
   selectWordCells(cell: HTMLTableCellElement, range: WordCellRange): void;
   placeWordRange(range: WordPaperRange): void;
   searchOpen(): boolean;
@@ -88,7 +89,7 @@ export function createWordNavigation(options: WordNavigationHost) {
     const canEdit = () => !signal.aborted && view.current() && wordEditable()
       && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true;
     const canEditNavigation = canEdit();
-    const commit = async (command: Fields, range?: WordPaperRange) => {
+    const commit = async (command: WordCommand<'word.moveChapter' | 'word.insertSectionBreak' | 'word.deleteSectionBreak' | 'word.deleteSection' | 'word.renameBookmark' | 'word.deleteBookmark'>, range?: WordPaperRange) => {
       if (canEdit()) await options.edit(command, range);
     };
     let thumbs: ReturnType<typeof wordReaderThumbnails> | undefined;
@@ -211,7 +212,7 @@ export function createWordNavigation(options: WordNavigationHost) {
           if (!(event.currentTarget instanceof HTMLElement)) return;
           app.popups.menu(event.currentTarget,[{
             label:local(['合并后使用下一节版式','Merge using following layout'])+' · '+number(layout.width)+' × '+number(layout.height)+' pt',
-            run:()=>app.act(()=>commit({kind:'word.deleteSectionBreak',sectionId:section.id})),
+            run:()=>app.act(()=>commit({kind:'word.deleteSectionBreak',sectionId:text(section.id)})),
           }]);
         },'trash-2'));
       }
@@ -221,7 +222,7 @@ export function createWordNavigation(options: WordNavigationHost) {
         if (!(event.currentTarget instanceof HTMLElement)) return;
         app.popups.menu(event.currentTarget,[{
           label:local(['删除第 '+(activeSection+1)+' 节及其正文','Delete section '+(activeSection+1)+' and its contents']),
-          run:()=>app.act(()=>commit({kind:'word.deleteSection',sectionId:section.id})),
+          run:()=>app.act(()=>commit({kind:'word.deleteSection',sectionId:text(section.id)})),
         },{label:local(['取消','Cancel']),run:()=>{}}]);
       },'trash-2');
       if (canEditNavigation) navTools.append(deleteSection);
@@ -252,7 +253,7 @@ export function createWordNavigation(options: WordNavigationHost) {
         sectionRows.push(row);
         sectionPane.append(row);
       }
-      const bookmarkTools = canEditNavigation ? new OfficeTools(app, commit) : undefined;
+      const bookmarkTools = canEditNavigation ? new OfficeTools<WordCommand<'word.renameBookmark'|'word.deleteBookmark'>>(app, commit) : undefined;
       const bookmarkPane = element('div','word-navigation-bookmarks');
       if (!namedBookmarks.length) bookmarkPane.append(element('p','',local(['没有书签','No bookmarks'])));
       for (const bookmark of namedBookmarks) {

@@ -8,10 +8,12 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { choice, either, finite, flag, list as many, optional, shape, strings, text as isText } from '@mokrew/contracts/response-checks';
+import type { WordTools } from './word-tools.js';
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { wordBackgroundChoice } from './word-background.js';
 import type { Fields } from '@mokrew/contracts/field-values';
-import { isList, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import { optionalField, isList, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import { readOfficeClipboard, type OfficeClipboardData, type OfficePasteMode } from '@mokrew/document/ui/office-clipboard';
 import { cursor, element, icon, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -36,6 +38,18 @@ import { openWordCellBorders } from './word-table-style-paint.js';
 import { wordTableContextActions, wordTableContextMenu } from './word-table-tools.js';
 import { wordSourceOffset } from './word/render/word-paragraph-flow.js';
 import { defaultWordPaste } from './word-paste-options.js';
+
+const isRecognition = shape({
+  interpretationId:isText, groupId:optional(isText), type:isText, id:optional(isText), shapeName:optional(isText),
+  alternatives:strings, properties:many(shape({type:optional(isText),bytes:finite})),
+});
+const isDrawingExtension = either(
+  shape({kind:choice('isCanvas','shadowObscured'),value:flag}),
+  shape({kind:choice('contentPart'),relationshipId:isText,bwMode:optional(isText),name:optional(isText)}),
+  shape({kind:choice('lineSketchStyleProps','classification','hlinkClr'),memberId:isText,uri:isText,
+    value:optional(isText),relationshipId:optional(isText),preset:optional(isText),seed:optional(isText),sd:optional(isText)}),
+  shape({kind:choice('animPr'),uri:isText,name:isText,length:isText,offset:isText,count:either(finite,isText),auto:flag,extensions:finite}),
+);
 
 export type WordQuickSelection = {
   range: WordHistorySelection;
@@ -83,9 +97,9 @@ interface Context {
   controlParagraphs: ReadonlyMap<string, Fields>;
   revision(): number | undefined;
   editable(): boolean;
-  apply(command: Fields, retained?: WordHistorySelection): Promise<void>;
-  updateContents(command: Fields): Promise<void>;
-  selectionTools(selection: WordQuickSelection): OfficeTools;
+  apply(command: WordCommand<'word.setHyperlinkTarget' | 'word.deleteDrawing' | 'word.replaceImage'>, retained?: WordHistorySelection): Promise<void>;
+  updateContents(command: WordCommand<'word.updateHeadingContents'>): Promise<void>;
+  selectionTools(selection: WordQuickSelection): WordTools;
   nodes: ReadonlyMap<string, Fields>;
   graphics: ReadonlyMap<string, Fields>;
   menuCommands(): WordMenuEntry[];
@@ -93,7 +107,7 @@ interface Context {
   picture: PictureActions;
 }
 
-export function wordSelectionDialogs(selection: WordQuickSelection, selectedTools: OfficeTools,
+export function wordSelectionDialogs(selection: WordQuickSelection, selectedTools: WordTools,
   wordView: WordWorkbench, word: Fields, wordNodes: ReadonlyMap<string, Fields>, documentRoot: HTMLElement, includeCaret=false): MenuAction[] {
   if (obj(obj(word.settings).documentProtection).enforcement === true || !selection.plain && !includeCaret) return [];
   const local = (caption: Caption) => selectedTools.label(caption);
@@ -151,13 +165,15 @@ export function wordContextMenu(event: MouseEvent, target: Element, ctx: Context
     if(drawing && !drawing.contentLocked && canChange && !word.trackChanges && !obj(drawing.anchor).locked){
       if (drawing.drawingKind==='chart' && objectFrame) actions.push(...chartTableActions(tools,drawing,objectFrame));
       if(drawing.drawingKind==='ink') for(const removeRecognition of list(obj(drawing.ink).recognitions)){
+        if(!isRecognition(removeRecognition)) continue;
         const name=text(removeRecognition.shapeName)||text(removeRecognition.interpretationId);
         actions.push(tools.item(['移除墨迹识别结果 '+name,'Remove ink recognition '+name],
-          {kind:'word.updateInk',drawingId:drawing.drawingId,removeRecognition},'eraser'));
+          {kind:'word.updateInk',drawingId:text(drawing.drawingId),removeRecognition},'eraser'));
       }
       for(const removeDrawingExtension of list(drawing.drawingExtensions)){
-        const name=text(removeDrawingExtension.name)||text(removeDrawingExtension.relationshipId);
-        const member=text(removeDrawingExtension.memberId);
+        if(!isDrawingExtension(removeDrawingExtension)) continue;
+        const name=text('name' in removeDrawingExtension && removeDrawingExtension.name)||text('relationshipId' in removeDrawingExtension && removeDrawingExtension.relationshipId);
+        const member=text('memberId' in removeDrawingExtension && removeDrawingExtension.memberId);
         const title:Caption=removeDrawingExtension.kind==='animPr'?['移除动画属性 '+name,'Remove animation properties '+name]
           : removeDrawingExtension.kind==='classification'?['移除分类标记 '+member,'Remove classification '+member]
           : removeDrawingExtension.kind==='lineSketchStyleProps'?['移除手绘设置 '+member,'Remove sketch settings '+member]
@@ -165,7 +181,7 @@ export function wordContextMenu(event: MouseEvent, target: Element, ctx: Context
           : removeDrawingExtension.kind==='contentPart'
           ? ['移除内容引用 '+name,'Remove content reference '+name]
           : removeDrawingExtension.kind==='isCanvas'?['移除画布标记','Remove canvas flag']:['移除阴影遮挡设置','Remove shadow obscuration'];
-        actions.push(tools.item(title,{kind:'word.setImageProperties',drawingId:drawing.drawingId,removeDrawingExtension},'eraser'));
+        actions.push(tools.item(title,{kind:'word.setImageProperties',drawingId:text(drawing.drawingId),removeDrawingExtension},'eraser'));
       }
     }
     const contentsParagraph=target.closest<HTMLElement>('[data-paragraph]')?.dataset.paragraph;
@@ -183,7 +199,7 @@ export function wordContextMenu(event: MouseEvent, target: Element, ctx: Context
           {value:'all',label:local(['更新整个目录','Entire table'])},
         ]}],async values=>{
           if (ctx.revision()!==revision || !ctx.editable()) throw new Error(local(['文档已更改，请重新选择目录','The document changed. Select the table again.']));
-          await ctx.updateContents({kind:'word.updateHeadingContents',tableId:table.id,scope:values.scope});
+          await ctx.updateContents({kind:'word.updateHeadingContents',tableId:text(table.id),...optionalField('scope',values.scope)});
         })});
     }
     const correction = clipboard && paragraph && wordProofingRange(text(paragraph.text), clipboard.startOffset, clipboard.endOffset);
@@ -344,7 +360,7 @@ export function wordContextMenu(event: MouseEvent, target: Element, ctx: Context
       if (canChange || protection.edit === 'comments' || protection.edit==='trackedChanges') actions.push({ label: local(['新建批注', 'New comment']), icon: 'message-square-plus',
         run: () => app.form(cursor(event), [{ id: 'text', label: local(['批注', 'Comment']), type: 'textarea' }], values =>
           selectedTools.dispatch({ kind: 'word.addComment', startParagraphId: range.start.paragraphId, startOffset: range.start.offset,
-            endParagraphId: range.end.paragraphId, endOffset: range.end.offset, author: 'mokrew', text: values.text })) });
+            endParagraphId: range.end.paragraphId, endOffset: range.end.offset, author: 'mokrew', text: text(values.text) })) });
     }
   }
 

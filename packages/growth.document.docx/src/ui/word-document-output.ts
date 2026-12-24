@@ -8,10 +8,11 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordTools } from './word-tools.js';
 import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { wordFolderCaption } from './word-open-document.js';
 
 export type WordOutputSource={
@@ -83,7 +84,7 @@ function splitRanges(source:WordOutputSource,start:number,end:number,draft:Draft
   return result;
 }
 
-export function wordDocumentOutput(tools:OfficeTools,anchor:HTMLElement,mode:'split'|'merge',actions:WordOutputActions):void {
+export function wordDocumentOutput(tools:WordTools,anchor:HTMLElement,mode:'split'|'merge',actions:WordOutputActions):void {
   if(document.querySelector('.word-document-output[open]'))return;
   const merge=mode==='merge';
   const label:Label=title=>tools.label(title);

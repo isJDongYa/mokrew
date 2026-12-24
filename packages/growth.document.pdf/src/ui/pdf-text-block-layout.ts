@@ -8,12 +8,13 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { PdfEdit } from './pdf-edit.js';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { itemAt, numeric, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
-export function showPdfTextBlockLayout(tools:OfficeTools, target:Fields, initial:{text:string;width:number;height:number;fontSize:number;spacing?:number},
+export function showPdfTextBlockLayout(tools:OfficeTools<PdfEdit>, target:Fields, initial:{text:string;width:number;height:number;fontSize:number;spacing?:number},
   signal:AbortSignal, inspect:(command:Fields,signal:AbortSignal)=>Promise<{plan:Fields;revision:number}>, apply:(command:Fields,revision:number)=>Promise<void>):void {
   if (signal.aborted || document.querySelector('.pdf-text-block-layout[open]')) return;
   const label = tools.label.bind(tools);

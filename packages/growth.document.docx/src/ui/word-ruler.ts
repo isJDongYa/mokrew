@@ -8,6 +8,8 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { choice, finite, list, optional, shape } from '@mokrew/contracts/response-checks';
+import type { WordTabStopEdit } from '../engine/docxRuntime/wordTypes.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { wordRulerMargins } from './word-ruler-margins.js';
@@ -18,7 +20,12 @@ import { mountWordSectionColumns, type WordSectionColumns } from './word-section
 export type WordIndentKind = 'first' | 'hanging' | 'left' | 'right';
 export type WordIndent = { value: number; base: number; direction: 'ltr' | 'rtl'; minimum?: number; maximum?: number;
   scope?: string; mixed?: boolean; preview?: (points: number) => () => void; commit: (points: number) => void };
-export type WordTabStop = { position: number; alignment: string; leader?: string };
+export type WordTabStop = WordTabStopEdit;
+export const isWordTabStops = list(shape<WordTabStop>({
+  position: finite,
+  alignment: choice('left','center','right','decimal','bar','clear','start','end','num'),
+  leader: optional(choice('none','dot','hyphen','underscore','heavy','middleDot')),
+}));
 type WordRulerTabs = { stops: WordTabStop[]; direction: 'ltr' | 'rtl'; commit: (from: WordTabStop | undefined, to: WordTabStop | undefined) => void };
 const tabKinds = [['left', '└'], ['center', '⊥'], ['right', '┘'], ['decimal', '⊥·'], ['bar', '│']] as const;
 

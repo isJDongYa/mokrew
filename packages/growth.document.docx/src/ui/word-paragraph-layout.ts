@@ -8,17 +8,19 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordDocumentEditCommand, WordCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
 import { docxParagraphLeading } from '@mokrew/docx-shared/reflow';
 import { wordDisplayedInsets } from './word/render/word-paragraph-width.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { optionalField, itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTab, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import type { WordMarkOptions } from './word-formatting-marks.js';
 
 type LayoutState = { id: string; block: Fields; siblings: Fields[]; selected: Fields[]; word: Fields; grid: boolean;
-  storyCommand?: Fields };
+  storyCommand?: WordCommand<'word.editPageStory'> };
 type Side = 'spaceBefore' | 'spaceAfter' | 'leftIndent' | 'rightIndent' | 'firstLineIndent' | 'hangingIndent';
 const labels: Record<Side, Caption> = {
   spaceBefore: ['段前距','Space before'], spaceAfter: ['段后距','Space after'],
@@ -102,7 +104,7 @@ export function wordStylePreview(style: StyleSample, definitions: Map<string,Fie
   return {format,level};
 }
 
-export function wordStyleLabels(tools: OfficeTools, definitions: Map<string, Fields>) {
+export function wordStyleLabels(tools: WordTools, definitions: Map<string, Fields>) {
   // A custom outline at level 2 or 3 must not displace a built-in heading.
   function rank(style: StyleSample) {
     const def = definitions.get(style.id);
@@ -136,8 +138,8 @@ export function wordStyleLabels(tools: OfficeTools, definitions: Map<string, Fie
   return {rank,card};
 }
 
-const wordStylePages = new WeakMap<OfficeTools,{id:string;page:number;size:number}>();
-export function wordStyleStrip(tools: OfficeTools, word: Fields, current: string, apply?: (value: string) => void,
+const wordStylePages = new WeakMap<WordTools,{id:string;page:number;size:number}>();
+export function wordStyleStrip(tools: WordTools, word: Fields, current: string, apply?: (value: string) => void,
   update?: (anchor: HTMLElement) => void, gallery?: HTMLElement, character?: { current?: string; apply?: (id: string|null) => void }) {
   const strip = element('div', 'word-quick-styles');
   const definitions = new Map(records(object(word.styleSheet).styles).map(style => [stringValue(style.id),style]));
@@ -238,7 +240,7 @@ export function wordStyleStrip(tools: OfficeTools, word: Fields, current: string
 }
 
 // The controls are siblings of the editor. They never become editable content, copied text or printed marks.
-export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, tools: OfficeTools, signal: AbortSignal,
+export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, tools: WordTools, signal: AbortSignal,
   refresh: (activate: boolean) => void, go: (id: string) => void,
   reserveSelectionBand: (paragraph: HTMLElement, grip: HTMLElement) => void, marks: () => WordMarkOptions) {
   const caption: Caption = ['段落布局', 'Paragraph layout'];
@@ -266,8 +268,8 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
   const patch = (values: Fields) => {
     if (!state) return;
     const targets = state.selected.length ? state.selected : [state.block];
-    const commands = state.storyCommand ? [{...state.storyCommand,paragraphFormat:values}]
-      : targets.map(p => ({ kind:'word.setParagraphFormat', paragraphId:p.id, paragraphFormat:values }));
+    const commands:WordDocumentEditCommand[] = state.storyCommand ? [{...state.storyCommand,paragraphFormat:values}]
+      : targets.map(p => ({ kind:'word.setParagraphFormat' as const, paragraphId:stringValue(p.id), paragraphFormat:values }));
     tools.app.act(async () => {
       await tools.dispatch(commands.length===1 ? itemAt(commands, 0) : {kind:'document.batch', commands});
       schedule();

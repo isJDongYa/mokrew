@@ -8,6 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordTools } from './word-tools.js';
+import type { ImageData } from '../engine/docxRuntime/wordCommandInputs.js';
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { cloneWordElement, wordCanvasContext } from './word-dom.js';
 import { fitDrawingLine, isDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
 import { frameWordPicture, pictureBatchMenu } from './word-picture-batch.js';
@@ -18,7 +21,7 @@ import { rasterizeWordSvg, wordVectorColor } from './word-vector-icon.js';
 import { paintPictureStyle, pictureStyleTool, pictureStyleMenus, pictureCamera } from './word-picture-style.js';
 import { cm, pts, flag, unit, wordCentimeters, wordLauncher, openWordSettings, type Values } from './word-settings.js';
 import { element, icon } from '@mokrew/workbench/ui/elements';
-import { itemAt, isList, numeric, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList, numeric, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import type { WordWorkbench } from './word-workbench.js';
 
@@ -53,13 +56,13 @@ export function insertWordPictureControl(view:WordWorkbench,afterParagraphId:str
   const title=view.tools.label(['图片','Picture']);
   view.tools.app.act(()=>view.tools.dispatch({kind:'word.insertContentControl',afterParagraphId,
     controlType:'picture',title,value:'',showingPlaceholder:true,alt:title,
-    fileName:'picture-placeholder.png',mimeType:'image/png',base64:canvas.toDataURL().split(',')[1],width:144,height:90}));
+    fileName:'picture-placeholder.png',mimeType:'image/png',base64:itemAt(canvas.toDataURL().split(','),1),width:144,height:90}));
 }
 
 export function chooseWordPicture(view: WordWorkbench, anchor: HTMLElement, target: Fields,
-  place?:(command:Fields)=>void): void {
+  place?:(command:WordCommand<'word.insertImage'>)=>void): void {
   const caption = ['插入图片', 'Insert picture'] as const;
-  const prepare=async (file:FileData)=>{
+  const prepare=async (file:FileData): Promise<WordCommand<'word.insertImage'>>=>{
     const source = await pictureFile(view,file);
     const scale = Math.min(0.75, 260 / source.width, 220 / source.height);
     return {kind:'word.insertImage', ...target, ...source.media, width: source.width * scale, height: source.height * scale };
@@ -76,10 +79,13 @@ export function chooseWordPicture(view: WordWorkbench, anchor: HTMLElement, targ
   });
 }
 
-async function pictureFile(view:WordWorkbench,file:FileData) {
+async function pictureFile(view:WordWorkbench,file:FileData): Promise<{ width:number; height:number; media:ImageData }> {
   if (/\.svg$/iu.test(file.name)) {
     const {pngBase64,width,height}=await rasterizeWordSvg(view,file.base64);
     return {width,height,media:{fileName:file.name,svgBase64:file.base64,mimeType:'image/png',base64:pngBase64}};
+  }
+  if (file.mime!=='image/png' && file.mime!=='image/jpeg' && file.mime!=='image/gif') {
+    throw new Error(view.tools.label(['不支持的图片格式', 'Unsupported picture format']));
   }
   const sample=new Image();
   sample.src='data:'+file.mime+';base64,'+file.base64;
@@ -94,17 +100,17 @@ export function replaceWordPicture(view: WordWorkbench, anchor: HTMLElement, pic
     const frame=numeric(picture.width)/numeric(picture.height);
     const crop=picture.controlId && Number.isFinite(frame) && frame>0
       ? frameWordPicture(source.width/source.height,frame,50,50):undefined;
-    await view.tools.dispatch({kind:'word.replaceImage',drawingId:picture.drawingId,...source.media,crop});
+    await view.tools.dispatch({kind:'word.replaceImage',drawingId:stringValue(picture.drawingId),...source.media,...optionalField('crop',crop)});
   });
 }
 
 export function wordPictureTurns(view: WordWorkbench, picture: Fields) {
-  const command=(angle:number)=>({kind:'word.setImageProperties',drawingId:picture.drawingId,
+  const command=(angle:number)=>({kind:'word.setImageProperties' as const,drawingId:stringValue(picture.drawingId),
     rotation:(numeric(picture.rotation)+angle+360)%360});
   return [view.tools.item(['向左旋转 90°','Rotate left 90°'],command(-90),'rotate-ccw'),
     view.tools.item(['向右旋转 90°','Rotate right 90°'],command(90),'rotate-cw'),
-    view.tools.item(['水平翻转','Flip horizontally'],{kind:'word.setImageProperties',drawingId:picture.drawingId,flipH:!picture.flipH},'flip-horizontal'),
-    view.tools.item(['垂直翻转','Flip vertically'],{kind:'word.setImageProperties',drawingId:picture.drawingId,flipV:!picture.flipV},'flip-vertical'),
+    view.tools.item(['水平翻转','Flip horizontally'],{kind:'word.setImageProperties',drawingId:stringValue(picture.drawingId),flipH:!picture.flipH},'flip-horizontal'),
+    view.tools.item(['垂直翻转','Flip vertically'],{kind:'word.setImageProperties',drawingId:stringValue(picture.drawingId),flipV:!picture.flipV},'flip-vertical'),
     {label:view.tools.label(['旋转所有图片','Rotate pictures']),run:()=>view.processWordPictures?.('rotate',stringValue(picture.drawingId)),separated:true}];
 }
 
@@ -119,10 +125,10 @@ export function wordPictureLayers(view:WordWorkbench,picture:Fields|undefined,pe
     const edgeLabel=front?['置于顶层','Bring to front'] as const:['置于底层','Send to back'] as const;
     const options=front?['上移选项','Bring forward options'] as const:['下移选项','Send backward options'] as const;
     const enabled=movable && !!peers[index+(front?1:-1)];
-    const command=enabled?{kind:'word.shiftImageLayer',drawingId,direction,peerIds:peers}:undefined;
+    const command=enabled?{kind:'word.shiftImageLayer' as const,drawingId,direction,peerIds:[...peers]}:undefined;
     const step=tools.item(stepLabel,command);
     const boundary=tools.item(edgeLabel,enabled?{kind:'word.setImageProperties',drawingId,
-      layerTarget:front?peers.at(-1):peers[0],layerPosition:front?'above':'below'}:undefined);
+      layerTarget:itemAt(peers,front?peers.length-1:0),layerPosition:front?'above':'below'}:undefined);
     return {command,stepLabel,options,step,boundary,children:[step,boundary]};
   };
 }
@@ -142,7 +148,7 @@ export function wordPictureRibbon(view: WordWorkbench, picture: Fields, readOnly
   const tools = view.tools;
   const drawingId = stringValue(picture.drawingId);
   const crop = object(picture.crop);
-  const update = (values: Fields) => ({ kind: 'word.setImageProperties', drawingId, ...values });
+  const update = (values: Fields) => ({ kind: 'word.setImageProperties' as const, drawingId, ...values });
   const replace=tools.action(['替换图片', 'Replace picture'], 'image-up', anchor => replaceWordPicture(view,anchor,picture), { disabled: readOnly });
   if(picture.pictureUnavailable) return {...tools.tab('picture',['图片格式','Picture format'],
     tools.group(['修复图片','Repair picture'],replace)),contextual:true};
@@ -386,9 +392,9 @@ export function wordPictureWrapActions(view: WordWorkbench, picture: Fields, rad
     label: tools.label(label), icon: !radio && active === id ? 'check' : icons[id], ...(radio ? { checked: active === id } : {}),
     ...(radio && view.previewWordWrap ? { preview: (show: boolean) =>
       view.previewWordWrap?.(drawingId, show ? 'wrap' in value ? value.wrap : 'none' : undefined) } : {}),
-    run: () => tools.app.act(() => tools.dispatch({ kind: 'word.setImageProperties', drawingId: picture.drawingId,
+    run: () => tools.app.act(() => tools.dispatch({ kind: 'word.setImageProperties', drawingId:stringValue(picture.drawingId),
       ...(id === 'inline' ? {} : { behindText: false }), ...value,
-      ...(id==='tight' && !authored ? {wrapPolygon:sample()} : {}) })),
+      ...(id==='tight' && !authored ? optionalField('wrapPolygon',sample()) : {}) })),
   }));
 }
 
@@ -1064,7 +1070,7 @@ export function mountWordDrawingControls(frame: HTMLElement, surface: HTMLElemen
   }
 }
 
-export function clipWordPaper(root:HTMLElement,life:AbortSignal,tools:import('@mokrew/document/ui/office-ribbon').OfficeTools,target:Fields) {
+export function clipWordPaper(root:HTMLElement,life:AbortSignal,tools:WordTools,target:Fields) {
   const controller=new AbortController(),{signal}=controller;
   const cancel=()=>controller.abort();
   const box=document.createElement('div');box.className='word-clip-box';

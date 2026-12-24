@@ -29,9 +29,12 @@ const readInspection = reader(shape<{content: Result}>({
 // into a new row must never overwrite an existing entry.
 export function presentationPropertyCommand(properties: readonly Fields[], draft: Fields, selected?: Fields) {
   if (!selected && properties.some(property => property.name === String(draft.name).trim())) return;
-  const check = selected ? { expectedPropertyId: selected.propertyId, expectedValueType: selected.valueType }
-    : { createOnly: true };
-  return { kind: 'presentation.setCustomProperty', ...draft, ...check };
+  if (selected) {
+    const { propertyId, valueType } = selected;
+    if (typeof propertyId !== 'number' || typeof valueType !== 'string') throw new TypeError('Invalid custom property identity');
+    return { kind: 'presentation.setCustomProperty', ...draft, expectedPropertyId: propertyId, expectedValueType: valueType };
+  }
+  return { kind: 'presentation.setCustomProperty', ...draft, createOnly: true };
 }
 
 const sections = {

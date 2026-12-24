@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { pdfOperation, type PdfOperation, type PdfEdit } from './pdf-edit.js';
 import { isBox } from '@mokrew/contracts/pdf-values';
 import type { PdfSelection } from './pdf-selection.js';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
@@ -58,7 +59,7 @@ function selectedQuads(target: PdfSelection) {
   return [...unique.values()].flat();
 }
 
-export function pdfRedactionTools(view: OfficeView, target: PdfSelection, sizes:Fields[], rgb:(hex:string)=>number[], review?: PdfReviewTools) {
+export function pdfRedactionTools(view: OfficeView<PdfEdit>, target: PdfSelection, sizes:Fields[], rgb:(hex:string)=>number[], review?: PdfReviewTools) {
   const { tools } = view;
   const selected = object(target.annotation);
   const annotationId = selected.subtype === 'Redact' && typeof selected.ref === 'string' ? stringValue(selected.id) : '';
@@ -69,7 +70,7 @@ export function pdfRedactionTools(view: OfficeView, target: PdfSelection, sizes:
     if(!version||version!==review?.redactionVersion?.())
       throw new Error(tools.label(['PDF 已变化，请重新选择遮盖标记和页面。','The PDF changed. Select the marks and pages again.']));
   };
-  const position = (kind: string, pageNumber: number, fields: Fields) => ({ operation: kind, pageNumber, ...fields });
+  const position = (kind: PdfOperation['operation'], pageNumber: number, fields: Fields) => pdfOperation({ operation: kind, pageNumber, ...fields });
   const create = (pageNumber: number, box: Fields, quadPoints?: number[]) => position('addRedactAnnotation', pageNumber, {
     ...box, ...(quadPoints ? { quadPoints } : {}), text: tools.label(['待遮盖', 'Marked for redaction']),
   });

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { optionalField, object as fields, isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { modelPerspective } from './model3d.js';
 import { chartTypes } from './chartSpecification.js';
 import { inspectChartAxisIds } from './chartAxisIds.js';
@@ -16,12 +16,24 @@ import { effectivePptxRun } from './textCascade.js';
 import { pptxLayoutBindings, type PptxPlaceholder } from './placeholder.js';
 import type { Shape, Slide, Presentation } from './agentView.js';
 
-type Fields = Readonly<Record<string, unknown>>;
+type CapabilityQuery = {
+  plotIndex: number | undefined; seriesIndex: number | undefined; pointIndex: number | undefined; nodeId: string | undefined;
+};
+type Fonts = Readonly<Record<string, string | undefined>>;
+type Target =
+  | { plotIndex: number; seriesIndex: number | undefined; valuesOnly: true }
+  | { seriesIndex: number | undefined; pointIndex: number | undefined }
+  | { host: string; extension: string; operation: string }
+  | { aspect: 'modelCamera'; fieldOfView: ReturnType<typeof modelPerspective>; preview: 'preserve-static' }
+  | { cellId: string }
+  | { rowId: string }
+  | { nodeIds: readonly string[] };
+type Cell = import('../presentationTypes.js').PresentationCell;
 const strings = (value: unknown) => typeof value === 'string' && value ? value : undefined;
 const known = new Set(['shape', 'image', 'table', 'chart', 'group', 'connector', 'diagram', 'ink', 'video', 'audio']);
 
-function chartCapabilities(shape: Shape, options: Fields, blocked: string | undefined,
-  offer: (name: string, reason?: string, target?: Fields) => void) {
+function chartCapabilities(shape: Shape, options: CapabilityQuery, blocked: string | undefined,
+  offer: (name: string, reason?: string, target?: Target) => void) {
   const appearance = shape.chartAppearance;
   const multiple = isList(shape.plots) && shape.plots.length > 1;
   const reason = multiple ? 'multiple-plots' : !appearance ? 'unsupported-plot' : undefined;
@@ -31,7 +43,8 @@ function chartCapabilities(shape: Shape, options: Fields, blocked: string | unde
   const series = (plot?.series ?? shape.series)?.[Number(options.seriesIndex ?? 0)];
   if (!series && (options.seriesIndex !== undefined || options.pointIndex !== undefined)) throw new Error('图表系列不存在。');
   const native = appearance?.series.find(s => s.index === series?.index);
-  const target = { seriesIndex: series?.index, pointIndex: options.pointIndex };
+  const { pointIndex } = options;
+  const target = { seriesIndex: series?.index, pointIndex };
   const workbook = shape.workbookAst;
   const dataReason = multiple ? 'multiple-plots' : !workbook ? 'no-local-workbook' : workbook.signed ? 'signed-workbook' : undefined;
   const convertible = !!shape.canChangeChartType && !appearance?.hiddenSeries?.length && !reason && !blocked;
@@ -41,7 +54,7 @@ function chartCapabilities(shape: Shape, options: Fields, blocked: string | unde
     convertFromSelection: convertible && type !== family && ['column','line'].includes(type),
     nativeDataEdit:type === family && shape.editableData === true && !blocked,
   }));
-  const chart = { family, formats, type: shape.chartType, plot: appearance?.plot, source: fields(shape.sourceWorkbook).kind,
+  const chart = { family, formats, type: shape.chartType, plot: appearance?.plot, source: shape.sourceWorkbook?.kind,
     embeddedWorkbook: !!workbook, seriesIndex: series?.index, seriesPosition: options.seriesIndex ?? 0,
     pointIndex: options.pointIndex, canAddSeries: appearance?.canAddSeries === true };
   if (plot?.editableValues) offer('setChartData',undefined,{plotIndex,seriesIndex:series?.index,valuesOnly:true});
@@ -62,8 +75,8 @@ function chartCapabilities(shape: Shape, options: Fields, blocked: string | unde
 
 // Candidates describe the selected AST node, not permission to write. The
 // service checks mode, revision and modification credentials on every preflight.
-export function objectCapabilities(presentation: Presentation, shape: Shape, options: Fields, unsigned: boolean,
-  cell?: Fields, ancestors: readonly Shape[] = [], model?: Slide['models3d']) {
+export function objectCapabilities(presentation: Presentation, shape: Shape, options: CapabilityQuery, unsigned: boolean,
+  cell?: Cell, ancestors: readonly Shape[] = [], model?: Slide['models3d']) {
   const drawing = model?.find(item => item.drawingId === shape.id);
   const properties = presentation.package?.properties?.custom;
   const final = properties?.some(p => p.name === '_MarkAsFinal' && p.value === true);
@@ -71,16 +84,17 @@ export function objectCapabilities(presentation: Presentation, shape: Shape, opt
   const locks = new Set<string>();
   for (const item of [shape, ...ancestors]) {
     if (!item.locks) continue;
-    for (const [name, enabled] of Object.entries(fields(item.locks))) {
+    for (const [name, enabled] of Object.entries(item.locks)) {
       if (enabled === true) locks.add(name);
     }
   }
   const blocked = signed ? 'signed' : final ? 'marked-final' : locks.has('noSelect') ? 'noSelect' : undefined;
-  const workbookValues = shape.type === 'embedded-object' && !!fields(shape.embeddedObject).editableWorkbook;
+  const object = shape.embeddedObject;
+  const workbookValues = shape.type === 'embedded-object' && !!object && 'editableWorkbook' in object && !!object.editableWorkbook;
   const attachment = shape.type === 'embedded-object' && !!shape.embeddedObject;
   const possible = known.has(shape.type) || workbookValues;
-  const operations: { command: string; status: string; reason?: string; target?: Fields }[] = [];
-  function offer(name: string, reason?: string, target?: Fields) {
+  const operations: { command: string; status: 'blocked' | 'candidate'; reason?: string; target?: Target }[] = [];
+  function offer(name: string, reason?: string, target?: Target) {
     const restriction = blocked || reason;
     operations.push({ command: 'presentation.' + name, status: restriction ? 'blocked' : 'candidate', ...optionalField('reason', restriction), ...optionalField('target', target) });
   }
@@ -151,8 +165,8 @@ export function objectCapabilities(presentation: Presentation, shape: Shape, opt
   } else if (options.seriesIndex !== undefined || options.pointIndex !== undefined) {
     throw new Error('系列和数据点需要选择图表对象。');
   }
-  const linked = !!shape.externalSource || attachment && !!fields(shape.embeddedObject).externalTarget;
-  const preview = drawing || attachment && fields(shape.embeddedObject).fallback ? 'fallback-picture'
+  const linked = !!shape.externalSource || attachment && !!object && 'externalTarget' in object && !!object.externalTarget;
+  const preview = drawing || attachment && shape.embeddedObject?.fallback ? 'fallback-picture'
     : !possible ? 'unverified' : linked ? 'external-dependency' : attachment ? 'unverified' : 'projection';
   return {
     readable: true, preview, ...(placement ? { placement } : {}),
@@ -178,7 +192,7 @@ type TemplatePresentation = {
 };
 function slot(shape: TemplateShape): PptxPlaceholder | undefined {
   if (!shape.placeholder) return;
-  const { type, index } = fields(shape.placeholder);
+  const { type, index } = shape.placeholder;
   return { type: strings(type) ?? 'obj', ...optionalField('index', Number.isSafeInteger(index) ? Number(index) : undefined) };
 }
 
@@ -193,7 +207,7 @@ export function slideTemplate(presentation: TemplatePresentation, slide: Templat
   const bindings = pptxLayoutBindings(current ? slide.elements : [], layout?.effectiveElements ?? layout?.elements ?? [], slot);
   const slots = bindings.map(({ shape, info, bound, ambiguous, compatible }) => {
     const status = ambiguous ? 'ambiguous' : !current ? 'template' : !compatible ? 'type-mismatch' : !bound ? 'empty' : 'bound';
-    const locks = fields(bound?.locks);
+    const locks = bound?.locks ?? {};
     const restrictions = [
       ...(!['bound','template'].includes(status) ? [status] : []),
       ...(['noSelect', 'noTextEdit', 'noChangeAspect', 'noResize'].filter(key => locks[key] === true)),
@@ -246,8 +260,8 @@ export function slideTemplate(presentation: TemplatePresentation, slide: Templat
     ...(current && section ? { section: { id:section.id, start:sectionStart } } : {}) };
 }
 
-function runStyle(value: unknown, fonts: Fields) {
-  const run = fields(value);
+type UsedStyle = Pick<import('../presentationTypes.js').PresentationCharacterStyle, 'fontFamily' | 'fontSize' | 'color' | 'textPaint' | 'bold' | 'italic'>;
+function runStyle(run: UsedStyle, fonts: Fonts) {
   const family = strings(run.fontFamily);
   const token = family?.match(/^\+(mj|mn)-(lt|ea|cs)$/u);
   const key = token ? (token[1] === 'mj' ? 'major' : 'minor')
@@ -255,7 +269,7 @@ function runStyle(value: unknown, fonts: Fields) {
   return { fontFamily: key ? strings(fonts[key]) : family,
     ...(key ? { themeFont: family, themeKey: key } : {}),
     fontSize: typeof run.fontSize === 'number' ? run.fontSize : undefined,
-    color: strings(run.color) ?? strings(fields(run.textPaint).color),
+    color: strings(run.color) ?? strings(run.textPaint && 'color' in run.textPaint ? run.textPaint.color : undefined),
     bold: run.bold === true, italic: run.italic === true };
 }
 
@@ -276,9 +290,15 @@ export function inspectTextStyles(presentation: Presentation, selected: number |
   const top = (map: Map<string, number>) => ({ distinct: map.size, mostUsed: [...map.entries()]
     .sort(([a, x], [b, y]) => y - x || (a < b ? -1 : a > b ? 1 : 0)).slice(0, 20)
     .map(([value, runs]) => ({ value, runs })) });
-  const items: Fields[] = [];
+  type Location = { page: number; slideId: string } | { masterPartPath: string | undefined; layoutPartPath?: string };
+  type Style = ReturnType<typeof runStyle>;
+  const items: (Location & {
+    shapeId: string; owner: keyof typeof counts; cellId: string | undefined;
+    paragraph: number; run: number; text: string; effective: Style; direct?: Style;
+    sources: ReturnType<typeof effectivePptxRun>['sources'];
+  })[] = [];
   let total = 0, unresolvedFonts = 0, themeReferences = 0;
-  const visit = (owner: 'slide' | 'layout' | 'master', location: Fields, shapes: readonly Shape[], direct: readonly Shape[], fonts: Fields) => {
+  const visit = (owner: 'slide' | 'layout' | 'master', location: Location, shapes: readonly Shape[], direct: readonly Shape[], fonts: Fonts) => {
     const byId = new Map(direct.map(shape => [shape.id, shape]));
     for (const shape of shapes) {
       const authored = byId.get(shape.id);
@@ -320,12 +340,12 @@ export function inspectTextStyles(presentation: Presentation, selected: number |
   };
   for (const [index, slide] of presentation.slides.entries()) {
     if (selected !== undefined && index !== selected) continue;
-    visit('slide', { page: index + 1, slideId: slide.id }, slide.elements, slide.directElements ?? [], fields(slide.theme?.fonts));
+    visit('slide', { page: index + 1, slideId: slide.id }, slide.elements, slide.directElements ?? [], slide.theme?.fonts ?? {});
   }
   if (selected === undefined) {
-    for (const master of presentation.masters) visit('master', { masterPartPath: master.partPath }, master.elements, master.elements, fields(master.theme?.fonts));
+    for (const master of presentation.masters) visit('master', { masterPartPath: master.partPath }, master.elements, master.elements, master.theme?.fonts ?? {});
     for (const layout of presentation.layouts) visit('layout', { layoutPartPath: layout.partPath, masterPartPath: layout.master?.partPath },
-      layout.effectiveElements ?? layout.elements, layout.elements, fields(layout.theme?.fonts));
+      layout.effectiveElements ?? layout.elements, layout.elements, layout.theme?.fonts ?? {});
   }
   const report = (bucket:ReturnType<typeof buckets>) => ({
     fonts:top(bucket.fonts), sizes:top(bucket.sizes), colors:top(bucket.colors),

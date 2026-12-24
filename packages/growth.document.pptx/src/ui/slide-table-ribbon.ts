@@ -8,14 +8,15 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand } from './slide-command.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { slideTableAppearance } from './slide-table-appearance.js';
 import { alignments } from '@mokrew/document/ui/office-workbench';
 
-export function tableAlignments(tools: OfficeTools, cells: Fields[], horizontal: (value: string) => Fields | undefined,
-  vertical: (value: string) => Fields | undefined) {
+export function tableAlignments(tools: OfficeTools<SlideCommand>, cells: Fields[], horizontal: (value: string) => SlideCommand | undefined,
+  vertical: (value: string) => SlideCommand | undefined) {
   const paragraphs = cells.flatMap(cell => records(object(cell.textBody).paragraphs));
   const rows = alignments.slice(0, 3).map(([value, label, glyph]) =>
     tools.command(label, glyph, horizontal(value), { compact: true,
@@ -30,7 +31,7 @@ export function tableAlignments(tools: OfficeTools, cells: Fields[], horizontal:
       pressed: cells.length > 0 && cells.every(cell => (cell.verticalAlignment ?? 'middle') === value) }))));
 }
 
-export function tableSelectionTools(tools: OfficeTools, shape: Fields, pivot: string | undefined,
+export function tableSelectionTools(tools: OfficeTools<SlideCommand>, shape: Fields, pivot: string | undefined,
   select: (first: string, last: string) => void) {
   const cells = records(shape.rows).flatMap(row => records(row.cells)).filter(item => !item.horizontalMerge && !item.verticalMerge);
   const active = cells.find(item => item.id === pivot);
@@ -46,7 +47,7 @@ export function tableSelectionTools(tools: OfficeTools, shape: Fields, pivot: st
   ]);
 }
 
-export function tableStyleGallery(tools: OfficeTools, presentation: Fields, slide: Fields, table: Fields,
+export function tableStyleGallery(tools: OfficeTools<SlideCommand>, presentation: Fields, slide: Fields, table: Fields,
   options: readonly OfficeOption[], selected: string, choose: (id: string) => void) {
   const strip = element('div', 'office-slide-themes');
   const visible = options.slice(0, 3);
@@ -98,8 +99,8 @@ const tableEdges = [
   ['diagonalDown', '斜下框线', 'Diagonal down border'], ['diagonalUp', '斜上框线', 'Diagonal up border'],
 ] as const;
 
-export function tableBorderMenu(tools: OfficeTools, horizontal: boolean, vertical: boolean,
-  make: (target: string) => Fields | undefined) {
+export function tableBorderMenu(tools: OfficeTools<SlideCommand>, horizontal: boolean, vertical: boolean,
+  make: (target: string) => SlideCommand | undefined) {
   const items = tableEdges.map(([target, zh, en]) => {
     const allowed = target === 'inside' ? horizontal || vertical
       : target === 'insideH' ? horizontal : target === 'insideV' ? vertical : true;
@@ -112,7 +113,7 @@ export function tableBorderMenu(tools: OfficeTools, horizontal: boolean, vertica
 const weights = [.25, .5, .75, 1, 1.5, 2.25, 3, 4.5, 6];
 const dashes = [['solid', '实线', 'Solid', ''], ['dash', '虚线', 'Dash', '7 3'],
   ['dot', '点线', 'Dot', '2 3'], ['dashDot', '点划线', 'Dash-dot', '7 3 2 3']] as const;
-export function tablePenMenu(tools: OfficeTools, pen: { color: string; width: number; dash: string }, width: boolean,
+export function tablePenMenu(tools: OfficeTools<SlideCommand>, pen: { color: string; width: number; dash: string }, width: boolean,
   update: (pen: { color: string; width: number; dash: string }) => void) {
   const caption = width ? ['画笔粗细', 'Pen weight'] as const : ['画笔线型', 'Pen style'] as const;
   const action = tools.action(caption, width ? 'align-justify' : 'pen-line', anchor => {

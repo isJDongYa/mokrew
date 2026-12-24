@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { pdfId } from './pdf-edit.js';
 import type { OfficeDisplay } from '@mokrew/document/ui/office-workbench';
 import { setOptionalField, optionalField, numeric, object, records } from '@mokrew/contracts/field-values';
 import type { createOfficeRibbon } from '@mokrew/document/ui/office-ribbon';
@@ -195,7 +196,7 @@ export function createPdfWindow(session: PdfSession, controls: WindowControls, e
       event.preventDefault();
       event.stopPropagation();
       if (event.repeat || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
-      app.act(() => session.apply({operation:'deleteAnnotation',pageNumber:selection.page,annotationId:annotation.id}));
+      app.act(() => session.apply({operation:'deleteAnnotation',pageNumber:selection.page,annotationId:pdfId(annotation.id)}));
       return;
     }
     if (documentRoot.dataset.pdfTool !== 'content') return;

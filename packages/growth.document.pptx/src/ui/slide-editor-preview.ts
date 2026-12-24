@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlidePatch } from './slide-command.js';
 import { optionalField, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -217,7 +218,7 @@ export function createSlideEditorPreview(context: SlideEditorCursor, host: Slide
   }
 
   let themePreview: AbortController | undefined;
-  function previewSlideTheme(command?: Fields): void {
+  function previewSlideTheme(command?: SlidePatch): void {
     themePreview?.abort();
     themePreview = undefined;
     const version = context.document?.revision;

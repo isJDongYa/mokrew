@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand, SlidePatch } from './slide-command.js';
 import { slideValues } from './slide-inputs.js';
 import { slideNoteIssue } from './slide-notes-pane.js';
 import { reviewBlocks } from './slide-review-text.js';
@@ -64,7 +65,7 @@ import { mountSlideStyleGallery } from './slide-style-gallery.js';
 import { slideTextWarps } from './slide-word-art.js';
 import { slideListIndent, slideTextFormats, slideTextNeedsNativeEdit } from './slide-inline-text.js';
 import { slideNumberLabel, slideTextAutofits } from './slide-text-layout.js';
-import { slideGuideActions, slideGuideLabel } from './slide-guide-controls.js';
+import { readSlideGuides, slideGuideActions, slideGuideLabel } from './slide-guide-controls.js';
 import { tableAlignments, tableSelectionTools, tableStyleGallery, tableBorderMenu, tablePenMenu } from './slide-table-ribbon.js';
 import { slideTableRange } from './slide-table-selection.js';
 import type { SlideTableTool, TablePen } from './slide-table-tools.js';
@@ -76,7 +77,7 @@ type SlideSelection = { slide?: Fields; shapes: Fields[]; shapeOrder?: readonly 
   textRange?: { start: number; end: number }; textEditing?: boolean; insertionFormat?: Fields; selectedFormats?: Fields[];
   inheritedTextFormat?: Fields; placedText?: Fields; editorParagraphs?: Fields[] };
 
-const lastNewSlideLayout = new WeakMap<OfficeView['tools'], string>();
+const lastNewSlideLayout = new WeakMap<OfficeView<SlideCommand>['tools'], string>();
 
 const fontFamilyValue = (value: string) => {
   const name = value.trim();
@@ -117,9 +118,14 @@ function transitionPreset(effect: Fields): string {
   return type;
 }
 
-function transitionChoice(preset: string): Fields {
+type TransitionChoice = {
+  type: string; durationMs: number | undefined; direction: string | null; orientation: string | null;
+  throughBlack: boolean | null; spokes: number | null; morphOption: string | null;
+  isInverted: boolean | null; preset: string | null; invX: boolean | null; speed: 'slow' | 'med' | null;
+};
+function transitionChoice(preset: string): TransitionChoice {
   const durationMs = transitionDurations[preset];
-  const initial: Fields = {
+  const initial: TransitionChoice = {
     type: preset, durationMs, direction: null, orientation: null, throughBlack: null,
     spokes: null, morphOption: null, isInverted: null, preset: null, invX: null,
     speed: durationMs && durationMs >= 1000 ? 'slow' : durationMs && durationMs >= 500 ? 'med' : null,
@@ -127,10 +133,10 @@ function transitionChoice(preset: string): Fields {
   if (preset === 'wheel') initial.spokes = 8;
   if (preset === 'push') initial.direction = 'u';
   if (preset === 'cover') initial.direction = 'd';
-  if (preset === 'split') Object.assign(initial, { direction: 'in', orientation: 'vert' });
+  if (preset === 'split') { initial.direction = 'in'; initial.orientation = 'vert' }
   if (preset === 'doors' || preset === 'randomBar') initial.direction = 'vert';
-  if (preset === 'box') Object.assign(initial, { type: 'prism', isInverted: true });
-  if (preset === 'airplane' || preset === 'peelOff') Object.assign(initial, { type: 'prstTrans', preset });
+  if (preset === 'box') { initial.type = 'prism'; initial.isInverted = true }
+  if (preset === 'airplane' || preset === 'peelOff') { initial.type = 'prstTrans'; initial.preset = preset }
   return initial;
 }
 const morphMatching: readonly OfficeOption[] = [
@@ -150,7 +156,7 @@ const transitionGlyphs: Readonly<Record<string,string>> = {
   cover:'panels-top-left', prism:'box', box:'package-open', airplane:'plane', doors:'door-open', peelOff:'sticky-note', random:'shuffle',
 };
 
-function transitionCards(tools: OfficeView['tools'], effects: readonly OfficeOption[], current: Fields, fallback: Fields,
+function transitionCards(tools: OfficeView<SlideCommand>['tools'], effects: readonly OfficeOption[], current: Fields, fallback: Fields,
   selected: string | undefined, choose: (type: string) => void, inline = false) {
   let stopPreview: (() => void) | undefined;
   const stop = () => { stopPreview?.(); stopPreview = undefined };
@@ -186,7 +192,7 @@ function transitionCards(tools: OfficeView['tools'], effects: readonly OfficeOpt
   return { cards, stop };
 }
 
-function openTransitionGallery(anchor: HTMLElement, tools: OfficeView['tools'], effects: readonly OfficeOption[],
+function openTransitionGallery(anchor: HTMLElement, tools: OfficeView<SlideCommand>['tools'], effects: readonly OfficeOption[],
   current: Fields, fallback: Fields, mixed: boolean, choose: (type: string) => void): void {
   const panel = element('div', 'menu office-slide-transition-gallery');
   panel.setAttribute('role', 'dialog');
@@ -259,7 +265,7 @@ export type SlideContextControls = {
   toggleFormat: (kind: 'bold' | 'italic' | 'underline', apply: boolean) => boolean;
 };
 
-export function slidesRibbon(view: OfficeView, presentation: Fields, target: SlideSelection,
+export function slidesRibbon(view: OfficeView<SlideCommand>, presentation: Fields, target: SlideSelection,
   present: (show: 'beginning' | 'current' | string[]) => void, enterMaster: (kind: SlideMasterKind) => void,
   inspect: (kind: SlideInspector) => void,
   clipboard: { copy: () => Promise<void>; cut: () => Promise<void>; paste: () => Promise<void>;
@@ -278,7 +284,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     chartScene: () => ChartScene; selectChartElement: (target: ChartElement) => void;
     playMedia: () => void;
     linkVideo:(file:OfficeFile)=>string;
-    trimMedia: (anchor: HTMLElement, shape: Fields, save: (trim: Fields) => Promise<void>) => void;
+    trimMedia: (anchor: HTMLElement, shape: Fields, save: (trim: NonNullable<SlideCommand['trim']>) => Promise<void>) => void;
     drawMotion:(type:MotionDrawing,shapeId:string)=>void;
     focusCanvas: () => void; stopAnimation: () => void; activeAnimation?: string; previewAnimation: (effect?: Fields) => void;
     crop: () => void;
@@ -307,7 +313,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
 
     countdown: () => void;
     readMode: () => void;
-    previewTheme: (command?: Fields) => void;
+    previewTheme: (command?: SlidePatch) => void;
     chooseDesign: (anchor:HTMLElement)=>void;
     arrangeViews: (mode: SlideWindowArrangement) => void;
     presentOnDisplay: (anchor: HTMLElement) => void;
@@ -336,14 +342,14 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     replaceText: (anchor: HTMLElement) => void;
     findNext: (anchor: HTMLElement) => void;
     exportVideo: (anchor: HTMLElement) => void;
-    prepareSvgPaint: (slideId: string, shape: Fields, paint: SlideSvgPaint) => Promise<Fields>;
+    prepareSvgPaint: (slideId: string, shape: Fields, paint: SlideSvgPaint) => Promise<SlideCommand>;
     compressPictures: (slideId: string, ids: string[], bySize?: boolean) => void;
     layoutPictures: (slideId: string, shapes: Fields[], stitchBounds?: Fields, carousel?: boolean) => Promise<void>;
     adjustPictures: (slideId: string, shapes: Fields[], mode: AdjustmentMode) => Promise<void>;
     removePictureBackground: (slideId: string, shape: Fields) => Promise<void>;
     exportPictureSelection: (slideId: string, shapes: Fields[], settings: PictureExportSettings) => Promise<void> }): OfficeTab[] {
   const tools = view.tools;
-  const dispatch = async (command: Fields | undefined) => { if (command) await tools.dispatch(command) };
+  const dispatch = async (command: SlideCommand | undefined) => { if (command) await tools.dispatch(command) };
   const slides = records(presentation.slides);
   const slide = target.slide;
   const slideId = stringValue(slide?.id);
@@ -353,7 +359,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
   const dated = records(object(footerDate?.textBody).paragraphs).some(p =>
     records(p.runs).some(run => stringValue(run.fieldType).startsWith('datetime')));
   const pageNumber = records(slide?.elements).some(shape => object(shape.placeholder).type === 'sldNum');
-  const field = (id: string, label: Caption, value = '', type = 'text', options?: readonly OfficeOption[]): OfficeField =>
+  const field = <Id extends string>(id: Id, label: Caption, value = '', type = 'text', options?: readonly OfficeOption[]): OfficeField & { id: Id } =>
     ({ id, label, value, type, ...(options ? { options } : {}) });
   const masterPartPath = stringValue(object(slide?.master).partPath);
   const slideMaster = records(presentation.masters).find(master => master.partPath === masterPartPath);
@@ -383,7 +389,10 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
   const pattern = stringValue(backgroundFill.preset) || 'pct20';
   const patternOptions: readonly OfficeOption[] = backgroundPatterns.some(([kind]) => kind === pattern)
     ? backgroundPatterns : [[pattern, [pattern, pattern]], ...backgroundPatterns];
-  const gradientStops = records(backgroundFill.stops);
+  const gradientStops = records(backgroundFill.stops).map(stop => ({
+    ...stop, position: numeric(stop.position), color: stringValue(stop.color),
+    ...optionalField('transparency', typeof stop.transparency === 'number' ? stop.transparency : undefined),
+  }));
   const gradientStart = solidColor(gradientStops[0]) || solidColor(backgroundFill) || '#DCEAF0';
   const gradientEnd = solidColor(gradientStops.at(-1)) || '#F3F6FA';
   const index = slides.findIndex(item => item.id === slideId);
@@ -394,7 +403,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
   const shapeId = stringValue(shape?.id);
   const model = records(slide?.models3d).find(item => item.drawingId === shapeId && item.resourceId);
   const cameraFov = Number(object(object(object(model?.display).camera).perspective).fov) / 60_000;
-  const keys = target.shapes.map(item => item.id);
+  const keys = target.shapes.map(item => stringValue(item.id));
   const textShape = target.placedText ?? shape;
   const textShapeId = stringValue(textShape?.id);
   const singleText = Boolean(target.placedText) || keys.length === 1;
@@ -456,15 +465,15 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
   const toggleStyles = { bold: { bold: boldValue !== true }, italic: { italic: italicValue !== true },
     underline: { underline: underlined === true ? 'none' : 'single' } };
   const mixedCaption: Caption = ['混合', 'Mixed'];
-  const slideCommand = (kind: string, extra: Fields = {}) => ({ kind: 'presentation.' + kind, slideId, ...extra });
-  const shapeCommand = (kind: string, extra: Fields = {}) => shapeId ? slideCommand(kind, { shapeId, ...extra }) : undefined;
+  const slideCommand = (kind: string, extra: SlidePatch = {}) => ({ kind: 'presentation.' + kind, slideId, ...extra });
+  const shapeCommand = (kind: string, extra: SlidePatch = {}) => shapeId ? slideCommand(kind, { shapeId, ...extra }) : undefined;
   const editableChartData = shape?.editableData === true && records(shape.series).length > 0
     || records(shape?.plots).some(p=>p.editableValues);
   const hasChartData = shape?.type === 'chart' && (editableChartData || Boolean(object(shape.sourceWorkbook).kind));
   const chartDataCaption: Caption = editableChartData ? ['编辑图表数据', 'Edit chart data'] : ['查看图表数据源', 'View chart data source'];
-  const textCommand = (kind: string, extra: Fields) => textShapeId
-    ? slideCommand(kind, { shapeId: textShapeId, ...extra, ...(textCell ? { cellId: textCell.id } : {}) }) : undefined;
-  const selected = slideTargets(records(slide?.elements)).filter(({ shape }) => keys.includes(shape.id));
+  const textCommand = (kind: string, extra: SlidePatch) => textShapeId
+    ? slideCommand(kind, { shapeId: textShapeId, ...extra, ...(textCell ? { cellId: stringValue(textCell.id) } : {}) }) : undefined;
+  const selected = slideTargets(records(slide?.elements)).filter(({ shape }) => keys.includes(stringValue(shape.id)));
   const sharedParent = selected.every(({ parent }) => parent?.id === selected[0]?.parent?.id);
   const topLevel = selected.every(({ parent }) => !parent);
   const movable = target.shapes.every(item => !object(item.locks).noMove);
@@ -487,8 +496,12 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         { label:tools.label(['选择窗格','Selection pane']),run:()=>inspect('objects') },
         { label:tools.label(['鼠标选择模式','Mouse selection mode']),run:()=>canvas.selectDiagramObjects('pointer') },
       ]);
+  function drawingBounds(value: unknown) {
+    const bounds = object(value);
+    return { ...bounds, x: numeric(bounds.x), y: numeric(bounds.y), width: numeric(bounds.width), height: numeric(bounds.height) };
+  }
   const turn = (angle:number) => keys.length === 1 && shape?.bounds && !object(shape.locks).noRot
-    ? shapeCommand('setShapeTransform',{bounds:shape.bounds,rotation:(numeric(shape.rotation)+angle+360)%360}) : undefined;
+    ? shapeCommand('setShapeTransform',{bounds:drawingBounds(shape.bounds),rotation:(numeric(shape.rotation)+angle+360)%360}) : undefined;
   const rotationMenu = (): MenuAction => ({
     label:tools.label(['旋转','Rotate']), icon:'rotate-cw', disabled:!turn(90), run:()=>{},
     children:[tools.item(['向左旋转 90°','Rotate left 90°'],turn(-90)),tools.item(['向右旋转 90°','Rotate right 90°'],turn(90))],
@@ -541,12 +554,12 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     token: { kind, ...(text !== undefined ? { text } : {}) }, ...(range ? { range: { start: range.start, end: range.end } } : {}),
   });
   const patchShape = (extra: Fields) => shapeCommand('setShapeStyle', extra);
-  const runCommand = (command: Fields | undefined) => { if (command) tools.app.act(() => tools.dispatch(command)) };
-  const applyAndCloseGroup = (command:Fields|undefined) => {
+  const runCommand = (command: SlideCommand | undefined) => { if (command) tools.app.act(() => tools.dispatch(command)) };
+  const applyAndCloseGroup = (command:SlideCommand|undefined) => {
     tools.app.popups.close();
     runCommand(command);
   };
-  const directAction = (caption:Caption, glyph:string, command:Fields|undefined) =>
+  const directAction = (caption:Caption, glyph:string, command:SlideCommand|undefined) =>
     tools.action(caption,glyph,()=>applyAndCloseGroup(command),{disabled:!command});
 
   const currentSlideAction = (caption: Caption, glyph: string, kind: string, disabled: boolean, compact = false) =>
@@ -594,7 +607,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
   const textEffect = (kind: string, label: Caption, defaultColor: string) => {
     const value = authoredTextEffects.find(effect => effect.type === kind) ?? {};
     const reflection = kind === 'reflection', glow = kind === 'glow';
-    return tools.form(label, 'sparkles', [
+    return tools.form<OfficeField[]>(label, 'sparkles', [
       ...(!reflection ? [field('color', ['效果颜色', 'Effect color'], solidColor(value.color) || defaultColor, 'color')] : []),
       field('radius', ['模糊（pt）', 'Blur (pt)'], String(value.radius ?? (glow ? 7 : 1)), 'number'),
       field('opacity', ['不透明度（%）', 'Opacity (%)'], String((reflection ? value.startOpacity : 100 - numeric(value.transparency)) ?? 75), 'number'),
@@ -738,12 +751,16 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     `Hold Shift to draw in 15° steps. Hold ${altLabel} to draw from the center.`,
   ]);
   const viewProperties = object(presentation.viewProperties);
-  const guides = records(viewProperties.guides);
-  const guideAxes: readonly OfficeOption[] = [['vertical', ['垂直','Vertical']], ['horizontal', ['水平','Horizontal']]];
-  const editView = (next: Fields) => ({ kind: 'presentation.setViewProperties', showGuides: viewProperties.showGuides === true,
-    snapToGrid: viewProperties.snapToGrid === true, snapToObjects: viewProperties.snapToObjects === true,
-    gridSpacing: viewProperties.gridSpacing ?? { width: 76200, height: 76200 }, guides, ...next });
+  const guides = readSlideGuides(viewProperties.guides ?? []);
   const gridSpacing = object(viewProperties.gridSpacing);
+  const spacing = {
+    width: typeof gridSpacing.width === 'number' ? gridSpacing.width : 76200,
+    height: typeof gridSpacing.height === 'number' ? gridSpacing.height : 76200,
+  };
+  const guideAxes: readonly OfficeOption[] = [['vertical', ['垂直','Vertical']], ['horizontal', ['水平','Horizontal']]];
+  const editView = (next: Pick<SlidePatch, 'guides'|'gridSpacing'|'showGuides'|'snapToGrid'|'snapToObjects'>) => ({ kind: 'presentation.setViewProperties', showGuides: viewProperties.showGuides === true,
+    snapToGrid: viewProperties.snapToGrid === true, snapToObjects: viewProperties.snapToObjects === true,
+    gridSpacing: spacing, guides, ...next });
   const setGridSpacing = (anchor: HTMLElement) => tools.app.form(anchor, [
     { id: 'width', label: tools.label(['水平间距（pt）', 'Horizontal spacing (pt)']), type: 'number',
       value: String((numeric(gridSpacing.width) || 76_200) / 12_700), step: 'any' },
@@ -775,7 +792,8 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
   const guideField = (position: unknown) => field('position', ['位置（pt）','Position (pt)'], String(numeric(position) / 12700), 'number');
   const guideAt = (orientation: unknown, value: string | undefined) => {
     if (!value?.trim() || !Number.isFinite(Number(value))) throw new Error(tools.label(['请输入参考线位置','Enter the guide position']));
-    return { orientation, position: Math.round(Number(value) * 12700) };
+    if (orientation !== 'vertical' && orientation !== 'horizontal') throw new Error('Invalid guide orientation');
+    return { orientation, position: Math.round(Number(value) * 12700) } as const;
   };
   const showChoice = showSelection.kind === 'customShow' ? 'show:' + stringValue(showSelection.id) : stringValue(showSelection.kind) || 'all';
   const showOptions: OfficeOption[] = [
@@ -817,7 +835,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     ? tools.form(['替换所选文字','Replace selected text'],'replace',[
         field('replacement',['替换为（留空删除）','Replace with (blank deletes)'],selectedContent),
       ], values=>shapeCommand('replaceTextRange',{range:linkRange,expected:selectedContent,
-        expectedLinks:linkedRuns.map(r=>object(r.hyperlink).relationshipId??null),text:values.replacement??''}),
+        expectedLinks:linkedRuns.map(r=>stringValue(object(r.hyperlink).relationshipId) || null),text:values.replacement??''}),
       'position',canvas.formatting) : undefined;
   const objectLink = () => tools.form(['对象超链接', 'Object hyperlink'], 'link', [
     field('target',['对象的网址或本机文件','Web address or local file'],clickAction.kind==='external'?stringValue(clickAction.target)
@@ -865,7 +883,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     if (!inches.every(value => value >= 1 && value <= 56)) {
       throw new RangeError(tools.label(['宽和高均须在 1 至 56 英寸之间。', 'Width and height must each be between 1 and 56 inches.']));
     }
-    const [width, height] = inches.map(value => Math.round(value * emuPerInch));
+    const width = Math.round(Number(values.width) * emuPerInch), height = Math.round(Number(values.height) * emuPerInch);
     return { kind: 'presentation.setSlideSize', width, height, type: 'custom', mode: values.mode };
   }, 'element', undefined, () => undefined);
   const bounds = { x: Math.round(width * .15), y: Math.round(height * .18), width: Math.round(width * .62), height: Math.round(height * .38) };
@@ -937,7 +955,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     lastNewSlideLayout.set(tools, layoutPartPath);
     try {
       const owner = sections.find(s => isList(s.slideIds) && s.slideIds.includes(current.id));
-      await tools.dispatch({ kind: 'presentation.addSlide', position: activeIndex + 1, sectionId: owner?.id ?? null,
+      await tools.dispatch({ kind: 'presentation.addSlide', position: activeIndex + 1, sectionId: owner ? stringValue(owner.id) : null,
         ...(layoutPartPath ? { layoutPartPath } : {}) });
     } catch (error) {
       if (previous === undefined) lastNewSlideLayout.delete(tools);
@@ -1283,12 +1301,12 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       commands: pages.map(page => {
         // Applying one style across a range keeps each page's timing.
         const { durationMs, speed, ...choice } = transitionChoice(type);
-        return { ...transitionCommand(choice), slideId: page.id };
+        return { ...transitionCommand(choice), slideId: stringValue(page.id) };
       }),
     });
   };
   const changeEffect = (patch: Fields) => runCommand(pages.length < 2 ? transitionCommand(patch) : {
-    kind: 'document.batch', commands: pages.map(page => ({ ...transitionCommand(patch), slideId: page.id })),
+    kind: 'document.batch', commands: pages.map(page => ({ ...transitionCommand(patch), slideId: stringValue(page.id) })),
   });
   const shapeTransition = currentTransition.type === 'zoom'
     ? currentTransition.direction === 'in' ? 'zoom-in' : 'zoom-out' : stringValue(currentTransition.type);
@@ -1564,7 +1582,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     return tools.action(caption,'images',anchor => view.files(caption,['png','jpg','jpeg','gif'],async images => {
       // The selection may have moved since the ribbon was built. Use the
       // page captured by the file picker, which invalidates on navigation.
-      const active = canvas.currentSlide().id;
+      const active = stringValue(canvas.currentSlide().id);
       const position = slides.findIndex(page => page.id === active);
       if (position < 0) throw new Error(tools.label(['当前页已更改，请重新选择图片', 'Slide changed. Select the pictures again.']));
       await tools.dispatch(slideCommand('importPictureSlides', {
@@ -1724,7 +1742,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
               {id:'transparency',type:'number',step:'any',value:String(transparency),label:tools.label(['透明度 (%)','Transparency (%)'])},
               {id:'color',type:'color',value:color,label:tools.label(['色标颜色','Stop color'])},
             ],async values=>{
-              const patch:Fields={index};
+              const patch: { index: number; position?: number; transparency?: number; color?: string } = { index };
               const offset=decimal(values.position),alpha=decimal(values.transparency);
               const low=index ? numeric(itemAt(shapeGradientStops, index-1).position) : 0;
               const high=index+1<shapeGradientStops.length ? numeric(itemAt(shapeGradientStops, index+1).position) : 100;
@@ -1733,7 +1751,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
               if (!(0<=alpha && alpha<=100)) throw new Error(tools.label(['透明度范围为 0% 至 100%','Transparency must be 0% to 100%']));
               if(offset!==position)patch.position=offset;
               if(alpha!==transparency)patch.transparency=alpha;
-              if(values.color?.toUpperCase()!==color)patch.color=values.color;
+              if(values.color !== undefined && values.color.toUpperCase()!==color)patch.color=values.color;
               if(Object.keys(patch).length>1)await dispatch(patchShape({gradientStop:patch}));
             }),
           };
@@ -1771,10 +1789,10 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
   const sectionSettings = tools.action(['管理分节', 'Manage section'], 'panels-top-left', anchor => tools.app.popups.menu(anchor, [
     { label: tools.label(['新增节', 'Add section']), disabled: !slideId, icon: 'plus',
       run: () => tools.app.form(anchor, [{ id: 'name', label: tools.label(['节名称', 'Section name']) }],
-        values => tools.dispatch({ kind: 'presentation.addSection', startSlideId: slideId, name: values.name?.trim() })) },
+        values => tools.dispatch({ kind: 'presentation.addSection', startSlideId: slideId, name: values.name?.trim() ?? '' })) },
     { label: tools.label(['重命名分节', 'Rename section']), disabled: !sectionId, icon: 'pencil',
       run: () => tools.app.form(anchor, [{ id: 'name', label: tools.label(['节名称', 'Section name']), value: stringValue(selectedSection?.name) }],
-        values => tools.dispatch({ kind: 'presentation.updateSection', sectionId, name: values.name?.trim() })) },
+        values => tools.dispatch({ kind: 'presentation.updateSection', sectionId, name: values.name?.trim() ?? '' })) },
     tools.item(['分节上移', 'Move section earlier'], previousSectionId ? { kind: 'presentation.moveSection', sectionId, position: sectionIndex - 1 } : undefined),
     tools.item(['分节下移', 'Move section later'], nextSectionId ? { kind: 'presentation.moveSection', sectionId, position: sectionIndex + 1 } : undefined),
     tools.item(['合并到上一节', 'Merge into the previous section'], previousSectionId
@@ -1942,7 +1960,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
   const resetPositions = tools.command(['重置占位符位置', 'Reset placeholder positions'], 'rotate-ccw',
     slideId && object(slide?.layout).partPath ? slideCommand('resetSlidePlaceholders') : undefined);
   const section = tools.form(['新建分节', 'Add section'], 'panels-top-left', [field('name', ['节名称', 'Section name'])], slideId
-    ? values => ({ kind: 'presentation.addSection', name: values.name?.trim(), startSlideId: slideId }) : undefined);
+    ? values => ({ kind: 'presentation.addSection', name: values.name?.trim() ?? '', startSlideId: slideId }) : undefined);
   sectionSettings.replaceChildren(icon('chevron-down'));
   sectionSettings.classList.add('office-compact');
   const homeLayout = layoutAction();
@@ -2044,7 +2062,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         field('showBrowseStatus',['浏览模式页码','Slide counter in browse mode'],optionalFlag(showSettings.showBrowseStatus),'text',showFlagChoices),
         field('laserColor',['激光笔颜色','Laser pointer color'],laserColor,'color'),
       ], slides.length ? async values => {
-        const command = {
+        const command: SlideCommand = {
         kind: 'presentation.setShowProperties', mode: values.mode, loop: values.mode==='kiosk' || values.loop === 'yes',
         useTimings: values.mode==='kiosk' || values.timings === 'yes',
         ...(values.penColor?.toLowerCase()!==penColor ? {penColor:values.penColor} : {}),
@@ -2089,7 +2107,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         slideDiagramPicker(tools,!!slideId,canConvertPictures?target.shapes:[],object(object(slide?.theme).colors),(layout,labels)=>{
           if (layout==='picture') return slideCommand('convertPicturesToDiagram', { shapeIds: target.shapes.map(item=>stringValue(item.id)) });
           if (shape && target.shapes.length === 1 && pptxPlaceholderContent(shape).includes('diagram')) {
-            return slideCommand('convertListToDiagram', { placeholderId:shape.id, layout, labels });
+            return slideCommand('convertListToDiagram', { placeholderId:stringValue(shape.id), layout, labels });
           }
           const shapeId = nextShapeId();
           return { kind: 'document.batch', commands: [
@@ -2129,7 +2147,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
             ...(date ? { dateAutomatic: values.dateKind === 'auto' } : {}) };
           if (values.scope === 'current') return slideCommand('setSlideFooter',fields);
           return { kind: 'document.batch', commands: slides.map((page,i) => slideCommand('setSlideFooter', {
-            slideId: page.id, ...(i === 0 && values.scope === 'exceptFirst' ? { showNumber:false,footer:null,date:null } : fields),
+            slideId: stringValue(page.id), ...(i === 0 && values.scope === 'exceptFirst' ? { showNumber:false,footer:null,date:null } : fields),
           })) };
         } : undefined),
         tools.command(['幻灯片页码', 'Slide number'], 'hash', slideId ? slideCommand('setSlideFooter', { showNumber: !pageNumber }) : undefined,
@@ -2233,9 +2251,9 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         ], slideId ? values => slideCommand('setSlideBackground', { background: {
           kind: 'gradient', angle: Number(values.angle),
           stops: [
-            { position: gradientStops[0]?.position ?? 0, transparency: gradientStops[0]?.transparency, color: values.start },
-            ...gradientStops.slice(1, -1).map(({ position, transparency, color }) => ({ position, transparency, color })),
-            { position: gradientStops.at(-1)?.position ?? 100, transparency: gradientStops.at(-1)?.transparency, color: values.end },
+            { position: gradientStops[0]?.position ?? 0, ...optionalField('transparency', gradientStops[0]?.transparency), color: values.start },
+            ...gradientStops.slice(1, -1).map(({ position, transparency, color }) => ({ position, ...optionalField('transparency', transparency), color })),
+            { position: gradientStops.at(-1)?.position ?? 100, ...optionalField('transparency', gradientStops.at(-1)?.transparency), color: values.end },
           ],
         } }) : undefined),
         tools.form(['图案填充', 'Pattern fill'], 'grid-2x2', [
@@ -2277,7 +2295,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       transitionClock(tools, slideId, currentTransition, transitionType, transitionCommand, transitionSoundMenu),
       tools.group(['计时', 'Timing'], tools.command(['应用到全部', 'Apply to all'], 'layers',
         slideId && otherSlides.length ? { kind: 'presentation.applySlideTransition', sourceSlideId: slideId,
-          targetSlideIds: otherSlides.map(item => item.id) } : undefined), tools.form(['效果和计时', 'Effect and timing'], 'timer', [
+          targetSlideIds: otherSlides.map(item => stringValue(item.id)) } : undefined), tools.form(['效果和计时', 'Effect and timing'], 'timer', [
         field('speed', ['速度', 'Speed'], stringValue(currentTransition.speed) || 'fast', 'text', speeds),
         field('duration', ['持续（毫秒）', 'Duration (ms)'], stringValue(currentTransition.durationMs), 'number'),
         field('click', ['单击换页', 'Advance on click'], onOff(currentTransition.advanceOnClick), 'text', binary),
@@ -2295,7 +2313,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         ]),
       ], slideId && otherSlides.length ? values => ({
         kind: 'presentation.applySlideTransition', sourceSlideId: slideId,
-        targetSlideIds: values.target === '*' ? otherSlides.map(item => item.id) : [values.target],
+        targetSlideIds: values.target === '*' ? otherSlides.map(item => stringValue(item.id)) : [values.target],
       }) : undefined))),
     tools.tab('animation', ['动画', 'Animations'],
       ...animationRibbon(tools, slide, keys.length === 1 ? shapeId : '', canvas.activeAnimation,
@@ -2464,7 +2482,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       }, { disabled: !slides.length }), ...officeViewTools(view, ['properties']))),
   ];
   if (shapeId) {
-    const rect = object(shape?.bounds ?? shape?.transform);
+    const rect = drawingBounds(shape?.bounds ?? shape?.transform);
     const rotation = () => tools.form(['旋转', 'Rotate'], 'rotate-cw', [
       field('rotation', ['角度', 'Angle'], String(numeric(shape?.rotation)), 'number'),
     ], keys.length === 1 && !object(shape?.locks).noRot ? values =>
@@ -2544,7 +2562,10 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
           textEffect('reflection', ['文字反射', 'Text reflection'], '#000000'),
         ], [text3dFormat, text3dRotation]))] : []),
       tools.group(['几何', 'Geometry'], tools.form(['位置与尺寸', 'Position and size'], 'scaling', fields,
-        values => shapeCommand('setShapeTransform', { bounds: Object.fromEntries(Object.entries(values).map(([key, value]) => [key, Math.round(Number(value) * 914400)])) }),
+        values => shapeCommand('setShapeTransform', { bounds: {
+          x: Math.round(Number(values.x) * 914400), y: Math.round(Number(values.y) * 914400),
+          width: Math.round(Number(values.width) * 914400), height: Math.round(Number(values.height) * 914400),
+        } }),
         'position', canvas.formatting),
       rotation(),
       tools.form(['重命名对象', 'Rename object'], 'pencil', [field('name', ['名称', 'Name'], stringValue(shape?.name))], values => shapeCommand('setShapeName', { name: values.name })),
@@ -2697,8 +2718,8 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         (['left', 'top', 'right', 'bottom'] as const).map(key => field(key,
           [`${cropSideLabels[key][0]} (%)`, `${cropSideLabels[key][1]} (%)`], String(numeric(defaultCrop[key])), 'number')),
         canCrop ? values => {
-          const crop = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, decimal(value)]));
-          const commands = target.shapes.map(item => slideCommand('setImageCrop', { shapeId: item.id, crop }));
+          const crop = { left: decimal(values.left), top: decimal(values.top), right: decimal(values.right), bottom: decimal(values.bottom) };
+          const commands = target.shapes.map(item => slideCommand('setImageCrop', { shapeId: stringValue(item.id), crop }));
           return single ? itemAt(commands, 0) : { kind: 'document.batch', commands };
         } : undefined, 'position');
       const outline = tools.form(['图片边框', 'Picture border'], 'square', [
@@ -2790,9 +2811,9 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         const width = Math.round(decimal(values.width) * 12700);
         if (!Number.isSafeInteger(width) || width <= 0) throw new Error(tools.label(['宽度必须大于零','Width must be positive']));
         return { kind: 'document.batch', commands: target.shapes.map(item => {
-          const bounds = object(item.bounds);
+          const bounds = drawingBounds(item.bounds);
           const height = Math.round(numeric(bounds.height) * width / numeric(bounds.width));
-          return slideCommand('setShapeTransform', { shapeId: item.id, bounds: { ...bounds, width, height } });
+          return slideCommand('setShapeTransform', { shapeId: stringValue(item.id), bounds: { ...bounds, width, height } });
         }) };
       } : undefined, 'position');
       tabs.push({ ...tools.tab('picture', ['图片工具', 'Picture tools'],
@@ -2843,13 +2864,13 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       const cellId = stringValue(cell?.id);
       const row = tableRange?.firstRow ?? numeric(activeCell?.row);
       const col = tableRange?.firstColumn ?? numeric(activeCell?.column);
-      const rowId = activeCell && rows[row]?.id;
-      const columnId = activeCell && columns[col]?.id;
-      const bottomRow = activeCell && rows[tableRange?.lastRow ?? row + Math.max(1, numeric(activeCell.rowSpan)) - 1]?.id;
-      const rightColumn = activeCell && columns[tableRange?.lastColumn ?? col + Math.max(1, numeric(activeCell.columnSpan)) - 1]?.id;
-      const cellCommand = (kind: string, extra: Fields) => cellId ? shapeCommand(kind, { cellId, ...extra }) : undefined;
-      const selectionCommand = (kind: string, extra: Fields) => tableRange ? { kind: 'document.batch',
-        commands: tableRange.cells.map(cell => shapeCommand(kind, { cellId: cell.id, ...extra })) } : cellCommand(kind, extra);
+      const rowId = activeCell && stringValue(rows[row]?.id);
+      const columnId = activeCell && stringValue(columns[col]?.id);
+      const bottomRow = activeCell && stringValue(rows[tableRange?.lastRow ?? row + Math.max(1, numeric(activeCell.rowSpan)) - 1]?.id);
+      const rightColumn = activeCell && stringValue(columns[tableRange?.lastColumn ?? col + Math.max(1, numeric(activeCell.columnSpan)) - 1]?.id);
+      const cellCommand = (kind: string, extra: SlidePatch) => cellId ? shapeCommand(kind, { cellId, ...extra }) : undefined;
+      const selectionCommand = (kind: string, extra: SlidePatch) => tableRange ? { kind: 'document.batch',
+        commands: tableRange.cells.map(cell => slideCommand(kind, { shapeId, cellId: stringValue(cell.id), ...extra })) } : cellCommand(kind, extra);
       const textCells = (tableRange?.cells ?? (activeCell ? [activeCell] : cells)).filter(cell => stringValue(cell.text).length);
       const cellRuns = textCells.flatMap(cell => shapeParagraphs(cell).flatMap(paragraph => records(paragraph.runs)));
       const cellFormats = range && activeCell ? formats : cellRuns;
@@ -2857,7 +2878,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       const tableTextStyle = (style: Fields) => {
         if (activeCell && !tableRange) return formatText(style);
         if (!textCells.length || object(shape.locks).noTextEdit) return;
-        return { kind: 'document.batch', commands: textCells.map(cell => shapeCommand('formatTextRange', { cellId: cell.id, style })) };
+        return { kind: 'document.batch', commands: textCells.map(cell => slideCommand('formatTextRange', { shapeId, cellId: stringValue(cell.id), style })) };
       };
       const tableOutline = object(cellFormats[0]?.textOutline);
       const tableOutlineWidth = String(slideTextOutlineWidth(tableOutline, 1));
@@ -2930,7 +2951,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         fill: values.mode === 'inherit' ? null : values.mode === 'none' ? { kind: 'none' }
           : values.mode === 'theme' ? { scheme: values.scheme } : { color: values.color },
       }) : undefined);
-      const cellFill = (fill:Fields) => selectionCommand('setTableCellPaint',{fill});
+      const cellFill = (fill:NonNullable<SlidePatch['fill']>) => selectionCommand('setTableCellPaint',{fill});
       const fillStops = records(fill.stops);
       const cellGradient = tools.form(['单元格渐变','Cell gradient'],'blend',[
         field('start',['起始颜色','Start color'],solidColor(fillStops[0]?.color) || '#204984','color'),
@@ -3003,7 +3024,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       }
       const multipleRows = tableRange && tableRange.firstRow !== tableRange.lastRow;
       const multipleColumns = tableRange && tableRange.firstColumn !== tableRange.lastColumn;
-      const tableTracks: [Caption, string, Fields | undefined][] = [
+      const tableTracks: [Caption, string, SlideCommand | undefined][] = [
         [['向上插入行', 'Insert row above'], 'rows-2', rowId ? shapeCommand('insertTableRow', { referenceRowId: rowId, position: 'before' }) : undefined],
         [['向下插入行', 'Insert row below'], 'table-rows-split', bottomRow ? shapeCommand('insertTableRow', { referenceRowId: bottomRow, position: 'after' }) : undefined],
         [['向左插入列', 'Insert column left'], 'columns-2', columnId ? shapeCommand('insertTableColumn', { referenceColumnId: columnId, position: 'before' }) : undefined],
@@ -3042,7 +3063,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
             textDirections.map<OfficeOption>(([value, label]) => [value.replace(/-([a-z0-9])/gu, (_, letter: string) => letter.toUpperCase()),label]),
             activeCell ? textDirection => runCommand(selectionCommand('setTableCellStyle', { textDirection })) : undefined),
           tools.command(['合并所选单元格', 'Merge selected cells'], 'combine',
-            tableRange && tableRange.cells.length > 1 && tableRange.cells.every(cell => numeric(cell.rowSpan) <= 1 && numeric(cell.columnSpan) <= 1)
+            tableRange && cellId && target.cellEnd && tableRange.cells.length > 1 && tableRange.cells.every(cell => numeric(cell.rowSpan) <= 1 && numeric(cell.columnSpan) <= 1)
               ? shapeCommand('mergeTableCells', { startCellId: cellId, endCellId: target.cellEnd }) : undefined),
           numeric(cell?.rowSpan) > 1 || numeric(cell?.columnSpan) > 1
             ? tools.command(['拆分合并单元格', 'Split merged cell'], 'split',
@@ -3081,10 +3102,10 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       ] as const;
       const gridStyle = '{5940675A-B579-460E-94D1-54222C63F5DA}';
       const modified = physicalCells.some(cell => cell.fill || cell.borders);
-      const reset = shapeCommand('setTableStyle', {
+      const reset = slideCommand('setTableStyle', { shapeId,
         styleId:gridStyle, ...Object.fromEntries(switches.flat().map(([field]) => [field, false])),
       });
-      const clearTable = modified ? { kind:'document.batch', commands:[shapeCommand('clearTableDirectStyle'), reset] }
+      const clearTable = modified ? { kind:'document.batch', commands:[slideCommand('clearTableDirectStyle', { shapeId }), reset] }
         : shape.inlineTableStyle || styleId !== gridStyle || switches.flat().some(([field]) => shape[field]) ? reset : undefined;
       tabs.push({ ...tools.tab('table-style', ['表格样式', 'Table styles'],
         tools.group(['样式选项', 'Style options'], tools.rows(...switches.map(row => row.map(([key, zh, en]) =>
@@ -3121,11 +3142,11 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         ? [['outEnd',['外侧末端','Outside end']],['inEnd',['内侧末端','Inside end']],['inBase',['内侧基部','Inside base']]] satisfies OfficeOption[]
         : [['t',['上方','Above']],['b',['下方','Below']],['l',['左侧','Left']],['r',['右侧','Right']]] satisfies OfficeOption[])];
       const presentationSeries = records(appearance.series);
-      const markerChoices: OfficeOption[] = [
+      const markerChoices = [
         ['circle',['圆形','Circle']],['triangle',['三角形','Triangle']],['diamond',['菱形','Diamond']],
         ['square',['方形','Square']],['plus',['加号','Plus']],['x',['叉号','Cross']],['star',['星形','Star']],
         ['dot',['圆点','Dot']],['dash',['短线','Dash']],['none',['无','None']],
-      ];
+      ] as const satisfies readonly OfficeOption[];
       const markerSeries = presentationSeries.map<OfficeOption>(item => {
         const named = series.find(series => series.index === item.index);
         const title = stringValue(named?.name) || String(numeric(item.index)+1);
@@ -3152,7 +3173,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       const axisTitle = (axis: 'category' | 'value', caption: Caption) => tools.form(caption,'type',[
         field('text',['标题内容','Title text'],stringValue(titles[axis])),
       ], supported && object(object(appearance.axisTitleTargets)[axis]).id
-        ? values => shapeCommand('setChartAxisTitle',{ axis, axisId: object(object(appearance.axisTitleTargets)[axis]).id,
+        ? values => shapeCommand('setChartAxisTitle',{ axis, axisId: stringValue(object(object(appearance.axisTitleTargets)[axis]).id),
           text: values.text ?? '' }) : undefined);
       const workbookSeries = object(shape.sourceWorkbook).kind === 'embedded' ? series.filter(item => Boolean(item.valueFormula)) : [];
       const seriesOptions = workbookSeries.map<OfficeOption>(item => {
@@ -3170,12 +3191,12 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       const area = supported && (locality?.kind==='plot' || locality?.kind==='area') ? locality.kind : undefined;
       const canFill = !!area || appearance.plot === 'column' && direct && (locality?.kind === 'series' || pointIndex !== undefined);
       const color = solidColor(area ? appearance[area+'Color'] : pointIndex===undefined ? direct?.fillColor : object(direct?.pointColors)[pointIndex]);
-      const scope = area ? { area } : { seriesIndex: direct?.index, ...(pointIndex !== undefined ? { pointIndex } : {}) };
+      const scope = area ? { area } : { seriesIndex: numeric(direct?.index), ...(pointIndex !== undefined ? { pointIndex } : {}) };
       const colorLabel: Caption = area==='plot' ? ['绘图区填充','Plot fill'] : area==='area'?['图表区填充','Chart fill']
         : pointIndex !== undefined ? ['数据点填充', 'Point fill'] : ['系列填充', 'Series fill'];
       const chartKind = tools.select(['图表类型','Chart type'], stringValue(shape.chartType),
         [['bar',['柱状图','Column']],['line',['折线图','Line']]],
-        mayConvert ? chartType => runCommand(shapeCommand('setChartType',{ chartType })) : undefined);
+        mayConvert ? chartType => { if (chartType === 'bar' || chartType === 'line') runCommand(shapeCommand('setChartType',{ chartType })) } : undefined);
       if (!mayConvert) {
         chartKind.title = tools.label(isList(appearance.hiddenSeries) && appearance.hiddenSeries.length
           ? ['请先显示全部系列', 'Show all series before conversion']
@@ -3250,7 +3271,8 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
             field('point',['数据点','Data point'],localPoint ?? points[0]?.[0],'text',points),
             field('text',['标签内容','Label text'], stringValue(localPointLabel?.text)),
           ], supported && points.length ? values => {
-            const [seriesIndex,pointIndex] = (values.point ?? '').split(':').map(Number);
+            const [seriesIndex,pointIndex] = values.point.split(':').map(Number);
+            if (seriesIndex === undefined || pointIndex === undefined) throw new Error('Invalid chart point');
             return shapeCommand('setChartPointLabel',{seriesIndex,pointIndex,text:values.text ?? ''});
           } : undefined)),
         tools.group(['坐标轴与系列','Axes and series'],
@@ -3262,14 +3284,17 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
               field('majorUnit',['主要单位','Major unit'],String(axis.majorUnit ?? ''),'number'),
               field('minorUnit',['次要单位','Minor unit'],String(axis.minorUnit ?? ''),'number'),
               field('base',['对数底数（留空为线性）','Log base (blank for linear)'],String(axis.logBase ?? ''),'number'),
-            ],values=>shapeCommand('setChartLogScale',{axisId:axis.id,base:values.base ? Number(values.base) : null,
-              bounds:Object.fromEntries(['minimum','maximum','majorUnit','minorUnit'].map(key=>[key,values[key]?Number(values[key]):null]))}))),
+            ],values=>shapeCommand('setChartLogScale',{axisId:stringValue(axis.id),base:values.base ? Number(values.base) : null,
+              bounds:{
+                minimum:values.minimum?Number(values.minimum):null, maximum:values.maximum?Number(values.maximum):null,
+                majorUnit:values.majorUnit?Number(values.majorUnit):null, minorUnit:values.minorUnit?Number(values.minorUnit):null,
+              }}))),
           tools.form(['系列标记','Series marker'],'shapes',[
             field('seriesIndex',['系列','Series'],stringValue(localSeries?.index) || markerSeries[0]?.[0],'text',markerSeries),
             field('symbol',['标记形状','Marker shape'],stringValue(marker.symbol) || 'circle','text',markerChoices),
             field('size',['标记尺寸（磅）','Marker size (points)'],String(marker.size ?? 5),'number'),
           ], appearance.plot === 'line' && markerSeries.length ? values => shapeCommand('setChartMarker',{
-            seriesIndex:Number(values.seriesIndex),symbol:values.symbol,size:Number(values.size),
+            seriesIndex:Number(values.seriesIndex),symbol:markerChoices.find(([id]) => id === values.symbol)?.[0] ?? 'circle',size:Number(values.size),
           }) : undefined),
           tools.select(['数值轴刻度','Value-axis scale'],scale.logBase === undefined ? 'linear' : String(scale.logBase),valueScales,
             valueAxisId && (appearance.logScaleAllowed || scale.logBase !== undefined)
@@ -3358,7 +3383,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
             tracks.map(track=>[stringValue(track.id),[stringValue(track.label),stringValue(track.label)]]),
             captionId=>runCommand(shapeCommand('moveMediaCaption',{captionId,position:0}))),
           tools.menu(['删除字幕','Remove captions'],'captions',tracks.map(track=>({
-            label:stringValue(track.label),run:()=>runCommand(shapeCommand('deleteMediaCaption',{captionId:track.id})),
+            label:stringValue(track.label),run:()=>runCommand(shapeCommand('deleteMediaCaption',{captionId:stringValue(track.id)})),
           }))))] : []),
         tools.group(['剪裁', 'Trim'],
           tools.form(['剪裁媒体', 'Trim media'], 'scissors', [field('start', ['起点偏移（毫秒）', 'Start offset (ms)'], stringValue(trim.startMs) || '0', 'number'),

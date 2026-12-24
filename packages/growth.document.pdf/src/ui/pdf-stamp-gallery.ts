@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { PdfEdit } from './pdf-edit.js';
 import { finite, isList, isObject } from '@mokrew/contracts/field-values';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -99,9 +100,9 @@ function stampSample(stamp: Stamp): HTMLElement {
   return sample;
 }
 
-const recent = new WeakMap<OfficeTools['app'], string>();
+const recent = new WeakMap<OfficeTools<PdfEdit>['app'], string>();
 
-export function openPdfStampGallery(tools: OfficeTools, anchor: HTMLElement, place: (choice: PdfStampChoice) => void): void {
+export function openPdfStampGallery(tools: OfficeTools<PdfEdit>, anchor: HTMLElement, place: (choice: PdfStampChoice) => void): void {
   const local = tools.label.bind(tools);
   const panel = element('div', 'menu pdf-stamp-gallery');
   panel.setAttribute('role', 'dialog');

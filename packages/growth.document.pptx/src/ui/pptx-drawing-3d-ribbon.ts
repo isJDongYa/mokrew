@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand } from './slide-command.js';
 import type { OfficeField, OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { numeric, object, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -57,8 +58,8 @@ const rotationValues = (v: Record<string,string>) => ({
   latitude:Number(v.latitude),longitude:Number(v.longitude),revolution:Number(v.revolution),
 });
 
-export function pptxDrawing3dRibbon(tools: OfficeTools, shape: Fields | undefined, editable: boolean,
-  command: (kind: string, fields: Fields) => Fields | undefined,
+export function pptxDrawing3dRibbon(tools: OfficeTools<SlideCommand>, shape: Fields | undefined, editable: boolean,
+  command: (kind: string, fields: Fields) => SlideCommand | undefined,
 ) {
   const appearance = object(shape?.appearance3d), format = object(appearance.format), scene = object(appearance.scene);
   const camera = object(scene.camera), light = object(scene.light);

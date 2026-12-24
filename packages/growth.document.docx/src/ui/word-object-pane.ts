@@ -8,11 +8,12 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 
 import { object as obj, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { WordSelection } from './word-workbench.js';
 import type { WordHistorySelection } from './word-paper-input.js';
 import type { wordGroupSelection } from './word-grouping.js';
@@ -133,12 +134,12 @@ function wordObjectPane(items: WordObjectItem[], selected: string | undefined, o
 }
 
 export function renderWordObjects(options: {
-  inspector: HTMLElement; documentRoot: HTMLElement; wordTarget: WordSelection; tools: OfficeTools;
+  inspector: HTMLElement; documentRoot: HTMLElement; wordTarget: WordSelection; tools: WordTools;
   grouping: ReturnType<typeof wordGroupSelection>;
   wordPictures: ReadonlyMap<string, Fields>; wordGraphics: ReadonlyMap<string, Fields>;
   word: Fields; editable: boolean; selectWord: (object: HTMLElement) => void;
   currentWordRange: () => WordHistorySelection | undefined;
-  apply: (command: Fields, range?: WordHistorySelection) => Promise<void>;
+  apply: (command: WordCommand<'word.setImageProperties'>, range?: WordHistorySelection) => Promise<void>;
 }): void {
   const { inspector, documentRoot, wordTarget, tools, grouping, wordPictures, wordGraphics,
     word, editable, selectWord, currentWordRange, apply } = options;

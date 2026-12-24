@@ -8,15 +8,16 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
 import { newWordParagraphId, wordParagraphSelection } from './word-paragraphs.js';
 import { wordShapePreview } from './word-shape-geometry.js';
 import { wordGroupSelection } from './word-grouping.js';
 import { wordPictureCrop } from './word-picture.js';
 import { wordTableBorderPreview } from './word-table-border-panel.js';
 import { wordCellRange } from './word-table-selection.js';
-import { beginWordPlacement, wordAnchorParagraphAt } from './word-placement.js';
+import { type WordPlacementDrawing, beginWordPlacement, wordAnchorParagraphAt } from './word-placement.js';
 import type { WordEditingContext, createWordEditing } from './word-editing.js';
-import { optionalField, itemAt, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, stringValue as text } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { createOfficeRibbon } from '@mokrew/document/ui/office-ribbon';
 import type { WordTablePen } from './word-table-border-panel.js';
@@ -32,7 +33,7 @@ export function createWordDrawingTools(context: WordEditingContext, wordEditing:
   const { app, ribbon, documentRoot, wordTarget, wordEditable, pictures: wordPictures, scheduleRibbon } = context;
   const { wordNodes } = context.paragraphs;
   const { officeRibbon, syncRibbon } = ops;
-  const command = (command: Fields) => app.act(() => context.write({ command }));
+  const command = (command: WordDocumentEditCommand) => app.act(() => context.write({ command }));
   const local = (caption: Caption) => officeLabel(app, caption);
   const grouping = wordGroupSelection(documentRoot, active => {
     syncRibbon();
@@ -163,7 +164,7 @@ export function createWordDrawingTools(context: WordEditingContext, wordEditing:
     cancelWordObjectBox();
     documentRoot.focus({ preventScroll: true });
   }, { signal: context.lifetime });
-  function placeWordTextBox(vertical=false,drawing?:Fields,repeat=false): void {
+  function placeWordTextBox(vertical=false,drawing?:WordPlacementDrawing,repeat=false): void {
     const mode = drawing ? text(drawing.kind) : vertical?'vertical':'horizontal';
     if (wordBoxTool) {
       const same = !drawing && documentRoot.dataset.wordPlaceTextBox === mode;
@@ -194,7 +195,7 @@ export function createWordDrawingTools(context: WordEditingContext, wordEditing:
       commit: change => app.act(async () => {
         await context.write(change);
         if (context.lifetime.aborted || !wordEditable()) return;
-        const canvasId = text(change.command.canvasId);
+        const canvasId = 'canvasId' in change.command ? text(change.command.canvasId) : '';
         if (canvasId && !repeat) {
           const frame = documentRoot.querySelector<HTMLElement>('[data-word-canvas][data-word-group-member="' + CSS.escape(canvasId) + '"]');
           if (frame) {

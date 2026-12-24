@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand } from './slide-command.js';
 import { slideValues } from './slide-inputs.js';
 import { sheetRange, sheetSeriesCell } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
@@ -19,7 +20,7 @@ import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type Column = { label: string; original: string[]; cells: HTMLInputElement[]; area: ReturnType<typeof sheetRange> };
-type Series = { index: unknown; label: string; name: HTMLInputElement; category: Column; value: Column; sizes?: Column };
+type Series = { index: number; label: string; name: HTMLInputElement; category: Column; value: Column; sizes?: Column };
 type ChartDataOptions = {
   theme: Fields;
   restoreFocus: () => void;
@@ -27,7 +28,7 @@ type ChartDataOptions = {
   apply?: (changes: Fields) => Promise<void>;
 };
 
-export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fields,
+export function openSlideChartData(tools: OfficeTools<SlideCommand>, anchor: Anchor, chart: Fields,
   options: ChartDataOptions): () => void {
   const panel = element('div', 'menu form-popover office-slide-chart-editor');
   const label = (caption: Caption) => tools.label(caption);
@@ -119,7 +120,7 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
       caption.scope = 'col';
       kinds.append(caption);
     }
-    return { index: item.index, label: seriesName, name, category, value, ...optionalField('sizes', sizes) };
+    return { index: typeof item.index === 'number' ? item.index : index, label: seriesName, name, category, value, ...optionalField('sizes', sizes) };
   });
   const count = Math.max(1, ...columns.map(column => column.original.length));
   const valueColumns = new Set(series.map(item => item.value));
@@ -204,7 +205,10 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
   }
   function collect() {
     error.textContent = '';
-    const values: Fields[] = [];
+    const values: {
+      index: number; name: string; categories?: string[]; xValues?: (number | '')[];
+      values?: (number | '')[]; bubbleSizes?: (number | '')[];
+    }[] = [];
     for (const item of series) {
       const categories = data(item.category);
       const numbers = data(item.value);
@@ -308,7 +312,7 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
 
 // A combination chart may mix independent literal values with workbook series.
 // Keep the latter visible for context, without exposing their caches as inputs.
-function literalChartValues(tools:OfficeTools,panel:HTMLElement,chart:Fields,theme:Fields,preview:HTMLElement,
+function literalChartValues(tools:OfficeTools<SlideCommand>,panel:HTMLElement,chart:Fields,theme:Fields,preview:HTMLElement,
   save:(changes:Fields)=>Promise<void>) {
   const plots = records(chart.plots);
   const label = (text:Caption)=>tools.label(text);

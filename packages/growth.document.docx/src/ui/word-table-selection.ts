@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { wordDictionary } from './word-values.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { isWordTextEditable } from './word-format-controls.js';
@@ -124,14 +125,14 @@ export function clearWordTableSelection(root: HTMLElement, table: Fields, range:
 }
 
 export function wordCellClearPlan(word: Fields, table: Fields, ids: ReadonlySet<string>):
-  { blocked: Caption } | { command: Fields } | undefined {
+  { blocked: Caption } | { command: WordCommand<'word.replaceFoundRanges'> } | undefined {
   if (word.trackChanges === true || object(object(word.settings).documentProtection).enforcement === true)
     return { blocked: ['修订或保护已开启，无法清空所选单元格。', 'Tracking or protection prevents clearing the selected cells.'] };
   const blocked: Caption = ['所选单元格包含不可编辑的内容，未清除任何文字。', 'The selection contains non-editable content. No text was cleared.'];
   // Resolve the complete range against a single AST. A stale cell or any
   // non-editable descendant aborts the whole operation before dispatch.
   const remaining = new Set(ids);
-  const ranges: Fields[] = [];
+  const ranges: WordCommand<'word.replaceFoundRanges'>['ranges'] = [];
   function collect(blocks: Fields[]): boolean {
     for (const block of blocks) {
       if (block.type === 'table') {

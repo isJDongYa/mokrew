@@ -92,7 +92,7 @@ export function chapterMoves(word: Structure) {
         return { error: crossing } as const;
     }
     return {
-      command: { kind: 'word.moveChapter', sourceHeadingId: chapter.id, targetHeadingId: destination.id, position },
+      command: { kind: 'word.moveChapter' as const, sourceHeadingId: chapter.id, targetHeadingId: destination.id, position },
       start, end, endBeforeId: end < section.endBlockIndex ? blocks[end]?.id : undefined,
       insertBeforeId: insert < section.endBlockIndex ? blocks[insert]?.id : undefined,
     };

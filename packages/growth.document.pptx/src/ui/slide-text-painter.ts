@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand } from './slide-command.js';
 import { element, icon } from '@mokrew/workbench/ui/elements';
 import { itemAt, object as obj, numeric as number, records as list, stringValue as text, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
@@ -38,7 +39,7 @@ export interface SlideTextPage {
   slideTypography?: SlideTypography;
   lifetime?: AbortSignal;
   editingSignal?: AbortSignal;
-  measure?(command: Fields, signal: AbortSignal): Promise<unknown>;
+  measure?(command: SlideCommand, signal: AbortSignal): Promise<unknown>;
 }
 
 type Shape = {
@@ -64,7 +65,7 @@ function tagEditableText(segment: HTMLElement, run: Fields, offset: number, prot
 }
 
 function slideTextChange(address: { slideId: string; shapeId: string; cellId?: string },
-  original: Fields[], inline: Fields[], edited: Fields[], protectedRuns: boolean): Fields | undefined {
+  original: Fields[], inline: Fields[], edited: Fields[], protectedRuns: boolean): SlideCommand | undefined {
   if (!protectedRuns && !sameSlideTextFormatting(original, edited)) {
     const kind = address.cellId === undefined ? 'presentation.setShapeText' : 'presentation.setTableCellText';
     return { kind, ...address, paragraphs: slideAuthoredParagraphs(edited) };
@@ -315,7 +316,7 @@ interface CellBinding {
   canEditCell: boolean;
   protectedCell: boolean;
   renderCell(source: Fields[]): void;
-  change(edited: Fields[]): Fields | undefined;
+  change(edited: Fields[]): SlideCommand | undefined;
 }
 
 export function paintSlideTable(page: SlideTextPage, drawing: Shape & { inheritedFill: Fields },

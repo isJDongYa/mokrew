@@ -8,9 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordTools } from './word-tools.js';
 import { type Caption } from '@mokrew/workbench/ui/values';
 import { omitUndefined, itemAt, type Fields, numeric, records, stringValue } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { openWordSettings, opt } from './word-settings.js';
 import { wordFragmentStart, wordSourceOffset } from './word/render/word-paragraph-flow.js';
@@ -137,7 +137,7 @@ function destinations(word:Fields,pages:HTMLElement[],current:Point) {
   return {kinds,locations,resolve};
 }
 
-export function wordGoTo(tools:OfficeTools,anchor:HTMLElement,word:Fields,pages:HTMLElement[],current:Point,go:(to:WordLocation)=>void,cancel:()=>void) {
+export function wordGoTo(tools:WordTools,anchor:HTMLElement,word:Fields,pages:HTMLElement[],current:Point,go:(to:WordLocation)=>void,cancel:()=>void) {
   const {kinds,locations,resolve}=destinations(word,pages,current);
   let destination:WordLocation|undefined;
   const title:Caption=['定位','Go to'];
@@ -163,7 +163,7 @@ export function wordGoTo(tools:OfficeTools,anchor:HTMLElement,word:Fields,pages:
 
 // Non-modal Go To tab in the ribbon finder. Rebuild positions on submit so
 // relative navigation uses the last destination, even after a page reflow.
-export function wordGoToPanel(tools:OfficeTools, source:()=>{word:Fields;pages:HTMLElement[];current:Point},
+export function wordGoToPanel(tools:WordTools, source:()=>{word:Fields;pages:HTMLElement[];current:Point},
   go:(to:WordLocation)=>void, remembered:Map<string,string>) {
   const form=element('form','word-advanced-form word-find-goto');
   const kind=element('select');

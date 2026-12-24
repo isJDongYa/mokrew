@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand, SlidePatch } from './slide-command.js';
 import { button, element, icon, input, updateIconButton } from '@mokrew/workbench/ui/elements';
 import { optionalField, itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -32,7 +33,7 @@ type Row = { id: string; row: HTMLElement; item: HTMLButtonElement; index: numbe
 type Options = {
   collapsed: Set<string>;
   select: (id: string, toggle: boolean) => void;
-  command: (command: Fields) => Promise<void>;
+  command: (command: SlideCommand) => Promise<void>;
   refresh: () => void;
 };
 
@@ -124,7 +125,7 @@ export function mountSlideObjectList(app: Workbench, target: HTMLElement, slide:
     finishDrag();
     if (!drop) return;
     app.act(() => options.command({
-      kind: 'presentation.reorderShape', slideId: slide.id, shapeId: id,
+      kind: 'presentation.reorderShape', slideId: stringValue(slide.id), shapeId: id,
       // The list shows the last painted object first.
       relativeToShapeId: drop.anchor.id, placement: drop.after ? 'before' : 'after',
     }));
@@ -135,7 +136,7 @@ export function mountSlideObjectList(app: Workbench, target: HTMLElement, slide:
     const name = stringValue(shape.name) || id;
     const locks = object(shape.locks);
     const group = parent ? groups.get(parent) : undefined;
-    const native = (kind: string, args: Fields) => options.command({ kind: 'presentation.' + kind, slideId: slide.id, shapeId: id, ...args });
+    const native = (kind: string, args: SlidePatch) => options.command({ kind: 'presentation.' + kind, slideId: stringValue(slide.id), shapeId: id, ...args });
     const row = element('div', 'office-slide-object-row');
     const label = element('div', 'office-slide-object-label');
     const indent = Math.min(depth, 8) * 10 + 'px';

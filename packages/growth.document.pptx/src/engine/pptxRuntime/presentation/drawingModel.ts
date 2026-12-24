@@ -144,7 +144,8 @@ export function projectPptxTableStyleCatalog(source: { root: OoxmlXmlElement; pa
     .map(node => [(attribute(node, 'styleId') ?? '').toUpperCase(), node]));
   const choices = new Map([[BUILTIN_MEDIUM_TABLE, 'Medium Style 2 – Accent 1'], [BUILTIN_GRID_TABLE, 'No Style, Table Grid']]);
   for (const [id, node] of definitions) choices.set(id, attribute(node, 'styleName') || id);
-  const resolve = (theme: PresentationTheme | undefined) => Object.freeze({
+  type Region = ReturnType<typeof builtinTableStyle> | ReturnType<typeof parseTableStyleRegions>;
+  const resolve = (theme: PresentationTheme | undefined): Readonly<Record<string, Region>> => Object.freeze({
     [BUILTIN_MEDIUM_TABLE]: builtinTableStyle(theme, true),
     [BUILTIN_GRID_TABLE]: builtinTableStyle(theme, false),
     ...Object.fromEntries([...definitions].map(([id, node]) => [id, parseTableStyleRegions(node, theme, context)])),
@@ -1400,7 +1401,14 @@ export function parseDrawing3d(properties: OoxmlXmlElement | undefined, theme: P
   const nativeScene = firstChild(properties,'scene3d');
   const nativeFormat = firstChild(properties,'sp3d');
   if (!nativeScene && !nativeFormat) return inherited;
+  const own = nativeDrawing3d(nativeScene, nativeFormat, theme);
+  return Object.freeze(compact({ scene: own.scene ?? inherited?.scene, format: own.format ?? inherited?.format }));
+}
 
+export type Appearance3d = ReturnType<typeof nativeDrawing3d>;
+export type DrawingEffects = ReturnType<typeof parseEffects>;
+
+function nativeDrawing3d(nativeScene: OoxmlXmlElement | undefined, nativeFormat: OoxmlXmlElement | undefined, theme: PresentationTheme | undefined) {
   const rotation = (target: OoxmlXmlElement) => {
     const node = firstChild(target,'rot');
     return node && Object.freeze(compact({
@@ -1434,7 +1442,7 @@ export function parseDrawing3d(properties: OoxmlXmlElement | undefined, theme: P
       normal:tuple(firstChild(plane,'norm'),['dx','dy','dz']),
       up:tuple(firstChild(plane,'up'),['dx','dy','dz']),
     })),
-  })) : inherited?.scene;
+  })) : undefined;
   const format = nativeFormat ? Object.freeze(compact({
     depth:emuPoints(attribute(nativeFormat,'z')) ?? 0,
     extrusion:emuPoints(attribute(nativeFormat,'extrusionH')) ?? 0,
@@ -1442,7 +1450,7 @@ export function parseDrawing3d(properties: OoxmlXmlElement | undefined, theme: P
     material:attribute(nativeFormat,'prstMaterial') ?? 'warmMatte',
     bevelTop:bevel(firstChild(nativeFormat,'bevelT')), bevelBottom:bevel(firstChild(nativeFormat,'bevelB')),
     extrusionColor:paint('extrusionClr'), contourColor:paint('contourClr'),
-  })) : inherited?.format;
+  })) : undefined;
   return Object.freeze(compact({ scene,format }));
 }
 

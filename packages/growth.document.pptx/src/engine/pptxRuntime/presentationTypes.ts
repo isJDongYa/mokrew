@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { DrawingParts, NativeDrawingProperties } from './presentation/drawingModel.js';
+import type { Appearance3d, DrawingEffects, DrawingParts, NativeDrawingProperties } from './presentation/drawingModel.js';
 import type { ResourceSnapshot } from './ast/resourceBytes.js';
 import type { DrawingTransform } from '@mokrew/pptx-shared/drawing-frame';
 import type { PptxPlaceholder } from './ast/placeholder.js';
@@ -44,11 +44,11 @@ export interface PresentationTheme {
   supplementalFonts?: { major: ThemeNames; minor: ThemeNames };
   effectStyles?: readonly {
     index: number;
-    effects?: unknown;
+    effects?: DrawingEffects;
     effectDag?: boolean;
     scene3d?: boolean;
     shape3d?: boolean;
-    appearance3d?: { scene?: unknown; format?: unknown };
+    appearance3d?: Appearance3d;
   }[];
 }
 
@@ -172,6 +172,10 @@ export type PresentationEdit = import('./presentation/showExtensions.js').ShowEx
   flipVertical?: boolean;
   description?: string | null;
   decorative?: boolean;
+  designElement?: boolean;
+  editable?: boolean;
+  tagName?: string;
+  tagValue?: string;
   locks?: PresentationDrawing['locks'];
   relativeToShapeId?: string;
   relativeTo?: string;
@@ -425,6 +429,9 @@ export type PresentationEdit = import('./presentation/showExtensions.js').ShowEx
   removedPart?: string;
   // Command routing and change history.
   mode?: string;
+  gap?: number;
+  degrees?: number;
+  quality?: number;
   operation?: string;
   aspect?: string;
   createOnly?: boolean;

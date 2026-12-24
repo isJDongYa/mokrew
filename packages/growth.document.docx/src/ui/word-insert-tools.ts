@@ -8,11 +8,13 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
 import { wordResultSwitch } from '@mokrew/docx-shared/table-formula';
 import { wordPageFieldText } from '@mokrew/docx-shared/pagination';
 import { wordMenuBranch } from './word-native-menu.js';
 import { itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools, OfficeField, OfficeOption } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeField, OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { openWordSettings, flag } from './word-settings.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -49,7 +51,7 @@ export function wordDate(mask:string,date=new Date()) {
   return mask.replace(/yyyy|MM?|dd?|HH|mm|ss/gu,part=>String(parts[part==='yyyy'?part:part.charAt(0)]).padStart(part.length,'0'));
 }
 
-function wordInsertField(tools:OfficeTools,at:{paragraphId:string;offset:number},disabled:boolean,layout:()=>WordPageMap | undefined) {
+function wordInsertField(tools:WordTools,at:{paragraphId:string;offset:number},disabled:boolean,layout:()=>WordPageMap | undefined) {
   return tools.action(['域','Field'],'braces',anchor=>{
     const pagination=layout();
     const position=wordPageAt(pagination,at.paragraphId,at.offset);
@@ -95,8 +97,8 @@ function wordInsertField(tools:OfficeTools,at:{paragraphId:string;offset:number}
         link:v=>({result:preview(v.instruction ?? '')})},
       {key:'result',title:['显示文字','Displayed text'],value:preview(codeFor('DATE'))},
       flag('complex',['使用复合域','Use complex field'],false),
-    ],submitDisabled:v=>!v.instruction?.trim()}],v=>({...at,kind:'word.insertField',
-      representation:v.complex==='true'?'complex':'simple',instruction:v.instruction,result:v.result}),
+    ],submitDisabled:v=>!v.instruction?.trim()}],v=>({...at,kind:'word.insertField' as const,
+      representation:v.complex==='true'?'complex':'simple',instruction:v.instruction??'',result:v.result??''}),
     (node,v)=>{node.textContent='{ '+v.instruction+' }  →  '+v.result});
   },{disabled});
 }
@@ -111,7 +113,7 @@ function localWordParts(word:Fields){
   });
 }
 
-export function wordBuildingBlockTool(tools:OfficeTools,word:Fields,afterParagraphId?:string){
+export function wordBuildingBlockTool(tools:WordTools,word:Fields,afterParagraphId?:string){
   const parts=localWordParts(word).filter(p=>p.supported);
   const empty=!parts.length;
   const blank:Caption=['无可用文档部件，插入空白块 · Quick Parts / General',
@@ -126,7 +128,7 @@ export function wordBuildingBlockTool(tools:OfficeTools,word:Fields,afterParagra
   const control=tools.form(['构建基块控件','Building block control'],'blocks',fields,afterParagraphId?values=>({
     kind:'word.insertContentControl',afterParagraphId,controlType:'building-block',value:'',
     ...(empty?{title:values.title?.trim()||title,emptyPrompt:tools.label(['请填写构建基块内容','Enter building block text'])}
-      :{title:values.name,glossaryName:values.name}),
+      :{title:values.name??'',glossaryName:values.name??''}),
   }):undefined);
   if(!afterParagraphId&&empty){
     const why=tools.label(['此文档没有构建基块库。原有控件内容将保留。可在正文中插入空白块。',
@@ -137,9 +139,9 @@ export function wordBuildingBlockTool(tools:OfficeTools,word:Fields,afterParagra
   return control;
 }
 
-export function wordInsertTools(tools:OfficeTools,at:{paragraphId:string;offset:number},disabled:boolean,
+export function wordInsertTools(tools:WordTools,at:{paragraphId:string;offset:number},disabled:boolean,
   layout:()=>WordPageMap | undefined,word:Fields,body:boolean) {
-  const insert=(text:string)=>({kind:'word.editTextSelection',paragraphId:at.paragraphId,
+  const insert=(text:string)=>({kind:'word.editTextSelection' as const,paragraphId:at.paragraphId,
     startOffset:at.offset,endOffset:at.offset,text,placeCaretAfter:true});
   const numberDialog=(anchor:HTMLElement)=>{
     const formats:[string,string,string][]=[
@@ -157,7 +159,7 @@ export function wordInsertTools(tools:OfficeTools,at:{paragraphId:string;offset:
       const result=name?wordResultSwitch(String(number),name):String(number);
       if(!result)return;
       const instruction='= '+number+(name?' \\* '+name:'')+' \\* MERGEFORMAT';
-      return {...at,kind:'word.insertField',representation:'complex',instruction,result};
+      return {...at,kind:'word.insertField' as const,representation:'complex' as const,instruction,result};
     };
     openWordSettings(tools,anchor,['插入编号','Insert number'],[{name:['编号','Numbering'],fields:[
       {key:'number',title:['数字','Number'],value:'',type:'number',min:1,step:1,required:true},
@@ -182,7 +184,8 @@ export function wordInsertTools(tools:OfficeTools,at:{paragraphId:string;offset:
       const {font,text}=choice(d);
       if (!font || [...text].length!==1 || /[\p{Cc}\p{Cs}]/u.test(text)) throw new Error(tools.label(['请选择一个字符','Select a single character']));
       const codePoint=(font.toLowerCase()==='wingdings 2'?checkMarks.get(text):undefined)??text.codePointAt(0);
-      return {...at,kind:'word.insertSymbol',codePoint,fontFamily:font};
+      if (codePoint===undefined) return;
+      return {...at,kind:'word.insertSymbol' as const,codePoint,fontFamily:font};
     },(node,d)=>{
       const {font,text}=choice(d);
       node.style.fontFamily=JSON.stringify(font);
@@ -252,14 +255,14 @@ export function wordInsertTools(tools:OfficeTools,at:{paragraphId:string;offset:
     ]}],d=>{
       const mask=d.mask ?? itemAt(masks,0);
       const result=wordDate(mask,now);
-      if (d.update==='true') return {...at,kind:'word.insertField',representation:'simple',result,
+      if (d.update==='true') return {...at,kind:'word.insertField' as const,representation:'simple',result,
         instruction:(mask.startsWith('H')?'TIME':'DATE')+' \\@ "'+mask+'"'};
       return insert(result);
     },(node,d)=>{node.textContent=wordDate(d.mask ?? itemAt(masks,0),now)+' · '+(d.update==='true'?d.mask:tools.label(['固定文字','Plain text']))});
   },{disabled});
   const fields=wordInsertField(tools,at,disabled,layout);
   const parts=tools.menu(['文档部件','Quick Parts'],'blocks',()=>{
-    const control=(title:Caption,controlType:string,options:Fields)=>tools.item(title,disabled||!body?undefined:{
+    const control=(title:Caption,controlType:'text'|'building-block'|'date'|'checkbox',options:Pick<WordCommand<'word.insertContentControl'>,'emptyPrompt'|'glossaryName'|'checked'>)=>tools.item(title,disabled||!body?undefined:{
       kind:'word.insertContentControl',afterParagraphId:at.paragraphId,title:tools.label(title),value:'',controlType,...options,
     });
     const prompt=(title:Caption,placeholder:Caption)=>control(title,'building-block',{emptyPrompt:tools.label(placeholder)});

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand } from './slide-command.js';
 import { pptxChartTypes, pptxChartType, pptxChartRestriction, pptxChartPreview } from '@mokrew/pptx-shared/pptx-chart-types';
 import type { PptxChartType, ChartTypeRestriction } from '@mokrew/pptx-shared/pptx-chart-types';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -34,7 +35,7 @@ const requirements: Record<ChartTypeRestriction, Caption> = {
   bubble:['需要数值型 X 分类，以及 Y 和非负气泡大小两个系列','Requires numeric X categories, Y values and nonnegative sizes'],
 };
 
-export function chartTypeGallery(tools: OfficeTools, chart: Fields, theme: Fields, apply: (type:PptxChartType)=>Promise<void>) {
+export function chartTypeGallery(tools: OfficeTools<SlideCommand>, chart: Fields, theme: Fields, apply: (type:PptxChartType)=>Promise<void>) {
   const caption: Caption = ['更改图表类型','Change chart type'];
   const trigger = tools.action(caption,'chart-column-increasing',anchor => {
     const current = pptxChartType(chart);

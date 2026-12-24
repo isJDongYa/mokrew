@@ -8,12 +8,13 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordRibbonCommand, WordTools } from './word-tools.js';
 import type { WordWorkbench, WordSelection } from './word-workbench.js';
 import { wordMenuBranch } from './word-native-menu.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { itemAt, object, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { wordTableMergeTarget } from './word-table-tools.js';
 import { isWordTableBorderPreset, wordTableBorderCommands, type WordTablePen } from './word-table-border-panel.js';
 import { openWordSurfaceBorders, type SurfaceTarget } from './word-borders.js';
@@ -29,10 +30,10 @@ const positions = [
   ['insideHorizontal',['内部横框线','Inside horizontal borders']],['insideVertical',['内部竖框线','Inside vertical borders']],
 ] as const;
 type Choice = { side:string; stroke:Fields; shading:Fields|null };
-const choices=new WeakMap<OfficeTools,Choice>();
+const choices=new WeakMap<WordTools,Choice>();
 export function wordParagraphPaint(view:WordWorkbench,word:Fields,paragraphs:Fields[],allowed:boolean,
-  command:(properties:Fields)=>Fields|undefined,target:WordSelection,pen?:WordTablePen,
-  text?:{format:Fields;patch:(values:Fields)=>Fields|undefined}) {
+  command:(properties:Fields)=>WordRibbonCommand|undefined,target:WordSelection,pen?:WordTablePen,
+  text?:{format:Fields;patch:(values:Fields)=>WordRibbonCommand|undefined}) {
   const tools=view.tools;
   const choice:Choice=choices.get(tools)??{side:'bottom',stroke:{style:'single',size:.5,space:2,color:'#000000'},
     shading:{pattern:'clear',fill:'#FFFF00'}};
@@ -66,15 +67,15 @@ export function wordParagraphPaint(view:WordWorkbench,word:Fields,paragraphs:Fie
     }
     if (table && cells.length) {
       targets.push({id:'table',name:['表格','Table'],source:itemAt(cells, 0),apply:props=>{
-        const commands:Fields[]=[];
+        const commands: WordDocumentEditCommand[]=[];
         for(const [side,edge] of Object.entries(object(props.borders))) {
           if(!isWordTableBorderPreset(side))continue;
           const ink=object(edge);
           commands.push(...wordTableBorderCommands(table,cells,side,
             {style:stringValue(ink.style),color:stringValue(ink.color),size:Number(ink.size??.5)}));
         }
-        if (props.shading)for(const c of cells)commands.push({kind:'word.setTableCellProperties',tableId:table.id,
-          cellId:c.id,properties:{shading:props.shading}});
+        if (props.shading)for(const c of cells)commands.push({kind:'word.setTableCellProperties' as const,tableId:stringValue(table.id),
+          cellId:stringValue(c.id),properties:{shading:props.shading}});
         return commands.length?changes(commands):undefined;
       }});
     }

@@ -8,15 +8,16 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordDocumentEditCommand, WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { wordTextControlEdit } from './word-control-design.js';
-import { itemAt, isList, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeClipboardData, OfficePasteMode } from '@mokrew/document/ui/office-clipboard';
 import type { SelectedWordRange, WordClipboardStyle } from '@mokrew/docx-shared/clipboard-paste';
 import type { WordPageStory } from './word-page-story.js';
 import { wordPasteCommands } from './word-clipboard.js';
 
 export type WordPasteTarget = SelectedWordRange & {
-  joins?: Fields[];
+  joins?: WordCommand<'word.editTextSelection' | 'word.joinParagraphs'>[];
   expectedLength?: number;
   hasSuffix?: boolean;
   numberedTarget?: boolean;
@@ -42,8 +43,14 @@ export function createWordPastePlan(source: OfficeClipboardData, selected: WordP
       !local && selected.numberedTarget);
     // A note has a different relationship owner. The note editor applies
     // these objects on its own paragraph, in the same transaction as text.
-    const attached = note && source.html?.includes('data-mokrew-clip=') && !edits.some(edit => edit.kind === 'word.splitAtSelection')
-      ? edits.filter(edit => edit.kind === 'word.insertBookmark' || edit.kind === 'word.insertImage') : [];
+    const attached:NonNullable<WordCommand<'word.editNoteRange'>['attached']>=[];
+    if (note && source.html?.includes('data-mokrew-clip=') && !edits.some(edit => edit.kind === 'word.splitAtSelection')) {
+      for (const edit of edits) {
+        if (edit.kind==='word.insertBookmark') attached.push(edit);
+        else if (edit.kind==='word.insertImage' && edit.paragraphId!==undefined && edit.offset!==undefined)
+          attached.push({...edit,paragraphId:edit.paragraphId,offset:edit.offset});
+      }
+    }
     if (local) edits = edits.filter(edit => edit.kind === 'word.createStyle' || edit.kind === 'word.editTextSelection');
     if (!edits.length) return;
     const mutation = edits.find(edit => edit.kind === 'word.editTextSelection');
@@ -53,17 +60,20 @@ export function createWordPastePlan(source: OfficeClipboardData, selected: WordP
     const tailId = text(breaks.at(-1)?.newParagraphId) || paragraphId;
     const end = startOffset + (inserted?.length ?? 0) - breaks.reduce((n, edit) => n + number(edit.endOffset), 0);
     if (local && mutation) {
-      if (story || note) mutation.expectedLength = selected.expectedLength;
-      if (box) Object.assign(mutation, { kind: 'word.editTextBoxParagraph', drawingId: box.drawingId, paragraphIndex: box.index });
-      else if (story) Object.assign(mutation, story.target, { kind: 'word.editPageStory', action: 'editRange', paragraph: story.index });
-      else if (note) Object.assign(mutation, note, { kind: 'word.editNoteRange' }, attached.length ? { attached } : {});
-      else if (control?.type === 'rich-text') {
-        const range = { startOffset, endOffset, text: inserted, runs: mutation.runs, styleMode: mutation.styleMode };
-        edits = edits.map(edit => edit === mutation ? wordTextControlEdit(control, range) : edit);
+      const {runs,...base}=mutation;
+      const change = {...base,...optionalField('runs',runs?.slice()),...optionalField('expectedLength',story||note?selected.expectedLength:undefined)};
+      let replacement:WordDocumentEditCommand=mutation;
+      if (box) replacement = { ...change,kind:'word.editTextBoxParagraph',drawingId:box.drawingId,paragraphIndex:box.index };
+      else if (story) replacement = {...change,...story.target,kind:'word.editPageStory',action:'editRange',paragraph:story.index};
+      else if (note) replacement = {...change,...note,kind:'word.editNoteRange',...(attached.length?{attached}:{})};
+      else if (control?.type==='rich-text') {
+        replacement = wordTextControlEdit(control,{startOffset,endOffset,...optionalField('text',inserted),
+          ...optionalField('runs',change.runs),...optionalField('styleMode',mutation.styleMode)});
       }
+      edits = edits.map(edit=>edit===mutation?replacement:edit);
     }
     const commands = [...(selected.joins ?? []), ...edits];
-    const native = commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands };
+    const native: WordDocumentEditCommand = commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands };
     return {
       native, caret: mutation && { paragraphId: tailId, offset: end },
       options: Boolean(source.html && inserted && !source.images?.length)

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordCommand, WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
 import { cloneWordElement } from './word-dom.js';
 import { wordMenuBranch } from './word-native-menu.js';
 import type { WordWorkbench } from './word-workbench.js';
@@ -33,7 +34,7 @@ const sides = [
 const title:Caption = ['页面设置','Page setup'];
 
 export function wordPageControls(view:WordWorkbench, sections:Fields[], id:string, layout:Fields,
-  enabled:boolean, selection:boolean, sectionBreak:Fields|undefined, context:{flags:Fields;oddEven:boolean;index:number;length:number;fontSize:number;
+  enabled:boolean, selection:boolean, sectionBreak:WordCommand<'word.insertSectionBreak'>|undefined, context:{flags:Fields;oddEven:boolean;index:number;length:number;fontSize:number;
     selected?:{from:number;to:number;start:number;end:number;blocks:Fields[]}}) {
   const {tools} = view;
   const margins = object(layout.margins);
@@ -55,7 +56,7 @@ export function wordPageControls(view:WordWorkbench, sections:Fields[], id:strin
     const top = context.flags.gutterAtTop === true && !context.flags.mirrorMargins;
     const gutter = numeric(layout.gutter);
     validate({...margins,...patch},width,height-(top?gutter:0),top?0:gutter);
-    return {kind:'word.setSectionLayout',sectionId:id,margins:patch};
+    return {kind:'word.setSectionLayout' as const,sectionId:id,margins:patch};
   };
   const pointMargins = (values:Values) => {
     const patch:Record<string,number> = {};
@@ -94,7 +95,7 @@ export function wordPageControls(view:WordWorkbench, sections:Fields[], id:strin
     const {from,to,start,end,blocks} = range;
     const first = numeric(section.startBlockIndex), last = numeric(section.endBlockIndex)-1;
     if (from<first || to>last || from===to && end<=start) return;
-    const splits:Fields[] = [];
+    const splits: WordDocumentEditCommand[] = [];
     const splitAt = (index:number,offset:number) => {
       if (offset===0 && index>first) {
         index--;
@@ -102,16 +103,16 @@ export function wordPageControls(view:WordWorkbench, sections:Fields[], id:strin
       }
       const block=blocks[index];
       if (block?.type!=='paragraph' || !block.id || block.parentContentControlId || block.wordAltChunkPath) return false;
-      splits.push({kind:'word.insertSectionBreak',paragraphId:block.id,offset,sectionStart:'continuous'});
+      splits.push({kind:'word.insertSectionBreak' as const,paragraphId:stringValue(block.id),offset,sectionStart:'continuous'});
       return true;
     };
     if ((to<last || end<stringValue(blocks[to]?.text).length) && !splitAt(to,end)) return;
     const leading = from>first || start>0;
     if (leading && !splitAt(from,start)) return;
     const sectionId='word:section:'+(current+Number(leading));
-    return (patch:Fields,firstPage?:boolean,extra:Fields[]=[]) => changes([...splits,
-      ...(Object.keys(patch).length?[{kind:'word.setSectionLayout',sectionId,...patch}]:[]),
-      ...(firstPage===undefined?[]:[{kind:'word.editPageStory',sectionId,action:'firstPage',enabled:firstPage}]),...extra]);
+    return (patch:Fields,firstPage?:boolean,extra: WordDocumentEditCommand[]=[]) => changes([...splits,
+      ...(Object.keys(patch).length?[{kind:'word.setSectionLayout' as const,sectionId,...patch}]:[]),
+      ...(firstPage===undefined?[]:[{kind:'word.editPageStory' as const,sectionId,action:'firstPage' as const,enabled:firstPage}]),...extra]);
   })();
   const open = (anchor:HTMLElement, columnTab=false, paperTab=false) => {
     const grid = object(layout.grid);
@@ -309,15 +310,15 @@ export function wordPageControls(view:WordWorkbench, sections:Fields[], id:strin
       const bindingChanged = dirty.has('binding') || dirty.has('gutterPosition');
       const global = bindingChanged ? {mirrorMargins:d.binding==='mirror',gutterAtTop:top} : {};
       const firstPage=dirty.has('firstPage')?d.firstPage==='true':undefined;
-      const extras:Fields[]=dirty.has('oddEven')?[{kind:'word.editPageStory',action:'oddEven',enabled:d.oddEven==='true'}]:[];
+      const extras: WordDocumentEditCommand[]=dirty.has('oddEven')?[{kind:'word.editPageStory' as const,action:'oddEven',enabled:d.oddEven==='true'}]:[];
       if (!Object.keys(changed).length && firstPage===undefined) {
-        if (bindingChanged) extras.unshift({kind:'word.setSectionLayout',sectionId:id,...global});
+        if (bindingChanged) extras.unshift({kind:'word.setSectionLayout' as const,sectionId:id,...global});
         return extras.length?changes(extras):undefined;
       }
       if (d.scope === 'selection' && selectedLayout) return selectedLayout({...changed,...global},firstPage,extras);
-      const ids = d.scope === 'all' ? sections.map(s=>s.id) : after ?
+      const ids = d.scope === 'all' ? sections.map(s=>stringValue(s.id)) : after ?
         Array.from({length:sections.length-current-Number(atNext)},(_,i)=>'word:section:'+(current+Number(!atStart)+i)) : [id];
-      const commands:Fields[] = [];
+      const commands: WordDocumentEditCommand[] = [];
       if (after && split && sectionBreak) commands.push(sectionBreak);
       const firstSource = d.scope==='all' ? 0 : current+Number(after&&atNext);
       for (const [index,sectionId] of ids.entries()) {
@@ -325,9 +326,9 @@ export function wordPageControls(view:WordWorkbench, sections:Fields[], id:strin
           const source = firstSource+index;
           const patch = changed.grid && source!==current
             ? {...changed,grid:gridFor(object(object(sections[source]?.pageLayout).grid))} : changed;
-          commands.push({kind:'word.setSectionLayout',sectionId,...patch,...(index?{}:global)});
+          commands.push({kind:'word.setSectionLayout' as const,sectionId,...patch,...(index?{}:global)});
         }
-        if (firstPage!==undefined) commands.push({kind:'word.editPageStory',sectionId,action:'firstPage',enabled:firstPage});
+        if (firstPage!==undefined) commands.push({kind:'word.editPageStory' as const,sectionId,action:'firstPage',enabled:firstPage});
       }
       commands.push(...extras);
       return changes(commands);
@@ -424,7 +425,7 @@ export function wordPageControls(view:WordWorkbench, sections:Fields[], id:strin
       },
       run:()=>tools.app.act(()=>{
         const patch={columns:presetColumns(key,available,spacing,columns.separator===true)};
-        const command = selection ? selectedLayout?.(patch) : {kind:'word.setSectionLayout',sectionId:id,...patch};
+        const command = selection ? selectedLayout?.(patch) : {kind:'word.setSectionLayout' as const,sectionId:id,...patch};
         if (command) return tools.dispatch(command);
         return undefined;
       }),

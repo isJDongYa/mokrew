@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand, SlidePatch } from './slide-command.js';
 import { isSlideGeometrySource } from './slide-geometry-source.js';
 import { previewFrame, pointerSurfaceDeactivated, trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
@@ -30,7 +31,7 @@ const emuPerPoint = 12_700;
 const slideTouchModeChanged = 'slide-touch-mode-changed';
 type Bounds = { x: number; y: number; width: number; height: number };
 type Target = { shape: Fields; parent?: Fields; depth: number };
-type Handler = (command: Fields) => void;
+type Handler = (command: SlideCommand) => void;
 export type SlideDrawingTool = { kind:'textBox'; vertical?:boolean } | { kind: 'ink' | 'inkHighlighter' | 'inkEraser' }
   | { kind: 'freeform' | 'curve' }
   | { kind: 'connector'; preset?: string }
@@ -761,7 +762,7 @@ export async function mountSlideAdjustmentHandles(app: Workbench, node: HTMLElem
 }
 
 export function mountSlideReadingOrder(app: Workbench, target: HTMLElement, slide: Fields, selected: readonly string[],
-  select: (id: string) => void, command: (command: Fields) => Promise<void>): void {
+  select: (id: string) => void, command: (command: SlideCommand) => Promise<void>): void {
   const local = (caption: Caption) => officeLabel(app, caption);
   const objects = slideReviewObjects(slide);
   const participating = objects.filter(shape => shape.decorative !== true);
@@ -789,8 +790,8 @@ export function mountSlideReadingOrder(app: Workbench, target: HTMLElement, slid
     const summary = stringValue(shape.description) || stringValue(shape.title);
     if (summary) item.setAttribute('aria-description', summary);
     item.title = summary ? name + '\n' + summary : name;
-    const native = (kind: string, attributes: Fields) => app.act(() => command({
-      kind: 'presentation.' + kind, slideId: slide.id, shapeId: id, ...attributes,
+    const native = (kind: string, attributes: SlidePatch) => app.act(() => command({
+      kind: 'presentation.' + kind, slideId: stringValue(slide.id), shapeId: id, ...attributes,
     }));
     const changeMark = button(local(['标记为装饰性', 'Mark as decorative']),
       () => native('setShapeDecorative', { decorative: !decorative }), 'sparkles');
@@ -798,7 +799,7 @@ export function mountSlideReadingOrder(app: Workbench, target: HTMLElement, slid
     const orderButton = (direction: -1 | 1, caption: Caption, glyph: string) => {
       const anchor = decorative ? undefined : participating[index + direction];
       const control = button(local(caption), () => native('reorderShape', {
-        relativeToShapeId: anchor?.id, placement: direction < 0 ? 'before' : 'after',
+        ...optionalField('relativeToShapeId', anchor && stringValue(anchor.id)), placement: direction < 0 ? 'before' : 'after',
       }), glyph);
       control.disabled = !anchor;
       return control;
@@ -909,7 +910,7 @@ export function mountSlideGeometry(app: Workbench, target: HTMLElement, slide: F
       if (entered === committed) return;
       committed = entered;
       control.blur();
-      command({ kind: 'presentation.setShapeTransform', slideId: slide.id, shapeId: shape.id,
+      command({ kind: 'presentation.setShapeTransform', slideId: stringValue(slide.id), shapeId: stringValue(shape.id),
         transformProperty: key, value: angle ? entered / units : entered });
     };
     const step = (direction: number) => {
@@ -989,7 +990,7 @@ export function mountSlideGeometry(app: Workbench, target: HTMLElement, slide: F
   const lockIcon = consistentLock ? (locked ? 'lock' : 'lock-open') : 'minus';
   const ratio = button(local(['锁定宽高比', 'Lock aspect ratio']), () => {
     if (shape) command({
-      kind: 'presentation.setShapeLocks', slideId: slide.id, shapeId: shape.id, locks: { noChangeAspect: !locked },
+      kind: 'presentation.setShapeLocks', slideId: stringValue(slide.id), shapeId: stringValue(shape.id), locks: { noChangeAspect: !locked },
     });
   }, lockIcon);
   ratio.disabled = !shape;

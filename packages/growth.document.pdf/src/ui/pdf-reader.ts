@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { type PdfPlacement, type PdfImageCrop } from './pdf-edit.js';
 import { shape, list as listOf } from '@mokrew/contracts/response-checks';
 import { setOptionalField, omitUndefined, optionalField, object, itemAt, finite, isList, isObject, numbers } from '@mokrew/contracts/field-values';
 import { isBox, isGlyphRun, isMatrix, isPair, isQuad } from '@mokrew/contracts/pdf-values';
@@ -134,10 +135,10 @@ type Options = {
   showObjectClips?: ()=>boolean;
   cropImage?: (page:number,image:Fields)=>void;
   replaceImage?: (anchor:HTMLElement,page:number,image:Fields)=>void;
-  transformImage?: (page:number,image:Fields,placement:Fields)=>Promise<void>;
-  transformWidget?: (field:Fields,widget:Fields,placement:Fields)=>Promise<void>;
+  transformImage?: (page:number,image:Fields,placement:PdfPlacement)=>Promise<void>;
+  transformWidget?: (field:Fields,widget:Fields,placement:PdfPlacement)=>Promise<void>;
   writeFreeText?: (edit:Fields)=>Promise<void>;
-  moveAnnotation?: (page:number, annotation:Fields, placement:Fields)=>Promise<void>;
+  moveAnnotation?: (page:number, annotation:Fields, placement:PdfPlacement)=>Promise<void>;
   exitLinkMode?: () => void;
   editText?: (change: PdfInlineTextChange,next?:PdfSelection) => Promise<void>;
   chooseReplacementFont?:PdfChooseReplacementFont;
@@ -2397,7 +2398,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     imageFrame = undefined;
     viewport.querySelector('.pdf-image-transform:not([data-pdf-placement-preview])')?.remove();
   }
-  function stageSignatureAppearance(placement:PdfPagePlacement,url:string,apply:(position:Fields)=>Promise<void>):void {
+  function stageSignatureAppearance(placement:PdfPagePlacement,url:string,apply:(position:PdfPlacement)=>Promise<void>):void {
     placement.anchor.remove();
     const page=slots[placement.page-1];
     if (!page || signal.aborted) return;
@@ -4031,7 +4032,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       if (widget && indexed) {highlightAnnotation(slot,widget);return {page:slot.number,widget,field:indexed.field}}
       return undefined;
     },
-    beginImageCrop(page:number,image:Fields,apply:(crop:Fields,move?:Fields)=>Promise<void>):boolean {
+    beginImageCrop(page:number,image:Fields,apply:(crop:PdfImageCrop,move?:PdfPlacement)=>Promise<void>):boolean {
       const slot=slots[page-1],key=pdfObjectKey('image',image);
       const bitmap=slot && key && slot.imagePreviews?.get(key);
       if (!slot || !bitmap || signal.aborted || activeTool()!=='content') return false;

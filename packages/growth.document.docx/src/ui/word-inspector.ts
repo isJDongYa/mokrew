@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { officePropertyRows } from '@mokrew/document/ui/office-properties';
 import { isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -49,7 +50,7 @@ type Inspector = {
   word: Fields; wordPackage: Fields; range?: WordHistorySelection; typing?: Fields; editable: boolean;
   current: () => boolean; restore: (range: WordHistorySelection) => void;
   startWordPictureCrop: (drawingId: string) => void; previewWordColor: (color?: string) => void;
-  apply: (command: Fields, range?: WordHistorySelection) => Promise<void>;
+  apply: (command: WordCommand<'word.setImageProperties' | 'word.resizeTableColumn' | 'word.setTableRowProperties' | 'word.setParagraphFormat' | 'document.batch'>, range?: WordHistorySelection) => Promise<void>;
   prepareProperties: () => Promise<{name: string; wordPackage: Fields; word: Fields; signal: AbortSignal} | undefined>;
 };
 
@@ -68,7 +69,7 @@ function renderSelection(options: Inspector): void {
   fields.append(element('legend', '', local(picture ? ['图片位置和尺寸', 'Picture position and size']
     : table ? ['选中单元格', 'Selected cell'] : ['当前文字和段落', 'Selected text and paragraph'])));
   const numericField = (label: Caption, value: number, bounds: { min: number; max: number; precision: number },
-    valid: () => boolean, plan: (value: number) => Fields | undefined) => {
+    valid: () => boolean, plan: (value: number) => WordCommand<'word.setImageProperties' | 'word.resizeTableColumn' | 'word.setTableRowProperties' | 'word.setParagraphFormat' | 'document.batch'> | undefined) => {
     const restoreSelection = () => { if (range && current()) restore(range) };
     fields.append(wordInspectorNumber(label, value, bounds, local, next => {
       if (!valid() || !current()) return;
@@ -79,11 +80,11 @@ function renderSelection(options: Inspector): void {
   if (picture) {
     const id = text(picture.drawingId);
     const valid = () => wordTarget.picture?.drawingId === id;
-    const plan = (key: string) => (value: number) => {
+    const plan = (key: 'width'|'height') => (value: number) => {
       const ratio=number(picture.width)/number(picture.height);
       const pair = picture.lockAspect===true && ratio>0 && Number.isFinite(ratio)
         ? key==='width'?{height:value/ratio}:key==='height'?{width:value*ratio}:{} : {};
-      return {kind:'word.setImageProperties',drawingId:id,[key]:value,...pair};
+      return {kind:'word.setImageProperties' as const,drawingId:id,[key]:value,...pair};
     };
     const disabled=!!word.trackChanges||obj(obj(word.settings).documentProtection).enforcement===true;
     const shortcuts=element('div','word-picture-property-tools');
@@ -123,7 +124,7 @@ function renderSelection(options: Inspector): void {
         if (reference && !options.includes(reference)) options.push(reference);
         const display = (value: string) => references[value] ?? value;
         const commitPosition = (position: number, relativeFrom?: string) => ({
-          kind: 'word.setImageProperties', drawingId: id, ...simple, [axis + 'Offset']: position,
+          kind: 'word.setImageProperties' as const, drawingId: id, ...simple, [axis + 'Offset']: position,
           ...(relativeFrom ? { [axis + 'RelativeFrom']: relativeFrom } : {}),
         });
         const choice = button(label, event => {
@@ -163,7 +164,7 @@ function renderSelection(options: Inspector): void {
             const next = field.checked;
             field.checked = anchor[key] !== false;
             if (!valid() || !current() || field.disabled) return;
-            app.act(() => apply({ kind: 'word.setImageProperties', drawingId: id, [key]: next }));
+            app.act(() => apply({ kind: 'word.setImageProperties' as const, drawingId: id, [key]: next }));
           });
           const row = element('label','word-inspector-reference setting-checkbox');
           row.append(element('span','',label),field);

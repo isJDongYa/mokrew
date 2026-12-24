@@ -8,7 +8,8 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { omitUndefined, optionalField, itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import type { WordRibbonCommand } from './word-tools.js';
+import { omitUndefined, optionalField, itemAt, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { isWordTextEditable } from './word-format-controls.js';
 import type { WordHistorySelection, WordPaperPoint } from './word-paper-input.js';
@@ -23,7 +24,7 @@ export type TextDropHost = Pick<TargetHost, 'documentRoot' | 'paragraphs' | 'sur
   pasteText(data: { plain: string; html?: string }, target: WordPaperPoint, before: WordHistorySelection): Promise<void>;
   flushWordRibbon(): void;
   place(range: WordHistorySelection, reveal: boolean): boolean | undefined;
-  applySelection(command: Fields, before: WordHistorySelection, after: WordHistorySelection): Promise<void>;
+  applySelection(command: WordRibbonCommand, before: WordHistorySelection, after: WordHistorySelection): Promise<void>;
   formatBar: (() => void) | undefined;
 };
 

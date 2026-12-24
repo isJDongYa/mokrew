@@ -210,7 +210,7 @@ function prepareSources(ast: PresentationSnapshot, id: string, asset: PictureInp
         // Reimporting actual bytes can reclaim a retired source part. Its old
         // resource ID is not a read capability, and its relationship stays retired.
         if (command.imageResourceId !== undefined || ast.resourcePaths.includes(path) ||
-          !ast.source.resources.some((item: Record<string, unknown>) => item.partPath === path && item.contentType === mimeType && item.bytes === byteLength)) continue;
+          !ast.source.resources.some(item => item.partPath === path && item.contentType === mimeType && item.bytes === byteLength)) continue;
         prior = sourceEntries?.get(path);
         if (!prior || readPptxResourceBytes(ast, sourceEntries, path) !== prior) continue;
       } else {

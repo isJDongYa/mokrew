@@ -8,13 +8,13 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { WordTools } from './word-tools.js';
 import { readWordPreference, wordValues } from './word-values.js';
 import { wordThemeTone } from '@mokrew/docx-shared/theme-tone';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { WordColorSampler } from './word-color-sample.js';
 import { optionalField, itemAt, object, solidColor, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 export const themeColors = [
   ['dk1', 'dark1', ['深色 1', 'Dark 1']], ['lt1', 'light1', ['浅色 1', 'Light 1']],
@@ -46,13 +46,17 @@ function shadingTones(swatches:Swatch[],font=false) {
   }))];
 }
 
-export function wordShadingColor(choice:Fields) {
+type ColorChoice = { color?: string | null; themeColor?: string | null; gradient?: { endColor:string; angle:number };
+  glyphFill?: { color:string; endColor:string; angle:number };
+  tint?: string; shade?: string; themeTint?: string; themeShade?: string };
+
+export function wordShadingColor(choice: ColorChoice) {
   return choice.color ? {pattern:'clear',fill:choice.color,...(choice.themeColor?{themeFill:choice.themeColor}:{}),
     ...(choice.tint?{themeFillTint:choice.tint}:{}),...(choice.shade?{themeFillShade:choice.shade}:{})} : null;
 }
 
-export function wordColorPicker(tools: OfficeTools, word: Fields, value: unknown,
-  change: ((format: Fields) => void) | undefined, preview?: (color?: string) => void, holdTarget?: () => (() => void) | undefined, split=false, surface?:'paragraph'|'cell', selectedTheme?:unknown, sample?:WordColorSampler) {
+export function wordColorPicker(tools: WordTools, word: Fields, value: unknown,
+  change: ((format: ColorChoice) => void) | undefined, preview?: (color?: string) => void, holdTarget?: () => (() => void) | undefined, split=false, surface?:'paragraph'|'cell', selectedTheme?:unknown, sample?:WordColorSampler) {
   const {option, current, open} = wordColorPalette(tools,word,value,change,preview,holdTarget,surface,selectedTheme,undefined,sample);
   const trigger = tools.action(surface || split ? option : ['字体颜色', 'Font color'], surface==='cell'?'paint-bucket':split?'chevron-down':'type', open, { compact: true, disabled: !change });
   if(!split)trigger.classList.add('office-color', 'word-color-trigger');
@@ -61,8 +65,8 @@ export function wordColorPicker(tools: OfficeTools, word: Fields, value: unknown
   return trigger;
 }
 
-export function wordColorPalette(tools: OfficeTools, word: Fields, value: unknown,
-  change: ((format: Fields) => void) | undefined, preview?: (color?: string) => void, holdTarget?: () => (() => void) | undefined,
+export function wordColorPalette(tools: WordTools, word: Fields, value: unknown,
+  change: ((format: ColorChoice) => void) | undefined, preview?: (color?: string) => void, holdTarget?: () => (() => void) | undefined,
   surface?:'paragraph'|'cell'|'underline'|'table'|'edge'|'page', selectedTheme?:unknown,
   pageCommands?:(anchor:HTMLElement)=>HTMLElement, sample?:WordColorSampler) {
   const paint=surface==='paragraph'||surface==='table'||surface==='edge'||surface==='page';

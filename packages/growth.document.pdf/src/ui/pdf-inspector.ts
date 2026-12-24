@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { pdfOperation, projectedPdfEdit } from './pdf-edit.js';
 import { readScanPreview, readScanPrepared, readScanExport, readOcrLanguages, readOcrResult, readOcrDrop } from './pdf-responses.js';
 import { omitUndefined, setOptionalField, optionalField, isList, numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -206,7 +207,7 @@ export function createPdfInspector(session: PdfSession, pane: InspectorPane, edi
         if (revision !== state.revision || revision !== session.document?.revision || state.mode !== 'edit') {
           throw new Error(local(['PDF 已修改，请重新预览或应用校正', 'The PDF changed. Preview or apply the correction again.']));
         }
-        await session.apply({operation:'batch',edits:commands});
+        await session.apply({operation:'batch',edits:commands.map(pdfOperation)});
       },
       pageOutput:output.images,
       export: async (pageNumbers, imageGrouping, template, signal) =>
@@ -242,7 +243,7 @@ export function createPdfInspector(session: PdfSession, pane: InspectorPane, edi
       },
       write: async (pages, revision, editable, signal) => {
         if (editable) {
-          await session.apply(await content.prepareOcr({pages},revision,signal));
+          await session.apply(projectedPdfEdit(await content.prepareOcr({pages},revision,signal)));
           return;
         }
         const state = await session.status(signal);

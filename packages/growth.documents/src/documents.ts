@@ -8,6 +8,8 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { pdfChange as pdfReceipt, presentationChange, readPdfOrigin, wordChange, workbookChange,
+  type PdfOutputOrigin, type WordReceipt, type WordPositions } from './document-changes.js';
 import { setOptionalField, omitUndefined, optionalField, hasKey, object, evictOldest, itemAt, isList, isObject, numbers, strings } from '@mokrew/contracts/field-values';
 import { labelPrintedPdf } from '@mokrew/document/pdf/printed-pages';
 import { projectDocument, reviewDocument } from './read-projection.js';
@@ -79,7 +81,7 @@ function wordReadSource(entry: {id:string; revision:number} | {path:string; vers
   return source;
 }
 
-type PdfOutputReader = { id:string; provider:DocumentEngine; origin:Fields; verify:()=>void };
+type PdfOutputReader = { id:string; provider:DocumentEngine; origin:PdfOutputOrigin; verify:()=>void };
 type PdfXrefCompanion = { id: string; name: string; path: string; hash: string };
 const xrefCompanionLimit = 8;
 const xrefStorageId = /^xref-[a-f0-9-]{36}$/u;
@@ -271,7 +273,7 @@ export class Documents {
   private readonly originals = new Map<string, Buffer>();
   // Only retain address changes, scoped to the live engine. A discontinuity
   // (save, reload, undo or another engine) prevents speculative remapping.
-  private readonly wordMovements = new WeakMap<object, {base:number; steps:readonly unknown[]}[]>();
+  private readonly wordMovements = new WeakMap<object, {base:number; steps:WordPositions}[]>();
   private readonly docxRequests = new Map<string, Map<string, { digest: string; response: Promise<unknown> }>>();
   private readonly presence = new WorkbookPresence();
   private readonly workbookRequests = new WorkbookRequests();
@@ -1078,7 +1080,7 @@ export class Documents {
       return this.withPdfOutput(reference,kind,cancel,async reader=>{
         if(kind==='saved'&&reader.origin.version!==descriptor.version)throw new Error('已保存的 PDF 已更改。');
         const frozen=record(await reader.provider.project(reader.id,{view:'pdf-import-source'},cancel));
-        const tree=record(reader.origin.ast);
+        const tree=reader.origin.ast;
         if(frozen.documentId!==tree.documentId||frozen.revision!==tree.revision)
           throw new Error('PDF 来源树版本不一致。');
         return {...edit,dataBase64:frozen.dataBase64,importBinding:{id:reference.id,kind,version:reader.origin.version,
@@ -1253,7 +1255,7 @@ export class Documents {
     if (entry.format==='pdf' && request.view==='clean-copy') {
       const binding=this.engines.get(id);
       const document=this.view(entry);
-      const ast=record(await provider.project(id,{view:'pdf-output-origin'},signal));
+      const ast=readPdfOrigin(await provider.project(id,{view:'pdf-output-origin'},signal));
       verify(this.get(id));
       const content=record(await provider.project(id,request,signal));
       signal?.throwIfAborted();
@@ -1345,10 +1347,11 @@ export class Documents {
         } else if (this.get(entry.id).revision!==entry.revision) throw new Error('PDF 已修改，请重新输出');
       };
       try {
-        const ast=record(await provider.project(id,office&&!saved?{...check,captureOffice}:check,signal));
+        const ast=readPdfOrigin(await provider.project(id,office&&!saved?{...check,captureOffice}:check,signal));
         verify();
         const source=snapshot??provider;
-        const origin={kind:saved?'saved':'active',version,...(!saved?{documentRevision:entry.revision}:{}),ast};
+        const origin: PdfOutputOrigin = saved ? { kind: 'saved', version, ast }
+          : { kind: 'active', version, documentRevision: entry.revision, ast };
         const result=await run({id,provider:source,origin,verify});
         if (!isDeepStrictEqual(ast,await source.project(id,check,signal))) throw new Error('PDF 输出期间 AST 已变更');
         verify();
@@ -2027,17 +2030,18 @@ export class Documents {
       && record(await native.project(id, {view:'security'}), 'PDF 权限').writable === true);
     checkRevision(entry.revision,this.get(id).revision);
     signal?.throwIfAborted();
-    let receipt: Fields | undefined;
+    let receipt: WordReceipt | undefined;
+    let presentationReceipt: ReturnType<typeof presentationChange>;
     const selections=entry.format==='docx' ? [...(entry.docxSelections??[])] : undefined;
     let cursor = entry.cursor;
     const verb = args.direction;
     // A PPTX preflight or rejected/no-op command never publishes history.
     // Preserve the other engines' early history validation (including sealed PDF).
     let pendingHistory = entry.format === 'pptx' ? undefined : [...this.history(entry)];
-    let xlsxChange:Fields | undefined;
+    let xlsxChange: ReturnType<typeof workbookChange>;
     let applied = verb === 'undo' ? pendingHistory?.[cursor-1] : pendingHistory?.[cursor];
     let rollback:(()=>boolean)|undefined;
-    let pdfChange:Fields|undefined;
+    let pdfChange: ReturnType<typeof pdfReceipt>;
     let transaction:PdfTransaction|undefined;
     let clean = entry.cleanCursor;
     verify(this.get(id));
@@ -2127,27 +2131,19 @@ export class Documents {
         throw error;
       }
       if (entry.format === 'pptx' && isObject(result)) {
-        const { changed, changedNodeIds, affectedSlideIds, resourceChanges, transactionId, structuralChanges, quality } = result;
-        // Return semantic locations, never old/new text, undo snapshots or embedded files.
-        const changes = (isList(structuralChanges) ? structuralChanges : []).flatMap(item => {
-          if (!isObject(item) || typeof item.nodeId !== 'string' || typeof item.kind !== 'string') return [];
-          return [{ kind: item.kind, nodeId: item.nodeId, ...(typeof item.field === 'string' ? { field: item.field } : {}) }];
-        });
-        const nodes = new Set(strings(changedNodeIds) ? changedNodeIds : []);
-        for (const change of changes) nodes.add(change.nodeId);
-        receipt = { changed, baseRevision: entry.revision, revision: entry.revision + (changed ? 1 : 0),
-          changedNodeIds: [...nodes], changes, affectedSlideIds, resourceChanges, transactionId };
-        if (args.dryRun) return { ...this.view(entry), preflight: {
-          valid: true, wouldChange: changed, baseRevision: entry.revision, requiresEdit: entering,
-          changedNodeIds: receipt.changedNodeIds, changes, affectedSlideIds, resourceChanges,
-          ...(args.checkQuality ? { quality } : {}),
-        } };
-        if (changed === false) return { ...this.view(entry), receipt };
+        presentationReceipt = presentationChange(result, entry.revision);
+        if (presentationReceipt) {
+          const {changed, changedNodeIds, changes, affectedSlideIds, resourceChanges} = presentationReceipt;
+          if (args.dryRun) return { ...this.view(entry), preflight: {
+            valid: true, wouldChange: changed, baseRevision: entry.revision, requiresEdit: entering,
+            changedNodeIds, changes, affectedSlideIds, resourceChanges,
+            ...(args.checkQuality ? { quality: result.quality } : {}),
+          } };
+          if (!changed) return { ...this.view(entry), receipt: presentationReceipt };
+        }
       }
       if (args.dryRun) throw new Error('引擎未返回可用的预检结果。');
-      if (entry.format === 'xlsx' && isObject(result) && 'summary' in result) {
-        xlsxChange = {...object(result.summary),status:result.status,historyPosition:'revision' in result ? result.revision : cursor};
-      }
+      if (entry.format === 'xlsx') xlsxChange = workbookChange(result, cursor);
       if (result && typeof result === 'object' && 'changed' in result && result.changed === false) {
         if (replaceWordPaste) native.redo(id);
         if (entry.format==='docx' && 'diagnostics' in result && isList(result.diagnostics) && result.diagnostics.length)
@@ -2155,13 +2151,8 @@ export class Documents {
             baseRevision:entry.revision, warnings:result.diagnostics } };
         return xlsxChange ? {...this.view(entry),xlsxChange} : this.view(entry);
       }
-      if (entry.format === 'docx' && isObject(result)) {
-        const { changedParts, changedNodeIds, structuralChanges, positionChanges, historyMerged, typingGroup, paragraphUpdate } = result;
-        receipt = { changedParts, changedNodeIds, structuralChanges, positionChanges, historyMerged, typingGroup,
-          ...(isList(result.diagnostics) ? {warnings:result.diagnostics} : {}),
-          ...(paragraphUpdate && !fromAgent ? {paragraphUpdate} : {}) };
-      }
       if (entry.format === 'docx') {
+        receipt = wordChange(result, fromAgent);
         // A salted proof permits recovery of a successful stop-protection edit.
         // Never put that command in the ordinary workspace history or its WAL.
         const commands = batchedCommands(change);
@@ -2176,9 +2167,7 @@ export class Documents {
           const restored: unknown = revert();
           return restored === true;
         };
-        pdfChange={changed:record.changed,revision:record.revision,previousRevision:record.previousRevision,
-          documentId:record.documentId,changes:record.changes,
-          changedNodeIds:record.changedNodeIds,affectedPages:record.affectedPages,...(record.pageRelations?{pageRelations:record.pageRelations}:{})};
+        pdfChange = pdfReceipt(record);
       }
       let replay:Fields;
       try {
@@ -2248,11 +2237,11 @@ export class Documents {
         setOptionalField(item, 'recoveryBase', recoveryBase);
         if (entry.format==='xlsx') {
           item.xlsxJournal={version:1,...optionalField('baseline', recoveryBase),digest:this.xlsxDigest(id,recoveryBase,cursor,history)};
-          const { nodeCount, partCount } = xlsxChange ?? {};
+          const { nodeCount = 0, partCount = 0 } = xlsxChange ?? {};
           const action=verb==='undo'||verb==='redo'?verb:String(applied?.kind ?? 'edit');
           const audit= item.xlsxAudit ??= [];
           audit.push({revision:item.revision+1,time:now(),actor:fromAgent?'agent':'human',
-            kind:action,approved:!!applied?.validationApproval,nodes:typeof nodeCount==='number'?nodeCount:0,parts:typeof partCount==='number'?partCount:0});
+            kind:action,approved:!!applied?.validationApproval,nodes:nodeCount,parts:partCount});
           if(audit.length>1024) audit.splice(0,audit.length-1024);
         }
         if (next) item.protectedHistory = next;
@@ -2288,7 +2277,7 @@ export class Documents {
       origin: fromAgent ? 'agent' : 'editor', action: verb ?? 'apply',
     } };
     if (pdfChange) return {...updated,pdfChange};
-    return entry.format === 'pptx' && receipt ? { ...updated, receipt } : xlsxChange ? {...updated,xlsxChange} : updated;
+    return presentationReceipt ? { ...updated, receipt: presentationReceipt } : xlsxChange ? {...updated,xlsxChange} : updated;
   }
 
   private async copyWorkbookSheet(destination: DocumentEntry, command: Fields, group:Fields[]=[]): Promise<Fields> {
@@ -2893,7 +2882,7 @@ export class Documents {
     check();
     const context=this.context(request,signal);
     const pages=isList(request.pages)?[...request.pages]:request.pages;
-    let origin:Fields|undefined;
+    let origin: PdfOutputOrigin | undefined;
     const converted=compress
       ? await this.withPdfOutput(entry,'active',signal,reader=>this.compressedPdfCopy(reader,request,signal))
       :format==='pdf'

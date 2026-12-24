@@ -27,6 +27,22 @@ type RibbonSettings = { items(): MenuAction[]; refresh(): void; dispose(): void 
 
 export type OfficeOption = readonly [value: string, caption: Caption];
 export type OfficeField = { step?: string; decorateInput?:(control:HTMLInputElement)=>HTMLElement; id: string; label: Caption; disabled?:boolean; enabledWhen?: { id:string; value:string }; value?: string; type?: string; options?: readonly OfficeOption[] };
+// Only literal IDs in fixed positions are present on every invocation.
+// Dynamic lists and conditional fields still require a presence check.
+type SingleId<Id extends string, All = Id> = Id extends string
+  ? string extends Id ? never : [All] extends [Id] ? Id : never
+  : never;
+type FixedIds<Specs extends readonly OfficeField[]> =
+  Specs extends readonly [infer First extends OfficeField, ...infer Rest extends OfficeField[]]
+    ? SingleId<First['id']> | FixedIds<Rest>
+    : never;
+type FormValues<Specs extends readonly OfficeField[]> = Record<string, string> & Record<FixedIds<Specs>, string>;
+function hasFormValues<Specs extends readonly OfficeField[]>(
+  specs: Specs, values: Record<string, string>,
+): values is FormValues<Specs> {
+  return specs.every(spec => Object.hasOwn(values, spec.id) && typeof values[spec.id] === 'string');
+}
+
 type OfficeGroup = {
   caption: string; controls: HTMLElement[];
   priority?: number; narrowPriority?: number; overflow?: boolean;
@@ -54,8 +70,8 @@ export function officeGroupTrigger(control: Element): HTMLElement | undefined {
   return popup ? popupAnchors.get(popup) : undefined;
 }
 
-export class OfficeTools {
-  constructor(readonly app: Workbench, readonly dispatch: (command: Fields) => Promise<void>) {}
+export class OfficeTools<Command extends object = Fields> {
+  constructor(readonly app: Workbench, readonly dispatch: (command: Command) => Promise<void>) {}
 
   label(caption: Caption): string { return officeLabel(this.app, caption) }
 
@@ -111,11 +127,11 @@ export class OfficeTools {
     return control;
   }
 
-  command(caption: Caption, glyph: string, command: Fields | undefined, options: { pressed?: boolean; compact?: boolean } = {}): HTMLButtonElement {
+  command(caption: Caption, glyph: string, command: Command | undefined, options: { pressed?: boolean; compact?: boolean } = {}): HTMLButtonElement {
     return this.action(caption, glyph, () => { if (command) this.app.act(() => this.dispatch(command)) }, { ...options, disabled: !command });
   }
 
-  form(caption: Caption, glyph: string, fields: OfficeField[], run: ((values: Record<string, string>) => Fields | undefined | Promise<Fields | undefined>) | undefined,
+  form<const Specs extends readonly OfficeField[]>(caption: Caption, glyph: string, fields: Specs, run: ((values: FormValues<Specs>) => Command | undefined | Promise<Command | undefined>) | undefined,
     anchorMode: 'element' | 'position' = 'element',
     behavior?: ((form: HTMLFormElement, read: () => Record<string, string>) => (() => void) | undefined)
       | { begin: () => void; valid: () => boolean; focus: () => void; track: (dismiss: () => void) => void },
@@ -136,6 +152,7 @@ export class OfficeTools {
         step: spec.type === 'number' ? 'any' : undefined,
         options: spec.options?.map(([value, caption]) => ({ value, label: this.label(caption) })),
       })), async values => {
+        if (!hasFormValues(fields, values)) throw new TypeError('Incomplete Office form');
         const command = await run(values);
         if (command && (!binding || binding.valid())) await this.dispatch(command);
         applied = true;
@@ -168,7 +185,7 @@ export class OfficeTools {
     return control;
   }
 
-  item(caption: Caption, command: Fields | undefined, glyph?: string): MenuAction {
+  item(caption: Caption, command: Command | undefined, glyph?: string): MenuAction {
     return { label: this.label(caption), ...optionalField('icon', glyph), disabled: !command, run: () => { if (command) this.app.act(() => this.dispatch(command)) } };
   }
 

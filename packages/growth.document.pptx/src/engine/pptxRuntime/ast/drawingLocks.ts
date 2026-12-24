@@ -26,7 +26,7 @@ const lockTypes: Readonly<Record<string, keyof typeof DRAWING_LOCK_DEFINITIONS>>
   chart: 'graphicFrame', table: 'graphicFrame', diagram: 'graphicFrame', 'embedded-object': 'graphicFrame',
 };
 
-export function checkDrawingLocks(type: string, values: Record<string, unknown>) {
+export function checkDrawingLocks(type: string, values: NonNullable<import('../presentationTypes.js').PresentationDrawing['locks']>) {
   const kind = lockTypes[type];
   if (!kind) throw new TypeError('PPTX drawing does not expose editable locks: ' + type);
   for (const [name, value] of Object.entries(values)) {

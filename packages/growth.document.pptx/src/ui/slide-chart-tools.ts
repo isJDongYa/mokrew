@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SlideCommand } from './slide-command.js';
 import { slideValues } from './slide-inputs.js';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { chartElementOptions } from './slide-chart-element-options.js';
@@ -246,7 +247,7 @@ export function openSlideChartTool(app: Workbench, anchor: HTMLElement, tool: Sl
   return () => dismiss?.();
 }
 
-export function slideChartGallery(tools: OfficeTools, chart: Fields, theme: Fields, mode: 'layout' | 'style',
+export function slideChartGallery(tools: OfficeTools<SlideCommand>, chart: Fields, theme: Fields, mode: 'layout' | 'style',
   apply: (field: string, options: Fields) => void) {
   const appearance = object(chart.chartAppearance);
   const layout = object(appearance.layout);
@@ -272,7 +273,7 @@ export function slideChartGallery(tools: OfficeTools, chart: Fields, theme: Fiel
   return strip;
 }
 
-export function slideChartSources(tools: OfficeTools, chart: Fields, selected: number | undefined, apply: (fields:Fields,append?:boolean)=>Promise<void>) {
+export function slideChartSources(tools: OfficeTools<SlideCommand>, chart: Fields, selected: number | undefined, apply: (fields:Fields,append?:boolean)=>Promise<void>) {
   const series = records(chart.series);
   const appearance = object(chart.chartAppearance);
   const rearrange = object(chart.sourceWorkbook).kind==='embedded' && !!chart.editableData && !!appearance.plot
@@ -323,10 +324,10 @@ export function slideChartSources(tools: OfficeTools, chart: Fields, selected: n
         feedback.textContent=tools.label(['请为每行提供一个分类，数值可以留空。','Each row needs a category and an optional number.']);
         return;
       }
-      const changes:Fields[]=[];
+      const changes: NonNullable<SlideCommand['changes']>[number][] = [];
       for (const [i,line] of rows.entries()) {
         const row=a.end.row+1+i;
-        changes.push({sheet:a.sheet,cell:sheetColumn(a.start.column)+row,expected:null,value:line[0]});
+        changes.push({sheet:a.sheet,cell:sheetColumn(a.start.column)+row,expected:null,value:itemAt(line, 0)});
         if(line[1]?.trim()) changes.push({sheet:a.sheet,cell:sheetColumn(b.start.column)+row,expected:null,value:Number(line[1])});
       }
       tools.app.act(()=>commit({appendRows:true,changes},true));
