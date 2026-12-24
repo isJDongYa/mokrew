@@ -20,7 +20,7 @@ export function bandDefaults(look:Look|undefined, properties:Element|undefined) 
     for (const style of styles) {
       for (const child of childOoxmlElements(style)) {
         if (isWord(child,'tblStylePr'))
-          conditions.add(getOoxmlAttribute(child,child.name.namespaceUri,'type')!);
+          conditions.add(getOoxmlAttribute(child,child.name.namespaceUri,'type') ?? '');
       }
     }
     return requested.flatMap(([,field,odd,even]) => {

@@ -68,7 +68,7 @@ function titlePieces(prior:Piece[],next:string):Piece[]{
   const fresh=Array.from(next),limit=Math.min(old.length,fresh.length);
   let start=0,end=0;
   while(start<limit&&itemAt(old, start).c===fresh[start])start++;
-  while(end<limit-start&&old.at(-1-end)!.c===fresh.at(-1-end))end++;
+  while(end<limit-start&&old.at(-1-end)?.c===fresh.at(-1-end))end++;
   const result:Piece[]=[];
   for(let i=0;i<fresh.length;i++){
     const original=i<start?i:i>=fresh.length-end?i+old.length-fresh.length:Math.min(start,old.length-1);

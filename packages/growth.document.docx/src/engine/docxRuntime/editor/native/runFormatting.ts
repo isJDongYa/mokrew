@@ -176,8 +176,8 @@ export function formatWordRunRange(context: WordAstContext, paragraph: OoxmlXmlE
                 if (format.styleId !== null) ensureWordChild(context, updated, 'rStyle', 0);
                 patchValChild(context, updated, 'rStyle', format.styleId);
             }
-            if(combineId)setOoxmlAttribute(directWordChild(updated,'eastAsianLayout')!,wordName(context,'id'),combineId);
-            if(fitId)setOoxmlAttribute(directWordChild(updated,'fitText')!,wordName(context,'id'),fitId);
+            if(combineId)setOoxmlAttribute(ensureWordChild(context,updated,'eastAsianLayout'),wordName(context,'id'),combineId);
+            if(fitId)setOoxmlAttribute(ensureWordChild(context,updated,'fitText'),wordName(context,'id'),fitId);
             if (JSON.stringify(direct?.children ?? []) === JSON.stringify(updated.children)) return [child];
             const { before, after: tail } = splitWordNodeAtOffset(context, child, from);
             if (tail?.kind !== 'element') throw new Error('Missing DOCX run after leading text');

@@ -8,11 +8,11 @@ type Area={width:number;height:number;left:number;top:number};
 type Context=Parameters<typeof createParagraph>[0];
 type Design=(typeof coverDesigns)[number];
 
-export function coverArea(layout:{width:number;height:number;margins:Record<string,number>;gutter?:number;rightToLeftGutter?:boolean}):Area {
+export function coverArea(layout:{width:number;height:number;margins:{top:number;bottom:number;left:number;right:number};gutter?:number;rightToLeftGutter?:boolean}):Area {
   const {margins,gutter=0}=layout;
-  const top=Math.abs(margins.top!),left=Math.max(0,margins.left!)+(layout.rightToLeftGutter?0:gutter);
-  const width=layout.width-Math.max(0,margins.left!)-Math.max(0,margins.right!)-gutter;
-  const height=layout.height-top-Math.abs(margins.bottom!);
+  const top=Math.abs(margins.top),left=Math.max(0,margins.left)+(layout.rightToLeftGutter?0:gutter);
+  const width=layout.width-Math.max(0,margins.left)-Math.max(0,margins.right)-gutter;
+  const height=layout.height-top-Math.abs(margins.bottom);
   if (![left,top,width,height].every(Number.isFinite) || width<120 || height<200)
     throw new Error('请先调整首页大小和页边距，给封面留出足够空间。');
   return {left,top,width,height};

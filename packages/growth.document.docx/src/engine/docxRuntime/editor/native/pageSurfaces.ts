@@ -121,8 +121,10 @@ function sectionAt(context: WordAstContext, id: string) {
         if (isWord(node, 'sectPr')) sections.push(node);
     }
     const index = typeof id === 'string' ? /^word:section:(\d+)$/u.exec(id)?.[1] : undefined;
-    if (index !== undefined && sections[Number(index)]) return sections[Number(index)];
-    if (index === undefined || Number(index) !== sections.length || sections.includes(directWordChild(context.body, 'sectPr')!)) {
+    const existing = index === undefined ? undefined : sections[Number(index)];
+    if (existing) return existing;
+    const final = directWordChild(context.body, 'sectPr');
+    if (index === undefined || Number(index) !== sections.length || final && sections.includes(final)) {
         throw new Error('DOCX section was not found');
     }
     const section = wordElement(context, 'sectPr');
@@ -130,11 +132,11 @@ function sectionAt(context: WordAstContext, id: string) {
     return section;
 }
 
-function ensureProperty(context: WordAstContext, section: OoxmlXmlElement | undefined, name: string) {
-    const original = directWordChild(section!, name);
+function ensureProperty(context: WordAstContext, section: OoxmlXmlElement, name: string) {
+    const original = directWordChild(section, name);
     if (original) return original;
     const item = wordElement(context, name);
-    insertWordPropertyChild(context, section!, item);
+    insertWordPropertyChild(context, section, item);
     return item;
 }
 
@@ -151,9 +153,9 @@ function bounded(value: number, minimum: number, maximum: number, field: string,
 
 export function patchWordSectionLineNumbers(context: WordAstContext, command: WordCommand<'word.setSectionLineNumbers'>) {
     const section = sectionAt(context, command.sectionId);
-    const existing = directWordChild(section!, 'lnNumType');
+    const existing = directWordChild(section, 'lnNumType');
     if (command.numbering === null) {
-        if (existing) removeNode(section!, existing);
+        if (existing) removeNode(section, existing);
         return;
     }
     const { start, countBy, distance, restart } = command.numbering ?? {};
@@ -170,9 +172,9 @@ export function patchWordSectionLineNumbers(context: WordAstContext, command: Wo
 
 export function patchWordSectionPageBorders(context: WordAstContext, command: WordCommand<'word.setSectionPageBorders'>) {
     const section = sectionAt(context, command.sectionId);
-    const current = directWordChild(section!, 'pgBorders');
+    const current = directWordChild(section, 'pgBorders');
     if (command.borders === null) {
-        if (current) removeNode(section!, current);
+        if (current) removeNode(section, current);
         return;
     }
     const { edges, display, offsetFrom, zOrder } = command.borders ?? {};
@@ -210,5 +212,5 @@ export function patchWordSectionPageBorders(context: WordAstContext, command: Wo
         updateAttribute(context, node, 'space', gap);
         updateAttribute(context, node, 'color', color);
     }
-    if (!sides.some(side => directWordChild(borders, side)) && !borders.children.some(child => child.kind === 'element')) removeNode(section!, borders);
+    if (!sides.some(side => directWordChild(borders, side)) && !borders.children.some(child => child.kind === 'element')) removeNode(section, borders);
 }

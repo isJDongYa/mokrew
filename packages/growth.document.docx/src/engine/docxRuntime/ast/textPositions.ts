@@ -98,9 +98,13 @@ export function textPositionChanges(before: Word, after: Word, command: Command)
   const { kind, paragraphId, nextParagraphId, newParagraphId, startOffset, endOffset } = command;
   if (kind === 'word.replaceFoundRanges' && command.ranges) {
     // Each group is applied right to left against offsets in the original paragraph.
-    const inserted = command.replacement!.length;
-    return command.ranges.map(range => Object.freeze({ kind:'text' as const,
-      paragraphId:range.paragraphId!, start:range.startOffset!, end:range.endOffset!, inserted }))
+    if (command.replacement === undefined) throw new TypeError('Missing Word replacement text');
+    const inserted = command.replacement.length;
+    return command.ranges.map(range => {
+      const {paragraphId, startOffset: start, endOffset: end} = range;
+      if (paragraphId === undefined || start === undefined || end === undefined) throw new TypeError('Incomplete Word replacement range');
+      return Object.freeze({ kind:'text' as const, paragraphId, start, end, inserted });
+    })
       .sort((a,b) => b.start-a.start);
   }
   if (!paragraphId || !ranges.has(kind) || kind === 'word.setRunFormat') return [];

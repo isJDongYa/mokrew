@@ -35,7 +35,9 @@ const pending = (props: Element | undefined) => props && (child(props,props.name
 function derived(node: Element, expected: string, paragraph: boolean) {
     if (!paragraph && !expected.includes('1')) return false;
     const raw = value(node,'val');
-    const {flags} = tableConditionalRegion(node)!;
+    const region = tableConditionalRegion(node);
+    if (!region) return false;
+    const {flags} = region;
     if (raw !== undefined && (node.name.namespaceUri !== OOXML_NAMESPACE.wordprocessingml || raw !== expected)) return false;
     const names = regionFlags.filter(key => value(node,key) !== undefined);
     if (names.length !== 0 && names.length !== keys.length) return false;
@@ -50,10 +52,10 @@ function selections(context: Context, table: Element) {
     const result = new Map<Element,Selection>();
     if (!parents.length) return result;
     const style = parents.reduceRight<ReturnType<typeof mergeTableStyle> | undefined>(
-        (base,node) => mergeTableStyle(base!,parseTableStyle(node)),undefined);
-    const resolved = mergeTableStyle(style!,style?.conditions.get('wholeTable'));
+        (base,node) => mergeTableStyle(base,parseTableStyle(node)),undefined);
+    const resolved = mergeTableStyle(style,style?.conditions.get('wholeTable'));
     const props = child(table,'tblPr');
-    const surface = mergeTableSurface(resolved.table,parseTableSurface(props!));
+    const surface = mergeTableSurface(resolved.table,parseTableSurface(props));
     const multi = context.partChanges.tableSettings?.officeSettings?.differentiateMultirowTableHeaders;
     const controls = new Map<Parameters<typeof tableRegionGrid>[0], Parameters<typeof tableRegionGrid>[0][]>();
     const {rows,rowGrids,columnCount,styledHeaders,look} = tableRegionGrid(table,child(table,'tblGrid'),resolved,surface,multi,controls);
@@ -104,7 +106,7 @@ function sync(context: Context, before: Map<Element,Selection>, table: Element, 
             if (!old) continue;
             if (!old.children.length && old.attributes.every(a=>a.name.namespaceUri===context.wordNamespace &&
                 (a.name.localName==='val' || regionFlags.includes(a.name.localName)))) {
-                removeNode(props!,old);
+                if (props) removeNode(props,old);
                 continue;
             }
         }

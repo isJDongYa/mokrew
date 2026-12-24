@@ -41,10 +41,10 @@ function directBoxRun(properties: OoxmlXmlElement | undefined, wordArt: boolean)
     const color = prop(pick(properties, word, 'color'), 'val');
     const explicit = (kind: string) => {
         const flag = pick(properties, word, kind);
-        return flag ? !['false', '0', 'off'].includes(prop(flag, 'val')!) : undefined;
+        return flag ? !['false', '0', 'off'].includes(prop(flag, 'val') ?? '') : undefined;
     };
     const layout=parseEastAsianLayout(pick(properties,word,'eastAsianLayout'));
-    return { ...(wordArt ? wordArtEffects(properties!) : {}), ...(layout?{eastAsianLayout:layout}:{}), ...(font && Number(font) > 0 ? { fontSize: Number(font) / 2 } : {}),
+    return { ...(wordArt && properties ? wordArtEffects(properties) : {}), ...(layout?{eastAsianLayout:layout}:{}), ...(font && Number(font) > 0 ? { fontSize: Number(font) / 2 } : {}),
         ...(fontFamily ? { fontFamily } : {}), ...(eastAsiaFont ? { eastAsiaFont } : {}),
         ...(/^[0-9a-f]{6}$/iu.test(color ?? '') ? { color: '#' + color } : {}),
         ...(pick(properties,word,'rtl') ? {rightToLeft:explicit('rtl')} : {}),
@@ -85,7 +85,7 @@ function wordStoryParagraph(paragraph: OoxmlXmlElement,insideRuby=false,readPict
             if (['br', 'cr'].includes(child.name.localName)) return '\n';
             return '';
         };
-        const format: RunProperties | ReturnType<typeof directBoxRun> = defaults ? styles!.run(properties, defaults.run) : directBoxRun(properties, wordArt);
+        const format: RunProperties | ReturnType<typeof directBoxRun> = defaults && styles ? styles.run(properties, defaults.run) : directBoxRun(properties, wordArt);
         if (ruby) Object.assign(format, {ruby});
         const result: BoxRun[] = [];
         let contents = '';
@@ -99,8 +99,8 @@ function wordStoryParagraph(paragraph: OoxmlXmlElement,insideRuby=false,readPict
         if (contents || !result.length) result.push({ text:contents, ...format });
         return result;
     });
-    return { runs, ...(defaults ? { directParagraphFormat,
-            ...(!runs.length ? { paragraphMark: styles!.run(pick(style,word,'rPr'),defaults.run) } : {}) } : {}),
+    return { runs, ...(defaults && styles ? { directParagraphFormat,
+            ...(!runs.length ? { paragraphMark: styles.run(pick(style,word,'rPr'),defaults.run) } : {}) } : {}),
         ...(Object.keys(paragraphFormat).length ? {paragraphFormat} : {}), ...(nativeId ? { nativeId } : {}), ...(alignment ? { alignment } : {}), text: runs.map(run => run.text).join('') };
 }
 
@@ -140,15 +140,15 @@ export function readWordTextBox(drawingElement: OoxmlXmlElement, theme: Record<s
     const surface = wsp(shape, 'spPr');
     const line = pick(surface, drawing, 'ln');
     const direction = prop(body, 'vert');
-    const rotatedLegacy = ['true', '1'].includes(prop(shape, 'normalEastAsianFlow')!);
+    const rotatedLegacy = ['true', '1'].includes(prop(shape, 'normalEastAsianFlow') ?? '');
     const paragraphs = children(contents, 'p').filter(node => namespace(node, word));
-    const editable = Boolean(initial && contents && !preset)
-        && childOoxmlElements(contents!).every(item => paragraphs.includes(item))
+    const editable = !!initial && !!contents && !preset
+        && childOoxmlElements(contents).every(item => paragraphs.includes(item))
         && paragraphs.every(paragraph => childOoxmlElements(paragraph).every(item => namespace(item, word)
             && (item.name.localName === 'pPr' || item.name.localName === 'r' && childOoxmlElements(item).every(child =>
                 namespace(child, word) && ['rPr', 't', 'tab', 'br', 'cr', 'noBreakHyphen', 'softHyphen','ruby'].includes(child.name.localName)))));
-    const simple = Boolean(initial && contents)
-        && childOoxmlElements(contents!).every(item => paragraphs.includes(item))
+    const simple = !!initial && !!contents
+        && childOoxmlElements(contents).every(item => paragraphs.includes(item))
         && paragraphs.every(paragraph => childOoxmlElements(paragraph).every(run => namespace(run, word)
             && run.name.localName === 'r' && childOoxmlElements(run).every(child => namespace(child, word) && ['t','tab','br','cr'].includes(child.name.localName))));
     // A box owns its own list counters, including when its overflow is
@@ -157,7 +157,7 @@ export function readWordTextBox(drawingElement: OoxmlXmlElement, theme: Record<s
     // Only an independent horizontal text box uses this paragraph layout.
     // Linked stories, rotated text and shape captions have their own flows.
     const independent = initial && !linked && prop(initial,'id') === undefined && !preset && !rotatedLegacy
-        && (direction ?? 'horz') === 'horz' && ['1','true'].includes(prop(wsp(shape,'cNvSpPr'),'txBox')!);
+        && (direction ?? 'horz') === 'horz' && ['1','true'].includes(prop(wsp(shape,'cNvSpPr'),'txBox') ?? '');
     const readParagraph = (p: OoxmlXmlElement) => {
         const parsed = wordStoryParagraph(p,false,readPicture,Boolean(preset),independent ? styles : undefined);
         const {numberingId,numberingLevel=0} = parsed.paragraphFormat ?? {};

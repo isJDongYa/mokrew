@@ -25,7 +25,8 @@ export function planSourceChange(model:WordBibliography, command:Record<string,u
     prior=original.corporateAuthor;
     next.corporateAuthor=value;
   }else if(key==='Last'||key==='First'||key==='Middle'){
-    const field=personKeys.get(key)!;
+    const field=personKeys.get(key);
+    if (!field) throw new Error('Unknown DOCX bibliography name component');
     prior=original.authors[authorIndex]?.[field];
     if(prior)itemAt(next.authors, authorIndex)[field]=value;
   }else if(properties.has(key)){

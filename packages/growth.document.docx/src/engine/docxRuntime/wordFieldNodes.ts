@@ -48,7 +48,8 @@ export function prepareWordFieldScans(nodes:WordFieldNode[], scans:WeakMap<WordF
   const flow:Sequence = {stack:[],scans};
   function finish() {
     for (const field of flow.stack) {
-      unclosed(scans.get(field.startParagraph)!,field);
+      const scan = scans.get(field.startParagraph);
+      if (scan) unclosed(scan, field);
     }
     flow.stack.length=0;
   }
@@ -148,8 +149,10 @@ export function scanWordParagraphFields(paragraph: WordFieldElement, includeElem
           if (deleted) current.preserveReason ??= 'field-deleted';
           current.boundaries.push(node);
           current.boundaryParagraphs.push(paragraph);
-          if (flow && current.startParagraph!==paragraph)
-            flow.scans.get(current.startParagraph)!.ordinals.set(node,ordinals.get(node)!);
+          if (flow && current.startParagraph !== paragraph) {
+            const ordinal = ordinals.get(node);
+            if (ordinal !== undefined) flow.scans.get(current.startParagraph)?.ordinals.set(node, ordinal);
+          }
         } else if (marker === 'end' && current) {
           stack.pop();
           if (!current.instructionParts.some(part => part.kind === 'complex' || wordFieldText(part).trim())) {
@@ -170,7 +173,8 @@ export function scanWordParagraphFields(paragraph: WordFieldElement, includeElem
             finished.preserveReason ??= 'field-cross-paragraph';
             first.fields.push(finished);
             first.completion.set(finished.begin,first.completion.size);
-            first.ordinals.set(node,ordinals.get(node)!);
+            const ordinal = ordinals.get(node);
+            if (ordinal !== undefined) first.ordinals.set(node, ordinal);
           } else {
             complex.push(finished);
             completion.set(finished.begin, completion.size);

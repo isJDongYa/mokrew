@@ -10,8 +10,9 @@ export function writeWordDatabaseCache(context: WordAstContext, command: WordCom
   const group = scanWordDatabaseFields(context.body)[command.ordinal];
   const declaration = group && readWordDatabaseInstruction(group.instruction);
   if (!declaration || group.locked || group.instruction !== command.instruction) throw new Error('The DOCX DATABASE field changed before refreshing');
-  if (group.table && ['bookmarkStart', 'bookmarkEnd', 'commentRangeStart', 'commentRangeEnd', 'sdt', 'drawing', 'object', 'fldChar']
-    .some(name => findOoxmlElements(group.table!, context.wordNamespace, name).length)) {
+  const priorTable = group.table;
+  if (priorTable && ['bookmarkStart', 'bookmarkEnd', 'commentRangeStart', 'commentRangeEnd', 'sdt', 'drawing', 'object', 'fldChar']
+    .some(name => findOoxmlElements(priorTable, context.wordNamespace, name).length)) {
     throw new Error('The old DOCX DATABASE result contains annotated or embedded material');
   }
   const values = command.rows;

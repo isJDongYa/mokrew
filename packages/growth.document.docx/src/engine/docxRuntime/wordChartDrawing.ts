@@ -141,10 +141,11 @@ function editTable(model:Table,main:string,request:TableChange) {
   const duplicate=(axis:Axis,kind:keyof typeof tableIds)=>{
     if (axis.extent<2) throw new Error('Not enough space to divide the table');
     const copy=cloneOoxmlNode(axis.node) as Element;
-    const next=tableAxis(copy,main,kind)!;
+    const next=tableAxis(copy,main,kind);
     const taken=new Set([...columns,...rows].map(e=>e.id));
     let id=1;
     while (taken.has(id)) id++;
+    if (!next) throw new Error('Missing DOCX chart marker');
     replace(next.marker,'val',id);
     const key=kind==='colId'?'w':'h';
     const extent=Math.floor(axis.extent/2);
@@ -277,7 +278,8 @@ function chartEquations(body:Element|undefined,drawing:string) {
 }
 
 function matchShape(member:Element,namespace:string,view:Projection,depth=0) {
-  const {drawing,shapes}=family(namespace),kind=local(member)!;
+  const {drawing,shapes}=family(namespace),kind=local(member);
+  if (!kind) throw new Error('Missing DOCX chart object kind');
   const spec=objectKinds.get(kind);
   if(!spec||depth>128||member.name.namespaceUri!==shapes)
     throw new Error('Unexpected DOCX chart drawing child');
@@ -404,7 +406,8 @@ export function editChartDrawing(root:Element,namespace:string,change:Change) {
     for(const {tag,x,y} of markers) {
       const marker=one(anchor,stride,tag);
       for(const [key,value] of [['x',x],['y',y]] as const) {
-        const target=one(marker,stride,key)!;
+        const target=one(marker,stride,key);
+        if (!target) throw new Error('Missing DOCX chart position');
         target.children=[{kind:'text',value:String(value)}];
       }
     }

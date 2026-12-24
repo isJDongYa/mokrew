@@ -41,7 +41,7 @@ export function replaceWordFileAttachment(entries:Archive,documentPart:string,co
     const object=target.object;
     const rel=object?.attributes.find((a:XmlAttribute)=>a.name.namespaceUri===base&&a.name.localName==='id');
     const link=rel && partRelationshipById(context.partChanges,documentPart,rel.value,false);
-    const path=link?.type===base+'/oleObject' && relationshipTargetById(context.partChanges,documentPart,rel!.value);
+    const path=rel && link?.type===base+'/oleObject' && relationshipTargetById(context.partChanges,documentPart,rel.value);
     const previous=path && entries.get(path);
     if(!object||object.name.namespaceUri!==OOXML_NAMESPACE.officeVml||!rel||!previous
         ||getOoxmlAttribute(object,undefined,'Type')?.toLowerCase()!=='embed'

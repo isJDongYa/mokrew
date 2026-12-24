@@ -129,7 +129,8 @@ export function pointExtensions(series:Element,key:string,chart:string):Response
       const reference=uid?map?.get(uid):undefined;
       if(ns===c16&&!reference)continue;
       if(ns===c15&&(!cell||! /^(?:'(?:[^']|'')+'|[^'!\s]+)!\$[A-Z]{1,3}\$[1-9]\d{0,6}$/iu.test(cell)))continue;
-      const target=cell?{cell}:reference!.binding;
+      if (!cell && !reference) continue;
+        const target=cell?{cell}:reference?.binding;
       const path=key+'/categoryFilterExceptions@'+source+'/'+(cell??uid);
       const signature=digest([entry,reference?.entry]);
       const host='categoryFilterException';
@@ -222,13 +223,14 @@ function restorePoint(series:Element,entry:Element,cell:string|undefined,mapped:
   const coordinate=cell&&sheetRange(cell);
   const offset=coordinate&&coordinate.sheet?.toLowerCase()===values.sheet.toLowerCase()?
     values.step?coordinate.start.row-values.start.row:coordinate.start.column-values.start.column:undefined;
-  const index=mapped??offset;
-  if(index===undefined||index<0||index>=values.count||labels.count!==values.count||
+  const candidate=mapped??offset;
+  if(candidate===undefined||candidate<0||candidate>=values.count||labels.count!==values.count||
     coordinate&&(values.step?coordinate.start.column!==values.start.column:coordinate.start.row!==values.start.row))
     throw new Error('Chart exception is outside the selected series');
+  const index=candidate;
   const indexText=String(index);
   function prepare({cache,start,step,sheet,kind,count}:ReturnType<typeof source>){
-    const raw=get(sheet,start.row+(step?index!:0),start.column+(step?0:index!));
+    const raw=get(sheet,start.row+(step?index:0),start.column+(step?0:index));
     if(kind==='num'?typeof raw!=='number'||!Number.isFinite(raw):typeof raw!=='string')
       throw new Error('Source cell has no compatible cached value');
     const expected=String(raw);
@@ -242,7 +244,7 @@ function restorePoint(series:Element,entry:Element,cell:string|undefined,mapped:
         const found=text(one(point,'v'));
         if(kind==='num'?Number(found)!==raw:found!==expected)throw new Error('Existing point differs from workbook');
       }
-      if(previous<index!&&pos>index!)before=point;
+      if(previous<index&&pos>index)before=point;
       previous=pos;
     }
     if(exists)return;
@@ -261,7 +263,7 @@ function restorePoint(series:Element,entry:Element,cell:string|undefined,mapped:
     data.set(key,{...prop,name:ooxmlName(prefix,key,ns)});
   }
   const label=data.get('dLbl');
-  const props=['invertIfNegative','marker','bubble3D','explosion','spPr'].flatMap(k=>data.has(k)?[data.get(k)!]:[]);
+  const props=['invertIfNegative','marker','bubble3D','explosion','spPr'].map(k=>data.get(k)).filter(node => node !== undefined);
   const next=(owner:Element,before:string[],node:Element)=>{
     const index=owner.children.findIndex(n=>n.kind==='element'&&n.name.namespaceUri===ns&&before.includes(keyName(n)));
     owner.children.splice(index<0?owner.children.length:index,0,node);

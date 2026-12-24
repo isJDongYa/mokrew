@@ -354,7 +354,7 @@ function phoneticGuide(context: WordAstContext, source: OoxmlXmlElement, props: 
     return;
   }
   const range=existing?undefined:split(context,source,start,end,{keepAnchors:true});
-  const base=existing?wordVisibleTextValue(existing.base):range!.selection.map(wordVisibleTextValue).join('');
+  const base=existing?wordVisibleTextValue(existing.base):range?.selection.map(wordVisibleTextValue).join('');
   const guide=typeof command.guide==='string'?command.guide.trim():'';
   if(!base || !guide || base.length>512 || guide.length>512 || /[\r\n\t]/u.test(base+guide)) {
     throw new TypeError('Select one piece of Word text and provide its phonetic guide');
@@ -362,16 +362,16 @@ function phoneticGuide(context: WordAstContext, source: OoxmlXmlElement, props: 
   const current=existing && directWordChild(existing.ruby,'rubyPr');
   const val=(key: string)=>current && getOoxmlAttribute(directWordChild(current,key),context.wordNamespace,'val');
   const half=(key: string,fallback: number)=>val(key)===undefined?fallback:Number(val(key))/2;
-  const language=Intl.getCanonicalLocales(command.language || val('lid') || 'zh-CN')[0];
+  const language=Intl.getCanonicalLocales(command.language || val('lid') || 'zh-CN')[0] ?? 'zh-CN';
   const alignment=command.alignment ?? val('rubyAlign') ?? 'center';
   if (alignment!=='center' && alignment!=='left' && alignment!=='right' && alignment!=='distributeLetter' &&
       alignment!=='distributeSpace' && alignment!=='rightVertical') throw new TypeError('Invalid ruby alignment');
   const run=createEditableRunNode(context,{text:base,ruby:{
     alignment,fontSize:command.fontSize ?? half('hps',8),
     raise:command.raise ?? half('hpsRaise',0),baseFontSize:command.baseFontSize ?? half('hpsBaseText',11),
-    language: language!,annotationRuns:[{text:guide}],baseRuns:[{text:base}],
+    language: language,annotationRuns:[{text:guide}],baseRuns:[{text:base}],
   }});
-  const ruby=directWordChild(run,'ruby')!;
+  const ruby=directWordChild(run,'ruby');
   if(existing){
     const rt=directWordChild(existing.ruby,'rt');
     const [annotation,extra]=rt?childOoxmlElements(rt):[];
@@ -384,14 +384,15 @@ function phoneticGuide(context: WordAstContext, source: OoxmlXmlElement, props: 
       if(command[field]===undefined)continue;
       const prop=directWordChild(current,key);
       if(!prop)throw new Error('注音属性不完整');
-      const value=getOoxmlAttribute(directWordChild(next!,key),context.wordNamespace,'val');
+      const value=getOoxmlAttribute(directWordChild(next,key),context.wordNamespace,'val');
       setOoxmlAttribute(prop,ooxmlName(context.wordPrefix,'val',context.wordNamespace),value);
     }
     target.children=[{kind:'text' as const,value:guide}];
     return;
   }
-  directWordChild(ruby,'rubyBase')!.children=range!.selection.filter(node=>node.kind==='element' && isWord(node,'r'));
-  source.children=[...(props?[props]:[]),...range!.before,run,...range!.after];
+  if (!ruby || !range) throw new Error('Invalid DOCX ruby edit target');
+  ensureWordChild(context, ruby, 'rubyBase').children=range.selection.filter(node=>node.kind==='element' && isWord(node,'r'));
+  source.children=[...(props?[props]:[]),...range.before,run,...range.after];
 }
 
 function dropCap(context: WordAstContext, source: OoxmlXmlElement, props: OoxmlXmlElement | undefined, command: WordCommand<'word.addDropCap'>) {
@@ -407,7 +408,7 @@ function dropCap(context: WordAstContext, source: OoxmlXmlElement, props: OoxmlX
   const existing = frameProps && directWordChild(frameProps,'framePr');
   if (existing) {
     const type=getOoxmlAttribute(existing,context.wordNamespace,'dropCap');
-    if (!['drop','margin'].includes(type!) || directWordChild(frameProps,'sectPr')
+    if (!['drop','margin'].includes(type ?? '') || directWordChild(frameProps,'sectPr')
       || childOoxmlElements(previous).some(node=>node!==frameProps && !plainRun(node))) {
       throw new Error('The preceding frame is not an editable drop cap');
     }
@@ -415,7 +416,7 @@ function dropCap(context: WordAstContext, source: OoxmlXmlElement, props: OoxmlX
     if (variant==='none') {
       const leading=directWordChild(frameProps,'pageBreakBefore');
       if (leading && !directWordChild(ensureWordChild(context,source,'pPr',0),'pageBreakBefore')) {
-        insertWordPropertyChild(context,directWordChild(source,'pPr')!,leading);
+        insertWordPropertyChild(context,ensureWordChild(context,source,'pPr',0),leading);
       }
       const initial=childOoxmlElements(previous).filter(plainRun);
       source.children.splice(directWordChild(source,'pPr')?1:0,0,...initial);
@@ -440,7 +441,7 @@ function dropCap(context: WordAstContext, source: OoxmlXmlElement, props: OoxmlX
     const style=props?cloneOoxmlNode(props):wordElement(context,'pPr');
     style.children=style.children.filter(node=>node.kind!=='element' || !isWord(node,'sectPr'));
     properties=ensureWordChild(context,style,'framePr');
-    for (const [name,value] of [['wrap','around'],['vAnchor','text']]) properties.attributes.push(wordAttribute(context,name!,value!));
+    for (const [name,value] of [['wrap','around'],['vAnchor','text']] as const) properties.attributes.push(wordAttribute(context,name,value));
     const pageBreak=props && directWordChild(props,'pageBreakBefore');
     if (pageBreak) removeNode(props,pageBreak);
     frame.children.push(style,...range.selection);
@@ -451,7 +452,7 @@ function dropCap(context: WordAstContext, source: OoxmlXmlElement, props: OoxmlX
     hAnchor:variant==='margin'?'page':'text'})) {
     setOoxmlAttribute(properties,ooxmlName(context.wordPrefix,name,context.wordNamespace),value);
   }
-  if (fontFamily!==undefined) for (const run of childOoxmlElements(frame!).filter(plainRun)) {
+  if (frame && fontFamily!==undefined) for (const run of childOoxmlElements(frame).filter(plainRun)) {
     patchRunProperties(context,ensureWordChild(context,run,'rPr',0),{fontFamily});
   }
 }
@@ -757,7 +758,7 @@ export function moveWordParagraphRange(context: WordAstContext, command: WordCom
   const suffix = splitWordChildrenAtOffset(context, runs(last), end);
   const selected = [prefix.after, ...paragraphs.slice(1, -1).map(runs), suffix.before];
   const props = (p: OoxmlXmlElement | undefined) => {
-    const property = directWordChild(p!, 'pPr');
+    const property = directWordChild(p, 'pPr');
     return property ? [cloneOoxmlNode(property)] : [];
   };
   if (!command.copy) {
@@ -873,10 +874,10 @@ export function checkParagraphRemoval(context: WordAstContext, paragraph: OoxmlX
   const parent = findParent(context.root, paragraph);
   if (parent && isWord(parent,'tc')) {
     const remaining = childOoxmlElements(parent).filter(node => node !== paragraph && !isWord(node,'tcPr'));
-    if (!remaining.length || isWord(remaining.at(-1)!,'tbl')) throw new Error('A DOCX table cell must retain its final paragraph');
+    if (!remaining.length || isWord(itemAt(remaining, remaining.length - 1),'tbl')) throw new Error('A DOCX table cell must retain its final paragraph');
   }
   const members = (name: string) => findOoxmlElements(paragraph, context.wordNamespace, name);
-  if (members('sdt').length || isWord(parent!, 'sdtContent'))
+  if (members('sdt').length || parent && isWord(parent, 'sdtContent'))
     throw new Error('Use the Word content control editor before deleting this paragraph');
   if (['commentReference','commentRangeStart','commentRangeEnd','permStart','permEnd'].some(name => members(name).length))
     throw new Error('Resolve the DOCX comment or permission range before deleting the paragraph');
@@ -960,7 +961,7 @@ export function writeWordTextSelectionEdit(context: WordAstContext, command:
     // below it. Retain the surviving mark's full properties in that case.
     const leadingBlank = !retained.some(node => node.kind === 'element' && (!plainRun(node) || wordVisibleTextLength(node)));
     const firstProps = leadingBlank ? lastProps : props ?? (lastSection && wordElement(context, 'pPr'));
-    if (lastSection && !leadingBlank) firstProps!.children.push(lastSection);
+    if (firstProps && lastSection && !leadingBlank) firstProps.children.push(lastSection);
     source.children = [...(firstProps ? [firstProps] : []), ...retained, ...appended];
     removeNode(context.root, next);
     return;

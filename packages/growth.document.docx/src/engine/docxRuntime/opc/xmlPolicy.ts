@@ -49,8 +49,9 @@ export function readDocxPackageModel(entries: OoxmlEntrySource, readPart?: (path
     if (path.toLowerCase().endsWith('.rels') !== (type === relationshipMime)) {
       throw new Error('Invalid DOCX relationship content type for ' + path);
     }
+    const retained = !type && path !== '[Content_Types].xml' ? entries.get(path) : undefined;
     return { path, contentType: type,
-      ...(!type && path !== '[Content_Types].xml' ? {retainedDigest:createHash('sha256').update(entries.get(path)!).digest('hex')} : {}) };
+      ...(retained ? {retainedDigest:createHash('sha256').update(retained).digest('hex')} : {}) };
   });
   for (const { sourcePart, relationshipPart, relationships } of model.relationshipSets) {
     if (sourcePart && (!entries.has(sourcePart) || sourcePart.toLowerCase().endsWith('.rels'))) {

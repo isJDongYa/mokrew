@@ -80,8 +80,8 @@ export function checkInspectionCopy(source:Source,cold:Source,clean:boolean){
       before.length!==after.length||after.some(item=>'initials' in item && item.initials || 'presence' in item && item.presence ||!/^Reviewer [1-9]\d*$/u.test(item.author??'')))throw incomplete();
   const aliases=new Map<string,string>();
   for(const [i,item] of before.entries()){
-    const id=item.author??'',name=itemAt(after, i).author!;
-    if(aliases.has(id)&&aliases.get(id)!==name)throw incomplete();
+    const id=item.author??'',name=itemAt(after, i).author;
+    if(name === undefined || aliases.has(id)&&aliases.get(id)!==name)throw incomplete();
     aliases.set(id,name);
   }
   if(new Set(aliases.values()).size!==aliases.size)throw incomplete();

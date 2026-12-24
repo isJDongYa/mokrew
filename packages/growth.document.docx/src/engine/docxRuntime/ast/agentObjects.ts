@@ -99,7 +99,7 @@ function summarizeChart({ id, drawingId, paragraphId, partPath, chart }: DocxAge
   return {
     id: drawingId ?? id, drawingId, paragraphId, partPath, title: excerpt(chart.title), format: chart.format,
     plotTypes: [...new Set(chart.plots.map(plot => plot.type))],
-    ...((chart.axes?.length ?? 0) ? {axes:chart.axes!.slice(0, 16).map(axis =>
+    ...(chart.axes?.length ? {axes:chart.axes.slice(0, 16).map(axis =>
       compact(axis,['id','type','position','crossesAxisId','labelOffset']))} : {}),
     seriesCount: chart.plots.reduce((total, plot) => total + plot.series.length, 0),
     workbook: compact(chart.workbook, ['kind', 'partPath', 'relationshipId']),
@@ -200,7 +200,8 @@ function readFields(word: DocxAgentObjectWord, id: string | undefined, offset: n
     const field = requireObject(fields, id, item => item.id, 'fields');
     const nested = page(field.nestedFieldIds ?? [], offset, limit);
     const segments = page(field.instructionSegments ?? [field.rawInstruction ?? field.instruction ?? ''], offset, limit);
-    const node = fieldDependencies(word).nodes.get(id)!;
+    const node = fieldDependencies(word).nodes.get(id);
+    if (!node) throw new Error('Missing DOCX field dependencies for ' + id);
     const reason=node.problem ?? (node.resultMismatch ? (field.instruction?.trimStart().startsWith('=') ? 'formula-result-mismatch' : 'bookmark-result-mismatch')
       : node.dirty ? (field.dirty ? 'field-marked-dirty' : 'upstream-field-dirty') : undefined);
     const dependencies = { sources: node.sources.map(item => ({ ...item })), dirty: node.dirty || !!node.resultMismatch,

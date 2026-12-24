@@ -194,7 +194,7 @@ export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: numb
         const geometryDetail = readWordShapeGeometry(geometry, box.width, box.height);
         const refs=shapeStyleReferences(item,geometry,theme,formats);
         const caption=namespaceUri===ns.wordprocessingShape && wordShapeTextNode(item)
-          ? shapeCaption(readWordTextBox(item as Parameters<typeof readWordTextBox>[0],theme,undefined,undefined)!,labelStyle) : undefined;
+          ? shapeCaption(readWordTextBox(item as Parameters<typeof readWordTextBox>[0],theme,undefined,undefined),labelStyle) : undefined;
         items.push({ kind:'shape', ...box, modelId, name:attr(identity,'name'), geometry:geometryName, ...(geometryDetail ? { geometryDetail } : {}),
           ...refs, fill:paint(geometry, theme) ?? refs.fill ?? paint(properties, theme), stroke:paint(line, theme) ?? refs.stroke,
           strokeWidth:number(attr(line, 'w')) || refs.strokeWidth || 0,

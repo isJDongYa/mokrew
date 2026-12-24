@@ -492,9 +492,9 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
     if (!found) throw new Error('Word paragraph was not found');
     const change = reparseWordChange(ast, command, found.paragraph.meta.nodeId, 'replace');
     if (command.kind === 'word.replaceTextAsRevision' && command.endParagraphId !== undefined) {
-      const start = findParagraphLocation(ast.word.blocks, command.paragraphId)!;
+      const start = findParagraphLocation(ast.word.blocks, command.paragraphId);
       const end = findParagraphLocation(ast.word.blocks, command.endParagraphId);
-      if (!end || end.container !== start.container || end.index < start.index) throw new Error('Word revision range no longer matches its paragraphs');
+      if (!start || !end || end.container !== start.container || end.index < start.index) throw new Error('Word revision range no longer matches its paragraphs');
       const blocks = start.container.slice(start.index, end.index + 1);
       if (!blocks.every(block => block.type === 'paragraph') || blocks.some(block=>block.contentControl)) throw new Error('修订选区不能跨表格或控件');
       const ids = blocks.map(block => block.meta.nodeId);
@@ -1153,9 +1153,10 @@ function editWordHeadingContents(ast: WordSessionSnapshot, command: WordCommand<
   }
   // Refresh only this label's SEQ fields in the same transaction as the table.
   // An ordinary TOC, other labels, and unrelated fields must keep their results.
-  const sequence = options.caption ? ast.word.fields.filter(field =>
+  const caption = options.caption?.toLowerCase();
+  const sequence = caption ? ast.word.fields.filter(field =>
     field.sourcePartPath === ast.container.documentPart && !field.locked && !excluded.has(field.paragraphId)
-    && /^SEQ\s+"?([^\s"]+)/iu.exec(field.instruction)?.[1]!.toLowerCase() === options.caption!.toLowerCase()) : [];
+    && /^SEQ\s+"?([^\s"]+)/iu.exec(field.instruction ?? '')?.[1]?.toLowerCase() === caption) : [];
   const sequenceWrites = sequence.length ? evaluateWordFieldResults(ast, { fieldIds: sequence.map(field => field.id) }).writes : [];
   const refreshed = new Map(sequenceWrites.map(write => [write.paragraphId + ':' + write.ordinal, write.result]));
   const results = new Map(sequence.map(field => [field.id, refreshed.get(field.paragraphId + ':' + field.ordinal)]));

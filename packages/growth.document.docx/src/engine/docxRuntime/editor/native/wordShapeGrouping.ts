@@ -137,7 +137,8 @@ function releasePicture(identity:Xml) {
 
 function frameSource(frame: FloatingShape, drawingPart: Xml, box: Rect, id: string, name: string, z: number, alternate?: Xml): Xml {
   const output = cloneOoxmlNode(frame.drawing as OoxmlXmlNode);
-  const anchor = children(output as Xml).find(node=>placement.has(node.name.namespaceUri) && node.name.localName==='anchor')!;
+  const anchor = children(output as Xml).find(node=>placement.has(node.name.namespaceUri) && node.name.localName==='anchor');
+  if (!anchor) throw new Error('缺少浮动对象锚点');
   const identity = childAt(anchor,'docPr');
   set(anchor,'relativeHeight',z);
   if (!alternate && drawingPart.name.namespaceUri===wpg) {
@@ -225,7 +226,8 @@ function eligible(context: Context, frame: FloatingShape): boolean {
 export function checkDrawingLocks(root: Xml, operations: string[]) {
   const pending=[root];
   while(pending.length) {
-    const item=pending.pop()!;
+    const item=pending.pop();
+    if (!item) break;
     if(['spLocks','picLocks','grpSpLocks','graphicFrameLocks','cxnSpLocks'].includes(item.name.localName)
         && operations.some(key=>boolean(attr(item,key)))) throw new Error('绘图成员已锁定，无法执行此操作');
     for(const nested of children(item))pending.push(nested);
@@ -259,10 +261,10 @@ function inCommonSpace(frames:FloatingShape[],command:Command) {
   const first=itemAt(frames, 0);
   if(frames.every(f=>f.coordinateSpace===first.coordinateSpace))return frames;
   const [baseX,baseY,wrap,behind]=first.coordinateSpace.split(':');
-  const origin=command[groupOrigins]?.get(attr(first.identity,'id')!);
+  const origin=command[groupOrigins]?.get(attr(first.identity,'id') ?? '');
   return frames.map(frame=>{
     const [x,y,mode,layer]=frame.coordinateSpace.split(':');
-    const current=command[groupOrigins]?.get(attr(frame.identity,'id')!);
+    const current=command[groupOrigins]?.get(attr(frame.identity,'id') ?? '');
     if(!origin||current?.section!==origin.section||wrap!==mode||behind!==layer||
         ![baseX,baseY,x,y].every(axis=>axis==='page'||axis==='margin'))
       throw new Error('请选择同一节中环绕、图层和定位方式可换算的浮动图形');
@@ -308,7 +310,8 @@ function transformChildren(parts:Xml[],command:Command) {
     const matching=parts.filter(part=>attr(leafIdentity(part),'id')===id);
     if (matching.length!==1) throw new Error('组内对象已更改，请重新选择');
     checkDrawingLocks(itemAt(matching, 0),['noSelect',command.operation?.endsWith('clockwise')?'noRot':'noMove']);
-    const transform=drawingTransform(itemAt(matching, 0))!;
+    const transform=drawingTransform(itemAt(matching, 0));
+    if (!transform) throw new Error('组内对象缺少几何尺寸');
     const [x,y]=point(transform,'off','x','y');
     const [width,height]=point(transform,'ext','cx','cy');
     if (![x,y,width,height].every(Number.isSafeInteger)||width<=0||height<=0) throw new Error('组内对象缺少几何尺寸');
@@ -401,7 +404,9 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
         set(identity,'id',attr(frame.identity,'id'));
         if (identity===pictureIdentity(node)) groupPicture(frame,node,identity);
       }
-      setBox(drawingTransform(node)!,{...frame.position,x:frame.position.x-left,y:frame.position.y-top});
+      const transform = drawingTransform(node);
+        if (!transform) throw new Error('组内对象缺少几何尺寸');
+        setBox(transform,{...frame.position,x:frame.position.x-left,y:frame.position.y-top});
       bindShapeNamespaces(node);
       return node;
     });
@@ -409,7 +414,7 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
       newNode(prefix,'cNvGrpSpPr',wpg),newNode(prefix,'grpSpPr',wpg,{},[transform]),...nested,
     ]);
     ensureNamespace(group,'a',namespace);
-    const output=frameSource(head,group,{x:left,y:top,width,height},groupId,'Group ' + groupId,members.at(-1)!.z);
+    const output=frameSource(head,group,{x:left,y:top,width,height},groupId,'Group ' + groupId,itemAt(members, members.length - 1).z);
     const parent=findParent(context.root,head.drawing as OoxmlXmlNode);
     if (!parent) throw new Error('无法定位组合的原生锚点');
     parent.children.splice(parent.children.indexOf(head.drawing as OoxmlXmlNode),1,output as OoxmlXmlNode);
@@ -418,7 +423,7 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
   }
   const group=find(command.drawingId ?? '');
   if (group.shape.name.namespaceUri!==wpg || group.shape.name.localName!=='wgp') throw new Error('请选择可以取消组合的图形组');
-  const transform=drawingTransform(group.shape)!;
+  const transform=drawingTransform(group.shape);
   const [innerX,innerY]=point(transform,'chOff','x','y');
   const [innerW,innerH]=point(transform,'chExt','cx','cy');
   const parts=groupParts(group.shape);
@@ -434,7 +439,8 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
   const baseLayer=Math.max(0,group.z-parts.length+1);
   const layers=parts.map((part,index)=>{
     const child=cloneOoxmlNode(part as OoxmlXmlNode);
-    const change=drawingTransform(child as Xml)!;
+    const change=drawingTransform(child as Xml);
+    if (!change) throw new Error('组内对象缺少几何尺寸');
     const [x,y]=point(change,'off','x','y');
     const [width,height]=point(change,'ext','cx','cy');
     if (![x,y,width,height].every(Number.isSafeInteger) || !(width>0 && height>0)) throw new Error('子图形缺少原生变换');

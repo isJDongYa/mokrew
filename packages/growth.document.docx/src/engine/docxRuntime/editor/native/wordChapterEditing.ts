@@ -17,8 +17,8 @@ export function moveWordChapter(context: WordAstContext, command: WordCommand<'w
   const source = at(command.sourceHeadingId), target = at(command.targetHeadingId);
   const blocks = childOoxmlElements(body);
   const start = blocks.indexOf(source), next = blocks.indexOf(target);
-  const sectionMark = (node: OoxmlXmlElement | undefined) => isWord(node!, 'p') && directWordChild(
-    directWordChild(node!, 'pPr')! ?? node, 'sectPr');
+  const sectionMark = (node: OoxmlXmlElement | undefined) => node && isWord(node, 'p') && directWordChild(
+    directWordChild(node, 'pPr') ?? node, 'sectPr');
   const first = blocks.slice(0, start).findLastIndex(sectionMark) + 1;
   const end = blocks.findIndex((block, index) => index >= start && (sectionMark(block) || isWord(block, 'sectPr')));
   const inlineSection = end >= 0 && sectionMark(blocks[end]);
@@ -40,7 +40,10 @@ export function moveWordChapter(context: WordAstContext, command: WordCommand<'w
   const rawIndex = (index: number) => blocks[index] ? body.children.indexOf(blocks[index]) : body.children.length;
   const startIndex = rawIndex(start), stopIndex = rawIndex(stop);
   const destination = blocks[insert];
-  if (inlineSection && (stop === limit || insert === limit)) removeNode(directWordChild(itemAt(blocks, end), 'pPr')!, inlineSection);
+  if (inlineSection && (stop === limit || insert === limit)) {
+    const properties = directWordChild(itemAt(blocks, end), 'pPr');
+    if (properties) removeNode(properties, inlineSection);
+  }
   const chapter = body.children.splice(startIndex, stopIndex - startIndex);
   body.children.splice(destination ? body.children.indexOf(destination) : body.children.length, 0, ...chapter);
   if (inlineSection && (stop === limit || insert === limit)) {

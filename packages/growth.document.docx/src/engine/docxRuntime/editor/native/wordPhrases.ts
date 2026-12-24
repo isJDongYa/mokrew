@@ -22,7 +22,7 @@ function compile(group: readonly Dictionary[]) {
     const result = parts.map(()=>'');
     let owner = 0, limit = parts[0]?.length ?? 0;
     for (let start=0; start<source.length;) {
-      const size = source.codePointAt(start)! > 0xffff ? 2 : 1;
+      const size = (source.codePointAt(start) ?? 0) > 0xffff ? 2 : 1;
       let end = Math.min(source.length,start+(longest.get(source.charAt(start)) ?? size));
       let text: string | undefined;
       while (end>=start+size) {

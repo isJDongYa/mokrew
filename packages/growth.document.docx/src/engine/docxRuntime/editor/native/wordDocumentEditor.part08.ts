@@ -5,7 +5,7 @@ import type {
 } from '../../wordTypes.js';
 import type {
   OoxmlDraftEntries, OoxmlEntrySource, OoxmlXmlAttribute, OoxmlXmlDocument, OoxmlXmlElement,
-  OoxmlXmlNode, OoxmlXmlParent,
+  OoxmlXmlNode,
 } from '@mokrew/document/opc/ooxml/index';
 import type { OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
 import { removeInkRecognition } from '../../wordInkRecognition.js';
@@ -145,7 +145,8 @@ export function writeLocalWordDiagram(partPath: string,context: WordAstContext,c
         if(!cache||!local(existing.dataPartPath)||!local(cache.drawingPart))
             throw new Error('不能替换外部图示的布局');
         const id=getOoxmlAttribute(descendantElementsByLocalName(existing.root,'dataModelExt')[0],undefined,'relId');
-        const parts=localDiagramParts(command.layout,command.items,id!,a,existing.size.width,existing.size.height);
+        if (!id) throw new Error('不能替换外部图示的布局');
+        const parts=localDiagramParts(command.layout,command.items,id,a,existing.size.width,existing.size.height);
         changes.write(existing.dataPartPath,{kind:'document',children:[parts.data]});
         changes.write(cache.drawingPart,{kind:'document',children:[parts.drawing]});
         return;
@@ -224,7 +225,8 @@ function updateWordDiagram(documentPartPath: string, context: WordAstContext, co
 function editWordDiagramLabels(root: OoxmlXmlElement, edits: WordCommand<'word.updateDiagram'>['nodes']) {
     const points = new Map<string,OoxmlXmlElement>();
     const list = directDrawingChild(root, 'ptLst');
-    for (const point of childOoxmlElements(list!, root.name.namespaceUri, 'pt')) {
+    if (!list) throw new Error('DOCX diagram has no points');
+    for (const point of childOoxmlElements(list, root.name.namespaceUri, 'pt')) {
         const id = getOoxmlAttribute(point, undefined, 'modelId');
         if (!id) continue;
         if (points.has(id)) throw new Error('DOCX diagram model id is not unique');
@@ -282,7 +284,7 @@ export function editWordDiagramTree(documentPartPath: string, context: WordAstCo
         if (command.nodeId === undefined && command.position === undefined) {
             appendWordProcessNode(root, cache.drawing as OoxmlXmlElement | undefined, command.text, undefined, nextDocumentGuid);
         } else {
-            if (!['child','before','after'].includes(command.position!) || typeof command.nodeId !== 'string'
+            if (!['child','before','after'].includes(command.position ?? '') || typeof command.nodeId !== 'string'
                 || typeof command.text !== 'string' || !command.text.trim()) throw new TypeError('Invalid SmartArt node insertion');
             const id = insertDiagramHierarchyNode(root, cache.drawing, size, command as Parameters<typeof insertDiagramHierarchyNode>[3], nextDocumentGuid);
             // Use the same native run and cache writer as a subsequent edit.
@@ -320,19 +322,22 @@ function writeWordDiagramCache(partChanges: WordPartChanges, documentPartPath: s
 }
 
 function refreshWordDiagramLabels(root: OoxmlXmlElement, drawing: OoxmlXmlElement) {
-    const visible = new Map(childOoxmlElements(directDrawingChild(root, 'ptLst')!).flatMap(point => {
+    const points = directDrawingChild(root, 'ptLst'), connections = directDrawingChild(root, 'cxnLst');
+    if (!points || !connections) return false;
+    const visible = new Map(childOoxmlElements(points).flatMap(point => {
         const type = getOoxmlAttribute(point, undefined, 'type');
         if (type && !['node', 'norm', 'asst'].includes(type)) return [];
         const id = getOoxmlAttribute(point, undefined, 'modelId');
         const label = directDrawingChild(point, 't');
-        const lines = childOoxmlElements(label!).filter(node => node.name.localName === 'p').map(paragraph =>
+        if (!label) return [];
+        const lines = childOoxmlElements(label).filter(node => node.name.localName === 'p').map(paragraph =>
             descendantElementsByLocalName(paragraph, 't').map(textContentInEngine).join(''));
         return id && lines.length ? [[id, lines]] : [];
     }));
     const targets = new Map<string,{source:string[];order:number}[]>();
-    for (const relation of childOoxmlElements(directDrawingChild(root, 'cxnLst')!)) {
+    for (const relation of childOoxmlElements(connections)) {
         if (getOoxmlAttribute(relation, undefined, 'type') !== 'presOf') continue;
-        const source = visible.get(getOoxmlAttribute(relation, undefined, 'srcId')!);
+        const source = visible.get(getOoxmlAttribute(relation, undefined, 'srcId') ?? '');
         const dest = getOoxmlAttribute(relation, undefined, 'destId');
         const order = Number(getOoxmlAttribute(relation, undefined, 'destOrd'));
         if (!source || !dest || !Number.isSafeInteger(order) || order < 0) continue;
@@ -358,18 +363,18 @@ function refreshWordDiagramLabels(root: OoxmlXmlElement, drawing: OoxmlXmlElemen
 function refreshDiagramLabel(body: OoxmlXmlElement, lines: string[]) {
     const paragraphs = childOoxmlElements(body).filter(node => node.name.localName === 'p');
     if (!paragraphs.length || !lines.length) return false;
-    const runs = (paragraph: OoxmlXmlElement | undefined) => childOoxmlElements(paragraph!).filter(node => node.name.localName === 'r');
-    const textNodes = (paragraph: OoxmlXmlElement) => runs(paragraph).map(run => directDrawingChild(run, 't')).filter(Boolean);
+    const runs = (paragraph: OoxmlXmlElement) => childOoxmlElements(paragraph).filter(node => node.name.localName === 'r');
+    const textNodes = (paragraph: OoxmlXmlElement) => runs(paragraph).map(run => directDrawingChild(run, 't')).filter(node => node !== undefined);
     if (paragraphs.some(p => childOoxmlElements(p).some(item => item.name.localName === 'fld'))) return false;
-    const last = paragraphs.at(-1)!;
+    const last = itemAt(paragraphs, paragraphs.length - 1);
     const name = (local: string) => ooxmlName(last.name.prefix, local, last.name.namespaceUri);
     for (const [i, line] of lines.entries()) {
         let paragraph = paragraphs[i];
         if (!paragraph) {
             const props = directDrawingChild(last, 'pPr');
             paragraph = ooxmlElement(name('p'), [], props ? [structuredClone(props)] : []);
-            const previous = paragraphs.at(-1);
-            body.children.splice(body.children.indexOf(previous!) + 1, 0, paragraph);
+            const previous = itemAt(paragraphs, paragraphs.length - 1);
+            body.children.splice(body.children.indexOf(previous) + 1, 0, paragraph);
             paragraphs.push(paragraph);
         }
         const nodes = textNodes(paragraph);
@@ -381,12 +386,12 @@ function refreshDiagramLabel(body: OoxmlXmlElement, lines: string[]) {
             paragraph.children.splice(end ? paragraph.children.indexOf(end) : paragraph.children.length, 0, run);
             continue;
         }
-        if ((nodes as OoxmlXmlParent[]).map(textContentInEngine).join('') === line) continue;
+        if (nodes.map(textContentInEngine).join('') === line) continue;
         const chars = Array.from(line);
         let at = 0;
         for (const [index, node] of nodes.entries()) {
-            const end = index === nodes.length - 1 ? chars.length : at + Array.from(textContentInEngine(node!)).length;
-            setElementText(node!, chars.slice(at, end).join(''));
+            const end = index === nodes.length - 1 ? chars.length : at + Array.from(textContentInEngine(node)).length;
+            setElementText(node, chars.slice(at, end).join(''));
             at = end;
         }
     }
@@ -478,7 +483,8 @@ function insertWordInk(entries: OoxmlDraftEntries, documentPartPath: string, con
     if (command.placement==='floating') {
         const {node}=wordNodes({wp:wordDrawingNamespace});
         drawing.children[0]=wordDrawingFrame(node,command,cx,cy,(itemAt(drawing.children, 0) as OoxmlXmlElement).children.slice(1) as Parameters<typeof wordDrawingFrame>[4]);
-        const anchor=requireParagraph(context,command.afterParagraphId!);
+        if (!command.afterParagraphId) throw new Error('Choose a paragraph to anchor the DOCX drawing');
+        const anchor=requireParagraph(context,command.afterParagraphId);
         anchor.children.push(wordElement(context,'r',[],[drawing]));
     } else {
         const paragraph = createParagraph(context, []);
@@ -515,9 +521,9 @@ function updateWordInk(entries: OoxmlDraftEntries, documentPartPath: string, con
         const {relationshipAttributes,strictRelationshipAttributes,word2010,wordprocessingDrawing,strictWordprocessingDrawing} = OOXML_NAMESPACE;
         if (!drawing || !activeWordElements(context).has(drawing) || !isWord(drawing,'drawing') ||
             ![word2010,wordprocessingDrawing,strictWordprocessingDrawing,context.wordNamespace].includes(target.contentPart.name.namespaceUri) ||
-            ![relationshipAttributes+'/customXml',strictRelationshipAttributes+'/customXml'].includes(rel?.type!) ||
-            ['true','1'].includes(getOoxmlAttribute(target.placement,'','locked')!) ||
-            descendantElementsByLocalName(target.contentPart,'cpLocks').some(n=>['true','1'].includes(getOoxmlAttribute(n,'','noSelect')!)))
+            ![relationshipAttributes+'/customXml',strictRelationshipAttributes+'/customXml'].includes(rel?.type ?? '') ||
+            ['true','1'].includes(getOoxmlAttribute(target.placement,'','locked') ?? '') ||
+            descendantElementsByLocalName(target.contentPart,'cpLocks').some(n=>['true','1'].includes(getOoxmlAttribute(n,'','noSelect') ?? '')))
             throw new Error('当前墨迹不可编辑');
         checkDrawingLocks(target.placement,['noSelect']);
         removeInkRecognition(root,command.removeRecognition);
@@ -1101,9 +1107,9 @@ function patchVmlTextBoxText(context: WordAstContext, textBox: OoxmlXmlElement, 
     // Only a single Word story is a text editing target.
     const children = childOoxmlElements(textBox);
     const [content] = children;
-    if (children.length !== 1 || content!.name.namespaceUri !== context.wordNamespace || content!.name.localName !== 'txbxContent')
+    if (children.length !== 1 || !content || content.name.namespaceUri !== context.wordNamespace || content.name.localName !== 'txbxContent')
         throw new Error('DOCX VML text box requires one w:txbxContent story');
-    const textNodes = descendantElementsByLocalName(content!, 't')
+    const textNodes = descendantElementsByLocalName(content, 't')
         .filter((element) => element.name.namespaceUri === context.wordNamespace);
     if (textNodes.length > 0) {
         setElementText(itemAt(textNodes, 0), text);
@@ -1111,7 +1117,7 @@ function patchVmlTextBoxText(context: WordAstContext, textBox: OoxmlXmlElement, 
             setElementText(node, '');
         return;
     }
-    content!.children.push(createParagraph(context, [{ text }]));
+    content.children.push(createParagraph(context, [{ text }]));
 }
 
 function patchVmlWrap(context: WordAstContext, shape: OoxmlXmlElement, wrap: 'none' | 'square' | 'tight' | 'through' | 'top-bottom'): void {
@@ -1214,7 +1220,8 @@ function replacePartRelationshipTarget(partChanges: WordPartChanges, sourcePartP
     const oldPartPath = relationshipTargetById(partChanges, sourcePartPath, relationshipId);
     const relationshipsPath = relationshipPartPath(sourcePartPath);
     const document = partChanges.read(relationshipsPath);
-    const relationship = descendantElementsByLocalName(document.children.find((node) => node.kind === 'element')!, 'Relationship').find((element) => getOoxmlAttribute(element, undefined, 'Id') === relationshipId);
+    const root = document.children.find((node) => node.kind === 'element');
+    const relationship = root && descendantElementsByLocalName(root, 'Relationship').find((element) => getOoxmlAttribute(element, undefined, 'Id') === relationshipId);
     if (!relationship)
         throw new Error(`DOCX relationship does not exist: ${relationshipId}`);
     setOoxmlAttribute(relationship, ooxmlName('', 'Target', ''), target);

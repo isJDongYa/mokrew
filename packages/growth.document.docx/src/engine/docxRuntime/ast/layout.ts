@@ -1,4 +1,5 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { isObject, itemAt, isList } from '@mokrew/contracts/field-values';
+import { finite, shape, text, choice } from '@mokrew/contracts/response-checks';
 import { wordPageFieldText } from '@mokrew/docx-shared/pagination';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { storySource } from './wordStories.js';
@@ -16,29 +17,42 @@ type LayoutBox = { top:number; right:number; bottom:number; left:number; notesHe
 
 // The paper reporter is allowed to supply geometry, never alternative text
 // or arbitrary object properties. Copy validated numbers into this snapshot.
-function pageMetrics(input:LayoutBox) {
-  const measure=(value:number)=>{
-    if (!Number.isFinite(value) || Math.abs(value)>1e9) throw new Error('Word 布局量值无效');
+function pageMetrics(input: LayoutBox | Record<string, unknown>) {
+  const measure=(value:unknown)=>{
+    if (!finite(value) || Math.abs(value)>1e9) throw new Error('Word 布局量值无效');
     return value;
   };
-  const name=(value:string)=>{
+  const name=(value:unknown)=>{
     if(typeof value!=='string'||value.length>512)throw new Error('Word 布局标识无效');
     return value;
   };
   if (!isList(input.decisions) || input.decisions.length>128 || !isList(input.objects) || input.objects.length>256)
     throw new Error('Word 布局记录无效');
-  return {top:measure(input.top),right:measure(input.right),bottom:measure(input.bottom),left:measure(input.left),
-    notesHeight:measure(input.notesHeight),bodyHeight:measure(input.bodyHeight),
-    decisions:input.decisions.map(r=>({reason:name(r.reason),nodeId:name(r.nodeId),column:measure(r.column),
-      available:measure(r.available),required:measure(r.required)})),
-    objects:input.objects.map(o=>({id:name(o.id),anchorParagraph:name(o.anchorParagraph),x:measure(o.x),y:measure(o.y),
-      width:measure(o.width),height:measure(o.height),behind:o.behind===true,z:measure(o.z),horizontal:name(o.horizontal),
-      vertical:name(o.vertical),locked:o.locked===true,wrap:name(o.wrap),displacement:measure(o.displacement)}))};
+  return {
+    top:measure(input.top), right:measure(input.right), bottom:measure(input.bottom), left:measure(input.left),
+    notesHeight:measure(input.notesHeight), bodyHeight:measure(input.bodyHeight),
+    decisions:input.decisions.map(r => {
+      if (!isObject(r)) throw new Error('Word 布局记录无效');
+      return { reason:name(r.reason), nodeId:name(r.nodeId), column:measure(r.column),
+        available:measure(r.available), required:measure(r.required) };
+    }),
+    objects:input.objects.map(o => {
+      if (!isObject(o)) throw new Error('Word 布局记录无效');
+      return { id:name(o.id), anchorParagraph:name(o.anchorParagraph), x:measure(o.x), y:measure(o.y),
+        width:measure(o.width), height:measure(o.height), behind:o.behind===true, z:measure(o.z),
+        horizontal:name(o.horizontal), vertical:name(o.vertical), locked:o.locked===true,
+        wrap:name(o.wrap), displacement:measure(o.displacement) };
+    }),
+  };
 }
 
 type Page = { blank?:boolean; sectionPage?: number; sectionPages?:number; metrics?: LayoutBox; label: string; sectionId?:string; storyType?:string; width?:number; height?:number; spans: Span[] };
 const clusters=new Intl.Segmenter(undefined,{granularity:'grapheme'});
 type Glyph = {start:number;end:number;family:string;declared:string;source:string;baseline:number;ascent:number;descent:number;advance:number};
+const glyph = shape<Glyph>({start:finite, end:finite, family:text, declared:text, source:text,
+  baseline:finite, ascent:finite, descent:finite, advance:finite});
+const pointData = shape<Point>({paragraphId:text, offset:finite});
+const storyType = choice('default','first','even');
 type Layout = { viewId?:string; profile:string; purpose:'display'|'print'; paperOverride:boolean; missingFonts:boolean; glyphs?:Glyph[]; key: string; complete:boolean; pages: Page[]; selection?: Range; environment: string; fingerprint: string; serial: number };
 type Publication = {key:string;serial:number;revision?:number;layout?:Layout;closed?:boolean;primary?:boolean};
 type Views = { byId:Map<string,Publication>; active:string; revision?:number };
@@ -67,9 +81,9 @@ export function latestDocxLayout(ast:DocxReadAst,viewId?:string,purpose?:'print'
 // Layout has no document text. Its only authority is the order and offsets of
 // rendered fragments. Dereference every fragment against the pinned AST on read.
 export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<string, unknown>) {
-  const pages = input.pages as Page[];
+  const pages = input.pages;
   const complete = input.complete!==false;
-  const selection = input.selection as Range | undefined;
+  const reported = input.selection;
   const environment = input.environment;
   const serial = Number(input.serial);
   const revision = typeof input.revision === 'number' && Number.isSafeInteger(input.revision) ? input.revision : undefined;
@@ -102,17 +116,24 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
   if (!pages.length || input.close===true) return publish();
   const profile=input.profile==='desktop'?'desktop':'standard';
   const purpose=input.purpose==='print'?'print':'display';
-  const bounded = (n: number) => Number.isSafeInteger(n) && n >= 0;
-  const valid = (p: Point) => p && typeof p.paragraphId === 'string' && bounded(p.offset);
-  if (selection && !(valid(selection.start) && valid(selection.end))) throw new Error('Word 选区位置无效');
+  const bounded = (n: unknown): n is number => finite(n) && Number.isSafeInteger(n) && n >= 0;
+  const valid = (p: unknown): p is Point => pointData(p) && bounded(p.offset);
+  let selection: Range | undefined;
+  if (reported) {
+    if (!isObject(reported) || !valid(reported.start) || !valid(reported.end)) throw new Error('Word 选区位置无效');
+    selection = { start: reported.start, end: reported.end, backward: !!reported.backward };
+  }
   const normalized:Page[] = pages.map(page => {
-    if (typeof page.label !== 'string' || !isList(page.spans)) throw new Error('Word 页面信息无效');
-    const dimensions = Number.isFinite(page.width) && Number.isFinite(page.height) && page.width!>0 && page.height!>0
+    if (!isObject(page) || typeof page.label !== 'string' || !isList(page.spans)) throw new Error('Word 页面信息无效');
+    if (page.metrics && !isObject(page.metrics)) throw new Error('Word 布局记录无效');
+    const dimensions = finite(page.width) && finite(page.height) && page.width>0 && page.height>0
       ? { width:page.width, height:page.height } : {};
-    if (page.storyType !== undefined && !['default','first','even'].includes(page.storyType))
+    if (page.storyType !== undefined && !storyType(page.storyType))
       throw new Error('Word 页眉页脚类型无效');
-    return { label: page.label, ...dimensions, ...(page.blank===true ? {blank:true}:{}), ...(page.metrics ? { metrics:pageMetrics(page.metrics) } : {}), ...(page.storyType ? {storyType:page.storyType} : {}), ...(typeof page.sectionId==='string' ? {sectionId:page.sectionId} : {}),
-      spans: page.spans.map(({ paragraphId, start, end, repeated }: Span) => {
+    return { label: page.label, ...dimensions, ...(page.blank===true ? {blank:true}:{}), ...(isObject(page.metrics) ? { metrics:pageMetrics(page.metrics) } : {}), ...(page.storyType ? {storyType:page.storyType} : {}), ...(typeof page.sectionId==='string' ? {sectionId:page.sectionId} : {}),
+      spans: page.spans.map(span => {
+      if (!isObject(span)) throw new Error('Word 分页片段无效');
+      const {paragraphId,start,end,repeated} = span;
       if (typeof paragraphId !== 'string' || !bounded(start) || end !== undefined && (!bounded(end) || end < start))
         throw new Error('Word 分页片段无效');
       return { paragraphId, start, end, repeated: repeated === true };
@@ -134,7 +155,8 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
     const text=findParagraphLocation(ast.word.blocks,selection.start.paragraphId)?.paragraph.text;
     const segments=text&&clusters.segment(text);
     let expected=selection.start.offset;
-    for (const g of input.glyphs as Glyph[]) {
+    for (const g of input.glyphs) {
+      if (!glyph(g)) continue;
       const cluster=segments&&g&&bounded(g.start)?segments.containing(g.start):undefined;
       if(!text||!g||!bounded(g.start)||!bounded(g.end)||g.start<expected||g.end<=g.start||g.end>selection.end.offset||g.end>text.length
         || !cluster||cluster.index!==g.start||cluster.segment.length!==g.end-g.start

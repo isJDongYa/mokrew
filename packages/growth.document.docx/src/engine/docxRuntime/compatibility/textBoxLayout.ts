@@ -32,10 +32,11 @@ function linkedSize(raw:string, extent:Element, inner:Element) {
             if (!/^\s*(?:visibility|mso-wrap-style|mso-(?:left|top)-percent|mso-position-(?:horizontal|vertical)(?:-relative)?|v-text-anchor)\s*:\s*[\w-]+\s*$/iu.test(token)) return;
             continue;
         }
-        const axis = size[2]!.toLowerCase()==='width' ? 'cx':'cy';
-        const factor = size[5]!.toLowerCase()==='pt' ? 12700 : 914400;
+        if (!size[2] || !size[3] || !size[5]) return;
+        const axis = size[2].toLowerCase()==='width' ? 'cx':'cy';
+        const factor = size[5].toLowerCase()==='pt' ? 12700 : 914400;
         const original = Number(attr(extent,axis));
-        if (axes.has(axis) || original!==Number(attr(inner,axis)) || !matches(size[3]!,factor,original)) return;
+        if (axes.has(axis) || original!==Number(attr(inner,axis)) || !matches(size[3],factor,original)) return;
         axes.add(axis);
         edits.push(()=>{
             const next = Number(attr(extent,axis));

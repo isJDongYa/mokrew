@@ -103,8 +103,10 @@ function pictureShape(entries: OoxmlDraftEntries,path: string,context: StoryCont
   context.root.children.push(paragraph);
   const info=itemAt(within(paragraph,'docPr'), 0);
   setOoxmlAttribute(info,raw('name'),'MokrewWatermarkPicture');
+  const drawingId = getOoxmlAttribute(info, '', 'id');
+  if (!drawingId) throw new Error('Missing DOCX watermark drawing id');
   patchWordImageProperties(entries,path,context,{
-    drawingId:getOoxmlAttribute(info,'','id')!, placement:'floating',wrap:'none',behindText:true,
+    drawingId, placement:'floating',wrap:'none',behindText:true,
   });
   const anchor=itemAt(within(paragraph,'anchor'), 0);
   for (const name of ['positionH','positionV']) {

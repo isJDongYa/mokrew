@@ -67,7 +67,10 @@ export class DocxPartStore extends Map<string, Uint8Array> {
     for (const name of this.keys()) {
       const handle=this.pending.get(name);
       if (handle)copy.setPending(name,handle);
-      else copy.set(name,super.get(name)!);
+      else {
+        const value = super.get(name);
+        if (value !== undefined) copy.set(name,value);
+      }
     }
     return copy;
   }

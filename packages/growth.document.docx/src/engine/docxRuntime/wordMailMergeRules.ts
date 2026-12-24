@@ -136,7 +136,10 @@ export function createWordMailMergeCursor(source: WordMailMergeSource | undefine
         if (instruction.switches.has('v')) return undefined;
         return (switchValue(instruction, 'b') ?? '') + data + (switchValue(instruction, 'f') ?? '');
       }
-      if (command === 'MERGEREC' && !args.length) return row() === undefined ? '' : row()! + 1;
+      if (command === 'MERGEREC' && !args.length) {
+        const current = row();
+        return current === undefined ? '' : current + 1;
+      }
       if (command === 'MERGESEQ' && !args.length) return sequence;
       if (command === 'NEXT' && !args.length) { position++; return ''; }
       if ((command === 'NEXTIF' || command === 'SKIPIF') && args.length === 3) {

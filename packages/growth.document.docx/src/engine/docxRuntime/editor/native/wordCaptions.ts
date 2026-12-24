@@ -42,8 +42,8 @@ export function writeWordCaptionReference(context: WordAstContext, command: Word
         // Wrap the actual SEQ, including both controls in a complex field. A mark
         // inside the cached result would disappear on the next field refresh.
         const controlRun = (control: OoxmlXmlElement) => {
-            const run = findParent(context.root, control)!;
-            if (!isWord(run, 'r') || run.children.some(node => node.kind === 'element' && node !== control && !isWord(node,'rPr')))
+            const run = findParent(context.root, control);
+            if (!run || !isWord(run, 'r') || run.children.some(node => node.kind === 'element' && node !== control && !isWord(node,'rPr')))
                 throw new Error('Cannot isolate the caption sequence control');
             return run;
         };

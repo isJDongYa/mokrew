@@ -62,15 +62,20 @@ export function compileDocxArchive(ast: DocxPackageSnapshot, resources: Readonly
   const entries = packageEntries(ast.xmlParts, resources, mode, false, ast.embeddedWorkbooks);
   if(mode==='full'){
     const source=ast.word as {contentControls?:readonly BindingControl[]}|undefined;
-    const part=(path:string)=>ast.xmlParts.find(item=>item.path===path)!;
+    const part=(path:string)=>ast.xmlParts.find(item=>item.path===path);
+    const requiredPart = (path: string) => {
+      const source = part(path);
+      if (!source) throw new Error('Missing DOCX binding part ' + path);
+      return source;
+    };
     // Full compilation can normalize declaration quotes and line endings,
     // even when the bound data did not change in the editor.
     refreshStoreChecksums(source?.contentControls,path=>{
       const bytes=entries.get(path),before=resources.get(path);
       return bytes && (!before||!Buffer.from(before).equals(bytes))?{bytes,before:part(path)}:undefined;
     },{
-      readPart:path=>createDocxXmlPartDraft(part(path)).tree,
-      write:(path,tree)=>entries.set(path,serializeDocxXmlTree({...part(path),tree})),
+      readPart:path=>createDocxXmlPartDraft(requiredPart(path)).tree,
+      write:(path,tree)=>entries.set(path,serializeDocxXmlTree({...requiredPart(path),tree})),
     });
   }
   for (const path of entries.keys()) if (!index.has(path)) entries.delete(path);

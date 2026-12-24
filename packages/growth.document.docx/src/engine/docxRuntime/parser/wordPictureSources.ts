@@ -121,7 +121,7 @@ function rasterInfo(info:Source,bytes?:Uint8Array):Source {
 // request for that image. Each AST snapshot owns its original archive view.
 function rasterPicture(preview:Source,resource:string,read:Package['pictureBytes']) {
   let inspected:Readonly<{preview:Readonly<Source>}>|undefined;
-  const details=()=>inspected??=Object.freeze({preview:Object.freeze(rasterInfo(preview,read?.(preview.partPath!)))});
+  const details=()=>inspected??=Object.freeze({preview:Object.freeze(rasterInfo(preview,preview.partPath ? read?.(preview.partPath) : undefined))});
   return {
     relationshipId:preview.relationshipId,
     get resourceId(){return details().preview.issue?'':resource},

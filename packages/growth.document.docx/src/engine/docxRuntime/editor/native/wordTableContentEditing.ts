@@ -101,7 +101,7 @@ export function writeWordTableContentEdit(context: WordAstContext, command: Word
         // an external end or a detached reference cannot travel with the row.
         assertSortableRows(rows);
         let headers = 0;
-        while (headers < rows.length && on(child(child(rows[headers], 'trPr'), 'tblHeader')!)) headers++;
+        while (headers < rows.length && on(child(child(rows[headers], 'trPr'), 'tblHeader'))) headers++;
         if (command.headers === 'first') headers = 1;
         if (command.headers === 'none') headers = 0;
         const keys = new Map(rows.map((row, index) => [row, itemAt(itemAt(cells, index), column).children.map(wordVisibleTextValue).join('\n')]));
@@ -192,8 +192,8 @@ function pasteTableIntoCells(context: WordAstContext, command: WordCommand<'word
     }
 }
 
-function on(element: OoxmlXmlElement) {
-    return !!element && !['false', 'off', '0'].includes(element.attributes.find(attribute => attribute.name.localName === 'val')?.value!);
+function on(element: OoxmlXmlElement | undefined) {
+    return !!element && !['false', 'off', '0'].includes(element.attributes.find(attribute => attribute.name.localName === 'val')?.value ?? '');
 }
 
 function requiredSeparator(separator: unknown) {
@@ -263,7 +263,7 @@ function paragraphRuns(paragraph: OoxmlXmlElement) {
 
 function paragraphWithRuns(context: WordAstContext, original: OoxmlXmlElement | undefined, runs: OoxmlXmlNode[], reuse?: ReturnType<typeof createParagraph>) {
     const paragraph = reuse ?? createParagraph(context, []);
-    const properties = directWordChild(original!, 'pPr');
+    const properties = directWordChild(original, 'pPr');
     paragraph.children = properties ? [structuredClone(properties), ...runs] : runs;
     return paragraph;
 }
@@ -305,9 +305,9 @@ function makeTable(context: WordAstContext, rows: OoxmlXmlElement[][]) {
 function dateKey(text: string) {
     const match = /^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/u.exec(text);
     if (!match) return NaN;
-    const [, year, month, day] = match.map(Number);
+    const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
     const date = new Date(0);
-    date.setUTCFullYear(year!, month! - 1, day);
+    date.setUTCFullYear(year, month - 1, day);
     return date.getUTCFullYear() === year && date.getUTCMonth() + 1 === month && date.getUTCDate() === day
         ? date.getTime() : NaN;
 }

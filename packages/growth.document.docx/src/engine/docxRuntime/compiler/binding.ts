@@ -28,7 +28,11 @@ export function compileBindingChanges(before: Document, candidate: Document, cha
     compiled = true;
     return { bytes: docxXmlPartBytes(part), before: prior, incremental: part };
   }, {
-    readPart: path => createDocxXmlPartDraft(parts.get(path)!).tree,
+    readPart(path) {
+      const part = parts.get(path);
+      if (!part) throw new Error('Missing DOCX binding part ' + path);
+      return createDocxXmlPartDraft(part).tree;
+    },
     write(path, tree) {
       parts.set(path, changedDocxXmlPart(path, tree));
       owners.push(path);

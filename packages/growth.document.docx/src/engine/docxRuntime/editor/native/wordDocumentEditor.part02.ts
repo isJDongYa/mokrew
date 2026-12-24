@@ -50,7 +50,7 @@ function pasteWordParagraphs(context: WordAstContext, entries: OoxmlDraftEntries
     // A section break belongs to the paragraph mark after the retained
     // suffix. It must stay on that mark even if paste creates several lines.
     const targets = [paragraph, ...removalTargets];
-    const endProps = directWordChild(targets.at(-1)!, 'pPr');
+    const endProps = directWordChild(targets.at(-1), 'pPr');
     const section = endProps && directWordChild(endProps, 'sectPr');
     if (command.paragraphs.length > 1 || removalTargets.length) targets.forEach(assertStableWordParagraphMark);
     if (removalTargets.length > 0) {
@@ -114,7 +114,7 @@ function pasteWordParagraphs(context: WordAstContext, entries: OoxmlDraftEntries
     if (section && (removalTargets.length || command.paragraphs.length > 1))
         removeNode(endProps, section);
     const tailFormat = command.paragraphs.length > 1 && endProps && command.afterRuns.length
-        && !command.paragraphs.at(-1)!.paragraphFormat ? cloneOoxmlNode(endProps) : undefined;
+        && !command.paragraphs.at(-1)?.paragraphFormat ? cloneOoxmlNode(endProps) : undefined;
     if (first.paragraphFormat)
         patchParagraphFormat(context, paragraph, first.paragraphFormat);
     let previous = paragraph;
@@ -275,9 +275,9 @@ function deleteWordBookmark(context: WordAstContext, bookmarkId: string, rename?
             return target?.name.toLowerCase()===previous?.toLowerCase()?target:undefined;
         };
         setOoxmlAttribute(itemAt(starts, 0),wordName(context,'name'),name);
-        for(const [kind,key] of [['hyperlink','anchor'],['fldSimple','instr']]) {
-            for(const element of findOoxmlElements(context.root,ns,kind!)) {
-                const value=getOoxmlAttribute(element,ns,key!);
+        for(const [kind,key] of [['hyperlink','anchor'],['fldSimple','instr']] as const) {
+            for(const element of findOoxmlElements(context.root,ns,kind)) {
+                const value=getOoxmlAttribute(element,ns,key);
                 if (!value) continue;
                 if (kind==='hyperlink' && element.attributes.some(a=>a.name.localName==='id' &&
                     ([OOXML_NAMESPACE.relationshipAttributes,OOXML_NAMESPACE.strictRelationshipAttributes] as readonly string[]).includes(a.name.namespaceUri))) continue;
@@ -286,7 +286,7 @@ function deleteWordBookmark(context: WordAstContext, bookmarkId: string, rename?
                     : reference(value);
                 if (!target) continue;
                 const next=value.slice(0,target.start)+name+value.slice(target.end);
-                if(next!==value) setOoxmlAttribute(element,wordName(context,key!),next);
+                if(next!==value) setOoxmlAttribute(element,wordName(context,key),next);
             }
         }
         for (const p of findOoxmlElements(context.root,ns,'p')) {
@@ -353,13 +353,13 @@ function updateCommentText(context: WordAstContext, comment: OoxmlXmlParent, tex
             if (isWord(run, 'pPr')) continue;
             if (isWord(run, 'bookmarkStart') || isWord(run, 'bookmarkEnd')) {
                 anchored = true;
-                lines.at(-1)!.push(run);
+                itemAt(lines, lines.length - 1).push(run);
                 continue;
             }
             if (!isWord(run, 'r')) unsafe();
             for (const node of childOoxmlElements(run)) {
                 if (isWord(node, 'rPr') || isWord(node, 'annotationRef')) continue;
-                if (isWord(node, 't')) lines.at(-1)!.push(node);
+                if (isWord(node, 't')) itemAt(lines, lines.length - 1).push(node);
                 else if (['br', 'cr', 'tab', 'softHyphen', 'noBreakHyphen'].some(name => isWord(node, name))) {
                     if (isWord(node, 'br') && (getOoxmlAttribute(node, context.wordNamespace, 'type') ?? 'textWrapping') !== 'textWrapping') unsafe();
                     boundary(wordVisibleTextValue(node));
@@ -516,7 +516,7 @@ function deleteWordComment(documentPartPath: string, context: WordAstContext, co
         visit(context.root, node => {
             if (node.name.namespaceUri === context.wordNamespace
                 && ['commentRangeStart', 'commentRangeEnd', 'commentReference'].includes(node.name.localName)
-                && deletedIds.has(getOoxmlAttribute(node, context.wordNamespace, 'id')!)) {
+                && deletedIds.has(getOoxmlAttribute(node, context.wordNamespace, 'id') ?? '')) {
                 throw new Error('A DOCX comment crosses the deleted table boundary');
             }
         });
@@ -633,7 +633,7 @@ function setWordCommentResolved(documentPartPath: string, context: WordAstContex
         const current = getOoxmlAttribute(extension, ns, 'done')?.toLowerCase();
         if (current !== undefined && !['1', '0', 'true', 'false', 'on', 'off'].includes(current))
             throw new Error('Invalid DOCX comment resolution state');
-        if (['1', 'true', 'on'].includes(current!) === resolved) continue;
+        if (['1', 'true', 'on'].includes(current ?? '') === resolved) continue;
         if (!extension) {
             const comment = comments.get(member);
             if (!comment) throw new Error('Missing DOCX comment');
@@ -647,7 +647,7 @@ function setWordCommentResolved(documentPartPath: string, context: WordAstContex
         setOoxmlAttribute(extension, ooxmlName(prefix, 'done', ns), resolved ? '1' : '0');
         changed = true;
     }
-    if (changed) parts.write(target!.partPath, target!.document);
+    if (changed && target) parts.write(target.partPath, target.document);
 }
 
 function validateWordCommentTextAndAuthor(text: string, author: string, initials: string | undefined, date: string | undefined): void {
@@ -965,7 +965,7 @@ function deleteWordCommentTaskMetadata(documentPartPath: string, parts: WordPart
     if (durableIds.size === 0)
         return;
     for (const retained of childOoxmlElements(commentsIds.root, OOXML_NAMESPACE.word2016Cid, 'commentId')) {
-        if (durableIds.has(normalizeDurableId(getOoxmlAttribute(retained, OOXML_NAMESPACE.word2016Cid, 'durableId'))!))
+        if (durableIds.has(normalizeDurableId(getOoxmlAttribute(retained, OOXML_NAMESPACE.word2016Cid, 'durableId')) ?? ''))
             throw new Error('Ambiguous DOCX comment durable identifier');
     }
     // Follow the relationship. A conventionally named unrelated part may
@@ -978,7 +978,7 @@ function deleteWordCommentTaskMetadata(documentPartPath: string, parts: WordPart
         if (!root) throw new Error('DOCX commentsExtensible root is missing');
         const retained = root.children.filter(node => node.kind !== 'element' || node.name.namespaceUri !== ns
             || node.name.localName !== 'commentExtensible'
-            || !durableIds.has(normalizeDurableId(getOoxmlAttribute(node, ns, 'durableId'))!));
+            || !durableIds.has(normalizeDurableId(getOoxmlAttribute(node, ns, 'durableId')) ?? ''));
         if (retained.length !== root.children.length) {
             root.children = retained;
             parts.write(extraPath, extra);

@@ -68,18 +68,18 @@ function parseTableBorders(element: OoxmlXmlElement | undefined) {
         ['insideH', 'insideHorizontal'],
         ['insideV', 'insideVertical'],
         ['tl2br','diagonalDown'], ['tr2bl','diagonalUp'],
-    ];
+    ] as const;
     const output: Record<string, import('../wordTypes.js').WordTableBorderEdit> = {};
     for (const [xmlName, propertyName] of entries) {
         const logical = xmlName === 'left' ? 'start' : xmlName === 'right' ? 'end' : undefined;
-        const border = (logical && directWordChild(element, logical)) || directWordChild(element, xmlName!);
+        const border = (logical && directWordChild(element, logical)) || directWordChild(element, xmlName);
         const style = wordAttribute(border, 'val');
         if (!border || !style)
             continue;
         const size = numberAttribute(border, 'sz');
         const space = numberAttribute(border, 'space');
         const color = ooxmlColor(wordAttribute(border, 'color'));
-        output[propertyName!] = {
+        output[propertyName] = {
             style,
             ...optional('color', color),
             ...wordSurfaceTheme(border, ['themeColor', 'themeTint', 'themeShade']),
@@ -139,12 +139,12 @@ function onOffElement(element: OoxmlXmlElement | undefined) {
     return value === undefined || wordBoolean(value, element.name.namespaceUri) === true;
 }
 
-function parseWordBody(body: OoxmlXmlElement | undefined, relationships: ReadonlyMap<string, Relationship>, context: ParseContext) {
+function parseWordBody(body: OoxmlXmlElement, relationships: ReadonlyMap<string, Relationship>, context: ParseContext) {
     const blocks: (WordParagraph | WordTable | WordDrawing | WordChunk)[] = [];
     const ranges: { section: OoxmlXmlElement | undefined; startBlockIndex: number; endBlockIndex: number }[] = [];
     let startBlockIndex = 0;
     let hasBodySectionProperties = false;
-    for (const node of body!.children) {
+    for (const node of body.children) {
         if (node.kind !== 'element')
             continue;
         blocks.push(...parseWordBlocks([node], relationships, context));
@@ -171,14 +171,14 @@ function parseWordBody(body: OoxmlXmlElement | undefined, relationships: Readonl
     let inheritedHeaders: PageStory[] = [];
     let inheritedFooters: PageStory[] = [];
     const sections = ranges.map(({ section, startBlockIndex: start, endBlockIndex: end }, index) => {
-        inheritedHeaders = mergeInheritedStoryReferences(inheritedHeaders, parseStoryReferences(section!, 'headerReference', relationships, context, index));
-        inheritedFooters = mergeInheritedStoryReferences(inheritedFooters, parseStoryReferences(section!, 'footerReference', relationships, context, index));
+        inheritedHeaders = mergeInheritedStoryReferences(inheritedHeaders, parseStoryReferences(section, 'headerReference', relationships, context, index));
+        inheritedFooters = mergeInheritedStoryReferences(inheritedFooters, parseStoryReferences(section, 'footerReference', relationships, context, index));
         const noteNumbering = parseWordNoteNumbering(section);
         return {
             id: `word:section:${index}`,
             startBlockIndex: start,
             endBlockIndex: end,
-            pageLayout: parsePageLayout(section!, relationships, context),
+            pageLayout: parsePageLayout(section, relationships, context),
             differentFirstPage: wordToggleEnabled(directWordChild(section, 'titlePg')),
             headers: inheritedHeaders,
             footers: inheritedFooters,
@@ -203,7 +203,7 @@ function mergeInheritedStoryReferences(inherited: PageStory[], explicit: StoryRe
     });
 }
 
-function parseStoryReferences(section: OoxmlXmlElement, localName: string, relationships: ReadonlyMap<string, Relationship>, context: ParseContext, index: number) {
+function parseStoryReferences(section: OoxmlXmlElement | undefined, localName: string, relationships: ReadonlyMap<string, Relationship>, context: ParseContext, index: number) {
     if (!section) return [];
     const ns = section.name.namespaceUri;
     const rel = ns === OOXML_NAMESPACE.strictWordprocessingml
@@ -410,7 +410,7 @@ function parseComments(pkg: OfficePackage, relationships: ReadonlyMap<string, Re
             ...optional('referenceOffset', range?.reference?.offset),
             ...optional('commentParagraphId', paragraphId),
             ...optional('replyToCommentId', replyToCommentId),
-            ...(['1', 'true', 'on'].includes(getOoxmlAttribute(extension, OOXML_NAMESPACE.word2012, 'done')?.toLowerCase()!) ? {resolved: true} : {}),
+            ...(['1', 'true', 'on'].includes(getOoxmlAttribute(extension, OOXML_NAMESPACE.word2012, 'done')?.toLowerCase() ?? '') ? {resolved: true} : {}),
             ...optional('durableId', durableId),
             ...optional('dateUtc', getOoxmlAttribute(extra, OOXML_NAMESPACE.word2018Cid, 'dateUtc')),
             ...(extra ? {extensiblePartPath: extraPart} : {}),
@@ -419,11 +419,11 @@ function parseComments(pkg: OfficePackage, relationships: ReadonlyMap<string, Re
     });
 }
 
-function parseCommentTasks(pkg: unknown, relationships: ReadonlyMap<string, Relationship>, comments: (ReturnType<typeof parseComments>[number] & {taskIds?:string[]})[], context: ParseContext) {
-    const part = relatedPart(relationships, '/documenttasks', pkg as OfficePackage, 'word/tasks.xml');
+function parseCommentTasks(pkg: OfficePackage, relationships: ReadonlyMap<string, Relationship>, comments: (ReturnType<typeof parseComments>[number] & {taskIds?:string[]})[], context: ParseContext) {
+    const part = relatedPart(relationships, '/documenttasks', pkg, 'word/tasks.xml');
     if (!part)
         return [];
-    const root = rootElement(parsePart(pkg as OfficePackage, part, context.schemaFamilies), 'Tasks');
+    const root = rootElement(parsePart(pkg, part, context.schemaFamilies), 'Tasks');
     const commentByDurableId = new Map(comments.flatMap((comment) => (comment.durableId ? [[comment.durableId, comment]] : [])));
     const tasks = childOoxmlElements(root).flatMap((task) => {
         if (task.name.localName !== 'Task')
@@ -618,7 +618,7 @@ function boundedInteger(value: string | undefined, minimum: number, maximum: num
     if (value === undefined || !/^-?\d+$/u.test(value))
         return undefined;
     const parsed = Number(value);
-    return (Number.isSafeInteger(parsed) && parsed >= minimum && parsed <= maximum ? parsed : undefined)!;
+    return (Number.isSafeInteger(parsed) && parsed >= minimum && parsed <= maximum ? parsed : undefined);
 }
 
 function parseNotes(story: StoryPart | undefined, context: ParseContext, elementName: string) {
@@ -775,7 +775,7 @@ export function readContentControl(element: OoxmlXmlParent,
             ...optional('category', wordAttribute(directWordChild(buildingBlock, 'docPartCategory'), 'val')),
             unique: Boolean(directWordChild(buildingBlock, 'docPartUnique') && wordToggleEnabled(directWordChild(buildingBlock, 'docPartUnique'))),
         } } : {}),
-        ...(['rich-text', 'picture', 'group'].includes(type!) && content ? { valueAst: wordInfrastructureAst(content) } : {}),
+        ...(['rich-text', 'picture', 'group'].includes(type ?? '') && content ? { valueAst: wordInfrastructureAst(content) } : {}),
         ...optional('placeholderDocumentPart', wordAttribute(directWordChild(directWordChild(properties, 'placeholder'), 'docPart'), 'val')),
         ...(rawBinding ? {
             dataBinding: {
@@ -841,11 +841,11 @@ function contentControlType(properties: OoxmlXmlElement | undefined) {
         ['equation', 'equation'],
         ['repeatingSection', 'repeating-section'],
         ['repeatingSectionItem', 'repeating-section-item'],
-    ];
+    ] as const;
     for (const [elementName, type] of types) {
         const ns = elementName === 'checkbox' ? OOXML_NAMESPACE.word2010
-            : elementName!.startsWith('repeating') ? OOXML_NAMESPACE.word2012 : properties?.name.namespaceUri;
-        if (officeChild(properties, ns!, elementName!))
+            : elementName.startsWith('repeating') ? OOXML_NAMESPACE.word2012 : properties?.name.namespaceUri;
+        if (ns && officeChild(properties, ns, elementName))
             return type;
     }
     return 'rich-text';
@@ -942,8 +942,11 @@ function registerFields(paragraph: OoxmlXmlElement, paragraphId: string, context
     for (const node of scanned.hiddenText) context.hiddenFieldText.add(node);
     for (const issue of scanned.issues) context.fieldDiagnostics.push({ sourcePartPath, paragraphId, ...issue });
     const idOf = (source: ScannedField) => {
-        if (!context.fieldSourceIds.has(source)) context.fieldSourceIds.set(source, 'word:field:' + context.fieldIndex++);
-        return context.fieldSourceIds.get(source)!;
+        const known = context.fieldSourceIds.get(source);
+        if (known !== undefined) return known;
+        const id = 'word:field:' + context.fieldIndex++;
+        context.fieldSourceIds.set(source, id);
+        return id;
     };
     const instructions = new Map<string,string>();
     // A child instruction in a later paragraph has not received its visible
@@ -958,7 +961,7 @@ function registerFields(paragraph: OoxmlXmlElement, paragraphId: string, context
             ? source.instructionParts.map((part) => part.kind === 'complex' ? { fieldId: idOf(part) } : wordFieldText(part))
             : undefined;
         const rawInstruction = source.kind === 'simple' ? wordFieldValue(anchor, 'instr') ?? ''
-            : segments!.filter((part) => typeof part === 'string').join('');
+            : (segments ?? []).filter((part) => typeof part === 'string').join('');
         const instruction = rawInstruction.trim();
         const containsFields = segments?.some((part) => typeof part !== 'string') === true;
         const code = containsFields && source.kind==='complex'
@@ -1000,7 +1003,7 @@ function registerFields(paragraph: OoxmlXmlElement, paragraphId: string, context
             Object.assign(field, { boundaries: source.boundaries.map((element) => ({
                 kind: wordFieldValue(element, 'fldCharType'), ordinal: scanned.ordinals.get(element),
                 ...optional('sourceSpan', context.sourceNodes.get(element)?.span),
-            })), nestedFieldIds: segments.filter((part) => typeof part !== 'string').map(({ fieldId }) => fieldId),
+            })), nestedFieldIds: (segments ?? []).filter((part) => typeof part !== 'string').map(({ fieldId }) => fieldId),
                 ...(segments.length>1 || containsFields ? { instructionSegments: segments } : {}),
                 ...(source.hiddenByParent ? { hiddenByParent: true } : {}),
                 ...optional('legacyForm', legacyForm),
@@ -1092,7 +1095,7 @@ function parseParagraphProperties(node: OoxmlXmlElement | undefined) {
     const alignmentValue = wordAttribute(directWordChild(node, 'jc'), 'val');
     const alignment = alignmentValue === 'both'
         ? 'justify'
-        : ['left', 'center', 'right', 'start', 'end', 'distribute'].includes(alignmentValue!)
+        : ['left', 'center', 'right', 'start', 'end', 'distribute'].includes(alignmentValue ?? '')
             ? alignmentValue
             : undefined;
     const spacing = directWordChild(node, 'spacing');
@@ -1118,7 +1121,7 @@ function parseParagraphProperties(node: OoxmlXmlElement | undefined) {
     const keepWords = onOffValue(directWordChild(node, 'wordWrap'));
     const frame = directWordChild(node, 'framePr');
     const drop = wordAttribute(frame, 'dropCap');
-    const dropCap = ['drop','margin'].includes(drop!) ? {
+    const dropCap = ['drop','margin'].includes(drop ?? '') ? {
         variant: drop, lines: numberAttribute(frame,'lines') || 1, spacing: twipPoints(wordAttribute(frame,'hSpace')) || 0,
     } : undefined;
     const collapsed = officeChild(node, OOXML_NAMESPACE.word2012, 'collapsed');

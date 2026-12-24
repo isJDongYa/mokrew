@@ -321,7 +321,7 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
             insertBodyBlock(context, command.afterParagraphId, table, command.position === 'before');
         } else {
             if (!isWord(parent, 'tc')) throw new Error('Select a DOCX body or cell paragraph to insert a table');
-            for (let owner = parent; owner && owner !== context.body; owner = findParent(context.root, owner)!) {
+            for (let owner: OoxmlXmlElement | undefined = parent; owner && owner !== context.body; owner = findParent(context.root, owner)) {
                 if (isWord(owner, 'sdt')) assertWordContentControlEditable(owner);
             }
             const at = parent.children.indexOf(paragraph) + Number(command.position !== 'before');
@@ -332,13 +332,13 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
     }
     else if (command.kind === 'word.setTableProperties') {
         const table = requireTable(context, command.tableId);
-        setWordTableProperties(context, table, command.properties, trackChanges, { author: command.revisionAuthor, date: command.revisionDate! });
+        setWordTableProperties(context, table, command.properties, trackChanges, { author: command.revisionAuthor, date: command.revisionDate });
         if (!trackChanges) ensureTableStyleBands(context, table, command.properties.look);
     }
     else if (command.kind === 'word.setTableRowProperties') {
         const table = requireTable(context, command.tableId);
         const row = editableTableMember(table, 'row', command.rowId);
-        setWordTableRowProperties(context, table, row, command.properties, trackChanges, { author: command.revisionAuthor, date: command.revisionDate! });
+        setWordTableRowProperties(context, table, row, command.properties, trackChanges, { author: command.revisionAuthor, date: command.revisionDate });
     }
     else if (command.kind === 'word.patchTableCellBorders') {
         if (trackChanges) throw new Error('Turn off tracking before drawing Word table borders');
@@ -894,7 +894,7 @@ function insertWordContentControl(entries: OoxmlDraftEntries, documentPart: stri
         if (!target || !entries.has(target)) throw new Error('DOCX glossary is missing');
         const source = context.partChanges.inspect(target);
         const entry = findOoxmlElements(source, context.wordNamespace, 'docPart').find(item => {
-            const name = directWordChild(directWordChild(item, 'docPartPr')!, 'name');
+            const name = directWordChild(directWordChild(item, 'docPartPr'), 'name');
             return getOoxmlAttribute(name, context.wordNamespace, 'val') === command.glossaryName;
         });
         const blocks = childOoxmlElements(entry && directWordChild(entry, 'docPartBody') || { children: [] });
@@ -907,7 +907,7 @@ function insertWordContentControl(entries: OoxmlDraftEntries, documentPart: stri
             paragraph.children = block.children.map(cloneOoxmlNode);
             return paragraph;
         });
-        const entryProperties = directWordChild(entry!, 'docPartPr');
+        const entryProperties = directWordChild(entry, 'docPartPr');
         const category = entryProperties && directWordChild(entryProperties, 'category');
         const categoryValue = getOoxmlAttribute(category && directWordChild(category, 'name'), context.wordNamespace, 'val');
         const gallery = getOoxmlAttribute(category && directWordChild(category, 'gallery'), context.wordNamespace, 'val');
@@ -1045,17 +1045,18 @@ function unwrapWordControl(context: WordAstContext,command: WordCommand<'word.re
     const target=openWordContentControl(context,command.contentControlId);
     const {sdt,root}=target, parent=findParent(root,sdt);
     const controls=directWordChildrenInEngine(sdt,'sdtContent');
-    const properties=directWordChild(sdt,'sdtPr')!;
+    const properties=directWordChild(sdt,'sdtPr');
     const owner=getOoxmlAttribute(directWordChild(properties,'id'),undefined,'val');
     const lock=getOoxmlAttribute(directWordChild(properties,'lock'),undefined,'val');
-    if (!parent || controls.length!==1 || !owner || ['sdtLocked','sdtContentLocked'].includes(lock!))
+    if (!parent || controls.length!==1 || !owner || ['sdtLocked','sdtContentLocked'].includes(lock ?? ''))
         throw new Error('Cannot remove this content control');
     // Move actual child nodes, including nested controls and their local
     // namespace declarations. Unwrapping does not flatten the displayed text.
     const index=parent.children.indexOf(sdt);
-    const children=itemAt(controls, 0).children;
+    const control = itemAt(controls, 0);
+    const children = control.children;
     for (const node of children) if (node.kind==='element') {
-        for (const wrapper of [controls[0],sdt]) for (const attribute of wrapper!.attributes) {
+        for (const wrapper of [control,sdt]) for (const attribute of wrapper.attributes) {
             if ((attribute.name.prefix==='xmlns'||attribute.name.localName==='xmlns')
                 && !node.attributes.some(a=>a.name.prefix===attribute.name.prefix && a.name.localName===attribute.name.localName))
                 node.attributes.push(cloneOoxmlNode(attribute));
@@ -1072,16 +1073,17 @@ function unwrapWordControl(context: WordAstContext,command: WordCommand<'word.re
 
 // CT_SdtPr starts with rPr, alias, tag, id, lock. Insert just the new
 // property, leaving authored siblings and extension nodes in place.
-function controlPropertyIndex(properties: OoxmlXmlElement | undefined, name: string) {
+function controlPropertyIndex(properties: OoxmlXmlElement, name: string) {
     const order = ['rPr', 'alias', 'tag', 'id', 'lock'];
     const before = order.slice(0, order.indexOf(name));
-    return properties!.children.findLastIndex(node => node.kind === 'element'
+    return properties.children.findLastIndex(node => node.kind === 'element'
         && before.some(key => isWord(node,key))) + 1;
 }
 
 function updateWordContentControlOptions(entries: OoxmlDraftEntries, pkg: OfficePackage, context: WordAstContext, command: WordCommand<'word.updateContentControlOptions'>) {
     const target = openWordContentControl(context, command.contentControlId);
-    const properties = directWordChild(target.sdt, 'sdtPr')!;
+    const properties = directWordChild(target.sdt, 'sdtPr');
+    if (!properties) throw new Error('DOCX content control properties are missing');
     if ((['contentLocked','controlLocked','title','tag'] as const).some(key=>command[key]!==undefined)) {
         const unique=(name: string)=>{
             const nodes=directWordChildrenInEngine(properties,name);
@@ -1096,9 +1098,9 @@ function updateWordContentControlOptions(entries: OoxmlDraftEntries, pkg: Office
         if(command.tag!==undefined)set('tag',command.tag,unique('tag'));
         if(command.contentLocked!==undefined || command.controlLocked!==undefined){
             const lock=unique('lock');
-            const current=getOoxmlAttribute(lock,context.wordNamespace,'val')!;
-            const fixed=command.controlLocked??['sdtLocked','sdtContentLocked'].includes(current);
-            const sealed=command.contentLocked??['contentLocked','sdtContentLocked'].includes(current);
+            const current=getOoxmlAttribute(lock,context.wordNamespace,'val');
+            const fixed=command.controlLocked??['sdtLocked','sdtContentLocked'].includes(current ?? '');
+            const sealed=command.contentLocked??['contentLocked','sdtContentLocked'].includes(current ?? '');
             const unlock=!fixed && !sealed;
             const removable=lock && !lock.children.length && lock.attributes.every(({name}) =>
                 name.namespaceUri===context.wordNamespace && name.localName==='val');
@@ -1132,13 +1134,13 @@ function setWordContentControlBinding(entries: OoxmlDraftEntries, pkg: OfficePac
     }
     const target = openWordContentControl(context, contentControlId);
     assertWordContentControlEditable(target.sdt);
-    const properties = directWordChild(target.sdt, 'sdtPr')!;
+    const properties = directWordChild(target.sdt, 'sdtPr');
     const stores = parseWordCustomXmlStores(pkg, context.partChanges.read);
     const resolved = resolveWordCustomXmlBinding(stores, { storeItemId, xpath, prefixMappings });
     const selection = resolved?.selections[0];
-    if (!selection || resolved.selections.length !== 1 || selection.kind === 'element'
+    if (!selection || !resolved.store.storeItemId || resolved.selections.length !== 1 || selection.kind === 'element'
         && childOoxmlElements(selection.element).length) throw new Error('Choose a single simple-content DOCX XML target at ' + xpath.trim());
-    if (!['plain-text', 'date', 'checkbox', 'dropdown', 'combo-box'].includes(wordContentControlType(properties))) {
+    if (!properties || !['plain-text', 'date', 'checkbox', 'dropdown', 'combo-box'].includes(wordContentControlType(properties))) {
         throw new Error('This DOCX content control does not support a simple data binding');
     }
     let binding = wordControlBinding(properties);
@@ -1149,7 +1151,7 @@ function setWordContentControlBinding(entries: OoxmlDraftEntries, pkg: OfficePac
         const position = properties.children.findIndex(node => node.kind === 'element' && afterBinding.has(node.name.localName));
         properties.children.splice(position < 0 ? properties.children.length : position, 0, binding);
     }
-    if (getOoxmlAttribute(binding,context.wordNamespace,'storeItemID')?.toUpperCase()!==resolved.store.storeItemId!.toUpperCase()) {
+    if (getOoxmlAttribute(binding,context.wordNamespace,'storeItemID')?.toUpperCase()!==resolved.store.storeItemId.toUpperCase()) {
         const old=binding.attributes.find(a=>a.name.namespaceUri===bindingChecksumNamespace && a.name.localName==='storeItemChecksum');
         if(old)setOoxmlAttribute(binding,old.name,undefined);
     }
@@ -1181,14 +1183,15 @@ function updateWordContentControl(entries: OoxmlDraftEntries, pkg: ReturnType<ty
             throw new Error('Select a text or date control');
         const prompt=validateControlPrompt(command.newPlaceholder);
         const marker=directWordChild(properties,'showingPlcHdr');
+        const controlContent = directWordChild(target.sdt, 'sdtContent');
         const empty=marker && ['1','true','on'].includes(getOoxmlAttribute(marker,undefined,'val') ?? '1')
-            || !wordVisibleTextValue(directWordChild(target.sdt,'sdtContent')!);
+            || !controlContent || !wordVisibleTextValue(controlContent);
         if (!contentControlPlaceholder(entries,pkg,mainContext,target,properties,prompt))
             throw new Error('Cannot edit the content control glossary');
         if (empty) {
             replaceWordContentControlText(target.sdt,prompt);
             const ref=directWordChild(properties,'placeholder');
-            const showing=ensureWordChild(mainContext,properties,'showingPlcHdr',properties.children.indexOf(ref!)+1);
+            const showing=ensureWordChild(mainContext,properties,'showingPlcHdr',ref ? properties.children.indexOf(ref) + 1 : 0);
             setOoxmlAttribute(showing,wordName(mainContext,'val'),undefined);
         }
         target.write();
@@ -1255,16 +1258,16 @@ function contentControlPlaceholder(entries: OoxmlDraftEntries, pkg: OfficePackag
 function checkedControlDate(value: string) {
     const match = /^(\d{4})-(\d\d)-(\d\d)(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:0\d|1[0-3]):[0-5]\d|[+-]14:00)?)?$/u.exec(value);
     const day = match && new Date(value.slice(0,10)+'T00:00:00Z');
-    if (!match || match[1]==='0000' || !Number.isFinite(day!.getTime()) || day!.toISOString().slice(0,10)!==value.slice(0,10))
+    if (!match || !day || match[1]==='0000' || !Number.isFinite(day.getTime()) || day.toISOString().slice(0,10)!==value.slice(0,10))
         throw new TypeError('DOCX content control requires a valid calendar date');
 }
 
 // The Agent addresses a block control by the visible offsets of its story.
 // A paragraph owns its runs and pPr. Never give its surrounding sdtContent
 // (or a neighbouring control) to the run editor as if it were a paragraph.
-function controlRangeOwner(content: OoxmlXmlElement | undefined, multiline: boolean, range: NonNullable<WordCommand<'word.updateContentControl'>['range']>) {
-    const nodes = childOoxmlElements(content!);
-    if (!nodes.some(node=>isWord(node,'p'))) return { owner:content, current:wordVisibleTextValue(content!), range };
+function controlRangeOwner(content: OoxmlXmlElement, multiline: boolean, range: NonNullable<WordCommand<'word.updateContentControl'>['range']>) {
+    const nodes = childOoxmlElements(content);
+    if (!nodes.some(node=>isWord(node,'p'))) return { owner:content, current:wordVisibleTextValue(content), range };
     if (!nodes.every(node=>isWord(node,'p'))) throw new Error('Select a paragraph inside the content control');
     const values = nodes.map(wordVisibleTextValue);
     const separator = multiline ? '\n' : '';
@@ -1274,7 +1277,7 @@ function controlRangeOwner(content: OoxmlXmlElement | undefined, multiline: bool
     let base = 0;
     for (const [index,value] of values.entries()) {
         const limit = base + value.length;
-        if (start>=base && end>=start && end<=limit) return { owner:nodes[index], current,
+        if (start>=base && end>=start && end<=limit) return { owner:itemAt(nodes, index), current,
             range:{...range,startOffset:start-base,endOffset:end-base} };
         base = limit + separator.length;
     }
@@ -1343,20 +1346,20 @@ function updateWordContentControlValue(entries: OoxmlDraftEntries, pkg: OfficePa
     if (edit && (!content || !['text', 'plain-text', 'rich-text'].includes(type))) {
         throw new Error('Select an editable text content control');
     }
-    const selection = edit ? controlRangeOwner(content,multiline,edit) : undefined;
-    if (edit?.newParagraphId!==undefined) {
-        if (type!=='rich-text' || !isWord(selection!.owner!,'p') || binding || edit.formatOnly || edit.text ||
+    const selection = edit && content ? controlRangeOwner(content,multiline,edit) : undefined;
+    if (selection && edit?.newParagraphId!==undefined) {
+        if (type!=='rich-text' || !isWord(selection.owner,'p') || binding || edit.formatOnly || edit.text ||
             typeof edit.newParagraphId!=='string' || command.value!==undefined || command.checked!==undefined ||
             directWordChild(properties,'showingPlcHdr'))
             throw new Error('Select an editable rich-text paragraph to split');
-        writeWordTextSelectionEdit(mainContext,{kind:'word.splitAtSelection',startOffset:selection!.range.startOffset,
-            endOffset:selection!.range.endOffset,newParagraphId:edit.newParagraphId},selection!.owner);
+        writeWordTextSelectionEdit(mainContext,{kind:'word.splitAtSelection',startOffset:selection.range.startOffset,
+            endOffset:selection.range.endOffset,newParagraphId:edit.newParagraphId},selection.owner);
         target.write();
         return;
     }
-    if (edit?.formatOnly === true) {
+    if (selection && edit?.formatOnly === true) {
         if (type !== 'rich-text') throw new Error('Select a rich text content control to change formatting');
-        formatWordRunRange(mainContext, selection!.owner, selection!.range, false);
+        formatWordRunRange(mainContext, selection.owner, selection.range, false);
         target.write();
         return;
     }
@@ -1429,15 +1432,15 @@ function updateWordContentControlValue(entries: OoxmlDraftEntries, pkg: OfficePa
     }
     const showPlaceholder = storedValue === '' && !selectedOption && fallback;
     if (showPlaceholder) displayValue=fallback;
-    if (edit && !showPlaceholder) {
-        const { startOffset, endOffset, text } = selection!.range;
+    if (edit && selection && !showPlaceholder) {
+        const { startOffset, endOffset, text } = selection.range;
         if (typeof text !== 'string') throw new TypeError('Invalid content control text range');
         if (edit.runs && (type!=='rich-text' || !isList(edit.runs) || edit.runs.map(run=>run.text).join('')!==text)) {
             throw new Error('The content control does not accept this formatted text');
         }
         const style = edit.runs ? {runs:edit.runs,styleMode:edit.styleMode}
             : type === 'rich-text' && edit.format ? { runs: [{ text, format: edit.format }], styleMode: 'destination' } : { text };
-        writeWordTextSelectionEdit(mainContext, { kind: 'word.editTextSelection', startOffset, endOffset, ...style }, selection!.owner);
+        writeWordTextSelectionEdit(mainContext, { kind: 'word.editTextSelection', startOffset, endOffset, ...style }, selection.owner);
     } else if (multiline && type === 'plain-text') {
         replaceMultilineControl(mainContext, content, displayValue);
     } else replaceWordContentControlText(target.sdt, displayValue);
@@ -1445,7 +1448,7 @@ function updateWordContentControlValue(entries: OoxmlDraftEntries, pkg: OfficePa
     const placeholder = directWordChild(properties, 'showingPlcHdr');
     if (showPlaceholder) {
         const ref = directWordChild(properties,'placeholder');
-        const marker = ensureWordChild(mainContext,properties,'showingPlcHdr',properties.children.indexOf(ref!)+1);
+        const marker = ensureWordChild(mainContext,properties,'showingPlcHdr',ref ? properties.children.indexOf(ref) + 1 : 0);
         setOoxmlAttribute(marker,wordName(mainContext,'val'),undefined);
     } else if (placeholder) removeNode(properties, placeholder);
     if (binding && type !== 'rich-text' && writeLinkedValue) {
@@ -1494,7 +1497,7 @@ function prepareRepeatingSectionEdit(target: OpenWordContentControl, command: Wo
     assertArrayIndex(command.itemIndex, items.length, 'repeating section item');
     if (items.length !== childOoxmlElements(repeating.content).filter(child => isWord(child, 'sdt')).length)
         throw new Error('DOCX repeating section contains an unexpected control');
-    for (let owner = target.sdt; owner; owner = findParent(target.root, owner)!) {
+    for (let owner: OoxmlXmlElement | undefined = target.sdt; owner; owner = findParent(target.root, owner)) {
         if (isWord(owner, 'sdt')) assertWordContentControlEditable(owner);
     }
     const resolved = resolveRepeatingSectionBinding(pkg, repeating.properties, mainContext.partChanges.read);
@@ -1614,12 +1617,12 @@ function wordContentControlType(properties: OoxmlXmlElement | undefined): string
         ['picture', 'picture'], ['group', 'group'], ['citation', 'citation'],
         ['equation', 'equation'], ['docPartObj', 'building-block'], ['repeatingSection', 'repeating-section'],
         ['repeatingSectionItem', 'repeating-section-item'],
-    ];
+    ] as const;
     if (!properties)
         return 'other';
     return types.find(([localName]) => {
         const ns = localName === 'checkbox' ? OOXML_NAMESPACE.word2010
-            : localName!.startsWith('repeating') ? OOXML_NAMESPACE.word2012 : properties.name.namespaceUri;
+            : localName.startsWith('repeating') ? OOXML_NAMESPACE.word2012 : properties.name.namespaceUri;
         return childOoxmlElements(properties, ns, localName).length > 0;
     })?.[1] ?? 'rich-text';
 }
@@ -1700,8 +1703,8 @@ function patchWordCheckbox(properties: OoxmlXmlElement | undefined, checkedValue
     }
     setOoxmlAttribute(checked, ooxmlName(checked.name.prefix, 'val', ns), checkedValue ? '1' : '0');
     const state = childOoxmlElements(checkbox, ns, checkedValue ? 'checkedState' : 'uncheckedState')[0];
-    const raw = getOoxmlAttribute(state, ns, 'val')!;
-    const point = /^[0-9a-f]{4}$/iu.test(raw) ? Number.parseInt(raw, 16) : 0;
+    const raw = getOoxmlAttribute(state, ns, 'val');
+    const point = raw && /^[0-9a-f]{4}$/iu.test(raw) ? Number.parseInt(raw, 16) : 0;
     const text = point >= 32 && (point < 0xd800 || point > 0xdfff && point < 0xfffe)
         ? String.fromCodePoint(point) : checkedValue ? '☒' : '☐';
     return { text, font: getOoxmlAttribute(state, ns, 'font') || 'MS Gothic' };
@@ -1709,7 +1712,7 @@ function patchWordCheckbox(properties: OoxmlXmlElement | undefined, checkedValue
 
 function setCheckboxFallbackFont(sdt: OoxmlXmlElement, family: string) {
     const content = directWordChild(sdt, 'sdtContent');
-    const run = descendantElementsByLocalName(content!, 'r').find(element =>
+    const run = content && descendantElementsByLocalName(content, 'r').find(element =>
         wordNamespaces.has(element.name.namespaceUri) && directWordChild(element, 't'));
     if (!run) return;
     const name = (local: string) => ooxmlName(run.name.prefix, local, run.name.namespaceUri);
@@ -1776,7 +1779,8 @@ function repeatingSectionItemIndex(root: OoxmlXmlElement, target: OoxmlXmlElemen
             let ancestor = findParent(root, current);
             while (ancestor) {
                 if (isWord(ancestor, 'sdt') && wordContentControlType(directWordChild(ancestor, 'sdtPr')) === 'repeating-section') {
-                    return wordRepeatingSectionItems(directWordChild(ancestor, 'sdtContent')!).indexOf(current);
+                    const items = directWordChild(ancestor, 'sdtContent');
+                    return items ? wordRepeatingSectionItems(items).indexOf(current) : -1;
                 }
                 ancestor = findParent(root, ancestor);
             }
@@ -1862,7 +1866,7 @@ function clearClonedRepeatingSectionItem(item: OoxmlXmlElement): void {
     for (const sdt of descendantElementsByLocalName(item, 'sdt')) {
         if (!isWord(sdt, 'sdt'))
             continue;
-        const properties = directWordChild(sdt, 'sdtPr')!;
+        const properties = directWordChild(sdt, 'sdtPr');
         const type = wordContentControlType(properties);
         if (['repeating-section-item','repeating-section','group','picture','building-block'].includes(type)) continue;
         if (type === 'checkbox') {

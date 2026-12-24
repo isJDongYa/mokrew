@@ -68,8 +68,8 @@ function themeFamily(root: WordThemeElement) {
     const uri = getOoxmlAttribute(ext,'','uri')?.trim();
     // Office-authored themes also use a GUID for this same extension slot.
     if (children.length!==1 || uri!==themeNamespace && uri?.toUpperCase()!=='{05A4C25C-085E-4340-85A3-A5531E510DB2}') continue;
-    const node = children[0];
-    if (node!.name.namespaceUri===themeNamespace && node!.name.localName==='themeFamily') matches.push(node!);
+    const node = itemAt(children, 0);
+    if (node.name.namespaceUri===themeNamespace && node.name.localName==='themeFamily') matches.push(node);
   }
   if (matches.length!==1) return;
   const family = itemAt(matches, 0);
@@ -98,13 +98,13 @@ function drawingColors(palette:WordThemePalette['palette'], mappings:WordThemePa
 export function parseWordThemePalette(document: WordThemeDocument|undefined, mapping: WordThemeElement | undefined) {
   const palette = { ...wordDefaultPalette };
   const root = wordThemeRoot(document);
-  const ns = root?.name.namespaceUri;
-  const elements = root && firstOoxmlElement(root,ns!,'themeElements');
-  const colors = elements && firstOoxmlElement(elements,ns!,'clrScheme');
-  const fonts = elements && firstOoxmlElement(elements,ns!,'fontScheme');
-  const format = elements && firstOoxmlElement(elements,ns!,'fmtScheme');
+  const ns = root?.name.namespaceUri ?? '';
+  const elements = root && firstOoxmlElement(root,ns,'themeElements');
+  const colors = elements && firstOoxmlElement(elements,ns,'clrScheme');
+  const fonts = elements && firstOoxmlElement(elements,ns,'fontScheme');
+  const format = elements && firstOoxmlElement(elements,ns,'fmtScheme');
   for (const name of wordThemeSlots) {
-    const element = colors && firstOoxmlElement(colors,ns!,name);
+    const element = colors && firstOoxmlElement(colors,ns,name);
     const paint = element && childOoxmlElements(element,ns,undefined)[0];
     const value = getOoxmlAttribute(paint,undefined,paint?.name.localName === 'sysClr' ? 'lastClr' : 'val');
     palette[name] = hex(value) ?? palette[name];

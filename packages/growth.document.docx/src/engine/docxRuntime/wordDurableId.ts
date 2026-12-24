@@ -33,7 +33,8 @@ export function numberingIdentityIndex(part: string, issues: Pick<Issue[], 'push
       return;
     }
     const hexValue = hex ? Number.parseInt(hex,16) : undefined;
-    const value = isDecimal ? decimal : hexValue!;
+    const value = isDecimal ? decimal : hexValue;
+    if (value === undefined) return;
     const prior = owners.get(value);
     if (prior) {
       issues.push({part, code:'duplicate-numbering-durable-id', id, durableId:raw, otherId:prior.id});

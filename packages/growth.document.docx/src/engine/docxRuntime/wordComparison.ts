@@ -250,7 +250,7 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
         if(left?.instruction===right?.instruction)continue;
         add(row,'structure',left?.instruction??'',right?.instruction??'',undefined,
           left&&{start:left.start,end:left.end},right&&{start:right.start,end:right.end});
-        changes.at(-1)!.areas=['fields'];
+        itemAt(changes, changes.length - 1).areas=['fields'];
       }
     }
     const pFormat = differenceFormat(field(a.directParagraphFormat), field(b.directParagraphFormat), paragraphFormatKeys, () => null);
@@ -275,7 +275,7 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
       const row = rows.push({ left: side(a), right: side(b), kind: a.type === 'table' ? 'table' : 'object' }) - 1;
       if (JSON.stringify(objectIdentity(a)) !== JSON.stringify(objectIdentity(b)) || a.type === 'table' && !exact(a, b)) {
         add(row, 'structure', blockText(a), blockText(b));
-        if(a.type==='table'||b.type==='table')changes.at(-1)!.areas=['tables'];
+        if(a.type==='table'||b.type==='table')itemAt(changes, changes.length - 1).areas=['tables'];
       }
     }
   }
@@ -292,18 +292,18 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
         for (const old of left.slice(x, toX)) {
           const row = rows.push({ left: side(old), kind: old.type === 'paragraph' ? 'paragraph' : 'object' }) - 1;
           const safe = body && old.type === 'paragraph' && old.id && plain(old) && !protectedIds.has(old.id);
-          add(row, old.type === 'paragraph' ? 'delete-paragraph' : 'structure', blockText(old), '', safe
-            ? { kind: 'delete-paragraph', paragraphId: old.id!, expected: old.text ?? '' } : undefined);
-          if(old.type==='table')changes.at(-1)!.areas=['tables'];
+          add(row, old.type === 'paragraph' ? 'delete-paragraph' : 'structure', blockText(old), '', safe && old.id
+            ? { kind: 'delete-paragraph', paragraphId: old.id, expected: old.text ?? '' } : undefined);
+          if(old.type==='table')itemAt(changes, changes.length - 1).areas=['tables'];
         }
         for (const next of right.slice(y, toY)) {
           const row = rows.push({ right: side(next), kind: next.type === 'paragraph' ? 'paragraph' : 'object' }) - 1;
           const style = string(next.styleId);
           const safe = body && next.type === 'paragraph' && next.id && plain(next) && !style && (previous?.id || following?.id);
-          add(row, next.type === 'paragraph' ? 'insert-paragraph' : 'structure', '', blockText(next), safe
+          add(row, next.type === 'paragraph' ? 'insert-paragraph' : 'structure', '', blockText(next), safe && next.id
             ? { kind: 'insert-paragraph', afterId: previous?.id, beforeId: following?.id, runs: newRuns(next),
-              format: comparableFormat(field(next.directParagraphFormat), paragraphFormatKeys), paragraphId: next.id! } : undefined);
-          if(next.type==='table')changes.at(-1)!.areas=['tables'];
+              format: comparableFormat(field(next.directParagraphFormat), paragraphFormatKeys), paragraphId: next.id } : undefined);
+          if(next.type==='table')itemAt(changes, changes.length - 1).areas=['tables'];
         }
       });
     });
@@ -368,7 +368,7 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
     const row = rows.push({ left: { text: left }, right: { text: right }, kind: 'story' }) - 1;
     add(row, 'structure', left, right);
     const area=itemAt(key.split(':'), 0);
-    changes.at(-1)!.areas=[area==='footnotes'||area==='endnotes'?'notes':area==='headers'||area==='footers'?'stories':area];
+    itemAt(changes, changes.length - 1).areas=[area==='footnotes'||area==='endnotes'?'notes':area==='headers'||area==='footers'?'stories':area];
   }
   return { rows, changes:changes.filter(c=>!consumed.has(c.id)), edits };
 }

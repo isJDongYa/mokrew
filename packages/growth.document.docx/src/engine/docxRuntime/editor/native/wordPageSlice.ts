@@ -38,7 +38,9 @@ export function sliceWordPages(context:DraftContext, range:WordPageSlice) {
     let node=p,row:Element|undefined;
     while(parents.get(node)&&parents.get(node)!==body){
       if(isWord(node,'tr'))row=node;
-      node=parents.get(node)!;
+      const parent=parents.get(node);
+      if (!parent) break;
+      node=parent;
     }
     const index=blocks.indexOf(node);
     if(index<0 || node!==p && offset)throw new Error('此页从嵌套对象内部开始，请选择完整对象。');
@@ -77,15 +79,15 @@ export function sliceWordPages(context:DraftContext, range:WordPageSlice) {
   const pageBreak=(p:Element) => isWord(p,'p') && !section(p) && within(p,'br').some(n=>attr(n,'type')==='page')
     && !within(p,'t').length && !within(p,'drawing').length;
   while(chosen.length && pageBreak(itemAt(chosen, 0)))chosen.shift();
-  while(chosen.length && pageBreak(chosen.at(-1)!))chosen.pop();
+  while(chosen.length && pageBreak(itemAt(chosen, chosen.length - 1)))chosen.pop();
   if(!chosen.length)throw new Error('此范围只有空白分页，请选择包含正文的页段。');
-  const last=chosen.at(-1)!;
+  const last=itemAt(chosen, chosen.length - 1);
   // A paragraph ends its current section. With a cut in the middle of a
   // section, copy the next section properties, not the document's final one.
   const ending=blocks.slice(blocks.indexOf(last)).map(section).find(Boolean) ?? child(body,'sectPr');
   const final:Element=ending?cloneOoxmlNode(ending):wordElement(context,'sectPr');
-  if(section(last)){
-    const props=child(last,'pPr')!;
+  const props=child(last,'pPr');
+  if(props && section(last)){
     props.children=props.children.filter(node=>!is(node,'sectPr'));
     if(!props.children.length)last.children=last.children.filter(node=>node!==props);
     if(chosen.length>1 && !elements(last).length)chosen.pop();

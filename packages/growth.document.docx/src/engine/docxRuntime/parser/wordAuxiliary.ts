@@ -83,7 +83,7 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
 
   function compatible(xml: string | undefined, part: string, native?: DocxXmlPart): Document {
     const locations = native ? docxXmlPartLocations(native) : new WeakMap<Element, Span>();
-    const tree = native?.tree ?? parseOoxmlXml(xml!, part, { locations });
+    const tree = native?.tree ?? parseOoxmlXml(xml ?? '', part, { locations });
     return processMarkupCompatibility(tree, SUPPORTED_DOCX_NAMESPACES, {
       onElement(source: Element, projected: Element) {
         const span = locations?.get(source);
@@ -141,7 +141,7 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
         node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'webSettings');
       const node = settings && child(settings, 'frameset');
       if (node && settings) {
-        const mainTree = mainPart?.tree ?? parseOoxmlXml(documentXml!, documentPart);
+        const mainTree = mainPart?.tree ?? parseOoxmlXml(documentXml ?? '', documentPart);
         const owner = childOoxmlElements(mainTree, undefined, undefined)[0]?.name.namespaceUri;
         if (owner && webSettingsNamespace(owner, web.type) === settings.name.namespaceUri)
           frameset = { part: web.resolvedTarget, ...frames(node, web.resolvedTarget) };

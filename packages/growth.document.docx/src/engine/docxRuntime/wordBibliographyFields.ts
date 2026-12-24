@@ -46,7 +46,7 @@ function citationReferences(instruction: string): CitationReference[] | undefine
   const refs: CitationReference[] = [{ tag: field.args[0], switches: new Map() }];
   for (const { key, value } of field.orderedSwitches) {
     if (key === 'm' && typeof value === 'string' && value) refs.push({ tag: value, switches: new Map() });
-    else if (key !== 'm' && (citationValueSwitches.includes(key) || citationBooleanSwitches.has(key))) refs.at(-1)!.switches.set(key, value);
+    else if (key !== 'm' && (citationValueSwitches.includes(key) || citationBooleanSwitches.has(key))) itemAt(refs, refs.length - 1).switches.set(key, value);
     else if (key !== wordResultFormatSwitch) return undefined;
   }
   return refs;

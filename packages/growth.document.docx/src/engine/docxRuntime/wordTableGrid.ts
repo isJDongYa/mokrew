@@ -24,13 +24,14 @@ export function wordTableMembers(parent: OoxmlXmlElement, kind: string, wrappers
 }
 
 export function wordTableRowGrid(row: OoxmlXmlElement | undefined, columns?: number, members?: readonly OoxmlXmlElement[]) {
-  const ns = row!.name.namespaceUri;
-  const children = childOoxmlElements(row!).filter(child => child.name.namespaceUri === ns);
+  if (!row) throw new Error('Missing DOCX table row');
+  const ns = row.name.namespaceUri;
+  const children = childOoxmlElements(row).filter(child => child.name.namespaceUri === ns);
   const properties = children.find(child => child.name.localName === 'trPr');
   const get = (name: string) => properties && childOoxmlElements(properties).find(child => child.name.namespaceUri === ns && child.name.localName === name);
   const gridValue = (name: string) => boundedGridCount(getOoxmlAttribute(get(name), ns, 'val')) ?? 0;
   const cells = members ?? (children.some(n => ['customXml','sdt'].includes(n.name.localName))
-    ? wordTableMembers(row!, 'tc') : children.filter(child => child.name.localName === 'tc'));
+    ? wordTableMembers(row, 'tc') : children.filter(child => child.name.localName === 'tc'));
   const occupied = cells.reduce((sum, cell) => sum + wordTableCellSpan(cell), 0);
   const beforeValue = gridValue('gridBefore');
   const before = columns === undefined || beforeValue < columns ? beforeValue : 0;

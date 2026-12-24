@@ -360,7 +360,7 @@ function wordTrackChangesEnabled(parts: WordPartChanges, documentPartPath: strin
     // Forced recording is independent of the user's ordinary tracking preference.
     const protection = root && directWordChild(root, 'documentProtection');
     if (protection && getOoxmlAttribute(protection, protection.name.namespaceUri, 'edit') === 'trackedChanges'
-        && ['true','1','on'].includes(getOoxmlAttribute(protection, protection.name.namespaceUri, 'enforcement')?.toLowerCase()!)) return true;
+        && ['true','1','on'].includes(getOoxmlAttribute(protection, protection.name.namespaceUri, 'enforcement')?.toLowerCase() ?? '')) return true;
     const tracking = root && directWordChild(root, 'trackRevisions');
     if (!tracking)
         return false;
@@ -575,7 +575,7 @@ function structuralWordNodeId(kind: 'table' | 'row' | 'cell', element: OoxmlXmlE
 
 function tableMemberOwner(root: OoxmlXmlElement, node: OoxmlXmlElement) {
     let owner = findParent(root, node);
-    while (owner && ['customXml', 'sdt', 'sdtContent'].some(kind => isWord(owner!, kind))) {
+    while (owner && wordNamespaces.has(owner.name.namespaceUri) && ['customXml', 'sdt', 'sdtContent'].includes(owner.name.localName)) {
         owner = findParent(root, owner);
     }
     return owner;
@@ -803,10 +803,10 @@ function ensureStableParagraphIdentifiers(context: WordAstView) {
     // paragraph references and leave unselected MC branches untouched.
     for (const row of findOoxmlElements(context.document, context.wordNamespace, 'tr')) {
         if (!active.has(row)) continue;
-        const current = getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'paraId')?.toUpperCase()!;
+        const current = getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'paraId')?.toUpperCase();
         const text = getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'textId');
         if (current === undefined && text === undefined) continue;
-        if (!nativeWordIdentifier(current) || seen.has(current)) {
+        if (!current || !nativeWordIdentifier(current) || seen.has(current)) {
             const id: string = nextDocumentIdentifierBytes(4).toString('hex').toUpperCase();
             setNativeParagraphId(row, id, [context.root,context.body]);
             seen.add(id);
@@ -819,8 +819,8 @@ function ensureStableParagraphIdentifiers(context: WordAstView) {
 function ensureStableContextStructuralIdentifiers(context: WordAstView, active = activeWordElements(context)): void {
     ensureIgnorableNamespace(context.root, 'mkid', OOXML_NAMESPACE.mokrewWordIdentifiers);
     const seen = new Set<string>();
-    for (const [localName, kind] of [['tbl', 'table'], ['tr', 'row'], ['tc', 'cell']]) {
-        for (const [index, element] of findOoxmlElements(context.document, context.wordNamespace, localName!).entries()) {
+    for (const [localName, kind] of [['tbl', 'table'], ['tr', 'row'], ['tc', 'cell']] as const) {
+        for (const [index, element] of findOoxmlElements(context.document, context.wordNamespace, localName).entries()) {
             if (!active.has(element)) continue;
             const current = getOoxmlAttribute(element, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id');
             const key = current ? `${kind}:${current.toLowerCase()}` : '';

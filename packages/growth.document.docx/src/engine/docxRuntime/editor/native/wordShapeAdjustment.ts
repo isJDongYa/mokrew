@@ -73,7 +73,7 @@ export function setWordShapePathPoint(context: ShapeContext, drawing: OoxmlXmlEl
   }
   const shape = descendantElementsByLocalName(drawing, 'wsp')[0];
   if (!shape || (descendantElementsByLocalName(shape, 'txbxContent').length && !wordShapeTextNode(shape))
-    || descendantElementsByLocalName(shape, 'spLocks').some(lock => ['1', 'true'].includes(attr(lock, 'noEditPoints')!))) {
+    || descendantElementsByLocalName(shape, 'spLocks').some(lock => ['1', 'true'].includes(attr(lock, 'noEditPoints') ?? ''))) {
     throw new Error('The DOCX shape does not allow editing path points');
   }
   const properties = childOoxmlElements(shape, undefined, 'spPr')[0];
@@ -137,27 +137,27 @@ export function setWordShapeAdjustment(drawing: OoxmlXmlElement, adjustment: Sha
   }
   const shape = descendantElementsByLocalName(drawing, 'wsp')[0];
   if (!shape || (descendantElementsByLocalName(shape, 'txbxContent').length && !wordShapeTextNode(shape))
-    || descendantElementsByLocalName(shape, 'spLocks').some(node => ['1', 'true'].includes(attr(node, 'noAdjustHandles')!))) {
+    || descendantElementsByLocalName(shape, 'spLocks').some(node => ['1', 'true'].includes(attr(node, 'noAdjustHandles') ?? ''))) {
     throw new Error('The DOCX shape does not allow editing adjustment handles');
   }
   const properties = childOoxmlElements(shape, undefined, 'spPr')[0];
   const extent = childOoxmlElements(drawing, drawing.name.namespaceUri, 'extent')[0];
   const width = Number(attr(extent, 'cx')), height = Number(attr(extent, 'cy'));
-  const model = (width > 0 && height > 0 && readDrawingShapeGeometry(properties, width, height)) as ReturnType<typeof readDrawingShapeGeometry>;
+  const model = properties && width > 0 && height > 0 ? readDrawingShapeGeometry(properties, width, height) : undefined;
   const choices = Object.entries(values);
   const axes = model && drawingShapeHandleAxes(model, width, height, handle);
-  if (!axes?.length || choices.some(([name, value]) => !Number.isSafeInteger(value) || !axes.some(axis => axis.name === name))) {
+  if (!properties || !model || !axes?.length || choices.some(([name, value]) => !Number.isSafeInteger(value) || !axes.some(axis => axis.name === name))) {
     throw new TypeError('The DOCX shape adjustment is unavailable');
   }
   const guides = choices.map(([name, value]) => ({ name, formula: 'val ' + value }));
-  const constrained = drawingShapeHandleAxes({ ...model!, adjustments: [...model!.adjustments, ...guides] }, width, height, handle);
+  const constrained = drawingShapeHandleAxes({ ...model, adjustments: [...model.adjustments, ...guides] }, width, height, handle);
   for (const [name, value] of choices) {
     const axis = constrained.find(item => item.name === name);
     if (!axis || value < axis.min || value > axis.max) throw new RangeError('DOCX shape adjustment is outside its author-defined bounds');
   }
   const changes = guides.filter(guide => axes.find(axis => axis.name === guide.name)?.current !== values[guide.name]);
   if (!changes.length) return;
-  const geometry = childOoxmlElements(properties!).find(node => ['custGeom','prstGeom'].includes(node.name.localName)
+  const geometry = childOoxmlElements(properties).find(node => ['custGeom','prstGeom'].includes(node.name.localName)
     && drawingNamespaces.has(node.name.namespaceUri));
   if (!geometry) throw new Error('The DOCX shape geometry was not found');
   const name = (local: string) => ooxmlName(geometry.name.prefix, local, geometry.name.namespaceUri);

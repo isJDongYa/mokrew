@@ -95,8 +95,8 @@ export function refreshWordDatabaseValues(code: NonNullable<ReturnType<typeof re
   }
   const { table } = readWordMergeInput(name, data);
   const parsed = queryPattern.exec(code.query.trim())?.groups;
-  if (!parsed) throw new Error('Use a read-only SELECT query with optional WHERE and ORDER BY for this DOCX DATABASE field');
-  const source = sqlName(parsed.table!).toLowerCase();
+  if (!parsed?.table || !parsed.projection) throw new Error('Use a read-only SELECT query with optional WHERE and ORDER BY for this DOCX DATABASE field');
+  const source = sqlName(parsed.table).toLowerCase();
   const normalized = code.name.toLowerCase();
   if (source !== normalized && source !== normalized.replace(/\.[^.]+$/u, '')) {
     throw new Error('The DOCX DATABASE SELECT must refer to the chosen file');
@@ -107,7 +107,7 @@ export function refreshWordDatabaseValues(code: NonNullable<ReturnType<typeof re
     if (index === undefined) throw new Error('The DOCX DATABASE query refers to an unknown column');
     return index;
   }
-  const listed = parsed.projection!;
+  const listed = parsed.projection;
   const selected = listed === '*' ? table.columns.map((_, index) => index)
     : [...listed.matchAll(new RegExp(identifier, 'gu'))].map(match => column(match[0]));
   if (!selected.length || selected.length > 61 || new Set(selected).size !== selected.length) throw new Error('Choose up to 61 unique Word table columns');

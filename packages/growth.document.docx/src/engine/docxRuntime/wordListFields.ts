@@ -13,19 +13,19 @@ type ListParagraph = { numberingId?: string; numberingLevel?: number; listMarker
 type ListInstruction = NonNullable<ReturnType<typeof parseWordFieldInstruction>>;
 type Counter = { lastLevel?: number; values: Map<number, number> };
 const builtin = new Map<string, ListLevel[]>([
-  ['numberdefault', [
+  ['numberdefault', ([
     ['decimal', '%1)'], ['lowerLetter', '%2)'], ['lowerRoman', '%3)'],
     ['decimal', '(%4)'], ['lowerLetter', '(%5)'], ['lowerRoman', '(%6)'],
     ['decimal', '%7.'], ['lowerLetter', '%8.'], ['lowerRoman', '%9.'],
-  ].map(([format, levelText], index) => ({ index, start: 1, format: format!, levelText: levelText! }))],
+  ] as const).map(([format, levelText], index) => ({ index, start: 1, format: format, levelText: levelText }))],
   ['legaldefault', Array.from({ length: 9 }, (_, index) => ({
     index, start: 1, format: 'decimal', levelText: Array.from({ length: index + 1 }, (_, part) => '%' + (part + 1)).join('.') + '.',
   }))],
-  ['outlinedefault', [
+  ['outlinedefault', ([
     ['upperRoman', '%1.'], ['upperLetter', '%2.'], ['decimal', '%3.'],
     ['lowerLetter', '%4.'], ['decimal', '(%5)'], ['lowerLetter', '(%6)'],
     ['lowerRoman', '(%7)'], ['lowerLetter', '%8)'], ['lowerRoman', '%9)'],
-  ].map(([format, levelText], index) => ({ index, start: 1, format: format!, levelText: levelText! }))],
+  ] as const).map(([format, levelText], index) => ({ index, start: 1, format: format, levelText: levelText }))],
 ]);
 
 export function createWordListFieldCounter(numbering: FieldNumbering | undefined, blocks: ListParagraph[]) {
@@ -59,7 +59,7 @@ export function createWordListFieldCounter(numbering: FieldNumbering | undefined
       }
     }
     const name = instruction.args[0]?.toLowerCase();
-    let list = lastList ?? { id: 'builtin:numberdefault', levels: builtin.get('numberdefault')! };
+    let list = lastList ?? { id: 'builtin:numberdefault', levels: builtin.get('numberdefault') ?? [] };
     if (name) {
       const definitions = definitionsByName.get(name);
       if (definitions?.length === 1) {
@@ -67,7 +67,7 @@ export function createWordListFieldCounter(numbering: FieldNumbering | undefined
         const instance = nearest?.numberingId ? instances.get(nearest.numberingId) : undefined;
         list = instance?.abstractId === definition.id ? { id: 'instance:' + instance.id, levels: instance.levels }
           : { id: 'definition:' + definition.id, levels: definition.levels };
-      } else if (!definitions?.length && builtin.has(name)) list = { id: 'builtin:' + name, levels: builtin.get(name)! };
+      } else if (!definitions?.length && builtin.has(name)) list = { id: 'builtin:' + name, levels: builtin.get(name) ?? [] };
       else return undefined;
     }
     const counter = counters.get(list.id) ?? { values: new Map<number, number>() };

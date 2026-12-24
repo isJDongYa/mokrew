@@ -103,7 +103,7 @@ export function wordStories(word: Word, container: Package, blocksByStory?: Map<
           shapeStories.set(id, child);
           blocksByStory?.set(id, []);
         }
-        child.frames!.push({ drawingId, paragraphId: block.id, sequence: box?.sequence });
+        (child.frames ??= []).push({ drawingId, paragraphId: block.id, sequence: box?.sequence });
         if (box?.paragraphs?.length) {
           for (const [ordinal, paragraph] of box.paragraphs.entries()) {
             const baseId = id + ':paragraph:' + (paragraph.nativeId ?? ordinal);
@@ -148,7 +148,7 @@ export function wordStories(word: Word, container: Package, blocksByStory?: Map<
           story.references = [];
           pageStories.set(key, story);
         }
-        story.references!.push({ sectionId: section.id, sourceSectionId:storySource(word.sections,section.id,kind,data.type),
+        (story.references ??= []).push({ sectionId: section.id, sourceSectionId:storySource(word.sections,section.id,kind,data.type),
           slot: data.type, inherited: data.inherited === true });
       }
     }
@@ -163,7 +163,7 @@ export function wordStories(word: Word, container: Package, blocksByStory?: Map<
     add('note-separator', data.noteType + ':' + data.kind + ':' + data.id, relatedPart(data.noteType + 's'), data.blocks);
   }
   for (const story of shapeStories.values()) {
-    story.frames!.sort((first, second) => (first.sequence ?? 0) - (second.sequence ?? 0));
+    story.frames?.sort((first, second) => (first.sequence ?? 0) - (second.sequence ?? 0));
     result.push(story);
   }
   return result;

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { NumberingLevel } from '../../wordTypes.js';
 import type {
   WordAstContext, WordListDefinitionEdit, WordMathAstExpressionEdit, WordParagraphFormatEdit,
@@ -744,7 +745,7 @@ function pruneGeneratedWordListDefinitions(context: WordAstContext): void {
     const removedAbstractIds = new Set<string>();
     const removedNumbers = new Set(numbers.filter((number) => {
         const id = getOoxmlAttribute(number, context.wordNamespace, 'numId');
-        if (usedNumberingIds.has(id!))
+        if (usedNumberingIds.has(id ?? ''))
             return false;
         const abstractId = getOoxmlAttribute(childOoxmlElements(number).find(({ name }) => name.localName === 'abstractNumId'), context.wordNamespace, 'val');
         if (abstractId)
@@ -915,8 +916,8 @@ function createListAbstract(context: WordAstContext, id: string, format: 'bullet
             ...(custom?.styleId ? [wordValElement(context,'pStyle',custom.styleId)] : []),
             ...(custom ? [wordValElement(context,'suff',custom.suffix)]:[]),
             wordValElement(context, 'lvlText', (custom ? custom.pattern : format === 'bullet'
-            ? bulletCharacters[level % bulletCharacters.length]
-            : Array.from({ length: level + 1 }, (_, index) => `%${index + 1}`).join('.') + '.')!), wordValElement(context, 'lvlJc', 'left'), wordElement(context, 'pPr', [], [
+            ? itemAt(bulletCharacters, level % bulletCharacters.length)
+            : Array.from({ length: level + 1 }, (_, index) => `%${index + 1}`).join('.') + '.')), wordValElement(context, 'lvlJc', 'left'), wordElement(context, 'pPr', [], [
             wordElement(context, 'tabs', [], [
                 wordElement(context, 'tab', [
                     wordAttribute(context, 'val', 'num'),
@@ -928,9 +929,10 @@ function createListAbstract(context: WordAstContext, id: string, format: 'bullet
                 wordAttribute(context, 'hanging', custom ? String(Math.round(custom.hanging*20)) : '360'),
             ]),
         ]));
-        if (custom?.font) {
+        const font = custom?.font;
+        if (font) {
             levelElement.children.push(wordElement(context,'rPr',[],[wordElement(context,'rFonts',
-                ['ascii','hAnsi','eastAsia'].map(name=>wordAttribute(context,name,custom.font!)))]));
+                ['ascii','hAnsi','eastAsia'].map(name=>wordAttribute(context,name,font)))]));
         } else if (format === 'bullet' && !custom) {
             levelElement.children.push(wordElement(context, 'rPr', [], [
                 wordElement(context, 'rFonts', [
@@ -969,7 +971,7 @@ function validatedNewParagraphIdentifier(context: WordAstContext, value: string)
     const match = /^word:para:([0-9a-f]{8})$/iu.exec(value);
     if (!match)
         throw new TypeError(`DOCX paragraph id is invalid: ${value}`);
-    const id = match[1]!.toUpperCase();
+    const id = itemAt(match, 1).toUpperCase();
     if (wordParagraphs(context).some((paragraph, index) => paragraphId(paragraph, index).toLowerCase() === `word:para:${id}`.toLowerCase())
         || findOoxmlElements(context.document, context.wordNamespace, 'tr').some(row =>
             getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'paraId')?.toUpperCase() === id))

@@ -61,14 +61,14 @@ export function nextDocumentIdentifierBytes(size:number):Buffer {
     if (size === 4) fresh.writeUInt32BE(nativeWordIdValue(fresh.readUInt32BE()));
     return fresh;
   }
-  if (!scope.used) {
+  if (!scope.used || !scope.seed) {
     scope.used=new Set(scope.source.xmlParts.flatMap(part=>identifiers(part).reserved));
     scope.seed=createHash('sha256').update(JSON.stringify([
       'docx-id-v1', scope.source.mainPart.path, identifiers(scope.source.mainPart).fingerprint, scope.kind, [...scope.used].sort(),
     ])).digest();
   }
   for (let attempt=0;attempt<1024;attempt++) {
-    const bytes=createHash('sha256').update(scope.seed!).update(String(++scope.serial)).digest().subarray(0,size);
+    const bytes=createHash('sha256').update(scope.seed).update(String(++scope.serial)).digest().subarray(0,size);
     if (size === 4) bytes.writeUInt32BE(nativeWordIdValue(bytes.readUInt32BE()));
     if(size===16) {
       bytes[6]=(itemAt(bytes, 6) & 0x0f) | 0x40;

@@ -573,8 +573,8 @@ function ensureWordChild(context: Pick<WordAstContext, 'wordNamespace' | 'wordPr
     return child;
 }
 
-function directWordChild(parent: OoxmlXmlParent, localName: string): OoxmlXmlElement | undefined {
-    return parent.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && isWord(node, localName));
+function directWordChild(parent: OoxmlXmlParent | undefined, localName: string): OoxmlXmlElement | undefined {
+    return parent?.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && isWord(node, localName));
 }
 
 function removeDirectWordChild(parent: OoxmlXmlElement, localName: string): void {

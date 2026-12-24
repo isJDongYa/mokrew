@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { isObject, itemAt, isList } from '@mokrew/contracts/field-values';
 import { wordReadOnlyPermission } from '@mokrew/docx-shared/permissions';
 import { literalWordSearch, wordSearchRanges } from '@mokrew/docx-shared/search';
 import { checkDocxReadScope,type DocxReadAccess } from './access.js';
@@ -21,6 +21,7 @@ import { readDocxPackageView } from './packageView.js';
 
 const sha256Hex = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
 type Fields = Record<string, unknown>;
+function fieldsOf(value: unknown) { return isObject(value) ? value : undefined }
 
 type Run = Fields & { text: string; ruby?:import('./wordModel.js').Ruby; image?: DocxAgentDrawing; revision?: { id?: string; type?: string } };
 type ListLevel = Fields & {index:number};
@@ -81,12 +82,12 @@ function listSources(sheet:ListSource|undefined, paragraph:Paragraph) {
   const index = paragraph.numberingLevel ?? 0;
   const instance = sheet.instances.find(item=>item.id===paragraph.numberingId);
   if (!instance) return;
-  const level = (item?:ListLevel) => item && ({
+  const level = (item?:Fields) => item && ({
     ...pickProperties(item,['index','format','customFormat','levelText','start','restartAfterLevel','legal',
       'suffix','alignment','paragraphStyleId','legacy']),
-    paragraphFormat:pickProperties(item.paragraphFormat as Fields|undefined,paragraphProperties),
-    textStyle:pickProperties(item.textStyle as Fields|undefined,textProperties),
-    ...(item.picture?{picture:pickProperties(item.picture as Fields,['id','resourceId','width','height'])}:{}),
+    paragraphFormat:pickProperties(fieldsOf(item.paragraphFormat),paragraphProperties),
+    textStyle:pickProperties(fieldsOf(item.textStyle),textProperties),
+    ...(item.picture?{picture:pickProperties(fieldsOf(item.picture),['id','resourceId','width','height'])}:{}),
   });
   const abstract = sheet.abstracts.find(item=>item.id===instance.abstractId);
   const override = instance.overrides.find(item=>item.index===index);
@@ -95,7 +96,7 @@ function listSources(sheet:ListSource|undefined, paragraph:Paragraph) {
     numberingStyleLink:abstract?.numberingStyleLink,
     base:level(abstract?.levels.find(item=>item.index===index)),
     override:override && {start:override.startOverride, level:level(override.level)},
-    effective:level(paragraph.numberingDefinition as ListLevel|undefined),
+    effective:level(fieldsOf(paragraph.numberingDefinition)),
   };
 }
 
@@ -197,7 +198,7 @@ function *headings(word: DocxReadAst['word']) {
     if (entry.kind !== 'paragraph' || entry.node.outlineLevel === undefined ||
       entry.node.outlineLevel < 0 || entry.node.outlineLevel >= 9 || !entry.node.text.trim()) continue;
     yield { ...summarizeBlock(entry.node), ...entry.location,
-      ...(entry.node.listMarker ? {listMarker:pickProperties(entry.node.listMarker as Fields,['kind','text','chapterNumber'])} : {}) };
+      ...(entry.node.listMarker ? {listMarker:pickProperties(fieldsOf(entry.node.listMarker),['kind','text','chapterNumber'])} : {}) };
   }
 }
 
@@ -226,7 +227,8 @@ function firstEditablePosition(word:DocxReadAst['word'], reviewMode:unknown, sig
 function *matches(nodes: Iterable<LocatedNode>, word:DocxReadAst['word'], request: Fields, signal?: AbortSignal) {
   const permissions=wordReadOnlyPermission(word);
   const exactWidth = request.exactWidth !== false;
-  const literal = literalWordSearch(request.query as string, request.matchCase === true, exactWidth);
+  if (typeof request.query !== 'string') throw new TypeError('Word 搜索需要 query');
+  const literal = literalWordSearch(request.query, request.matchCase === true, exactWidth);
   for (const entry of nodes) {
     signal?.throwIfAborted();
     if (entry.kind !== 'paragraph') continue;
@@ -316,7 +318,7 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number, expl
     offsetUnit: 'utf-16', directParagraphFormat: paragraph.directParagraphFormat,
     drawingId: paragraph.drawingId, ordinal: paragraph.ordinal, parentContentControlId: paragraph.parentContentControlId,
     ...(paragraph.numberingId!==undefined?{numberingId:paragraph.numberingId,numberingLevel:paragraph.numberingLevel,
-      listMarker:pickProperties(paragraph.listMarker as Fields|undefined,['kind','text','numberFormat','customNumberFormat','referenceNumbers','chapterNumber'])}:{}),
+      listMarker:pickProperties(fieldsOf(paragraph.listMarker),['kind','text','numberFormat','customNumberFormat','referenceNumbers','chapterNumber'])}:{}),
     paragraphFormat: pickProperties(paragraph.paragraphFormat, paragraphProperties),
     formatSources: wordFormatSources(paragraph, undefined, paragraphProperties),
   };
@@ -392,7 +394,7 @@ function *walkSelected(ast: DocxReadAst, storyId?: string, access?:DocxReadAcces
     if (story.kind === 'body') {
       for (const entry of walkBody(ast.word)) yield { ...entry, location: { ...entry.location, ...loc } };
     } else {
-      for (const block of blocks.get(story.id)!) yield* walkBlock(block, loc);
+      for (const block of blocks.get(story.id) ?? []) yield* walkBlock(block, loc);
     }
   }
 }
@@ -432,22 +434,23 @@ function lookup(ast:DocxReadAst, storyId:string | undefined, kind:string, normal
 // resolve the snapshot, document protection and locks at transaction time.
 function describeObject(object: Fields, location: Location, equation: boolean) {
   const kind = equation ? 'equation' : String(object.drawingKind ?? (object.type === 'image' ? 'image' : 'retained'));
-  const box=object.box as Fields | undefined;
-  const diagram=object.diagram as Fields | undefined;
+  const box=fieldsOf(object.box);
+  const diagram=fieldsOf(object.diagram);
+  const anchor=fieldsOf(object.anchor), group=fieldsOf(object.group);
   const commands: Record<string, string[]> = {
     image: ['word.setImageProperties','word.replaceImage'],
     chart: ['word.updateChart'], diagram: ['word.updateDiagram',...(diagram?.cachedDrawing?['word.refreshDiagramDrawing']:[]),
       ...(diagram?.canAppendNode||diagram?.hierarchy?['word.insertDiagramNode']:[]),
       ...(diagram?.hierarchy?['word.changeDiagramLevel','word.deleteDiagramNode']:[])],
     ink: ['word.updateInk'],
-    model3d: object.drawingExtensions && !(object.anchor as Fields|undefined)?.locked ? ['word.setImageProperties'] : [],
+    model3d: object.drawingExtensions && !anchor?.locked ? ['word.setImageProperties'] : [],
     'text-box': ['word.updateDrawing', ...(box?.simple ? ['word.setTextBoxText'] : []),
       ...(box?.editable ? ['word.editTextBoxParagraph'] : []),
       ...(box && !box.wordArtPreset && !box.continuation ? ['word.setTextBoxDirection','word.linkTextBoxes'] : [])],
-    'word-canvas': (object.anchor as Fields|undefined)?.locked ? [] : ['word.insertShape','word.setImageProperties','word.transformGroupMembers'],
-    'shape-group': (object.group as Fields | undefined)?.gvml
-      ? (object.drawingExtensions && !(object.anchor as Fields|undefined)?.locked?['word.setImageProperties']:[])
-      : (object.group as Fields | undefined)?.kind==='shape-group'
+    'word-canvas': anchor?.locked ? [] : ['word.insertShape','word.setImageProperties','word.transformGroupMembers'],
+    'shape-group': group?.gvml
+      ? (object.drawingExtensions && !anchor?.locked?['word.setImageProperties']:[])
+      : group?.kind==='shape-group'
       ? ['word.transformGroupMembers',...(object.placement==='floating'?['word.ungroupShapes']:[])] : [],
     shape: object.shapeVisibility || object.geometryDetail ? ['word.updateDrawing','word.setImageProperties'] : ['word.updateDrawing'],
     equation: ['word.editMathSlot', ...(typeof object.linear === 'string' ? ['word.writeMathLinear'] : [])],
@@ -472,7 +475,7 @@ function *separateDrawings(blocks: readonly Block[], location: Location): Genera
         yield* separateDrawings(cell.blocks, { ...location, tableId:block.id, rowId:row.id, cellId:cell.id });
       }
     } else if (block.type === 'drawing' || block.type === 'image') {
-      const object = block as Fields;
+      const object: Fields = block;
       if (object.inParagraph) continue;
       yield { ...describeObject(object,location,false), id: object.drawingId ?? object.id,
         paragraphId:object.anchorParagraphId };
@@ -487,7 +490,7 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
     const story = list.find(s => s.id === id);
     if (!story) throw new Error('Word 文本区域不存在');
     const { blockIds, ...info } = story;
-    return { story: info, ...arrayPage(blocks.get(id)!, offset, limit, summarizeBlock) };
+    return { story: info, ...arrayPage(blocks.get(id) ?? [], offset, limit, summarizeBlock) };
   }
   const word = ast.word;
   const items: Fields[] = [];
@@ -545,7 +548,7 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
       if (entry.kind !== 'paragraph') continue;
       let cursor = 0;
       for (const [index, run] of entry.node.runs.entries()) {
-        const detail = (scope === 'drawings' ? run.image : run.math ?? run.equation) as Fields | undefined;
+        const detail = fieldsOf(scope === 'drawings' ? run.image : run.math ?? run.equation);
         if (detail) items.push({ ...describeObject(detail,entry.location,scope === 'equations'),
           id:detail.drawingId ?? detail.id ?? entry.node.id + ':' + index,
           paragraphId:entry.node.id, startOffset:cursor, endOffset:cursor+run.text.length });
@@ -571,7 +574,7 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
     const selected = items.filter(item => String(item.id) === id);
     if (selected.length !== 1) throw new Error('Word 对象已失效或标识不唯一');
     const item=itemAt(selected, 0);
-    const group=item.group as Fields|undefined;
+    const group=fieldsOf(item.group);
     if(scope==='drawings' && group && isList(group.drawingOptions)) {
       return { item:{...item,group:{...group,drawingOptions:arrayPage(group.drawingOptions,offset,limit,value=>value)}} };
     }
@@ -632,7 +635,7 @@ function digest(ast: DocxReadAst,signal?:AbortSignal) {
 function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[number], snapshotKey?: string, signal?: AbortSignal,access?:DocxReadAccess): Fields {
   const { word } = ast;
   const { id, query, storyId } = request;
-  const viewId=request.viewId as string|undefined;
+  const viewId=typeof request.viewId === 'string' ? request.viewId : undefined;
   if (storyId !== undefined && (typeof storyId !== 'string' || !storyId.trim() || !['search','paragraph','cell','table','drawings'].includes(scope)
     || storyId === '*' && scope !== 'search')) throw new TypeError('Word 读取区域参数 storyId 无效');
   const objectScope = docxObjectScopes.find(value => value === scope);
@@ -649,7 +652,7 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
     scope === 'paragraph' || request.commentText ? 1600 : scope === 'table' ? 6 : 24);
   if (scope==='fields' && request.page!==undefined) {
     const physical=boundedInteger(request.page,'page',1,Number.MAX_SAFE_INTEGER,1);
-    return readDocxPageFields(ast,currentDocxLayout(ast,snapshotKey,viewId),physical,id as string|undefined,offset,limit);
+    return readDocxPageFields(ast,currentDocxLayout(ast,snapshotKey,viewId),physical,id,offset,limit);
   }
   if (scope !== 'page' && request.page !== undefined) throw new TypeError('page 只用于纸面页码查询');
   if (request.plotIndex !== undefined || request.seriesIndex !== undefined) {
@@ -669,9 +672,9 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
     ...scanPage(docxReadingOrder(word,signal),offset,limit) };
   if (scope === 'page' || scope === 'selection') return readDocxLayout(ast, currentDocxLayout(ast, snapshotKey,viewId), scope,
     boundedInteger(request.page, 'page', 1, Number.MAX_SAFE_INTEGER, 1), offset, limit,!!access);
-  if (otherScopes.has(scope)) return readAdditional(ast, scope, id as string | undefined, offset, limit, storyId as string | undefined);
+  if (otherScopes.has(scope)) return readAdditional(ast, scope, id, offset, limit, storyId);
   if (scope === 'package' && request.dependencies) return packageDependencies(ast,offset,limit,signal);
-  if (scope === 'package') return readDocxPackageView(ast, id as string | undefined, offset, limit);
+  if (scope === 'package') return readDocxPackageView(ast, id, offset, limit);
   if (scope==='comments' && request.commentText) {
     const comment=word.comments?.find(item=>item.id===id);
     if (!comment) throw new Error('当前 Word AST 中没有指定的批注节点');
@@ -681,10 +684,10 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
     return {id,length:text.length,offsetUnit:'utf-16',startOffset:offset,endOffset,text:text.slice(offset,endOffset),
       nextOffset:endOffset<text.length?endOffset:undefined};
   }
-  if (objectScope) return readDocxAgentObjects(word, objectScope, id as string | undefined, offset, limit);
+  if (objectScope) return readDocxAgentObjects(word, objectScope, id, offset, limit);
   if (scope === 'overview') return {
-    ...pickProperties(word as Fields,['pageBackground','pageBackgroundTheme','pageBackgroundGradient','pageBackgroundImage']),
-    ...((word as Fields).themePalette?{themePalette:pickProperties((word as Fields).themePalette as Fields,['colorName','fontName','palette','mappings','formats','family','obsoleteId'])}:{}),
+    ...pickProperties(fieldsOf(word),['pageBackground','pageBackgroundTheme','pageBackgroundGradient','pageBackgroundImage']),
+    ...(word.themePalette ? {themePalette:pickProperties(fieldsOf(word.themePalette),['colorName','fontName','palette','mappings','formats','family','obsoleteId'])}:{}),
     ...contentsOverview(word,offset,limit),
     firstEditablePosition:firstEditablePosition(word,request.reviewMode,signal),
     blockCount: word.blocks.length, trackChanges: word.trackChanges === true, revisionCount: word.revisions?.length ?? 0,
@@ -699,8 +702,9 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
   };
   if (scope === 'body') return arrayPage(word.blocks, offset, limit, summarizeBlock);
   if (scope === 'outline') return scanPage(headings(word), offset, limit);
-  if (scope === 'search') return scanPage(matches(walkSelected(ast, storyId as string | undefined,access), word, request,signal), offset, limit);
-  const normalized = (id as string).toLowerCase();
+  if (scope === 'search') return scanPage(matches(walkSelected(ast, storyId,access), word, request,signal), offset, limit);
+  if (typeof id !== 'string') throw new TypeError('Word 读取需要节点 id');
+  const normalized = id.toLowerCase();
   if (scope === 'section') {
     const index = word.sections.findIndex(section => section.id.toLowerCase() === normalized);
     const section = word.sections[index];
@@ -709,7 +713,7 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
     return { section: summarizeSection(access?{...section,headers:[],footers:[]}:section, end),
       ...arrayPage(word.blocks.slice(section.startBlockIndex, end), offset, limit, summarizeBlock) };
   }
-  const entry = lookup(ast,storyId as string | undefined,scope,normalized,signal);
+  const entry = lookup(ast,storyId,scope,normalized,signal);
   if (entry) {
     if (entry.kind === 'paragraph') {
       const slice=readParagraph(entry.node,offset,limit,!!request.explainFormat);
@@ -799,8 +803,8 @@ function overviewFromAst(ast:DocxReadAst, snapshotKey?:string, signal?:AbortSign
 
 export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotKey?: string, signal?:AbortSignal,access?:DocxReadAccess,layoutKey=snapshotKey) {
   signal?.throwIfAborted();
-  if (!selector || typeof selector !== 'object' || isList(selector)) throw new TypeError('Word 读取范围必须是对象');
-  const request = { ...selector } as Fields;
+  if (!isObject(selector)) throw new TypeError('Word 读取范围必须是对象');
+  const request = { ...selector };
   checkDocxReadScope(access,request);
   for (const key of Object.keys(request)) {
     if (!Object.hasOwn(wordReadSelectorSchema.properties,key))
@@ -812,13 +816,14 @@ export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotK
   }
   if (request.reviewMode !== undefined && !docxReviewModes.some(mode => mode === request.reviewMode))
     throw new TypeError('Word reviewMode 只允许 ' + docxReviewModes.join('、'));
-  checkDocxReference(request.nodeRef,snapshotKey,request.scope as string,request.id,request.storyId,request.reviewMode);
+  if (typeof request.scope !== 'string') throw new TypeError('Word 读取需要指定范围');
+  checkDocxReference(request.nodeRef,snapshotKey,request.scope,request.id,request.storyId,request.reviewMode);
   const pageFields=request.scope==='fields' && request.page!==undefined;
   if (request.viewId!==undefined && (typeof request.viewId!=='string' || !request.viewId.trim() ||
       request.viewId.length>512 || !pageFields && !['page','selection','digest'].includes(String(request.scope))))
     throw new Error('Word 视图标识无效');
   const layout = pageFields || request.scope === 'page' || request.scope === 'selection'
-    ? currentDocxLayout(ast,layoutKey,request.viewId as string|undefined) : undefined;
+    ? currentDocxLayout(ast,layoutKey,request.viewId) : undefined;
   if(request.dependencies!==undefined && (request.scope!=='package'||request.id!==undefined||typeof request.dependencies!=='boolean'))
     throw new TypeError('dependencies 只用于无 id 的 package 查询');
   if(request.commentText!==undefined && (request.scope!=='comments'||typeof request.id!=='string'||typeof request.commentText!=='boolean'))
@@ -861,8 +866,9 @@ export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotK
   signal?.throwIfAborted();
   const render=(result:Fields,nextCell=0)=>{
   const nextOffset = result.nextOffset;
-  const ref = (id:string) => docxNodeReference(snapshotKey!,scope,id,request.storyId as string|undefined,
-    request.reviewMode as string|undefined);
+  const ref = (id:string) => snapshotKey && docxNodeReference(snapshotKey, scope, id,
+    typeof request.storyId === 'string' ? request.storyId : undefined,
+    typeof request.reviewMode === 'string' ? request.reviewMode : undefined);
   const refs = snapshotKey && typeof request.id === 'string' ? {nodeRef:ref(request.id)}
     : snapshotKey && scope === 'resources' && isList(result.items) ? {
       items:result.items.map((item:unknown)=>{
@@ -879,10 +885,10 @@ export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotK
   let data=readSlice();
   signal?.throwIfAborted();
   if(cellOffset && scope==='table'){
-    const rows=data.items as {cells:unknown[];cellOffset?:number}[];
-    if(!rows[0] || rows[0].cells.length<=cellOffset)throw new RangeError('Word 续读网格位置已失效');
-    rows[0].cells=rows[0].cells.slice(cellOffset);
-    rows[0].cellOffset=cellOffset;
+    const row = isList(data.items) ? data.items[0] : undefined;
+    if(!isObject(row) || !isList(row.cells) || row.cells.length<=cellOffset)throw new RangeError('Word 续读网格位置已失效');
+    row.cells=row.cells.slice(cellOffset);
+    row.cellOffset=cellOffset;
   }
   let output=render(data);
   if(fits(output))return output;

@@ -62,7 +62,7 @@ export function fieldDependencies(word: Projection): Plan {
   for (const field of fields) nodes.set(field.id,{sources:[],inputs:[],consumers:[],dirty:!!field.dirty});
   const marks=new Map((word.bookmarks ?? []).filter(b=>b.shadowedBy===undefined).map(b=>[b.name.toLowerCase(),b]));
   const blocks=[...paragraphs(word.blocks)];
-  const positions=new Map(blocks.map((p,i)=>[p.id!,i]));
+  const positions=new Map(blocks.map((p,i)=>[p.id,i]));
   const references=new Map<string,string[]>();
   const bookmarkValues=new Map<string,string>();
   const assignments=new Map<string,string>();
@@ -85,7 +85,8 @@ export function fieldDependencies(word: Projection): Plan {
     return result;
   }
   for (const field of fields) {
-    const node=nodes.get(field.id)!;
+    const node=nodes.get(field.id);
+    if (!node) continue;
     if (field.preserveReason) { node.problem=field.preserveReason; continue }
     const deps=new Set<string>();
     for (const part of field.instructionSegments ?? []) if(typeof part!=='string')deps.add(part.fieldId);
@@ -100,13 +101,13 @@ export function fieldDependencies(word: Projection): Plan {
       previousSequence.set(key,field.id);
       if (previous) {
         node.inputs.push(previous);
-        nodes.get(previous)!.consumers.push(field.id);
+        nodes.get(previous)?.consumers.push(field.id);
       }
     }
     if (field.locked) continue;
     if (['AUTONUM','AUTONUMLGL','AUTONUMOUT','BIDIOUTLINE'].includes(op)) source('numbering',op);
     if (op==='CITATION' || op==='BIBLIOGRAPHY') {
-      const tags=wordBibliographicSourceTags(field.instruction!);
+      const tags=wordBibliographicSourceTags(field.instruction ?? '');
       if (tags) {
         for (const tag of tags.length ? tags : sourceTags) source('bibliography',tag);
         if (tags.some(tag=>ambiguousTags.has(tag)) || !tags.length && ambiguousTags.size)
@@ -125,12 +126,12 @@ export function fieldDependencies(word: Projection): Plan {
         source('bookmark',name);
         const mark=marks.get(name);
         if (!mark) node.problem='field-bookmark-missing';
-        else if (op==='REF' && !['n','r','w','p'].some(s=>code!.switches.has(s))) {
+        else if (op==='REF' && code && !['n','r','w','p'].some(s=>code.switches.has(s))) {
           for (const id of inputs(mark)) deps.add(id);
           // A plain REF may have a cached result but no explicit w:dirty
           // flag after its bookmark changed. Compare exactly the text the
           // evaluator would use, without evaluating or mutating the field.
-          if (!deps.size && code!.args.length===1 && [...code!.switches.keys()].every(key=>key==='h')) {
+          if (!deps.size && code.args.length===1 && [...code.switches.keys()].every(key=>key==='h')) {
             const start=positions.get(mark.startParagraphId), end=positions.get(mark.endParagraphId ?? '');
             if (start!==undefined && end!==undefined && start<=end && mark.endOffset!==undefined) {
               let value=bookmarkValues.get(name);
@@ -173,7 +174,7 @@ export function fieldDependencies(word: Projection): Plan {
     if (op==='SET'||op==='ASK') assignments.set(key,field.id);
     if (['PAGE','NUMPAGES','SECTION','SECTIONPAGES','PAGEREF','NOTEREF','TOC'].includes(op)) source('pagination',field.paragraphId ?? '');
     if (['TOC','STYLEREF'].includes(op)) source('headings',name);
-    if (['LISTNUM','SEQ','AUTONUM'].includes(op) || op==='REF' && ['n','r','w'].some(s=>code!.switches.has(s))) source('numbering',name);
+    if (['LISTNUM','SEQ','AUTONUM'].includes(op) || op==='REF' && code && ['n','r','w'].some(s=>code.switches.has(s))) source('numbering',name);
     if (['DOCPROPERTY','DOCVARIABLE','INFO','DATE','TIME','TITLE','AUTHOR','SUBJECT','FILENAME','SAVEDATE','CREATEDATE',
       'KEYWORDS','COMMENTS','REVNUM','LASTSAVEDBY','PRINTDATE','EDITTIME'].includes(op)) source('property',name || op);
     if (['MERGEFIELD','NEXT','NEXTIF','MERGEREC','MERGESEQ','SKIPIF','ADDRESSBLOCK','GREETINGLINE'].includes(op)) source('mailMerge',name);
@@ -193,14 +194,18 @@ export function fieldDependencies(word: Projection): Plan {
     if (done.has(start)) continue;
     const stack=[{id:start,index:0}];
     while (stack.length) {
-      const frame=stack.at(-1)!;
-      const node=nodes.get(frame.id)!;
+      const frame=itemAt(stack, stack.length - 1);
+      const node=nodes.get(frame.id);
+      if (!node) { stack.pop(); continue }
       active.set(frame.id,stack.length-1);
       const next=node.inputs[frame.index++];
       if (next!==undefined) {
         const cycle=active.get(next);
         if (cycle!==undefined) {
-          for (let i=cycle;i<stack.length;i++) nodes.get(itemAt(stack, i).id)!.problem='field-cycle';
+          for (const member of stack.slice(cycle)) {
+            const target = nodes.get(member.id);
+            if (target) target.problem='field-cycle';
+          }
         } else if (!done.has(next)) stack.push({id:next,index:0});
         continue;
       }

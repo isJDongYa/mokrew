@@ -45,7 +45,8 @@ export function assertWordReadOnlyRangeEdit(word: Word, command: Command): void 
   // Field changes use their evaluated targets. This check runs before
   // evaluation, so the planner must validate its actual writes below.
   if (command.kind === 'word.refreshFields' && wordPublicRanges(word).length) return;
-  const permissions=wordReadOnlyPermission(word)!;
+  const permissions=wordReadOnlyPermission(word);
+  if (!permissions) throw new Error('此 Word 文档已启用只读保护。');
   if (command.kind === 'word.applyComparisonEdits') {
     if (!isList(command.edits) || !command.edits.length || command.edits.length>10000 ||
       !command.edits.every(edit=>isObject(edit) && permissions.comparison(edit))) throw new Error('比较结果超出了允许编辑的区间');

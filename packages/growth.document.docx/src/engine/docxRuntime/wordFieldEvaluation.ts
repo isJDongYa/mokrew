@@ -33,9 +33,9 @@ export function validFormText(input: {inputType?: string; maxLength?: number}, v
     case 'date': {
       const match = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/u.exec(value.trim());
       if (!match) return false;
-      const [, y, m, d] = match.map(Number);
-      const date = new Date(Date.UTC(y!, m! - 1, d!));
-      return date.getUTCFullYear() === y && date.getUTCMonth() === m! - 1 && date.getUTCDate() === d;
+      const y = Number(match[1]), m = Number(match[2]), d = Number(match[3]);
+      const date = new Date(Date.UTC(y, m - 1, d));
+      return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
     }
     default: return false;
   }
@@ -163,14 +163,20 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
     const affectedMarks = new Set<string>();
     for (const [name,mark] of bookmarks) {
       const start=positions.get(mark.startParagraphId), end=positions.get(mark.endParagraphId ?? mark.startParagraphId);
-      if (start!==undefined && end!==undefined && changed.some(id=>positions.get(id)!>=start && positions.get(id)!<=end && bookmarkContains(ast.word.blocks,mark,id)))
+      if (start!==undefined && end!==undefined && changed.some(id => {
+        const offset = positions.get(id);
+        return offset !== undefined && offset >= start && offset <= end && bookmarkContains(ast.word.blocks, mark, id);
+      }))
         affectedMarks.add(name);
     }
     const heading = blocks.some(p=>p.id && affected.has(p.id) && (p.outlineLevel!==undefined || p.styleId));
-    chosen = new Set<string>();
+    const pending = new Set<string>();
+    chosen = pending;
     for (const id of dependencies.order) {
-      const {sources,inputs}=dependencies.nodes.get(id)!;
-      if (inputs.some(upstream=>chosen!.has(upstream)) || sources.some(source=>
+      const dependenciesForField = dependencies.nodes.get(id);
+      if (!dependenciesForField) continue;
+      const {sources,inputs} = dependenciesForField;
+      if (inputs.some(upstream=>pending.has(upstream)) || sources.some(source=>
         source.type==='paragraph' && affected.has(source.key) || source.type==='bookmark' && affectedMarks.has(source.key) || source.type==='headings' && heading ||
         source.type==='pagination' && !!options.pagination || source.type==='numbering')) chosen.add(id);
     }
@@ -283,7 +289,7 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
     const page = options.pagination?.fields?.[field.id] ?? options.pagination?.paragraphs?.[field.paragraphId];
     // Transitional INFO selects a document property by keyword. It must
     // never dispatch another instruction or fall back to the user's profile.
-    const property = command === 'INFO' && args.length === 1 ? first!.toUpperCase() : command;
+    const property = command === 'INFO' && args.length === 1 ? (first ?? '').toUpperCase() : command;
     if (Object.hasOwn(metadataFields, property)) {
       const source = readProperty(metadataFields[property]);
       return dateCommands.has(property) ? toDate(source) : source;
@@ -333,11 +339,11 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
     }
     if (command === 'LISTNUM' && !field.hiddenByParent) return nextListFieldValue(instruction, location);
     if (command === 'GOTOBUTTON' && name && bookmarks.has(name) && args.length > 1) return args.slice(1).join(' ');
-    if (command === 'NUMPAGES') return Number.isSafeInteger(options.pagination?.count) && options.pagination!.count > 0 ? options.pagination!.count : undefined;
+    if (command === 'NUMPAGES') return options.pagination && Number.isSafeInteger(options.pagination.count) && options.pagination.count > 0 ? options.pagination.count : undefined;
     if (command === 'PAGE') return page?.label;
     if (sectionFields.has(command)) {
       const value = command === 'SECTION' ? page?.section : page?.sectionPages;
-      return Number.isSafeInteger(value) && value! > 0 ? value : undefined;
+      return value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : undefined;
     }
     if (command === 'PAGEREF' && name) {
       const anchor = bookmarks.get(name);
@@ -417,7 +423,8 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
   }
 
   for (const id of dependencies.order) {
-    const field = byId.get(id)!;
+    const field = byId.get(id);
+    if (!field) continue;
     if (answer?.id===field.id) {
       results.set(field.id,answer.result);
       continue;
@@ -589,7 +596,10 @@ function formatWordFieldResult(value: FieldValue, field: Instruction, locale: st
 export function formatWordDate(date: Date, mask: string, locale: string, timeZone: string): string {
   const parsed = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric',
     hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle: 'h23' }).formatToParts(date).map(part => [part.type, Number(part.value)]));
-  const year = parsed.year!, month = parsed.month!, day = parsed.day!, hour = parsed.hour!, minute = parsed.minute!, second = parsed.second!;
+  const year = parsed.year, month = parsed.month, day = parsed.day, hour = parsed.hour, minute = parsed.minute, second = parsed.second;
+  if (year === undefined || month === undefined || day === undefined || hour === undefined || minute === undefined || second === undefined) {
+    throw new RangeError('Word date formatting requires all six date and time fields');
+  }
   const symbols: Record<string, number> = {
     yyyy: year, yy: year % 100, M: month, MM: month,
     d: day, dd: day, H: hour, HH: hour,

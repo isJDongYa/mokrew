@@ -395,7 +395,7 @@ export function applyWordFieldEdits(context: WordAstContext, edits: readonly imp
         else if (!locked || changes.locked === false || changes.instruction === undefined && changes.result === undefined) {
             if (edit.formState) {
                 const { type, key, value } = edit.formState;
-                const form = directWordChild(directWordChild(start,'ffData')!,type);
+                const form = directWordChild(directWordChild(start,'ffData'),type);
                 if (!form) throw new Error('The DOCX form field changed before the value could be set');
                 const state = ensureWordChild(context, form, key, type === 'ddList' ? 0 : form.children.length);
                 setOoxmlAttribute(state, wordName(context,'val'), value);
@@ -424,6 +424,7 @@ export function applyWordFieldEdits(context: WordAstContext, edits: readonly imp
 }
 
 function bindWordFieldAnswer(context: WordAstContext, paragraph: OoxmlXmlElement, target: WordFieldTarget, ordinal: number, name: string | undefined) {
+    if (name === undefined) throw new Error('Invalid DOCX prompt bookmark');
     const updated = fieldTargets(paragraph, activeWordElements(context))[ordinal];
     const results = new Set(updated?.resultTexts ?? []);
     const runs = new Set([...results].map(node => findParent(paragraph, node)).filter((node):node is OoxmlXmlElement => !!node && isWord(node, 'r')));
@@ -434,13 +435,13 @@ function bindWordFieldAnswer(context: WordAstContext, paragraph: OoxmlXmlElement
         setOoxmlAttribute(hidden, wordName(context, 'val'), '1');
     }
     const starts = findOoxmlElements(context.root, context.wordNamespace, 'bookmarkStart');
-    if (starts.some(node => (getOoxmlAttribute(node, context.wordNamespace, 'name') ?? '').toLowerCase() === name!.toLowerCase())) return;
+    if (starts.some(node => (getOoxmlAttribute(node, context.wordNamespace, 'name') ?? '').toLowerCase() === name.toLowerCase())) return;
     const ids = new Set([...starts, ...findOoxmlElements(context.root, context.wordNamespace, 'bookmarkEnd')]
         .map(node => getOoxmlAttribute(node, context.wordNamespace, 'id')));
     const id = nextNumericId(ids, 0);
     const first = topLevelFieldChild(paragraph, target.kind === 'simple' ? target.field : target.begin);
     const last = topLevelFieldChild(paragraph, target.kind === 'simple' ? target.field : target.end);
-    const begin = wordElement(context, 'bookmarkStart', [wordAttribute(context, 'id', id), wordAttribute(context, 'name', name!)]);
+    const begin = wordElement(context, 'bookmarkStart', [wordAttribute(context, 'id', id), wordAttribute(context, 'name', name)]);
     const end = wordElement(context, 'bookmarkEnd', [wordAttribute(context, 'id', id)]);
     paragraph.children.splice(paragraph.children.indexOf(last) + 1, 0, end);
     paragraph.children.splice(paragraph.children.indexOf(first), 0, begin);
@@ -582,7 +583,8 @@ function updateWordSymbol(context: WordAstContext, command: Extract<WordDocument
         setOoxmlAttribute(target, wordName(context, 'char'), symbol.hex);
     } else if (isWord(target,'t') && symbol.codePoint > 0xffff) {
         const marker = wordSupplementarySymbolMarker(target, target.children.map(c => (c as OoxmlXmlText).value ?? '').join(''));
-        setOoxmlAttribute(target, marker!.name, symbol.hex);
+        if (!marker) throw new Error('Expected a DOCX supplementary symbol marker');
+        setOoxmlAttribute(target, marker.name, symbol.hex);
         target.children = [{ kind:'text', value:String.fromCodePoint(symbol.codePoint) }];
     } else {
         const replacement=createWordSymbolRun(context,symbol);
@@ -590,8 +592,8 @@ function updateWordSymbol(context: WordAstContext, command: Extract<WordDocument
     }
     setWordSymbolRunFont(context, run, symbol.fontFamily);
     if (symbol.codePoint>0xffff) {
-        const fonts = directWordChild(directWordChild(run,'rPr')!,'rFonts');
-        setOoxmlAttribute(fonts!,wordName(context,'hint'),'default');
+        const fonts = directWordChild(directWordChild(run,'rPr'),'rFonts');
+        if (fonts) setOoxmlAttribute(fonts,wordName(context,'hint'),'default');
     }
 }
 
@@ -899,7 +901,7 @@ function requireWordMathTarget(context: WordAstContext, mathId: string): OoxmlXm
         throw new Error(`DOCX equation was not found: ${mathId}`);
     if (hasWordMathRevision(target))
         throw new Error('Resolve the equation revision before replacing or deleting it');
-    for (let node = target; node && node !== context.root; node = findParent(context.root, node)!) {
+    for (let node: OoxmlXmlElement | undefined = target; node && node !== context.root; node = findParent(context.root, node)) {
         if (wordRevisionContainerKind(node))
             throw new Error('Resolve the equation revision before replacing or deleting it');
     }
@@ -1334,7 +1336,7 @@ function checkInlineMoveRanges(context: WordAstContext, paragraph: OoxmlXmlEleme
         if (getOoxmlAttribute(node, ns, 'displacedByCustomXml') !== undefined) invalid();
         if (isWord(node, 'bookmarkEnd')) continue;
         const key = id(node), label = name(node);
-        if (!/^\d+$/u.test(getOoxmlAttribute(node, ns, 'id')!) || key > 2_147_483_647 || !label?.trim()
+        if (!/^\d+$/u.test(getOoxmlAttribute(node, ns, 'id') ?? '') || key > 2_147_483_647 || !label?.trim()
             || getOoxmlAttribute(node, ns, 'colFirst') !== undefined
             || getOoxmlAttribute(node, ns, 'colLast') !== undefined
             || starts.some(other => other !== node && (id(other) === key || name(other) === label))
@@ -1519,8 +1521,8 @@ function moveWordParagraphs(context: WordAstContext, command: Extract<WordDocume
     const sourceSet = new Set<OoxmlXmlNode>(sourceParagraphs);
     const sourceIndexes = sourceParagraphs.map((paragraph) => parent.children.indexOf(paragraph)).sort((a, b) => a - b);
     const firstIndex = itemAt(sourceIndexes, 0);
-    const lastIndex = sourceIndexes.at(-1);
-    const interveningBlocks = parent.children.slice(firstIndex, lastIndex! + 1).filter((node): node is OoxmlXmlElement => node.kind === 'element' && !sourceSet.has(node));
+    const lastIndex = itemAt(sourceIndexes, sourceIndexes.length - 1);
+    const interveningBlocks = parent.children.slice(firstIndex, lastIndex + 1).filter((node): node is OoxmlXmlElement => node.kind === 'element' && !sourceSet.has(node));
     if (interveningBlocks.length > 0) {
         throw new Error('DOCX paragraph move source paragraphs must be contiguous block siblings');
     }
@@ -1560,7 +1562,7 @@ function moveWordParagraphs(context: WordAstContext, command: Extract<WordDocume
     const sourceStart = rangeStart('moveFrom', sourceRangeId);
     const sourceEnd = rangeEnd('moveFrom', sourceRangeId);
     parent.children.splice(firstIndex, 0, sourceStart);
-    parent.children.splice(parent.children.indexOf(sourceParagraphs.at(-1)!) + 1, 0, sourceEnd);
+    parent.children.splice(parent.children.indexOf(itemAt(sourceParagraphs, sourceParagraphs.length - 1)) + 1, 0, sourceEnd);
     const destinationParagraphs = sourceParagraphs.map((paragraph) => {
         markMovedParagraph(context, paragraph, 'moveFrom', nextId, author, date);
         const destination = cloneOoxmlNode(paragraph);

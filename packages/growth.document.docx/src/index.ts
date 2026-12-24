@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import { imageRecognition } from '@mokrew/document/canvas/image-recognition';
 import { canvasSand, file, processSand } from '@mokrew/contracts/environment-traits';
 import type { Wiring } from '@mokrew/growth';
@@ -9,7 +10,7 @@ import { createDocxDraftSession } from './engine/docxRuntime/session.js';
 export function start(wiring: Wiring) {
   const device = new DocumentDevice(wiring.optional(canvasSand), '正文排版测量', request => {
     if (request.view === 'word-paper-positions') return true;
-    const scope = (request.selector as {scope?: unknown} | undefined)?.scope;
+    const scope = isObject(request.selector) ? request.selector.scope : undefined;
     return request.view === 'word-agent-ast' && (scope === 'page' || scope === 'selection');
   });
   const files=wiring.optional({...file,operations:['existsSync']});
