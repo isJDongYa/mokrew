@@ -53,9 +53,9 @@ export function applyConditionalFormattingToCells(rows: readonly {cells: readonl
     const presentations = new Map<string,ConditionalResult>();
     for (const rule of rules) {
         if (!rule.type) continue;
-        const ranges = rule.ranges.map(parseSpreadsheetRange).filter(Boolean);
-        const covered = cells.filter(cell => ranges.some(range => cell.row >= range!.startRow && cell.row <= range!.endRow
-            && cell.column >= range!.startColumn && cell.column <= range!.endColumn));
+        const ranges = rule.ranges.map(parseSpreadsheetRange).filter(range => range != null);
+        const covered = cells.filter(cell => ranges.some(range => cell.row >= range.startRow && cell.row <= range.endRow
+            && cell.column >= range.startColumn && cell.column <= range.endColumn));
         const values = valueList && (rule.visual || ['top10','aboveAverage','uniqueValues','duplicateValues'].includes(rule.type))
             ? valueList(rule) : covered.map(cellValue);
         const visualValues = rule.visual ? orderedVisualValues(values) : undefined;
@@ -107,10 +107,10 @@ export function conditionalVisualPresentation(visual:Visual, candidate:Scalar, s
     if (typeof candidate!=='number' || !Number.isFinite(candidate) || !sorted?.length)
         return undefined;
     const minimum = itemAt(sorted, 0);
-    const maximum = sorted.at(-1)!;
+    const maximum = itemAt(sorted,sorted.length-1);
     if (visual.kind === 'colorScale') {
         const thresholds = visual.thresholds.map((threshold) => conditionalThreshold(threshold, sorted, minimum, maximum, evaluateFormula));
-        const colors = visual.colors!.map(conditionalColor);
+        const colors = (visual.colors ?? []).map(conditionalColor);
         if (!thresholds.every(threshold=>threshold!==undefined) || !colors.every(color=>color!==undefined))
             return undefined;
         const color = interpolatedConditionalColor(candidate, thresholds, colors);
@@ -150,7 +150,7 @@ function conditionalThreshold(threshold:Threshold, sorted: number[], minimum: nu
         return minimum;
     if (threshold.type === 'max')
         return maximum;
-    const value = threshold.type === 'formula' ? Number(evaluateFormula?.(threshold.value!) ?? threshold.value) : Number(threshold.value);
+    const value = threshold.type === 'formula' && threshold.value!==undefined ? Number(evaluateFormula?.(threshold.value) ?? threshold.value) : Number(threshold.value);
     if (!Number.isFinite(value))
         return undefined;
     if (threshold.type === 'num' || threshold.type === 'formula')
@@ -174,7 +174,7 @@ function conditionalColor(color: VisualColor|undefined) {
 function interpolatedConditionalColor(value: number, thresholds:number[], colors:string[]) {
     if (value <= itemAt(thresholds, 0))
         return colors[0];
-    if (value >= thresholds.at(-1)!)
+    if (value >= itemAt(thresholds,thresholds.length-1))
         return colors.at(-1);
     for (let index = 1; index < thresholds.length; index += 1) {
         if (value <= itemAt(thresholds, index)) {
@@ -199,7 +199,7 @@ function mixCssColors(left: string, right: string, ratio: number) {
 function cssColorComponents(value: string) {
     const hex = /^#([0-9A-F]{6})$/iu.exec(value);
     if (hex)
-        return [0, 2, 4].map((offset) => Number.parseInt(hex[1]!.slice(offset, offset + 2), 16)).concat(1);
+        return [0, 2, 4].map((offset) => Number.parseInt(hex[1]??''.slice(offset, offset + 2), 16)).concat(1);
     const rgba = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/u.exec(value);
     return rgba ? [Number(rgba[1]), Number(rgba[2]), Number(rgba[3]), Number(rgba[4])] : undefined;
 }
@@ -379,7 +379,7 @@ export function previewNumberFormatColor(color: string|undefined, fontColor?:str
     return rgb ? cssColor(rgb) : undefined;
 }
 function previewGradient(fill:Fill) {
-    const stops = fill.stops!.map(({ position, color }) => `${cssColor(color.rgb!)} ${Math.round(position * 10000) / 100}%`).join(', ');
+    const stops = (fill.stops??[]).map(({ position, color }) => `${cssColor(color.rgb??'')} ${Math.round(position * 10000) / 100}%`).join(', ');
     if (fill.type === 'path')
         return `radial-gradient(ellipse at center, ${stops})`;
     const cssDegrees = ((90 - (fill.degree ?? 0)) % 360 + 360) % 360;
@@ -390,7 +390,7 @@ function borderWidth(style: string) {
         : ['thick', 'double'].includes(style) ? 3 : 1;
 }
 function previewBorder(border:NonNullable<Border['left']>) {
-    const width = border.style === 'none' ? 0 : borderWidth(border.style!);
+    const width = !border.style || border.style === 'none' ? 0 : borderWidth(border.style);
     const kind = border.style === 'dashed' || border.style?.includes('Dash') ? 'dashed'
         : border.style === 'dotted' || border.style === 'hair' ? 'dotted'
             : border.style === 'double' ? 'double' : 'solid';

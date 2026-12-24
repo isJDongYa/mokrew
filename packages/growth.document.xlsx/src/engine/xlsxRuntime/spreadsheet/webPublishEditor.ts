@@ -1,3 +1,4 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { XlsxSetWebPublishItemsEdit, XlsxWebPublishItemEdit } from './spreadsheetTypes.js';
@@ -20,7 +21,7 @@ export function applyXlsxSetWebPublishItemsEdit(entries: Map<string, Uint8Array>
         throw new Error(`XLSX ${sheet.kind} does not expose web publish items: ${sheet.name}`);
     if (!chart) parseXlsxWorksheetModel(entries, edit.sheetId);
     const document = readXlsxPartTree(entries, sheet.partPath);
-    const root = requiredSheetRoot(document, inspection.profile.spreadsheetml, sheet.partPath, chart ? 'chartsheet' : 'worksheet')!;
+    const root = requiredSheetRoot(document, inspection.profile.spreadsheetml, sheet.partPath, chart ? 'chartsheet' : 'worksheet');
     const existing = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'webPublishItems');
     if (edit.patch === true) {
         patchWebPublishRecords(existing, edit.items, inspection.profile.spreadsheetml, edit.sheetId);
@@ -130,14 +131,14 @@ function requiredSheetRoot(document: OoxmlXmlDocument, namespaceUri: string, par
     if (roots.length !== 1 || itemAt(roots, 0).name.namespaceUri !== namespaceUri || itemAt(roots, 0).name.localName !== kind) {
         throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
     }
-    return roots[0];
+    return itemAt(roots,0);
 }
 function insertWorksheetChild(root: OoxmlXmlElement, element: OoxmlXmlElement): void {
-    const desired = xlsxWorksheetChildOrder('webPublishItems');
+    const desired = requireWorksheetChildOrder('webPublishItems');
     const index = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === root.name.namespaceUri
         && (root.name.localName === 'chartsheet'
             ? node.name.localName === 'extLst'
-            : (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desired!));
+            : (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desired));
     root.children.splice(index < 0 ? root.children.length : index, 0, element);
 }

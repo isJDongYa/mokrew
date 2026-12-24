@@ -124,7 +124,8 @@ export function readDiagram(s:Source,data:Element){
     resources.push(...assets(s,role,link.part,link.node));
     if(role==='data')model=link.node;
   }
-  const {points,edges,byId}=validateModel(model!,s.diagram);
+  if (!model) throw new Error('Missing XLSX diagram part');
+  const {points,edges,byId}=validateModel(model,s.diagram);
   // MS-ODRAWXML 2.1.3 and 2.10. dataModelExt/@relId resolves against
   // the host drawing, not the data XML's own image relationships.
   const extension=children(child(model,s.diagram,'extLst'),s.art,'ext')

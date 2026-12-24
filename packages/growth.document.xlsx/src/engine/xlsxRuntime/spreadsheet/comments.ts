@@ -167,7 +167,8 @@ function parseVmlNotePresentations(entries: OoxmlArchiveEntries, partPath: strin
     const root = xlsxLegacyDrawingRoot(entries, partPath);
     const output = new Map<string, Extract<XlsxCommentPresentationModel, { kind: 'vml-note' }>>();
     const shapeIds = new Set<string>();
-    for (const shape of findOoxmlElements(root!, VML_NAMESPACE, 'shape')) {
+    if (!root) throw new Error('Missing XLSX worksheet comment root');
+    for (const shape of findOoxmlElements(root, VML_NAMESPACE, 'shape')) {
         const shapeId = getXlsxVmlShapeId(shape);
         if (shapeId) {
             if (shapeIds.has(shapeId))

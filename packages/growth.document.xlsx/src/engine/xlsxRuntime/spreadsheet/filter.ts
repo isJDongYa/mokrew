@@ -12,7 +12,7 @@ import { decodeSpreadsheetText } from './spreadsheetText.js';
 import { tableHeaderSortKey } from '../compatibility/source.js';
 import { readRichFilter, richSortEntries, richSortFields } from './richFilterSort.js';
 const x14=ns.spreadsheet2010DataValidation;
-const isExtended=(element: OoxmlXmlElement | undefined)=>element!.name.namespaceUri===x14;
+const isExtended=(element: OoxmlXmlElement | undefined)=>element?.name.namespaceUri===x14;
 function extendedFields(element: OoxmlXmlElement,allowed: string[]) {
     if(element.attributes.some(({name})=>name.namespaceUri!==ns.xmlns &&
         (name.namespaceUri || !allowed.includes(name.localName))) ||
@@ -50,7 +50,7 @@ export const XLSX_CALENDAR_TYPES = Object.freeze([
 // Normalize only valid column and row anchors, never arbitrary '$' characters.
 function filterRange(raw: string | undefined) {
     const cell = /^\$?([a-z]+)\$?([1-9]\d*)$/iu;
-    return parseXlsxCellRangeReference(raw!.trim().split(':').map(part => part.replace(cell, '$1$2')).join(':'));
+    return parseXlsxCellRangeReference((raw??'').trim().split(':').map(part => part.replace(cell, '$1$2')).join(':'));
 }
 
 export function parseXlsxAutoFilter(element: OoxmlXmlElement | undefined, namespaceUri: string, stableId: string): XlsxAutoFilterModel | undefined {

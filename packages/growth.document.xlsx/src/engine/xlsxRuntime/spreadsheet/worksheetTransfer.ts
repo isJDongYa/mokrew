@@ -113,7 +113,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
   const parts=new Map<string,TransferPart>();
   const rels=new Map(pack.relationshipSets.map((item:{sourcePart:string})=>[item.sourcePart,item]));
   const outsideTables=new Set([...ast.worksheets].filter(([id])=>id!==sheet.id)
-    .flatMap(([,worksheet])=>(worksheet.tables ?? []).flatMap(table=>[table.name,table.displayName])).filter(Boolean).map(name=>name!.toLowerCase()));
+    .flatMap(([,worksheet])=>(worksheet.tables ?? []).flatMap(table=>[table.name,table.displayName])).flatMap(name=>name?[name.toLowerCase()]:[]));
   const portableNames=new Map(ast.workbook.definedNames.filter(item=>item.scope.kind==='workbook')
     .map(item=>[item.name.toLowerCase(),item]));
   const localNames=new Map(ast.workbook.definedNames.filter(item=>item.scope.sheetId===sheet.id)
@@ -210,7 +210,8 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
       if(bytes>limits.bytes)throw new Error('工作表及其关联部件超出单次复制大小。');
       part.base64=payload.toString('base64');
     } else {
-      const payload=entries.get(name)!;
+      const payload=entries.get(name);
+      if (!payload) throw new Error('Missing XLSX worksheet part');
       bytes+=payload.length;
       if(bytes>limits.bytes)throw new Error('工作表及其关联部件超出单次复制大小。');
       part.base64=Buffer.from(payload).toString('base64');
@@ -292,5 +293,5 @@ export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:D
 function workbookDateSystem(entries:Map<string,Uint8Array>,part:string,namespace:string):DateSystem {
   const xml=readXlsxPartTree(entries, part);
   const properties=firstOoxmlElement(root(xml),namespace,'workbookPr');
-  return ['1','true'].includes(getOoxmlAttribute(properties,undefined,'date1904')!) ? '1904' : '1900';
+  return ['1','true'].includes(getOoxmlAttribute(properties,undefined,'date1904')??'') ? '1904' : '1900';
 }

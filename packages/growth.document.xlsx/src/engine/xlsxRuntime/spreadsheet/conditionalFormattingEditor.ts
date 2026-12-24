@@ -1,3 +1,4 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type { Threshold, Visual, VisualColor } from './linkedDataBars.js';
 import type {
@@ -51,7 +52,8 @@ export function planXlsxConditionalFormattingEdit(sheet: XlsxWorksheetModel, edi
     for (const group of sheet.conditionalFormattings) {
         const element = createConditionalFormattingContainer(root, ns, group.ranges, group.pivot);
         for (const id of group.ruleIds) {
-            const model = byId.get(id)!;
+            const model = byId.get(id);
+            if (!model) throw new Error('Missing XLSX conditional formatting rule');
             const rule = createRuleElement('', ns, model);
             if (model.linkedDataBarId && model.visual?.kind === 'dataBar') {
                 attachDataBar(root,rule,model.ranges,model.visual,model.linkedDataBarId);
@@ -92,8 +94,8 @@ function updateRuleTree(root: OoxmlXmlElement, ns: string, model: XlsxWorksheetM
     }
     retainXlsxConditionalRuleIdentities(root, ns, model.conditionalFormattingRules);
     const target = existing ? resolveRuleElement(root, ns, existing.formattingIndex, existing.index) : undefined;
-    const linked = existing?.linkedDataBarId && dataBarBinding(target!.rule, linkedDataBars(root));
-    if (linked && (deletion || edit.type !== 'dataBar')) detachDataBar(linked, target!.rule);
+    const linked = target && existing?.linkedDataBarId && dataBarBinding(target.rule, linkedDataBars(root));
+    if (target && linked && (deletion || edit.type !== 'dataBar')) detachDataBar(linked, target.rule);
     if (deletion) {
         if (!target) throw new Error('XLSX conditional formatting rule ID is required');
         target.container.children.splice(target.container.children.indexOf(target.rule), 1);
@@ -106,10 +108,10 @@ function updateRuleTree(root: OoxmlXmlElement, ns: string, model: XlsxWorksheetM
     const importedFormulas = source?.visual && source.type === edit.type && source.formulas.length
         ? source.formulas : undefined;
     let retainedFormulas = importedFormulas;
-    if (importedFormulas && edit.ranges?.length && source!.ranges[0] !== edit.ranges[0]) {
+    if (source && importedFormulas && edit.ranges?.length && source.ranges[0] !== edit.ranges[0]) {
         // Clipping or transferring a rule changes the base of relative
         // references. Only the original or its exact translation may survive.
-        const from = parseXlsxCellRangeReference(itemAt(source!.ranges, 0)).start;
+        const from = parseXlsxCellRangeReference(itemAt(source.ranges, 0)).start;
         const to = parseXlsxCellRangeReference(itemAt(edit.ranges, 0)).start;
         const moved = importedFormulas.map((value: string) => translateXlsxFormulaA1References(value, to.row - from.row, to.column - from.column));
         if (!edit.formulas || edit.formulas.every((value, i: number) => value === moved[i])) retainedFormulas = moved;
@@ -119,7 +121,7 @@ function updateRuleTree(root: OoxmlXmlElement, ns: string, model: XlsxWorksheetM
     if (edit.pivot !== undefined && typeof edit.pivot !== 'boolean') throw new TypeError('XLSX conditional formatting pivot must be boolean');
     const ranges = parseXlsxSequenceOfReferences(edit.ranges.join(' '));
     const pivot = edit.pivot ?? existing?.pivot ?? false;
-    const retainGroup = target && (target.rules.length === 1 || (existing!.pivot === pivot && existing!.ranges.join(' ') === ranges.join(' ')));
+    const retainGroup = existing && target && (target.rules.length === 1 || (existing.pivot === pivot && existing.ranges.join(' ') === ranges.join(' ')));
     let container: OoxmlXmlElement;
     if (retainGroup) {
         container = target.container;
@@ -138,8 +140,8 @@ function updateRuleTree(root: OoxmlXmlElement, ns: string, model: XlsxWorksheetM
     if (target) rule.children.push(...childOoxmlElements(target.rule, ns, 'extLst'));
     const uid = existing?.uid ?? allocateObjectIdentity();
     writeXlsxConditionalRuleIdentity(rule, uid);
-    if (copy) writeLinkedDataBar(copy.binding, root, rule, ranges, copy.previous, edit.visual!, copy.id);
-    else if (linked && edit.type === 'dataBar') writeLinkedDataBar(linked, root, rule, ranges, existing.visual!, edit.visual!);
+    if (copy && edit.visual) writeLinkedDataBar(copy.binding, root, rule, ranges, copy.previous, edit.visual, copy.id);
+    else if (linked && existing?.visual && edit.visual && edit.type === 'dataBar') writeLinkedDataBar(linked, root, rule, ranges, existing.visual, edit.visual);
     else if (edit.type === 'dataBar' && edit.visual?.gradient === false)
         attachDataBar(root,rule,ranges,edit.visual,importedXlsxObjectIdentity('data-bar:' + uid));
     if (retainGroup) container.children[container.children.indexOf(target.rule)] = rule;
@@ -155,7 +157,7 @@ function updateRuleTree(root: OoxmlXmlElement, ns: string, model: XlsxWorksheetM
 export function retainXlsxConditionalRuleIdentities(root: OoxmlXmlElement, namespace: string, rules: readonly XlsxConditionalFormattingRuleModel[]) {
     for (const { formattingIndex, index, uid } of rules) {
         const { rule } = resolveRuleElement(root, namespace, formattingIndex, index);
-        if (!readXlsxConditionalRuleIdentity(rule)) writeXlsxConditionalRuleIdentity(rule, uid!);
+        if (uid && !readXlsxConditionalRuleIdentity(rule)) writeXlsxConditionalRuleIdentity(rule, uid);
     }
 }
 function resolveContext(entries: Map<string, Uint8Array>, sheetId: string) {
@@ -217,7 +219,7 @@ function createVisualPayload(prefix: string, namespaceUri: string, visual: Visua
     if (visual.kind === 'colorScale') {
         return ooxmlElement(ooxmlName(prefix, 'colorScale', namespaceUri), [], [
             ...thresholdElements,
-            ...visual.colors!.map((color) => createVisualColor(prefix, namespaceUri, color)),
+            ...(visual.colors??[]).map((color) => createVisualColor(prefix, namespaceUri, color)),
         ]);
     }
     if (visual.kind === 'dataBar') {
@@ -225,7 +227,7 @@ function createVisualPayload(prefix: string, namespaceUri: string, visual: Visua
             ...(visual.minLength !== undefined ? [{ name: ooxmlName('', 'minLength', ''), value: String(visual.minLength) }] : []),
             ...(visual.maxLength !== undefined ? [{ name: ooxmlName('', 'maxLength', ''), value: String(visual.maxLength) }] : []),
             ...(visual.showValue === false ? [{ name: ooxmlName('', 'showValue', ''), value: '0' }] : []),
-        ], [...thresholdElements, createVisualColor(prefix, namespaceUri, visual.color!)]);
+        ], [...thresholdElements, ...(visual.color ? [createVisualColor(prefix, namespaceUri, visual.color)] : [])]);
     }
     return ooxmlElement(ooxmlName(prefix, 'iconSet', namespaceUri), [
         ...(visual.iconSet !== undefined ? [{ name: ooxmlName('', 'iconSet', ''), value: visual.iconSet }] : []),
@@ -268,10 +270,10 @@ function createConditionalFormattingContainer(root: OoxmlXmlElement, namespaceUr
         { name: ooxmlName('', 'sqref', ''), value: ranges.join(' ') },
         ...(pivot ? [{ name: ooxmlName('', 'pivot', ''), value: '1' }] : []),
     ]);
-    const order = xlsxWorksheetChildOrder('conditionalFormatting');
+    const order = requireWorksheetChildOrder('conditionalFormatting');
     const insertion = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order!);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
     root.children.splice(insertion >= 0 ? insertion : root.children.length, 0, container);
     return container;
 }
@@ -291,7 +293,7 @@ function reorderPriorities(root: OoxmlXmlElement, namespaceUri: string, slots: n
         .flatMap((container) => childOoxmlElements(container, namespaceUri, 'cfRule'));
     const ordered = rules.filter((rule) => rule !== inserted).sort((left, right) => priorityOf(left) - priorityOf(right));
     if (inserted)
-        ordered.splice((insertion! < 0 ? ordered.length : insertion)!, 0, inserted);
+        ordered.splice((insertion===undefined || insertion < 0 ? ordered.length : insertion), 0, inserted);
     ordered.forEach((rule, index) => setOoxmlAttribute(rule, ooxmlName('', 'priority', ''), String(slots[index])));
 }
 function priorityOf(rule: OoxmlXmlElement): number {

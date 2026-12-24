@@ -117,10 +117,13 @@ function ensureCheckbox(entries:Entries,workbook:string,defaultChecked:boolean|n
 function checkboxStyle(entries:Entries,base:number,index:number|undefined) {
   if(!inspectXlsxPackage(entries).parts.styles) ensureXlsxCellStyle(entries,{},base);
   const pack=inspectXlsxPackage(entries),part=pack.parts.styles,ns=pack.profile.spreadsheetml;
-  const document=readXlsxPartTree(entries,part!);
+  if (!part) throw new Error('Missing XLSX styles part');
+  const document=readXlsxPartTree(entries,part);
   const root=firstOoxmlElement(document,ns,'styleSheet');
-  const formats=firstOoxmlElement(root!,ns,'cellXfs');
-  const rows=nodes(formats as XmlElement,ns,'xf');
+  if (!root) throw new Error('Missing XLSX styles root');
+  const formats=firstOoxmlElement(root,ns,'cellXfs');
+  if (!formats) throw new Error('Missing XLSX cell formats');
+  const rows=nodes(formats,ns,'xf');
   if(!rows[base]) throw Error('单元格样式不存在。');
   const xf:XmlElement=cloneOoxmlNode(rows[base]);
   const old=extensions(xf);
@@ -147,9 +150,9 @@ function checkboxStyle(entries:Entries,base:number,index:number|undefined) {
   const existing=rows.findIndex(row=>key(row)===wanted);
   if(existing!==-1) return existing;
   if(rows.length>=65_490) throw Error('工作簿单元格样式数量达到上限。');
-  formats!.children.push(xf);
+  formats.children.push(xf);
   set(formats as XmlElement,'count',rows.length+1);
-  writeXlsxPartTree(entries,part!,document);
+  writeXlsxPartTree(entries,part,document);
   return rows.length;
 }
 

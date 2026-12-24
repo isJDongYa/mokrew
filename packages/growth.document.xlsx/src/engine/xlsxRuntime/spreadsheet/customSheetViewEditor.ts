@@ -1,3 +1,4 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
 import { isList } from './array.js';
 import type { XlsxCustomSheetViewEdit, XlsxSetCustomSheetViewsEdit } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -152,8 +153,8 @@ function setValue(element: OoxmlXmlElement, name: string, value: string | number
     setOoxmlAttribute(element, ooxmlName('', name, ''), typeof value === 'boolean' ? (value ? '1' : '0') : String(value));
 }
 function insertWorksheetElement(root: OoxmlXmlElement, namespaceUri: string, element: OoxmlXmlElement): void {
-    const order = xlsxWorksheetChildOrder(element.name.localName);
+    const order = requireWorksheetChildOrder(element.name.localName);
     const index = root.children.findIndex((node) => node.kind === 'element' && node.name.namespaceUri === namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order!);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
     root.children.splice(index < 0 ? root.children.length : index, 0, element);
 }

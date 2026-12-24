@@ -1,3 +1,4 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxDeleteHyperlinkEdit, XlsxSetHyperlinkEdit, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { OoxmlRelationshipUpdate, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -90,10 +91,12 @@ export function applyXlsxDeleteHyperlinkEdit(entries: Map<string, Uint8Array>, e
         return Object.freeze([]);
     const document = readXlsxPartTree(entries, context.sheet.partPath);
     const root = requiredWorksheetRoot(document, context.inspection.profile.spreadsheetml, context.sheet.partPath);
-    const hyperlinks = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'hyperlinks')!;
+    const hyperlinks = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'hyperlinks');
+    if (!hyperlinks) throw new Error('Missing XLSX hyperlinks');
     const element = childOoxmlElements(hyperlinks, context.inspection.profile.spreadsheetml, 'hyperlink')
         .find((candidate) => parseXlsxCellRangeReference(getOoxmlAttribute(candidate, undefined, 'ref') ?? '').reference === range.reference);
-    hyperlinks.children.splice(hyperlinks.children.indexOf(element!), 1);
+    if (!element) throw new Error('Missing XLSX hyperlinks entry');
+    hyperlinks.children.splice(hyperlinks.children.indexOf(element), 1);
     const remaining = childOoxmlElements(hyperlinks, context.inspection.profile.spreadsheetml, 'hyperlink');
     if (remaining.length === 0)
         root.children.splice(root.children.indexOf(hyperlinks), 1);
@@ -147,10 +150,10 @@ function ensureWorksheetChild(root: OoxmlXmlElement, namespaceUri: string, local
     if (existing)
         return existing;
     const element = ooxmlElement(ooxmlName(root.name.prefix, localName, namespaceUri));
-    const order = xlsxWorksheetChildOrder(localName);
+    const order = requireWorksheetChildOrder(localName);
     const insertion = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order!);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
     root.children.splice(insertion >= 0 ? insertion : root.children.length, 0, element);
     return element;
 }

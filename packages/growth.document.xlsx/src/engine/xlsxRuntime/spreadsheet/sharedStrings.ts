@@ -110,7 +110,8 @@ export function compactXlsxSharedStrings(entries: Map<string, Uint8Array>, { cre
         createSharedStringPart(entries, inspection);
         return Object.freeze(diffXlsxPartState(before, entries));
     }
-    const model = parseXlsxSharedStringTable(entries)!;
+    const model = parseXlsxSharedStringTable(entries);
+    if (!model) throw new Error('Missing XLSX shared strings');
     const raw = rawSharedStringPart(entries, partPath, inspection.profile.spreadsheetml);
     if (raw.directItems.length !== model.items.length) {
         throw new Error('XLSX shared string compaction cannot safely rewrite MCE-wrapped string items');
@@ -246,7 +247,8 @@ export function synchronizeSharedStringCounts(entries: Map<string, Uint8Array>, 
     const partPath = inspection.parts.sharedStrings;
     if (!partPath)
         return;
-    const strings = items ?? parseXlsxSharedStringTable(entries)!.items;
+    const strings = items ?? parseXlsxSharedStringTable(entries)?.items;
+    if (!strings) throw new Error('Missing XLSX shared strings');
     const count = strings.reduce((total, item) => total + item.referenceCount, 0);
     const raw = rawSharedStringPart(entries, partPath, inspection.profile.spreadsheetml);
     if (getOoxmlAttribute(raw.root, undefined, 'count') === String(count)

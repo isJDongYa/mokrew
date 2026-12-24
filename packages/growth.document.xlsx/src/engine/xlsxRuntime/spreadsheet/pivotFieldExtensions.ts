@@ -59,7 +59,8 @@ function parseFields(root:Element,roles:Role[],parse:(row:Feature,owner:Element,
   // This also detects a valid QName attached to a different SML owner.
   const walk=[root],sml=root.name.namespaceUri;
   while(walk.length){
-    const next=walk.pop()!;
+    const next=walk.pop();
+    if (!next) break;
     for(const e of children(next)){
       if(known(e)&&!accepted.has(e))fail('misplaced '+e.name.localName);
       if(e.name.namespaceUri===sml&&e.children.length&&!['sharedItems','groupItems','items'].includes(e.name.localName))walk.push(e);

@@ -109,8 +109,9 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
         visitXlsxFormula(expression,item => {
           if (item.kind !== 'call' || item.name !== 'SUBTOTAL' || !item.arguments?.length) return;
           const [method,...input] = item.arguments;
+          if (!method) return;
           rows.push({ kind:'subtotal',part,title:'SUBTOTAL',sheet:sheet.name,reference:destination,
-            dataType:serializeXlsxFormula(method!),detail:input.map(argument => serializeXlsxFormula(argument)) });
+            dataType:serializeXlsxFormula(method),detail:input.map(argument => serializeXlsxFormula(argument)) });
         });
       };
       for (const row of kids(child(contents,'sheetData'),'row')) {
@@ -228,11 +229,11 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
     if (link.type === role('customXml')) {
       const bytes = entries.get(part);
       const source = bytes && decodeOoxmlXmlSource(bytes);
-      if (source?.includes(mashupNamespace)) {
+      if (bytes && source?.includes(mashupNamespace)) {
         const native = parseOoxmlXml(source,part) as { children: XmlNode[] };
         const element = native.children.find(isElement);
         if (element?.name.namespaceUri === mashupNamespace && element.name.localName === 'DataMashup') {
-          rows.push({ kind:'power-query',part,title:'DataMashup',reference:attr(element,'sqmid'),bytes:bytes!.length });
+          rows.push({ kind:'power-query',part,title:'DataMashup',reference:attr(element,'sqmid'),bytes:bytes.length });
         }
       }
       continue;

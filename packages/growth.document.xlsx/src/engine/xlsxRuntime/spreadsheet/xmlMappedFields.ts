@@ -54,7 +54,7 @@ function mapNamespaces(mapInfo: XmlElement): Map<string,string> {
     if (item.name.prefix === 'xmlns') declarations.set(item.name.localName,item.value);
   }
   const selection = attr(mapInfo,'SelectionNamespaces') ?? '';
-  for (const match of selection.matchAll(/xmlns:([^\s=]+)\s*=\s*(['"])(.*?)\2/gu)) declarations.set(match[1]!,match[3]!);
+  for (const match of selection.matchAll(/xmlns:([^\s=]+)\s*=\s*(['"])(.*?)\2/gu)) declarations.set(itemAt(match,1),itemAt(match,3));
   return declarations;
 }
 
@@ -80,7 +80,7 @@ function parsePath(xpath: string, namespaces: Map<string,string>): PathPart[] {
       return { name:pathName(key.slice(1),namespaces), attribute:true };
     }
     const name = pathName(key,namespaces);
-    return last && match ? { name,filter:{name:pathName(match[1]!,namespaces),value:match[3]!} } : { name };
+    return last && match ? { name,filter:{name:pathName(itemAt(match,1),namespaces),value:itemAt(match,3)} } : { name };
   });
 }
 
@@ -347,8 +347,9 @@ function typedValue(raw: string | undefined,type: string,xpath: string): Value {
 }
 
 function fieldTableCells(binding: Binding) {
-  const start=sheetAddress(binding.first)!;
-  const end=sheetAddress(binding.last)!;
+  const start=sheetAddress(binding.first);
+  const end=sheetAddress(binding.last);
+  if (!start || !end) throw new Error('Invalid XLSX XML binding range');
   if (end.row-start.row+1>maxMappedCells) throw new Error('The XML mapping exceeds the '+maxMappedCells+'-cell per action limit');
   return Array.from({length:end.row-start.row+1},(_,index)=>sheetColumn(start.column)+(start.row+index));
 }
@@ -360,12 +361,14 @@ function prepareImport(map: XmlMap, encoded: unknown) {
   const changes: {kind:string;sheet:string;cell:string;value:Value}[] = [];
   const visited = new Set<string>();
   for (const binding of map.bindings) {
-    const path = binding.path!;
+    const path = binding.path;
+    if (!path?.length) throw new Error('Missing XLSX XML path');
     let values: (string|undefined)[] = [];
     if (binding.repeat===undefined) values = [valueAt(root,path.slice(1),binding.xpath)];
     else {
+      const offset=binding.repeat;
       const parent = parentFor(root,path,binding.repeat,binding.xpath);
-      if (parent) values = matchElements(parent,itemAt(path, binding.repeat)).map(element=>valueAt(element,path.slice(binding.repeat!+1),binding.xpath));
+      if (parent) values = matchElements(parent,itemAt(path, offset)).map(element=>valueAt(element,path.slice(offset+1),binding.xpath));
     }
     const cells = fieldTableCells(binding);
     if (values.length>cells.length) throw new Error('The XML data does not fit the authored table range: '+binding.first+':'+binding.last);
@@ -387,7 +390,7 @@ function lexicalValue(cell: LocalCell | undefined, workbook: Workbook, binding: 
     return undefined;
   }
   if (content.kind==='error') throw new Error('The mapped cell contains an error: '+cell.reference);
-  if (content.kind==='sharedString') return workbook.sharedStrings[content.index!]?.text;
+  if (content.kind==='sharedString' && content.index!==undefined) return workbook.sharedStrings[content.index]?.text;
   if (content.kind==='inlineString') return (content.value as {text:string}).text;
   if (content.kind==='date') return content.iso;
   const raw = content.value;
@@ -396,7 +399,8 @@ function lexicalValue(cell: LocalCell | undefined, workbook: Workbook, binding: 
 }
 
 function makeExport(map: XmlMap, workbook: Workbook) {
-  const origin = itemAt(itemAt(map.bindings, 0).path!, 0).name;
+  const origin = map.bindings[0]?.path?.[0]?.name;
+  if (!origin) throw new Error('Missing XLSX XML map origin');
   const root = ooxmlElement(origin) as XmlElement;
   const doc = { kind:'document', declaration:{version:'1.0',encoding:'UTF-8'}, children:[root] };
   const declare = (name: XmlName) => {
@@ -440,7 +444,8 @@ function makeExport(map: XmlMap, workbook: Workbook) {
   const written = new WeakMap<XmlElement,Set<string>>();
   let touched = 0;
   for (const binding of map.bindings) {
-    const path = binding.path!;
+    const path = binding.path;
+    if (!path?.length) throw new Error('Missing XLSX XML path');
     const worksheet = workbook.worksheets.get(binding.sheetId);
     for (const [row,cell] of fieldTableCells(binding).entries()) {
       if (++touched>maxMappedCells) throw new Error('The XML mapping exceeds the '+maxMappedCells+'-cell per action limit');
@@ -455,7 +460,7 @@ function makeExport(map: XmlMap, workbook: Workbook) {
           setOoxmlAttribute(node,step.name,value);
         } else node = branch(node,step,binding.repeat===index+1?row:undefined);
       }
-      if (!path.at(-1)!.attribute) {
+      if (!path.at(-1)?.attribute) {
         if (children(node).length) throw new Error('Mapped XML element must contain simple content: '+binding.xpath);
         const locations = written.get(node) ?? new Set<string>();
         if (locations.size) throw new Error('Mapped XML path reaches the same element twice: '+binding.xpath);
@@ -477,7 +482,8 @@ function makeExport(map: XmlMap, workbook: Workbook) {
 }
 
 function standaloneSchema(map: XmlMap) {
-  const schema = cloneOoxmlNode(map.schema!);
+  if (!map.schema) throw new Error('Missing XLSX XML map schema');
+  const schema = cloneOoxmlNode(map.schema);
   const external = new Set(['include','import','redefine','override']);
   const inspect = (node: XmlElement): void => {
     if (node.name.namespaceUri===xsdNamespace && external.has(node.name.localName))

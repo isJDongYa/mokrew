@@ -66,7 +66,7 @@ function nativeCacheValue(cell: Cell,strings: readonly {text?:string}[],strict:b
   if (data.kind==='boolean') return {type:'b',text:data.value?'1':'0'};
   if (data.kind==='error' && data.code) return {type:'e',text:data.code};
   if (data.kind==='date' && data.iso) return {type:strict?'d':'str',text:data.iso};
-  const string = data.kind==='sharedString' ? strings[data.index!]?.text : data.kind==='inlineString'
+  const string = data.kind==='sharedString' && data.index!==undefined ? strings[data.index]?.text : data.kind==='inlineString'
     ? (data.value as {text?:string})?.text : data.kind==='formulaString' ? data.value : undefined;
   return typeof string==='string' ? {type:'str',text:string} : undefined;
 }
@@ -160,7 +160,7 @@ function refreshWorkbookCache(book: XmlElement,upstream: SourceWorkbook,strict:b
     data.children=data.children.filter(node=>node.kind!=='element'||!emptyRows.has(node));
     for (const [,row] of [...byRow].sort(([a],[b])=>a-b)) {
       row.children.sort((a,b)=>a.kind==='element'&&b.kind==='element'
-        ? parseXlsxCellReference(attr(a,'r')!).column - parseXlsxCellReference(attr(b,'r')!).column : 0);
+        ? parseXlsxCellReference(attr(a,'r')??'').column - parseXlsxCellReference(attr(b,'r')??'').column : 0);
       data.children.push(row);
     }
     if (!saved) current.children.push(data);
@@ -195,7 +195,7 @@ export function editLinkedWorkbook(entries: EntryMap, workbook: CurrentWorkbook,
   if (command.kind==='workbook.replaceLinkedWorkbook') {
     if(selected.length!==names.size)throw new Error('Missing linked worksheet in replacement workbook');
     const target = pathToFileURL(upstream.path).href;
-    updateOoxmlRelationships(entries,part,{upsert:[{ id:id!,type,target,targetMode:'External' }]}, xlsxPartDrafts(entries));
+    updateOoxmlRelationships(entries,part,{upsert:[{ id:relationship.id,type,target,targetMode:'External' }]}, xlsxPartDrafts(entries));
     return;
   }
   const url = isAbsolute(relationship.target) ? pathToFileURL(relationship.target)

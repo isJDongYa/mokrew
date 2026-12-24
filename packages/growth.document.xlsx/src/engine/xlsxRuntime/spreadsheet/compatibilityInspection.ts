@@ -51,7 +51,9 @@ function readCompatibility(bytes: Uint8Array, part: string) {
       const candidate = attributeLocations.get(attribute);
       if (candidate) return { start: candidate.start, end: candidate.valueEnd + 1 };
     }
-    return locations.get(node)!;
+    const source=locations.get(node);
+    if(!source)throw new Error('Unknown XLSX compatibility source location');
+    return source;
   };
   const row = (category: RecordRow['category'], node: Element, attribute?: Attribute): RecordRow => {
     const position = range(node, attribute);
@@ -208,7 +210,8 @@ export function workbookCompatibilityInspection() {
     }
     const part = typeof request.part === 'string' ? request.part : listing.workbook;
     if (!listing.parts.includes(part)) throw new Error('请选择当前工作簿内的 XML 部件');
-    const bytes = entries.get(part)!;
+    const bytes = entries.get(part);
+    if (!bytes) throw new Error('Missing XLSX compatibility part');
     if (active?.bytes !== bytes || active.part !== part) active = { bytes, part, source: readCompatibility(bytes, part) };
     const { text, lines, traces, nodes, diagnostic } = active.source;
     if (request.mode === 'attributes') {

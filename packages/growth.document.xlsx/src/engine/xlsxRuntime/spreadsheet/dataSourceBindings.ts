@@ -16,7 +16,7 @@ type Inspection = {
   profile: { documentRelationships: string; spreadsheetml: string; conformance: 'strict' | 'transitional' };
   parts: { workbook: string; sheets: readonly { kind: string; partPath: string }[] };
 };
-type Graph = { contentTypes: unknown; relationshipSets: readonly { sourcePart: string;
+type Graph = { contentTypes:OoxmlContentTypesModel; relationshipSets: readonly { sourcePart: string;
   relationships: readonly {type: string; id: string; targetMode: string; resolvedTarget: string}[] }[] };
 type Workbook = {
   connections: readonly {connectionId: number; name: string; deleted: boolean}[];
@@ -66,7 +66,7 @@ function bindings(entries: Entries, graph: Graph, {profile,parts}: Inspection): 
         unique(owned,path,'data source target',sourcePart);
         if (role!=='externalLink' && role!=='table') unique(seen,role,'relationship',sourcePart);
         const expected = role==='xmlMaps' ? 'application/xml' : mime+role+'+xml';
-        if (ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,path)!==expected)
+        if (ooxmlContentTypeForPart(graph.contentTypes,path)!==expected)
           throw new Error('XLSX '+role+' content type must be '+expected+': '+path);
       }
       const tree = processMarkupCompatibility(inspectXlsxPartTree(entries,path),SUPPORTED_XLSX_NAMESPACES);
@@ -111,7 +111,7 @@ function connectionUses(parts: Binding[]) {
       // Zero denotes no connection for detached tables and worksheet-based caches.
       if (!required && id===0) return;
       if (!users.has(id)) users.set(id,new Set());
-      users.get(id)!.add(path);
+      users.get(id)?.add(path);
     };
     if (role==='queryTable') register(element,'connectionId',true);
     if (role==='table') register(element);
@@ -235,7 +235,7 @@ export function validateXlsxDataSources(entries: Entries, graph: Graph, inspecti
   const parts = bindings(entries,graph,inspection);
   const paths = new Set(parts.map(part=>part.path));
   for (const path of entries.keys()) {
-    if (path!=='[Content_Types].xml') checkDataSourceOwnership(ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,path)!,path,paths);
+    if (path!=='[Content_Types].xml') checkDataSourceOwnership(ooxmlContentTypeForPart(graph.contentTypes,path)??'',path,paths);
   }
   if (!parts.length) return;
   const external = new Set(workbook.externalReferences.map(item=>item.relationshipId));
@@ -260,7 +260,8 @@ export function validateXlsxDataSources(entries: Entries, graph: Graph, inspecti
     const {role,path,owner,element} = part;
     if (role==='externalLink' && !external.has(part.id)) throw new Error('Unbound XLSX externalLink: '+path);
     if (role==='connections') validateConnectionRecords(part);
-    if (role==='queryTable') validateQuery(part,byPath.get(owner)!);
+    const target=byPath.get(owner);
+    if (role==='queryTable' && target) validateQuery(part,target);
     if (role==='table') {
       const binding = boundTables.get(path);
       if (!binding || binding.id!==part.id || binding.owner!==owner)
@@ -290,10 +291,10 @@ export function validateXlsxDataSources(entries: Entries, graph: Graph, inspecti
     }
     if (roots.has(role) || role==='table') {
       input.set(path,part);
-      validate.push({path,contentType:ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,path)});
+      validate.push({path,contentType:ooxmlContentTypeForPart(graph.contentTypes,path)});
     }
   }
   if (!validate.length) return;
-  const {issues} = validateOoxmlSchema(path => schemaInput(entries, input.get(path)!, graph), validate, inspection.profile.conformance);
+  const {issues} = validateOoxmlSchema(path => {const part=input.get(path);if(!part)throw new Error('Missing XLSX data source '+path);return schemaInput(entries,part,graph)}, validate, inspection.profile.conformance);
   if (issues.length) throw new Error(itemAt(issues, 0).part+': '+itemAt(issues, 0).detail);
 }

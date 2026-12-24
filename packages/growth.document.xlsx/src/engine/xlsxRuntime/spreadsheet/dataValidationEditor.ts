@@ -254,7 +254,7 @@ function quotedListAlternate(prefix: string, namespaceUri: string, listText: str
     const mc = OOXML_NAMESPACE.markupCompatibility;
     const mcPrefix = prefix === 'mc' ? 'compat' : 'mc';
     const listPrefix = prefix === 'x12ac' ? 'quoted' : 'x12ac';
-    const legacy = '"' + xlsxQuotedItems(listText)!.join(',').replaceAll('"', '""') + '"';
+    const legacy = '"' + (xlsxQuotedItems(listText)??[]).join(',').replaceAll('"', '""') + '"';
     return ooxmlElement(ooxmlName(mcPrefix, 'AlternateContent', mc), [
         { name: ooxmlName('xmlns', mcPrefix, OOXML_NAMESPACE.xmlns), value: mc },
         { name: ooxmlName('xmlns', listPrefix, OOXML_NAMESPACE.xmlns), value: XLSX_DATA_VALIDATION_LIST_NAMESPACE },
@@ -284,7 +284,8 @@ function removeValidationElement(root: OoxmlXmlElement, spreadsheetNamespace: st
     setOoxmlAttribute(container, ooxmlName('', 'count', ''), String(childOoxmlElements(container, container.name.namespaceUri, 'dataValidation').length));
 }
 function validationElement(container: OoxmlXmlElement | undefined, index: number, uid?: string) {
-    const elements = childOoxmlElements(container!, container!.name.namespaceUri, 'dataValidation');
+    if (!container) throw new Error('XLSX data validation element is missing');
+    const elements = childOoxmlElements(container, container.name.namespaceUri, 'dataValidation');
     const target = uid === undefined ? elements[index]
         : elements.find(element => getOoxmlAttribute(element, XLSX_DATA_VALIDATION_REVISION_NAMESPACE, 'uid')?.toUpperCase() === uid);
     if (!target) throw new Error('XLSX data validation element is missing');

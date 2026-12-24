@@ -93,9 +93,11 @@ export function readRichFilter(list:Element,parse:ParseCriteria) {
     throw new Error('XLSX rich filterColumn requires a single supported criteria choice');
   const details={kind:'rich' as const,family,extensionUri:uri.filterColumn};
   if(!branch || family==='extLst')return Object.freeze(details);
-  checkAttributes(branch,attributes[family]!);
+  checkAttributes(branch,attributes[family]??[]);
   if(family==='dynamicFilter' || family==='top10') {
-    const {kind,...fields}=parse(branch,ns)!;
+    const parsed=parse(branch,ns);
+    if(!parsed) throw new Error('Invalid XLSX rich '+family);
+    const {kind,...fields}=parsed;
     return Object.freeze({...details,...fields,...keyOf(branch)});
   }
   // CT_CustomRichFilters is a repeated choice. Its extension may come before
@@ -109,7 +111,7 @@ export function readRichFilter(list:Element,parse:ParseCriteria) {
   let dateIndex=0;
   const conditions=items.map((item,i)=>{
     const kind=item.name.localName;
-    checkAttributes(item,attributes[kind]!);
+    checkAttributes(item,attributes[kind]??[]);
     const bound={kind,...keyOf(item)};
     if(kind==='dateGroupItem')return Object.freeze({...bound,...parsed?.dateGroups?.[dateIndex++]});
     const value=text(item,'val',65535);

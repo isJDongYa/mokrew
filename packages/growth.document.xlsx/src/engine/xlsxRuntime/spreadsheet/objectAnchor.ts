@@ -32,7 +32,7 @@ function position(element: Element, name: string) {
     if (element.name.localName !== name || element.children.some(node => node.kind === 'element'))
         throw new Error('Invalid XLSX anchor ' + name);
     const measure = name.endsWith('Off') && /^(-?\d+(?:\.\d+)?)(mm|cm|in|pt|pc|pi)$/u.exec(raw);
-    const value = measure ? Math.round(Number(measure[1]) * units.get(measure[2]!)!) : Number(raw);
+    const value = measure ? Math.round(Number(measure[1]) * (units.get(measure[2]??'')??NaN)) : Number(raw);
     if ((!measure && !/^[+-]?\d+$/u.test(raw)) || !Number.isSafeInteger(value)
         || value < -27273042329600 || value > 27273042316900)
         throw new Error('Invalid XLSX anchor ' + name + ': ' + raw);

@@ -50,14 +50,14 @@ export function pivotControlDrawings(root:Element,path?:string):Drawing[] {
       stack.pop();
       return;
     }
-    const anchor=stack[1], source=originals.get(node)!;
+    const anchor=stack[1], source=originals.get(node);
     let i=2;
     while(named(stack[i],xdr,'grpSp'))i++;
     const validAnchor=anchor?.name.namespaceUri===xdr && anchors.has(anchor.name.localName);
     const frame=named(stack[i],xdr,'graphicFrame') && named(stack[i+1],a,'graphic') &&
       named(stack[i+2],a,'graphicData') && stack.length===i+3 &&
       getOoxmlAttribute(stack[i+2],'','uri')===node.name.namespaceUri;
-    if(!validAnchor || !(frame || (i===stack.length && direct.has(source)))) {
+    if(!source || !validAnchor || !(frame || (i===stack.length && direct.has(source)))) {
       if(path)throw new Error('XLSX '+type+' '+path+': invalid control drawing host');
       return;
     }
@@ -67,7 +67,9 @@ export function pivotControlDrawings(root:Element,path?:string):Drawing[] {
          node.attributes.some(at=>!at.name.namespaceUri && at.name.localName!=='name') || !getOoxmlAttribute(node,'','name'))
         throw new Error('XLSX '+type+' '+path+': invalid control drawing content');
     }
-    matches.push({anchor:originals.get(anchor)!,element:source,kind:type});
+    const original=anchor && originals.get(anchor);
+    if(!source || !original)throw new Error('Missing XLSX pivot drawing source');
+    matches.push({anchor:original,element:source,kind:type});
   }
   const projected=(document.children as Element[])[0];
   if(projected)visit(projected);

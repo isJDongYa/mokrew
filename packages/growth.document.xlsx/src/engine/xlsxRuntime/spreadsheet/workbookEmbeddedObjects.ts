@@ -83,7 +83,8 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
     for (const relationship of rels) {
       const path = internal(relationship);
       if (!path || !type(relationship,'image'))continue;
-      const bytes=entries.get(path)!;
+      const bytes=entries.get(path);
+      if (!bytes) continue;
       const mime=contentTypes.get(path)?.toLowerCase();
       if (mime&&rasterMime(bytes)===mime&&!xlsxImageIssue(bytes,mime))return path;
     }
@@ -220,10 +221,10 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
           const binaries = relationshipsOf(controlRoot as XmlElement, source).filter(item => item.type === activeXRelationship);
           record.relationships.push(...binaries);
           const binary = internal(binaries[0]);
-          if (binary) record.binaryBytes = entries.get(binary)!.length;
+          if (binary) record.binaryBytes = entries.get(binary)?.length;
         }
       } else if (source && !control) {
-        record.binaryBytes = entries.get(source)!.length;
+        record.binaryBytes = entries.get(source)?.length;
         const properties = child(e, 'objectPr', profile.spreadsheetml);
         record.name ??= (properties && attribute(properties,'altText')) || source.split('/').at(-1);
       }

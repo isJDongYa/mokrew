@@ -72,7 +72,8 @@ export function writeXlsxRowVisibilitySource(entries: Map<string, Uint8Array>, w
   if (!visibility) return;
   const part = worksheet.partPath;
   const tree = readXlsxPartTree(entries, part);
-  const root = tree.children.find(node => node.kind === 'element')!;
+  const root = tree.children.find(node => node.kind === 'element');
+  if (!root) throw new Error('Missing XLSX worksheet root');
   let { list, extensions } = visibilitySlot(root);
   const local = (name: string) => ooxmlName(root.name.prefix, name, root.name.namespaceUri);
   const attr = (element: OoxmlXmlElement, name: string, value: string) => setOoxmlAttribute(element, ooxmlName('', name, ''), value);
@@ -80,8 +81,8 @@ export function writeXlsxRowVisibilitySource(entries: Map<string, Uint8Array>, w
   const active = worksheet.autoFilter?.columns.some((column)=>column.criteria)
     || worksheet.tables?.some((table)=>table.filter?.columns.some((column)=>column.criteria));
   if (!visibility.unattributed.size && !visibility.excluded.size && !active) {
-    if (!extensions.length) return;
-    if (!list!.children.some(node => node.kind === 'element')) root.children = root.children.filter(child => child !== list);
+    if (!list || !extensions.length) return;
+    if (!list.children.some(node => node.kind === 'element')) root.children = root.children.filter(child => child !== list);
     writeXlsxPartTree(entries, part, tree);
     return;
   }

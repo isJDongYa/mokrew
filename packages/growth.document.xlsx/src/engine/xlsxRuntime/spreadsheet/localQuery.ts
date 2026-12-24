@@ -121,7 +121,8 @@ export function localTextProperties(prefix:string,ns:string,spec:string) {
   let count=Math.max(o.types.length,o.fixed?o.breaks.length+1:1);
   if(!o.fixed)while(count>1&&o.types[count-1]==='auto')count--;
   const fields=Array.from({length:count},(_,i)=>{
-    const type=textFieldTypes.get(o.types[i]??'auto')!;
+    const type=textFieldTypes.get(o.types[i]??'auto');
+    if(!type)throw new Error('Unknown XLSX text field type');
     return element('textField',{...(type!=='general'?{type}:{}),...(o.fixed?{position:o.breaks[i-1]??0}:{})});
   });
   return element('textPr',settings,[element('textFields',{},fields)]);
@@ -162,7 +163,7 @@ const choices:Record<string,string[]>={
 };
 function validStep(step:unknown) {
   if (!record(step)||typeof step.kind!=='string'||!Object.hasOwn(recipes,step.kind))return false;
-  const keys=recipes[step.kind]!.split(' ').filter(Boolean);
+  const keys=(recipes[step.kind]??'').split(' ').filter(Boolean);
   return Object.keys(step).length===keys.length+1 && keys.every(key=>{
     const value=step[key];
     if(key==='descending')return typeof value==='boolean';

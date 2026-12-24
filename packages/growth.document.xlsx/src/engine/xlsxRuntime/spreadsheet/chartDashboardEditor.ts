@@ -45,7 +45,8 @@ export function applyXlsxChartDashboardEdit(entries: Map<string, Uint8Array>, ed
 
   const title = name.trim();
   applyXlsxWorkbookStructureEdit(entries, { kind: 'addSheet', name: title });
-  const destination = (parseXlsxWorkbookModel(entries).sheets as readonly WorksheetIdentity[]).find(item => item.name === title)!;
+  const destination = (parseXlsxWorkbookModel(entries).sheets as readonly WorksheetIdentity[]).find(item => item.name === title);
+  if (!destination) throw new Error('Missing XLSX chart dashboard worksheet');
   const prefix = sourceSheet + address(start.row, start.column);
   const sourceDescription = prefix + ':' + address(end.row, end.column);
   applyXlsxWorksheetEdit(entries, { kind: 'setRange', sheet: destination.id, startCell: 'B1', values: [[title], [null], [sourceDescription]] }, undefined);

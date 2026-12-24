@@ -14,7 +14,7 @@ export function disableXlsxExternalRefresh(entries: OoxmlArchiveEntries) {
             if (relationship.targetMode !== 'Internal' || !entries.has(relationship.resolvedTarget))
                 continue;
             const kind = relationship.type.split('/').pop();
-            if (!['connections', 'pivotCacheDefinition', 'queryTable'].includes(kind!))
+            if (!kind || !['connections', 'pivotCacheDefinition', 'queryTable'].includes(kind))
                 continue;
             disablePart(entries as Map<string, Uint8Array>, relationship.resolvedTarget, inspection.profile.spreadsheetml, kind);
         }

@@ -178,8 +178,9 @@ export function parseXlsxWorksheetModel(entries: OoxmlArchiveEntries, stableShee
     const sharedStringCount = countXlsxSharedStrings(entries, inspection.parts.sharedStrings, inspection.profile.spreadsheetml);
     const metadata = sharedMetadata ?? parseXlsxMetadataModel(entries);
     const dynamicArrayMetadata = parseXlsxDynamicArrayMetadata(entries, inspection.parts.metadata, inspection.profile.spreadsheetml, metadata?.indexBase);
-    const theme = parseXlsxThemeModel(entries)!;
-    const grid = parseRows(sheetData!, stableSheetId, inspection.profile.spreadsheetml, sharedStringCount, dynamicArrayMetadata, metadata, {
+    const theme = parseXlsxThemeModel(entries);
+    if (!sheetData) throw new Error('Missing XLSX sheetData');
+    const grid = parseRows(sheetData, stableSheetId, inspection.profile.spreadsheetml, sharedStringCount, dynamicArrayMetadata, metadata, {
         opaqueValues, inspectMissingArray:options.inspectMissingArray, styles, theme, columnRanges, dateSystem: xlsxCalendarSystem(workbook), displayImages:workbook.displayImages,
     });
     const layout = createWorksheetLayout(format, columnRanges, grid.rows, resolveXlsxNormalFont(styles, theme));
@@ -730,6 +731,7 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
                 const format = itemAt(node.arguments, 1);
                 if (format.workbook) continue;
                 const sheet = format.sheet ? workbook.sheets.find((s) => s.name.toLowerCase() === format.sheet?.toLowerCase())?.id : id;
+                if (sheet===undefined) continue;
                 const validated = (code: string | number | boolean | undefined) => {
                     if (typeof code !== 'string') return;
                     try { parseXlsxNumberFormat(code); return code; } catch { return; }
@@ -746,10 +748,10 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
                     codes.set(cell.reference,(point) => {
                         const row = a.row === b.row ? a.row : a.row + point.row - cell.row;
                         const column = a.column === b.column ? a.column : a.column + point.column - cell.column;
-                        if (row <= b.row && column <= b.column) return validated(textAt(sheet!,formatXlsxCellReference({row,column})));
+                        if (row <= b.row && column <= b.column) return validated(textAt(sheet,formatXlsxCellReference({row,column})));
                     });
                 } else {
-                    const code = validated(format.kind === 'reference' ? textAt(sheet!,format.reference) : 'value' in format ? format.value : undefined);
+                    const code = validated(format.kind === 'reference' ? textAt(sheet,format.reference) : 'value' in format ? format.value : undefined);
                     codes.set(cell.reference,() => code);
                 }
             } catch { /* Keep the original numeric cache until explicit recalculation. */ }
@@ -779,14 +781,14 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
                 const owner = node.sheet ? workbook.sheets.find((s) => s.name.toLowerCase() === node.sheet?.toLowerCase())?.id : id;
                 const key = owner+'!'+node.reference.replaceAll('$','').toUpperCase();
                 if (!subscribers.has(key)) subscribers.set(key,[]);
-                subscribers.get(key)!.push([id,cell.reference]);
+                subscribers.get(key)?.push([id,cell.reference]);
             } catch { /* leave unsupported formulas untouched */ }
         }
     }
     const formats = new Map<string, Map<string, string | undefined>>();
     for (const [id,ref,code] of queue) {
         if (!formats.has(id)) formats.set(id,new Map());
-        formats.get(id)!.set(ref,code);
+        formats.get(id)?.set(ref,code);
         const key = id+'!'+ref;
         for (const [target,dest] of subscribers.get(key) ?? []) {
             queue.push([target,dest,code]);

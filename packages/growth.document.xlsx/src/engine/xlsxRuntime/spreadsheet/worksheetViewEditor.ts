@@ -1,3 +1,4 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
 import { isList } from './array.js';
 import type {
   XlsxWorksheetPaneEdit, XlsxWorksheetPanePosition, XlsxWorksheetPaneState, XlsxWorksheetPropertiesEdit,
@@ -18,18 +19,18 @@ export function applyXlsxWorksheetPropertiesEdit(entries: Map<string, Uint8Array
     const target = worksheetEditTarget(entries, edit.sheetId);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     const { document, root } = worksheetDocument(entries, target.partPath, target.namespaceUri);
-    const hasMutation = edit.summaryBelow !== undefined || edit.autoPageBreaks !== undefined || edit.fitToPage !== undefined || PROPERTY_ATTRIBUTE_NAMES.some(([field]) => edit[field! as keyof typeof edit] !== undefined);
+    const hasMutation = edit.summaryBelow !== undefined || edit.autoPageBreaks !== undefined || edit.fitToPage !== undefined || PROPERTY_ATTRIBUTE_NAMES.some(([field]) => edit[field] !== undefined);
     if (!hasMutation)
         return Object.freeze([]);
     const properties = ensureWorksheetChild(root, target.namespaceUri, 'sheetPr');
     for (const [field, attribute, kind] of PROPERTY_ATTRIBUTE_NAMES) {
-        const value = edit[field! as keyof typeof edit];
+        const value = edit[field];
         if (value === undefined)
             continue;
-        if (kind === 'boolean')
-            setBooleanAttribute(properties, attribute!, value as boolean | null);
+        if (kind === 'boolean' && (typeof value==='boolean' || value===null))
+            setBooleanAttribute(properties, attribute, value);
         else
-            setOoxmlAttribute(properties, ooxmlName('', attribute!, ''), value === null ? undefined : String(value));
+            setOoxmlAttribute(properties, ooxmlName('', attribute, ''), value === null ? undefined : String(value));
     }
     if (edit.summaryBelow !== undefined) {
         const value = edit.summaryBelow;
@@ -43,8 +44,8 @@ export function applyXlsxWorksheetPropertiesEdit(entries: Map<string, Uint8Array
         }
         if (outline) setBooleanAttribute(outline, 'summaryBelow', value);
     }
-    for (const field of ['fitToPage', 'autoPageBreaks']) {
-        const value = edit[field as keyof typeof edit];
+    for (const field of ['fitToPage', 'autoPageBreaks'] as const) {
+        const value = edit[field];
         if (value === undefined) continue;
         if (value !== null && typeof value !== 'boolean') throw new TypeError('XLSX ' + field + ' must be a boolean or null');
         let pageOptions = firstOoxmlElement(properties, target.namespaceUri, 'pageSetUpPr');
@@ -88,9 +89,9 @@ export function applyXlsxWorksheetViewStateEdit(entries: Map<string, Uint8Array>
         throw new Error(`Duplicate XLSX sheetView workbookViewId: ${edit.workbookViewId}`);
     const view = matches[0] ?? createSheetView(sheetViews, views, target.namespaceUri, edit.workbookViewId);
     for (const [field, attribute] of VIEW_BOOLEAN_ATTRIBUTES) {
-        const value = edit[field! as keyof typeof edit];
+        const value = edit[field];
         if (value !== undefined)
-            setBooleanAttribute(view, attribute!, value as boolean);
+            setBooleanAttribute(view, attribute, value);
     }
     setOptionalAttribute(view, 'view', edit.view);
     setOptionalAttribute(view, 'topLeftCell', edit.topLeftCell == null ? edit.topLeftCell : viewCell(edit.topLeftCell));
@@ -118,7 +119,7 @@ const PROPERTY_ATTRIBUTE_NAMES = Object.freeze([
     ['codeName', 'codeName', 'value'],
     ['filterMode', 'filterMode', 'boolean'],
     ['enableFormatConditionsCalculation', 'enableFormatConditionsCalculation', 'boolean'],
-]);
+] as const);
 const VIEW_BOOLEAN_ATTRIBUTES = Object.freeze([
     ['windowProtection', 'windowProtection'],
     ['showFormulas', 'showFormulas'],
@@ -131,12 +132,12 @@ const VIEW_BOOLEAN_ATTRIBUTES = Object.freeze([
     ['showOutlineSymbols', 'showOutlineSymbols'],
     ['defaultGridColor', 'defaultGridColor'],
     ['showWhiteSpace', 'showWhiteSpace'],
-]);
+] as const);
 function validatePropertiesEdit(edit: XlsxWorksheetPropertiesEdit): void {
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     for (const [field, , kind] of PROPERTY_ATTRIBUTE_NAMES) {
-        const value = edit[field! as keyof typeof edit];
+        const value = edit[field];
         if (kind === 'boolean' && value !== undefined && value !== null && typeof value !== 'boolean') {
             throw new TypeError(`XLSX worksheet ${field} must be a boolean or null`);
         }
@@ -153,7 +154,7 @@ export function validateXlsxWorksheetViewEdit(edit: XlsxWorksheetViewStateEdit) 
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     validateUnsignedInteger('workbookViewId', edit.workbookViewId);
     for (const [field] of VIEW_BOOLEAN_ATTRIBUTES) {
-        const value = edit[field! as keyof typeof edit];
+        const value = edit[field];
         if (value !== undefined && typeof value !== 'boolean') {
             throw new TypeError(`XLSX sheet view ${field} must be a boolean`);
         }
@@ -231,10 +232,10 @@ function ensureWorksheetChild(root: OoxmlXmlElement, namespaceUri: string, local
     if (existing)
         return existing;
     const element = ooxmlElement(ooxmlName(root.name.prefix, localName, namespaceUri));
-    const desiredOrder = xlsxWorksheetChildOrder(localName);
+    const desiredOrder = requireWorksheetChildOrder(localName);
     const insertionIndex = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desiredOrder!);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desiredOrder);
     root.children.splice(insertionIndex >= 0 ? insertionIndex : root.children.length, 0, element);
     return element;
 }

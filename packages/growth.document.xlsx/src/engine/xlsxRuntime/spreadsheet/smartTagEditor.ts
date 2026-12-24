@@ -1,3 +1,4 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type {
@@ -218,9 +219,9 @@ function insertWorkbookChild(root: OoxmlXmlElement, element: OoxmlXmlElement, de
     root.children.splice(index < 0 ? root.children.length : index, 0, element);
 }
 function insertWorksheetChild(root: OoxmlXmlElement, element: OoxmlXmlElement): void {
-    const desired = xlsxWorksheetChildOrder('smartTags');
+    const desired = requireWorksheetChildOrder('smartTags');
     const index = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === root.name.namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desired!);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desired);
     root.children.splice(index < 0 ? root.children.length : index, 0, element);
 }

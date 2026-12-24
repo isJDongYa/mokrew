@@ -32,7 +32,8 @@ export function pivotRefreshSettings(entries: Archive, path: string, cacheId?: n
   const pending = [root];
   const flags: {autoRefresh?:boolean; dataSourceClean?:boolean} = {};
   while (pending.length) {
-    const owner = pending.pop()!;
+    const owner = pending.pop();
+    if (!owner) break;
     for (const part of children(owner)) {
       if (setting(part)) fail();
       if (part.name.namespaceUri !== main) continue;

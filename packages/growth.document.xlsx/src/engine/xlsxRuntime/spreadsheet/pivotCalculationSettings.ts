@@ -38,7 +38,8 @@ export function pivotCalculationSettings(root:Element) {
   const aggregates=new Map<number,{aggregationType:Aggregation;sourceField:number}>();
   const pending=[root];
   while(pending.length){
-    const parent=pending.pop()!;
+    const parent=pending.pop();
+    if (!parent) break;
     for(const node of children(parent)){
       if(match(node))fail('unwrapped '+node.name.localName);
       if(node.name.namespaceUri!==sml)continue;

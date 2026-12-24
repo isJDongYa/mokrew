@@ -80,7 +80,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
     const filter=owner.autoFilter;
     const rich=filter?.columns.some((column:{criteria?:{kind:string}})=>column.criteria?.kind==='rich');
     const sort='sortState' in owner ? owner.sortState : undefined;
-    const areas=[...(rich || filter?.sortState?.richConditions?.length ? [filter!.reference]:[]),
+    const areas=[...(filter && rich || filter?.sortState?.richConditions?.length ? [filter.reference]:[]),
       ...(sort?.richConditions?.length ? [sort.reference]:[])];
     if(areas.some(reference=>!reference || affects(shift,parseXlsxCellRangeReference(reference))))
       throw new Error('XLSX cannot split a rich filter or sort area with a partial shift');
@@ -149,7 +149,8 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   rebaseReviewScopes(root as Parameters<typeof rebaseReviewScopes>[0],refs=>refs.flatMap(ref=>shiftXlsxScopeRectangles(parseXlsxCellRangeReference(ref),shift).map(address)));
   for (const group of childOoxmlElements(root,ns,'hyperlinks')) for (const link of childOoxmlElements(group,ns,'hyperlink')) {
     const raw=getOoxmlAttribute(link,undefined,'ref');
-    const shifted=shiftXlsxScopeRectangles(parseXlsxCellRangeReference(raw!),shift);
+    if (!raw) throw new Error('Missing XLSX range reference');
+    const shifted=shiftXlsxScopeRectangles(parseXlsxCellRangeReference(raw),shift);
     if (shifted.length!==1) throw new Error('移位将单个超链接拆成多个区域。');
     setOoxmlAttribute(link,key('ref'),address(itemAt(shifted, 0)));
   }
@@ -193,7 +194,8 @@ export function remapXlsxNotes(entries: Map<string,Uint8Array>, model: ReturnTyp
     const next=locate(position);
     if (!next || next[axis]===position[axis]) continue;
     const coordinate=axis==='row' ? row : column;
-    coordinate!.children=[{kind:'text',value:String(next[axis]-1)}];
+    if (!coordinate) throw new Error('Missing XLSX anchor coordinate');
+    coordinate.children=[{kind:'text',value:String(next[axis]-1)}];
     const anchor=field('Anchor');
     const values=value(anchor)?.split(',').map((part:string)=>Number(part.trim()));
     if (anchor && values?.length===8 && values.every(Number.isSafeInteger)) {

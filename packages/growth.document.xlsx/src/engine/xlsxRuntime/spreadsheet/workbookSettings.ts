@@ -35,7 +35,8 @@ export function workbookSettings(workbook: Element): SourceFeature[] {
   const pending = [workbook];
   const fail = (): never => {throw new Error('invalid workbook settings extension host')};
   while (pending.length) {
-    const parent = pending.pop()!;
+    const parent = pending.pop();
+    if (!parent) break;
     for (const node of children(parent)) {
       if (reserved(node)) fail();
       if (node.name.namespaceUri !== main) continue;

@@ -14,7 +14,7 @@ const roles = new Map([[prefix+'slicerCache','slicerCacheDefinition'],[prefix+'s
 const mime = new Map([['application/vnd.ms-excel.slicercache+xml','slicerCacheDefinition'],
   ['application/vnd.ms-excel.slicer+xml','slicers']]);
 type Link={id:string;type:string;targetMode:string;resolvedTarget:string};
-type Graph={contentTypes:unknown;relationshipSets:readonly {sourcePart:string;relationships:readonly Link[]}[]};
+type Graph={contentTypes:OoxmlContentTypesModel;relationshipSets:readonly {sourcePart:string;relationships:readonly Link[]}[]};
 type Inspection={profile:{spreadsheetml:string;relationshipAttributes:string;documentRelationships:string};
   parts:{workbook:string;sheets:readonly {partPath:string;kind:string;relationshipId:string}[]}};
 type Catalog={
@@ -44,13 +44,15 @@ function list(path:string,e:Element,key:string) {
   if (!items.length || items.length!==uint(path,e,'count',items.length)) invalid(path,'invalid '+key+' count');
   return items;
 }
+function unique(path:string,node:Element,key:string):Element;
+function unique(path:string,node:Element,key:string,optional:boolean):Element|undefined;
 function unique(path:string,e:Element,key:string,optional=false) {
   const values=nodes(e,key);
   if (values.length>1 || !optional&&!values.length) invalid(path,'expected one '+key);
   return values[0];
 }
 function validateOlap(path:string,olap:Element) {
-  const levels=list(path,unique(path,olap,'levels')!,'level');
+  const levels=list(path,unique(path,olap,'levels'),'level');
   const member=(e:Element)=>{
     required(path,e,'n');
     for(const p of nodes(e,'p')) required(path,p,'n');
@@ -67,7 +69,7 @@ function validateOlap(path:string,olap:Element) {
       for (const item of items) {member(item);flag(path,item,'nd')}
     }
   }
-  for(const selected of list(path,unique(path,olap,'selections')!,'selection')) member(selected);
+  for(const selected of list(path,unique(path,olap,'selections'),'selection')) member(selected);
   return levels.length;
 }
 
@@ -134,7 +136,7 @@ export function validateXlsxSlicerBindings(entries:ReadonlyMap<string,Uint8Array
   const worksheets=parts.sheets.filter(s=>s.kind==='worksheet');
   const registered=new Map<string,string>();
   for (const path of entries.keys()) {
-    const kind=mime.get(ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,path)?.toLowerCase()??'');
+    const kind=mime.get(ooxmlContentTypeForPart(graph.contentTypes,path)?.toLowerCase()??'');
     if(kind) registered.set(path,kind);
   }
   const root=(path:string) => (inspectXlsxPartTree(entries,path).children.find((n:{kind:string})=>n.kind==='element') as Element|undefined) ?? invalid(path,'empty part');
@@ -212,7 +214,7 @@ export function validateXlsxSlicerBindings(entries:ReadonlyMap<string,Uint8Array
       caches.set(name,0);
       continue;
     }
-    const id=uint(path,(tabular[0]??olap[0])!,'pivotCacheId');
+    const id=uint(path,tabular[0]??itemAt(olap,0),'pivotCacheId');
     const sources=catalog.pivotCacheDefinitions.filter(c=>!c.timelineData&&c.extensionCacheId===id);
     if(!id||sources.length!==1)invalid(path,'invalid pivotCacheId '+id);
     const cache=itemAt(sources, 0), definition=root(cache.partPath);
@@ -267,7 +269,7 @@ export function validateXlsxSlicerBindings(entries:ReadonlyMap<string,Uint8Array
     const drawingId=attr(nodes(sheet,'drawing')[0],'id',profile.relationshipAttributes);
     const drawing=rels.get(owner)?.find(link=>link.id===drawingId&&link.type===profile.documentRelationships+'/drawing')?.resolvedTarget;
     const shapes=drawing?pivotControlDrawings(root(drawing),drawing).filter(d=>d.kind==='slicer').map(d=>d.element):[];
-    const shapeNames=new Set(shapes.map(shape=>folded(required(drawing!,shape,'name'))));
+    const shapeNames=new Set(shapes.map(shape=>folded(required(drawing??owner,shape,'name'))));
     if(shapeNames.size!==shapes.length) invalid(owner,'duplicate drawing name');
     for(const ref of ids) {
       const {part,path}=payload(owner,ref,'slicers');

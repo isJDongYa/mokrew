@@ -51,7 +51,9 @@ export function pivotSubtotalSettings(root:Element) {
   type Visit={owner:Element;reference?:{area:number;index:number;axis?:string}};
   const pending:Visit[]=[{owner:root}];
   while(pending.length){
-    const {owner,reference}=pending.pop()!;
+    const nextItem=pending.pop();
+    if (!nextItem) break;
+    const {owner,reference}=nextItem;
     const host=owner.name.localName;
     const seen=new Set<string>();
     const next:Visit[]=[];

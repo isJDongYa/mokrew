@@ -22,7 +22,8 @@ function declaration(root: Element, main: string) {
   // to this cache. Provider-specific containers must remain opaque.
   const pending = [root];
   while (pending.length) {
-    const owner = pending.pop()!;
+    const owner = pending.pop();
+    if (!owner) break;
     for (const part of children(owner)) {
       if (isInfo(part)) fail();
       if (part.name.namespaceUri !== main) continue;

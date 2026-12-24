@@ -1,3 +1,4 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
 import type { ResolvedXlsxCell, ResolvedXlsxRow } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement, XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -7,10 +8,11 @@ import { formatXlsxCellReference, MAX_XLSX_ROW, parseXlsxCellRangeReference, par
 import { requireDirectGridContents } from './gridBranchMarkup.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 export function usesAlternateGrid(node: OoxmlXmlElement | undefined): boolean {
+    if (!node) return false;
     const namespace = OOXML_NAMESPACE.markupCompatibility;
-    return node!.name.namespaceUri === namespace && node!.name.localName === 'AlternateContent'
-        || node!.attributes.some(({ name }) => name.namespaceUri === namespace && name.localName === 'ProcessContent')
-        || node!.children.some(child => child.kind === 'element' && usesAlternateGrid(child));
+    return node.name.namespaceUri === namespace && node.name.localName === 'AlternateContent'
+        || node.attributes.some(({ name }) => name.namespaceUri === namespace && name.localName === 'ProcessContent')
+        || node.children.some(child => child.kind === 'element' && usesAlternateGrid(child));
 }
 export type ProjectedGrid = {
     root: OoxmlXmlElement;
@@ -27,8 +29,9 @@ type IndexedGrid = {
 export function activeGrid(root: OoxmlXmlElement | undefined, namespace: string, indexCells: false): ProjectedGrid | undefined;
 export function activeGrid(root: OoxmlXmlElement | undefined, namespace: string, indexCells?: true): IndexedGrid | undefined;
 export function activeGrid(root: OoxmlXmlElement | undefined, namespace: string, indexCells = true): ProjectedGrid | IndexedGrid | undefined {
+    if (!root) return;
     const originals = new WeakMap<OoxmlXmlElement, OoxmlXmlElement>();
-    const projected = processMarkupCompatibility({ kind: 'document', children: [root!] }, SUPPORTED_XLSX_NAMESPACES, {
+    const projected = processMarkupCompatibility({ kind: 'document', children: [root] }, SUPPORTED_XLSX_NAMESPACES, {
         onElement(original: OoxmlXmlElement, element: OoxmlXmlElement) { originals.set(element, original); },
     }).children.find(node => node.kind === 'element');
     if (!projected) return;
@@ -44,15 +47,19 @@ export function activeGrid(root: OoxmlXmlElement | undefined, namespace: string,
             indexParents(element);
         }
     }
-    indexParents(root!);
+    indexParents(root);
     const rows = new Map<number, OoxmlXmlElement>();
     const columns = new Map<number, Map<number, OoxmlXmlElement>>();
     for (const { element, index } of resolveXlsxRows(data, namespace)) {
         const cells = new Map<number, OoxmlXmlElement>();
         columns.set(index, cells);
-        rows.set(index, originals.get(element)!);
+        const original=originals.get(element);
+        if (!original) throw new Error('Missing XLSX source element');
+        rows.set(index, original);
         for (const { element: projectedCell, reference } of resolveXlsxCells(element, index, namespace)) {
-            cells.set(reference.column, originals.get(projectedCell)!);
+            const original=originals.get(projectedCell);
+            if (!original) throw new Error('Missing XLSX source projectedCell');
+            cells.set(reference.column, original);
         }
     }
     return { originalData, rows, columns, parents };
@@ -133,7 +140,8 @@ export function ensureXlsxCell(row: OoxmlXmlElement, namespaceUri: string, refer
     return cell;
 }
 export function updateXlsxWorksheetDimension(root: OoxmlXmlElement | undefined, sheetData: OoxmlXmlElement, namespaceUri: string, active?: ProjectedGrid): void {
-    if (!active && !root!.children.includes(sheetData)) active = activeGrid(root, namespaceUri, false);
+    if (!root) throw new Error('Missing XLSX worksheet root');
+    if (!active && !root.children.includes(sheetData)) active = activeGrid(root, namespaceUri, false);
     let minColumn = Number.MAX_SAFE_INTEGER;
     let minRow = Number.MAX_SAFE_INTEGER;
     let maxColumn = 0;
@@ -146,7 +154,7 @@ export function updateXlsxWorksheetDimension(root: OoxmlXmlElement | undefined, 
             maxRow = Math.max(maxRow, reference.row);
         }
     }
-    const mergeCells = findOoxmlElements(active?.root ?? root!, namespaceUri, 'mergeCells');
+    const mergeCells = findOoxmlElements(active?.root ?? root, namespaceUri, 'mergeCells');
     if (mergeCells.length > 1)
         throw new Error('XLSX worksheet contains multiple semantic mergeCells elements');
     for (const mergeCell of mergeCells[0]
@@ -163,27 +171,27 @@ export function updateXlsxWorksheetDimension(root: OoxmlXmlElement | undefined, 
     }
     const start = maxColumn === 0 ? 'A1' : formatXlsxCellReference({ column: minColumn, row: minRow });
     const end = maxColumn === 0 ? start : formatXlsxCellReference({ column: maxColumn, row: maxRow });
-    const dimensions = findOoxmlElements(active?.root ?? root!, namespaceUri, 'dimension');
+    const dimensions = findOoxmlElements(active?.root ?? root, namespaceUri, 'dimension');
     if (dimensions.length > 1)
         throw new Error('XLSX worksheet contains multiple semantic dimension elements');
     let dimension = active && dimensions[0] ? active.original(dimensions[0]) : dimensions[0];
     if (!dimension) {
-        dimension = ooxmlElement(ooxmlName(root!.name.prefix, 'dimension', namespaceUri));
-        const order = xlsxWorksheetChildOrder('dimension');
+        dimension = ooxmlElement(ooxmlName(root.name.prefix, 'dimension', namespaceUri));
+        const order = requireWorksheetChildOrder('dimension');
         // sheetData may live in mc:Choice while cols or sheetViews precede
         // that choice. Insert by the active grammar order, retaining the
         // physical parent of the first successor (and the untouched fallback).
         const following = active?.root.children.find((node): node is OoxmlXmlElement => node.kind === 'element'
             && node.name.namespaceUri === namespaceUri
-            && xlsxWorksheetChildOrder(node.name.localName)! > order!);
+            && (xlsxWorksheetChildOrder(node.name.localName) ?? -1) > order);
         const anchor = following ? active?.original(following) ?? sheetData : sheetData;
-        const semanticParent = findElementParent(root!, anchor) ?? root;
-        let insertion = semanticParent!.children.findIndex((node) => node.kind === 'element'
+        const semanticParent = findElementParent(root, anchor) ?? root;
+        let insertion = semanticParent.children.findIndex((node) => node.kind === 'element'
             && node.name.namespaceUri === namespaceUri
-            && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order!);
+            && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
         if (insertion < 0 && semanticParent !== root)
-            insertion = semanticParent!.children.indexOf(anchor);
-        semanticParent!.children.splice(insertion >= 0 ? insertion : semanticParent!.children.length, 0, dimension);
+            insertion = semanticParent.children.indexOf(anchor);
+        semanticParent.children.splice(insertion >= 0 ? insertion : semanticParent.children.length, 0, dimension);
     }
     setOoxmlAttribute(dimension, ooxmlName('', 'ref', ''), start === end ? start : `${start}:${end}`);
 }

@@ -66,7 +66,7 @@ export function createXlsxLocalCubeEvaluator(resolve: (connection: string) => Lo
       min = Math.min(min, value);
       max = Math.max(max, value);
     }
-    const aggregate = measure.measure!.aggregate;
+    const aggregate = measure.measure?.aggregate;
     if (aggregate === 'count') return count;
     if (!count) return null;
     return aggregate === 'average' ? total / count : aggregate === 'min' ? min : aggregate === 'max' ? max : total;
@@ -83,7 +83,7 @@ export function createXlsxLocalCubeEvaluator(resolve: (connection: string) => Lo
     if (named) return compatibleSet(named.map(member => [member]));
     const order = /^Order\s*\((.*)\)$/isu.exec(source);
     if (order) {
-      const items = splitMdx(order[1]!);
+      const items = splitMdx(order[1]??'');
       if (items?.length !== 3) return;
       const [target, expression, direction] = items as [string, string, string];
       if (!/^(?:ASC|DESC)$/iu.test(direction)) return;
@@ -93,10 +93,10 @@ export function createXlsxLocalCubeEvaluator(resolve: (connection: string) => Lo
     }
     const hierarchy = /^(.*)\.(children|members)$/isu.exec(source);
     if (hierarchy) {
-      const key = cubeKey(hierarchy[1]!);
+      const key = cubeKey(hierarchy[1]??'');
       if (!key) return;
       const parent = cube.members.get(key);
-      const children = hierarchy[2]!.toLowerCase() === 'children';
+      const children = hierarchy[2]?.toLowerCase() === 'children';
       const list = children
         ? parent && cube.orderedMembers.filter(member => member.parent === parent)
         : cube.orderedMembers.filter(member => cubeKey(member.level ?? '') === key || member.group === key);

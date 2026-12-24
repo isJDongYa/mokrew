@@ -11,7 +11,7 @@ const types={bar:'Bar',line:'Line',area:'Area',pie:'Pie',doughnut:'Pie',scatter:
   radar:'Radar',surface:'Surface',stock:'Line',ofPie:'Pie'};
 const nameOf=(plot: OoxmlXmlElement)=>types[plot.name.localName.replace(/(?:3D)?Chart$/u,'') as keyof typeof types];
 const child=(node: OoxmlXmlElement | undefined,name: string)=>node&&firstOoxmlElement(node,node.name.namespaceUri,name);
-const text=(node: OoxmlXmlElement)=>node?.children.filter(c=>c.kind==='text'||c.kind==='cdata').map(c=>c.value).join('');
+const text=(node: OoxmlXmlElement | undefined)=>node?.children.filter(c=>c.kind==='text'||c.kind==='cdata').map(c=>c.value).join('');
 const attr=(name: string,value: string)=>({name:ooxmlName('',name,''),value:String(value)});
 const extName=(n: OoxmlXmlElement)=>n.kind==='element'&&n.name.namespaceUri===chart2012;
 // MS-ODRAWXML 2.2.1 binds each filter to a particular plot type.
@@ -103,10 +103,10 @@ export function importNativeChartFilter(area: OoxmlXmlElement){
     if(!nameOf(plot))continue;
     const visible=childOoxmlElements(plot,ns,'ser');
     const hidden=extension(plot).flatMap(ext=>childOoxmlElements(ext).filter(filtered(plot)))
-      .map(wrapper=>child(wrapper,'ser')).filter(Boolean);
+      .map(wrapper=>child(wrapper,'ser')).filter(node=>node!==undefined);
     if(!visible.length)continue;
     for(const ser of hidden){
-      ser!.name=ooxmlName(p,'ser',ns);
+      ser.name=ooxmlName(p,'ser',ns);
       hiddenSeries.push(val(ser,'idx'));
     }
     const all=[...visible,...hidden];
@@ -114,28 +114,29 @@ export function importNativeChartFilter(area: OoxmlXmlElement){
       const at=plot.children.indexOf(itemAt(visible, 0));
       const series=new Set(visible);
       plot.children=plot.children.filter(n=>!series.has(n as OoxmlXmlElement));
-      plot.children.splice(at,0,...(all as OoxmlXmlElement[]).sort((a,b)=>val(a,'order')-val(b,'order')));
+      plot.children.splice(at,0,...all.sort((a,b)=>val(a,'order')-val(b,'order')));
       remove(plot,filtered(plot));
     }
     for(const ser of all){
       const ranges: { full: string; excluded: number[]; points: string[]; }[]=[];
       for(const type of ['numRef','strRef']){
-        for(const ref of findOoxmlElements(ser!,ns,type)){
+        for(const ref of findOoxmlElements(ser,ns,type)){
           const meta=extension(ref).flatMap(ext=>childOoxmlElements(ext).filter(references));
           if(!meta.length)continue;
-          const data=(k: string)=>text(child(meta.find(n=>(n).name.localName===k),'sqref')!);
-          const f=child(ref,'f'),full=data('fullRef'),selection=text(f!)??data('formulaRef');
-          const excluded=full?excludedIndices(full,selection):undefined;
+          const data=(k: string)=>text(child(meta.find(n=>(n).name.localName===k),'sqref'));
+          const f=child(ref,'f'),full=data('fullRef'),selection=text(f)??data('formulaRef');
+          const excluded=full&&selection?excludedIndices(full,selection):undefined;
           if(excluded?.length&&!hiddenCategories)hiddenCategories=excluded;
           // External sometimes rewrites the displayed areas as the union of
           // non-hidden rows, dropping a category exclusion. Only flag its
           // specific layout (extension before formula and compact cache).
-          if(excluded?.length&&selection?.startsWith('(')&&f&&ref.children.indexOf(child(ref,'extLst')!)<ref.children.indexOf(f)){
+          const extList=child(ref,'extLst');
+          if(full&&excluded?.length&&selection?.startsWith('(')&&f&&extList&&ref.children.indexOf(extList)<ref.children.indexOf(f)){
             const cache=child(ref,type==='strRef'?'strCache':'numCache');
             const points=cache&&childOoxmlElements(cache,ns,'pt');
             if(points?.length&&points.length<=10000&&points.length===val(cache,'ptCount')&&
               points.every((pt,i)=>Number(getOoxmlAttribute(pt,'','idx'))===i))
-              ranges.push({full,excluded,points:points.map(pt=>text(child(pt,'v')!))});
+              ranges.push({full,excluded,points:points.map(pt=>text(child(pt,'v'))??'')});
           }
           const target=excluded?full:selection;
           if(!target)continue;

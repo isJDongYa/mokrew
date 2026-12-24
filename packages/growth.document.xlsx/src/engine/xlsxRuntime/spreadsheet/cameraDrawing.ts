@@ -11,8 +11,9 @@ type Element = { kind:'element'; name:QName; children: unknown[] };
 export function readWorksheetCamera(picture:Element) {
     const ns=picture.name.namespaceUri;
     const art=ns===OOXML_NAMESPACE.spreadsheetDrawing ? OOXML_NAMESPACE.drawingml : OOXML_NAMESPACE.strictDrawingml;
-    const nonvisual=firstOoxmlElement(firstOoxmlElement(picture,ns,'nvPicPr')!,ns,'cNvPicPr');
-    const extensions=firstOoxmlElement(nonvisual!,art,'extLst');
+    const visual=firstOoxmlElement(picture,ns,'nvPicPr');
+    const nonvisual=visual && firstOoxmlElement(visual,ns,'cNvPicPr');
+    const extensions=nonvisual && firstOoxmlElement(nonvisual,art,'extLst');
     for (const item of extensions?.children ?? []) {
         if(item.kind!=='element' || item.name.namespaceUri!==art || item.name.localName!=='ext') continue;
         const uri=getOoxmlAttribute(item,'','uri')?.replaceAll(/[{}]/gu,'').toUpperCase();

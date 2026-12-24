@@ -472,7 +472,8 @@ function applyAssociatedSparklineTransfer(entries: Map<string, Uint8Array>, edit
     if (!currentSourceSparkline)
         return;
     const currentSourceGroup = currentSourceModel.sparklineGroups
-        .find(({ id }) => id === currentSourceSparkline.groupId)!;
+        .find(({ id }) => id === currentSourceSparkline.groupId);
+        if (!currentSourceGroup) throw new Error('Missing source sparkline group');
     const sourceGroupItems = sparklineItems(currentSourceModel, currentSourceGroup);
     const sourceReference = parseXlsxCellReference(edit.sourceCell);
     const destinationReference = parseXlsxCellReference(edit.destinationCell);
@@ -528,7 +529,8 @@ function removeSparkline(entries: Map<string, Uint8Array>, sheetId: string, targ
     const sparkline = model.sparklines.find((candidate) => candidate.targetCell === targetCell);
     if (!sparkline)
         return;
-    const group = model.sparklineGroups.find(({ id }) => id === sparkline.groupId)!;
+    const group = model.sparklineGroups.find(({ id }) => id === sparkline.groupId);
+    if (!group) throw new Error('Missing destination sparkline group');
     const remaining = sparklineItems(model, group).filter((item) => item.targetCell !== targetCell);
     if (remaining.length === 0) {
         applyXlsxDeleteSparklineGroupEdit(entries, { sheetId, groupId: group.id });

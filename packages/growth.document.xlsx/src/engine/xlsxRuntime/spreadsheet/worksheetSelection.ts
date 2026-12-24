@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
 
@@ -13,7 +14,7 @@ type Selection = {
 export function viewCell(value: string): string {
   const match = typeof value === 'string' && /^\$?([A-Za-z]{1,3})\$?([1-9][0-9]*)$/u.exec(value.trim());
   if (!match) throw new TypeError(`Invalid XLSX view cell reference: ${value}`);
-  return formatXlsxCellReference(parseXlsxCellReference(match[1]! + match[2]!));
+  return formatXlsxCellReference(parseXlsxCellReference(itemAt(match,1) + itemAt(match,2)));
 }
 
 export function viewRange(value: string) {

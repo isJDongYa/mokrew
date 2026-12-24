@@ -72,7 +72,9 @@ export function reserveXlsxWorkbookSheetIds<T extends { source: XlsxPackageSourc
   const { source } = ast;
   const workbookPart = source.workbookPart;
   const parts = new Map(source.xmlParts);
-  const draft = createXlsxXmlPartDraft(parts.get(workbookPart)!);
+  const part = parts.get(workbookPart);
+    if (!part) throw new Error('Missing XLSX workbook');
+    const draft = createXlsxXmlPartDraft(part);
   retainXlsxSheetIdCeiling(itemAt(childOoxmlElements(draft.tree, undefined, 'workbook'), 0), ceiling);
   parts.set(workbookPart, draft.commit());
   const inventory = source.parts.map(part => part.path === workbookPart

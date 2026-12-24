@@ -122,6 +122,7 @@ export function convertDynamicFilter(element:Element, dateSystem:string) {
     }
     setOoxmlAttribute(element,ooxmlName('',key,''),undefined);
   }
-  if (xlsxIsoDateSerial(read('valIso')!,dateSystem)>=xlsxIsoDateSerial(read('maxValIso')!,dateSystem))
+  const minimum=read('valIso'),maximum=read('maxValIso');
+  if (minimum && maximum && xlsxIsoDateSerial(minimum,dateSystem)>=xlsxIsoDateSerial(maximum,dateSystem))
     throw new Error('dynamicFilter requires an increasing date interval');
 }

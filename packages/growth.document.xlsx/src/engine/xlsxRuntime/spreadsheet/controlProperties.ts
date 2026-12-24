@@ -102,7 +102,7 @@ export function controlSettings(root:Element,presentation?:Element) {
   const selected=Number(options.sel??0);
   const tokens=attr(root,'multiSel')?.trim();
   if(tokens!==undefined&&selection!=='multi')invalid('multiSel');
-  const selectedIndices=tokens?tokens.split(',').map(token=>number(token,'multiSel')!):[];
+  const selectedIndices=tokens?tokens.split(',').map(token=>number(token,'multiSel')??0):[];
   if(selectedIndices.some(i=>i<1||i>count)||new Set(selectedIndices).size!==selectedIndices.length)invalid('multiSel');
   if(choice&&selected>count)invalid('sel');
   const linkedCell=(numeric||choice||flag)&&!multi?sourceLink:undefined;

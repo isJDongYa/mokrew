@@ -178,7 +178,7 @@ function originalIsoDate(cell: OoxmlXmlElement, ns: string, serial: number, date
     const node = ext && childOoxmlElements(ext, DATE_NS, 'date')[0];
     const iso = node && getOoxmlAttribute(node, undefined, 'iso');
     if (!isIso8601Date(iso)) return;
-    try { if (xlsxIsoDateSerial(iso!, dateSystem) === serial) return iso; }
+    try { if (iso!==undefined && xlsxIsoDateSerial(iso, dateSystem) === serial) return iso; }
     catch { /* Stale extension from a different date system. */ }
 }
 function writeDateExtension(cell: OoxmlXmlElement, ns: string, iso: string | undefined) {

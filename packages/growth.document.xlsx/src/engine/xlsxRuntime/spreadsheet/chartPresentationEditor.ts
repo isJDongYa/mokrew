@@ -105,8 +105,9 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
       target = copy;
     }
     const [first, second] = children(target, 'axId');
-    set(first!, categoryId);
-    set(second!, valueId);
+    if (!first || !second) throw new Error('Missing XLSX chart axis identifiers');
+    set(first, categoryId);
+    set(second, valueId);
     if (!edit.secondary) {
       // A second plot or a shared category axis can still own either reference.
       const used = new Set(children(area).flatMap(plot => plot.name.localName.endsWith('Chart')
@@ -181,7 +182,9 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
       if(!matches.length)labels.children.unshift(item);
       if(!edit.showValue&&!edit.showCategory){
         // CT_DLbl chooses either deletion or a complete label property group.
-        item.children=[child(item,'idx')!,node('delete',1),...children(item,'extLst')];
+        const idx=child(item,'idx');
+            if(!idx)throw new Error('Missing XLSX chart series index');
+        item.children=[idx,node('delete',1),...children(item,'extLst')];
         return;
       }
       replace(item,'delete',undefined,[]);
@@ -197,7 +200,7 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
   const { series } = requireSeries(errorPlots);
   const type=edit.errorType??'fixedVal';
   if(!['fixedVal','stdDev','stdErr','percentage'].includes(type))throw new Error('不支持的误差量类型。');
-  if (type!=='stdErr'&&(!Number.isFinite(edit.amount) || edit.amount! < 0)) throw new Error('XLSX error-bar value must be a nonnegative finite number');
+  if (type!=='stdErr'&&(edit.amount===undefined || !Number.isFinite(edit.amount) || edit.amount < 0)) throw new Error('XLSX error-bar value must be a nonnegative finite number');
   if (edit.endCaps !== undefined && typeof edit.endCaps !== 'boolean') throw new Error('Invalid XLSX error-bar end caps');
   const bars = children(series, 'errBars').filter(item => value(item, 'errDir') !== 'x');
   const [current] = bars;

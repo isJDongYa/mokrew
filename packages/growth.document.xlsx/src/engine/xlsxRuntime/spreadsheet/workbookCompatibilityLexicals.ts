@@ -104,9 +104,9 @@ export function inspectWorkbookCompatibilityLexicals(entries:Entries, relationsh
     ],sheetNames.get(pivot.sourcePart),criterion.reference);
   }
   const chain = ast.workbook.calculationChain;
-  for (const item of chain?.cells ?? []) {
+  if (chain) for (const item of chain.cells) {
     signal?.throwIfAborted();
-    add('calculation-reference',chain!.partPath,'calcChain',[
+    add('calculation-reference',chain.partPath,'calcChain',[
       [item.referenceAttribute,item.cell],['l',item.newDependencyLevel],['s',item.childChain],
       ['t',item.newThread],['a',item.declaredArray ?? item.arrayFormula],
     ],ast.worksheets.get(item.sheetId)?.name,item.cell);

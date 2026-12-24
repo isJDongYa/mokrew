@@ -70,7 +70,8 @@ export function executionOrder(active: readonly string[], graph: Graph, signal?:
     const stack = [visit(root)];
     while (stack.length) {
       if ((work++ & 1023) === 0) signal?.throwIfAborted();
-      const top = stack.at(-1)!;
+      const top = stack.at(-1);
+      if (!top) break;
       if (top.index === top.edges.length) {
         ordered.push(top.key);
         stack.pop();

@@ -54,7 +54,8 @@ export function parseXlsxWorksheetCustomProperties(entries: OoxmlArchiveEntries,
         const contentType = ooxmlContentTypeForPart(packageModel.contentTypes, partPath);
         if (!contentType)
             throw new Error(`XLSX custom property content type is missing: ${partPath}`);
-        const bytes = entries.get(partPath)!;
+        const bytes = entries.get(partPath);
+        if (!bytes) throw new Error('Missing XLSX custom property part');
         if (bytes.byteLength > MAX_WORKSHEET_CUSTOM_PROPERTY_BYTES) {
             throw new RangeError(`XLSX custom property ${name} exceeds ${MAX_WORKSHEET_CUSTOM_PROPERTY_BYTES} bytes`);
         }

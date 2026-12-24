@@ -59,12 +59,13 @@ export function inspectFilterAlternates(partPath:string,root:Element,main:string
       if(code==='autoFilter'||code==='sortState')reference=attr(parent,'ref');
       if(code==='filterColumn')columnId=Number(attr(parent,'colId'));
       for(const node of children(parent)){
-        if(!picks.has(node)){
+        const pick=picks.get(node);
+        if(!pick){
           if(active.has(node)&&isExtendedFilterNode(node))problem('x14 '+node.name.localName+' requires AlternateContent');
           if(active.has(node)&&node.name.namespaceUri===main)inspect(node,reference,columnId);
           continue;
         }
-        const pick=picks.get(node)!;
+
         const choices=children(node,mc,'Choice');
         const fallbacks=children(node,mc,'Fallback');
         const choice=typeof pick.selected==='number'?choices[pick.selected]:undefined;

@@ -141,7 +141,7 @@ function general(raw:string,settings:Settings):Scalar {
   if (decimal===thousands || decimal.length!==1 || thousands.length>1) return raw;
   const match=/^([+-]?)(.*?)([eE][+-]?\d+)?$/u.exec(raw.trim());
   if (!match) return raw;
-  const [whole='',fraction,...extra]=match[2]!.split(decimal);
+  const [whole='',fraction,...extra]=(match[2]??'').split(decimal);
   if (extra.length || fraction!==undefined&&!/^\d+$/u.test(fraction)) return raw;
   const groups=thousands?whole.split(thousands):[whole];
   if (groups.length>1 && (itemAt(groups, 0).length>3 || groups.slice(1).some(v=>!/^\d{3}$/u.test(v)))) return raw;

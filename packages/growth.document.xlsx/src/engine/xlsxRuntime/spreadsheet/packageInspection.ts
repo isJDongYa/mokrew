@@ -60,7 +60,7 @@ function buildReport(entries: Entries, physical: readonly WorkbookZipEntry[], as
   const parts: WorkbookPackagePart[] = [];
   for (const [path, bytes] of entries) {
     const type = ooxmlContentTypeForPart(model.contentTypes, path) as string | undefined;
-    const declaration = path === '[Content_Types].xml' ? 'container' : model.contentTypes.overrideKeys!.has(opcPartComparisonKey(path))
+    const declaration = path === '[Content_Types].xml' ? 'container' : model.contentTypes.overrideKeys?.has(opcPartComparisonKey(path))
       ? 'Override' : type ? 'Default' : 'missing';
     parts.push({ path, ...(type ? { contentType: type } : {}), bytes: bytes.length, declaration, incoming: incoming.get(path) ?? 0 });
   }
@@ -68,7 +68,7 @@ function buildReport(entries: Entries, physical: readonly WorkbookZipEntry[], as
   const overview: WorkbookPackageOverview = { section: 'overview', identity, contentType, family: profile.conformance, workbook: layout.workbook,
     working: false, parts: parts.length, relationships: relationships.length, issues: relationships.filter(item => item.issue).length,
     physical: physical.length, signatures: signatures.length, macros: model.specialParts.macros.map(String), thumbnails: [...new Set((ast.workbook.extensions?.media?.items??[])
-      .filter(item=>item.role==='thumbnail'&&!item.issue&&item.partPath).map(item=>item.partPath!))].sort(), properties: model.properties.core, protection: protectionOf(ast) };
+      .flatMap(item=>item.role==='thumbnail'&&!item.issue&&item.partPath?[item.partPath]:[]))].sort(), properties: model.properties.core, protection: protectionOf(ast) };
   return { overview, parts, relationships, signatures, relationshipSets: model.relationshipSets, layout, profile, resources: ast.workbook.extensions?.activeContent ?? [] };
 }
 

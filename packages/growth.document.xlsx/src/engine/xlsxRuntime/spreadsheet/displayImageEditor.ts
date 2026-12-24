@@ -116,7 +116,8 @@ export function writeDisplayImage(entries:Entries, edit:Edit, inspection:Inspect
     const embed = blip?.attributes.find(a=>a.name.namespaceUri===profile.relationshipAttributes && a.name.localName==='embed');
     if (!info || !embed) throw new Error('Invalid picture reference');
     const media = storeWorksheetImage(entries,inspection.parts.workbook,edit);
-    const bytes = entries.get(media)!;
+    const bytes = entries.get(media);
+    if (!bytes) throw new Error('Missing XLSX image content');
     const [width,height] = imageSize(bytes,edit.mimeType);
     if (!width || !height) throw new Error('Invalid picture dimensions');
     let name = old?.imageId;

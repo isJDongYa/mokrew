@@ -183,10 +183,13 @@ export function loadLocalCubeFacts(definition: LocalCubeDefinition, read: (addre
   const dimensions = [...definition.hierarchyColumns].map(([group, heading]) => ({group, column: columns.get(heading),
     keys: new Map(definition.orderedMembers.filter(member => member.group === group && member.key !== undefined)
       .map(member => [member.key, member]))}));
-  const measures = definition.orderedMembers.filter(member => member.measure)
-    .map(member => ({member, column: columns.get(member.measure!.column)}));
-  if ([...dimensions, ...measures].some(item => item.column === undefined)) return;
-  const sourceColumns = new Set([...dimensions, ...measures].map(item => item.column!));
+  const measures = definition.orderedMembers.flatMap(member => member.measure
+    ? [{member,column:columns.get(member.measure.column)}] : []);
+  const sourceColumns = new Set<number>();
+  for (const {column} of [...dimensions,...measures]) {
+        if (column === undefined) return;
+        sourceColumns.add(column);
+    }
   const facts: Fact[] = [];
   for (let row = start.row + 1; row <= end.row; row++) {
     const data = new Map<number, Scalar>();
@@ -197,14 +200,16 @@ export function loadLocalCubeFacts(definition: LocalCubeDefinition, read: (addre
     if (!data.size) continue;
     const coordinates = new Map<string, CubeMember>();
     for (const {group, column, keys} of dimensions) {
-      const value = data.get(column!);
+      if (column===undefined) return;
+      const value = data.get(column);
       const member = value === undefined ? undefined : keys.get(String(value));
       if (!member) return;
       coordinates.set(group, member);
     }
     const values = new Map<CubeMember, number>();
     for (const {member, column} of measures) {
-      const value = data.get(column!);
+      if (column===undefined) return;
+      const value = data.get(column);
       if (value === undefined) continue;
       if (typeof value !== 'number' || !Number.isFinite(value)) return;
       values.set(member, value);

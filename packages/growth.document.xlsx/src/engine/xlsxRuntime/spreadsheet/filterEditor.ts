@@ -1,3 +1,4 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxAutoFilterEdit, XlsxFilterCriteriaEdit, XlsxSetAutoFilterEdit, XlsxSetSortStateEdit,
@@ -133,15 +134,16 @@ function replaceSortState(parent: OoxmlXmlElement | undefined,namespaceUri: stri
     if (existing && childOoxmlElements(existing).some(node=>node.name.namespaceUri!==namespaceUri ||
         !['sortCondition','extLst'].includes(node.name.localName)))
         throw new Error('XLSX cannot overwrite alternative sort conditions with ordinary keys');
-    const replacement=buildXlsxSortStateElement(parent!.name.prefix,namespaceUri!,state,
-        existing && directChild(existing,namespaceUri!,'extLst'));
+    if (!parent || !namespaceUri) throw new Error('Missing XLSX sort parent');
+    const replacement=buildXlsxSortStateElement(parent.name.prefix,namespaceUri,state,
+        existing && directChild(existing,namespaceUri,'extLst'));
     // Extension prefixes can be declared on the sortState itself.
     if(existing)replacement.attributes.push(...existing.attributes.filter(a=>a.name.namespaceUri));
-    if(existing)parent!.children.splice(parent!.children.indexOf(existing),1,replacement);
-    else if(parent!.name.localName==='worksheet')insertWorksheetElement(parent!,namespaceUri!,replacement);
+    if(existing)parent.children.splice(parent.children.indexOf(existing),1,replacement);
+    else if(parent.name.localName==='worksheet')insertWorksheetElement(parent,namespaceUri,replacement);
     else {
-        const before=directChild(parent!,namespaceUri!,parent!.name.localName==='table'?'tableColumns':'extLst');
-        parent!.children.splice(before?parent!.children.indexOf(before):parent!.children.length,0,replacement);
+        const before=directChild(parent,namespaceUri,parent.name.localName==='table'?'tableColumns':'extLst');
+        parent.children.splice(before?parent.children.indexOf(before):parent.children.length,0,replacement);
     }
     return replacement;
 }
@@ -156,7 +158,8 @@ export function applyXlsxTableSortState(entries: Map<string, Uint8Array>,sheetId
     if (table.sortState?.richConditions?.length || table.filter?.sortState?.richConditions?.length)
         throw new Error('XLSX cannot overwrite a rich table sort with ordinary keys');
     const document = readXlsxPartTree(entries,table.partPath);
-    const root = document.children.find(node=>node.kind==='element')!;
+    const root = document.children.find(node=>node.kind==='element');
+    if (!root) throw new Error('Missing XLSX filter root');
     const filter = directChild(root,namespaceUri,'autoFilter');
     const nested = filter && directChild(filter,namespaceUri,'sortState');
     const direct = directChild(root,namespaceUri,'sortState');
@@ -356,9 +359,9 @@ function finishWorksheet(entries: Map<string, Uint8Array>, context: ReturnType<t
     return Object.freeze([context.partPath]) as string[];
 }
 function insertWorksheetElement(root: OoxmlXmlElement, namespaceUri: string, element: OoxmlXmlElement): void {
-    const order = xlsxWorksheetChildOrder(element.name.localName);
+    const order = requireWorksheetChildOrder(element.name.localName);
     const index = root.children.findIndex((node) => node.kind === 'element' && node.name.namespaceUri === namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order!);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
     root.children.splice(index < 0 ? root.children.length : index, 0, element);
 }
 function directChild(parent: OoxmlXmlElement, namespaceUri: string, localName: string): OoxmlXmlElement | undefined {

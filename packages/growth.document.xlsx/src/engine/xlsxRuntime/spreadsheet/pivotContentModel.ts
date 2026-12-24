@@ -435,11 +435,13 @@ function scalar(type:Scalar,raw:string,strict:boolean):Value|undefined {
 // Only the view gets defaults. Keep the original XML, including absent
 // attributes, for any later save or conformance conversion.
 export function pivotAttributes(node:Element) {
-    const rule=rules[node.name.localName]!;
+    const rule=rules[node.name.localName];
+    if (!rule) throw new Error('Unknown XLSX pivot element');
     const values:Record<string,Value>={...rule.defaults};
     for(const {name,value} of node.attributes){
-        if(name.namespaceUri||!Object.hasOwn(rule.attributes??{},name.localName))continue;
-        const v=scalar(rule.attributes![name.localName]!,value,node.name.namespaceUri.startsWith('http://purl.oclc.org/'));
+        const type=rule.attributes?.[name.localName];
+    if(name.namespaceUri||type===undefined||!Object.hasOwn(rule.attributes??{},name.localName))continue;
+        const v=scalar(type,value,node.name.namespaceUri.startsWith('http://purl.oclc.org/'));
         if(v!==undefined)values[name.localName]=v;
     }
     return Object.freeze(values);
@@ -509,7 +511,8 @@ export function validatePivotContent(root:Element,path:string,fieldCount:number)
         const tag=node.name.localName;
         if(tag==='extLst'||tag==='autoFilter')return;
         const key=tag==='x'&&indexParents.has(parent)?'sharedIndex':tag;
-        const rule=rules[key]!;
+        const rule=rules[key];
+        if(!rule)fail(path,tag,'unknown element');
         if(text(node).trim())fail(path,tag,'unexpected text');
         for(const {name,value} of node.attributes){
             // Extension and relationship attributes have separate bindings.
@@ -520,9 +523,10 @@ export function validatePivotContent(root:Element,path:string,fieldCount:number)
                 continue;
             }
             const nameKey=name.localName;
-            if(!rule.attributes||!Object.hasOwn(rule.attributes,nameKey)||
+            const type=rule.attributes?.[nameKey];
+            if(type===undefined||!rule.attributes||!Object.hasOwn(rule.attributes,nameKey)||
                 (strict&&tag==='pivotCacheDefinition'&&nameKey==='refreshedDate'))fail(path,tag,'unexpected @'+nameKey);
-            const parsed=scalar(rule.attributes[nameKey]!,value,strict);
+            const parsed=scalar(type,value,strict);
             if(parsed===undefined)fail(path,tag,'invalid @'+nameKey);
             if(fieldReferences[tag]?.includes(nameKey)&&Number(parsed)>=fieldCount)fail(path,tag,'@'+nameKey+' field index outside cache');
         }
@@ -570,7 +574,7 @@ export function validatePivotContent(root:Element,path:string,fieldCount:number)
         if(tag==='consolidation'){
             const pages=children(node,ns,'pages')[0];
             const lengths=pages?children(pages,ns,'page').map(p=>children(p,ns,'pageItem').length):[];
-            for(const range of children(parts.at(-1)!,ns,'rangeSet')){
+            for(const range of children(itemAt(parts,parts.length-1),ns,'rangeSet')){
                 for(let i=0;i<4;i++){
                     const value=attr(range,'i'+(i+1));
                     if(value!==undefined&&Number(value)>=(lengths[i]??0))fail(path,'rangeSet','i'+(i+1)+' outside page');
@@ -592,7 +596,7 @@ export function pivotSelections(entries:ReadonlyMap<string,Uint8Array>,inspectio
     for(const report of reports){
         if(report.sourcePart===inspection.parts.workbook)continue;
         if(!owners.has(report.sourcePart))owners.set(report.sourcePart,new Map());
-        owners.get(report.sourcePart)!.set(report.relationshipId,report);
+        owners.get(report.sourcePart)?.set(report.relationshipId,report);
     }
     const result: Array<{sourcePart:string;workbookViewId:number;relationshipId?:string;report?:string;properties:Declaration['attributes'];area?:Declaration}>=[];
     for(const [path,targets] of owners){

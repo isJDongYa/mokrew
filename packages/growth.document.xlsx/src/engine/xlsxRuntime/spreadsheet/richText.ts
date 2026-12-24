@@ -252,11 +252,12 @@ export function classifyXlsxText(value: string): Readonly<{
     let hasComplex = false;
     for (const character of value) {
         const codePoint = character.codePointAt(0);
-        if (isRightToLeftCodePoint(codePoint!)) {
+        if (codePoint===undefined) continue;
+        if (isRightToLeftCodePoint(codePoint)) {
             hasRightToLeft = true;
             hasComplex = true;
         }
-        else if (isEastAsianCodePoint(codePoint!)) {
+        else if (isEastAsianCodePoint(codePoint)) {
             hasLeftToRight = true;
             hasEastAsian = true;
         }
@@ -283,6 +284,7 @@ function parseRichTextProperties(element: OoxmlXmlElement, namespaceUri: string)
             throw new Error(`Unsupported XLSX rich text run property: ${child.name.localName}`);
     }
     const byName = new Map(children.map((child) => [child.name.localName, child]));
+    const color = byName.get('color');
     const value: XlsxRichTextRunProperties = {
         ...booleanProperty(byName, 'b', 'bold'),
         ...booleanProperty(byName, 'i', 'italic'),
@@ -294,7 +296,7 @@ function parseRichTextProperties(element: OoxmlXmlElement, namespaceUri: string)
         ...enumProperty(byName, 'u', 'underline', isUnderline, 'single'),
         ...enumProperty(byName, 'vertAlign', 'verticalAlignment', isVerticalAlignment),
         ...numberProperty(byName, 'sz', 'fontSize', 1, 409),
-        ...(byName.get('color') ? { color: parseColor(byName.get('color')!) } : {}),
+        ...(color ? { color: parseColor(color) } : {}),
         ...stringProperty(byName, 'rFont', 'font'),
         ...numberProperty(byName, 'family', 'family', 0, 14),
         ...numberProperty(byName, 'charset', 'charset', 0, 255),

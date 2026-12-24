@@ -171,7 +171,7 @@ export function inspectWorkbookAuthoredExtensions(entries: Entries, relationship
       const flag = [...elements(properties)].find(item => item.name.namespaceUri === OOXML_NAMESPACE.drawingDecorative && item.name.localName === 'decorative');
       const decorative = flag ? ['true','1'].includes(attr(flag,'val') ?? 'true') : undefined;
       if (description === undefined && summary === undefined && decorative === undefined) continue;
-      rows.push({ kind:'chart-access',part,title:attr(properties,'name') ?? chartId!,sheet:sheets.get(link.source),
+      rows.push({ kind:'chart-access',part,title:attr(properties,'name') ?? chartId ?? chartPart,sheet:sheets.get(link.source),
         reference:chartPart,description,summary,decorative });
     }
   }

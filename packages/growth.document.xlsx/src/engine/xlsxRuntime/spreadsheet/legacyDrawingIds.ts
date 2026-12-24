@@ -152,6 +152,7 @@ export function assignCopiedLegacyIds(entries:Entries,sheetPart:string,cloned:Re
     };
     const part=target(legacy as XmlElement,vmlRole),doc=readXlsxPartTree(entries,part);
     const shapes=firstOoxmlElement(doc,'','xml');
+    if (!shapes) throw new Error('Missing XLSX legacy drawing root');
     const records=controlSources(root).records as XmlElement[];
     const controls=new Map(records.map(record=>[Number(attr(record,'shapeId')),record]));
     if(controls.size!==records.length)throw Error('复制的工作表中有重复的控件编号。');
@@ -164,10 +165,10 @@ export function assignCopiedLegacyIds(entries:Entries,sheetPart:string,cloned:Re
         const id=Number(attr(item,'id'));
         byId.set(id,byId.has(id)?undefined:item);
     }
-    const next=legacyIds(entries,sheetPart,part,shapes as XmlElement,true);
+    const next=legacyIds(entries,sheetPart,part,shapes,true);
     const changed=new Map<number,number>();
     let any=false;
-    for(const shape of selectedXlsxVmlShapes(shapes!) as XmlElement[]) {
+    for(const shape of selectedXlsxVmlShapes(shapes)) {
         const client=firstOoxmlElement(shape,excel,'ClientData');
         const number=numberOf(getXlsxVmlShapeId(shape));
         if(!client||!cluster(number))continue;
@@ -196,12 +197,12 @@ export function assignCopiedLegacyIds(entries:Entries,sheetPart:string,cloned:Re
     }
     if(!any)return;
     writeXlsxPartTree(entries,part,doc);
-    if(changed.size) {
-        for(const key of ['stCxn','endCxn'])for(const ref of findOoxmlElements(drawingTree as ReturnType<typeof readXlsxPartTree>,ns.drawingml,key)) {
+    if(changed.size && drawingTree && drawingPart) {
+        for(const key of ['stCxn','endCxn'])for(const ref of findOoxmlElements(drawingTree,ns.drawingml,key)) {
             const value=changed.get(Number(attr(ref as XmlElement,'id')));
             if(value)set(ref as XmlElement,'id',String(value));
         }
-        writeXlsxPartTree(entries,drawingPart!,drawingTree as Parameters<typeof writeXlsxPartTree>[2]);
+        writeXlsxPartTree(entries,drawingPart,drawingTree);
         writeXlsxPartTree(entries,sheetPart,sheet);
     }
 }

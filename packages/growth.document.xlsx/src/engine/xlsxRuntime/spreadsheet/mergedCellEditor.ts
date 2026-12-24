@@ -1,3 +1,4 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type {MetadataPlan} from './metadataEditor.js';
 import type {
@@ -80,10 +81,12 @@ export function applyXlsxUnmergeCellsEdit(entries: Map<string, Uint8Array>, edit
     const sheetData = requiredSheetData(worksheet.root, context.inspection.profile.spreadsheetml, context.sheet.partPath);
     if (nativeMetadata) writeXlsxPlannedMetadata(entries, sheetData, context.inspection.profile.spreadsheetml, nativeMetadata);
     else applySplitMetadata(entries, worksheet, sheetData, range, context.inspection.profile.spreadsheetml);
-    const mergeCells = firstOoxmlElement(worksheet.root, context.inspection.profile.spreadsheetml, 'mergeCells')!;
+    const mergeCells = firstOoxmlElement(worksheet.root, context.inspection.profile.spreadsheetml, 'mergeCells');
+    if (!mergeCells) throw new Error('Missing XLSX mergeCells');
     const target = childOoxmlElements(mergeCells, context.inspection.profile.spreadsheetml, 'mergeCell')
         .find((element) => parseXlsxCellRangeReference(getOoxmlAttribute(element, undefined, 'ref') ?? '').reference === range.reference);
-    mergeCells.children.splice(mergeCells.children.indexOf(target!), 1);
+    if (!target) throw new Error('Missing XLSX mergeCells entry');
+    mergeCells.children.splice(mergeCells.children.indexOf(target), 1);
     const remaining = childOoxmlElements(mergeCells, context.inspection.profile.spreadsheetml, 'mergeCell');
     if (remaining.length === 0)
         worksheet.root.children.splice(worksheet.root.children.indexOf(mergeCells), 1);
@@ -245,10 +248,10 @@ function ensureWorksheetChild(root: OoxmlXmlElement, namespaceUri: string, local
     if (existing)
         return existing;
     const element = ooxmlElement(ooxmlName(root.name.prefix, localName, namespaceUri));
-    const order = xlsxWorksheetChildOrder(localName);
+    const order = requireWorksheetChildOrder(localName);
     const insertion = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order!);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
     root.children.splice(insertion >= 0 ? insertion : root.children.length, 0, element);
     return element;
 }

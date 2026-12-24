@@ -56,7 +56,7 @@ export function parseXlsxWorksheetConditionalFormatting(root: OoxmlXmlElement, s
             || (child.name.localName !== 'cfRule' && child.name.localName !== 'extLst'))) {
             throw new Error('XLSX conditional formatting contains an unsupported child');
         }
-        if (extensionLists[0] && children.indexOf(extensionLists[0]) < children.indexOf(ruleElements.at(-1)!)) {
+        if (extensionLists[0] && children.indexOf(extensionLists[0]) < children.indexOf(itemAt(ruleElements,ruleElements.length-1))) {
             throw new Error('XLSX conditional formatting extLst must follow every cfRule');
         }
         const formattingRuleIds: string[] = [];
@@ -70,7 +70,7 @@ export function parseXlsxWorksheetConditionalFormatting(root: OoxmlXmlElement, s
             priorities.add(rule.priority);
             const linked = rule.visual?.kind === 'dataBar' && dataBarBinding(ruleElement, dataBars);
             rules.push(linked ? Object.freeze({ ...rule, linkedDataBarId: linked.id,
-                visual: effectiveDataBar(linked, rule.visual!) }) : rule);
+                visual: rule.visual ? effectiveDataBar(linked, rule.visual) : undefined }) : rule);
             formattingRuleIds.push(rule.id);
         }
         formattings.push(Object.freeze({

@@ -66,7 +66,7 @@ export function parseWordChartContent(pkg: OfficePackage<OoxmlXmlDocument>, part
     const sources=childElements(hidden,'source');
     const plots = childElements(plotArea).flatMap((element,index)=>{
         if(!CHART_PLOTS.has(element.name.localName))return [];
-        const source=sources.find(s=>s.name.namespaceUri===hidden!.name.namespaceUri&&Number(getOoxmlAttribute(s,'','plot'))===index
+        const source=sources.find(s=>s.name.namespaceUri===hidden?.name.namespaceUri&&Number(getOoxmlAttribute(s,'','plot'))===index
             &&getOoxmlAttribute(s,'','kind')===element.name.localName);
         const original=childElements(source,'ser');
         return [parseChartPlot(original.length?{...element,children:[
@@ -752,7 +752,7 @@ function chartColors(element: OoxmlXmlElement | undefined){
     const shape=firstChild(element,'spPr');
     const color=(node: OoxmlXmlElement | undefined)=>{
         const value=valueOf(firstChild(firstChild(node,'solidFill'),'srgbClr'));
-        return /^[a-f0-9]{6}$/iu.test(value!)?'#'+value:undefined;
+        return /^[a-f0-9]{6}$/iu.test(value??'')?'#'+value:undefined;
     };
     return {fillColor:color(shape),lineColor:color(firstChild(shape,'ln')),
       ...(firstChild(firstChild(shape,'effectLst'),'outerShdw')?{shadow:true}:{})};

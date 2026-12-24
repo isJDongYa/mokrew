@@ -241,8 +241,9 @@ function updateContainer(parent: Element, container: Element, child: string, cou
 /** Cuts applies-to ranges in groups instead of splitting range-wide rules into one rule per cell. */
 export function moveXlsxRangeRules(sheets: readonly XmlContents[], move: XlsxRangeMovement,
   allocateIdentity: () => string): ReadonlySet<string> {
-  const origin = sheets.find(sheet => sheet.name === move.sourceName)!;
-  const target = sheets.find(sheet => sheet.name === move.destinationName)!;
+  const origin = sheets.find(sheet => sheet.name === move.sourceName);
+  const target = sheets.find(sheet => sheet.name === move.destinationName);
+  if (!origin || !target) throw new Error('Missing XLSX move source or destination');
   const incoming: { location: RuleLocation; element: Element }[] = [];
   const moved = new Set<Element>();
   const changed = new Set<string>();

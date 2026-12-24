@@ -1,3 +1,4 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type {
@@ -191,7 +192,7 @@ export function rewriteWorksheetColumns(root: OoxmlXmlElement, ns: string, edits
         const column = cloneOoxmlNode(slot.column);
         setOoxmlAttribute(column, ooxmlName('', 'min', ''), String(index));
         setOoxmlAttribute(column, ooxmlName('', 'max', ''), String(max));
-        output.get(slot.group)!.push(column);
+        output.get(slot.group)?.push(column);
         index = max + 1;
     }
     for (const [section, columns] of output) {
@@ -235,12 +236,13 @@ function updateRowChildren(sheetData: OoxmlXmlElement, original: ReturnType<type
     const lastOriginal = original.at(-1)?.index ?? 0;
     const children: OoxmlXmlElement['children'][number][] = [];
     function append(index: number | null) {
-        const row = rowsByIndex.get(index!);
+        if (index===null) return;
+        const row = rowsByIndex.get(index);
         if (!row) return;
         if (getOoxmlAttribute(row, undefined, 'r') === undefined && index !== previous + 1)
             setOoxmlAttribute(row, ooxmlName('', 'r', ''), String(index));
         children.push(row);
-        previous = index!;
+        previous = index;
     }
     for (const child of sheetData.children) {
         const index = child.kind === 'element' ? indexByElement.get(child) : undefined;
@@ -301,10 +303,10 @@ function ensureWorksheetChild(root: OoxmlXmlElement, namespaceUri: string, local
     if (existing)
         return existing;
     const element = ooxmlElement(ooxmlName(root.name.prefix, localName, namespaceUri));
-    const order = xlsxWorksheetChildOrder(localName);
+    const order = requireWorksheetChildOrder(localName);
     const insertion = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order!);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
     root.children.splice(insertion >= 0 ? insertion : root.children.length, 0, element);
     return element;
 }

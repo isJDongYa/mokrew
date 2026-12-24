@@ -1,3 +1,4 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
 import { xlsxImageIssue } from './mediaResources.js';
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import { posix } from 'node:path';
@@ -54,8 +55,9 @@ export function applyXlsxWorksheetBackground(entries: Map<string,Uint8Array>, co
     const path = () => posix.join(posix.dirname(pack.parts.workbook),'media','worksheet-background-'+suffix+'.'+format.extension);
     while (entries.has(path())) suffix++;
     const imagePart = path();
+    if (!media.mimeType) throw new Error('Missing XLSX background content type');
     entries.set(imagePart,bytes);
-    updateOoxmlContentTypes(entries,{overrides:{[imagePart]:media.mimeType!}}, xlsxPartDrafts(entries));
+    updateOoxmlContentTypes(entries,{overrides:{[imagePart]:media.mimeType}}, xlsxPartDrafts(entries));
     let next = 1;
     const used = new Set(relationships.map(entry=>entry.id));
     while (used.has('rIdSheetBackground'+next)) next++;
@@ -64,7 +66,7 @@ export function applyXlsxWorksheetBackground(entries: Map<string,Uint8Array>, co
     const background = ooxmlElement(ooxmlName(root.name.prefix,'picture',namespace)) as XmlElement;
     setOoxmlAttribute(background,ooxmlName('xmlns','r','http://www.w3.org/2000/xmlns/'),relationshipNamespace);
     setOoxmlAttribute(background,ooxmlName('r','id',relationshipNamespace),id);
-    const index = xlsxWorksheetChildOrder('picture')!;
+    const index = requireWorksheetChildOrder('picture');
     const nextChild = root.children.findIndex(child=>
       child.kind==='element' && child.name?.namespaceUri===namespace && (xlsxWorksheetChildOrder(child.name.localName) ?? -1)>index);
     root.children.splice(nextChild<0?root.children.length:nextChild,0,background);

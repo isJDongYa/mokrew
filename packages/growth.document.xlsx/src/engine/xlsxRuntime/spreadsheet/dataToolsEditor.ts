@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxIconSetType, XlsxSortBy, XlsxWorksheetCellModel } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, XlsxCellRangeReference, XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { parseXlsxCellRangeReference, formatXlsxCellReference } from './cellReference.js';
@@ -144,13 +145,13 @@ export function applyXlsxSortRangeEdit(entries: Map<string, Uint8Array>, edit: S
             const reference = formatXlsxCellReference({ row, column: range.start.column + key.column - 1 });
             if(key.sortBy==='icon') {
                 const cell=index.get(reference);
-                const mark=cell?icon!(cell):null;
+                const mark=cell&&icon?icon(cell):null;
                 if(mark===undefined)throw new Error('排序列有尚未计算的图标，请先重新计算。');
                 return mark===key.iconSet+':'+key.iconId?0:1;
             }
             if(key.sortBy==='cellColor'||key.sortBy==='fontColor') {
                 const rgb=xlsxCellFilterRgb(model,index.get(reference),key.sortBy==='cellColor',colorContext);
-                return rgb===key.color!.slice(1).toUpperCase()?0:1;
+                return rgb===key.color?.slice(1).toUpperCase()?0:1;
             }
             const content = index.get(reference)?.content;
             if (content?.kind === 'error') return sortError;
@@ -177,12 +178,12 @@ export function applyXlsxSortRangeEdit(entries: Map<string, Uint8Array>, edit: S
         return left.row - right.row;
     });
     let cursor = 0;
-    const retained = rows.map(row => hidden.has(row) ? row : order[cursor++]!.row);
+    const retained = rows.map(row => hidden.has(row) ? row : itemAt(order,cursor++).row);
     const reordered = retained.some((row,index) => row !== rows[index]);
     if (reordered) {
         const destination = new Map(retained.map((source,index)=>[source,first+index]));
         const relocate = (point: XlsxCellReference) => point.column >= range.start.column && point.column <= range.end.column && destination.has(point.row)
-            ? {...point,row:destination.get(point.row)!} : point;
+            ? {...point,row:destination.get(point.row) ?? point.row} : point;
         const links = new Map<string,string>();
         for (const link of model.hyperlinks ?? []) {
             if (!intersects(link.reference)) continue;
@@ -272,7 +273,8 @@ export function applyXlsxRemoveDuplicatesEdit(entries: Map<string, Uint8Array>, 
     if (!plan) return Object.freeze([]);
     const edits=compactTableRules(ast,plan.edit);
     compactXlsxNativeRows(entries, plan.edit);
-    const changed=new Set([sheet!.partPath]);
+    if (!sheet) throw new Error('Missing XLSX sort target');
+    const changed=new Set([sheet.partPath]);
     if(plan.edit.tablePart)changed.add(plan.edit.tablePart);
     for(const rule of edits){
         let paths: readonly string[];
@@ -289,7 +291,8 @@ export function applyXlsxRemoveDuplicatesEdit(entries: Map<string, Uint8Array>, 
     }
     if (plan.active.some((cell) => cell.content?.kind === 'sharedString' && !plan.targetOf.has(cell.row))) {
         synchronizeSharedStringCounts(entries);
-        changed.add(inspectXlsxPackage(entries).parts.sharedStrings!);
+        const strings=inspectXlsxPackage(entries).parts.sharedStrings;
+    if(strings)changed.add(strings);
     }
     return Object.freeze([...changed].sort());
 }

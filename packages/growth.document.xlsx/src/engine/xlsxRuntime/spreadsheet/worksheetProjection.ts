@@ -402,7 +402,7 @@ function readSpreadsheetPaperImages(pkg: PreviewPackage, worksheet: string, work
         width?: number; height?: number; consumesPictureToken: boolean;
     }[] = [];
     function append(slot: string, identity: string | undefined, partPath: string, originalRelations: Map<string, Relationship>, link: string | undefined, width: number | undefined, height: number | undefined, consumesPictureToken: boolean) {
-        const relation = originalRelations.get(link!);
+        const relation = link && originalRelations.get(link);
         if (!relation || relation.targetMode === 'External' || relation.type !== namespace+'/image' || !pkg.hasPart(relation.target)) return;
         const match = /^([LCR])([HF])([OEF])?$/u.exec(slot.toUpperCase());
         if (!match) return;
@@ -414,7 +414,8 @@ function readSpreadsheetPaperImages(pkg: PreviewPackage, worksheet: string, work
     }
     for (const [element, legacy] of [['drawingHF', false], ['legacyDrawingHF', true]] as const) {
         const reference = findDescendant(worksheetDocument, element);
-        const relation = relations.get(getRelationshipId(reference)!);
+        const id=getRelationshipId(reference);
+        const relation = id && relations.get(id);
         if (!relation || relation.targetMode === 'External' || relation.type !== namespace+(legacy ? '/vmlDrawing' : '/drawing')) continue;
         const drawn = parseXlsxSemanticPart(pkg, relation.target);
         const imageRelationships = parseRelationships(pkg, relation.target);
@@ -428,7 +429,8 @@ function readSpreadsheetPaperImages(pkg: PreviewPackage, worksheet: string, work
                 const style = getAttribute(shape, 'style') ?? '';
                 const dimension = (key: string) => {
                     const size = new RegExp(`(?:^|;)\\s*${key}:([\\d.]+)(pt|px|in|cm|mm)`, 'iu').exec(style);
-                    return size ? Number(size[1]) * ({ pt:4/3,px:1,in:96,cm:96/2.54,mm:96/25.4 })[size[2]!.toLowerCase()]! : undefined;
+                    const factor = new Map([['pt',4/3],['px',1],['in',96],['cm',96/2.54],['mm',96/25.4]]).get(size?.[2]?.toLowerCase()??'');
+                    return size && factor ? Number(size[1]) * factor : undefined;
                 };
                 append(id, id, relation.target, imageRelationships, link, dimension('width'), dimension('height'), true);
             }
@@ -505,7 +507,10 @@ function applyStructuredTableStyles(rows: RowStyle[], tables: (TableArea & {styl
 }
 export function parseXlsxSemanticPart(pkg: PreviewPackage, partPath: string, readXmlPart?: ReadXml): XmlNode | null {
     if (!pkg.hasPart(partPath)) return null;
-    const document = readXmlPart?.(partPath) ?? parseOoxmlXml(pkg.readText(partPath)!, partPath);
+    const tree=readXmlPart?.(partPath);
+    const text=tree ? undefined : pkg.readText(partPath);
+    const document = tree ?? (text==null ? undefined : parseOoxmlXml(text, partPath));
+    if (!document) return null;
     return projectOoxmlXmlDocument(processMarkupCompatibility(document, SUPPORTED_XLSX_NAMESPACES));
 }
 function parseSpreadsheetCell(cellNode: XmlNode, options: SheetOptions, fallbackRow: number, semanticCell: XlsxWorksheetCellModel | undefined, cellPresentation: Partial<XlsxCellPresentation> | undefined, showDataTypeIcons: boolean): OfficeSpreadsheetCell | null {
@@ -542,7 +547,7 @@ function parseSpreadsheetCell(cellNode: XmlNode, options: SheetOptions, fallback
     }
     const richValue = semanticCell?.metadata?.richValue;
     const cached = richValue?.webImage?.cache;
-    const localImage = richValue?.localImage ?? (cached && {...cached,alt:richValue.webImage!.alt}) ?? semanticCell?.displayImage?.picture;
+    const localImage = richValue?.localImage ?? (cached && {...cached,alt:richValue?.webImage?.alt}) ?? semanticCell?.displayImage?.picture;
     const imageResource = localImage ? options.addResource(localImage.partPath) : undefined;
     // A resolved error has a semantic code and a separate legacy cache.
     // Keep the latter in rawValue without presenting it as the current error.
@@ -553,7 +558,7 @@ function parseSpreadsheetCell(cellNode: XmlNode, options: SheetOptions, fallback
     const formulaBarValue = formula ? `=${formula}` : value;
     const formulaDiagnostic = formula && !semanticCell?.displayImage?.picture ? diagnoseXlsxFormula(formula) : undefined;
     let format = cellPresentation?.numberFormatEvaluation;
-    if (!richValue && ['s', 'inlineStr', 'str'].includes(type!) && style) {
+    if (!richValue && ['s', 'inlineStr', 'str'].includes(type??'') && style) {
         format = evaluateXlsxNumberFormat(value, style.numberFormat.code);
         value = format.text;
     } else if (!richValue && cellPresentation?.displayValue !== undefined) value = cellPresentation.displayValue;

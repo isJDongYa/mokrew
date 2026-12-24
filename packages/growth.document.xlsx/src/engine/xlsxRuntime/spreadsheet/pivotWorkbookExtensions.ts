@@ -16,13 +16,19 @@ const kids=(node:Element|undefined,name?:string,uri=node?.name.namespaceUri):Ele
   node?childOoxmlElements(node,uri,name) as Element[]:[];
 const elements=(node:Element):Element[]=>childOoxmlElements(node,undefined,undefined) as Element[];
 const attr=(node:Element|undefined,key:string,uri=''):string|undefined=>getOoxmlAttribute(node,uri,key);
-const fail=(path:string,message:string):never=>{throw new Error('XLSX pivot extension '+path+': '+message)};
+function fail(path:string,message:string):never {throw new Error('XLSX pivot extension '+path+': '+message)}
 const text=(node:Element|undefined)=>node?.children.map(v=>v.kind==='text'||v.kind==='cdata'?v.value:'').join('')??'';
-const read=(entries:Entries,path:string)=>(inspectXlsxPartTree(entries,path).children as Element[]).find(n=>n.kind==='element')!;
+function read(entries:Entries,path:string) {
+  const root=inspectXlsxPartTree(entries,path).children.find(n=>n.kind==='element');
+  if(!root)fail(path,'missing root');
+  return root;
+}
+function uint(node:Element,key:string,path:string,max?:number):number;
+function uint(node:Element,key:string,path?:string,max?:number):number|undefined;
 function uint(node:Element,key:string,path?:string,max=0xffffffff) {
   const raw=attr(node,key)?.trim();
   if(raw && /^\+?\d+$/.test(raw) && Number(raw)<=max)return Number(raw);
-  if(path)fail(path,'invalid '+node.name.localName+'@'+key);
+  if(path!==undefined)fail(path,'invalid '+node.name.localName+'@'+key);
   return undefined;
 }
 function flag(node:Element|undefined,key:string,path?:string,fallback=false) {
@@ -107,16 +113,16 @@ export function workbookReportValues(root:Element,path?:string) {
       !columnCount || Number(attr(kids(root,'colItems')[0],'count'))!==columnCount))fail(path,'pivotTableData dimensions do not match report axes');
   const seenRows=new Set<number>();
   const rows=sourceRows.map((row,index)=>{
-    const r=attr(row,'r')===undefined?index:uint(row,'r',path)!;
+    const r=attr(row,'r')===undefined?index:uint(row,'r',path)??index;
     const cells=sequence(row,'c',path);
-    if(path && (r>=rowCount! || seenRows.has(r) || cells.length!==columnCount))fail(path,'invalid pivot row index or width');
+    if(path && (rowCount===undefined || r>=rowCount || seenRows.has(r) || cells.length!==columnCount))fail(path,'invalid pivot row index or width');
     seenRows.add(r);
     const seenCols=new Set<number>();
     return {index:r,cells:cells.map((cell,ordinal)=>{
-      const i=attr(cell,'i')===undefined?ordinal:uint(cell,'i',path)!;
+      const i=attr(cell,'i')===undefined?ordinal:uint(cell,'i',path)??ordinal;
       const type=attr(cell,'t')??'n', value=kids(cell,'v')[0], extra=kids(cell,'x')[0];
       const list=elements(cell);
-      if(path && (i>=columnCount! || seenCols.has(i) || !value || elements(value).length || list[0]!==value ||
+      if(path && (columnCount===undefined || i>=columnCount || seenCols.has(i) || !value || elements(value).length || list[0]!==value ||
         list.length!==(extra?2:1) || (extra && (list[1]!==extra || elements(extra).length))))
         fail(path,'invalid pivot column index or content');
       seenCols.add(i);
@@ -144,17 +150,18 @@ export function validateWorkbookPivotGroups(entries:Entries,profile:Profile,work
   const declarations=new Set<string>(),external=new Set<number>(),slicers=new Set<number>();
   const olapCaches:PivotExtensions['olapCaches']=new Map(),reports:PivotExtensions['reports']=new Map();
   for(const ref of groups.reports) {
-    const id=attr(ref,'id',profile.relationshipAttributes)!;
+    const id=attr(ref,'id',profile.relationshipAttributes);
+    if(!id)fail(workbook,'missing pivot table relationship');
     if(declarations.has(id))fail(workbook,'duplicate pivotTableReference '+id);
     declarations.add(id);
   }
-  for(const ref of groups.olap)slicers.add(uint(ref,'cacheId',workbook)!);
-  for(const ref of groups.external)external.add(uint(ref,'cacheId',workbook)!);
+  for(const ref of groups.olap)slicers.add(uint(ref,'cacheId',workbook));
+  for(const ref of groups.external)external.add(uint(ref,'cacheId',workbook));
   const olapConnections=new Set<number>();
   if(external.size || slicers.size || caches.some(c=>c.source.kind==='external')) {
     const link=links.find(item=>item.type===profile.documentRelationships+'/connections'&&item.targetMode==='Internal');
     if(link)for(const node of kids(read(entries,link.resolvedTarget),'connection'))
-      if(!flag(node,'deleted',link.resolvedTarget)&&kids(node,'olapPr').length===1)olapConnections.add(uint(node,'id',link.resolvedTarget)!);
+      if(!flag(node,'deleted',link.resolvedTarget)&&kids(node,'olapPr').length===1)olapConnections.add(uint(node,'id',link.resolvedTarget));
   }
   const available=new Set<number>(),used=new Set<number>(),declaredExtensions=new Set<number>();
   const byId=new Map(caches.map(c=>[c.cacheId,c]));
@@ -175,10 +182,10 @@ export function validateWorkbookPivotGroups(entries:Entries,profile:Profile,work
     if(source.kind!=='external'||!source.connectionId||!olapConnections.has(source.connectionId))
       fail(path,'extended pivot cache requires an OLAP connection');
     if(Boolean(feature.slicerData)!==slicer)fail(path,'slicerData disagrees with workbook cache group');
-    if(slicer)olapCaches.set(extended!,source.connectionId!);
+    if(slicer)olapCaches.set(extended,source.connectionId);
     if(hidden){
       if(!feature.cacheIdVersion)fail(path,'missing pivotCacheIdVersion');
-      available.add(extended!);
+      available.add(extended);
     }
   }
   const reportNames=new Map<string,number>();
@@ -204,12 +211,13 @@ export function validateWorkbookPivotGroups(entries:Entries,profile:Profile,work
     if(flag(extension,'enableEdit',path)||['pivotEdits','pivotChanges','conditionalFormats'].some(k=>findOoxmlElements(root,x14,k).length))
       fail(path,'editing or conditional formats are forbidden on non-worksheet reports');
     const {pivotData}=workbookReportValues(root,path);
-    const cache=byId.get(table.cacheId)!;
+    const cache=byId.get(table.cacheId);
+    if(!cache||cache.source.connectionId===undefined||cache.extensionCacheId===undefined)fail(path,'missing pivot report cache connection');
     if(!pivotData||pivotData.cacheId!==cache.extensionCacheId)fail(path,'pivotTableData.cacheId must match the extension cache ID');
-    used.add(cache.extensionCacheId!);
-    reports.set(key,{connection:cache.source.connectionId!,showCalcMbrs:flag(root,'showCalcMbrs',path,true),
+    used.add(cache.extensionCacheId);
+    reports.set(key,{connection:cache.source.connectionId,showCalcMbrs:flag(root,'showCalcMbrs',path,true),
       calculatedMembersInFilters:flag(extension,'calculatedMembersInFilters',path),
-      createdVersion:attr(root,'createdVersion')===undefined?0:uint(root,'createdVersion',path,255)!});
+      createdVersion:attr(root,'createdVersion')===undefined?0:uint(root,'createdVersion',path,255)});
   }
   if(declarations.size)fail(workbook,'unresolved pivotTableReference');
   for(const id of available)if(!used.has(id))fail(workbook,'unconsumed x15 pivot cache '+id);

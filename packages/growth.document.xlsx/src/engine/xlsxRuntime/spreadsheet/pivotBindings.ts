@@ -15,7 +15,7 @@ import { xlsxTimelineCacheDeclarations } from './pivotLinkedParts.js';
 import type { XmlElement as Element } from './xmlMappedFields.js';
 
 type Link = {id:string; type:string; targetMode:string; resolvedTarget:string};
-type Graph = {contentTypes:unknown; relationshipSets:readonly {sourcePart:string; relationships:readonly Link[]}[]};
+type Graph = {contentTypes:OoxmlContentTypesModel; relationshipSets:readonly {sourcePart:string; relationships:readonly Link[]}[]};
 type Inspection = {
     profile:{spreadsheetml:string; documentRelationships:string; relationshipAttributes:string};
     parts:{workbook:string; sheets:readonly {partPath:string; kind:string; name:string; relationshipId:string}[]};
@@ -70,7 +70,7 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
     const sheets=parts.sheets.filter(sheet=>sheet.kind==='worksheet');
     const byPath=new Map<string,string>();
     for (const path of entries.keys()) {
-        const role=content.get(ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,path)??'');
+        const role=content.get(ooxmlContentTypeForPart(graph.contentTypes,path)??'');
         if (role) byPath.set(path,role);
     }
     const privateReports=new Set(tables.filter(t=>t.sourcePart===parts.workbook).map(t=>t.partPath));
@@ -151,7 +151,7 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
     }
     for (const cache of caches) {
         const path=cache.partPath, definition=root(entries,path);
-        if (!used.has(path) && !timelineOnly.has(path) && !features.olapCaches.has(cache.extensionCacheId!)) invalid(path,'cache has no pivot table');
+        if (!used.has(path) && !timelineOnly.has(path) && (cache.extensionCacheId===undefined || !features.olapCaches.has(cache.extensionCacheId))) invalid(path,'cache has no pivot table');
         fieldCounts.set(path,cache.fields.length);
         const sources=kids(definition,'cacheSource');
         if (sources.length!==1 || kids(definition,'cacheFields').length!==1)

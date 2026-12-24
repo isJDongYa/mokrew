@@ -46,8 +46,8 @@ import { parseXlsxWorksheetModel } from './worksheetModel.js';
 export function applyXlsxGridAxisMutationEdit(entries: Map<string, Uint8Array>, edit: XlsxGridAxisMutationEdit): readonly string[] {
     const before = snapshotXlsxPartState(entries);
     validateEdit(edit);
-    if (edit.mutation === 'move' && (edit.overwrite ? edit.before === edit.start
-        : edit.before! >= edit.start && edit.before! <= edit.start + edit.count)) return Object.freeze([]);
+    if (edit.mutation === 'move' && edit.before !== undefined && (edit.overwrite ? edit.before === edit.start
+        : edit.before >= edit.start && edit.before <= edit.start + edit.count)) return Object.freeze([]);
     const inspection = inspectXlsxPackage(entries);
     const workbook = parseXlsxWorkbookModel(entries);
     const sheet = workbook.sheets.find(({ id }: { id: string }) => id === edit.sheetId);
@@ -106,14 +106,16 @@ export function applyXlsxGridAxisMutationEdit(entries: Map<string, Uint8Array>, 
     return Object.freeze(diffXlsxPartState(before, entries));
 }
 function assertReorderScope(model: XlsxWorksheetModel,edit: XlsxGridAxisMutationEdit) {
-    const first = Math.min(edit.start,edit.before!);
-    const last = Math.max(edit.start + edit.count,edit.before!) - 1;
+    const { before } = edit;
+    if (before === undefined) throw new RangeError('Missing XLSX axis destination');
+    const first = Math.min(edit.start,before);
+    const last = Math.max(edit.start + edit.count,before) - 1;
     const intersects = (range: string | ReturnType<typeof parseXlsxCellRangeReference>) => {
         const bounds = typeof range === 'string' ? parseXlsxCellRangeReference(range) : range;
         // Reordering shifts the intervening strip. An overwrite touches
         // only the source and the full destination, including its last row.
-        if (edit.overwrite) return [edit.start,edit.before].some(index=>
-            bounds.start[edit.axis] < index! + edit.count && bounds.end[edit.axis] >= index!);
+        if (edit.overwrite) return [edit.start,before].some(index=>
+            bounds.start[edit.axis] < index + edit.count && bounds.end[edit.axis] >= index);
         return bounds.start[edit.axis] <= last && bounds.end[edit.axis] >= first;
     };
     if (edit.overwrite) {
@@ -427,7 +429,7 @@ function rewriteWorksheetFilterAnchors(root: OoxmlXmlElement, spreadsheetNamespa
             if (edit.axis === 'column' && originalFilter && transformedFilter) {
                 for (const column of [...childOoxmlElements(autoFilter, spreadsheetNamespace, 'filterColumn')]) {
                     const rawColumnId = getOoxmlAttribute(column, '', 'colId');
-                    if (!/^\d+$/u.test(rawColumnId!))
+                    if (!/^\d+$/u.test(rawColumnId??''))
                         throw new Error(`XLSX filterColumn colId is invalid: ${rawColumnId}`);
                     const sourceColumn = originalFilter.start.column + Number(rawColumnId);
                     const transformedColumn = transformAnchorReference(formatXlsxCellReference({
@@ -675,7 +677,8 @@ export function rewriteDrawingAnchors(entries: Map<string, Uint8Array>, model: X
     const maximum = edit.axis === 'row' ? MAX_XLSX_ROW : MAX_XLSX_COLUMN;
     for (const part of new Set(model.drawings.map(item => item.drawingPartPath))) {
         const xml = readXlsxPartTree(entries, part);
-        const root = xml.children.find(node => node.kind === 'element')!;
+        const root = xml.children.find(node => node.kind === 'element');
+        if (!root) throw new Error('Missing XLSX drawing root');
         const namespace = root.name.namespaceUri;
         const controls=new Map(model.drawings.filter(d=>d.control && d.drawingPartPath===part)
             .map(d=>[String(d.numericId),d]));
@@ -688,22 +691,28 @@ export function rewriteDrawingAnchors(entries: Map<string, Uint8Array>, model: X
             const kind = anchor.name.localName;
             const behavior = getOoxmlAttribute(anchor, undefined, 'editAs');
             if (!['oneCellAnchor', 'twoCellAnchor'].includes(kind) || behavior === 'absolute') continue;
-            const from = firstOoxmlElement(firstOoxmlElement(anchor, namespace, 'from')!, namespace, coordinate);
+            const anchorCoordinate = (local:string,axis:string) => {
+                const point = firstOoxmlElement(anchor,namespace,local);
+                const value = point && firstOoxmlElement(point,namespace,axis);
+                if (!value) throw new Error('Missing XLSX drawing anchor '+local+' '+axis);
+                return value;
+            };
+            const from = anchorCoordinate('from',coordinate);
             const to = kind === 'twoCellAnchor'
-                ? firstOoxmlElement(firstOoxmlElement(anchor, namespace, 'to')!, namespace, coordinate) : undefined;
-            const first = Number(elementText(from!));
+                ? anchorCoordinate('to',coordinate) : undefined;
+            const first = Number(elementText(from));
             const updated = transformZeroBasedAnchor(first, edit);
             if (edit.overwrite && transformXlsxGridItem(first+1,edit)===undefined)
                 throw Object.assign(new Error('覆盖目标包含绘图锚点。'),{code:'XLSX_BOUND_OBJECT',partPath:part});
             if (edit.orthogonal) {
                 const cross = coordinate === 'row' ? 'col' : 'row';
-                const offset = (local: string) => Number(elementText(firstOoxmlElement(
-                    firstOoxmlElement(anchor,namespace,local)!,namespace,cross)!)) + 1;
+                const offset = (local: string) => Number(elementText(anchorCoordinate(local,cross))) + 1;
+
                 const low = offset('from');
                 const high = to && behavior !== 'oneCell' ? offset('to') : low;
                 if (low > edit.orthogonal.last || high < edit.orthogonal.first) continue;
                 if (low < edit.orthogonal.first || high > edit.orthogonal.last) {
-                    const last = Number(elementText(to!));
+                    const last = to ? Number(elementText(to)) : first;
                     if (updated !== first || transformZeroBasedAnchor(last,edit) !== last)
                         throw new Error('局部移位会拆分绘图锚点。');
                     continue;
@@ -726,7 +735,7 @@ export function rewriteDrawingAnchors(entries: Map<string, Uint8Array>, model: X
             }
             if (moved && (choice || controls.size)) {
                 const id=getOoxmlAttribute(findOoxmlElements(anchor,namespace,'cNvPr')[0],'','id');
-                const control=controls.get(id!);
+                const control=id ? controls.get(id) : undefined;
                 if (!choice && !control) continue;
                 const target=control??model.drawings.find(d=>d.drawingPartPath===part && d.numericId===Number(id));
                 if (!target || !('from' in target.anchor)) throw Error('绘图对象缺少可移动的锚点。');
@@ -753,8 +762,10 @@ export function rewriteTableAxisParts(entries: Map<string, Uint8Array>, model: X
         const after = transformAnchorReference(table.range, edit);
         if (!after || before.reference === after.reference) continue;
         const xml = readXlsxPartTree(entries, table.partPath);
-        const root = xml.children.find(node => node.kind === 'element')!;
-        const columns = firstOoxmlElement(root, namespace, 'tableColumns')!;
+        const root = xml.children.find(node => node.kind === 'element');
+        if (!root) throw new Error('Missing XLSX table root');
+        const columns = firstOoxmlElement(root, namespace, 'tableColumns');
+        if (!columns) throw new Error('Missing XLSX table column metadata');
         const headers: { cell: string; name: string; }[] = [];
         if (edit.axis === 'column') {
             const nodes = childOoxmlElements(columns, namespace, 'tableColumn');
@@ -841,9 +852,9 @@ function validateEdit(edit: XlsxGridAxisMutationEdit): void {
     }
     if (edit.overwrite !== undefined && typeof edit.overwrite !== 'boolean')
         throw new TypeError('XLSX axis overwrite must be a boolean');
-    if (edit.overwrite && edit.before! + edit.count - 1 > maximum)
+    if (edit.overwrite && edit.before!==undefined && edit.before + edit.count - 1 > maximum)
         throw new RangeError('行列覆盖范围超出工作表。');
-    if (edit.mutation === 'move' && (!Number.isSafeInteger(edit.before) || edit.before! < 1 || edit.before! > maximum + 1)) {
+    if (edit.mutation === 'move' && (edit.before===undefined || !Number.isSafeInteger(edit.before) || edit.before < 1 || edit.before > maximum + 1)) {
         throw new RangeError(`XLSX ${edit.axis} move destination is outside 1:${maximum + 1}: ${edit.before}`);
     }
 }
@@ -919,9 +930,9 @@ function mutateCellsByColumn(sheetData: OoxmlXmlElement, namespaceUri: string, e
     }
 }
 function reorderAxisNodes(parent: OoxmlXmlElement,positions: Map<OoxmlXmlNode, number>) {
-    const ordered = [...positions.keys()].sort((left,right) => positions.get(left)! - positions.get(right)!);
+    const ordered = [...positions].sort(([,left],[,right]) => left - right).map(([node])=>node);
     let next = 0;
-    parent.children = parent.children.map(node => positions.has(node) ? ordered[next++] : node) as OoxmlXmlNode[];
+    parent.children = parent.children.map(node => positions.has(node) ? itemAt(ordered,next++) : node);
 }
 function mutateColumnProperties(root: OoxmlXmlElement, namespaceUri: string, edit: XlsxGridAxisMutationEdit): void {
     rewriteWorksheetColumns(root, namespaceUri, [], index => transformXlsxGridItem(index, edit));

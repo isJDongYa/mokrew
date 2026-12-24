@@ -1,3 +1,4 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
 import {isList} from './array.js';
 import type {
   WorksheetReviewEditContext, XlsxSetCellWatchesEdit, XlsxSetIgnoredErrorsEdit,
@@ -71,9 +72,10 @@ export function applyXlsxSetProtectedRangesEdit(entries: Map<string, Uint8Array>
     if (ranges) {
         const container = insertWorksheetChild(root, inspection.profile.spreadsheetml, 'protectedRanges');
         container.children = ranges.map((range) => {
+            if (!range.name) throw new Error('Missing XLSX protected range name');
             const element = ooxmlElement(ooxmlName(container.name.prefix, 'protectedRange', inspection.profile.spreadsheetml), [
                 { name: ooxmlName('', 'sqref', ''), value: parseXlsxSequenceOfReferences(range.ranges.join(' ')).join(' ') },
-                { name: ooxmlName('', 'name', ''), value: range.name! },
+                { name: ooxmlName('', 'name', ''), value: range.name },
             ]);
             if (range.verifier)
                 setVerifier(element, range.verifier as XlsxWorksheetProtectionEdit['verifier']);
@@ -175,7 +177,7 @@ export function applyXlsxSetIgnoredErrorsEdit(entries: Map<string, Uint8Array>, 
         if (existing) container.attributes = existing.attributes;
         const previous = new Map<string, OoxmlXmlElement[]>();
         for (const rule of existing ? childOoxmlElements(existing, context.namespaceUri, 'ignoredError') : []) {
-            const ranges = parseXlsxSequenceOfReferences(getOoxmlAttribute(rule, '', 'sqref')!).join(' ');
+            const ranges = parseXlsxSequenceOfReferences(getOoxmlAttribute(rule, '', 'sqref')??'').join(' ');
             const rules = previous.get(ranges);
             if (rules) rules.push(rule);
             else previous.set(ranges, [rule]);
@@ -209,10 +211,10 @@ function insertProtection(root: OoxmlXmlElement, namespaceUri: string): OoxmlXml
 }
 function insertWorksheetChild(root: OoxmlXmlElement, namespaceUri: string, kind: 'sheetProtection' | 'protectedRanges' | 'scenarios' | 'cellWatches' | 'ignoredErrors'): OoxmlXmlElement {
     const element = ooxmlElement(ooxmlName(root.name.prefix, kind, namespaceUri));
-    const order = xlsxWorksheetChildOrder(kind);
+    const order = requireWorksheetChildOrder(kind);
     const index = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order!);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
     root.children.splice(index < 0 ? root.children.length : index, 0, element);
     return element;
 }

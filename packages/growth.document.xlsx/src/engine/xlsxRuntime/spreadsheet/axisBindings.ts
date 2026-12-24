@@ -79,7 +79,7 @@ export function rewriteXlsxAxisPivots(entries:Map<string,Uint8Array>,data:Catalo
     if(cache.dynamicSource)rewritePivotInput(entries,cache.partPath,cache.dynamicSource,formula=>
       rewriteXlsxFormulaGridReferences(formula,edit as Parameters<typeof rewriteXlsxFormulaGridReferences>[1],{targetSheetName:model.name,
         transformUnqualified:src?.sheetName?.toLowerCase()===model.name.toLowerCase()}));
-    const table=src?.definedName && model.tables.find(t=>t.name.toLowerCase()===src.definedName!.toLowerCase());
+    const table=src?.definedName && model.tables.find(t=>t.name.toLowerCase()===src.definedName?.toLowerCase());
     if (table) relocate(cache,cache,table.range,true,true);
     else if (src?.sheetName?.toLowerCase()===model.name.toLowerCase()) relocate(cache,cache,src.reference,true);
   }

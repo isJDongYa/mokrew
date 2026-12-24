@@ -85,7 +85,7 @@ function parseExternalReference(entries: OoxmlArchiveEntries, inspection: XlsxPa
         throw new Error(`XLSX unbound external link path: ${partPath}`);
     if (kind === 'ddeLink') {
         const items = firstOoxmlElement(source, ns, 'ddeItems');
-        for (const item of childOoxmlElements(items! ?? source, ns, 'ddeItem')) {
+        for (const item of childOoxmlElements(items ?? source, ns, 'ddeItem')) {
             const values = firstOoxmlElement(item, ns, 'values');
             if (!values) continue;
             const rows = optionalUnsignedInteger(values, 'rows') ?? 1;
@@ -268,9 +268,10 @@ export function workbookViewOption(element: OoxmlXmlElement | undefined, name: s
         showComments: ['commIndicator', 'commNone', 'commIndAndComment'],
         showObjects: ['all', 'placeholders', 'none'],
         updateLinks: ['userSet', 'never', 'always'],
-    }[name]!;
-    const value = getOoxmlAttribute(element, undefined, name) ?? values[0];
-    if (!values.includes(value!)) throw new Error(`Invalid XLSX ${element!.name.localName} ${name}: ${value}`);
+    }[name];
+    if (!values) throw new Error('Unknown XLSX workbook option');
+    const value = getOoxmlAttribute(element, undefined, name) ?? itemAt(values,0);
+    if (!values.includes(value)) throw new Error(`Invalid XLSX ${element?.name.localName} ${name}: ${value}`);
     return value;
 }
 

@@ -69,9 +69,9 @@ export function resizeRecordTable(entries: Map<string, Uint8Array>,edit: RecordT
   if (!edit.tablePart) return;
   const part = readXlsxPartTree(entries, edit.tablePart);
   const table = part.children.find(node => node.kind === 'element');
-  if (getOoxmlAttribute(table,undefined,'ref') !== edit.previousRange) throw new Error('The native table range changed before the records could be updated');
-  setOoxmlAttribute(table!,attr('ref'),edit.nextRange);
-  const children=(parent: OoxmlXmlElement | undefined,name: string)=>childOoxmlElements(parent!).filter(n=>n.name.namespaceUri===ns&&n.name.localName===name);
+  if (!table || getOoxmlAttribute(table,undefined,'ref') !== edit.previousRange) throw new Error('The native table range changed before the records could be updated');
+  setOoxmlAttribute(table,attr('ref'),edit.nextRange);
+  const children=(parent: OoxmlXmlElement,name: string)=>childOoxmlElements(parent).filter(n=>n.name.namespaceUri===ns&&n.name.localName===name);
   const [filter] = children(table,'autoFilter');
   if (filter) setOoxmlAttribute(filter,attr('ref'),edit.filterRange);
   function resizeSort(parent: OoxmlXmlElement | undefined,state: XlsxSortStateModel | undefined) {

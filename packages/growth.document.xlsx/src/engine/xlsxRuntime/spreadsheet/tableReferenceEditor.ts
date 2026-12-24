@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+
 import type { XlsxWorkbookSheetModel } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement, XlsxCellRangeReference, XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
@@ -26,9 +26,10 @@ function renameSelector(node: Structured,renames: Map<string, string>,name: stri
     const prefix = node.table && name ? name : node.table;
     const matches = (value: string | undefined) => value && renames.has(fold(value));
     if (!matches(selector.firstColumn) && !matches(selector.lastColumn)) return prefix!==node.table ? prefix+node.raw : undefined;
-    const column = (value: string) => '['+escapeColumn(matches(value) ? renames.get(fold(value))! : value)+']';
+    const column = (value: string) => '['+escapeColumn(renames.get(fold(value)) ?? value)+']';
     const sections = selector.sections.map((key)=>'['+sectionNames[key]+']');
-    const first = column(selector.firstColumn!);
+    if(!selector.firstColumn) return;
+    const first = column(selector.firstColumn);
     const bounds = selector.lastColumn ? first+':'+column(selector.lastColumn) : first;
     return (prefix ?? '') + (sections.length || selector.lastColumn ? '['+[...sections,bounds].join(',')+']' : first);
 }
@@ -41,13 +42,13 @@ function rewriteStructured(source: string, table: WorksheetTable, implicit: bool
     }
     const changes: { start: number; end: number; replacement: string; }[]=[];
     for (const [index,token] of tokens.entries()) {
-        if (token.type!=='structured') continue;
+        if (token.type!=='structured'||!token.selector) continue;
         const previous=tokens[index-1];
         const authored=previous?.type==='identifier' && previous.end===token.start ? previous : undefined;
-        const qualified=itemAt(tokens, index-(authored ? 2 : 1));
+        const qualified=tokens[index-(authored ? 2 : 1)];
         if (qualified?.type==='sheet' && qualified.scope?.workbook!==undefined) continue;
         if (authored ? ![fold(table.name),fold(table.displayName)].includes(fold(authored.value)) : !implicit) continue;
-        const node:Structured={kind:'structured',...(authored ? {table:authored.value} : {}),selector:token.selector!,raw:token.value};
+        const node:Structured={kind:'structured',...(authored ? {table:authored.value} : {}),selector:token.selector,raw:token.value};
         const replacement=transform(node);
         if (replacement!==undefined) changes.push({start:authored?.start ?? token.start,end:token.end,replacement});
     }

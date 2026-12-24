@@ -98,14 +98,14 @@ export function ruleExtensionDetails(root:Element,payload:Element,uri:string|und
       if(scopes.length>1)invalid('duplicate conditional formatting sqref');
       const scope=scopes[0]?parseXlsxSequenceOfReferences(text(scopes[0])):undefined;
       const entries=children(group,x14,'cfRule');
-      if(entries.length&&scopes.length&&group.children.indexOf(itemAt(scopes, 0))<group.children.indexOf(entries.at(-1)!))
+      if(entries.length&&scopes.length&&group.children.indexOf(itemAt(scopes, 0))<group.children.indexOf(itemAt(entries,entries.length-1)))
         invalid('conditional formatting sqref precedes cfRule');
       for(const rule of entries){
         const id=attr(rule,'id'),type=attr(rule,'type'),value=attr(rule,'priority');
         const priority=value===undefined?undefined:Number(value);
         if(id!==undefined)guid(id);
         if(priority!==undefined){
-          if(!/^\+?\d+$/u.test(value!.trim())||priority<1||priority>2147483647||priorities.has(priority))
+          if(!/^\+?\d+$/u.test((value??'').trim())||priority<1||priority>2147483647||priorities.has(priority))
             invalid('invalid or duplicate conditional formatting priority '+value);
           priorities.add(priority);
         }

@@ -135,7 +135,8 @@ export function syncCameraReferences(entries:Entries,part:string,document:OoxmlE
         const selected=cameraChoice(root,owner);
         if(!selected)continue;
         const picture=child(selected.anchor,ns.spreadsheetDrawing,'pic');
-        const next=readWorksheetCamera(picture)!;
+        const next=readWorksheetCamera(picture);
+        if (!next) throw new Error('Missing XLSX worksheet camera');
         const id=Number(attr(child(child(picture,ns.spreadsheetDrawing,'nvPicPr'),ns.spreadsheetDrawing,'cNvPr'),'id'));
         const oldRoot=one(children(inspectXlsxPartTree(entries,part),ns.spreadsheetDrawing,'wsDr'));
         const pair=cameraPair(entries,part,oldRoot,id);

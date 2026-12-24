@@ -10,7 +10,7 @@ import { childOoxmlElements, getOoxmlAttribute, visitOoxmlElements } from '@mokr
 type Entries = ReadonlyMap<string, Uint8Array>;
 type Element = { name: { namespaceUri: string; localName: string }; children: {kind:string; value?:string}[] };
 type Link = { id: string; type: string; targetMode: string; resolvedTarget: string };
-type Graph = { contentTypes: unknown; relationshipSets: readonly {sourcePart: string; relationships: readonly Link[]}[] };
+type Graph = { contentTypes:OoxmlContentTypesModel; relationshipSets: readonly {sourcePart: string; relationships: readonly Link[]}[] };
 type Profile = { spreadsheetml: string; documentRelationships: string; relationshipAttributes: string };
 type Context = {
     worksheetRoot: Element; worksheetPart: string; spreadsheetNamespace: string;
@@ -37,7 +37,7 @@ export function xlsxLegacyDrawingRelationship(entries: Entries, graph: Graph, co
         if (!link || link.type !== documentRelationshipNamespace + '/vmlDrawing' ||
             link.targetMode !== 'Internal' || !entries.has(link.resolvedTarget))
             throw new Error('Invalid XLSX ' + role + ' relationship: ' + worksheetPart + '#' + id);
-        if (ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel, link.resolvedTarget) !== mime)
+        if (ooxmlContentTypeForPart(graph.contentTypes, link.resolvedTarget) !== mime)
             throw new Error('Invalid XLSX VML content type: ' + link.resolvedTarget);
         bound.add(id);
         if (role === 'legacyDrawing') drawing = link;
@@ -122,13 +122,13 @@ export function xlsxLegacyDrawingRoot(entries: Entries, part: string) {
     const roots = childOoxmlElements(document, undefined, undefined);
     if (roots.length !== 1 || itemAt(roots, 0).name.localName !== 'xml' || itemAt(roots, 0).name.namespaceUri !== '')
         throw new Error('XLSX VML drawing root is invalid: ' + part);
-    return roots[0];
+    return itemAt(roots,0);
 }
 
 function validateVmlImageLinks(entries: Entries, graph: Graph, part: string, office: string) {
     const root = xlsxLegacyDrawingRoot(entries, part);
     const links = new Map(graph.relationshipSets.find(set => set.sourcePart === part)?.relationships.map(link => [link.id, link]));
-    visitOoxmlElements(root!, (element: Element) => {
+    visitOoxmlElements(root, (element: Element) => {
         if (element.name.namespaceUri !== OOXML_NAMESPACE.vml) return;
         for (const [namespace, name] of [[OOXML_NAMESPACE.officeVml, 'relid'], [office, 'id']] as const) {
             const id = getOoxmlAttribute(element as OoxmlElementSource, namespace, name);
@@ -159,12 +159,12 @@ export function validateXlsxLegacyDrawingParts(entries: Entries, graph: Graph, i
         }
     }
     for (const part of entries.keys()) {
-        if (ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel, part) !== mime) continue;
+        if (ooxmlContentTypeForPart(graph.contentTypes, part) !== mime) continue;
         if (!targets.has(part)) throw new Error('Unbound XLSX VML part: ' + part);
         const outgoing = graph.relationshipSets.find(set => set.sourcePart === part)?.relationships ?? [];
         for (const link of outgoing) {
             if (link.type !== office + '/image' || (link.targetMode === 'Internal' &&
-                !ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel, link.resolvedTarget)?.startsWith('image/')))
+                !ooxmlContentTypeForPart(graph.contentTypes, link.resolvedTarget)?.startsWith('image/')))
                 throw new Error('Invalid XLSX VML image relationship: ' + part + '#' + link.id);
         }
         validateVmlImageLinks(entries, graph, part, office);

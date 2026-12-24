@@ -117,7 +117,8 @@ export function parseXlsxThreadedReview(entries: OoxmlArchiveEntries, context: {
         const stack = [rootComment];
         const messages: Array<typeof rootComment> = [];
         while (stack.length) {
-            const item = stack.pop()!;
+            const item = stack.pop();
+            if (!item) break;
             seen.add(item.id.toUpperCase());
             messages.push(item);
             const replies = children.get(item.id.toUpperCase()) ?? [];

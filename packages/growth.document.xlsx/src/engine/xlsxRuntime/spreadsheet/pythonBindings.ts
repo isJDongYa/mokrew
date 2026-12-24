@@ -55,7 +55,9 @@ function readPart(entries:Archive,part:Part):RecordPart {
     return {index,hasCode:code!==undefined,parameterIndices:[...parameters].sort((a,b)=>a-b)};
   });
   if(!scripts.length)throw new Error('empty pythonScripts');
-  return {...part,sha256:sha256Hex(entries.get(part.partPath)!),scripts,environment,formulas:[]};
+  const bytes=entries.get(part.partPath);
+  if (!bytes)throw new Error('Missing XLSX Python part');
+  return {...part,sha256:sha256Hex(bytes),scripts,environment,formulas:[]};
 }
 
 type Node = ReturnType<typeof parseXlsxFormula>;

@@ -114,7 +114,9 @@ export function versionSettings(root:Element,cacheVersion?:Version){
   const hosts=cache?['cacheField','cacheHierarchy']:['pivotField','pivotHierarchy','dataField','filter'];
   const staged=[{node:root,owner:root.name.localName,index:0}];
   while(staged.length){
-    const {node,owner,index}=staged.pop()!;
+    const nextItem=staged.pop();
+    if (!nextItem) break;
+    const {node,owner,index}=nextItem;
     const seen=new Set<Role>();
     for(const item of children(node)){
       if(known(item))fail('unwrapped '+item.name.localName);

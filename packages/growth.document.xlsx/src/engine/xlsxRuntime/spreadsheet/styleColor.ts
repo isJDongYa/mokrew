@@ -42,7 +42,8 @@ export function parseXlsxStyleColor(element: Pick<XmlElement, 'attributes'> & { 
     const kind = itemAt(sources, 0);
     if (kind === 'auto') return Object.freeze({ kind, ...tint });
     if (kind === 'rgb') return Object.freeze({ kind, rgb: parseXlsxArgb(attr('rgb'), label), ...tint });
-    const value = attr(kind)!;
+    const value = attr(kind);
+    if (value===undefined) throw new Error('Missing XLSX color source');
     if (!/^(?:[+]?\d+|-0+)$/u.test(value) || Number(value) > 0xFFFF_FFFF)
         throw new RangeError(`XLSX ${label} ${kind} index is outside 0:4294967295: ${value}`);
     return Object.freeze({ kind, index: Number(value) || 0, ...tint });
