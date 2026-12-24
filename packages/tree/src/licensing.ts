@@ -125,7 +125,7 @@ export function licensing(directory:string, info:LicenseInfo, request:Record<str
           internal:order.internal && { seats:order.internal.seats,free:order.internal.free,paid:order.internal.seats-order.internal.free,
             reviewDue:order.internal.reviewMonth < stamp(now), ...seats(events,'internal',now) },
           special:order.special && { ...order.special, ...seats(events,'special',now) } };
-      } catch (error) { return { order:key, valid:false, error:(error as Error).message } }
+      } catch (error) { return { order:key, valid:false, error:error instanceof Error ? error.message : String(error) } }
     }
     if (action === 'accept') {
       if (info.status !== 'effective' || request.termsId !== info.termsId || !['zh-CN','en'].includes(String(request.language)))

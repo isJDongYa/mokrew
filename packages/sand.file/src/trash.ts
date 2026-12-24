@@ -31,8 +31,9 @@ export async function trashItem(path: string, signal: AbortSignal): Promise<void
     await runFile(program, args, { signal, windowsHide: true, maxBuffer: 64 * 1024 });
   } catch (error) {
     signal.throwIfAborted();
-    const failure = error as NodeJS.ErrnoException & { stderr?: string };
-    const detail = failure.code === 'ENOENT' ? `找不到系统垃圾桶程序 ${program}` : failure.stderr?.trim();
+    const missing = error instanceof Error && 'code' in error && error.code === 'ENOENT';
+    const stderr = error instanceof Error && 'stderr' in error && typeof error.stderr === 'string' ? error.stderr.trim() : undefined;
+    const detail = missing ? `找不到系统垃圾桶程序 ${program}` : stderr;
     throw new Error(detail ? '无法移到系统垃圾桶。' + detail : '无法移到系统垃圾桶', { cause: error });
   }
 }

@@ -1,3 +1,4 @@
+import { hasKey } from './field-values.js';
 export const browserSearchEngines = {
   google: { name: 'Google', url: 'https://www.google.com/search', query: 'q' },
   bing: { name: 'Bing', url: 'https://www.bing.com/search', query: 'q' },
@@ -8,7 +9,7 @@ export const browserSearchEngines = {
 export type BrowserSearchEngine = keyof typeof browserSearchEngines;
 
 export function browserSearchEngine(value: unknown): BrowserSearchEngine {
-  return typeof value === 'string' && Object.hasOwn(browserSearchEngines, value) ? value as BrowserSearchEngine : 'google';
+  return hasKey(browserSearchEngines, value) ? value : 'google';
 }
 
 export function browserSearchUrl(engine: BrowserSearchEngine, text: string): string {

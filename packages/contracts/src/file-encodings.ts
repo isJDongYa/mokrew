@@ -1,3 +1,4 @@
+import { hasKey } from './field-values.js';
 export const textEncodings = {
   'utf-8': 'UTF-8',
   'utf-16le': 'UTF-16 LE',
@@ -23,6 +24,6 @@ const aliases: Record<string, TextEncoding> = {
 
 export function textEncoding(value: string): TextEncoding | undefined {
   const normalized = value.trim().toLowerCase();
-  if (Object.hasOwn(textEncodings, normalized)) return normalized as TextEncoding;
+  if (hasKey(textEncodings, normalized)) return normalized;
   return Object.hasOwn(aliases, normalized) ? aliases[normalized] : undefined;
 }

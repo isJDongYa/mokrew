@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { hasKey, isList } from '@mokrew/contracts/field-values';
 import { browserSearchEngine, browserSearchEngines } from '@mokrew/contracts/browser-search';
 import { settings, toolkit } from '@mokrew/contracts/domain';
 import { net } from '@mokrew/contracts/environment-traits';
@@ -8,7 +8,7 @@ import { errorText, optionalString, string } from '@mokrew/contracts/schema';
 import { tool } from '@mokrew/contracts/tool';
 import type { Wiring } from '@mokrew/growth';
 import { pageContent, webUrl } from './content.js';
-import { searchAddress, searchPeriods, searchResults, type SearchPeriod } from './search.js';
+import { searchAddress, searchPeriods, searchResults } from './search.js';
 
 const text = { type: 'string' };
 const maximumBytes = 8 * 1024 * 1024;
@@ -64,10 +64,10 @@ export function start(wiring: Wiring) {
     const domain = optionalString(args.site, '站点');
     const site = domain ? webUrl('https://' + domain).hostname : undefined;
     if (domain && !/^[\p{L}\d.-]+$/u.test(domain)) throw new Error('站点须为域名');
-    const period = args.period as SearchPeriod | undefined;
+    const period = args.period;
     const limit = Number(args.limit ?? 10);
     if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new Error('结果数必须在 1 到 20 之间');
-    if (period && !Object.hasOwn(searchPeriods, period)) throw new Error('搜索时间范围无效');
+    if (period !== undefined && !hasKey(searchPeriods, period)) throw new Error('搜索时间范围无效');
     return tools.plan(context, true, async () => {
       const current = obj(obj(preferences.snapshot().settings).runtime);
       const engine = browserSearchEngine(current.browserSearchEngine);

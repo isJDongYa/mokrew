@@ -283,8 +283,9 @@ export function inspectShellCommand(source: string, depth = 0, shell?: string): 
     // Keep the original risk checks even when a stricter dialect rejects the input.
     const fallback = shell && inspectShellCommand(source, depth).risk;
     if (fallback && fallback.action !== 'unparsed') return { risk: fallback };
-    const pos = error instanceof Error && 'pos' in error ? error.pos as { line?: number } : undefined;
-    const diagnostic: CommandDiagnostic = { kind: 'syntax', line: pos?.line, message: '无法完整解析命令语法。' + errorText(error) };
+    const pos = error instanceof Error && 'pos' in error ? error.pos : undefined;
+    const line = pos && typeof pos === 'object' && 'line' in pos && typeof pos.line === 'number' ? pos.line : undefined;
+    const diagnostic: CommandDiagnostic = { kind: 'syntax', line, message: '无法完整解析命令语法。' + errorText(error) };
     return { risk: strongest(inspectUnparsed(source, depth), { action: 'unparsed', diagnostic }) };
   }
   if (!parsed.tree.stmts.length) return { risk: block('命令中没有可执行的语句') };

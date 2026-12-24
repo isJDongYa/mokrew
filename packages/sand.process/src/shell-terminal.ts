@@ -125,7 +125,7 @@ export async function openShellTerminal(launch: ShellLaunch, kind: ShellKind, cw
         const cancel = () => {
           for (const path of [plan, history, file]) {
             try { unlinkSync(path) }
-            catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+            catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error }
           }
         };
         try {

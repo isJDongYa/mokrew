@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import { choice, finite, flag, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -347,17 +348,29 @@ export async function runSshRuntime(): Promise<void> {
   finally { await client.close() }
 }
 
+function isLaunch(value: unknown): value is Launch {
+  if (!isObject(value) || typeof value.directory !== 'string' || !value.directory ||
+      (value.mode !== 'desktop' && value.mode !== 'tui' && value.mode !== 'persistent') ||
+      (value.owner !== undefined && typeof value.owner !== 'string') || (value.mode !== 'persistent' && !value.owner)) return false;
+  const options = value.options;
+  return isObject(options) && (options.port === undefined || typeof options.port === 'number' && Number.isInteger(options.port)) &&
+    (options.host === undefined || typeof options.host === 'string') &&
+    (options.cert === undefined || typeof options.cert === 'string') &&
+    (options.key === undefined || typeof options.key === 'string') &&
+    (options.desktopHostToken === undefined || typeof options.desktopHostToken === 'string');
+}
+
 export async function runRuntimeService(signal: AbortSignal): Promise<number> {
   const settings = await new Promise<Launch>((resolve, reject) => {
     if (!process.send) { reject(new Error('运行端需要由 Mokrew 启动')); return }
-    process.once('message', message => resolve(message as Launch));
+    process.once('message', message => {
+      if (isLaunch(message)) resolve(message);
+      else reject(new Error('运行端启动方式无效'));
+    });
     process.once('disconnect', () => reject(new Error('运行端启动者已断开')));
   });
   const { directory, owner, options } = settings;
   let mode = settings.mode;
-  if (!['desktop', 'tui', 'persistent'].includes(mode) || mode !== 'persistent' && !owner) {
-    throw new Error('运行端启动方式无效');
-  }
   const instance = randomUUID();
   const key = directoryKey(directory);
   let phase: Phase = 'starting';

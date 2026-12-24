@@ -261,7 +261,7 @@ export function checkShell(files: FileEnvironment, probe: ProcessEnvironment['pr
           try {
             if (files.statSync(destination).isDirectory()) success.push(physical ? files.realpathSync(destination) : destination);
           } catch (error) {
-            const code = (error as NodeJS.ErrnoException).code;
+            const code = error instanceof Error && 'code' in error ? error.code : undefined;
             if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
           }
         }

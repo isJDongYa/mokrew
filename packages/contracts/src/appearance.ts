@@ -1,3 +1,4 @@
+import { tableKeys } from './field-values.js';
 import { obj } from './json-values.js';
 
 export const fontSizeLimits = {
@@ -7,7 +8,7 @@ export const fontSizeLimits = {
   terminalSize: [10, 26],
 } as const;
 export type FontSizeSetting = keyof typeof fontSizeLimits;
-const fontSizes = Object.keys(fontSizeLimits) as FontSizeSetting[];
+const fontSizes = tableKeys(fontSizeLimits);
 
 export interface TypographyPreferences {
   uiSize: number;

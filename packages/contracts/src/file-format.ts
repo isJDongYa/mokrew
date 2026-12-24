@@ -1,3 +1,4 @@
+import { tableKeys } from './field-values.js';
 import { extname } from 'node:path';
 import type { Format } from './document-engine.js';
 import { binaryTextSample } from './file-text.js';
@@ -14,8 +15,8 @@ export const documentExtensions: Readonly<Record<Format, readonly string[]>> = {
   pptx: ['.ppt', '.pptx', '.pptm', '.potx', '.potm', '.ppsx', '.ppsm'],
   pdf: ['.pdf'],
 };
-const documents = new Map(Object.entries(documentExtensions).flatMap(([format, extensions]) =>
-  extensions.map(extension => [extension, format as Format] as const)));
+const documents = new Map(tableKeys(documentExtensions).flatMap(format =>
+  documentExtensions[format].map(extension => [extension, format] as const)));
 const images: Readonly<Record<string, string>> = {
   '.apng': 'image/apng', '.avif': 'image/avif', '.bmp': 'image/bmp', '.gif': 'image/gif', '.ico': 'image/x-icon',
   '.jfif': 'image/jpeg', '.jpeg': 'image/jpeg', '.jpg': 'image/jpeg', '.pjp': 'image/jpeg', '.pjpeg': 'image/jpeg',

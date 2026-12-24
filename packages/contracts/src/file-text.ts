@@ -1,4 +1,4 @@
-import { evictOldest, itemAt, isList } from './field-values.js';
+import { tableKeys, evictOldest, itemAt, isList } from './field-values.js';
 import { decodeJson } from './json-values.js';
 import { createHash } from 'node:crypto';
 import { analyse } from 'chardet';
@@ -15,8 +15,8 @@ const marks = {
 };
 type UnicodeEncoding = keyof typeof marks;
 type TextFile = { text: string; encoding: TextEncoding; bom: Buffer };
-const unicode = Object.keys(marks) as UnicodeEncoding[];
-const legacy = (Object.keys(textEncodings) as TextEncoding[]).filter(encoding => !Object.hasOwn(marks, encoding));
+const unicode = tableKeys(marks);
+const legacy = tableKeys(textEncodings).filter(encoding => !Object.hasOwn(marks, encoding));
 const empty = Buffer.alloc(0);
 
 function marked(buffer: Buffer): UnicodeEncoding | undefined {

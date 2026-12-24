@@ -54,3 +54,11 @@ export function strings(value: unknown): value is string[] {
 export function stringFields(value: unknown): value is Record<string, string> {
   return isObject(value) && Object.values(value).every(item => typeof item === 'string');
 }
+
+// Use with closed string-keyed tables, such as the supported encodings and formats.
+export function hasKey<T extends object>(table: T, key: unknown): key is Extract<keyof T, string> {
+  return typeof key === 'string' && Object.hasOwn(table, key);
+}
+export function tableKeys<T extends object>(table: T) {
+  return Object.keys(table).filter(key => hasKey(table, key));
+}
