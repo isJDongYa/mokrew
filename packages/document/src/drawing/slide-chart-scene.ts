@@ -1,3 +1,11 @@
+// Common drawing surface for browser canvases and the native page renderer.
+export type ChartCanvas = Pick<CanvasRenderingContext2D,
+  'arc' | 'beginPath' | 'clip' | 'closePath' | 'createLinearGradient' | 'fill' | 'fillRect' | 'fillStyle' |
+  'fillText' | 'font' | 'globalAlpha' | 'lineTo' | 'lineWidth' | 'moveTo' | 'rect' | 'restore' | 'rotate' |
+  'save' | 'setLineDash' | 'stroke' | 'strokeRect' | 'strokeStyle' | 'textAlign' | 'textBaseline' | 'translate'> & {
+    measureText(text:string): Pick<TextMetrics,'width'|'actualBoundingBoxAscent'|'actualBoundingBoxDescent'>;
+  };
+
 import { object } from '@mokrew/contracts/field-values';
 
 export const chartSize = { width: 640, height: 320 } as const;
@@ -34,7 +42,7 @@ export function chartBoxIntersection(box: ChartBox, clip: ChartBox): ChartBox | 
   return width > 0 && height >= 0 ? { x, y, width, height } : undefined;
 }
 
-export function chartTextBox(context: CanvasRenderingContext2D, value: string, x: number, y: number,
+export function chartTextBox(context: ChartCanvas, value: string, x: number, y: number,
   max: number, lines = 1, lineHeight = 12): ChartBox {
   const metrics = context.measureText(value);
   const width = Math.max(2, Math.min(max, metrics.width));
@@ -53,7 +61,7 @@ export function chartManualPosition(box: ChartBox, value: unknown): ChartPoint {
   return { x, y };
 }
 
-export function chartTextAtLayout(context: CanvasRenderingContext2D, text: string, x: number, baseline: number,
+export function chartTextAtLayout(context: ChartCanvas, text: string, x: number, baseline: number,
   max: number, layout: unknown, measure: boolean): ChartBox | undefined {
   const natural = layout || measure ? chartTextBox(context, text, x, baseline, max) : undefined;
   const point = natural && chartManualPosition(natural, layout);

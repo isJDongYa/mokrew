@@ -1,7 +1,8 @@
 import { PPTX_DESIGN_FONT_TOKENS } from './masterDesign.js';
+import type { PresentationCharacterStyle as CharacterStyle } from '../presentationTypes.js';
 
 type Fields = Readonly<Record<string, unknown>>;
-type Layer = { style: Fields; source: string | Fields };
+type Layer = { style: CharacterStyle; source: string | Fields };
 
 export const pptxThemeFontKeys: Readonly<Record<string, string>> = PPTX_DESIGN_FONT_TOKENS;
 
@@ -11,9 +12,9 @@ const runMetadata = new Set(['id', 'text', 'math', 'fieldType', 'fieldId', 'brea
 // Only combine projected style values. Native syntax, especially omitted, false
 // and empty attributes, stays on its owner and is never written from this view.
 export function pptxTextCascade(layers: readonly Layer[], fonts: Fields = {}) {
-  const values: Record<string, unknown> = {};
+  const values: { -readonly [K in keyof CharacterStyle]?: CharacterStyle[K] } = {};
   const sources: Record<string, string> = {};
-  const roles: Record<string, unknown> = {};
+  const roles: Partial<Record<(typeof roleNames)[number],string>> = {};
   for (const { style, source } of layers) {
     const origin = (key: string) => typeof source === 'string' ? source : String(source[key] ?? 'paragraph');
     if (style.textPaint !== undefined) {
@@ -23,12 +24,14 @@ export function pptxTextCascade(layers: readonly Layer[], fonts: Fields = {}) {
       delete sources.color;
       delete sources.transparency;
     }
-    for (const [key, value] of Object.entries(style)) {
-      if (value === undefined || runMetadata.has(key)) continue;
+    const copy = <K extends keyof CharacterStyle>(key:K) => {
+      const value = style[key];
+      if (value === undefined || runMetadata.has(key)) return;
       values[key] = value;
       sources[key] = origin(key);
-    }
-    const explicit = style.fontRoles as Fields | undefined;
+    };
+    for (const key in style) if (hasStyleProperty(style, key)) copy(key);
+    const explicit = style.fontRoles;
     for (const role of roleNames) {
       const family = explicit?.[role] ?? (!explicit && role === 'latin' ? style.fontFamily : undefined);
       if (family === undefined) continue;
@@ -55,10 +58,14 @@ export function pptxTextCascade(layers: readonly Layer[], fonts: Fields = {}) {
 // A missing noProof must not mask the explicit value on a paragraph or master.
 const proofDefault: Layer = { style: { noProof: false }, source: 'iso-2026-default' };
 
-export function effectivePptxRun(paragraph: Fields, run: Fields, fonts?: Fields) {
+function hasStyleProperty<T extends object>(style:T, key:string):key is keyof T & string {
+  return Object.hasOwn(style,key);
+}
+
+export function effectivePptxRun(paragraph: {defaultRunProperties?:CharacterStyle; defaultRunSources?:Fields | string}, run: CharacterStyle, fonts?: Fields) {
   return pptxTextCascade([
     proofDefault,
-    { style: (paragraph.defaultRunProperties ?? {}) as Fields, source: (paragraph.defaultRunSources ?? 'paragraph') as Fields | string },
+    { style: paragraph.defaultRunProperties ?? {}, source: paragraph.defaultRunSources ?? 'paragraph' },
     { style: run, source: 'run' },
   ], fonts);
 }

@@ -2,15 +2,17 @@ import { effectivePptxRun } from '../ast/textCascade.js';
 import type { PageFonts } from '../render/pageFonts.js';
 import type { FitProfile } from './profiles.js';
 
-type Values = Readonly<Record<string, any>>;
+import type { PresentationDrawing, PresentationTheme } from '../presentationTypes.js';
+import type { PresentationBodyProperties } from '../presentation/drawingModel.js';
+type Body = NonNullable<PresentationDrawing['textBody']>;
 type Method = 'joint-reflow' | 'measured-steps' | 'authored';
 type Measurement = { scale:number; reduction:number };
 type Candidate = readonly [scale:number, reduction?:number];
 const measuredRegularFace = 'c886ca3172d8ce9189976992d145ec090500a4ff516ecb9d4df56b1a78336247';
 
-function measuredRuns(body: Values, theme: Values, faces: PageFonts) {
-  return body.paragraphs?.every((paragraph: Values) => !paragraph.bullet && !paragraph.lineSpacing &&
-    !paragraph.rightToLeft && paragraph.runs?.every((run: Values) => {
+function measuredRuns(body: Body, theme: PresentationTheme, faces: PageFonts) {
+  return body.paragraphs?.every(paragraph => !paragraph.bullet && !paragraph.lineSpacing &&
+    !paragraph.rightToLeft && paragraph.runs?.every(run => {
       const style = effectivePptxRun(paragraph,run,theme.fonts).values;
       return !run.math && !run.fieldId && /^[0-9]+$/u.test(run.text) &&
         style.fontFamily === 'Courier New' && style.fontSize === 24 && !style.bold && !style.italic &&
@@ -21,8 +23,8 @@ function measuredRuns(body: Values, theme: Values, faces: PageFonts) {
 
 // In a normal document only an authored pair can request a measurement.
 // The current content, resolved face and frame must reproduce it.
-export function fitMeasurement(page: { fitProfile?:FitProfile; theme:Values; typefaces:PageFonts },
-  body: Values, properties: Values, plain: boolean, columns: number): Method | undefined {
+export function fitMeasurement(page: { fitProfile?:FitProfile; theme:PresentationTheme; typefaces:PageFonts },
+  body: Body, properties: PresentationBodyProperties, plain: boolean, columns: number): Method | undefined {
   const { fitProfile, theme, typefaces } = page;
   const shrink = properties.overflow === 'text-autofit';
   if (fitProfile === 'local-steps') return shrink ? 'measured-steps' : undefined;
@@ -41,7 +43,7 @@ const jointSteps: readonly Candidate[] = [
   ...Array.from({length:10},(_,i):Candidate=>[(92500-i*7500)/100000,20]),
 ];
 
-export function measuredFit<T extends Measurement>(method: Method, properties: Values,
+export function measuredFit<T extends Measurement>(method: Method, properties: PresentationBodyProperties,
   measure: (scale:number, reduction:number|undefined, joint:boolean) => T, fits: (layout:T) => boolean) {
   const joint = method !== 'measured-steps';
   const probes: {scale:number; reduction?:number; fits:boolean}[] = [];

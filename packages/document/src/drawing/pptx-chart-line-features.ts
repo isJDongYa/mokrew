@@ -1,3 +1,4 @@
+import type { ChartCanvas } from './slide-chart-scene.js';
 import { numeric, object, records, type Fields } from '@mokrew/contracts/field-values';
 
 type Series = { index:number; values:number[]; missing?:Set<number> };
@@ -71,7 +72,7 @@ export function chartStatistics(series:Series[], appearance:Fields) {
   return {sets,range,forward};
 }
 
-type Draw = CanvasRenderingContext2D;
+type Draw = ChartCanvas;
 export function chartConnections(context:Draw,series:Series[],appearance:Fields,mapX:(n:number)=>number,
   mapY:(n:number)=>number,step:number,zero:number) {
   const bars=typeof appearance.barGap==='number';

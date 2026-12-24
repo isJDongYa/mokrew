@@ -1,46 +1,57 @@
 import type { PptxDeliveryFormat } from '../ast/deliveryFormat.js';
-import { selectPptxPage } from '../ast/agentView.js';
+import { selectSlideByIdOrPage } from '../ast/agentView.js';
 import { inspectPptxQuality, qualityCodes } from '../ast/quality.js';
 import { pptxPageRectangle } from '../ast/region.js';
 import { difference, overlaps } from './pageInspection.js';
 import { renderPage } from './pageRaster.js';
 import type { createPptxPageCache } from './pageCache.js';
 import type { Source } from './pageRaster.js';
-import type { Props } from './textLayout.js';
+import type { RenderOptions } from './pageRaster.js';
+import type { PresentationSlide, PresentationDrawing } from '../presentationTypes.js';
+
+export type DeliveryIssue = {
+  code:string; severity:string; reason?:string; slideId?:string; page?:number; shapeId?:string; cellId?:string; inherited?:boolean;
+  outsidePixels?:number; lineCount?:number; overflow?:{x:number;y:number}; clippedRanges?:readonly {start:number;end:number}[];
+};
+type VisualChange = ReturnType<typeof difference> & {page:number; slideId:string; resized:boolean; width:number; height:number;
+  resourceCount:number; truncated:boolean};
+type ExternalDependency = DeliveryIssue & {type:string;checked:boolean};
+
 
 export const deliveryCodes = [...qualityCodes, 'font-fallback', 'text-overflow', 'render-limitation', 'external-dependency',
   'unmeasured', 'unavailable-image', 'accessibility', 'unsupported-font', 'visual-change', 'text-obscured', 'package-format'] as const;
 
 // This report is a local projection. External declarations are never followed
 // and glyph presence cannot be certified from a successful font lookup alone.
-export function deliveryReport(source: Source, saved: Source, options: Props, signal?: AbortSignal, format?: PptxDeliveryFormat,
+export function deliveryReport(source: Source, saved: Source, options: RenderOptions, signal?: AbortSignal, format?: PptxDeliveryFormat,
   cache?: ReturnType<typeof createPptxPageCache>) {
   const { ast } = source;
   const { offset = 0, limit = 24, issueKind, page, slideId } = options;
   if (![offset, limit].every(Number.isSafeInteger) || offset < 0 || limit < 1 || limit > 100) throw new RangeError('交付报告分页无效。');
-  if (issueKind !== undefined && !deliveryCodes.includes(issueKind)) throw new Error('未知的交付检查类型。');
-  const selected = page === undefined && slideId === undefined ? undefined : selectPptxPage(ast.presentation, options).position;
+  if (issueKind !== undefined && !deliveryCodes.some(code=>code===issueKind)) throw new Error('未知的交付检查类型。');
+  const selected = page === undefined && slideId === undefined ? undefined : selectSlideByIdOrPage(ast.presentation, options).position;
   const visual = options.compareSaved === true;
+  const expectedChanges = options.expectedChanges ?? [];
   if (options.expectedChanges !== undefined && (!visual || !Array.isArray(options.expectedChanges) || options.expectedChanges.length > 32)) {
     throw new Error('请启用保存版本对比，并按页提供至多 32 个预期区域。');
   }
   const allowed = new Map<string, ReturnType<typeof pptxPageRectangle>>();
-  for (const change of options.expectedChanges ?? []) {
+  for (const change of expectedChanges) {
     if (!change || typeof change.slideId !== 'string' || allowed.has(change.slideId)) throw new Error('请按唯一幻灯片 ID 指定预期区域。');
-    const target = selectPptxPage(ast.presentation, { slideId: change.slideId });
+    const target = selectSlideByIdOrPage(ast.presentation, { slideId: change.slideId });
     if (selected !== undefined && target.position !== selected) throw new Error('预期区域不在指定的页面上。');
     allowed.set(change.slideId, pptxPageRectangle(ast.presentation.slideSize, change.region));
   }
-  const baseline = new Map<string, Props>();
-  const visualChanges: Props[] = [];
+  const baseline = new Map<string, PresentationSlide>();
+  const visualChanges: VisualChange[] = [];
   if (visual) for (const slide of saved.ast.presentation.slides) {
     if (baseline.has(slide.id)) throw new Error('保存版本中幻灯片 ID 重复。');
     baseline.set(slide.id, slide);
   }
   const totals: Record<string, number> = {};
-  const items: Props[] = [];
+  const items: DeliveryIssue[] = [];
   let total = 0, errors = 0, measured = 0, unmeasured = 0;
-  function add(issue: Props) {
+  function add(issue: DeliveryIssue) {
     totals[issue.code] = (totals[issue.code] ?? 0) + 1;
     if (issue.severity === 'error') errors++;
     if (issueKind !== undefined && issueKind !== issue.code) return;
@@ -54,14 +65,14 @@ export function deliveryReport(source: Source, saved: Source, options: Props, si
   const geometry = inspectPptxQuality(ast.presentation, ast.resourcePaths, selected, 0, 10000);
   for (const item of geometry.issues.items) add(item);
   if (geometry.issues.nextOffset) add({ code: 'incomplete', reason: 'geometry-limit', severity: 'warning' });
-  const external: Props[] = [];
+  const external: ExternalDependency[] = [];
   for (const [index, slide] of ast.presentation.slides.entries()) {
     if (selected !== undefined && selected !== index) continue;
     signal?.throwIfAborted();
     const address = { page: index + 1, slideId: slide.id };
     const previous = baseline.get(slide.id);
     baseline.delete(slide.id);
-    function dependencies(shapes: Props[]) {
+    function dependencies(shapes: readonly PresentationDrawing[]) {
       for (const shape of shapes) {
         const target = { ...address, shapeId: shape.id };
         if (shape.externalSource || shape.sourceWorkbook?.kind === 'external' || shape.clickAction?.kind === 'external') {
@@ -106,8 +117,8 @@ export function deliveryReport(source: Source, saved: Source, options: Props, si
           }
         }
       }
-      const issues:Props[] = [];
-      function observed(issue: Props) {
+      const issues:DeliveryIssue[] = [];
+      function observed(issue: DeliveryIssue) {
         add(issue);
         if (previousReport && issues.length<=1024) issues.push(issue);
       }

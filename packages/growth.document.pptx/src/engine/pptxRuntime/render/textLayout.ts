@@ -11,7 +11,8 @@ import { pptxGraphemes as graphemes } from '../ast/textBoundaries.js';
 import { coversText } from './fontCoverage.js';
 import type { PageFonts } from './pageFonts.js';
 import { corners, envelope } from '../ast/frameGeometry.js';
-
+import type { PresentationDrawing, PresentationCell, PresentationTheme } from '../presentationTypes.js';
+import type { PresentationRun, PresentationParagraph, PresentationCharacterStyle as Style } from '../presentation/drawingModel.js';
 
 const eastAsian = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/u;
 const complex = /[\p{Script=Arabic}\p{Script=Hebrew}]/u;
@@ -29,25 +30,41 @@ function scriptFor(text: string, language: string) {
 }
 
 export const EMU = 12700;
-export type Props = Readonly<Record<string, any>>;
+type Body = NonNullable<PresentationDrawing['textBody']>;
+export type RenderCell = PresentationCell & { styleText?: Style; vertical?:string; anchor?:string };
+type Face = NonNullable<ReturnType<PageFonts['resolve']>>;
+type LayoutFont = {
+  requested:string; family:string; role:string; script?:string; token:string; fallback:boolean; size:number;
+  originalSize:number; variant:string; shift:number; tracking:number; kerning:string; source:'embedded'|'system';
+  unroundedSize?:number; reason?:string; coverage:string; encoding?:string; digest?:string; face?:number;
+  actualWeight?:number; actualItalic?:boolean; resourceId?:string; access?:Face['access'];
+};
+type FitAttempt = {
+  scale:number; reduction:number; lineCount:number; maxWidth:number; usedHeight:number; lineEnds:number[];
+  baselines:number[]; columns:number[]; fits:boolean; excessWidth:number; excessHeight:number;
+};
+type Equation = {
+  id?:string; start:number; end:number; baseline:Point[];
+  glyphs:{role:string;polygon:Point[]}[]; rules:{kind:string;polygon:Point[]}[];
+};
 export type Point = { x: number; y: number };
 export type Frame = { x: number; y: number; width: number; height: number };
-export type LayoutPage = { fitProfile?:FitProfile; frame:DrawingFrame; width: number; height: number; sx: number; sy: number; theme: Props; remaining: number; typefaces: PageFonts };
+export type LayoutPage = { fitProfile?:FitProfile; frame:DrawingFrame; width: number; height: number; sx: number; sy: number; theme: PresentationTheme; remaining: number; typefaces: PageFonts };
 type Piece = { pictureBullet?:string; math?: ReturnType<typeof layoutMath>; mathId?: string; text: string; start: number; end: number; font: string; size: number; color: string; width: number;
   shift: number; tracking: number; kerning: 'none' | 'normal' | 'auto'; index: number; gap?: number;
   ascent: number; descent: number; rtl: boolean; underline: boolean; strike: boolean };
 type Line = { fontAlignment?:string; natural:number; column: number; prefix?: Piece; indent: number; pieces: Piece[]; x: number; y: number; height: number; width: number; ascent: number; paragraph: number; rtl: boolean };
 type Glyph = { start: number; end: number; polygon: Point[]; visible: Point[]; clipped: boolean };
-const spacing = (spec: Props | undefined, base: number, fallback: number) =>
+const spacing = (spec: PresentationParagraph['lineSpacing'], base: number, fallback: number) =>
   !spec ? fallback : spec.kind === 'points' ? spec.value : spec.value * base / 100;
 
 // Segment the whole paragraph before wrapping, even when a combining mark
 // or a variation selector is in the next formatted run. One cluster uses
 // the leading run's metrics and remains a single selectable interval.
-function* layoutTokens(runs: readonly Props[], limitations: Set<string>) {
+function* layoutTokens(runs: readonly PresentationRun[], limitations: Set<string>) {
   const text = runs.map(run => run.text ?? '').join('');
   let runIndex = 0, end = runs[0]?.text?.length ?? 0;
-  let word = '', type = '', style: Props | undefined;
+  let word = '', type = '', style: PresentationRun | undefined;
   for (const { index, segment } of graphemes.segment(text)) {
     while (index >= end && runIndex + 1 < runs.length) end += runs[++runIndex]?.text?.length ?? 0;
     const run = runs[runIndex]!;
@@ -77,7 +94,7 @@ const cannotStart = /^[，。、！？：；）》」】〕〉』〗〙”’…
 const numberSeparator = /^[.,，．]$/u;
 const digit = /^[0-9０-９]/u;
 const eastLetter = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
-function breakForbidden(tokens: Piece[], i: number, para: Props, language: string) {
+function breakForbidden(tokens: Piece[], i: number, para: PresentationParagraph, language: string) {
   const a = tokens[i-1]?.text, b = tokens[i]?.text;
   if (!a || !b || /[\t\r\n\v]/u.test(a + b)) return false;
   if (nonBreaking.test(a) || nonBreaking.test(b) || cannotEnd.test(a)) return true;
@@ -114,7 +131,7 @@ export function ranges(glyphs: Pick<Glyph, 'start' | 'end'>[]) {
 
 // A list marker occupies the first-line indent. It is never part of the
 // UTF-16 address space of the editable paragraph.
-function marker(para: Props, counters: Map<number, { type: string; value: number }>, limitations: Set<string>) {
+function marker(para: PresentationParagraph, counters: Map<number, { type: string; value: number }>, limitations: Set<string>) {
   const level = para.level ?? 0, bullet = para.bullet;
   for (const n of counters.keys()) if (n > level) counters.delete(n);
   if (bullet?.kind !== 'number') {
@@ -137,27 +154,27 @@ function marker(para: Props, counters: Map<number, { type: string; value: number
 
 // Measurements are in typographic points, independent of output resolution.
 // Emit page coordinates at the last step, after the shape/group transforms.
-export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, body: Props, cell?: Props,
+export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, body: Body, cell?: RenderCell,
   paintBullet?:(id:string,x:number,y:number,side:number)=>void) {
   return layoutText(ctx,page,frame,body,cell,true,paintBullet);
 }
 
 // Measurements produce the same bounds, hit geometry and clipping ranges as
 // paint, without consuming the caller's page budget or drawing any pixels.
-export function measurePptxText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, body: Props, cell?: Props) {
+export function measurePptxText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, body: Body, cell?: RenderCell) {
   return layoutText(ctx,{...page},frame,body,cell,false);
 }
 
-function layoutText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, body: Props, cell: Props | undefined,
+function layoutText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, body: Body, cell: RenderCell | undefined,
   paint: boolean, paintBullet?:(id:string,x:number,y:number,side:number)=>void) {
   ctx.save();
   try { return layoutInContext(ctx,page,frame,body,cell,paint,paintBullet) }
   finally { ctx.restore() }
 }
 
-function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, body: Props, cell: Props | undefined,
+function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, body: Body, cell: RenderCell | undefined,
   paint: boolean, paintBullet?:(id:string,x:number,y:number,side:number)=>void) {
-  const p: Props = effectivePptxBodyProperties(body.properties);
+  const p = effectivePptxBodyProperties(body.properties);
   const top = cell?.marginTop ?? p.topInset, bottom = cell?.marginBottom ?? p.bottomInset;
   const left = cell?.marginLeft ?? p.leftInset, right = cell?.marginRight ?? p.rightInset;
   const vertical = cell?.vertical ?? p.vertical;
@@ -195,10 +212,10 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
   function flow(scale: number, reduction = p.lineSpaceReduction ?? 0, joint = requestedJoint) {
     const limitations = new Set(baseLimitations);
     const lines: Line[] = [];
-    const fonts: Props[] = [], cache = new Map<string, { font: string; index: number }>();
+    const fonts: LayoutFont[] = [], cache = new Map<string, { font: string; index: number }>();
     const counters = new Map<number, { type: string; value: number }>();
     let offset = 0, cursor = 0, maxWidth = 0;
-    function measure(style: Props, text: string, start: number): Piece {
+    function measure(style: Style, text: string, start: number): Piece {
       const cjk = eastAsian.test(text), rtl = complex.test(text);
       const role = cjk ? 'eastAsian' : rtl ? 'complexScript' : 'latin';
       const token = style.fontRoles?.[role] || style.fontFamily || '+mn-lt';
@@ -279,16 +296,16 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
         descent=height-ascent;
       }
       return { text, start, end: start + text.length, index: choice.index, font: choice.font, size, shift, tracking, kerning, width: joint ? jointAdvance(m.width) : m.width || 0, ascent, descent,
-        rtl, color: style.color ?? style.textPaint?.color ?? '#000000', underline: !!style.underline && style.underline !== 'none', strike: !!style.strike && style.strike !== 'none' };
+        rtl, color: style.color ?? (style.textPaint && 'color' in style.textPaint ? style.textPaint.color : undefined) ?? '#000000', underline: !!style.underline && style.underline !== 'none', strike: !!style.strike && style.strike !== 'none' };
     }
     for (const [paragraph, para] of (body.paragraphs ?? []).entries()) {
       // Keep inherited East Asian and complex-script slots when a run only
       // overrides its Latin face. Resolve once per run, not once per glyph.
-      const styles = new Map<Props, Props>();
-      function styleFor(run: Props) {
+      const styles = new Map<Style, Style>();
+      function styleFor(run: Style) {
         let style = styles.get(run);
         if (!style) {
-          style = { ...(cell?.styleText as Props | undefined), ...effectivePptxRun(para, run, page.theme.fonts).values };
+          style = { ...cell?.styleText, ...effectivePptxRun(para, run, page.theme.fonts).values };
           styles.set(run, style);
         }
         return style;
@@ -367,7 +384,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
       // Plan the next legal break only once, including punctuation and
       // unbreakable spans across runs. A long span must not cause quadratic
       // backtracking. Explicit breaks take precedence over paragraph options.
-      const language = para.defaultRunProperties?.language ?? para.runs?.find((r:Props) => r.language)?.language ?? '';
+      const language = para.defaultRunProperties?.language ?? para.runs?.find(r => r.language)?.language ?? '';
       const span = new Float64Array(tokens.length);
       for (let i=tokens.length-1; i>=0; --i) {
         span[i] = tokens[i]!.width + (breakForbidden(tokens,i+1,para,language) ? span[i+1]! : 0);
@@ -375,9 +392,9 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
       for (const [i, part] of tokens.entries()) {
         if (/^[\r\n\v]/u.test(part.text)) { finish(); continue }
         if (part.text === '\t') {
-          const step = para.defaultTabSize > 0 ? para.defaultTabSize : 36;
+          const step = para.defaultTabSize !== undefined && para.defaultTabSize > 0 ? para.defaultTabSize : 36;
           const pen = startX + used;
-          const tab = para.tabStops?.find((tab: Props) => tab.position > pen);
+          const tab = para.tabStops?.find(tab => tab.position !== undefined && tab.position > pen);
           let advance = (tab?.position ?? (Math.floor(pen / step) + 1) * step) - pen;
           if (tab && tab.alignment !== 'left') {
             let runWidth = 0;
@@ -429,7 +446,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
     return { limitations, fonts, lines, extents, scale, reduction, maxWidth, usedHeight: Math.max(...extents) };
   }
 
-  const attempts:Props[] = [];
+  const attempts:FitAttempt[] = [];
   // An unwrapped box may intentionally extend beyond its width. Report that
   // extent without shrinking to fit unless horizontal clipping is requested.
   const horizontalFit = !(simpleBox || requestedJoint) || p.wrap!=='none' || p.horizontalOverflow==='clip';
@@ -489,7 +506,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
   const boxes = lines.map(line => {
     let x = line.rtl ? line.x + line.width : line.x;
     const y = line.y, baseline = y + line.ascent;
-    const equations: Props[] = [];
+    const equations: Equation[] = [];
     const tabs: { offset: number; start: Point; end: Point }[] = [];
     if (paint && line.prefix) {
       ctx.font = line.prefix.font;

@@ -1654,6 +1654,11 @@ function parseTabStops(tabList: OoxmlXmlElement) {
   }))));
 }
 
+export type PresentationBodyProperties = Partial<Extract<ReturnType<typeof parsePptxTextBody>, {properties: object}>['properties']>;
+type NativeCharacterStyle = ReturnType<typeof parseTextCharacterProperties>;
+export type PresentationCharacterStyle = Partial<Omit<NativeCharacterStyle,'fontRoles'>> & {
+  readonly fontRoles?: Partial<NonNullable<NativeCharacterStyle['fontRoles']>>;
+};
 type NativeParagraph = ReturnType<typeof parseParagraph>;
 type NativeRun = NativeParagraph['runs'][number];
 export type PresentationRun = {
@@ -1732,7 +1737,7 @@ function parseBullet(properties: OoxmlXmlElement | undefined, relationshipMap: R
   const character = firstChild(properties, 'buChar');
   if (character) return Object.freeze({ kind: 'character', character: attribute(character, 'char') ?? '•' });
   const automatic = firstChild(properties, 'buAutoNum');
-  if (automatic) return Object.freeze(compact({ kind: 'number', type: attribute(automatic, 'type') ?? '',
+  if (automatic) return Object.freeze(compact({ kind: 'number' as const, type: attribute(automatic, 'type') ?? '',
     startAt: integer(attribute(automatic, 'startAt'), 1), explicitStart: optionalInteger(attribute(automatic, 'startAt')) }));
   const picture = firstChild(properties, 'buBlip');
   if (picture) {
@@ -1742,7 +1747,7 @@ function parseBullet(properties: OoxmlXmlElement | undefined, relationshipMap: R
       ? addResource(relationship.resolvedTarget)
       : undefined;
     return Object.freeze(compact({
-      kind: 'picture', relationshipId, resourceId,
+      kind: 'picture' as const, relationshipId, resourceId,
       mimeType: resourceId ? mimeTypeForPath(resourceId) : undefined,
       externalSource: relationship?.targetMode === 'External' ? relationship.target : undefined,
     }));

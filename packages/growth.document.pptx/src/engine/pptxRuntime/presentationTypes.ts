@@ -14,6 +14,8 @@ export interface PresentationNamespaces {
 
 type DiagramPaint = { kind?: string; scheme?: string; color?: string; transparency?: number };
 
+export type { PresentationBodyProperties, PresentationCharacterStyle } from './presentation/drawingModel.js';
+
 type ThemeNames = Readonly<Record<string, string>>;
 
 export interface PresentationTheme {
@@ -67,7 +69,8 @@ export type TextScene = {
 };
 type NativeTextRun = import('./presentation/drawingModel.js').PresentationRun;
 export type TextPaint = Exclude<NativeTextRun['textPaint'], {kind:'image'}> | (TextImage & {kind:'image'}) | {kind:'inherit'};
-export type TextStyle = Partial<Omit<NativeTextRun, 'fontSize' | 'textPaint' | 'textOutline' | 'hyperlink'>> & {
+export type TextStyle = Partial<Omit<NativeTextRun, 'fontSize' | 'textPaint' | 'textOutline' | 'hyperlink' | 'fontRoles'>> & {
+  fontRoles?: Partial<NonNullable<NativeTextRun['fontRoles']>>;
   textPaint?: TextPaint;
   textOutline?: (NonNullable<NativeTextRun['textOutline']> & {kind?:string}) | {kind:'none'; width?:number} | null;
   hyperlink?:{kind:string;target?:string;relationshipId?:string;targetSlideId?:string};
@@ -488,6 +491,8 @@ export type PresentationDrawing = DrawingTransform & NativeDrawingProperties & {
   readonly id: string;
   readonly type: string;
   readonly resourceId?: string;
+  readonly previewResourceId?: string;
+  readonly altText?: string;
   readonly text?: string;
   readonly children?: readonly PresentationDrawing[];
   readonly placeholder?: PptxPlaceholder;
@@ -501,7 +506,7 @@ export type PresentationDrawing = DrawingTransform & NativeDrawingProperties & {
   };
   readonly diagramChangedSlots?: readonly import('./ast/diagramCreation.js').PptxDiagramPartSlot[];
   readonly playback?: import('./ast/mediaPlayback.js').MediaPlayback;
-  readonly textBody?: { properties?: { anchor?: string; vertical?: string; overflow?: string; fontScale?: number; lineSpaceReduction?: number }; text?: string; paragraphs: readonly import("./presentation/drawingModel.js").PresentationParagraph[] };
+  readonly textBody?: { properties?: import('./presentation/drawingModel.js').PresentationBodyProperties; text?: string; paragraphs: readonly import("./presentation/drawingModel.js").PresentationParagraph[] };
   readonly meta?: ReturnType<typeof import('@mokrew/document/metadata/metadata').createNodeMeta>;
 
 }

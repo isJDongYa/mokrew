@@ -1,5 +1,5 @@
 import { finishSteps } from '../workSteps.js';
-import { staticModelPreview, type PptxModel3d } from '../ast/model3d.js';
+import { staticModelPreview } from '../ast/model3d.js';
 import { effectLayer } from './effectLayer.js';
 import { paintOfficeChart } from '@mokrew/document/drawing/office-chart';
 import { chartSize } from '@mokrew/document/drawing/slide-chart-scene';
@@ -17,10 +17,34 @@ import { PPTX_PICTURE_MAXIMUM_AXIS, PPTX_PICTURE_MAXIMUM_PIXELS } from '../ast/p
 import { decodePptxStaticPicture, pptxPictureCanvas } from '../presentation/pictureRaster.js';
 import { pageFonts } from './pageFonts.js';
 import { EMU, localToPage, paintText } from './textLayout.js';
-import type { Frame, Props, Point } from './textLayout.js';
+import type { Frame, RenderCell, Point } from './textLayout.js';
+import { isPresentationTable, type PresentationTable, type PresentationSnapshot, type PresentationSlide, type PresentationDrawing } from '../presentationTypes.js';
+import type { FitProfile } from '../compatibility/profiles.js';
+export type RenderOptions = {
+  scope?:string; slideId?:string; shapeId?:string; cellId?:string; snapshot?:string; page?:number;
+  offset?:number; limit?:number; characterOffset?:number; characterLimit?:number; width?:number; height?:number;
+  tablePolicy?:string; fitProfile?:FitProfile; renderTarget?:string; omitMasterDecoration?:boolean;
+  detail?:boolean; noCache?:boolean; compareSaved?:boolean; output?:string; region?:Frame; expectedRegion?:Frame;
+  issueKind?:string; expectedChanges?:readonly {slideId:string;region:Frame}[];
+};
+type Color = { kind?:string; color?:string; transparency?:number };
+type PictureFill = {resourceId?:string; crop?:Partial<NonNullable<PresentationDrawing['crop']>>; diagramTint?:string};
+type VectorPath = {d?:string; fill?:string; stroke?:boolean};
+type Insets = {l?:number; t?:number; r?:number; b?:number};
+type Paint = Color & {
+  kind?:string; angle?:number; stops?:readonly (Color & {position:number})[];
+  resourceId?:string; mode?:string; sourceBounds?:Insets; stretchBounds?:Insets;
+  preset?:string; foreground?:Color; background?:Color;
+};
+type TableLayout = {
+  slideId:string; shapeId:string; strategy:string; requiresReview:boolean; heights:number[]; proposedHeights:number[];
+  currentBounds:Frame; proposedBounds:Frame; outside:boolean;
+  constraints:{row:number; span:number; minimum:number; cellId:string}[];
+  command?:{kind:string; commands:{kind:string; slideId:string; shapeId:string; heights?:number[]; bounds?:Frame}[]};
+};
 
 export const hash = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
-export type Source = { ast: Props; entries: ReadonlyMap<string, Uint8Array>; snapshot: string };
+export type Source = { ast: PresentationSnapshot; entries: ReadonlyMap<string, Uint8Array>; snapshot: string };
 type Target = { shapeId: string; groupPath: string[]; layer: number; inherited: boolean; cellId?: string };
 export type TextBox = Target & ReturnType<typeof paintText>;
 export type Surface = Target & { polygon: Point[]; kind: string; opacity: number; role: string };
@@ -42,7 +66,7 @@ function pathCommandCount(data: string, remaining: number, signal?: AbortSignal)
   return Math.max(1, count);
 }
 
-export function pptxPagePixels(size: Props, options: Props) {
+export function pptxPagePixels(size: Pick<Frame,'width'|'height'>, options: RenderOptions) {
   const ratio = size.width / size.height;
   const width = options.width ?? (options.height === undefined ? 1280 : Math.round(options.height * ratio));
   const height = options.height ?? Math.round(width / ratio);
@@ -51,24 +75,24 @@ export function pptxPagePixels(size: Props, options: Props) {
   return { width, height };
 }
 
-function paintColor(fill: Props) {
+function paintColor(fill: Color & {width?:number}) {
   const color = fill.color;
-  if (!fill.transparency || !/^#[0-9a-f]{6}([0-9a-f]{2})?$/iu.test(color)) return color;
+  if (!color || !fill.transparency || !/^#[0-9a-f]{6}([0-9a-f]{2})?$/iu.test(color)) return color;
   const alpha = color.length === 9 ? parseInt(color.slice(7),16) : 255;
   return color.slice(0,7) + Math.round(alpha * (1 - Math.max(0,Math.min(100,fill.transparency)) / 100)).toString(16).padStart(2,'0');
 }
 
-function paint(ctx: SKRSContext2D, fill: Props | undefined, w: number, h: number) {
+function paint(ctx: SKRSContext2D, fill: Paint | undefined, w: number, h: number) {
   if (fill?.kind === 'solid' && fill.color) return paintColor(fill);
   if (fill?.kind !== 'gradient' || !fill.stops?.length) return;
   const angle = (fill.angle ?? 0) * Math.PI / 180;
   const dx = Math.cos(angle) * w / 2, dy = Math.sin(angle) * h / 2;
   const gradient = ctx.createLinearGradient(w / 2 - dx, h / 2 - dy, w / 2 + dx, h / 2 + dy);
-  for (const stop of fill.stops) if (stop.color) gradient.addColorStop(Math.max(0, Math.min(1, stop.position / 100)), paintColor(stop));
+  for (const stop of fill.stops) if (stop.color) gradient.addColorStop(Math.max(0, Math.min(1, stop.position / 100)), paintColor(stop) ?? stop.color);
   return gradient;
 }
 
-type ChartFrame = Target & { frame: DrawingFrame; width: number; height: number; scene: ChartScene; shape: Props };
+type ChartFrame = Target & { frame: DrawingFrame; width: number; height: number; scene: ChartScene; shape: PresentationDrawing };
 
 const tracks = (sizes: number[], span: number) => {
   const sum = sizes.reduce((a, b) => a + b, 0);
@@ -78,17 +102,17 @@ const tracks = (sizes: number[], span: number) => {
   return offsets;
 };
 
-function opacity(fill?: Props) {
+function opacity(fill?: Paint) {
   if (!fill || fill.kind === 'none') return 0;
-  const alpha = /^#[0-9a-f]{8}$/iu.test(fill.color) ? parseInt(fill.color.slice(7), 16) / 255 : 1;
+  const alpha = fill.color && /^#[0-9a-f]{8}$/iu.test(fill.color) ? parseInt(fill.color.slice(7), 16) / 255 : 1;
   return Math.max(0, Math.min(1, alpha * (1 - (fill.transparency ?? 0) / 100)));
 }
 
-export function renderPage(source: Source, slide: Props, options: Props, signal?: AbortSignal) {
+export function renderPage(source: Source, slide: PresentationSlide, options: RenderOptions, signal?: AbortSignal) {
   return finishSteps(renderPageSteps(source, slide, options, signal));
 }
 
-export function* renderPageSteps(source: Source, slide: Props, options: Props, signal?: AbortSignal) {
+export function* renderPageSteps(source: Source, slide: PresentationSlide, options: RenderOptions, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const { Path2D } = pictureDevice();
   const { ast, entries } = source;
@@ -96,16 +120,16 @@ export function* renderPageSteps(source: Source, slide: Props, options: Props, s
   const { width, height } = pptxPagePixels(size, options);
   let ctx = pptxPictureCanvas(width, height);
   const effectBudget={pixels:16_777_216};
-  const visualExtents:Props[]=[];
-  const models = new Map((slide.models3d as readonly PptxModel3d[] | undefined)?.map(model=>[model.drawingId, model]));
+  const visualExtents:(Target & {polygon:Point[]})[]=[];
+  const models = new Map(slide.models3d?.map(model=>[model.drawingId, model]));
   const resources = new Map<string, string>();
   const page = { fitProfile: options.fitProfile, frame:pageFrame, typefaces: pageFonts(source, resources), ...size, sx: width / size.width, sy: height / size.height, theme: slide.theme ?? {}, remaining: 100_000 };
   const charts: ChartFrame[] = [];
   const diagramFonts = new Set<string>();
-  const boxes: TextBox[] = [], surfaces: Surface[] = [], tables: Props[] = [];
+  const boxes: TextBox[] = [], surfaces: Surface[] = [], tables: TableLayout[] = [];
   const limitations = new Set<string>();
   let layer = 0;
-  const failures: Props[] = [];
+  const failures: (Partial<Target> & {slideId:string;reason:string;resourceId?:string;relationshipId?:string})[] = [];
   const images = new Map<string, ReturnType<typeof decodePptxStaticPicture>>();
   let pixelsRemaining = PPTX_PICTURE_MAXIMUM_PIXELS, commandsRemaining = 250_000;
   function problem(target: Target | undefined, reason: string, resourceId?: string, relationshipId?: string) {
@@ -136,7 +160,7 @@ export function* renderPageSteps(source: Source, slide: Props, options: Props, s
     ctx.stroke();
     ctx.restore();
   }
-  const picture = (id: string, crop: Props | undefined, w: number, h: number, target?: Target, tint?: string) => {
+  const picture = (id: string, crop: Partial<NonNullable<PresentationDrawing['crop']>> | undefined, w: number, h: number, target?: Target, tint?: string) => {
     signal?.throwIfAborted();
     const handle = pptxPreviewResource(ast as Parameters<typeof pptxPreviewResource>[0], id);
     const bytes = handle && readPptxResourceBytes(ast, entries, id);
@@ -177,7 +201,7 @@ export function* renderPageSteps(source: Source, slide: Props, options: Props, s
       } else ctx.drawImage(img, x, y, sw, sh, 0, 0, w, h);
     } catch { problem(target, 'decode-image', id); }
   };
-  function text(target: Target, rect: Frame, body: Props, cell?: Props) {
+  function text(target: Target, rect: Frame, body: NonNullable<PresentationDrawing['textBody']>, cell?: RenderCell) {
     const box = { ...target, ...paintText(ctx, page, rect, body, cell, (id,x,y,side)=>{
       ctx.save();
       ctx.translate(x,y);
@@ -190,7 +214,7 @@ export function* renderPageSteps(source: Source, slide: Props, options: Props, s
   // Density patterns use the same 4 x 4 Bayer threshold and six-point
   // repeat unit as the workbench SVG tiles. Apply the cell-local transform
   // through CanvasPattern rather than iterating over arbitrary EMU bounds.
-  function cellPaint(fill:Props,w:number,h:number,target:Target) {
+  function cellPaint(fill:Paint,w:number,h:number,target:Target) {
     const color=paint(ctx,fill,w,h);
     if(color){ctx.fillStyle=color;ctx.fillRect(0,0,w,h);return true}
     if(!fill.kind || fill.kind==='none')return true;
@@ -209,7 +233,7 @@ export function* renderPageSteps(source: Source, slide: Props, options: Props, s
     }
     if(fill.kind!=='pattern')return false;
     const match=/^pct(\d{1,3})$/u.exec(String(fill.preset));
-    const hatch=Object.hasOwn(pptxHatchPaths,fill.preset)?pptxHatchPaths[fill.preset]:undefined;
+    const hatch=fill.preset && Object.hasOwn(pptxHatchPaths,fill.preset)?pptxHatchPaths[fill.preset]:undefined;
     if(!hatch && (!match || Number(match[1])>100))return false;
     const tile=pptxPictureCanvas(8,8);
     tile.fillStyle=paintColor(fill.background??{})??'#ffffff';
@@ -232,12 +256,12 @@ export function* renderPageSteps(source: Source, slide: Props, options: Props, s
     ctx.fillRect(0,0,w,h);
     return true;
   }
-  function table(shape: Props, target: Target, w: number, h: number) {
+  function table(shape: PresentationTable, target: Target, w: number, h: number) {
     const style = resolvePptxTable(ast.presentation, slide, shape);
     const frameFill = paint(ctx, style.tableFill, w, h);
     if (frameFill) { ctx.fillStyle = frameFill; ctx.fillRect(0, 0, w, h) }
-    const heights: number[] = shape.rows.map((r: Props) => r.height), next = heights.slice();
-    const xs = tracks(shape.columns.map((c: Props) => c.width), w), ys = tracks(heights, h);
+    const heights: number[] = shape.rows.map(r => r.height), next = heights.slice();
+    const xs = tracks(shape.columns.map(c => c.width), w), ys = tracks(heights, h);
     const rowScale = h / heights.reduce((a, b) => a + b, 0);
     const constraints: { row: number; span: number; minimum: number; cellId: string }[] = [];
     let manual = !!(shape.rotation || shape.locks?.noResize || target.groupPath.length || target.inherited);
@@ -276,7 +300,7 @@ export function* renderPageSteps(source: Source, slide: Props, options: Props, s
       currentBounds: { ...shape.bounds }, proposedBounds: bounds, outside, constraints, command });
     style.visitEdges((position, line) => {
       if (!line || line.kind === 'none' || line.width === 0) return;
-      const color = paint(ctx, line.fill as Props | undefined ?? line, w, h);
+      const color = paint(ctx, line.fill ?? line, w, h);
       if (!color || line.compound && line.compound !== 'sng') limitations.add('table-borders:' + target.shapeId);
       if (!color) return;
       const [x1,y1,x2,y2] = position();
@@ -293,7 +317,7 @@ export function* renderPageSteps(source: Source, slide: Props, options: Props, s
   // that pass synchronous until page.typefaces.close() removes its aliases.
   const canPause = !ast.presentation.embeddedFonts?.length;
   let visited = 0;
-  function* visit(shapes: Props[], groupPath: string[], inherited: boolean, parent = pageFrame, diagramOwner?: Target): Generator<void | 'dispatch', void, void> {
+  function* visit(shapes: readonly PresentationDrawing[], groupPath: string[], inherited: boolean, parent = pageFrame, diagramOwner?: Target): Generator<void | 'dispatch', void, void> {
     for (const shape of shapes ?? []) {
       // Bound both elapsed paint time and objects processed between turns.
       if (canPause) yield ++visited % 8 === 0 ? 'dispatch' : undefined;
@@ -339,7 +363,7 @@ export function* renderPageSteps(source: Source, slide: Props, options: Props, s
       if (shape.appearance3d) limitations.add('drawing-3d:' + shape.id);
       if (shape.type === 'diagram') {
         const model=shape.diagram,view=model?.viewport,children=model?.drawing;
-        if (!Array.isArray(children) || !children.length || !(view?.width>0 && view.height>0) || diagramOwner) {
+        if (!model || !view || !children?.length || !(view.width>0 && view.height>0) || diagramOwner) {
           limitations.add('diagram:'+target.shapeId);
         } else {
           // A drawing cache is an internal visual representation of this
@@ -354,10 +378,13 @@ export function* renderPageSteps(source: Source, slide: Props, options: Props, s
           if(model.readOnlyReason)limitations.add('diagram:'+target.shapeId);
         }
       }
-      else if (shape.type === 'table') table(shape, target, w, h);
+      else if (shape.type === 'table') {
+        if (!isPresentationTable(shape)) throw new Error('Invalid PPTX table grid');
+        table(shape, target, w, h);
+      }
       else if (shape.type === 'chart') {
-        const sources: Props[] = shape.plots?.length ? shape.plots.flatMap((p: Props)=>p.series ?? []) : shape.series ?? [];
-        const count = sources.reduce((sum,s)=>sum + Math.max(s.values?.length ?? 0,s.yValues?.length ?? 0,s.categories?.length ?? 0),0);
+        const sources = shape.plots?.length ? shape.plots.flatMap(p=>p.series ?? []) : shape.series ?? [];
+        const count = sources.reduce((sum,s)=>sum + Math.max(s.values?.length ?? 0,'yValues' in s && Array.isArray(s.yValues) ? s.yValues.length : 0,s.categories?.length ?? 0),0);
         if (count > 10000 || sources.length > 256) problem(target,'chart-budget');
         else if (!count || !(w>0 && h>0)) limitations.add('unsupported-chart:' + shape.id);
         else {
@@ -365,17 +392,20 @@ export function* renderPageSteps(source: Source, slide: Props, options: Props, s
           ctx.save();
           ctx.beginPath(); ctx.rect(0,0,w,h); ctx.clip();
           ctx.scale(w/chartSize.width,h/chartSize.height);
-          paintOfficeChart(ctx as unknown as CanvasRenderingContext2D,shape,page.theme.colors ?? {},scene);
+          paintOfficeChart(ctx,shape,page.theme.colors ?? {},scene);
           ctx.restore();
           charts.push({ ...target, frame:page.frame, width:w, height:h, shape, scene });
-          if (shape.plots?.length > 1 || !['line','pie','bar','scatter','area'].includes(shape.chartType)) {
+          if ((shape.plots?.length ?? 0) > 1 || !shape.chartType || !['line','pie','bar','scatter','area'].includes(shape.chartType)) {
             limitations.add('chart-simplified:' + shape.id);
           }
         }
       }
       else {
-        if (shape.geometry?.unavailable) limitations.add(shape.geometry.unavailable.reason + ':' + shape.id);
-        const paths: Props[] = shape.geometry?.paths ?? [];
+        const geometry = shape.geometry;
+        if (geometry && 'unavailable' in geometry && geometry.unavailable && typeof geometry.unavailable === 'object'
+            && 'reason' in geometry.unavailable && typeof geometry.unavailable.reason === 'string')
+          limitations.add(geometry.unavailable.reason + ':' + shape.id);
+        const paths: readonly VectorPath[] = geometry && 'paths' in geometry ? geometry.paths ?? [] : [];
         const fill = paint(ctx, shape.fill, w, h);
         // A static frame uses the poster. Reading the stream here would
         // load the entire movie and misreport it as an unsupported image.
@@ -387,9 +417,10 @@ export function* renderPageSteps(source: Source, slide: Props, options: Props, s
         if (shape.type === 'video' && !shape.posterResourceId) {
           limitations.add((shape.posterExternalSource ? 'external-poster:' : 'missing-poster:') + shape.id);
         }
+        const pictureFill:PictureFill | undefined = shape.fill && 'resourceId' in shape.fill ? shape.fill : undefined;
         const pictureId = media ? shape.posterResourceId : shape.type === 'image'
-          ? modelImage?.previewResourceId ?? shape.resourceId ?? shape.fill?.resourceId : shape.fill?.resourceId ?? shape.previewResourceId ?? shape.embeddedObject?.fallback?.resourceId;
-        const stroke = shape.line && shape.line.kind !== 'none' && shape.line.width !== 0;
+          ? modelImage?.previewResourceId ?? shape.resourceId ?? pictureFill?.resourceId : pictureFill?.resourceId ?? shape.previewResourceId ?? shape.embeddedObject?.fallback?.resourceId;
+        const stroke = shape.line && (!('kind' in shape.line) || shape.line.kind !== 'none') && shape.line.width !== 0;
         if (shape.pictureEffects?.length) limitations.add('effects:' + shape.id);
         if (shape.fill && shape.fill.kind !== 'none' && !fill && !pictureId) limitations.add('fill:' + shape.id);
         if (!['shape', 'connector', 'image'].includes(shape.type)) limitations.add(shape.type + ':' + shape.id);
@@ -427,7 +458,8 @@ export function* renderPageSteps(source: Source, slide: Props, options: Props, s
             if (clipPath) ctx.clip(clipPath);
             ctx.globalAlpha = Math.max(0, Math.min(1, 1 - (shape.transparency ?? 0) / 100));
             const before = failures.length;
-            picture(pictureId, shape.crop ?? shape.fill?.crop, w, h, target, shape.fill?.diagramTint);
+            picture(pictureId, shape.crop ?? pictureFill?.crop, w, h, target,
+              pictureFill?.diagramTint);
             if (failures.length > before) placeholder(w, h);
           } finally { ctx.restore(); }
         } else if (shape.type === 'image') {
@@ -441,7 +473,7 @@ export function* renderPageSteps(source: Source, slide: Props, options: Props, s
           placeholder(w, h, shape.type === 'video');
         }
         if (shape.textBody && shape.text?.length) {
-          const r = shape.geometry?.textBounds;
+          const r = geometry && 'textBounds' in geometry ? geometry.textBounds : undefined;
           text(target, r ? { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top } :
             { x: 0, y: 0, width: w, height: h }, shape.textBody);
         }
@@ -455,16 +487,19 @@ export function* renderPageSteps(source: Source, slide: Props, options: Props, s
     ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, size.width, size.height);
     const color = paint(ctx, bg, size.width, size.height);
     if (color) { ctx.fillStyle = color; ctx.fillRect(0, 0, size.width, size.height) }
-    if (bg?.resourceId) picture(bg.resourceId, bg.crop, size.width, size.height);
+    const pictureFill:PictureFill | undefined = bg && 'resourceId' in bg ? bg : undefined;
+    if (pictureFill?.resourceId) picture(pictureFill.resourceId, pictureFill.crop, size.width, size.height);
     const inherited = options.omitMasterDecoration
-      ? slide.inheritedElements.filter((shape:Props) => shape.inheritedFrom !== 'master')
+      ? slide.inheritedElements.filter(shape => shape.inheritedFrom !== 'master')
       : slide.inheritedElements;
     yield* visit(inherited, [], true);
     yield* visit(slide.elements, [], false);
   } finally { page.typefaces.close(); }
   yield;
   signal?.throwIfAborted();
-  const fonts = [...new Set(boxes.flatMap(box => box.fonts.map(f => JSON.stringify(f))))].sort().map(f => JSON.parse(f));
+  // Retain the original sort order without losing each face's type in a JSON round trip.
+  const byFont = new Map(boxes.flatMap(box => box.fonts.map(font => [JSON.stringify(font),font] as const)));
+  const fonts = [...byFont.keys()].sort().flatMap(key => byFont.get(key) ?? []);
   // Geometry is in EMUs, independent of output dimensions. The transcript
   // contains no text, bytes, or machine-local font paths.
   const description = {

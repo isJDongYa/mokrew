@@ -1,6 +1,6 @@
 import type { SKRSContext2D } from '@napi-rs/canvas';
 import { pptxPictureCanvas } from '../presentation/pictureRaster.js';
-import type { Props } from './textLayout.js';
+import type { PresentationDrawing } from '../presentationTypes.js';
 
 const unit = 12700;
 const clamp = (n:number) => Math.max(0,Math.min(1,n));
@@ -8,9 +8,13 @@ const supported = new Set(['outerShdw','glow','reflection','softEdge','innerShdw
 
 // Paint an object once, including the alpha of a clipped picture, before
 // applying the DrawingML effects. Allocate in local pixels, never in EMUs.
-export function effectLayer(parent:SKRSContext2D, shape:Props, budget:{pixels:number},
+export function effectLayer(parent:SKRSContext2D, shape:PresentationDrawing, budget:{pixels:number},
   limitations:Set<string>, signal?:AbortSignal) {
-  const effects:Props[] = shape.effects ?? [];
+  const effects:readonly {
+    type:string; radius?:number; direction?:number; distance?:number; color?:string; transparency?:number;
+    scaleX?:number; scaleY?:number; fadeDirection?:number; startPosition?:number; startOpacity?:number;
+    endPosition?:number; endOpacity?:number;
+  }[] = shape.effects ?? [];
   const alpha = shape.children?.length ? clamp(1-(shape.transparency ?? 0)/100) : 1;
   if (!effects.length && alpha===1) return;
   if (effects.length>16 || effects.some(e=>!supported.has(e.type))) {
@@ -58,7 +62,7 @@ export function effectLayer(parent:SKRSContext2D, shape:Props, budget:{pixels:nu
         mask.save();
         const gradient=mask.createLinearGradient(0,top,0,top+h*scale);
         for (const [offset,weight] of [[effect.startPosition ?? 0,effect.startOpacity ?? 50],
-          [effect.endPosition ?? 100,effect.endOpacity ?? 0]]) {
+          [effect.endPosition ?? 100,effect.endOpacity ?? 0]] as const) {
           gradient.addColorStop(clamp(offset/100),'rgba(0,0,0,'+clamp(weight/100)+')');
         }
         mask.globalCompositeOperation='destination-in';

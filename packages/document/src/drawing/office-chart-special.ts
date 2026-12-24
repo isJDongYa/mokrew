@@ -1,3 +1,4 @@
+import type { ChartCanvas } from './slide-chart-scene.js';
 import { object, records, stringValue } from '@mokrew/contracts/field-values';
 import { addChartSeriesRegion } from './slide-chart-scene.js';
 import type { ChartBox, ChartScene } from './slide-chart-scene.js';
@@ -12,7 +13,7 @@ export function readChartTrendlines(value: unknown): Trendline[] {
     equationLabel: stringValue(line.equationLabel), intercept: typeof line.intercept === 'number' ? line.intercept : undefined }));
 }
 
-export function paintLinearTrendline(context: CanvasRenderingContext2D, series: ChartSeries, number: (index: number) => number,
+export function paintLinearTrendline(context: ChartCanvas, series: ChartSeries, number: (index: number) => number,
   horizontal: (index: number) => number, vertical: (value: number) => number): string[] {
   if (!series.trendlines.length) return [];
   const points = series.values.flatMap((y, index) => {
@@ -55,7 +56,7 @@ export function paintLinearTrendline(context: CanvasRenderingContext2D, series: 
   return labels;
 }
 
-export function paintChartEquationLabels(context: CanvasRenderingContext2D, width: number, labels: string[]) {
+export function paintChartEquationLabels(context: ChartCanvas, width: number, labels: string[]) {
   context.fillStyle = '#693945';
   context.textAlign = 'right';
   context.font = '13px sans-serif';
@@ -95,7 +96,7 @@ export function chartDateAxis(chart: Fields, series: ChartSeries[]) {
   return { ratio(value: unknown) { const day = serial(value); return day === undefined ? undefined : (day - min) / (max - min) }, label: dateLabel };
 }
 
-export function paintRadarChart(context: CanvasRenderingContext2D, width: number, height: number, series: ChartSeries[],
+export function paintRadarChart(context: ChartCanvas, width: number, height: number, series: ChartSeries[],
   palette: string[], scene?: ChartScene, style = '') {
   const first = series[0];
   if (!first || first.values.length < 3) return;
@@ -165,7 +166,7 @@ export function paintRadarChart(context: CanvasRenderingContext2D, width: number
   }
 }
 
-export function paintStockChart(context: CanvasRenderingContext2D, width: number, height: number, chart: Fields,
+export function paintStockChart(context: ChartCanvas, width: number, height: number, chart: Fields,
   series: ChartSeries[], scene?: ChartScene) {
   if (series.length < 3) return;
   const high = series.at(-3)!, low = series.at(-2)!, close = series.at(-1)!;

@@ -1,3 +1,4 @@
+import type { ChartCanvas } from './slide-chart-scene.js';
 import { object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { ChartSeries } from './office-chart-special.js';
 
@@ -58,7 +59,7 @@ function errorDeviation(source: Fields[]) {
   return [minus, plus] as const;
 }
 
-export function paintFixedErrorBars(context: CanvasRenderingContext2D, series: ChartSeries, xAt: (index: number) => number, scale: Scale) {
+export function paintFixedErrorBars(context: ChartCanvas, series: ChartSeries, xAt: (index: number) => number, scale: Scale) {
   if (!series.errors.length) return;
   const errors = series.errors.filter(error => error.type === 'fixedVal' && error.direction === 'y' && typeof error.amount === 'number');
   context.strokeStyle = '#6b5260';
@@ -84,7 +85,7 @@ export function chartDataLabelOptions(series: Fields, plot: Fields) {
   return { ...object(plot.dataLabels), ...object(series.dataLabels) };
 }
 
-export function paintChartDataLabels(context: CanvasRenderingContext2D, series: ChartSeries, xAt: (index: number) => number,
+export function paintChartDataLabels(context: ChartCanvas, series: ChartSeries, xAt: (index: number) => number,
   scale: Scale, top: number, formatCategory: (value: string | undefined) => string | undefined) {
   const labels = series.dataLabels;
   const overrides = new Map(records(labels.points).map(point => [point.index, point]));

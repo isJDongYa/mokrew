@@ -1,3 +1,4 @@
+import type { ChartCanvas } from './slide-chart-scene.js';
 import { numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { paintPptxChartFamily } from './pptx-chart-families.js';
@@ -17,7 +18,7 @@ const dataPoints = (value: unknown): unknown[] => {
 
 // Canvas coordinates and hit targets share one 640 x 320 chart scene.
 // Device, viewport and group scaling are owned by the caller.
-export function paintOfficeChart(context: CanvasRenderingContext2D, chart: Fields, theme: Fields = {}, scene?: ChartScene) {
+export function paintOfficeChart(context: ChartCanvas, chart: Fields, theme: Fields = {}, scene?: ChartScene) {
   const result = { dataset: {} as Record<string, string>, description: '' };
   const { width, height } = chartSize;
   const appearance = object(chart.chartAppearance);
@@ -291,7 +292,7 @@ export function paintOfficeChart(context: CanvasRenderingContext2D, chart: Field
   return result;
 }
 
-function plainLegend(context: CanvasRenderingContext2D, width: number, height: number, series: ChartSeries[], palette: string[],
+function plainLegend(context: ChartCanvas, width: number, height: number, series: ChartSeries[], palette: string[],
   position = 'bottom', scene?: ChartScene) {
   const items = series.slice(0, 6), left = 58, slot = (width - 81) / items.length;
   context.textAlign = 'left';
@@ -311,7 +312,7 @@ function plainLegend(context: CanvasRenderingContext2D, width: number, height: n
   if (box) scene?.push({ target: { kind: 'legend' }, box });
 }
 
-function horizontalBars(context: CanvasRenderingContext2D, width: number, height: number, series: ChartSeries[],
+function horizontalBars(context: ChartCanvas, width: number, height: number, series: ChartSeries[],
   legend: boolean, palette: string[], appearance: Fields, theme: Fields, scene?: ChartScene): void {
   const left = 110, right = width - 25, top = 46, bottom = height - (legend ? 65 : 43);
   const values = series.flatMap(series => series.values);
@@ -354,7 +355,7 @@ function horizontalBars(context: CanvasRenderingContext2D, width: number, height
   series[0]?.labels.forEach((title, index) => context.fillText(title, left - 7, top + band * (index + .5) + 4, left - 14));
 }
 
-function scatterPlot(context: CanvasRenderingContext2D, width: number, height: number, series: ChartSeries[],
+function scatterPlot(context: ChartCanvas, width: number, height: number, series: ChartSeries[],
   legend: boolean, palette: string[], scene?: ChartScene): string[] {
   const left = 58, top = 45, bottom = height - (legend ? 65 : 47), right = width - 23;
   const points = series.map(item => item.values.flatMap((value, index) => {
@@ -409,7 +410,7 @@ function scatterPlot(context: CanvasRenderingContext2D, width: number, height: n
   });
 }
 
-function plotGridLine(context: CanvasRenderingContext2D, x: number, y: number, endX: number, endY: number) {
+function plotGridLine(context: ChartCanvas, x: number, y: number, endX: number, endY: number) {
   context.strokeStyle = '#dbe2eb';
   context.beginPath();
   context.moveTo(x, y);

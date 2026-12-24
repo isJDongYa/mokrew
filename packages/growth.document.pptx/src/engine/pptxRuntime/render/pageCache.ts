@@ -1,27 +1,28 @@
-import { selectPptxPage } from '../ast/agentView.js';
+import { selectSlideByIdOrPage } from '../ast/agentView.js';
 import { readPptxResourceBytes } from '../ast/resourceBytes.js';
 import { localFont, localFontGeneration } from './localFonts.js';
 import { finishSteps, runCancellableSteps } from '../workSteps.js';
 import { inspectPage, pageImage, pageImageSteps } from './pageInspection.js';
 import { hash, pptxPagePixels, type Source } from './pageRaster.js';
-import type { Props } from './textLayout.js';
+import type { RenderOptions } from './pageRaster.js';
+import type { DeliveryIssue } from './delivery.js';
 
 type Image = ReturnType<typeof pageImage>;
 type Layout = Extract<ReturnType<typeof inspectPage>,{boxes:unknown}>;
-type Delivery = Pick<Image['metadata'],'resources'|'fonts'> & { issues:Props[] };
+type Delivery = Pick<Image['metadata'],'resources'|'fonts'> & { issues:DeliveryIssue[] };
 type Entry = { size:number; value:Image } | { size:number; layout:Layout } | { size:number; delivery:Delivery };
 const layoutFields = new Set(['scope','page','slideId','shapeId','cellId','offset','limit','detail','snapshot',
   'tablePolicy','characterOffset','characterLimit','width','height','output','renderTarget','fitProfile','omitMasterDecoration']);
-function layoutSelector(options:Props, fallbackPage?:number) {
+function layoutSelector(options:RenderOptions, fallbackPage?:number) {
   if (options.scope !== 'layout' || (fallbackPage !== undefined && !Number.isSafeInteger(fallbackPage)) ||
-      ![null,Object.prototype].includes(Object.getPrototypeOf(options))) return;
-  const fields=[];
+      ![null,Object.prototype].includes(Reflect.getPrototypeOf(options))) return;
+  const fields:[string, number|boolean|string][]=[];
   for (const key of Reflect.ownKeys(options)) {
     if (typeof key !== 'string' || !layoutFields.has(key)) return;
     const descriptor=Object.getOwnPropertyDescriptor(options,key);
     if (!descriptor || !('value' in descriptor)) return;
-    const v=descriptor.value;
-    if (!(typeof v==='boolean' || typeof v==='string' && v.length<1024 || Number.isSafeInteger(v))) return;
+    const v:unknown=descriptor.value;
+    if (!(typeof v==='boolean' || typeof v==='string' && v.length<1024 || typeof v==='number' && Number.isSafeInteger(v))) return;
     fields.push([key,v]);
   }
   return fields.sort(([a],[b])=>a<b?-1:a>b?1:0);
@@ -45,7 +46,7 @@ export function createPptxPageCache(limit = 16 * 1024 * 1024) {
   let layoutHits=0, layoutMisses=0, deliveryHits=0, deliveryMisses=0;
   function currentDependencies(source: Source, metadata: Pick<Image['metadata'],'resources'|'fonts'>) {
     for (const [path,digest] of Object.entries(metadata.resources)) {
-      const data = readPptxResourceBytes(source.ast as Parameters<typeof readPptxResourceBytes>[0],source.entries,path);
+      const data = readPptxResourceBytes(source.ast,source.entries,path);
       if (!data || hash(data) !== digest) return false;
     }
     for (const font of metadata.fonts) if (font.source === 'system') {
@@ -55,18 +56,18 @@ export function createPptxPageCache(limit = 16 * 1024 * 1024) {
     return true;
   }
   let lifetime = new AbortController();
-  function render(source: Source, saved: Source, options: Props, signal?: AbortSignal) {
+  function render(source: Source, saved: Source, options: RenderOptions, signal?: AbortSignal) {
     return finishSteps(renderSteps(source, saved, options, signal));
   }
-  function renderAsync(source: Source, saved: Source, options: Props, request: AbortSignal) {
+  function renderAsync(source: Source, saved: Source, options: RenderOptions, request: AbortSignal) {
     const signal = AbortSignal.any([request, lifetime.signal]);
     return runCancellableSteps(renderSteps(source, saved, options, signal), signal);
   }
-  function* renderSteps(source: Source, saved: Source, options: Props, signal?: AbortSignal) {
+  function* renderSteps(source: Source, saved: Source, options: RenderOptions, signal?: AbortSignal) {
     signal?.throwIfAborted();
     if (!limit || options.compareSaved || options.expectedRegion || options.noCache) return yield* pageImageSteps(source,saved,options,signal);
     const deck=source.ast.presentation;
-    const { slide,position }=selectPptxPage(deck,options);
+    const { slide,position }=selectSlideByIdOrPage(deck,options);
     const { width,height }=pptxPagePixels(deck.slideSize,options);
     const key=JSON.stringify([id(slide),position,id(deck.embeddedFonts),id(slide.theme),deck.slideSize.width,deck.slideSize.height,
       localFontGeneration(),width,height,options.tablePolicy ?? 'fixed',options.output ?? 'screen',options.renderTarget,options.fitProfile,options.omitMasterDecoration]);
@@ -109,7 +110,7 @@ export function createPptxPageCache(limit = 16 * 1024 * 1024) {
     entries.set(key,entry);
     bytes += entry.size;
   }
-  function inspect(source:Source, saved:Source, options:Props, fallbackPage?:number, signal?:AbortSignal) {
+  function inspect(source:Source, saved:Source, options:RenderOptions, fallbackPage?:number, signal?:AbortSignal) {
     signal?.throwIfAborted();
     const fields=limit && layoutSelector(options,fallbackPage);
     if (!fields) return inspectPage(source,saved,options,fallbackPage,signal);
@@ -154,7 +155,7 @@ export function createPptxPageCache(limit = 16 * 1024 * 1024) {
       bytes-=prior.size;
     }
     deliveryMisses++;
-    return { remember(issues:Props[],metadata:Pick<Image['metadata'],'resources'|'fonts'|'incomplete'>) {
+    return { remember(issues:DeliveryIssue[],metadata:Pick<Image['metadata'],'resources'|'fonts'|'incomplete'>) {
       if (metadata.incomplete || entries.has(key) || issues.length>1024) return;
       const delivery={issues,resources:metadata.resources,fonts:metadata.fonts};
       const size=Buffer.byteLength(key)+Buffer.byteLength(JSON.stringify(delivery));

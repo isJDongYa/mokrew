@@ -182,3 +182,23 @@ test('PPTX-E504 PPTX-E505 compose a native text range with replacement, layout a
     writeFileSync(join(output,'pptx-45-mixed-text-transaction-reopened.pptx'),bytes);
   } finally { session.close() }
 });
+
+test('PPTX shaped text reads UTF-8 cluster boundaries and rejects incomplete backend runs', async () => {
+  const { visualPositions } = await load('growth.document.pptx/dist/engine/pptxRuntime/render/shapedText.js');
+  const line = { x:2, rtl:true, pieces:[{ text:'你', width:12 }, { text:'A', width:8 }] };
+  const run = { family:'Test', x:[0,8], clusters:[3,0], glyphs:[7,8] };
+  const positions = raw => {
+    let depth = 0;
+    const ctx = { save() { depth++ }, restore() { depth-- }, __debugTextLine() { return raw } };
+    const result = visualPositions(ctx,line);
+    assert.equal(depth,0);
+    return result;
+  };
+  const response = item => JSON.stringify({ width:20, runs:[item] });
+  assert.deepEqual(positions(response(run)),[10,2]);
+  for (const invalid of [null, {}, { ...run, x:[0] }, { ...run, x:[0,'8'] },
+    { ...run, clusters:[1,0] }, { ...run, glyphs:[7,0] }]) {
+    assert.equal(positions(response(invalid)),undefined);
+  }
+  assert.equal(positions('{'),undefined);
+});

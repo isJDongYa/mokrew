@@ -35,14 +35,16 @@ export function createPptxExportQueue(cache: Cache, rules?: SlideRules) {
         signal.throwIfAborted();
         const pending = write({ ...page, revision, snapshot: source.snapshot }, signal);
         if (pending) {
-          let onAbort: () => void;
+          let onAbort: (() => void) | undefined;
           const stop = new Promise<never>((_, reject) => {
-            onAbort = () => reject(signal.reason);
+            onAbort = () => {
+              try { signal.throwIfAborted(); } catch (reason) { reject(reason); }
+            };
             if (signal.aborted) onAbort();
             else signal.addEventListener('abort', onAbort, { once: true });
           });
           try { await Promise.race([pending, stop]) }
-          finally { signal.removeEventListener('abort', onAbort!) }
+          finally { if (onAbort) signal.removeEventListener('abort', onAbort) }
         }
         signal.throwIfAborted();
       }

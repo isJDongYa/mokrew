@@ -1,3 +1,4 @@
+import type { ChartCanvas } from './slide-chart-scene.js';
 import { chartConnections, chartStatistics, paintChartStatistics } from './pptx-chart-line-features.js';
 import { numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -26,7 +27,7 @@ function chartTicks(min: number,max: number,step: number): number[] {
   return output;
 }
 
-function markerPath(context: CanvasRenderingContext2D, centerX: number, centerY: number, radius: number, symbol: string): void {
+function markerPath(context: ChartCanvas, centerX: number, centerY: number, radius: number, symbol: string): void {
   if (symbol === 'none') return;
   context.beginPath();
   if (symbol === 'circle' || symbol === 'dot' || symbol === 'picture') {
@@ -54,7 +55,7 @@ function markerPath(context: CanvasRenderingContext2D, centerX: number, centerY:
 }
 
 function paintDataTable(
-  context: CanvasRenderingContext2D, table: Fields, series: Series[], left: number, top: number,
+  context: ChartCanvas, table: Fields, series: Series[], left: number, top: number,
   step: number, rowHeight: number, ink: (index: number) => string,
 ): void {
   const columns = Math.max(1,...series.map(item => item.values.length));
@@ -103,7 +104,7 @@ function paintDataTable(
 
 // Piecewise cubic interpolation in plot coordinates. Flatten each interval
 // once: the canvas and the pointer use the very same clipped line segments.
-function seriesLine(context: CanvasRenderingContext2D, item: Series, smooth: boolean, plot: ChartBox,
+function seriesLine(context: ChartCanvas, item: Series, smooth: boolean, plot: ChartBox,
   mapX: (index: number) => number, mapY: (value: number) => number, scene?: ChartScene) {
   const y = (index: number) => mapY(item.values[index]!);
   const next = (index: number) => {
@@ -155,7 +156,7 @@ function seriesLine(context: CanvasRenderingContext2D, item: Series, smooth: boo
 }
 
 export function paintPptxChart(
-  context: CanvasRenderingContext2D, width: number, height: number, series: Series[], appearance: Fields, theme: Fields, palette: string[],
+  context: ChartCanvas, width: number, height: number, series: Series[], appearance: Fields, theme: Fields, palette: string[],
   scene?: ChartScene,
 ): void {
   const legend = object(appearance.legend);

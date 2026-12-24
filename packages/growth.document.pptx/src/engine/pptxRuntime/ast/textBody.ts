@@ -1,3 +1,4 @@
+import type {PresentationBodyProperties} from '../presentationTypes.js';
 import type { OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 
 type MarkupNode = {
@@ -56,20 +57,31 @@ export function replacePptxDiagramNodes(source: OoxmlXmlDocument, edits: Readonl
 
 // Apply CT_TextBodyProperties defaults only after the layout/master cascade.
 // This is a point-based projection. Never use its values as authored markup.
-const defaults = Object.freeze({
+const defaults = {
   verticalOverflow: 'overflow', horizontalOverflow: 'overflow', vertical: 'horizontal', wrap: 'square',
   leftInset: 7.2, topInset: 3.6, rightInset: 7.2, bottomInset: 3.6, columns: 1, columnSpacing: 0,
   rightToLeftColumns: false, fromWordArt: false, anchor: 'top', anchorCenter: false,
   forceAntiAlias: false, compatibleLineSpacing: false,
-});
+};
+Object.freeze(defaults);
 const strictDefaults = Object.freeze({ ...defaults, rotation: 0, spaceFirstLastParagraph: false });
 
+type EffectiveBody = typeof defaults & PresentationBodyProperties;
 export function effectivePptxBodyProperties(
-  properties?: Readonly<Record<string, unknown>>, strict = false,
-): Readonly<Record<string, unknown>> {
+  properties?: PresentationBodyProperties, strict = false,
+): Readonly<EffectiveBody> {
   const base = strict ? strictDefaults : defaults;
   if (!properties) return base;
-  const result: Record<string, unknown> = { ...base };
-  for (const [name, value] of Object.entries(properties)) if (value !== undefined) result[name] = value;
+  const result: EffectiveBody = { ...base };
+  const apply = <K extends keyof PresentationBodyProperties>(
+    target: {-readonly [P in keyof PresentationBodyProperties]:PresentationBodyProperties[P]}, name:K, value:PresentationBodyProperties[K],
+  ) => {
+    if (value !== undefined) target[name] = value;
+  };
+  for (const name in properties) if (hasProperty(properties, name)) apply(result, name, properties[name]);
   return Object.freeze(result);
+}
+
+function hasProperty<T extends object>(source:T, name:string):name is keyof T & string {
+  return Object.hasOwn(source, name);
 }

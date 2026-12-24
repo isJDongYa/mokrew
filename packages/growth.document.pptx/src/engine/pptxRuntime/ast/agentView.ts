@@ -38,10 +38,10 @@ import type { PptxMathProjection } from './mathSelection.js';
 import type { PptxDiagramProjection } from './diagram.js';
 
 type Fields = Readonly<Record<string, unknown>>;
-type TextRun = Fields & { readonly text?: string; readonly math?: PptxMathProjection };
+type TextRun = Fields & import('../presentationTypes.js').PresentationCharacterStyle & { readonly text?: string; readonly math?: PptxMathProjection };
 type TextBody = {
   readonly properties?: Fields;
-  readonly paragraphs: readonly (Fields & { readonly text?: string; readonly runs?: readonly TextRun[] })[];
+  readonly paragraphs: readonly (Fields & { readonly text?: string; readonly defaultRunProperties?: import('../presentationTypes.js').PresentationCharacterStyle; readonly defaultRunSources?:Fields; readonly runs?: readonly TextRun[] })[];
 };
 type Cell = Fields & {
   readonly id: string; readonly row: number; readonly column: number; readonly text?: string;
@@ -735,7 +735,7 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   const scope = options.scope ?? defaultPptxAgentScope(options, fallbackPage);
   const offset = integer(options.offset, 0, 'PPTX 查询偏移必须为非负整数。');
   const limit = Math.min(100, integer(options.limit, 24, 'PPTX 查询数量必须为正整数。', 1));
-  const result = (pptx: Fields) => ({ kind: 'pptx.ast-selection', pptx: { scope, ...pptx } });
+  const result = <T extends Fields>(pptx: T) => ({ kind: 'pptx.ast-selection', pptx: { scope, ...pptx } });
 
   if (options.customShowId !== undefined) {
     if (scope !== 'slides' || options.detail !== true || options.indexOnly === true || fallbackPage !== undefined ||
@@ -819,7 +819,8 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   if (scope === 'region') {
     if (typeof options.snapshot !== 'string' || !options.snapshot) throw new Error('请先读取页面并传入对应的快照 snapshot。');
     if (requestedSlideId === undefined && options.page === undefined && fallbackPage === undefined) throw new Error('请指定反查页码或幻灯片 ID。');
-    return result(inspectPptxRegion(slide, presentation.slideSize, options.region, offset, limit));
+    return { kind:'pptx.ast-selection', pptx:{ scope:'region' as const,
+      ...inspectPptxRegion(slide, presentation.slideSize, options.region, offset, limit) } };
   }
   if (scope === 'styles') return result(inspectTextStyles(presentation, position, offset, limit));
   if (scope === 'quality') return result(inspectPptxQuality(presentation, ast.resourcePaths, position, offset, limit, options.issueKind));

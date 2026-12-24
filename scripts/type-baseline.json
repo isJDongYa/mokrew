@@ -1,17 +1,4 @@
 {
-  "packages/growth.document.pptx/src/engine/pptxRuntime/compatibility/review.ts": {"unsafe-value":11},
-  "packages/growth.document.pptx/src/engine/pptxRuntime/compatibility/textFit.ts": {"explicit-any":1,"unsafe-value":20},
-  "packages/growth.document.pptx/src/engine/pptxRuntime/render/authorFrames.ts": {"unsafe-value":85},
-  "packages/growth.document.pptx/src/engine/pptxRuntime/render/delivery.ts": {"unsafe-value":67},
-  "packages/growth.document.pptx/src/engine/pptxRuntime/render/effectLayer.ts": {"unsafe-value":30},
-  "packages/growth.document.pptx/src/engine/pptxRuntime/render/exportQueue.ts": {"unsafe-value":5},
-  "packages/growth.document.pptx/src/engine/pptxRuntime/render/pageCache.ts": {"unsafe-value":24},
-  "packages/growth.document.pptx/src/engine/pptxRuntime/render/pageFonts.ts": {"unsafe-value":9},
-  "packages/growth.document.pptx/src/engine/pptxRuntime/render/pageInspection.ts": {"unsafe-value":150},
-  "packages/growth.document.pptx/src/engine/pptxRuntime/render/pageRaster.ts": {"unsafe-value":341,"double-assertion":1},
-  "packages/growth.document.pptx/src/engine/pptxRuntime/render/pictureExport.ts": {"unsafe-value":4},
-  "packages/growth.document.pptx/src/engine/pptxRuntime/render/shapedText.ts": {"unsafe-value":7},
-  "packages/growth.document.pptx/src/engine/pptxRuntime/render/textLayout.ts": {"explicit-any":1,"unsafe-value":179},
-  "packages/growth.document.pptx/src/engine/pptxRuntime/session.ts": {"explicit-any":64,"unsafe-value":513,"assert-undefined":1},
+  "packages/growth.document.pptx/src/engine/pptxRuntime/session.ts": {"explicit-any":64,"unsafe-value":506,"assert-undefined":1},
   "packages/growth.document.pptx/src/format.ts": {"double-assertion":2}
 }

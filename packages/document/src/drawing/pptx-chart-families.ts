@@ -1,3 +1,4 @@
+import type { ChartCanvas } from './slide-chart-scene.js';
 import { numeric, object, records, solidColor } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { ChartSeries } from './office-chart-special.js';
@@ -30,7 +31,7 @@ function range(values: number[], axis?: Fields, continuous = false) {
   return { x, y, min, max };
 }
 
-function grid(ctx: CanvasRenderingContext2D, axis: ReturnType<typeof range>, horizontal: boolean, scene?: ChartScene) {
+function grid(ctx: ChartCanvas, axis: ReturnType<typeof range>, horizontal: boolean, scene?: ChartScene) {
   const { x, y, width, height } = frame;
   ctx.font = '12px sans-serif';
   ctx.textAlign = horizontal ? 'center' : 'right';
@@ -52,7 +53,7 @@ function grid(ctx: CanvasRenderingContext2D, axis: ReturnType<typeof range>, hor
     ? { x, y: y + height, width, height: 20 } : { x: x - 49, y, width: 49, height } });
 }
 
-function rings(ctx: CanvasRenderingContext2D, rows: ChartSeries[], palette: string[], options: Fields, scene?: ChartScene) {
+function rings(ctx: ChartCanvas, rows: ChartSeries[], palette: string[], options: Fields, scene?: ChartScene) {
   const center = { x: 255, y: 171 };
   const outer = 116, hole = outer * Math.max(0, Math.min(.9, numeric(options.holeSize) / 100));
   const band = (outer - hole) / rows.length;
@@ -94,7 +95,7 @@ function rings(ctx: CanvasRenderingContext2D, rows: ChartSeries[], palette: stri
   scene?.push({ target: { kind: 'legend' }, box: { x: 435, y: 49, width: 174, height: 19 * Math.min(11, rows[0]!.labels.length) } });
 }
 
-function xyPlot(ctx: CanvasRenderingContext2D, chart: Fields, rows: ChartSeries[], palette: string[], scene?: ChartScene) {
+function xyPlot(ctx: ChartCanvas, chart: Fields, rows: ChartSeries[], palette: string[], scene?: ChartScene) {
   const axes = records(chart.axes);
   const x = range(rows.flatMap(row => row.coordinates.map(Number).filter(Number.isFinite)), axes.find(axis=>axis.position==='bottom' || axis.position==='top') ?? axes[0],true);
   const y = range(rows.flatMap(row => row.values), axes.find(axis=>axis.position==='left' || axis.position==='right') ?? axes[1],true);
@@ -127,7 +128,7 @@ function xyPlot(ctx: CanvasRenderingContext2D, chart: Fields, rows: ChartSeries[
   }
 }
 
-function surface(ctx: CanvasRenderingContext2D, rows: ChartSeries[], options: Fields, palette: string[], scene?: ChartScene) {
+function surface(ctx: ChartCanvas, rows: ChartSeries[], options: Fields, palette: string[], scene?: ChartScene) {
   const count = rows[0]!.values.length;
   if (count < 2 || rows.length < 2 || rows.some(row => row.values.length !== count)) return;
   const bands = Array.isArray(options.bandColors) ? options.bandColors.map(solidColor).filter(Boolean) : [];
@@ -162,7 +163,7 @@ function surface(ctx: CanvasRenderingContext2D, rows: ChartSeries[], options: Fi
   }
 }
 
-function stacked(ctx: CanvasRenderingContext2D, chart: Fields, rows: ChartSeries[], palette: string[], scene?: ChartScene) {
+function stacked(ctx: ChartCanvas, chart: Fields, rows: ChartSeries[], palette: string[], scene?: ChartScene) {
   const count = rows[0]!.values.length;
   if (!count || rows.some(row => row.values.length !== count)) return;
   const horizontal = chart.direction === 'bar', percent = object(chart.plotOptions).grouping === 'percentStacked';
@@ -211,7 +212,7 @@ function stacked(ctx: CanvasRenderingContext2D, chart: Fields, rows: ChartSeries
   });
 }
 
-export function paintPptxChartFamily(ctx: CanvasRenderingContext2D, chart: Fields, series: ChartSeries[], palette: string[], scene?: ChartScene) {
+export function paintPptxChartFamily(ctx: ChartCanvas, chart: Fields, series: ChartSeries[], palette: string[], scene?: ChartScene) {
   const options = object(chart.plotOptions);
   if (chart.chartType === 'doughnut' || chart.chartType === 'pie' && (options.firstSliceAngle || options.showLabels)) {
     rings(ctx, series, palette, options, scene);

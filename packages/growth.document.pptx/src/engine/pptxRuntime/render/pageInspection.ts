@@ -1,22 +1,23 @@
+import type { PresentationSlide } from '../presentationTypes.js';
 import { chartHit, chartSize } from '@mokrew/document/drawing/slide-chart-scene';
 import { childDrawingFrame, convertDrawingPoint, pageFrame, pointInParent, shapeDrawingFrame } from '@mokrew/pptx-shared/drawing-frame';
 import { localToPage } from './textLayout.js';
-import { readPptxAgentView, selectPptxPage } from '../ast/agentView.js';
+import { readPptxAgentView, selectSlideByIdOrPage } from '../ast/agentView.js';
 import { area, clip, corners } from '../ast/frameGeometry.js';
 import { pptxPageRectangle } from '../ast/region.js';
 import { finishSteps } from '../workSteps.js';
 import { hash, renderPage, renderPageSteps } from './pageRaster.js';
-import type { Raster, Source, TextBox } from './pageRaster.js';
+import type { Raster, Source, TextBox, RenderOptions } from './pageRaster.js';
 import { ranges } from './textLayout.js';
-import type { Frame, Props, Point } from './textLayout.js';
+import type { Frame } from './textLayout.js';
 
 function reference(...args: Parameters<typeof referenceSteps>) {
   return finishSteps(referenceSteps(...args));
 }
 
-function* referenceSteps(saved: Source, id: string, options: Props, signal?: AbortSignal) {
-  const slides = saved.ast.presentation.slides.filter((s: Props) => s.id === id);
-  if (slides.length !== 1) return;
+function* referenceSteps(saved: Source, id: string, options: RenderOptions, signal?: AbortSignal) {
+  const slides = saved.ast.presentation.slides.filter(s => s.id === id);
+  if (slides.length !== 1 || !slides[0]) return;
   return yield* renderPageSteps(saved, slides[0], options, signal);
 }
 
@@ -57,9 +58,9 @@ export function pageImage(...args: Parameters<typeof pageImageSteps>) {
   return finishSteps(pageImageSteps(...args));
 }
 
-export function* pageImageSteps(current: Source, saved: Source, options: Props, signal?: AbortSignal,
+export function* pageImageSteps(current: Source, saved: Source, options: RenderOptions, signal?: AbortSignal,
   dependencies?: { usesTableStyles: boolean }) {
-  const { slide, position } = selectPptxPage(current.ast.presentation, options);
+  const { slide, position } = selectSlideByIdOrPage(current.ast.presentation, options);
   if (options.expectedRegion && options.compareSaved !== true) throw new Error('预期区域需要同时启用保存版本对比。');
   const expected = options.expectedRegion && pptxPageRectangle(current.ast.presentation.slideSize, options.expectedRegion);
   const now = yield* renderPageSteps(current, slide, options, signal);
@@ -81,7 +82,11 @@ export function* pageImageSteps(current: Source, saved: Source, options: Props, 
 
 export function overlaps(raster: Raster) {
   const viewport = corners(raster.metadata.size);
-  const candidates: Props[] = [];
+  const candidates: {
+    lower:string; lowerCell?:string; upper:string; reason:string; lowerGroupPath:string[]; upperGroupPath:string[];
+    lowerLayer:number; upperLayer:number; role:string; opacity:number; frameRatio:number; textRatio:number;
+    full:boolean; basis:string;
+  }[] = [];
   let tested = 0;
   for (const lower of raster.boxes) {
     const visible = lower.glyphs.map(g => clip(g.visible, viewport)).filter(p => Math.abs(area(p)) > 1);
@@ -109,28 +114,28 @@ export function overlaps(raster: Raster) {
   return { candidates, truncated: false };
 }
 
-const matches = (a: TextBox, b: Props) => !a.inherited && (b.shapeId === undefined || b.shapeId === a.shapeId) &&
+const matches = (a: TextBox, b: Pick<TextBox,'shapeId'|'cellId'> | Pick<RenderOptions,'shapeId'|'cellId'>) => !a.inherited && (b.shapeId === undefined || b.shapeId === a.shapeId) &&
   (b.cellId === undefined || b.cellId === a.cellId);
 
 // AutoFit grows a text frame in its own coordinate space. Keep the anchored
 // baseline edge fixed in its parent, then check all four page-space corners.
-function resizeProposal(box: TextBox, slide: Props, page: Props, afterEdit = false) {
+function resizeProposal(box: TextBox, slide: PresentationSlide, page: Pick<Frame, 'width'|'height'>, afterEdit = false) {
   if (!box.measured || box.inherited || box.cellId || box.rotated || box.limitations.length ||
     box.fit!=='shape-autofit' || box.columns!==1 || box.expansion.axis !== 'y') return;
   if (afterEdit && (!box.fonts.length || box.fonts.some(face=>face.fallback || !face.digest))) return;
   let siblings = slide.elements, frame = pageFrame;
   for (const id of box.groupPath) {
-    const group = siblings?.find((node: Props) => node.id === id);
+    const group = siblings?.find(node => node.id === id);
     if (!group?.bounds || !group.childBounds || group.locks?.noSelect) return;
     frame = childDrawingFrame(frame, id, group, group.childBounds);
     if (!frame.toPage) return;
-    siblings = group.children;
+    siblings = group.children ?? [];
   }
-  const shape = siblings?.find((node: Props) => node.id === box.shapeId);
+  const shape = siblings?.find(node => node.id === box.shapeId);
   if (!shape?.bounds || shape.geometry?.preset !== 'rect' || shape.locks?.noResize ||
     shape.locks?.noSelect || shape.locks?.noChangeAspect) return;
   const original = shape.bounds;
-  const natural = afterEdit && shape.textBody?.properties.wrap==='none';
+  const natural = afterEdit && shape.textBody?.properties?.wrap==='none';
   if (!natural && box.expansion.amount <= 0) return;
   const bounds = natural ? { ...original, width:box.requiredWidth, height:box.requiredHeight }
     : { ...original, height: original.height + box.expansion.amount };
@@ -153,12 +158,12 @@ function resizeProposal(box: TextBox, slide: Props, page: Props, afterEdit = fal
 
 // The caller measures the candidate AST. Merely opening the presentation or
 // moving the caret cannot produce a persistent transform.
-export function measurePageText(source: Source, slide: Props, signal?: AbortSignal) {
+export function measurePageText(source: Source, slide: PresentationSlide, signal?: AbortSignal) {
   return renderPage(source, slide, {width:640}, signal).boxes;
 }
 
-export function candidateTextFit(source:Source, target:{slideId:string;shapeId:string}, signal?:AbortSignal, options?:Props) {
-  const {slide}=selectPptxPage(source.ast.presentation,{slideId:target.slideId});
+export function candidateTextFit(source:Source, target:{slideId:string;shapeId:string}, signal?:AbortSignal, options?:RenderOptions) {
+  const {slide}=selectSlideByIdOrPage(source.ast.presentation,{slideId:target.slideId});
   const raster=renderPage(source,slide,{width:640,...options},signal);
   const matching=raster.boxes.filter(box=>!box.inherited && !box.cellId && box.shapeId===target.shapeId);
   const box=matching[0];
@@ -167,8 +172,8 @@ export function candidateTextFit(source:Source, target:{slideId:string;shapeId:s
   // layout may propose a geometry change for explicit author confirmation.
   const resize=options ? undefined : resizeProposal(box,slide,raster.page,true);
   let scope=slide.elements;
-  for (const id of box.groupPath) scope=scope.find((s:Props)=>s.id===id)?.children??[];
-  const original=scope.find((s:Props)=>s.id===box.shapeId)?.bounds;
+  for (const id of box.groupPath) scope=scope.find(s=>s.id===id)?.children??[];
+  const original=scope.find(s=>s.id===box.shapeId)?.bounds;
   return {original,resize,groupPath:box.groupPath,anchor:box.anchor,
     ...(options && {scale:box.scale,lineSpaceReduction:box.lineSpaceReduction,fitMethod:box.fitMethod,
       limitations:box.limitations,attempts:box.fitAttempts,uncontained:box.uncontainedRanges}),
@@ -177,7 +182,7 @@ export function candidateTextFit(source:Source, target:{slideId:string;shapeId:s
     lines:box.lines.slice(0,256).map(({start,end,bounds,baseline})=>({start,end,bounds,baseline}))};
 }
 
-function summarize(box: TextBox, slide: Props, page: Props, before?: Raster) {
+function summarize(box: TextBox, slide: PresentationSlide, page: Pick<Frame, 'width'|'height'>, before?: Raster) {
   const { glyphs: _glyphs, lines, ...item } = box;
   const previous = before?.boxes.find(b => matches(b, box) && b.cellId === box.cellId);
   const change = previous && { lineDelta: box.lineCount - previous.lineCount, previousOverflow: previous.overflow,
@@ -186,15 +191,16 @@ function summarize(box: TextBox, slide: Props, page: Props, before?: Raster) {
   return { ...item, lines: lines.slice(0, 256), truncated: lines.length > 256, change, resize };
 }
 
-export function inspectPage(current: Source, saved: Source, options: Props, fallbackPage?: number, signal?: AbortSignal) {
+export function inspectPage(current: Source, saved: Source, options: RenderOptions, fallbackPage?: number, signal?: AbortSignal) {
   const { scope, offset = 0, limit = 24 } = options;
   if (![offset, limit].every(Number.isSafeInteger) || offset < 0 || limit < 1 || limit > 100) throw new RangeError('排版查询分页无效。');
   if (!['fixed', 'grow', 'manual'].includes(options.tablePolicy ?? 'fixed')) throw new Error('未知的表格行高策略。');
-  const { slide, position } = selectPptxPage(current.ast.presentation, options, fallbackPage);
+  const { slide, position } = selectSlideByIdOrPage(current.ast.presentation, options, fallbackPage);
   if (scope === 'region') {
-    const result: Props = readPptxAgentView(current.ast, options, fallbackPage).pptx;
+    const result = readPptxAgentView(current.ast, options, fallbackPage).pptx;
+    if (!('hits' in result)) throw new Error('Missing PPTX region selection');
     const raster = renderPage(current, slide, { width: 1280, fitProfile: options.fitProfile, omitMasterDecoration: options.omitMasterDecoration }, signal);
-    const items = result.hits.items.map((hit: Props) => {
+    const items = result.hits.items.map(hit => {
       if (hit.type === 'chart') {
         const chart = raster.charts.find(c=>!c.inherited && c.shapeId===hit.shapeId &&
           JSON.stringify(c.groupPath)===JSON.stringify(hit.groupPath));
@@ -207,8 +213,8 @@ export function inspectPage(current: Source, saved: Source, options: Props, fall
         if (!item) return hit;
         const { target, box } = item;
         const polygon = localToPage(chart.frame)({x:box.x*scaleX,y:box.y*scaleY,width:box.width*scaleX,height:box.height*scaleY});
-        const plots: Props[] = chart.shape.plots?.length ? chart.shape.plots : [chart.shape];
-        const locations = plots.flatMap((plot,plotIndex) => (plot.series ?? []).flatMap((series:Props,index:number) =>
+        const plots = chart.shape.plots?.length ? chart.shape.plots : [chart.shape];
+        const locations = plots.flatMap((plot,plotIndex) => (plot.series ?? []).flatMap((series,index) =>
           target.seriesIndex !== undefined && (series.index ?? index) === target.seriesIndex ? [{plotIndex,seriesIndex:index}] : []));
         const selector = locations.length===1 ? {scope:'chart',slideId:slide.id,shapeId:hit.shapeId,...locations[0],
           ...(target.pointIndex !== undefined ? {pointIndex:target.pointIndex} : {}),snapshot:current.snapshot} : undefined;
@@ -217,7 +223,7 @@ export function inspectPage(current: Source, saved: Source, options: Props, fall
       }
       const box = raster.boxes.find(b => matches(b, hit) && b.cellId === hit.cellId);
       if (!box || !box.measured || Math.abs(area(hit.intersection)) < 1) return hit;
-      return { ...hit, textRanges: ranges(box.glyphs.filter(g => Math.abs(area(clip(g.visible, hit.intersection as Point[]))) > 1)),
+      return { ...hit, textRanges: ranges(box.glyphs.filter(g => Math.abs(area(clip(g.visible, hit.intersection))) > 1)),
         limitations: box.limitations };
     });
     return { ...result, basis: 'drawing-frames+measured-character-boxes', hits: { ...result.hits, items },
@@ -267,7 +273,8 @@ function summary(box: TextBox) {
 
 // Bounded candidate diagnostics. Never publish the candidate or return its text.
 export function compareLayout(before: Source, after: Source, affected: string[], signal?: AbortSignal) {
-  const changes: Props[] = [], skipped: string[] = [];
+  const changes: {slideId:string;before?:ReturnType<typeof summary>;after:ReturnType<typeof summary>;
+    alternatives:string[];resize?:ReturnType<typeof resizeProposal>}[] = [], skipped: string[] = [];
   let tested = 0, total = 0;
   for (const id of new Set(affected)) {
     signal?.throwIfAborted();
@@ -287,7 +294,7 @@ export function compareLayout(before: Source, after: Source, affected: string[],
           box.cellId ? ['adjust-row-heights', 'split-content'] : ['shorten-text', 'enlarge-frame', 'continue-on-next-slide'];
         total++;
         if (changes.length < 100) {
-          const slide=after.ast.presentation.slides.find((page:Props)=>page.id===id);
+          const slide=after.ast.presentation.slides.find(page=>page.id===id);
           const resize=slide && resizeProposal(box,slide,next.page,true);
           changes.push({ slideId: id, before: old, after: value, alternatives, ...(resize?{resize}:{}) });
         }

@@ -8,15 +8,31 @@ type Line=Readonly<{pieces:readonly Piece[];rtl:boolean;x:number}>;
 // Use the current graphics backend's optional shaped-run data. Its offsets are
 // UTF-8 byte indices; the document, editor and Agent address UTF-16. Reject a
 // partial or incompatible result rather than guessing at cluster boundaries.
-function shape(ctx:SKRSContext2D,text:string){
+type TextBackend = SKRSContext2D & { __debugTextLine?:(text:string)=>string };
+function numbers(values:unknown):values is number[] {
+  return Array.isArray(values) && values.every(value=>typeof value==='number' && Number.isFinite(value));
+}
+
+function shapedRun(run:unknown) {
+  if (!run || typeof run!=='object' || !('family' in run) || !('x' in run) ||
+      !('clusters' in run) || !('glyphs' in run)) return;
+  const {family,x,clusters,glyphs}=run;
+  if (typeof family!=='string' || !numbers(x) || !numbers(clusters) || !numbers(glyphs) ||
+      x.length!==glyphs.length || clusters.length!==x.length) return;
+  return {family,x,clusters,glyphs};
+}
+
+function shape(ctx:TextBackend,text:string){
   if(!text||text.length>4096)return;
-  const inspect=Reflect.get(ctx,'__debugTextLine');
+  const inspect=ctx.__debugTextLine;
   if(typeof inspect!=='function')return;
   try{
     const source=inspect.call(ctx,text);
     if(typeof source!=='string'||source.length>1_048_576)return;
-    const {width,runs}=JSON.parse(source);
-    if(!Number.isFinite(width)||width<=0||!Array.isArray(runs))return;
+    const data:unknown=JSON.parse(source);
+    if (!data || typeof data!=='object' || !('width' in data) || !('runs' in data)) return;
+    const {width,runs}=data;
+    if(typeof width!=='number'||!Number.isFinite(width)||width<=0||!Array.isArray(runs))return;
     let offset=0,bytes=0;
     const logical=new Map<number,number>();
     for(const unit of text){
@@ -25,18 +41,19 @@ function shape(ctx:SKRSContext2D,text:string){
       bytes+=Buffer.byteLength(unit);
     }
     const points:Point[]=[];
-    for(const run of runs){
+    for(const candidate of runs){
+      const run=shapedRun(candidate);
+      if (!run) return;
       const {family,x,clusters,glyphs}=run;
-      if(typeof family!=='string'||!Array.isArray(x)||!Array.isArray(clusters)||!Array.isArray(glyphs)||
-        x.length!==glyphs.length||clusters.length!==x.length)return;
       for(const [i,byteOffset] of clusters.entries()){
         const start=logical.get(byteOffset),glyph=glyphs[i];
-        if(start===undefined||!Number.isFinite(x[i])||!Number.isSafeInteger(glyph)||glyph<1)return;
-        points.push({start,x:x[i],glyph,family});
+        const position=x[i];
+        if(start===undefined||position===undefined||glyph===undefined||!Number.isSafeInteger(glyph)||glyph<1)return;
+        points.push({start,x:position,glyph,family});
       }
     }
     if(!points.length)return;
-    return {points,width:width as number};
+    return {points,width};
   }catch{return}
 }
 
