@@ -96,7 +96,7 @@ export function changedLocalPivots(before:XlsxReadAst,after:XlsxReadAst) {
 // Reuse the manual planner, including its protection, linked-control, layout
 // and source-size checks. An unsupported local layout stays readable and
 // loses only its old sync assertion. Never invoke a connection or provider.
-export function applyLocalPivotUpdate(entries:Map<string,Uint8Array>,ast:XlsxReadAst,update:Update) {
+export function applyLocalPivotUpdate(entries:Map<string,Uint8Array>,ast:import('../spreadsheet/spreadsheetTypes.js').SpreadsheetSnapshot,update:Update) {
   let plan;
   if(update.command){
     try{plan=planXlsxPivotRevision(ast,update.command,undefined)}

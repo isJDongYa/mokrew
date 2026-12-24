@@ -5,7 +5,7 @@ import { formatXlsxCellReference } from '../spreadsheet/cellReference.js';
 import type { XlsxReadAst } from './agentView.js';
 import { cellAt } from './gridIndex.js';
 
-type Base = {kind?:unknown;relationshipId?:unknown;connectionId?:unknown;sheetName?:unknown; reference?:unknown; definedName?:unknown};
+type Base=import('../spreadsheet/advancedData.js').PivotCache['source'];
 type Cache = {source:Base;dynamicSource?:PivotDynamicSource};
 
 // Resolve references only. A cache declaration cannot invoke arbitrary

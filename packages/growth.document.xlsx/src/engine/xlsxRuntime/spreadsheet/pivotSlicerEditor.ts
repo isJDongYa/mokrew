@@ -1,3 +1,4 @@
+import {requirePivot} from './pivotPlans.js';
 import type { SpreadsheetEdit, SpreadsheetSnapshot, XlsxDefinedNameEdit, XlsxWorkbookSheetModel } from './spreadsheetTypes.js';
 import type { OoxmlXmlAttribute, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlText, XlsxNamespaceProfile } from '@mokrew/document/opc/ooxml/index';
 import { newXlsxObjectIdentity } from './objectIdentity.js';
@@ -382,8 +383,8 @@ export function applyXlsxPivotFieldFilter(entries: Map<string, Uint8Array>,ast: 
   const linked=new Map();
   const catalog=ast.workbook.advancedData;
   for(const control of controls){
-    const field=fields.find((field: {name: string})=>field.name.toLowerCase()===control.field.toLowerCase());
-    const selected=scope.axisSelections.get(field.index);
+    const field=requirePivot(fields.find(field=>field.name.toLowerCase()===control.field.toLowerCase()));
+    const selected=requirePivot(scope.axisSelections.get(field.index));
     if([...selected].some(index=>!control.items.some((item: Record<string, unknown>)=>item.index===index)))
       throw new Error('A selected member is unavailable in the linked slicer.');
     for(const view of control.views){
@@ -407,8 +408,8 @@ export function applyXlsxPivotFieldFilter(entries: Map<string, Uint8Array>,ast: 
     else writePivotRows(entries,ast,report.table,report.scope.axisSelections);
   }
   for(const control of controls){
-    const field=fields.find((field: {name: string})=>field.name.toLowerCase()===control.field.toLowerCase());
-    writeChoices(entries,control,scope.axisSelections.get(field.index));
+    const field=requirePivot(fields.find(field=>field.name.toLowerCase()===control.field.toLowerCase()));
+    writeChoices(entries,control,requirePivot(scope.axisSelections.get(field.index)));
   }
 }
 
@@ -447,7 +448,7 @@ export function connectXlsxPivotSlicers(entries: Map<string, Uint8Array>,ast: Sp
     const draft={...ast,workbook:{...ast.workbook,advancedData}};
     const change=planXlsxPivotFieldFilter(draft,{sheetId:owner.id,pivotId:pivot.id,filters,controlPart:pending.keys().next().value.partPath});
     if(change?.plan)applyXlsxPivotRevisionParts(entries,change.plan);
-    else if(change?.scope.hierarchy)writePivotRows(entries,draft,pivot,change.scope.axisSelections);
+    else if(change?.scope?.hierarchy)writePivotRows(entries,draft,pivot,change.scope.axisSelections);
     else throw new Error('无法同步数据透视表的切片器筛选。');
   }
   for(const [control,requested] of pending){

@@ -5,8 +5,8 @@ type Link={partPath:string;field:string;extensionCacheId?:number;references:read
   kind?:string;items?:readonly {selected:boolean;index:number}[];
   bounds?:{start:string;end:string};selection?:{start:string;end:string}};
 type Report={id:string;name:string;sourcePart:string;cacheId:number;cachePartPath?:string};
-type Cache={partPath:string;extensionCacheId?:number;cacheId:number;fields:readonly {index:number;name:string;sharedItems:readonly unknown[]}[]};
-type Item={kind:string;value?:unknown};
+type Cache={partPath:string;extensionCacheId?:number;cacheId?:number;fields:readonly {index:number;name:string;sharedItems:readonly unknown[]}[]};
+import type {PivotValue as Item} from '../spreadsheet/gridEdits.js';
 type Update={control:Link;field:number;reports:Set<string>;selection?:Set<number>;ordinals?:number[];bounds?:{start:string;end:string}};
 const same=(a:string,b:string)=>a.toLowerCase()===b.toLowerCase();
 
@@ -30,7 +30,7 @@ export function linkedRefresh(cache:Cache|undefined,catalog:{pivotTables:readonl
       throw new Error('无法定位透视筛选字段，已取消刷新。');
     return {control,field:field.index,reports};
   });
-  return {refresh:true,controls,cachePart:cache.partPath,pivots:new Set(tables.map(t=>t.id)),updates};
+  return {refresh:true as const,controls,cachePart:cache.partPath,pivots:new Set(tables.map(t=>t.id)),updates};
 }
 
 // Slicer ordinals and date ranges are independent of the report sort order.
@@ -49,7 +49,8 @@ export function refreshSelections(updates:Update[],oldItems:Item[][],members:Ite
       if(range&&(range.start.slice(0,10)<update.bounds.start.slice(0,10)||range.end.slice(0,10)>update.bounds.end.slice(0,10)))
         throw new Error('时间线选择超出了新的数据范围，请先清除筛选。');
       for(const [index,item] of items.entries()){
-        const day=String(item.value).slice(0,10);
+        if(item.kind!=='date') throw new Error('时间线来源含空白或无效日期，已取消刷新。');
+        const day=item.value.slice(0,10);
         if(!range||day>=range.start.slice(0,10)&&day<=range.end.slice(0,10))selection.add(index);
       }
     }else{

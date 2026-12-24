@@ -17,6 +17,7 @@ const guids={
 type Role=keyof typeof guids;
 type Feature={
   pivotShowAs?:string; role:string; ns:string; index:number;
+  EnabledSubtotalsDefault?:boolean; SubtotalsOnTopDefault?:boolean; InsertBlankRowDefault?:boolean; fillDownLabelsDefault?:boolean;
   requiredFeature?:readonly string[]; lastRefreshFeature?:readonly string[]; lastUpdateFeature?:readonly string[];
   entities?:readonly {name:string;type:number;typeDefaulted?:boolean}[];
   tupleSet?:ReturnType<typeof setTuples>;
