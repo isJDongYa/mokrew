@@ -206,7 +206,7 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
         const repeatTimes = Number(values.repeat);
         const accelerate = Number(values.accelerate);
         const decelerate = Number(values.decelerate);
-        const timing: Fields = {
+        const timing: SlidePatch = {
           ...(byBookmark || trigger === effect.trigger && (values.target || undefined) === effect.triggerShapeId ? {}
             : { trigger, triggerShapeId: values.target || null }),
           delayMs: Number(values.delay), durationMs: Number(values.duration),
@@ -215,7 +215,7 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
           ...(accelerate === numeric(effect.accelerate) ? {} : { accelerate }),
           ...(decelerate === numeric(effect.decelerate) ? {} : { decelerate }),
         };
-        for (const key of ['bounceEnd','presetBounceEnd']) {
+        for (const key of ['bounceEnd','presetBounceEnd'] as const) {
           const value=values[key];
           if (value===undefined) continue;
           const next=value.trim()===''?null:Number(value);

@@ -200,9 +200,11 @@ export function slideWordArtPicker(tools:OfficeTools<SlideCommand>, enabled:bool
     warp.setAttribute('aria-label',transform);
     const colorName=tools.label(['文字颜色','Text color']);
     const ink=input(colorName,'#25729a','color');
-    let style:Fields|undefined;
+    type WordArt = Pick<Exclude<NonNullable<SlideCommand['style']>, string>, 'textEffect'>
+      & { textOutline: { kind: 'solid'; color: string; width: number } };
+    let style: WordArt | undefined;
     const reset=button(tools.label(['仅填充','Fill only']),()=>choose(reset,undefined),undefined,'flat-button');
-    function choose(item:HTMLButtonElement,next:Fields|undefined) {
+    function choose(item:HTMLButtonElement,next:WordArt|undefined) {
       style=next;
       for(const option of [reset,...gallery.querySelectorAll('button')]) option.setAttribute('aria-pressed',String(item===option));
     }

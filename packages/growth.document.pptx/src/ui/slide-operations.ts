@@ -1,4 +1,3 @@
-import { readTextParagraphs } from './slide-inline-text.js';
 import type { SlideCommand } from './slide-command.js';
 import { numbers, strings, itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
@@ -212,7 +211,7 @@ export function createSlideOperations(context: SlideEditorCursor, deck: Deck) {
     const { value, paragraphs } = slideClipboardInsertion(source, mode);
     if (!value) { app.alert(local(['剪贴板里没有可粘贴的对象、图片或文字', 'The clipboard has no usable objects, images, or text'])); return }
     await context.edit({ kind: 'presentation.addTextShape', slideId, bounds: centered(width * .55, height * .25),
-      paragraphs: readTextParagraphs((paragraphs ?? value.split('\n').map(text => [{ text }])).map(runs => ({ runs: runs.length ? runs : [{ text: '' }] }))) });
+      paragraphs: (paragraphs ?? value.split('\n').map(text => [{ text }])).map(runs => ({ runs: runs.length ? runs : [{ text: '' }] })) });
   }
 
   return {

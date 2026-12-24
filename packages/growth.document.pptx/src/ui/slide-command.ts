@@ -29,6 +29,9 @@ type Input = Omit<AdditionalFields<Chart | Geometry | IconPaint>, 'chartType'> &
     minimum?:number | null; maximum?:number | null; majorUnit?:number | null; minorUnit?:number | null;
   };
   targets?: NonNullable<PresentationEdit['targets']> | IconPaint['targets'];
+  bounceEnd?: number | null;
+  presetBounceEnd?: number | null;
+  tile?: NonNullable<PresentationEdit['tile']> | boolean;
   paragraphBuild?: string | null;
   paragraphStart?: number | null;
   paragraphEnd?: number | null;

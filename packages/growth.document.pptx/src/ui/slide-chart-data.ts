@@ -195,7 +195,10 @@ export function openSlideChartData(tools: OfficeTools<SlideCommand>, anchor: Anc
   }
   function collect() {
     error.textContent = '';
-    const values: Fields[] = [];
+    const values: {
+      index: number; name: string; categories?: string[]; xValues?: (number | '')[];
+      values?: (number | '')[]; bubbleSizes?: (number | '')[];
+    }[] = [];
     for (const item of series) {
       const categories = data(item.category);
       const numbers = data(item.value);

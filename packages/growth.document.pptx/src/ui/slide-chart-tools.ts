@@ -314,10 +314,10 @@ export function slideChartSources(tools: OfficeTools<SlideCommand>, chart: Field
         feedback.textContent=tools.label(['请为每行提供一个分类，数值可以留空。','Each row needs a category and an optional number.']);
         return;
       }
-      const changes:Fields[]=[];
+      const changes: NonNullable<SlideCommand['changes']>[number][] = [];
       for (const [i,line] of rows.entries()) {
         const row=a.end.row+1+i;
-        changes.push({sheet:a.sheet,cell:sheetColumn(a.start.column)+row,expected:null,value:line[0]});
+        changes.push({sheet:a.sheet,cell:sheetColumn(a.start.column)+row,expected:null,value:itemAt(line, 0)});
         if(line[1]?.trim()) changes.push({sheet:a.sheet,cell:sheetColumn(b.start.column)+row,expected:null,value:Number(line[1])});
       }
       tools.app.act(()=>commit({appendRows:true,changes},true));

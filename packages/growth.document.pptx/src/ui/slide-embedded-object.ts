@@ -1,3 +1,4 @@
+import { choice, either, finite, list as checkedList, reader, shape as fields, text as checkText } from '@mokrew/contracts/response-checks';
 import type { SlideCommand } from './slide-command.js';
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
@@ -6,6 +7,10 @@ import { pointerSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture'
 import { decodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { slideGroupTarget } from './slide-canvas-controls.js';
+
+const readCells = reader(checkedList(fields({
+  sheet: checkText, cell: checkText, value: either(checkText, finite, choice(null)), writable: choice(true),
+})), 'PPTX workbook values');
 
 interface SlideAttachment {
   app: Workbench;
@@ -73,7 +78,7 @@ function openAttachment({ app, anchor, surface, page, shape, signal, isCurrent, 
     const note = element('p');
     const controls = element('div', 'office-slide-embedded-actions');
     let snapshotId: string | undefined;
-    let cells: Fields[] = [];
+    let cells: ReturnType<typeof readCells> = [];
     let offset = 0;
     function select() {
       const item = cells[picker.selectedIndex];
@@ -88,10 +93,6 @@ function openAttachment({ app, anchor, surface, page, shape, signal, isCurrent, 
       if (!item || current !== session() || !isCurrent() || lifetime.signal.aborted) return;
       const numeric = typeof item.value === 'number';
       if (numeric && !Number.isFinite(input.valueAsNumber)) throw new Error(local(['请输入有效数字', 'Enter a valid number']));
-      if (typeof item.sheet !== 'string' || typeof item.cell !== 'string'
-        || (item.value !== null && typeof item.value !== 'string' && typeof item.value !== 'number')) {
-        throw new TypeError('Invalid spreadsheet cell');
-      }
       const change = { sheet:item.sheet, cell:item.cell, expected:item.value, value:numeric ? input.valueAsNumber : input.value };
       await apply({ kind: 'presentation.setEmbeddedWorkbookCells',
         slideId:text(page.id), shapeId:text(shape.id), changes:[change] });
@@ -107,7 +108,7 @@ function openAttachment({ app, anchor, surface, page, shape, signal, isCurrent, 
       snapshotId = typeof content.snapshot === 'string' ? content.snapshot : undefined;
       const object = obj(obj(obj(content.pptx).shape).embeddedObject);
       const data = obj(obj(object.workbook).cells);
-      cells = list(data.items).filter(item => item.writable);
+      cells = readCells(list(data.items).filter(item => item.writable));
       offset = start;
       back.disabled = start === 0;
       next.disabled = data.nextOffset === undefined;

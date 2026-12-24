@@ -108,9 +108,14 @@ function transitionPreset(effect: Fields): string {
   return type;
 }
 
-function transitionChoice(preset: string): Fields {
+type TransitionChoice = {
+  type: string; durationMs: number | undefined; direction: string | null; orientation: string | null;
+  throughBlack: boolean | null; spokes: number | null; morphOption: string | null;
+  isInverted: boolean | null; preset: string | null; invX: boolean | null; speed: 'slow' | 'med' | null;
+};
+function transitionChoice(preset: string): TransitionChoice {
   const durationMs = transitionDurations[preset];
-  const initial: Fields = {
+  const initial: TransitionChoice = {
     type: preset, durationMs, direction: null, orientation: null, throughBlack: null,
     spokes: null, morphOption: null, isInverted: null, preset: null, invX: null,
     speed: durationMs && durationMs >= 1000 ? 'slow' : durationMs && durationMs >= 500 ? 'med' : null,
@@ -118,10 +123,10 @@ function transitionChoice(preset: string): Fields {
   if (preset === 'wheel') initial.spokes = 8;
   if (preset === 'push') initial.direction = 'u';
   if (preset === 'cover') initial.direction = 'd';
-  if (preset === 'split') Object.assign(initial, { direction: 'in', orientation: 'vert' });
+  if (preset === 'split') { initial.direction = 'in'; initial.orientation = 'vert' }
   if (preset === 'doors' || preset === 'randomBar') initial.direction = 'vert';
-  if (preset === 'box') Object.assign(initial, { type: 'prism', isInverted: true });
-  if (preset === 'airplane' || preset === 'peelOff') Object.assign(initial, { type: 'prstTrans', preset });
+  if (preset === 'box') { initial.type = 'prism'; initial.isInverted = true }
+  if (preset === 'airplane' || preset === 'peelOff') { initial.type = 'prstTrans'; initial.preset = preset }
   return initial;
 }
 const morphMatching: readonly OfficeOption[] = [
@@ -1727,7 +1732,7 @@ export function slidesRibbon(view: OfficeView<SlideCommand>, presentation: Field
               {id:'transparency',type:'number',step:'any',value:String(transparency),label:tools.label(['透明度 (%)','Transparency (%)'])},
               {id:'color',type:'color',value:color,label:tools.label(['色标颜色','Stop color'])},
             ],async values=>{
-              const patch:Fields={index};
+              const patch: { index: number; position?: number; transparency?: number; color?: string } = { index };
               const offset=decimal(values.position),alpha=decimal(values.transparency);
               const low=index ? numeric(itemAt(shapeGradientStops, index-1).position) : 0;
               const high=index+1<shapeGradientStops.length ? numeric(itemAt(shapeGradientStops, index+1).position) : 100;
@@ -1736,7 +1741,7 @@ export function slidesRibbon(view: OfficeView<SlideCommand>, presentation: Field
               if (!(0<=alpha && alpha<=100)) throw new Error(tools.label(['透明度范围为 0% 至 100%','Transparency must be 0% to 100%']));
               if(offset!==position)patch.position=offset;
               if(alpha!==transparency)patch.transparency=alpha;
-              if(values.color?.toUpperCase()!==color)patch.color=values.color;
+              if(values.color !== undefined && values.color.toUpperCase()!==color)patch.color=values.color;
               if(Object.keys(patch).length>1)await dispatch(patchShape({gradientStop:patch}));
             }),
           };

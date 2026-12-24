@@ -45,7 +45,7 @@ export function slideEditableParagraphs(paragraphs: Fields[], value: string): Fi
   });
 }
 
-export const readTextParagraphs = reader(list(shape({ runs: list(shape({
+const readTextParagraphs = reader(list(shape({ runs: list(shape({
   text, break: optional(flag), fontFamily: optional(text),
 })) })), 'PPTX text paragraphs');
 

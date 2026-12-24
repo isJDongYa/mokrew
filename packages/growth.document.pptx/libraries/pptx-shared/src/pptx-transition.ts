@@ -13,7 +13,11 @@ type Fields = Readonly<Record<string, unknown>>;
 export type PptxTextMatch = { from: string; to: string; sourceStart: number; targetStart: number; length: number };
 type ObjectMatch = { from: string; to: string; scale: string; translate: string };
 
-function matchText(source: Fields, target: Fields, segmenter: Intl.Segmenter, matches: PptxTextMatch[]) {
+type MorphObject = {
+  id: string; type: string | undefined; text: string | undefined; rotation: number | undefined;
+  bounds: { x: number; y: number; width: number; height: number } | undefined;
+};
+function matchText(source: MorphObject, target: MorphObject, segmenter: Intl.Segmenter, matches: PptxTextMatch[]) {
   if (typeof source.text !== 'string' || typeof target.text !== 'string' || source.rotation || matches.length >= 1024) return;
   // Offsets remain in the original UTF-16 text. A grapheme can contain several
   // code points. Pair repeated words in reading order within the same shape.
@@ -58,11 +62,16 @@ export function pptxTransitionPlayback(authored: Fields, fallback: Fields = {},
     // Numeric drawing IDs are slide-local. Reject ambiguous names on either
     // side, including repeated default names. Group children use local frames.
     const unique = (items: readonly Fields[]) => {
-      const map = new Map<string, Fields | undefined>();
+      const map = new Map<string, MorphObject | undefined>();
       for (const item of items) {
         if (item.hidden || typeof item.name !== 'string' || !item.name.trim() || typeof item.id !== 'string') continue;
         const key = item.type + '\0' + item.name;
-        map.set(key, map.has(key) ? undefined : item);
+        map.set(key, map.has(key) ? undefined : {
+          id: item.id, type: typeof item.type === 'string' ? item.type : undefined,
+          text: typeof item.text === 'string' ? item.text : undefined,
+          rotation: typeof item.rotation === 'number' ? item.rotation : undefined,
+          bounds: isBox(item.bounds) ? item.bounds : undefined,
+        });
       }
       return map;
     };
@@ -74,7 +83,7 @@ export function pptxTransitionPlayback(authored: Fields, fallback: Fields = {},
       const source = sources.get(key);
       if (!target || !source || source.rotation !== target.rotation) continue;
       const a = source.bounds, b = target.bounds;
-      if (!isBox(a) || !isBox(b)) continue;
+      if (!a || !b) continue;
       if (segmenter) {
         if (source.type === 'shape') matchText(source, target, segmenter, tokens);
         continue;

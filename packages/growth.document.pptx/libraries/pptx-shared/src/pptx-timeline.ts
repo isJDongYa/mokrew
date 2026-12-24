@@ -1,7 +1,19 @@
-import { isList, object, records } from '@mokrew/contracts/field-values';
+import { isList } from '@mokrew/contracts/field-values';
 export * from './pptx-effect-presets.js';
 import { pptxEffectPreset } from './pptx-effect-presets.js';
-type Fields = Readonly<Record<string, unknown>>;
+type Timing = {
+  repeatCount?: string | number; repeatTimes?: number; autoReverse?: boolean;
+  trigger?: string; sequenceTrigger?: string; triggerShapeId?: string;
+  mediaBookmarkTrigger?: { mediaShapeId?: string; bookmarkName?: string };
+  delayMs?: number; durationMs?: number;
+};
+type Effect = Timing & {
+  id: string; targetShapeId?: string; preset?: string; presetClass?: string; presetSubtype?: string | number;
+  paragraphBuild?: string; paragraphStart?: number; paragraphEnd?: number; textIntervalMs?: number;
+  timingOnly?: boolean; color?: string; motionPath?: string;
+};
+type ObjectText = { id: string; children?: readonly ObjectText[]; text?: string; textBody?: { paragraphs: { readonly length: number } } };
+type Transition = { advanceAfterMs?: number; advanceOnClick?: boolean };
 type Interval = {start:number;end:number};
 const letters = new Intl.Segmenter(undefined,{granularity:'grapheme'});
 export function pptxLetterUnits(value:string):string[] {
@@ -9,7 +21,7 @@ export function pptxLetterUnits(value:string):string[] {
 }
 const ms = (value:unknown) => typeof value === 'number' && Number.isFinite(value) ? Math.max(0,value) : 0;
 
-export function pptxEffectDuration(effect:Fields):number {
+export function pptxEffectDuration(effect:Timing):number {
   const repeat = effect.repeatCount === 'indefinite' ? Infinity : Math.max(1,ms(effect.repeatTimes));
   return Math.max(1,ms(effect.durationMs)) * repeat * (effect.autoReverse === true ? 2 : 1);
 }
@@ -23,14 +35,14 @@ export function pptxCueStart(trigger:unknown, previous:Interval | undefined, gat
 
 // A branch has its own time origin. Absolute start times never depend on how
 // many animation frames were painted between input events.
-export function pptxEffectTimeline<T extends Fields>(effects:readonly T[], length:(effect:T)=>number = pptxEffectDuration) {
+export function pptxEffectTimeline<T extends Timing>(effects:readonly T[], length:(effect:T)=>number = pptxEffectDuration) {
   let group = 0;
   const previous = new Map<string,Interval>();
   return effects.map(effect=>{
     const byShape = effect.trigger === 'shapeClick', byMedia = effect.trigger === 'mediaBookmark';
     const trigger = byShape ? effect.sequenceTrigger : effect.trigger;
     if (!byShape && !byMedia && (trigger === 'onClick' || trigger === 'clickEffect')) group++;
-    const bookmark = object(effect.mediaBookmarkTrigger);
+    const bookmark = effect.mediaBookmarkTrigger;
     const branch = byShape ? 'trigger:'+String(effect.triggerShapeId ?? '')
       : byMedia ? 'bookmark:'+String(bookmark?.mediaShapeId ?? '')+':'+String(bookmark?.bookmarkName ?? '') : 'click:'+group;
     const at = pptxCueStart(trigger,previous.get(branch));
@@ -41,19 +53,19 @@ export function pptxEffectTimeline<T extends Fields>(effects:readonly T[], lengt
   });
 }
 
-export function pptxSlideSchedule(slide:Fields, enabled = true) {
-  const objects = new Map<string,Fields>();
-  function visit(shapes:readonly Fields[]) {
+export function pptxSlideSchedule(slide:{ elements: readonly ObjectText[]; animations: readonly Effect[] }, enabled = true) {
+  const objects = new Map<string,ObjectText>();
+  function visit(shapes:readonly ObjectText[]) {
     for (const shape of shapes) {
       objects.set(String(shape.id),shape);
-      if (isList(shape.children)) visit(records(shape.children));
+      if (isList(shape.children)) visit(shape.children);
     }
   }
-  visit(records(slide.elements));
-  const expanded: {effect:Fields; paragraph?:number; warning?:string}[] = [];
-  for (const effect of records(slide.animations)) {
+  if (isList(slide.elements)) visit(slide.elements);
+  const expanded: {effect:Effect; paragraph?:number; warning?:string}[] = [];
+  for (const effect of isList(slide.animations) ? slide.animations : []) {
     const shape = objects.get(String(effect.targetShapeId));
-    const paragraphs = object(shape?.textBody).paragraphs;
+    const paragraphs = shape?.textBody?.paragraphs;
     const count = isList(paragraphs) ? paragraphs.length : 0;
     const paragraph = effect.paragraphBuild === 'p' && effect.presetClass === 'entr';
     const start = typeof effect.paragraphStart === 'number' ? effect.paragraphStart : undefined;
@@ -95,7 +107,7 @@ export function pptxSlideSchedule(slide:Fields, enabled = true) {
   });
 }
 
-export function pptxAdvanceSettings(transition:Fields, useTimings:boolean) {
+export function pptxAdvanceSettings(transition:Transition, useTimings:boolean) {
   const after = transition.advanceAfterMs;
   const specified = typeof after === 'number' && Number.isSafeInteger(after) && after >= 0;
   return {click:transition.advanceOnClick !== false, auto:useTimings && specified,
@@ -131,7 +143,7 @@ export function pptxAdvanceClock(clock:{now:()=>number; set:(run:()=>void,delay:
     remaining = Math.max(0,due-clock.now());
     disarm();
   }
-  function enter(transition:Fields, active:boolean, next:()=>void, paused = false) {
+  function enter(transition:Transition, active:boolean, next:()=>void, paused = false) {
     cancel();
     const settings = pptxAdvanceSettings(transition,active);
     if (!settings.auto || settings.delay === undefined) return;
@@ -222,7 +234,7 @@ export function pptxInsertAudioPauses(samples: Float32Array, samplesPerMs: numbe
   }
 }
 
-export function pptxEffectPlayback(effect: Fields) {
+export function pptxEffectPlayback(effect: Partial<Effect>) {
   const preset = String(effect.preset);
   const definition=pptxEffectPreset(preset);
   if (definition && definition.presetClass===effect.presetClass && !definition.colorAttribute &&

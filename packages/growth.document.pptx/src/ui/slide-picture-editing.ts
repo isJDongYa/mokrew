@@ -16,7 +16,7 @@ import { confirmPresentationReplace } from './pptx-file-actions.js';
 import { slideSvgPaintTargets, type SlideSvgPaint } from './slide-svg-paint.js';
 import { openPptxPictureBackgroundPreview } from './pptx-picture-background.js';
 import { openPictureLayout } from './pptx-picture-layout.js';
-import { openPictureAdjustment, type AdjustmentMode } from './pptx-picture-adjustment.js';
+import { openPictureAdjustment, type AdjustmentMode, type PictureAdjustment } from './pptx-picture-adjustment.js';
 import type { PictureExportSettings } from './pptx-picture-batch.js';
 import { openPictureCarousel } from './pptx-picture-carousel.js';
 import { picturePositions } from './pptx-picture-scope.js';
@@ -105,7 +105,7 @@ export function createSlidePictureEditing(context: SlideEditorCursor, host: Slid
     await context.pendingMutation;
     if (!host.signal || host.signal.aborted || !context.editable || currentSlide().id !== slideId) return;
     const { signal, check, verify } = sourceFor(slideId, ['图片已变化，请重新打开工具', 'The pictures changed. Reopen the tool.']);
-    const render = async (items: Fields[], adjustment: Fields) => {
+    const render = async (items: Fields[], adjustment: PictureAdjustment) => {
       const result = await host.read({ view: 'presentation-export-pictures', picturePositions:picturePositions(items), format: 'image/png', adjustment }, signal);
       check(result.document);
       return result.content;
