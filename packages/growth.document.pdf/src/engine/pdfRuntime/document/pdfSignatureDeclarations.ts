@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { isPdfDocumentTimestamp } from './pdfSignatureMembers.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { type PdfDictValue, isPdfDict, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -32,7 +33,7 @@ function text(document: PdfDocumentModel, raw: unknown): string | undefined {
 
 function items(document: PdfDocumentModel, raw: unknown): unknown[] {
   const value: unknown = document.resolve(raw);
-  return Array.isArray(value) ? value : [];
+  return isList(value) ? value : [];
 }
 
 export function locatePdfSignatureFields(document: PdfDocumentModel): Field[] {

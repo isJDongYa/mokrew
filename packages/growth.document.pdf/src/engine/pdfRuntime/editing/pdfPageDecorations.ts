@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfDictFromValue as dictionary, pdfNameValue as nameOf, pdfStreamFromValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -46,7 +47,7 @@ function tileOffsets(grid?:Grid) {
     return offsets;
 }
 function validGrid(grid:unknown):grid is Grid {
-    if(!Array.isArray(grid)||grid.length!==4||!grid.every(finite))return false;
+    if(!isList(grid)||grid.length!==4||!grid.every(finite))return false;
     const [across,down,dx,dy]=grid;
     if(across===undefined||down===undefined||dx===undefined||dy===undefined)return false;
     return [across,down].every(n=>Number.isSafeInteger(n)&&n>=0)&&
@@ -221,7 +222,7 @@ export function pdfDecorationTargets(model:PdfDocumentModel, requested:unknown, 
 export function pdfWatermarkCopyPlan(model:PdfDocumentModel,requested:unknown,spec:unknown,
     environment:Parameters<typeof pdfSystemGlyphs>[1],signal?:AbortSignal){
     const pages=model.getPages();
-    if(!Array.isArray(requested)||!requested.length||requested.length>200||!requested.every(finite)||new Set(requested).size!==requested.length||
+    if(!isList(requested)||!requested.length||requested.length>200||!requested.every(finite)||new Set(requested).size!==requested.length||
         requested.some(n=>!Number.isSafeInteger(n)||n<1||n>pages.length))
         throw new Error('水印页码范围无效。');
     if(!spec||typeof spec!=='object'||!('action' in spec)||!('groupId' in spec)||!('text' in spec)

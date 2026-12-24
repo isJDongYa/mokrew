@@ -1,6 +1,6 @@
 import { isBox } from '@mokrew/contracts/pdf-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { itemAt, numeric, object } from '@mokrew/contracts/field-values';
+import { numbers, itemAt, numeric, object } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { menuRect } from '@mokrew/workbench/workbench';
 
@@ -48,7 +48,7 @@ export function pdfWidgetBox(widget: Fields): [number,number,number,number] | un
 }
 
 function imageMatrix(value: unknown) {
-  if (!Array.isArray(value) || value.length !== 6 || !value.every(Number.isFinite)) return;
+  if (!numbers(value) || value.length !== 6) return;
   return new DOMMatrix(value);
 }
 

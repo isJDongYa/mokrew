@@ -1,5 +1,5 @@
 import { readScanPreview, readScanPrepared, readScanExport, readOcrLanguages, readOcrResult, readOcrDrop } from './pdf-responses.js';
-import { numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
+import { isList, numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { mountPdfFormFields, orderPdfFormFields } from './pdf-form-controls.js';
 import { mountPdfObjectPanel } from './pdf-object-panel.js';
@@ -144,7 +144,7 @@ export function createPdfInspector(session: PdfSession, pane: InspectorPane, edi
         property(['批注', 'Annotation'], text(annotation.contents ?? annotation.text));
       }
       const allowed=obj(snapshot.pdfCertifiedFill).fields;
-      const fields=list(snapshot.formFields).filter(field=>!Array.isArray(allowed) || allowed.includes(field.name));
+      const fields=list(snapshot.formFields).filter(field=>!isList(allowed) || allowed.includes(field.name));
       formRevision = revisionKey;
       mountPdfFormFields(app, inspector, orderPdfFormFields(fields, list(snapshot.annotationTabOrders)), session.fillField);
       if (refreshChoice) inspector.querySelector<HTMLSelectElement>(

@@ -1,3 +1,4 @@
+import { numbers } from '@mokrew/contracts/field-values';
 import { sourceOffset } from './pdfObjectStreams.js';
 import { isBox } from '@mokrew/contracts/pdf-values';
 import { PdfObjectParser } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
@@ -18,7 +19,7 @@ export type PdfSignatureCoverage = {
 };
 
 export function declaredPdfSignatureByteRange(value: unknown): number[] | undefined {
-  return Array.isArray(value) && value.every(Number.isSafeInteger) ? value : undefined;
+  return numbers(value) && value.every(Number.isSafeInteger) ? value : undefined;
 }
 
 function signatureContents(bytes: Buffer, { startOffset, endOffset }: Span) {

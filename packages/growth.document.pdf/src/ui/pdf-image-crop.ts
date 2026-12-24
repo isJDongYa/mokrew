@@ -1,5 +1,5 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { itemAt, numeric, object } from '@mokrew/contracts/field-values';
+import { numbers, itemAt, numeric, object } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 
@@ -15,7 +15,7 @@ export function mountPdfImageCrop(options:{image:Fields;bitmap:string;surface:HT
   local:(label:Caption)=>string;apply:(crop:Fields,move?:Fields)=>Promise<void>;finished:()=>void}) {
   const {image,surface,viewport,local}=options;
   const transform=image.transform;
-  if (!Array.isArray(transform) || transform.length!==6 || !transform.every(Number.isFinite) || !options.bitmap) return;
+  if (!numbers(transform) || transform.length!==6 || !options.bitmap) return;
   const matrix=new DOMMatrix(transform),inverse=matrix.inverse();
   if (!Number.isFinite(inverse.a)) return;
   const placement=object(image.editablePlacement);

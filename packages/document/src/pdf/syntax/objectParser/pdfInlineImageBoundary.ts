@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import { inflateSync } from 'node:zlib';
 import { pdfStreamOutputLimit } from '../../filters/pdfStreamLimits.js';
 import { isPdfName } from '../pdfValues.js';
@@ -10,7 +10,7 @@ function rawInlineImageLength(entries: Record<string, unknown>): number | undefi
     const mask = (entries.ImageMask ?? entries.IM) === true;
     const bits = mask ? 1 : entries.BitsPerComponent ?? entries.BPC;
     const color = entries.ColorSpace ?? entries.CS;
-    const components: readonly unknown[] | undefined = Array.isArray(color) ? color : undefined;
+    const components: readonly unknown[] | undefined = isList(color) ? color : undefined;
     const descriptor = components ? components[0] : color;
     const colorName = isPdfName(descriptor) ? descriptor.value : '';
     const channels = mask || ['DeviceGray', 'G', 'Indexed', 'I'].includes(colorName) ? 1
@@ -76,7 +76,7 @@ export function findPdfInlineImageBoundary(text: string, start: number, entries:
         return hasEndOperatorAt(endOperator) ? { dataEnd, endOperator } : undefined;
     };
     const filters = entries.Filter ?? entries.F;
-    const chain: readonly unknown[] | undefined = Array.isArray(filters) ? filters : undefined;
+    const chain: readonly unknown[] | undefined = isList(filters) ? filters : undefined;
     const first = chain ? chain[0] : filters;
     const filter = isPdfName(first) ? first.value : undefined;
     if (!filter) {

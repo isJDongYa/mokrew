@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { readPdfDocumentContentStreamAst, createPdfAuthoredContentStreamAst } from '../document/pdfDocumentContentAst.js';
@@ -70,7 +70,7 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
     const known=new Set<string>();
     const list=(value:unknown):unknown[]=>{
         const items=model.resolve(value);
-        return Array.isArray(items)?items:items==null?[]:[value];
+        return isList(items)?items:items==null?[]:[value];
     };
     for(const [i,page] of selected.entries()){
         const {width:w,height:h}=itemAt(sizes, i);

@@ -90,7 +90,7 @@ export function readPdfConformanceReport(value:unknown,selected:Flavor) {
   const jobs=rows(root.jobs);
   if(jobs.length!==1) throw new Error('veraPDF 报告不包含所请求的单个文件。');
   const result=itemAt(jobs, 0).validationResult;
-  const reports=Array.isArray(result)?result.map(object):[object(result)];
+  const reports=isList(result)?result.map(object):[object(result)];
   const exact=reports.find(entry=>entry.profileName==='PDF/A-'+selected+' validation profile');
   const summary=object(root.batchSummary);
   const checks=object(summary.validationSummary);

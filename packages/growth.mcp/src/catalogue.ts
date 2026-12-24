@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Tool } from '@modelcontextprotocol/client';
-import { Ajv, type ValidateFunction } from 'ajv';
+import { Ajv, type ErrorObject, type ValidateFunction } from 'ajv';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { array, obj, str, type Obj } from '@mokrew/contracts/json-values';
 import type { ToolResult } from '@mokrew/contracts/schema';
@@ -15,7 +15,7 @@ export function validator(schema: Obj): ValidateFunction {
 
 export function verify(validate: ValidateFunction, input: Obj): void {
   if (validate(input)) return;
-  const first = validate.errors?.[0];
+  const first: Pick<ErrorObject, 'instancePath' | 'message'> | undefined = validate.errors?.[0];
   const path = first?.instancePath || '/';
   throw new Error(`MCP 参数 ${path} ${first?.message ?? '与服务定义不匹配'}`);
 }

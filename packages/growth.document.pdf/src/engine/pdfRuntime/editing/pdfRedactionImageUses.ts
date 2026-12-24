@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfMatrix } from '../pdfTypes.js';
 import { pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfPageModel, PdfDictValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -25,7 +26,7 @@ const fullBounds:Bounds = [-Infinity,-Infinity,Infinity,Infinity];
 const emptyBounds:Bounds = [Infinity,Infinity,-Infinity,-Infinity];
 const intersection = (a:Bounds,b:Bounds):Bounds => [Math.max(a[0],b[0]),Math.max(a[1],b[1]),Math.min(a[2],b[2]),Math.min(a[3],b[3])];
 const expandedBounds = (a:Bounds,b:Bounds):Bounds => [Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[2],b[2]),Math.max(a[3],b[3])];
-const matrixValue = (value: PdfValue | DrawingNode["operands"]):value is PdfMatrix => Array.isArray(value) && value.length === 6 && value.every(Number.isFinite);
+const matrixValue = (value: PdfValue | DrawingNode["operands"]):value is PdfMatrix => isList(value) && value.length === 6 && value.every(Number.isFinite);
 const pathOperands:Readonly<Record<string,number>> = { m:2,l:2,c:6,v:4,y:4,h:0,re:4 };
 const pathEnd = new Set(['n','f','f*','F','S','s','B','B*','b','b*']);
 const implicitImageUse = ({ operator, operands }: DrawingNode) => operator === 'Do' || operator === 'gs' || !operator
@@ -33,7 +34,7 @@ const implicitImageUse = ({ operator, operands }: DrawingNode) => operator === '
 
 function operators(model: PdfDocumentModel, stream: PdfStreamValue) {
     const entries=stream.dict.entries;
-    const indirect = (value: unknown): boolean => isPdfRef(value) || Array.isArray(value) && value.some(indirect)
+    const indirect = (value: unknown): boolean => isPdfRef(value) || isList(value) && value.some(indirect)
         || isPdfDict(value) && Object.values(value.entries).some(indirect);
     if (entries.F!==undefined || entries.FFilter!==undefined || entries.FDecodeParms!==undefined
         || [entries.Filter,entries.DecodeParms,entries.DP].some(indirect)) throw imageOwnershipError();
@@ -56,7 +57,7 @@ function reverseGraph(model: PdfDocumentModel) {
     for (const value of inspectReachablePdfValues(model)) {
         if (isPdfDict(value)) for (const [key,raw] of Object.entries(value.entries)) link(value,key,raw);
         else if (isPdfStream(value)) link(value,'dict',value.dict);
-        else if (Array.isArray(value)) value.forEach((raw,index)=>link(value,index,raw));
+        else if (isList(value)) value.forEach((raw,index)=>link(value,index,raw));
     }
     link(model.trailer,'Root',model.trailer.entries.Root);
     link(model.trailer,'Info',model.trailer.entries.Info);
@@ -109,9 +110,9 @@ export function collectPdfImageUses(model: PdfDocumentModel, pages: readonly Pdf
                 return read(value).some(node=>implicitImageUse(node) && !(isAppearance && appearanceOpacityOnly(value,node)));
             } catch { return true; }
         }
-        if (!isPdfDict(value) && !Array.isArray(value)) return false;
+        if (!isPdfDict(value) && !isList(value)) return false;
         active.add(value);
-        const result = (Array.isArray(value) ? value : Object.values(value.entries)).some(raw=>ambient(raw,active,isAppearance));
+        const result = (isList(value) ? value : Object.values(value.entries)).some(raw=>ambient(raw,active,isAppearance));
         active.delete(value);
         return result;
     };

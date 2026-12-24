@@ -49,7 +49,7 @@ export const askUser = tool('ask_user',
     type: 'object', properties: fields, required: ['question', 'type'], additionalProperties: false,
   } } }, ['questions'], ({ questions }, context) => {
     if (!context.callId) throw new Error('只能在会话轮次中提问');
-    if (!Array.isArray(questions) || !questions.length || questions.length > maxQuestions) throw new Error('每次可提 1 至 6 个问题');
+    if (!isList(questions) || !questions.length || questions.length > maxQuestions) throw new Error('每次可提 1 至 6 个问题');
     const question = { id: randomUUID(), questions: questions.map(parseQuestion) };
     return { canRetry: true, question, execute: () => ({
       ok: true, text: '已发出可选提问，请继续任务。用户可能不回答，无需等待或再次询问。',

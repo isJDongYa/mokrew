@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import { algorithmParameters, cmsContent, extensionValue } from './pdfSignatureAsn1.js';
 import { constants, createHash, publicDecrypt, X509Certificate } from 'node:crypto';
 import { BitString, fromBER, Null, ObjectIdentifier, OctetString, Sequence } from 'asn1js';
@@ -155,7 +155,7 @@ function byteRangeDigest(algorithm: string, parts: readonly Buffer[]) {
 
 async function verifyLegacyRsaSignature(contents: Buffer, parts: readonly Buffer[], certificates: unknown,
   anchors?: readonly string[], signers?: ValidationSigners): Promise<Report> {
-  const chain: unknown[] = Array.isArray(certificates) ? certificates : [certificates];
+  const chain: unknown[] = isList(certificates) ? certificates : [certificates];
   if (!chain.length || chain.length > 24 || !chain.every((item): item is string =>
     typeof item === 'string' && item.length > 0 && item.length <= 64 * 1024))
     return { integrity: 'invalid' };

@@ -41,7 +41,7 @@ function record(value: unknown): value is Record<string, unknown> {
 function scope(value: unknown): value is Scope { return value === 'window' || value === 'tab' || value === 'group'; }
 function id(value: unknown): value is number { return typeof value === 'number' && Number.isSafeInteger(value); }
 export function tabIds(value: unknown): value is TabIds {
-  return Array.isArray(value) && value.length > 0 && value.every(id);
+  return list(value) && value.length > 0 && value.every(id);
 }
 export function groupProperties(value: unknown): value is GroupProperties {
   if (!record(value)) return false;

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type {
   PdfOptionalContentConfigSnapshot, PdfOptionalContentGroupSnapshot,
   PdfOptionalContentMembershipSnapshot, PdfOptionalContentSnapshot,
@@ -10,7 +11,7 @@ import { pdfArrayValue, pdfNameValue, pdfNumericValue } from '@mokrew/document/p
 import { isPdfDict, isPdfRef, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureNameArrayOrSingle, pdfStructureOcgRefIds, pdfStructureRefKey, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue, } from './pdfDocumentStructureHelpers.js';
 function compactObject<T extends Record<string, unknown>>(value: T): T | undefined {
-    return Object.values(value).some((entry) => (Array.isArray(entry) ? entry.length > 0 : typeof entry !== 'undefined'))
+    return Object.values(value).some((entry) => (isList(entry) ? entry.length > 0 : typeof entry !== 'undefined'))
         ? value
         : undefined;
 }

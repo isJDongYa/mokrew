@@ -1,3 +1,4 @@
+import { isList } from './values.js';
 import { app, BrowserWindow, clipboard, ipcMain, Menu, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
 
 type Row = [section:string, group:string, label:string, enabled:boolean, checked:boolean|null, separated?:boolean, subgroup?:string];
@@ -31,14 +32,13 @@ function accelerator(section:string,label:string):string|undefined {
 function menuRows(payload:unknown):Row[] {
   const label=(s:unknown)=>typeof s==='string' && s.length<=160 && !/[\u0000-\u001f\u007f]/u.test(s);
   const row = (value: unknown): value is Row => {
-    if (!Array.isArray(value) || value.length < 5 || value.length > 7) return false;
-    const fields: readonly unknown[] = value;
-    const [section, group, title, enabled, checked, separated, subgroup] = fields;
+    if (!isList(value) || value.length < 5 || value.length > 7) return false;
+    const [section, group, title, enabled, checked, separated, subgroup] = value;
     return label(section) && !!section && label(group) && label(title) && !!title && typeof enabled === 'boolean'
-      && (checked === null || typeof checked === 'boolean') && (fields.length < 6 || typeof separated === 'boolean')
-      && (fields.length < 7 || (!!group && label(subgroup) && !!subgroup));
+      && (checked === null || typeof checked === 'boolean') && (value.length < 6 || typeof separated === 'boolean')
+      && (value.length < 7 || (!!group && label(subgroup) && !!subgroup));
   };
-  if (!Array.isArray(payload) || payload.length > 1200 || !payload.every(row)) throw new Error('文稿菜单内容无效');
+  if (!isList(payload) || payload.length > 1200 || !payload.every(row)) throw new Error('文稿菜单内容无效');
   return payload;
 }
 

@@ -1,10 +1,11 @@
+import { isList } from './field-values.js';
 import { decodeJson, obj } from './json-values.js';
 import type { Obj } from './json-values.js';
 
 export async function* jsonFrames(response: Response, onDone?: () => void): AsyncGenerator<Obj, void, void> {
   if (!response.headers.get('content-type')?.includes('text/event-stream')) {
     const value: unknown = await response.json();
-    yield* (Array.isArray(value) ? value.map(obj) : [obj(value)]);
+    yield* (isList(value) ? value.map(obj) : [obj(value)]);
     return;
   }
   if (!response.body) throw new Error('流式响应没有正文');

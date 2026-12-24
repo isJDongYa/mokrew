@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { invertPdfMatrix, multiplyPdfMatrix } from './pdfGeometry.js';
 import { readPdfDocumentContentStreamAst } from '../document/pdfDocumentAst.js';
 import type { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -8,7 +9,7 @@ type Page=ReturnType<Model['getPages']>[number];
 export type PlacementTarget={streamObjectNumber:number;streamGenerationNumber:number;streamIndex?:number};
 
 export function objectMatrix(value:unknown):import('../pdfTypes.js').PdfMatrix {
-    if (Array.isArray(value) && value.length===6) {
+    if (isList(value) && value.length===6) {
         const [a,b,c,d,e,f]:readonly unknown[]=value;
         const valid=(n:unknown):n is number=>typeof n==='number' && Number.isFinite(n) && Math.abs(n)<=1e9;
         if(valid(a) && valid(b) && valid(c) && valid(d) && valid(e) && valid(f) && Math.abs(a*d-b*c)>=1e-10)

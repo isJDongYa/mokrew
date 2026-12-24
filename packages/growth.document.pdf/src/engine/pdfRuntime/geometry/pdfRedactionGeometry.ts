@@ -1,11 +1,11 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import { pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
 type Point = [number, number];
 
 export function pdfRedactionPolygons(rect: number[], coordinates: unknown): Point[][] {
   const [left, bottom, right, top] = pdfBoxCoordinates(rect);
   const rectangle: Point[] = [[left, bottom], [right, bottom], [right, top], [left, top]];
-  if (!Array.isArray(coordinates) || !coordinates.length || coordinates.length % 8 !== 0) return [rectangle];
+  if (!isList(coordinates) || !coordinates.length || coordinates.length % 8 !== 0) return [rectangle];
   if (!coordinates.every((value: unknown):value is number => typeof value==='number' && Number.isFinite(value))) return [rectangle];
   const polygons: Point[][] = [];
   for (let offset = 0; offset < coordinates.length; offset += 8) {

@@ -195,7 +195,7 @@ class ExtensionProcess {
     this.lifetime.abort(new Error('Growth 正在退出'));
     const child = this.child;
     if (!child) return;
-    const exit = once(child, 'exit').catch(() => undefined);
+    const exit = once(child, 'exit').then(() => undefined, () => undefined);
     try { if (this.connected) await this.send('$release', {}, AbortSignal.timeout(1500)) } catch { /* Child exit handles remaining calls. */ }
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     await exit;

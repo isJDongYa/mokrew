@@ -88,7 +88,7 @@ export class WaylandComputer {
     this.closing = true;
     const child = this.child;
     if (!child) return;
-    const done = once(child, 'close').catch(() => undefined);
+    const done = once(child, 'close').then(() => undefined, () => undefined);
     const escalation = setTimeout(() => child.kill('SIGKILL'), 5000);
     child.stdin.end();
     child.kill();

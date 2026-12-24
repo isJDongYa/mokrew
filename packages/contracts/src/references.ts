@@ -56,7 +56,7 @@ function pdfReferenceAddress(value: unknown): Record<string, unknown> {
   return Object.fromEntries(pdfAddressFields.flatMap<[string, unknown]>(key => {
     const field = address[key];
     if (typeof field === 'string' && field.length <= 8192 || typeof field === 'number' && Number.isSafeInteger(field)) return [[key, field]];
-    if (key === 'objectRef' && Array.isArray(field) && field.length === 2 && field.every(Number.isSafeInteger)) return [[key, field]];
+    if (key === 'objectRef' && isList(field) && field.length === 2 && field.every(Number.isSafeInteger)) return [[key, field]];
     return [];
   }));
 }

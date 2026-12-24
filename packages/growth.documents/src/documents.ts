@@ -2263,8 +2263,8 @@ export class Documents {
     if (engine) {
       const recent = this.wordMovements.get(engine) ?? [];
       const steps = receipt?.positionChanges;
-      if (recent.at(-1)?.base !== entry.revision - 1 || !Array.isArray(steps) || steps.length > 2048) recent.length = 0;
-      if (Array.isArray(steps) && steps.length <= 2048) {
+      if (recent.at(-1)?.base !== entry.revision - 1 || !isList(steps) || steps.length > 2048) recent.length = 0;
+      if (isList(steps) && steps.length <= 2048) {
         recent.push({base:entry.revision, steps});
         while (recent.length > 32 || recent.reduce((sum,row)=>sum+row.steps.length,0) > 2048) recent.shift();
       }

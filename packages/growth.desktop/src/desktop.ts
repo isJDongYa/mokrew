@@ -570,7 +570,7 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
             [parseFloat(sheet.style.width), parseFloat(sheet.style.minHeight)])
         `);
         const validSizes = list((row: unknown): row is [number, number] =>
-          Array.isArray(row) && row.length === 2 && row.every(finite));
+          isList(row) && row.length === 2 && row.every(finite));
         if (!validSizes(sizes)) throw new Error('The slide print preview has invalid paper sizes.');
         const paper = sizes[0];
         if (!paper || !paper.every(side => Number.isFinite(side) && side > 0)

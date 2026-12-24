@@ -1,5 +1,5 @@
 import { readCleanup, readAppearance, readRedactions } from './pdf-responses.js';
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { safeFilename, downloadFile } from '@mokrew/workbench/ui/download';
 import { decodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { showPdfRedactionPreview, showPdfRedactedCopy, rememberPdfRedactedCopy } from './office-pdf-redaction.js';
@@ -42,7 +42,7 @@ export function createPdfCopies(host: CopyHost) {
       if (coverage.verified !== true) throw new Error(local(['未能核实清理副本', 'Could not verify the cleaned copy']));
       copy.download(filename, text(result.base64));
       const counts = [coverage.checked, coverage.handled, coverage.retained, coverage.uncovered]
-        .map(values => Array.isArray(values) ? values.length : 0);
+        .map(values => isList(values) ? values.length : 0);
       app.alert(local([
         `副本已重开核实。已检查 ${counts[0]} 类，处理 ${counts[1]} 类，保留 ${counts[2]} 类，范围外 ${counts[3]} 类。`,
         `Reopened the copy. Checked ${counts[0]} categories, processed ${counts[1]}, retained ${counts[2]}, outside scope ${counts[3]}.`,

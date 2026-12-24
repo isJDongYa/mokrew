@@ -9,8 +9,10 @@ export const text = (value: unknown): value is string => typeof value === 'strin
 export const optionalText = (value: unknown) => value === undefined || text(value);
 export const flag = (value: unknown): value is boolean => typeof value === 'boolean';
 export const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+// Shared with the sandboxed preload, which cannot import the host runtime.
+export const isList = (value: unknown): value is unknown[] => Array.isArray(value);
 export function list<T>(check: Guard<T>): Guard<T[]> {
-  return (value): value is T[] => Array.isArray(value) && value.every(check);
+  return (value): value is T[] => isList(value) && value.every(check);
 }
 
 export function position(value: unknown): value is WordTabPosition {

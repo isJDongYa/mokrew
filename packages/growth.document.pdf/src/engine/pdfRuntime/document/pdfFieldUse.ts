@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import {pdfNameValue} from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 
 export type PdfMemberFamily = 'projection'|'transition'|'border'|'effect'|'calibration'|'floatingWindow'|
@@ -33,7 +34,7 @@ export function usesPdfMember(family:PdfMemberFamily,key:string,get:Reader) {
         case 'modelView':return key!=='O'||(get('MS')!=null && get('P')!=null);
         case 'players':{
             const required=get('MU');
-            return key!=='A'||!Array.isArray(required)||!required.length;
+            return key!=='A'||!isList(required)||!required.length;
         }
         case 'collectionSplit':return key!=='Position'||name('Direction')!=='N';
         case 'paperCode':return !['nCodeWordRow','nCodeWordCol'].includes(key)||name('Symbology')==='PDF417';

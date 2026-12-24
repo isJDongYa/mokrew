@@ -123,7 +123,7 @@ function ruledTable(page:number,content:Fields,paper:Fields,blocks:Fields[],repo
   for (const block of blocks){
     const parts=list(block.parts);
     if (!parts.length)return [];
-    const rects=parts.map(p=>p.rect).filter((r):r is number[]=>Array.isArray(r)&&r.length===4&&r.every(Number.isFinite));
+    const rects=parts.map(p=>p.rect).filter((r):r is number[]=>isList(r)&&r.length===4&&r.every(Number.isFinite));
     if (rects.length!==parts.length)return [];
     let xMin=Infinity,xMax=-Infinity,yMin=Infinity,yMax=-Infinity;
     for (const rect of rects){

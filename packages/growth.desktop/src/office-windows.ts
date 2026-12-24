@@ -1,5 +1,5 @@
 import type { OfficeWindow, WordTabPosition } from '@mokrew/contracts/desktop-bridge';
-import { documentTab, finite, optionalText, position as validPosition, record } from './values.js';
+import { isList, documentTab, finite, optionalText, position as validPosition, record } from './values.js';
 import {BrowserWindow,ipcMain,screen,type IpcMainInvokeEvent} from 'electron';
 import {randomUUID} from 'node:crypto';
 import { documentFormat } from '@mokrew/contracts/file-format';
@@ -135,7 +135,7 @@ export function installOfficeWindows(primary:BrowserWindow,authorize:(event:IpcM
     if(action==='bind'){
       if (!record(arg) || !optionalText(arg.active)) throw Error('无效的文稿窗口。');
       const {active,tabs}=arg;
-      if(!Array.isArray(tabs)||!tabs.every(wordTab)||active&&!tabs.some(t=>t.resource===active))
+      if(!isList(tabs)||!tabs.every(wordTab)||active&&!tabs.some(t=>t.resource===active))
         throw Error('无效的文稿窗口。');
       documents.set(owner,{active,tabs});
       if(active&&children.get(owner)?.tab.resource===active)opening.get(owner)?.ready();

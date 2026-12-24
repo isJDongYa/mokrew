@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import {randomUUID} from 'node:crypto';
 import {record} from '@mokrew/contracts/schema';
 import type {DocumentAsset,DocumentEngine,OpenDocument} from '@mokrew/contracts/document-engine';
@@ -6,7 +6,7 @@ import type {DocumentAsset,DocumentEngine,OpenDocument} from '@mokrew/contracts/
 type PageSize = { width:number; height:number };
 type Bounds = { x:number; y:number; width:number; height:number };
 const fields=(value:unknown):Record<string,unknown>=>record(value,'Office conversion projection');
-const list=(value:unknown)=>Array.isArray(value)?value.map(fields):[];
+const list=(value:unknown)=>isList(value)?value.map(fields):[];
 const size=(input:unknown):PageSize=>{
   const value=fields(input);
   if(typeof value.width!=='number' || !Number.isFinite(value.width) || value.width<=0

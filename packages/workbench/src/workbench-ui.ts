@@ -709,6 +709,10 @@ export const paletteCommands = {
   workspace: ['select'],
   model: ['select'],
 } as const;
+function commandOptions(group: string): readonly string[] {
+  const commands: Readonly<Record<string, readonly string[]>> = paletteCommands;
+  return Object.hasOwn(commands, group) ? commands[group] ?? [] : [];
+}
 function argumentList(group: string, verb: string, surface: WorkbenchActions): { value: string; label: string }[] {
   const state = surface.snapshot();
   const language = surface.language();
@@ -716,7 +720,7 @@ function argumentList(group: string, verb: string, surface: WorkbenchActions): {
   if (group === 'session' && verb === 'open') return state.sessions.filter(session => !session.archive).map(session => ({
     value: session.id, label: session.name + ' · ' + (state.workspaces.find(item => item.id === session.workspaceId)?.name ?? '') + ' · ' + session.id,
   }));
-  if (group === 'dock' && verb === 'split') return ['left', 'right', 'up', 'down'].map(value => ({ value, label: say(language, value as Label) }));
+  if (group === 'dock' && verb === 'split') return (['left', 'right', 'up', 'down'] as const).map(value => ({ value, label: say(language, value) }));
   if (group === 'workspace' && verb === 'select') return state.workspaces.map(item => ({ value: item.id, label: item.name + ' · ' + item.id }));
   if (group === 'model' && verb === 'select') {
     const provider = state.providers.find(item => item.id === selectedProviderId(state));
@@ -736,8 +740,7 @@ export function paletteCandidates(input: string, surface: WorkbenchActions): Can
       value, label: value, insert: value + ' ', more: true,
     }));
   }
-  const declared = paletteCommands[group as keyof typeof paletteCommands];
-  const options = Array.isArray(declared) ? declared as readonly string[] : [];
+  const options = commandOptions(group);
   if (!verb || !args.length && !endsSpace) {
     return options.filter(option => option.startsWith(verb)).map(option => ({
       value: option, label: option, insert: group + ' ' + option + (hasArgument(group, option) ? ' ' : ''),
@@ -751,9 +754,8 @@ export function paletteCandidates(input: string, surface: WorkbenchActions): Can
 
 export async function runPalette(input: string, surface: WorkbenchActions): Promise<string[] | undefined> {
   const [group = '', verb = '', ...args] = tokens(input);
-  const options = paletteCommands[group as keyof typeof paletteCommands] as readonly string[] | undefined;
   const error = (key: Label) => new Error(say(surface.language(), key));
-  if (!Array.isArray(options) || !options.includes(verb)) throw error('unknownCommand');
+  if (!commandOptions(group).includes(verb)) throw error('unknownCommand');
   const argument = args.join(' ');
   if (hasArgument(group, verb) && !argument) throw error('commandArgumentRequired');
   if (!hasArgument(group, verb) && args.length) throw error('commandArgumentInvalid');

@@ -1,4 +1,4 @@
-import { itemAt, object } from '@mokrew/contracts/field-values';
+import { isList, itemAt, object } from '@mokrew/contracts/field-values';
 import { samplePdfModelTimeline } from './pdfModelTimeline.js';
 import type { PdfModelAnimation } from './pdfModelTimeline.js';
 
@@ -7,7 +7,7 @@ type Accessor = {count:number; read:(row:number,axis?:number)=>number};
 type Property = 'translation'|'rotation'|'scale';
 type Sampler = { times:number[]; values:Accessor; components:number; property:Property; interpolation:string };
 
-const array=(value:unknown):unknown[]=>Array.isArray(value)?value:[];
+const array=(value:unknown):unknown[]=>isList(value)?value:[];
 const index=(value:unknown)=>typeof value==='number' && Number.isSafeInteger(value) && value>=0?value:-1;
 
 function quaternion(values:number[]):number[] {

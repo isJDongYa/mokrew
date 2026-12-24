@@ -1,4 +1,4 @@
-import { isObject } from '@mokrew/contracts/field-values';
+import { isList, isObject } from '@mokrew/contracts/field-values';
 import { isMatrix } from '@mokrew/contracts/pdf-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { pdfHitClips } from './pdf-path-hit.js';
@@ -20,7 +20,7 @@ export type PdfObjectPick = {
 function record(value: unknown): Fields {
   return isObject(value) ? value : {};
 }
-const list = (value: unknown) => Array.isArray(value) ? value.map(record) : [];
+const list = (value: unknown) => isList(value) ? value.map(record) : [];
 const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : 0;
 
 function transform(value: unknown): Matrix | undefined {

@@ -1,3 +1,4 @@
+import { isObject, isList } from '@mokrew/contracts/field-values';
 import { appearancePatch } from '@mokrew/contracts/appearance';
 import type { CredentialEnvironment } from '@mokrew/contracts/environment';
 import { browserSearchEngine } from '@mokrew/contracts/browser-search';
@@ -9,7 +10,7 @@ import { optionalString, record, string } from '@mokrew/contracts/schema';
 import type { Operations } from '@mokrew/contracts/operations';
 
 export function publicSettings(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(publicSettings);
+  if (isList(value)) return value.map(publicSettings);
   if (!value || typeof value !== 'object') return value;
   const fields = record(value);
   if ('credentialRef' in fields) return { hasCredential: true };
@@ -27,7 +28,7 @@ export class Settings {
   get(scope: string, key?: string): unknown {
     const id = this.scope(scope);
     const current = this.store.read().settings[id];
-    const values = current && typeof current === 'object' && !Array.isArray(current) ? record(current) : {};
+    const values = isObject(current) ? current : {};
     const effective = id === 'runtime'
       ? { ...values, contextWindowLimit: contextWindowLimit(values.contextWindowLimit),
         browserSearchEngine: browserSearchEngine(values.browserSearchEngine), mcp: this.mcp.list() }
@@ -35,12 +36,20 @@ export class Settings {
     return publicSettings(key === undefined ? effective : effective[key]) ?? null;
   }
 
+  private protectNested(value: unknown): void {
+    if (isList(value)) {
+      for (const item of value) this.protectNested(item);
+    } else if (isObject(value)) {
+      this.protect(value);
+    }
+  }
+
   protect(values: Record<string, unknown>): Record<string, unknown> {
     for (const [key, value] of Object.entries(values)) {
       if (/(password|secret|token|credential|api.?key)$/i.test(key) && typeof value === 'string') {
         values[key] = { credentialRef: this.credentials.put(value) };
-      } else if (value && typeof value === 'object') {
-        this.protect(value as Record<string, unknown>);
+      } else {
+        this.protectNested(value);
       }
     }
     return values;

@@ -1,4 +1,4 @@
-import { isObject } from '@mokrew/contracts/field-values';
+import { isList, isObject } from '@mokrew/contracts/field-values';
 // Document AST values carried over from the Studio engine.
 
 export const DOCUMENT_DIRTY_STATES = Object.freeze(['clean', 'modified', 'created', 'deleted']);
@@ -33,7 +33,7 @@ export function createNodeMeta(value: unknown) {
   if (!DOCUMENT_DIRTY_STATES.includes(dirtyState)) {
     throw new TypeError(`unsupported dirty state: ${dirtyState}`);
   }
-  if (!Array.isArray(extensionSlots)) throw new TypeError('extensionSlots must be an array');
+  if (!isList(extensionSlots)) throw new TypeError('extensionSlots must be an array');
   return Object.freeze({
     nodeId: requireText(record.nodeId, 'nodeId'),
     ...(record.sourceAnchor === undefined
