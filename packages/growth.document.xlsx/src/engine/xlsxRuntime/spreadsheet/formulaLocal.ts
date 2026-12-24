@@ -178,16 +178,18 @@ function substitute(source:string,from:string[],to:string[],instance:number|unde
 
 export function localCall(name:string,args:(Value|undefined)[],api:Runtime):Value {
   const {scalar,toText,toNumber,error,number,text,array}=api;
-  const [min,max]=bounds[name]!;
+  const limits=bounds[name];
   const invalid=()=>error('#VALUE!');
+  if (!limits) return invalid();
+  const [min,max]=limits;
   if (args.length<min||args.length>max) return invalid();
   const arg=(i:number)=>args[i] ? scalar(args[i]) : undefined;
-  const num=(i:number,fallback=NaN)=>arg(i)?toNumber(arg(i)!)??NaN:fallback;
-  const str=(i:number)=>arg(i)?toText(arg(i)!):'';
+  const num=(i:number,fallback=NaN)=>{const value=arg(i);return value ? toNumber(value)??NaN : fallback};
+  const str=(i:number)=>{const value=arg(i);return value ? toText(value) : ''};
   const grid=(i:number)=>args[i]?valueRows(args[i]):[];
   const rows=grid(0);
   const width=rows[0]?.length??0;
-  if (name==='BOOKNAME') return api.documentPath ? text(api.documentPath.split(/[\\/]/u).at(-1)!) : error('#N/A');
+  if (name==='BOOKNAME') return api.documentPath ? text(api.documentPath.split(/[\\/]/u).at(-1)??'') : error('#N/A');
   if (name==='SHEETSNAME') {
     if (!api.sheetNames?.length) return invalid();
     if (args[2]) return error('#N/A');
@@ -206,7 +208,8 @@ export function localCall(name:string,args:(Value|undefined)[],api:Runtime):Valu
         const output=stringify(v);
         return output.length>32767 ? invalid() : text(output);
       };
-      return args[0]?.kind==='array' ? array(rows.map(row=>row.map(convert))) : convert(arg(0)!);
+      const first=arg(0);
+      return args[0]?.kind==='array' ? array(rows.map(row=>row.map(convert))) : first ? convert(first) : invalid();
     }
     let output=mode?'{':'';
     for (const [i,row] of rows.entries()) {

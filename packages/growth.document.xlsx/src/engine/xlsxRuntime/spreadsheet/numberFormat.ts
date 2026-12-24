@@ -266,8 +266,8 @@ function parseNumberFormatSection(source: string, index: number) {
 
 function bracketToken(raw: string, content: string) {
     const conditional = /^(<=|>=|<>|=|<|>)(-?(?:\d+(?:\.\d*)?|\.\d+)(?:E[+-]?\d+)?)$/iu.exec(content);
-    if (conditional)
-        return token('condition', raw, { operator: conditional[1]!, value: Number(conditional[2]) });
+    if (conditional?.[1])
+        return token('condition', raw, { operator: conditional[1], value: Number(conditional[2]) });
     if (/^(?:black|blue|cyan|green|magenta|red|white|yellow|color *\d+)$/iu.test(content))
         return token('color', raw, { name: content });
     if (/^[hms]+$/iu.test(content))
@@ -276,8 +276,8 @@ function bracketToken(raw: string, content: string) {
         // [MS-XLSX] §2.5.4 uses a full culture tag in place of LCID.
         // The last component of "de-DE" also looks like a hex number.
         const tagged = /^\$(.*?)-((?:[a-z]{2,8}|[ix])(?:-[a-z0-9]{1,8})*(?:,[0-9a-f]{1,4})?)$/iu.exec(content);
-        if (tagged && !/^[0-9a-f]{3,}$/iu.test(tagged[2]!))
-            return token('locale', raw, { currency: tagged[1]!, localeId: tagged[2] });
+        if (tagged?.[2] && tagged[1]!==undefined && !/^[0-9a-f]{3,}$/iu.test(tagged[2]))
+            return token('locale', raw, { currency: tagged[1], localeId: tagged[2] });
         const separator = content.lastIndexOf('-');
         if (separator < 0 && content.length > 1)
             return token('locale', raw, { currency: content.slice(1), localeId: undefined });
@@ -488,7 +488,7 @@ function formatFraction(value: number, tokens: readonly FormatToken[]) {
     const fixed = /^([1-9]\d*)/u.exec(tail.map(t => t.raw).join(''))?.[0];
     const denominatorToken = tail[0]?.kind === 'placeholder' ? tail[0] : undefined;
     if (!fixed && !denominatorToken) return;
-    const denominatorSize = fixed ? Number(fixed) : Math.min(1_000_000, 10 ** denominatorToken!.raw.length - 1);
+    const denominatorSize = denominatorToken ? Math.min(1_000_000, 10 ** denominatorToken.raw.length - 1) : Number(fixed);
     if (!Number.isSafeInteger(denominatorSize)) return;
     const suffix = fixed ? tail.map(tokenText).join('').slice(fixed.length) : tail.slice(1).map(tokenText).join('');
     let whole = mixed ? Math.floor(value) : 0;
@@ -502,7 +502,7 @@ function formatFraction(value: number, tokens: readonly FormatToken[]) {
     const showWhole = mixed && (whole > 0 || integer.required);
     if (!numerator && mixed && !numeratorToken.required) return prefix + whole + suffix;
     const top = String(numerator).padStart(numeratorToken.required, '0').padStart(numeratorToken.raw.replaceAll('#', '').length, ' ');
-    const bottom = fixed ?? String(denominator).padStart(denominatorToken!.required, '0').padEnd(denominatorToken!.raw.replaceAll('#', '').length, ' ');
+    const bottom = denominatorToken ? String(denominator).padStart(denominatorToken.required, '0').padEnd(denominatorToken.raw.replaceAll('#', '').length, ' ') : fixed;
     return prefix + (showWhole ? whole + gap.value : '') + top + '/' + bottom + suffix;
 }
 

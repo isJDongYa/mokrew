@@ -191,9 +191,10 @@ export function cleanupUnusedXlsxDynamicArrayMetadata(entries: Map<string, Uint8
     return true;
 }
 function unexpectedDynamicContent(element: OoxmlXmlElement | undefined, attributes: string[]) {
-    return element!.attributes.some(({ name }) => name.namespaceUri !== OOXML_NAMESPACE.xmlns &&
+    if (!element) return true;
+    return element.attributes.some(({ name }) => name.namespaceUri !== OOXML_NAMESPACE.xmlns &&
         (name.namespaceUri || !attributes.includes(name.localName))) ||
-        element!.children.some(n => (n.kind === 'text' || n.kind === 'cdata') && n.value.trim());
+        element.children.some(n => (n.kind === 'text' || n.kind === 'cdata') && n.value.trim());
 }
 function parseDynamicArrayRecord(block: OoxmlXmlElement, index: number, spreadsheetNamespace: string): Readonly<{ enabled: boolean; collapsed: boolean }> {
     const lists = childOoxmlElements(block, spreadsheetNamespace, 'extLst');
@@ -213,8 +214,8 @@ function parseDynamicArrayRecord(block: OoxmlXmlElement, index: number, spreadsh
     const properties = childOoxmlElements(itemAt(matching, 0), XLSX_DYNAMIC_ARRAY_NAMESPACE, 'dynamicArrayProperties');
     if (properties.length !== 1)
         throw new Error(`XLSX XLDAPR metadata block ${index} must contain dynamicArrayProperties`);
-    const [element] = properties;
-    const extensions = childOoxmlElements(element!);
+    const element = itemAt(properties,0);
+    const extensions = childOoxmlElements(element);
     if (childOoxmlElements(itemAt(matching, 0)).length !== 1 ||
         unexpectedDynamicContent(element, ['fDynamic', 'fCollapsed']) ||
         extensions.length > 1 || extensions.some(list => list.name.namespaceUri !== XLSX_DYNAMIC_ARRAY_NAMESPACE ||
@@ -241,7 +242,8 @@ export function writeXlsxDynamicArrayUris(entries: OoxmlArchiveEntries, namespac
     if (!entries.has(path)) return; // a later edit removed the last array
     const document = readXlsxPartTree(entries, path);
     const root = document.children.find(node => node.kind === 'element');
-    const future = childOoxmlElements(root!, namespace, 'futureMetadata')
+    if (!root) return;
+    const future = childOoxmlElements(root, namespace, 'futureMetadata')
         .find(element => getOoxmlAttribute(element, undefined, 'name') === XLSX_DYNAMIC_ARRAY_METADATA_NAME);
     if (!future) return;
     const blocks = childOoxmlElements(future, namespace, 'bk');

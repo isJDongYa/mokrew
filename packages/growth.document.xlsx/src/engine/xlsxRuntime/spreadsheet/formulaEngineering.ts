@@ -239,5 +239,7 @@ export function evaluateXlsxEngineering(name: string, values: Scalar[]): number 
     const right = parseComplex(second);
     if (!right) return '#NUM!';
     if (left.suffix && right.suffix && left.suffix !== right.suffix) return '#VALUE!';
-    return formatComplex(binaryComplex.get(name)!(left.coordinates, right.coordinates), left.suffix ?? right.suffix);
+    const operation=binaryComplex.get(name);
+    if (!operation) return '#VALUE!';
+    return formatComplex(operation(left.coordinates, right.coordinates), left.suffix ?? right.suffix);
 }

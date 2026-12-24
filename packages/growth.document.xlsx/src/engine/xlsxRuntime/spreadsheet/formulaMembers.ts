@@ -52,7 +52,7 @@ function inspectFields(name:string, target:Value, args:Value[], api:Runtime):Val
   if (!target.fields) return error('#VALUE!');
   if (!target.fields.size) return error('#FIELD!');
   const selected=args.length?args.flatMap(arg=>rows(arg).flat()):
-    [...target.fieldNames!.values()].sort((a,b)=>a.localeCompare(b,'und',{sensitivity:'accent'})).map(text);
+    [...target.fieldNames?.values() ?? target.fields.keys()].sort((a,b)=>a.localeCompare(b,'und',{sensitivity:'accent'})).map(text);
   if (selected.length*(name==='GETFIELDS'?2:1)>api.maximumCells) return error('#CALC!');
   const result:Value[][]=[];
   for(const key of selected) {
@@ -80,7 +80,7 @@ function applyMember(name:string,target:Value,args:Value[],api:Runtime):Value {
     case 'GETFIELDS':
     case 'GETFIELDNAMES':
     case 'GETFIELDVALUES':return inspectFields(name,target,args,api);
-    case 'HASFIELD':return target.fields ? api.boolean(target.fields.has(toText(first!).toLowerCase())) : error('#VALUE!');
+    case 'HASFIELD':return first && target.fields ? api.boolean(target.fields.has(toText(first).toLowerCase())) : error('#VALUE!');
     case 'SETFIELDS':return setFields(target,args,api);
     case 'REMOVEFIELDS':{
       if (!target.fields) return target;
@@ -98,7 +98,7 @@ function applyMember(name:string,target:Value,args:Value[],api:Runtime):Value {
       return {...target,fields,fieldNames};
     }
     case 'SETENTITYTEXT':
-      return target.kind==='entity' && !target.linked ? {...target,value:toText(first!)} : error('#VALUE!');
+      return first && target.kind==='entity' && !target.linked ? {...target,value:toText(first)} : error('#VALUE!');
     case 'SETICON':{
       if (!first || first.kind==='blank') {
         const {iconIndex:removed,...value}=target;
@@ -109,7 +109,7 @@ function applyMember(name:string,target:Value,args:Value[],api:Runtime):Value {
       return {...target,iconIndex:id<1||id>550?1:id};
     }
     case 'SETNUMBERFORMAT':return api.withPreferredFormat(target,first);
-    case 'FIELDVALUE':return target.fields?.get(toText(first!).toLowerCase())??error('#FIELD!');
+    case 'FIELDVALUE':return first ? target.fields?.get(toText(first).toLowerCase())??error('#FIELD!') : error('#VALUE!');
     default:return error('#VALUE!');
   }
 }

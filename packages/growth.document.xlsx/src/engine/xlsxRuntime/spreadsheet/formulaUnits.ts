@@ -23,7 +23,8 @@ register('length', [['m', 1, true], ['ang', 1e-10, true], ['ft', .3048], ['in', 
 // The prefix applies to the length, before squaring/cubing. Volume scales
 // are in litres so existing liquid measures can use the same conversions.
 for (const name of ['m','ang','ft','in','ly','mi','Nmi','Pica','Picapt','yd']) {
-  const length = units.get(name)!;
+  const length = units.get(name);
+  if (!length) throw new Error('XLSX unit table is missing a base length');
   register('area', [[name + '2 ' + name + '^2', length.scale ** 2, length.metric]], 2);
   register('volume', [[name + '3 ' + name + '^3', 1000 * length.scale ** 3, length.metric]], 3);
 }

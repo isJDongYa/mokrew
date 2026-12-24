@@ -36,10 +36,10 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
     const [rows,cols] = dimensions.map(value => value === undefined ? 0 : Math.trunc(value));
     const start = arg(2,1);
     const step = arg(3,1);
-    if (start === undefined || step === undefined || rows! <= 0 || cols! <= 0) return api.error('#VALUE!');
-    if (rows! * cols! > api.maximumCells) return api.error('#SPILL!');
-    return api.array(Array.from({length:rows!}, (_,row) => Array.from({length:cols!}, (_,col) => {
-      const value = start + (row * cols! + col) * step;
+    if (rows === undefined || cols === undefined || start === undefined || step === undefined || rows <= 0 || cols <= 0) return api.error('#VALUE!');
+    if (rows * cols > api.maximumCells) return api.error('#SPILL!');
+    return api.array(Array.from({length:rows}, (_,row) => Array.from({length:cols}, (_,col) => {
+      const value = start + (row * cols + col) * step;
       return Number.isFinite(value) ? api.number(value) : api.error('#NUM!');
     })));
   }
@@ -96,7 +96,8 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
   if (name === 'TOCOL' || name === 'TOROW') {
     const ignore = arg(1,0);
     if (ignore === undefined || !Number.isInteger(ignore) || ignore<0 || ignore>3) return api.error('#VALUE!');
-    const list = (optional(2) && api.boolean(optional(2)!) ? transpose(values) : values).flat()
+    const byColumn=optional(2);
+    const list = (byColumn && api.boolean(byColumn) ? transpose(values) : values).flat()
       .filter(item=>!(item.kind==='blank' && (ignore&1) || item.kind==='error' && (ignore&2)));
     if (!list.length) return api.error('#CALC!');
     return api.array(name==='TOCOL' ? list.map(v=>[v]) : [list]);
@@ -157,8 +158,8 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
   if (name === 'SORT') {
     const id = arg(1,1);
     const order = arg(2,1);
-    if (!Number.isInteger(id) || id! < 1 || id! > (byColumn ? rows : cols) || (order !== 1 && order !== -1)) return api.error('#VALUE!');
-    return finish(entries.slice().sort((a,b) => compareSort(itemAt(a, id! - 1),itemAt(b, id! - 1),order)));
+    if (id===undefined || !Number.isInteger(id) || id < 1 || id > (byColumn ? rows : cols) || (order !== 1 && order !== -1)) return api.error('#VALUE!');
+    return finish(entries.slice().sort((a,b) => compareSort(itemAt(a, id - 1),itemAt(b, id - 1),order)));
   }
   const uniqueArgument = optional(2);
   if (uniqueArgument?.kind === 'error') return uniqueArgument;

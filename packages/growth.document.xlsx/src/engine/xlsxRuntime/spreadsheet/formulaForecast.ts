@@ -136,7 +136,7 @@ export function forecastSeries(input:ForecastInput):number|string {
   const axis=calendar?.indexes??ordered;
   let step=Infinity;
   for(let i=1;i<ordered.length;i++)step=Math.min(step,itemAt(axis, i)-itemAt(axis, i-1));
-  const length=Math.round((axis.at(-1)!-itemAt(axis, 0))/step)+1;
+  const length=Math.round((itemAt(axis,axis.length-1)-itemAt(axis, 0))/step)+1;
   if(!Number.isFinite(length)||length>100000||ordered.length<length*0.7)return '#NUM!';
   const grid:number[]=[],interpolated:string[]=[];
   if(report)Object.assign(report,{start:axis[0],step,stepUnit:calendar?'month':'timeline',points:length,
@@ -145,7 +145,9 @@ export function forecastSeries(input:ForecastInput):number|string {
     if((grid.length&1023)===0)signal?.throwIfAborted();
     const slot=(itemAt(axis, index)-itemAt(axis, 0))/step, at=Math.round(slot);
     if(Math.abs(slot-at)>1e-6)return '#NUM!';
-    const end=aggregate(groups.get(t)!,aggregation), last=grid.at(-1)??end;
+    const group=groups.get(t);
+    if(!group)return '#NUM!';
+    const end=aggregate(group,aggregation), last=grid.at(-1)??end;
     const start=grid.length-1;
     while(grid.length<at){
       const v=fill?last+(end-last)*(grid.length-start)/(at-start):0;
@@ -194,7 +196,9 @@ export function forecastSeries(input:ForecastInput):number|string {
     }))/errors.length;
     return [0,alpha,beta,gamma,scale?mae/scale:0,smape,mae,rmse][input.metric]??'#NUM!';
   }
-  const h=((calendar?.target??input.target)!-axis.at(-1)!)/step;
+  const target=calendar?.target??input.target;
+  if(target===undefined)return '#NUM!';
+  const h=(target-itemAt(axis,axis.length-1))/step;
   if(report)report.horizon=h;
   if(!(h>=0))return '#NUM!';
   if(input.level!==undefined){

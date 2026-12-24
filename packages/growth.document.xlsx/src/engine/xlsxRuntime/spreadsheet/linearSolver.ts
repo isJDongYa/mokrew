@@ -16,7 +16,8 @@ export function solveLinearProblem(problem: LinearProblem): Solution {
   let best: Extract<Solution, { status: 'optimal' }> | undefined;
   const budget = { work: 12_000_000 };
   for (let visited = 0; nodes.length && visited < 256 && budget.work > 0; visited++) {
-    const branch = nodes.pop()!;
+    const branch = nodes.pop();
+    if (!branch) break;
     const relaxation = simplex(normalizedObjective, branch.map(bound => ({ ...bound, terms: normalize(bound.terms) })), budget);
     if (relaxation.status === 'infeasible') continue;
     if (relaxation.status !== 'optimal') {

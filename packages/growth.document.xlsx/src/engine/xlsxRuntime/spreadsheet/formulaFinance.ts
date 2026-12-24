@@ -77,7 +77,7 @@ export function solveFinanceRate(equation: (logarithm: number) => number, guess:
         const residual=Number.isFinite(result) && result>-1 ? Math.abs(equation(Math.log1p(result))) : undefined;
         const valid=residual!==undefined&&Number.isFinite(residual)&&residual<=2e-13;
         observe?.({name,method,iterations:stepCount,status:valid?'converged':'not-converged',
-            ...(Number.isFinite(residual)?{normalizedResidual:residual!}:{})});
+            ...(residual !== undefined && Number.isFinite(residual)?{normalizedResidual:residual}:{})});
         return valid?result:'#NUM!';
     };
     if (!Number.isFinite(guess) || guess <= -1) return finish('invalid-guess');

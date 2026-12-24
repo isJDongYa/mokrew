@@ -219,16 +219,17 @@ function movedSheetSpan(referenceSheet: string, token: string, endpoints: Decora
 }
 function movedA1Areas(endpoints: DecoratedA1Reference[], move: Move, previousPrefix: string, nextPrefix: string) {
     const [first,last] = endpoints;
+    if (!first) throw new Error('Missing XLSX range endpoint');
     const end = last ?? first;
-    const top = Math.min(first!.row,end!.row), bottom = Math.max(first!.row,end!.row);
-    const left = Math.min(first!.column,end!.column), right = Math.max(first!.column,end!.column);
+    const top = Math.min(first.row,end.row), bottom = Math.max(first.row,end.row);
+    const left = Math.min(first.column,end.column), right = Math.max(first.column,end.column);
     const movedTop = Math.max(top,move.source.start.row), movedBottom = Math.min(bottom,move.source.end.row);
     const movedLeft = Math.max(left,move.source.start.column), movedRight = Math.min(right,move.source.end.column);
-    const format = (point: DecoratedA1Reference,row: number,column: number | undefined) => formatDecoratedA1Reference({...point,column: column!},'row',row);
-    const area = (prefix: string,r1: number,c1?: number,r2?: number,c2?: number) => prefix+format(first!,r1,c1)+(last ? ':'+format(end!,r2!,c2) : '');
-    if (movedTop>movedBottom || movedLeft>movedRight) return area(previousPrefix,first!.row,first!.column,end!.row,end!.column);
+    const format = (point: DecoratedA1Reference,row: number,column: number) => formatDecoratedA1Reference({...point,column: column},'row',row);
+    const area = (prefix: string,r1: number,c1: number,r2: number,c2: number) => prefix+format(first,r1,c1)+(last ? ':'+format(end,r2,c2) : '');
+    if (movedTop>movedBottom || movedLeft>movedRight) return area(previousPrefix,first.row,first.column,end.row,end.column);
     if (movedTop===top && movedBottom===bottom && movedLeft===left && movedRight===right) {
-        return area(nextPrefix,first!.row+move.rowDelta,first!.column+move.columnDelta,end!.row+move.rowDelta,end!.column+move.columnDelta);
+        return area(nextPrefix,first.row+move.rowDelta,first.column+move.columnDelta,end.row+move.rowDelta,end.column+move.columnDelta);
     }
     const movedRange:[number, number, number, number] = [movedTop+move.rowDelta,movedLeft+move.columnDelta,movedBottom+move.rowDelta,movedRight+move.columnDelta];
     const pieces: string[]=[];
@@ -250,7 +251,7 @@ function movedA1Areas(endpoints: DecoratedA1Reference[], move: Move, previousPre
     pieces.push(area(nextPrefix,...movedRange));
     append(movedTop,movedRight+1,movedBottom,right);
     append(movedBottom+1,left,bottom,right);
-    if (pieces.length===1) return pieces[0];
+    if (pieces.length===1) return itemAt(pieces,0);
     return '('+pieces.join(',')+')';
 }
 function gridReferenceToken(formula: string, start: number): { readonly value: string; readonly end: number } | undefined {
@@ -285,7 +286,7 @@ function a1RangeToken(formula: string, start: number): { readonly value: string;
     return { value: formula.slice(start, second.end), end: second.end };
 }
 function rewriteGridReference(value: string, mutation: XlsxFormulaGridMutation, orthogonal: XlsxFormulaGridRewriteOptions['orthogonal'], qualifier = ''): string {
-    if (orthogonal) return rewriteBandedGridReference(value, mutation, orthogonal, qualifier)!;
+    if (orthogonal) return rewriteBandedGridReference(value, mutation, orthogonal, qualifier);
     return qualifier + rewriteWholeGridReference(value, mutation);
 }
 function rewriteBandedGridReference(value: string, mutation: XlsxFormulaGridMutation, orthogonal: NonNullable<XlsxFormulaGridRewriteOptions['orthogonal']>, qualifier: string) {
@@ -311,7 +312,7 @@ function rewriteBandedGridReference(value: string, mutation: XlsxFormulaGridMuta
     if (adjusted) append(overlapStart,overlapEnd,adjusted.start,adjusted.end);
     append(overlapEnd+1,end[opposite],first[axis],end[axis]);
     if (!parts.length) return '#REF!';
-    return parts.length === 1 ? parts[0] : '('+parts.join(',')+')';
+    return parts.length === 1 ? itemAt(parts,0) : '('+parts.join(',')+')';
 }
 function rewriteWholeGridReference(value: string, mutation: XlsxFormulaGridMutation) {
     if (/^\$?[A-Z]{1,3}:\$?[A-Z]{1,3}$/iu.test(value)) {
@@ -353,15 +354,17 @@ function rewriteWholeGridReference(value: string, mutation: XlsxFormulaGridMutat
     return `${formatDecoratedA1Reference(first, mutation.axis, interval.start)}:${formatDecoratedA1Reference(second, mutation.axis, interval.end)}`;
 }
 function parseWholeColumn(value: string): { readonly coordinate: number; readonly absolute: boolean } {
-    const match = /^(\$?)([A-Z]{1,3})$/iu.exec(value)!;
+    const match = /^(\$?)([A-Z]{1,3})$/iu.exec(value);
+    if (!match) throw new Error('Malformed XLSX cell reference');
     return { coordinate: parseXlsxCellReference(`${match[2]}1`).column, absolute: match[1] === '$' };
 }
 function formatWholeColumn(absolute: boolean, coordinate: number): string {
-    const column = /^([A-Z]+)/u.exec(formatXlsxCellReference({ column: coordinate, row: 1 }))![1];
+    const column = formatXlsxCellReference({ column: coordinate, row: 1 }).slice(0,-1);
     return `${absolute ? '$' : ''}${column}`;
 }
 function parseWholeRow(value: string): { readonly coordinate: number; readonly absolute: boolean } {
-    const match = /^(\$?)([1-9]\d*)$/u.exec(value)!;
+    const match = /^(\$?)([1-9]\d*)$/u.exec(value);
+    if (!match) throw new Error('Malformed XLSX cell reference');
     const coordinate = Number(match[2]);
     if (coordinate > 1_048_576)
         throw new RangeError(`XLSX whole-row reference is outside 1:1048576: ${value}`);
@@ -389,7 +392,8 @@ function formatDecoratedA1Reference(reference: DecoratedA1Reference, axis: 'row'
         column: axis === 'column' ? coordinate : reference.column,
         row: axis === 'row' ? coordinate : reference.row,
     });
-    const match = /^([A-Z]+)(\d+)$/u.exec(formatted)!;
+    const match = /^([A-Z]+)(\d+)$/u.exec(formatted);
+    if (!match) throw new Error('Malformed XLSX cell reference');
     return `${reference.absoluteColumn ? '$' : ''}${match[1]}${reference.absoluteRow ? '$' : ''}${match[2]}`;
 }
 function sheetQualifierMatches(value: string, targetSheetName: string | undefined): boolean {
@@ -423,13 +427,15 @@ function a1ReferenceToken(formula: string, start: number): { readonly value: str
     return { value: match[0], end };
 }
 function translateA1Reference(value: string, rowDelta: number, columnDelta: number): string {
-    const match = /^(\$?)([A-Z]{1,3})(\$?)([1-9]\d*)$/iu.exec(value)!;
+    const match = /^(\$?)([A-Z]{1,3})(\$?)([1-9]\d*)$/iu.exec(value);
+    if (!match) throw new Error('Malformed XLSX cell reference');
     const reference = parseXlsxCellReference(`${match[2]}${match[4]}`);
     const column = match[1] ? reference.column : reference.column + columnDelta;
     const row = match[3] ? reference.row : reference.row + rowDelta;
     try {
         const translated = formatXlsxCellReference({ column, row });
-        const translatedMatch = /^([A-Z]+)(\d+)$/u.exec(translated)!;
+        const translatedMatch = /^([A-Z]+)(\d+)$/u.exec(translated);
+        if (!translatedMatch) throw new Error('Malformed XLSX cell reference');
         return `${match[1]}${translatedMatch[1]}${match[3]}${translatedMatch[2]}`;
     }
     catch {
@@ -490,8 +496,8 @@ export function rewriteXlsxSheetReferences(entries: Map<string, Uint8Array>, old
         if (!partPath.endsWith('.xml') || partPath === '[Content_Types].xml')
             continue;
         const document = readXlsxPartTree(entries, partPath);
-        let changed = !partPaths && !orderChange && newName !== undefined &&
-            renameDashboardCaption(document.children.find(node=>node.kind==='element'),oldName,newName!);
+        let changed = !partPaths && !orderChange && newName !== null &&
+            renameDashboardCaption(document.children.find(node=>node.kind==='element'),oldName,newName);
         visitFormulaElements(document, (element) => {
             if (!orderChange?.move && element.name.localName==='dataRefs') changed = rewriteConsolidationSources(element,oldName,newName) || changed;
             changed = rewriteFormulaHost(element, text => rewriteXlsxFormulaSheetReference(text, oldName, newName, orderChange)) || changed;
@@ -524,7 +530,7 @@ function freezeLinkedCells(document: OoxmlXmlDocument, ns: string, removedIndex:
             });
             if (!linked) continue;
             const ref = getOoxmlAttribute(cell, '', 'r') ?? '';
-            if (protection && ['true','1'].includes(getOoxmlAttribute(protection, '', 'sheet')!))
+            if (protection && ['true','1'].includes(getOoxmlAttribute(protection, '', 'sheet')??''))
                 throw new Error('Cannot break links on a protected sheet: '+ref);
             if ((getOoxmlAttribute(formula, '', 't') ?? 'normal') !== 'normal' || getOoxmlAttribute(formula, '', 'ref'))
                 throw new Error('Cannot break an external link inside a formula group: '+ref);

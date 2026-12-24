@@ -28,7 +28,7 @@ export function visitFormulaElements(parent:{children:OoxmlXmlNode[];name?:Name;
     const node=child;
     const {namespaceUri,localName}=node.name;
     if(extension&&namespaceUri===x15Namespace&&localName==='webExtensions'&&
-      sheetNamespaces.has(parent.name!.namespaceUri)&&parent.attributes?.find(a=>!a.name.namespaceUri&&a.name.localName==='uri')?.value?.toUpperCase()===webBindingUri){
+      parent.name&&sheetNamespaces.has(parent.name.namespaceUri)&&parent.attributes?.find(a=>!a.name.namespaceUri&&a.name.localName==='uri')?.value?.toUpperCase()===webBindingUri){
       for(const binding of node.children)if(binding.kind==='element'&&binding.name.namespaceUri===x15Namespace&&
         binding.name.localName==='webExtension')for(const field of binding.children)
         if(field.kind==='element'&&field.name.namespaceUri===xm&&field.name.localName==='f')visit(field);

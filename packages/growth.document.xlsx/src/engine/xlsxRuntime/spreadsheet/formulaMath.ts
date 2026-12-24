@@ -133,11 +133,11 @@ function gcd(left: number, right: number): number {
 }
 
 function commonFactor(name: string, values: (number | undefined)[]): MathValue {
-  if (!values.length || values.some(value => value === undefined)) return '#VALUE!';
+  if (!values.length || !values.every(value => value !== undefined)) return '#VALUE!';
   let result = name === 'GCD' ? 0 : 1;
   for (const item of values) {
-    const value = Math.trunc(item!);
-    if (item! < 0 || value >= 2 ** 53) return '#NUM!';
+    const value = Math.trunc(item);
+    if (item < 0 || value >= 2 ** 53) return '#NUM!';
     result = name === 'GCD' ? gcd(result, value) : !value || !result ? 0 : result / gcd(result, value) * value;
     if (result >= 2 ** 53) return '#NUM!';
   }

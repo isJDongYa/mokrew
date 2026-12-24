@@ -23,10 +23,11 @@ function findTable(catalog: Catalog, sheets: Iterable<Sheet>, areas: readonly Ar
     const overlaps = (area: Area, top: number, left: number, bottom: number, right: number) =>
       area.sheetId === sheetId && area.top <= bottom && area.bottom >= top && area.left <= right && area.right >= left;
     const first = range.start;
+    const location = table.location;
     const hasPage = (table.location.rowPageCount ?? 0) > 0 && (table.pageFields?.length ?? 0) > 0;
     const isInside = areas.some(area => overlaps(area, first.row, first.column, range.end.row, range.end.column)
-      || hasPage && overlaps(area, Math.max(1, first.row - (table.location!.rowPageCount ?? 0) - 1), first.column,
-        first.row - 2, first.column + 2 * (table.location!.columnPageCount ?? 1) - 1));
+      || hasPage && overlaps(area, Math.max(1, first.row - (location.rowPageCount ?? 0) - 1), first.column,
+        first.row - 2, first.column + 2 * (location.columnPageCount ?? 1) - 1));
     if (isInside) return { table: { ...table, location: table.location }, sheetId, range };
   }
 }

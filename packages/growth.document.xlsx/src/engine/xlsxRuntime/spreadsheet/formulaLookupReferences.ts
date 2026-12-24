@@ -36,10 +36,11 @@ function r1c1Endpoint(value: string, cell: Cell): { type: string; text: string }
   }
   const axis = /^([RC])(\[-?\d+\]|\d+)?$/iu.exec(value);
   if (!axis) return;
-  const rows = axis[1]!.toUpperCase() === 'R';
+  if (!axis[1]) return;
+  const rows = axis[1].toUpperCase() === 'R';
   const coordinate = relativeCoordinate(axis[2] ?? '', rows ? cell.row : cell.column);
   if (!xlsxLookupCoordinate(coordinate, rows ? MAX_XLSX_ROW : MAX_XLSX_COLUMN)) return;
-  return { type: axis[1]!.toUpperCase(), text: rows ? String(coordinate) : columnName(coordinate) };
+  return { type: axis[1].toUpperCase(), text: rows ? String(coordinate) : columnName(coordinate) };
 }
 
 /** Converts a local or sheet-qualified R1C1 cell, range, column or row to A1. */

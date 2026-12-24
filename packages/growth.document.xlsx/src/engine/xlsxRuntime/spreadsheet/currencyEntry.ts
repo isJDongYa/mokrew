@@ -35,15 +35,15 @@ function readAmount(input:string,currency:string,locale:string): number|undefine
   const parts=intl.formatToParts(1234567890123.5);
   const decimal=normalize(parts.find(part=>part.type==='decimal')?.value??'.');
   const group=normalize(parts.find(part=>part.type==='group')?.value??',');
-  const [integer,fraction,...extra]=lexical.split(decimal);
+  const [integer='',fraction,...extra]=lexical.split(decimal);
   if(extra.length||fraction!==undefined&&!/^\d+$/u.test(fraction)) return;
-  const groups=integer!.split(group);
+  const groups=integer.split(group);
   if(groups.length>1) {
     const widths=parts.filter(part=>part.type==='integer').map(part=>part.value.length);
     const first=itemAt(groups, 0);
     if(!/^\d+$/u.test(first)||first.length>(widths.at(-2)??3)||groups.slice(1).some((item,index)=>
       !/^\d+$/u.test(item)||item.length!==(index===groups.length-2?(widths.at(-1)??3):(widths.at(-2)??3)))) return;
-  } else if(!/^\d*$/u.test(integer!)||!integer&&!fraction) return;
+  } else if(!/^\d*$/u.test(integer)||!integer&&!fraction) return;
   const number=Number(groups.join('')+(fraction===undefined?'':'.'+fraction));
   if(Number.isFinite(number)) return (accounting||sign==='-'||innerSign==='-')?-number:number;
 }

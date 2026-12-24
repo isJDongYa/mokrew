@@ -73,9 +73,9 @@ function valueOperand(operand: Operand, dateSystem: DateSystem, currentYear: () 
   const numeric = /^(\()?([+-])?\s*([$￥¥])?\s*([+-])?((?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(%)?\s*(\))?$/iu.exec(literal);
   if (numeric) {
     const [, left, sign, currency, afterCurrency, amount, percent, right] = numeric;
-    if (Boolean(left) !== Boolean(right) || left && (sign || afterCurrency) || sign && afterCurrency
+    if (amount===undefined || Boolean(left) !== Boolean(right) || left && (sign || afterCurrency) || sign && afterCurrency
         || afterCurrency && !currency || percent && currency) return invalid();
-    const n = Number(amount!.replaceAll(',', '')) * (left || (sign ?? afterCurrency) === '-' ? -1 : 1) / (percent ? 100 : 1);
+    const n = Number(amount.replaceAll(',', '')) * (left || (sign ?? afterCurrency) === '-' ? -1 : 1) / (percent ? 100 : 1);
     return Number.isFinite(n) ? makeNumber(n) : badNumber();
   }
   const date = parseDateText(source, dateSystem, currentYear);
@@ -124,11 +124,11 @@ function thaiAmount(digits: string): string {
 
 function baht(value: number): string {
   const rounded = roundXlsxDecimal(value, 2);
-  const [integer, cents] = new Intl.NumberFormat('en-US', { useGrouping: false, minimumFractionDigits: 2,
+  const [integer = '0', cents = '00'] = new Intl.NumberFormat('en-US', { useGrouping: false, minimumFractionDigits: 2,
     maximumFractionDigits: 2 }).format(Math.abs(rounded)).split('.');
-  const groups = integer!.match(/^\d{1,6}(?=(?:\d{6})*$)|\d{6}/gu) ?? [];
+  const groups = integer.match(/^\d{1,6}(?=(?:\d{6})*$)|\d{6}/gu) ?? [];
   const whole = groups.map(thaiAmount).join('ล้าน');
-  const satang = thaiAmount(cents!);
+  const satang = thaiAmount(cents);
   return (rounded < 0 ? 'ลบ' : '') + (Number(integer) || !satang ? (whole || thaiDigits[0]) + 'บาท' : '')
     + (satang ? satang + 'สตางค์' : 'ถ้วน');
 }
@@ -154,8 +154,8 @@ export function evaluateAdditionalXlsxText(name: string, operands: Operand[], da
   if (name === 'VALUE') return valueOperand(first, dateSystem, currentYear, locale);
   if (name === 'CLEAN') return makeText(source.replace(/[\u0000-\u001f]/gu, ''));
   if (name === 'PROPER') return makeText(source.replace(/\p{L}+/gu, word => {
-    const [initial, ...tail] = Array.from(word);
-    return initial!.toLocaleUpperCase('und') + tail.join('').toLocaleLowerCase('und');
+    const [initial = '', ...tail] = Array.from(word);
+    return initial.toLocaleUpperCase('und') + tail.join('').toLocaleLowerCase('und');
   }));
   if (name === 'CODE') {
     const index = characterSet.indexOf(source[0] ?? '');
