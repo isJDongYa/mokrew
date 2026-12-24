@@ -16,7 +16,7 @@ export function resolvePdfGraphicsStateFont(objects: Map<string, PdfIndirectObje
     const dictionary=fontReference ? resolvePdfValue(objects,fontReference) : undefined;
     if ((!fontReference || !isPdfDict(dictionary)) && !isPdfName(value)) return;
     const fontName=isPdfName(value) ? value.value : 'ExtGStateFont'+fontReference?.objectNumber;
-    return {fontReference,fontName,fontSize:size};
+    return {...(fontReference !== undefined && { fontReference }),fontName,fontSize:size};
 }
 export function applyPdfAdvancedExtGStateParameters(context: PdfAdvancedExtGStateContext): void {
     const { renderOps, state, objects, extGState } = context;

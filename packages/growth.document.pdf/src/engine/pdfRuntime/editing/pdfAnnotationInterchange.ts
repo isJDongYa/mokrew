@@ -1,4 +1,4 @@
-import { omitUndefined, optionalField, isList } from '@mokrew/contracts/field-values';
+import { setOptionalField, omitUndefined, optionalField, isList } from '@mokrew/contracts/field-values';
 import { finiteArray, isRectangle } from './pdfAnnotationCommands.js';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { ParsedPdfDocument } from '../pdfTypes.js';
@@ -93,8 +93,8 @@ function pageAnnotations(document: Pick<PdfDocumentModel, "objects">, pages: Par
       const { entries } = annotation;
       const get = (key: string) => resolve(document, entries[key]);
       const subtype = pdfNameValue(get('Subtype'));
-      return subtype ? [{ page, ref: isPdfRef(value) ? value : undefined, id: 'annot:' + (refId(value)?.replace(' ', ':') ?? page.pageNumber + ':' + index),
-        subtype, name: decodePdfTextString(get('NM')), get, entries }] : [];
+      return subtype ? [{ page, ...(isPdfRef(value) ? { ref: value } : {}), id: 'annot:' + (refId(value)?.replace(' ', ':') ?? page.pageNumber + ':' + index),
+        subtype, ...optionalField('name', decodePdfTextString(get('NM'))), get, entries }] : [];
     }));
   }
   return byPage;
@@ -310,13 +310,13 @@ export function buildPdfAnnotationImport(model: PdfDocumentModel, command: Annot
       const key = identity(item.pageNumber, item.inReplyTo);
       const parent = byName.get(key);
       const known = existing.get(key);
-      entry.reply = parent?.target ?? known?.ref;
+      setOptionalField(entry, 'reply', parent?.target ?? known?.ref);
       const parentType = parent?.item.subtype ?? known?.subtype;
       if (!entry.reply || !parentType || !pdfAnnotationCanHavePopup(parentType)) {
         throw new TypeError('Unknown XFDF annotation reply target: ' + item.inReplyTo);
       }
     } else {
-      entry.reply = current?.entries.IRT;
+      setOptionalField(entry, 'reply', current?.entries.IRT);
     }
   }
   for (const entry of planned.values()) {
@@ -434,9 +434,9 @@ export function exportPdfAnnotations(document: ParsedPdfDocument, selection: Ann
     }
     for (const [field, key] of nameFields) item[field] = pdfNameValue(get(key)) || undefined;
     for (const [field, key] of geometryFields) item[field] = pdfNumberArray(get(key)) ?? undefined;
-    if (entry.ref) item.name = named.get(refId(entry.ref)) ?? item.name;
-    item.color = pdfNumberArray(get('C')) ?? undefined;
-    item.interiorColor = pdfNumberArray(get('IC')) ?? undefined;
+    if (entry.ref) setOptionalField(item, 'name', named.get(refId(entry.ref)) ?? item.name);
+    setOptionalField(item, 'color', pdfNumberArray(get('C')) ?? undefined);
+    setOptionalField(item, 'interiorColor', pdfNumberArray(get('IC')) ?? undefined);
     const endings = get('LE');
     if (isList(endings) && endings.length === 2) {
       const label = (value: PdfValue | undefined) => pdfNameValue(resolve(document, value)) ?? 'None';
@@ -448,11 +448,11 @@ export function exportPdfAnnotations(document: ParsedPdfDocument, selection: Ann
     if (isPdfDict(bs)) {
       const width = resolve(document, bs.entries.W);
       if (typeof width === 'number') item.width = width;
-      item.style = pdfNameValue(resolve(document, bs.entries.S)) ?? undefined;
-      item.dash = pdfNumberArray(resolve(document, bs.entries.D)) ?? undefined;
+      setOptionalField(item, 'style', pdfNameValue(resolve(document, bs.entries.S)) ?? undefined);
+      setOptionalField(item, 'dash', pdfNumberArray(resolve(document, bs.entries.D)) ?? undefined);
     }
     const replyKey = refId(entry.entries.IRT);
-    if (replyKey) item.inReplyTo = named.get(replyKey);
+    if (replyKey) setOptionalField(item, 'inReplyTo', named.get(replyKey));
     if (subtype === 'FileAttachment') {
       const file = readPdfFileAttachmentBytes(document, entry.entries.FS);
       if (!file) throw new TypeError('PDF file attachment has no embedded resource: ' + entry.id);

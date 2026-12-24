@@ -301,7 +301,7 @@ class Compression {
   }
 
   async run(span: Span, call: Call, allowance = call.budget):
-    Promise<{ text: string; sourceSummaries: string[]; method: HistorySummary['method'] }> {
+    Promise<{ text: string; sourceSummaries: string[]; method: NonNullable<HistorySummary['method']> }> {
     const { signal } = this.options;
     signal.throwIfAborted();
     const sourceSummaries: string[] = [];

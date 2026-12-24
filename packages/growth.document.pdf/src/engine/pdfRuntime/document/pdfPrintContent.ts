@@ -28,7 +28,7 @@ const deviceNames=new Map([['G','DeviceGray'],['RGB','DeviceRGB'],['CMYK','Devic
 const channels=new Map([['GRAY',1],['RGB',3],['CMYK',4]]);
 
 function iccInfo(document:PdfDocumentModel,value:Stream,ref?:string):Icc {
-  const invalid={ref,valid:false};
+  const invalid={...(ref !== undefined && { ref }),valid:false};
   try {
     const data:Buffer=decodePdfEmbeddedStreamData(document.objects,value);
     const end=data.readUInt32BE(0), count=data.readUInt32BE(128);
@@ -181,8 +181,8 @@ export function inspectPdfPrintContent(document:PdfDocumentModel,edition:string,
     function observe(event:Paint) {
       if (paints.length+references.length>=4096) { incomplete=true; return }
       const object=event.object && refs.get(event.object);
-      const source={page:n,stream:refs.get(event.stream),index:event.index,span:event.node.sourceSpan,
-        operator:event.node.operator,kind:event.kind,object};
+      const source={page:n,...optionalField('stream', refs.get(event.stream)),index:event.index,span:event.node.sourceSpan,
+        operator:event.node.operator,kind:event.kind,...(object !== undefined && { object })};
       const location=[n,source.stream,event.index,source.operator,object].filter(x=>x!==undefined).join(' · ');
       if (event.kind==='reference'){
         const reference=fields(event.object && 'dict' in event.object ? event.object.dict.entries.Ref : undefined);

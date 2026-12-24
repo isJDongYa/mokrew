@@ -1,4 +1,4 @@
-import { isObject } from '@mokrew/contracts/field-values';
+import { optionalField, isObject } from '@mokrew/contracts/field-values';
 import type { PdfCrossReference, PdfXrefEntry, PdfXrefSection, PdfXrefSectionSource } from '../pdfTypes.js';
 import { parseHybridXrefStreamSection, parseXrefSection } from './xref/parser.js';
 import { findLatestXrefMarker, parseClassicXrefSection, pdfOffsetFromValue } from '@mokrew/document/pdf/document/xref/classic';
@@ -100,7 +100,7 @@ export function parsePdfCrossReference(buffer: Buffer, options: PdfXrefOptions =
     const trailing=skipPdfTrivia(buffer,marker.endOffset);
     const ending={
         keywordOffset:marker.keywordOffset,endOffset:marker.endOffset,declaredOffset:marker.offset,
-        selectedOffset:sections[0]?.startOffset,tailBytes:buffer.length-marker.endOffset,
+        ...optionalField('selectedOffset', sections[0]?.startOffset),tailBytes:buffer.length-marker.endOffset,
         ...(trailing < buffer.length ? {incompleteAt:trailing} : {}),
     };
     const revisions = buildPdfXrefRevisions(sections,buffer);

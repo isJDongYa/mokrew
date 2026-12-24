@@ -68,8 +68,8 @@ function external(pack: GrowthPackage): External {
     const extensions = strings(specification.extensions, '文件扩展名');
     if (extensions.some(ext => !/^\.[a-z0-9]+$/u.test(ext))) throw new Error('无效的文件扩展名');
     return { id: identifier(specification.id, '视图 ID'), operation: operation(specification.operation), label: string(specification.label, '视图名'),
-      module, extensions, shortcut: typeof specification.shortcut === 'string' ? specification.shortcut : undefined,
-      placement: typeof specification.placement === 'string' ? specification.placement : undefined };
+      ...(module !== undefined && { module }), extensions, ...(typeof specification.shortcut === 'string' ? { shortcut: specification.shortcut } : {}),
+      ...(typeof specification.placement === 'string' ? { placement: specification.placement } : {}) };
   });
   if ((declared.isolation === 'process' || raw.toolDefinitions) && JSON.stringify(declared.tools ?? []) !== JSON.stringify(tools.map(tool => tool.name))
     || (declared.isolation === 'process' || raw.viewDefinitions) && JSON.stringify(declared.views ?? []) !== JSON.stringify(views.map(view => view.id))) {

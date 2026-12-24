@@ -425,7 +425,7 @@ function analyzePage(model: PdfDocumentModel, document: ParsedPdfDocument, page:
                 paths += 1;
             }
         },
-        pathPaint: planner && ((operation: PdfRenderOpSnapshot) => planner.markPaint(operation)),
+        ...optionalField('pathPaint', planner && ((operation: PdfRenderOpSnapshot) => planner.markPaint(operation))),
         imagePaint(ref: PdfRefValue | null, ctm: PdfMatrix, operation: PdfRenderOpSnapshot | undefined) {
             if (!ref || !operation) return;
             const marks = imagePlan?.matches(page,ref,ctm);

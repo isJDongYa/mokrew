@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { flag, isObject, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { Snapshot } from '@mokrew/workbench/workbench-ui';
 import { errorText } from '@mokrew/contracts/schema';
@@ -260,7 +261,7 @@ export function createMcpSettings(app: Workbench, parent: HTMLElement, revealCon
             : { uri: uri.value }),
         }, workspace);
         if (attach) {
-          await app.addConversationReferences((result.resources ?? []).map(id => ({ kind: 'resource', id, name: str(item.title ?? item.name) })));
+          await app.addConversationReferences((result.resources ?? []).map(id => ({ kind: 'resource', id, ...optionalField('name', str(item.title ?? item.name)) })));
           dialog.close();
           revealConversation();
         } else {

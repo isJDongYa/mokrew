@@ -1,4 +1,4 @@
-import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
+import { setOptionalField, omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
 import type { Workspaces } from '@mokrew/contracts/catalog';
 import type { Operations } from '@mokrew/contracts/operations';
@@ -51,7 +51,7 @@ export class Resources {
     const path = this.files.realpathSync(choice);
     if (inside(this.store.directory, path)) throw new Error('运行端数据目录使用专用的访问动作');
     const workspace = optionalString(args.workspace, '工作区');
-    const scope = { workspaceId: workspace ? this.workspaces.workspace(workspace).id : undefined };
+    const scope = { ...(workspace ? { workspaceId: this.workspaces.workspace(workspace).id } : {}) };
     return this.describe(this.addPath(path, scope).id);
   }
   stream(id: string, signal: AbortSignal, range?: string) {
@@ -184,7 +184,7 @@ export class Resources {
     return this.create(basename(path), this.files.readFileSync(path), scope, mimeOf(path), path, { mediaOrigin: 'reference' });
   }
   movedIn(state: State, from: string, to: string, project: (path?: string) => string | undefined): void {
-    for (const asset of state.resources) asset.sourcePath = project(asset.sourcePath);
+    for (const asset of state.resources) setOptionalField(asset, 'sourcePath', project(asset.sourcePath));
     (state.fileMoves ??= []).push({ revision: state.revision + 1, from, to });
   }
   get(id: string, scope?: ResourceScope, context?: ToolContext): Resource {
@@ -202,7 +202,7 @@ export class Resources {
   }
   prepareRead(args: Record<string, unknown>, context: ToolContext): PreparedTool {
     const id = string(args.resource, '资源 ID');
-    const scope = { workspaceId: context.session.workspaceId, sessionId: context.session.id };
+    const scope = { ...optionalField('workspaceId', context.session.workspaceId), sessionId: context.session.id };
     const source=this.get(id, scope, context);
     if(source.mime==='application/pdf' || documentFormat(source.name)==='pdf') {
       throw new Error('请通过 document_open 和 document_read 读取 PDF 附件。');

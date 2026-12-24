@@ -83,3 +83,13 @@ export function omitUndefined<T extends Record<string, unknown>>(fields: T): Par
   for (const key in result) if (result[key] === undefined) delete result[key];
   return result;
 }
+
+type OptionalKey<T> = { [K in keyof T]-?: {} extends Pick<T, K> ? K : never }[keyof T];
+
+/** Update an existing record. Clearing a field must remove its old value. */
+export function setOptionalField<T extends object, K extends OptionalKey<T>>(
+  target: T, key: K, value: Required<T>[K] | undefined,
+): void {
+  if (value === undefined) delete target[key];
+  else target[key] = value;
+}

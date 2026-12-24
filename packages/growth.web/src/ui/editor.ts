@@ -1,4 +1,4 @@
-import { optionalField, tableKeys, itemAt } from '@mokrew/contracts/field-values';
+import { setOptionalField, optionalField, tableKeys, itemAt } from '@mokrew/contracts/field-values';
 import { list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { editor as Monaco, languages as MonacoLanguages } from 'monaco-editor';
 import { textEncodings } from '@mokrew/contracts/file-encodings';
@@ -473,7 +473,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
     buffer.original = buffer.text = result.text;
     buffer.version = value.version;
     buffer.encoding = value.encoding;
-    buffer.encodingOverride = choice;
+    setOptionalField(buffer, 'encodingOverride', choice);
     const view = editor?.saveViewState();
     editor?.setValue(result.text);
     if (editor && view) editor.restoreViewState(view);
@@ -501,7 +501,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
     app.popups.menu(encoding, [
       { label: app.tr('autoEncoding'), ...(!(current) && { icon: 'check' }), run: () => reopen() },
       ...tableKeys(textEncodings).map(id => ({
-        label: textEncodings[id], icon: id === current ? 'check' : undefined, run: () => reopen(id),
+        label: textEncodings[id], ...(id === current ? { icon: 'check' } : {}), run: () => reopen(id),
       })),
     ], { caption: app.tr('reopenEncoding') });
   }

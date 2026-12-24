@@ -24,7 +24,7 @@ import type { OccupiedDock, WindowAction, WindowKind, WindowLayout, WindowLayout
 import { eventReader } from '@mokrew/contracts/entries';
 import { browserSearchEngine } from '@mokrew/contracts/browser-search';
 import { obj, isToolResult, parseJson, type JsonValue } from '@mokrew/contracts/json-values';
-import { optionalField, tableKeys, isObject, strings } from '@mokrew/contracts/field-values';
+import { omitUndefined, setOptionalField, optionalField, tableKeys, isObject, strings } from '@mokrew/contracts/field-values';
 import { errorText } from '@mokrew/contracts/schema';
 import { diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import { availableViews, say, viewTab } from '@mokrew/workbench/workbench-ui';
@@ -153,8 +153,8 @@ function restoreEditor(data: EditorTabs, owner: ToolOwner): EditorTabs {
   let activeFile: string | undefined;
   for (const tab of data.files) {
     if (!editorTab(tab) || tab.type === 'editor' && !tab.localFile || tab.type === 'document' && tab.path && !tab.localFile) continue;
-    const scoped = { ...tab, sessionId: owner.sessionId, homeWorkspaceId: owner.homeWorkspaceId };
-    if (scoped.type === 'document') scoped.workspaceId ??= owner.homeWorkspaceId;
+    const scoped = omitUndefined({ ...tab, sessionId: owner.sessionId, homeWorkspaceId: owner.homeWorkspaceId });
+    if (scoped.type === 'document' && owner.homeWorkspaceId !== undefined) scoped.workspaceId ??= owner.homeWorkspaceId;
     const key = tabKey(scoped);
     files.set(key, scoped);
     if (data.activeFile === tabKey(tab)) activeFile = key;
@@ -648,7 +648,8 @@ export class Workbench {
       chunks.push(next.text);
       cursor = next.page.nextCursor;
     }
-    return { ...first, text: chunks.join(''), page: undefined };
+    const { page: _page, ...result } = first;
+    return { ...result, text: chunks.join('') };
   }
   async resultDetails(id: string, workspace?: string, signal?: AbortSignal): Promise<ToolResult> {
     const result = await this.fileText({ resource: id }, { ...(workspace !== undefined && { workspace }) }, signal);
@@ -877,7 +878,7 @@ export class Workbench {
     }
     if(this.officeWindow){
       const tab=this.officeWindow.tab;
-      this.content.session=tab.sessionId;
+      setOptionalField(this.content, 'session', tab.sessionId);
       if(!tab.sessionId)this.content.home={...optionalField('workspace', tab.homeWorkspaceId??tab.workspaceId)};
     }
     this.terminalShow = Math.max(0, ...this.state.terminals.map(item => item.show ?? 0));
@@ -1037,9 +1038,9 @@ export class Workbench {
       const movedBuffers = new Set<string>();
       for (const item of changes) {
         const old = tabKey(item.tab);
-        const tab = { ...item.tab, path: item.next, localFile: item.tab.localFile ? item.next : undefined,
+        const tab = omitUndefined({ ...item.tab, path: item.next, localFile: item.tab.localFile ? item.next : undefined,
           resource: item.tab.type === 'editor' ? item.next : item.tab.resource,
-          name: item.next.split(/[\\/]/).at(-1) ?? item.tab.name };
+          name: item.next.split(/[\\/]/).at(-1) ?? item.tab.name });
         const newKey = tabKey(tab);
         item.editor.files = item.editor.files.map(file => file === item.tab ? tab : file);
         if (item.editor.activeFile === old) item.editor.activeFile = newKey;
@@ -1220,7 +1221,7 @@ export class Workbench {
   newSession(home: SessionHome = {}): void {
     const owner = this.toolOwner;
     const current = this.activeSession()?.workspaceId ?? owner.homeWorkspaceId;
-    const target = this.sessionHome({ ...home, workspace: home.workspace ?? current });
+    const target = this.sessionHome(omitUndefined({ ...home, workspace: home.workspace ?? current }));
     const show = () => {
       const active = this.toolOwner;
       if (active.sessionId || active.homeWorkspaceId !== target.workspace) this.releaseSessionWindows();
@@ -1330,7 +1331,7 @@ export class Workbench {
       this.previewMedia(file.name, preview.mime, URL.createObjectURL(new Blob([bytes], { type: preview.mime })));
       return;
     }
-    const scoped = { path: localFile, localFile, workspaceId, readOnly: readOnly || file.readOnly, ...owner };
+    const scoped = { path: localFile, localFile, ...(workspaceId !== undefined && { workspaceId }), ...optionalField('readOnly', readOnly || file.readOnly), ...owner };
     const sessionPdf = file.kind==='document' && /\.pdf$/iu.test(localFile);
     const files = Object.values(this.content.editors).flatMap(editor => editor.files)
       .filter(tab=>!sessionPdf || toolOwnerKey(tab)===toolOwnerKey(owner));
@@ -1427,7 +1428,7 @@ export class Workbench {
   }
 
   private documentScope(tab: Tab) {
-    return { id: tab.resource, workspace: tab.workspaceId, ...toolOwnerArgs(tab) };
+    return { ...optionalField('id', tab.resource), ...optionalField('workspace', tab.workspaceId), ...toolOwnerArgs(tab) };
   }
 
   private async inspectPath(path: string, workspace?: string, sha256 = false): Promise<InspectedFile> {
@@ -1455,7 +1456,7 @@ export class Workbench {
     if (view.type === 'webpage') { await this.revealBrowserPage({ ...view, ...(workspaceId !== undefined && { workspaceId }), ...(sessionId !== undefined && { sessionId }) }); return }
     const path = view.path ?? (readOpenDocument(await this.api('document.status', { id: view.resource, workspace: workspaceId, session: sessionId }))).path;
     if (path) { await this.openPath(path, workspaceId, undefined, sessionId ? { sessionId } : undefined); return }
-    const tab = { ...view, workspaceId, sessionId };
+    const tab = { ...view, ...(workspaceId !== undefined && { workspaceId }), ...(sessionId !== undefined && { sessionId }) };
     if (editorTab(tab)) await this.openEditorTab(tab);
     else this.open(tab);
   }
@@ -1550,7 +1551,7 @@ export class Workbench {
       return;
     }
     const location = value.kind === 'text' ? { ...value.start, endLine: value.end.line, endColumn: value.end.column,
-      version: value.version, excerpt: value.excerpt } : undefined;
+      version: value.version, ...optionalField('excerpt', value.excerpt) } : undefined;
     try { await this.openPath(value.path, value.workspaceId, location, requestedOwner) }
     catch (error) {
       if (value.kind !== 'text' || !(error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR'))) throw error;
@@ -1895,7 +1896,7 @@ export class Workbench {
       const occupant = this.layout.docks[id - 1]?.window;
       return {
         label: this.tr('dockNumber', { number: id }) + (occupant ? ' · ' + this.windowLabel(occupant) : ''),
-        icon: id === this.layout.assignments[window] ? 'check' : undefined,
+        ...(id === this.layout.assignments[window] ? { icon: 'check' } : {}),
         run: () => this.mutate({ type: 'show', dock: id, window }),
       };
     });
@@ -1998,7 +1999,7 @@ export class Workbench {
       if (editor.activeFile && keys.has(editor.activeFile)) {
         const parent=origin ? editor.files.find(file=>tabKey(file)===origin) : undefined;
         const next = parent ?? editor.files[Math.min(Math.max(0, index), editor.files.length - 1)];
-        editor.activeFile = next && tabKey(next);
+        setOptionalField(editor, 'activeFile', next && tabKey(next));
       }
     }
     for (const key of keys) { this.pinnedPresentations.delete(key); this.dirtyDocuments.delete(key); this.editorLocations.delete(key) }
@@ -2019,7 +2020,7 @@ export class Workbench {
     const binding=JSON.stringify([active,tabs]);
     if(this.wordBinding===binding||!this.wordBinding&&!tabs.length)return;
     this.wordBinding=binding;
-    void window.mokrew.wordWorkspace('bind',{active,tabs}).catch((error: unknown)=>this.report(error));
+    void window.mokrew.wordWorkspace('bind',{...optionalField('active', active),tabs}).catch((error: unknown)=>this.report(error));
   }
   private closeWordWindow(){
     this.act(async()=>{
@@ -2048,7 +2049,7 @@ export class Workbench {
       if(this.wordMoveAction(tab).disabled)return;
       const position=panel?.wordWindowPosition?.(tab);
       board.inert=true;
-      await invoke('move',{resource:tab.resource,position});
+      await invoke('move',{resource:tab.resource,...optionalField('position', position)});
       this.removeTabs([tab],false);
     } finally {board.inert=inert;this.movingWord=false}
   }
@@ -2673,7 +2674,7 @@ export class Workbench {
         const control=button(this.language==='en'?'Document location':'文稿位置',()=>{
           const restore=this.windows.get('editor')?.panel.preserveCloseSelection?.();
           control.setAttribute('aria-expanded','true');
-          this.popups.menu(control,[{...location,disabled:!path,disabledReason:!path?hint:undefined}],{
+          this.popups.menu(control,[{...location,disabled:!path,...(!path && {disabledReason:hint})}],{
             caption:hint,onClose:()=>{control.setAttribute('aria-expanded','false');restore?.()},
           });
         },path?'monitor':'file-plus','word-tab-location');
@@ -2746,7 +2747,7 @@ export class Workbench {
         const restore = this.windows.get('editor')?.panel.preserveDockLayout?.();
         openWordTabList(this,anchor,editor.files.map(file=>{
         const key=tabKey(file),buffer=file.type==='editor'?this.editorBuffer(key):undefined;
-        return {name:file.name,location:file.localFile??file.path,active:key===editor.activeFile,
+        return {name:file.name,...optionalField('location', file.localFile??file.path),active:key===editor.activeFile,
           changed:this.dirtyDocuments.has(key)||!!buffer&&buffer.text!==buffer.original,
           pinned:pinnedWordTab(file)||!!file.pinned||this.pinnedPresentations.has(key),
           select:()=>select(file),close:()=>{if(this.editorTabs()===editor && editor.files.includes(file))this.closeTabs([file])},
@@ -2756,7 +2757,7 @@ export class Workbench {
     },'list','word-tab-access window-action') : button(this.tr('openFiles'), event => this.popups.menu(eventElement(event),
       editor.files.map(file => {
         const context = this.fileContext(file);
-        return { label: file.name + (context ? ' · ' + context : ''), icon: tabKey(file) === editor.activeFile ? 'check' : undefined,
+        return { label: file.name + (context ? ' · ' + context : ''), ...(tabKey(file) === editor.activeFile ? { icon: 'check' } : {}),
           run: () => select(file) };
       })), 'list', 'tab-pagination');
     if(currentWord)list.onmousedown=event=>{if(event.button===0)event.preventDefault()};
@@ -2803,7 +2804,7 @@ export class Workbench {
     const panel = window === 'sessions' ? createTreeView(this, body)
       : window === 'session' ? createSessionView(this, tab, body) : createPanel(this, tab, body);
     panel.key = key;
-    const mounted = { body, panel, language };
+    const mounted = { body, panel, ...(language !== undefined && { language }) };
     this.windows.set(window, mounted);
     return mounted;
   }

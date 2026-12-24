@@ -1,7 +1,7 @@
 import { readPageImport, readFormImport, readAnnotationImport } from './pdf-responses.js';
 import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
 import { showPdfPageSources } from './pdf-page-sources.js';
-import { itemAt, numeric, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, numeric, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { captureDocumentRevision } from '@mokrew/document/ui/document-output';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
 import { decodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -45,7 +45,7 @@ export function createPdfTransfers(host: TransferHost) {
         const source = editing(['PDF 已变化，请重新开始。','The PDF has changed. Start again.']);
         if (!source) return;
         showPdfPageSources(app, {
-          files, after, preview, download: batch ? downloadFile : undefined,
+          files, after, preview, ...(batch ? { download: downloadFile } : {}),
           total: numeric(host.snapshot.pageCount), signal: source.signal,
           async prepare(file, signal) {
             const office = /\.(?:docx|xlsx|pptx)$/iu.test(file.name) ? await host.officePages(file, signal) : undefined;
@@ -56,7 +56,7 @@ export function createPdfTransfers(host: TransferHost) {
             signal.throwIfAborted();
             source.check(result.document);
             return { name: file.name, pages: numeric(result.content.pages),
-              dataBase64: stringValue(result.content.dataBase64), details: office?.details };
+              dataBase64: stringValue(result.content.dataBase64), ...optionalField('details', office?.details) };
           },
         });
       } }),

@@ -2,7 +2,7 @@
 import { readPartialSnapshot, readSnapshot } from '@mokrew/workbench/action-results';
 import { readAccountStatus, readConversationReferences, readMessageQueue, readMessageReceipt, readReceipt, readRuntimeConnection, readSession, readTemplate, readWorkbenchRecord, readWorkbenchRecords, readWorkspace } from '@mokrew/contracts/action-results';
 import { optional, reader, shape, text } from '@mokrew/contracts/response-checks';
-import { omitUndefined, optionalField, itemAt, finite, isList, isObject, strings } from '@mokrew/contracts/field-values';
+import { setOptionalField, omitUndefined, optionalField, itemAt, finite, isList, isObject, strings } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -26,7 +26,7 @@ import { withTuiFramework } from '@mokrew/tree/startup';
 import { activeTurn, canSteer, editQueuedDraft, keepQueueEdit, pendingLabels, queueEditCommand, staleQueueEdit,
   composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
   composerPermissions, confirmSubmission, goalStateLabel, hasComposerContent, prepareSubmission, readSystemPrompt, resolveSessionHome,
-  readComposerDraft, selectedSystemPrompt, sessionInputs, SessionDiagnosticView, submittingDraft, systemPromptOption } from '@mokrew/workbench/session-ui';
+  clearDraftRequest, editDraft, readComposerDraft, selectedSystemPrompt, sessionInputs, SessionDiagnosticView, submittingDraft, systemPromptOption } from '@mokrew/workbench/session-ui';
 import type { DiagnosticSource, DraftInput, SendMode } from '@mokrew/workbench/session-ui';
 import { archivedSessionTreeRows, followEvents, sessionDraftKey, sessionTreeRows } from '@mokrew/workbench/workbench';
 import type { SessionTreeRow } from '@mokrew/workbench/workbench';
@@ -536,7 +536,7 @@ class Tui {
       }, signal).then(readReceipt), async signal => (await this.call('message.receipt',
         { requestId: submission.requestId, optional: true }, signal).then(readMessageReceipt))?.receipt, { reconcile: Boolean(value.pendingRequestId) });
       if (value.pendingRequestId && result.submissionId !== submission.submissionId) {
-        this.setDraft({ ...value, submission: undefined, pendingRequestId: undefined }, false);
+        this.setDraft(clearDraftRequest(value), false);
         this.notify(this.tr('previousDraftAccepted'));
         return;
       }
@@ -601,10 +601,10 @@ class Tui {
         filter: search ? { editor: this.surface.editor(''), mode: search } : undefined });
       const layer = this.layer(title, () => this.dropdownChoices(dropdown));
       layer.dropdown = dropdown;
-      layer.anchor = anchor;
+      setOptionalField(layer, 'anchor', anchor);
     } else {
       const layer = this.layer(title, () => choices.length ? choices : [{ id: 'empty', label: this.tr('none'), disabled: true, use() {} }]);
-      layer.preferred = preferred;
+      setOptionalField(layer, 'preferred', preferred);
     }
   };
   private dropdownChoices(dropdown: Dropdown, value = dropdown.filter?.editor.value): Choice[] {
@@ -672,20 +672,20 @@ class Tui {
       if (!this.data.sessions.some(item => item.id === id && !item.archive)) throw new Error(this.tr('sessionUnavailable'));
     }
     this.preference.session = id;
-    this.preference.workspace = this.currentSession()?.workspaceId ?? this.preference.workspace;
+    setOptionalField(this.preference, 'workspace', this.currentSession()?.workspaceId ?? this.preference.workspace);
     this.diagnostics.open(id, this.data, submittedFrom);
     this.openPage('conversation');
   }
   private newSession(workspace?: string): void {
     const selected = workspace ?? (this.preference.page === 'tree' ? this.home().workspace : this.currentSession()?.workspaceId) ?? this.home().workspace;
     delete this.preference.session;
-    this.preference.workspace = resolveSessionHome(this.data.workspaces, this.data.defaultWorkspaceId, { ...optionalField('workspace', selected) }).workspace;
+    setOptionalField(this.preference, 'workspace', resolveSessionHome(this.data.workspaces, this.data.defaultWorkspaceId, { ...optionalField('workspace', selected) }).workspace);
     this.openPage('conversation');
     this.openingField = 'composer';
   }
   private chooseWorkspace(apply: (workspace: Workspace) => unknown | Promise<unknown>, excluded?: string, anchor?: string): void {
     this.menu(this.tr('chooseWorkspace'), this.data.workspaces.filter(item => item.id !== excluded).map(workspace => ({
-      id: workspace.id, label: workspace.name, detail: workspace.path, use: () => apply(workspace),
+      id: workspace.id, label: workspace.name, ...optionalField('detail', workspace.path), use: () => apply(workspace),
     })), this.home().workspace, anchor, 'field');
   }
   private workspacePicker(): void {
@@ -698,7 +698,7 @@ class Tui {
     if (this.currentSession() || this.pending === 'sending') return;
     const apply = (template?: string) => {
       if (!this.currentSession() && this.pending !== 'sending' && this.draft().template !== template) {
-        this.setDraft({ ...this.draft(), template, submission: undefined });
+        this.setDraft(editDraft(this.draft(), { template }));
       }
     };
     const locale = this.language();
@@ -848,7 +848,7 @@ class Tui {
     const selection = provider?.id === current.provider?.id ? current.selection : undefined;
     if (!provider || !choices.length) { this.providerMenu(); return }
     this.menu(this.tr('chooseModel'), choices.map(model => ({
-      id: model.id, label: model.label, detail: model.label === model.id ? undefined : model.id,
+      id: model.id, label: model.label, ...optionalField('detail', model.label === model.id ? undefined : model.id),
       use: async () => {
         await this.chooseModel({ providerId: provider.id, modelId: model.id });
         if (providerId) this.closeLayers();
@@ -865,7 +865,7 @@ class Tui {
       && option.thinking?.level === selection.thinking?.level));
     this.menu(this.tr('thinkingOptions'), options.map((option, index) => ({
       id: 'thinking:' + index, label: option.label,
-      use: () => this.chooseModel({ ...selection, thinking: option.thinking }),
+      use: () => this.chooseModel(omitUndefined({ ...selection, thinking: option.thinking })),
     })), 'thinking:' + selected, 'thinking');
   }
   private permissionMenu(): void {
@@ -874,7 +874,7 @@ class Tui {
     this.menu(this.tr('permissionMode'), composerPermissions.map(([mode, label]) => ({
       id: mode, label: this.tr(label), use: () => {
         if (session) return this.call('session.permissionMode', { id: session.id, mode });
-        this.setDraft({ ...this.draft(), permissionMode: mode, submission: undefined });
+        this.setDraft(editDraft(this.draft(), { permissionMode: mode }));
         return undefined;
       },
     })), current, 'permission');
@@ -937,8 +937,8 @@ class Tui {
       if (selection && model && this.editing?.model === model && model.value === previous) {
         model.value = selection.text;
         model.setCursor(selection.caret);
-        this.setDraft({ ...draft, text: selection.text, references, submission: undefined });
-      } else this.setDraft({ ...draft, references, submission: undefined });
+        this.setDraft(editDraft(draft, { text: selection.text, references }));
+      } else this.setDraft(editDraft(draft, { references }));
     } finally { this.checkingReferences-- }
   }
   private async chooseReference(item?: ReferenceCandidate): Promise<void> {
@@ -951,15 +951,15 @@ class Tui {
       this.editing.model.setCursor(picked.caret);
       const session = this.currentSession();
       if (session?.goal) {
-        this.setDraft({ ...this.draft(), text: picked.text, directive: undefined, submission: undefined });
+        this.setDraft(editDraft(this.draft(), { text: picked.text, directive: undefined }));
         this.goalMenu(session);
-      } else this.setDraft({ ...this.draft(), text: picked.text, directive: picked.reference.directive, replace: undefined, submission: undefined });
+      } else this.setDraft(editDraft(this.draft(), { text: picked.text, directive: picked.reference.directive, replace: undefined }));
       return;
     }
     await this.addReferences([picked.reference], picked);
   }
   private removeDirective(): void {
-    this.setDraft({ ...this.draft(), directive: undefined, submission: undefined });
+    this.setDraft(editDraft(this.draft(), { directive: undefined }));
   }
   private goalMenu(session: Session): void {
     const goal = session.goal;
@@ -991,7 +991,7 @@ class Tui {
       use: () => {
         const key = referenceKey(ref);
         this.invalidTags.delete(key);
-        this.setDraft({ ...this.draft(), references: this.draft().references.filter(item => referenceKey(item) !== key), submission: undefined });
+        this.setDraft(editDraft(this.draft(), { references: this.draft().references.filter(item => referenceKey(item) !== key) }));
       },
     })), 'reference:' + selected, selected ? 'reference:' + selected : 'reference-summary');
   }
@@ -1108,7 +1108,7 @@ class Tui {
     if (!draft.replace && !draft.submission && !draft.queueEdit && !session?.parentId) {
       actions.push({ id: 'goal', label: this.tr('goal'), use: () => {
         if (session?.goal) this.goalMenu(session);
-        else { this.setDraft({ ...draft, directive: draft.directive ? undefined : 'goal' }); this.openingField = 'composer' }
+        else { this.setDraft(omitUndefined({ ...draft, directive: draft.directive ? undefined : 'goal' as const })); this.openingField = 'composer' }
       } });
     }
     actions.push(
@@ -1161,7 +1161,7 @@ class Tui {
   private startEditing(): void {
     if (this.pendingReview()) { this.approval(); return }
     this.editing = { id: 'composer', model: this.composerEditor(), multiline: true, composer: true,
-      change: text => this.setDraft({ ...this.draft(), text, submission: undefined }) };
+      change: text => this.setDraft(editDraft(this.draft(), { text })) };
     this.nav('conversation').focus('composer');
   }
   private composerEditor(): TuiTextEditor {
@@ -1227,7 +1227,7 @@ class Tui {
   }
   private searchSessions() {
     this.menu(this.tr('tuiSwitch'), this.data.sessions.filter(item => !item.archive).map(session => ({
-      id: session.id, label: session.name, detail: this.data.workspaces.find(item => item.id === session.workspaceId)?.name,
+      id: session.id, label: session.name, ...optionalField('detail', this.data.workspaces.find(item => item.id === session.workspaceId)?.name),
       use: () => this.openSession(session.id),
     })), this.preference.session, undefined, 'field');
   }
@@ -1267,7 +1267,7 @@ class Tui {
     this.completion.close(true);
     const command: CommandPalette = { editor: this.surface.editor(initial), selection: new PanelSelection() };
     const layer = this.layer(this.tr('tuiCommands'), () => this.commandChoices(command.editor.value).map(choice => ({
-      id: choice.value, label: choice.label, detail: choice.detail, close: false, use: () => this.completeCommand(command, choice.value),
+      id: choice.value, label: choice.label, ...optionalField('detail', choice.detail), close: false, use: () => this.completeCommand(command, choice.value),
     })));
     layer.command = command;
     const ssh = this.ssh;
@@ -1927,7 +1927,7 @@ class Tui {
     const range = view.page(regionId, area, viewport.length + leading, horizontal, pages, '', region => this.horizontal(region), 0);
     range.start = Math.max(0, Math.min(range.start - leading, viewport.length - area.height));
     range.end = Math.min(viewport.length, range.start + area.height);
-    if (!pages.follow && !pages.anchor) pages.anchor = viewport.locate(range.start);
+    if (!pages.follow && !pages.anchor) setOptionalField(pages, 'anchor', viewport.locate(range.start));
     let titleWidth = range.headerWidth;
     if (!pages.follow && range.end < viewport.length && titleWidth > 0) {
       const label = this.tr('jumpLatest');

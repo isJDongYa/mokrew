@@ -90,7 +90,7 @@ export class CompatibilitySession {
     for (const target of requested?.length ? requested : [undefined]) {
       signal?.throwIfAborted();
       const defaults=resolveDecisions(target && policy ? policy(target) : []);
-      const context=Object.freeze({stage,target,object,viewId,origin,access,decisions:defaults.decisions,signal});
+      const context=Object.freeze({stage,...(target !== undefined && { target }),...(object !== undefined && { object }),...(viewId !== undefined && { viewId }),origin,...(access !== undefined && { access }),decisions:defaults.decisions,...(signal && { signal })});
       const result: ReviewResult=adapter ? await adapter.review(native,context) : {
         local:'unknown',recipient:'unknown',environment:'unverified',checked:[],unchecked:['object-review'],issues:[],
       };

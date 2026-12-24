@@ -375,7 +375,8 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
     const json = JSON.stringify(body);
     let response = await send(json);
     if (options.onReasoning && [400, 403, 422].includes(response.status)) {
-      const fallback = JSON.stringify(requestFor(provider, model, { ...options, onReasoning: undefined }).body);
+      const { onReasoning: _reasoning, ...withoutReasoning } = options;
+      const fallback = JSON.stringify(requestFor(provider, model, withoutReasoning).body);
       if (fallback !== json) {
         const error = await requestFailure(response, '模型请求失败', key);
         if (!/reasoning[._ ]summar(?:y|ies)|thinking[.\w: ]*display|include[_. ]?thoughts/iu.test(error.message)) throw error;
@@ -626,7 +627,7 @@ async function completeResponse(provider: ProviderEndpoint, response: Response, 
   if (provider.protocol === 'openai-responses') media.responses(ordered, text);
   const content = await media.finish();
   const output = { text: content ? content.flatMap(block => block.type === 'text' ? [block.text] : []).join('') : text,
-    ...(content ? { content } : {}), reasoning: reasoning.trim() ? reasoning : undefined, usage };
+    ...(content ? { content } : {}), ...(reasoning.trim() ? { reasoning: reasoning } : {}), ...(usage !== undefined && { usage }) };
   switch (provider.protocol) {
     case 'openai-chat':
       return { ...output, calls: orderedValues(partialCalls).map(call => ({

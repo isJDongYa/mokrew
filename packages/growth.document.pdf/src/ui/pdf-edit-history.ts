@@ -1,4 +1,4 @@
-import { optionalField, records as list, object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { setOptionalField, optionalField, records as list, object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { SelectionHistory } from '@mokrew/document/ui/selection-history';
 import type { createPdfNavigation } from './pdf-navigation.js';
 import type { PdfPageDestination } from './pdf-page-organization.js';
@@ -59,7 +59,7 @@ export function createPdfEditHistory(session: PdfSession, pages: Pages) {
         if (restored) {
           session.restorePosition(restored.target);
           pending.target = restored.target;
-          pending.location = restored.location?.page === restored.target.page ? restored.location : undefined;
+          setOptionalField(pending, 'location', restored.location?.page === restored.target.page ? restored.location : undefined);
           pages.restore(restored.pages, restored.pivot);
         } else if (destination !== undefined) {
           const selected = typeof destination === 'number' ? { page: destination, group: [destination] } : destination;
@@ -105,7 +105,7 @@ export function createPdfEditHistory(session: PdfSession, pages: Pages) {
         editing = location;
         editTarget = { revision: acceptedRevision, target: previous };
       }
-      pending.location = restore;
+      setOptionalField(pending, 'location', restore);
       const page = restore?.page ?? session.page;
       session.restorePosition(target?.page === page ? target : { page });
     };

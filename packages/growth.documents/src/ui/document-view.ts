@@ -175,7 +175,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
       if (finishPdf === false) return;
       if (document.format === 'docx' && update.revision === document.revision) return;
       const wordResult = wordEdit?.accepted(previousCursor, update);
-      if (!retainedSlide) await load(false, wordResult?.textUpdate && { ...wordResult.textUpdate, revision: update.revision, update });
+      if (!retainedSlide) await load(false, wordResult?.textUpdate && omitUndefined({ ...wordResult.textUpdate, revision: update.revision, update }));
       wordResult?.afterRender();
       finishSheet?.();
       finishPdf?.();
@@ -276,7 +276,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
       : format === 'pptx' ? ['另存演示文稿草稿', 'Save presentation draft as'] : ['另存 PDF 草稿', 'Save PDF draft as']), () => {
       dialog.close();
       const name = source.name.replace(/(\.[^.]+)$/u, '-draft$1');
-      app.saveDocumentAs(scope, { name, path: source.path, format, revision: source.revision }, load);
+      app.saveDocumentAs(omitUndefined(scope), { name, ...optionalField('path', source.path), format, revision: source.revision }, load);
     }, undefined, 'primary-button');
     saveDraft.autofocus = true;
     choices.append(cancel, saveDraft);
@@ -387,7 +387,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
         'The copy will keep its editing restrictions. This password method cannot be verified here. The copy will remain view-only.'])
       : protection === 'hash' ? local(['副本将保留修改密码。重新打开后，编辑前需再次验证。',
         'The copy will keep its modify password. Verify it again to edit after reopening.']) : undefined;
-    app.saveDocumentAs(scope, document, load, { notice });
+    app.saveDocumentAs(omitUndefined(scope), document, load, { ...(notice !== undefined && { notice }) });
   }
   const quickSave = button(app.tr('save'), () => {
     if (document?.path) app.act(save);
@@ -937,7 +937,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
     }
     if (format === 'pdf') {
       pdfSurface = editorUI.get('pdf').createPdfWorkspace({
-        app, host, documentRoot, find, lifetime: viewEvents.signal, referenceAction, scope,
+        app, host, documentRoot, find, lifetime: viewEvents.signal, referenceAction, scope: omitUndefined(scope),
         view, tab, ribbon,
         get document() { return document },
         get snapshot() { return snapshot },

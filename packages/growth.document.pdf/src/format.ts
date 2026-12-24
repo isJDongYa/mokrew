@@ -167,7 +167,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
     return { canvas, page, createCanvas, width: page.width, height: page.height };
   }
   const driver:FormatDriver={
-    device: drawing instanceof DocumentDevice ? drawing : undefined,
+    ...(drawing instanceof DocumentDevice ? { device: drawing } : {}),
     policy: displayProfiles.policy,
     originalIfUnchanged: true,
     async open(source) {
@@ -472,7 +472,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           (printBox!=='cropBox' && printBox!=='mediaBox' && printBox!=='bleedBox' && printBox!=='trimBox' && printBox!=='artBox')))
         throw new TypeError('请选择有效的 PDF 打印页面框。');
       const optionsForRead = { ...engineOptions, ...(printBox?{printBox} satisfies Pick<import('./engine/pdfRuntime/pdfTypes.js').ReadPdfOptions,'printBox'>:{}),
-        documentId:source.pdfInstance ?? source.id, layers: { usage, visibility,
+        documentId:source.pdfInstance ?? source.id, layers: { usage, ...(visibility !== undefined && { visibility }),
         ...(annotationAppearance ? {annotationAppearance} : {}),
         ...(!request.print && (!request.view || request.view === 'workbench') && request.hideReview === true
           ? {hideReview:true} : {}),
@@ -1307,7 +1307,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if (selected!==undefined && (typeof selected!=='number' || !Number.isSafeInteger(selected) ||
             selected<1 || selected>readingTree.pages.length)) throw new RangeError('请选择有效的 PDF 搜索页。');
         const first=selected??1,last=selected??readingTree.pages.length;
-        const search = request.view === 'search-matches' ? { truncated:false, signal,remaining:10000,matchCase:request.matchCase===true,wholeWord:request.wholeWord===true } : undefined;
+        const search = request.view === 'search-matches' ? { truncated:false, ...(signal !== undefined && { signal }),remaining:10000,matchCase:request.matchCase===true,wholeWord:request.wholeWord===true } : undefined;
         const matches:ReturnType<typeof document.readTextPages>=[];
         if(typeof request.query==='string'&&request.query.trim()){
           for(let start=first;start<=last;start+=4){

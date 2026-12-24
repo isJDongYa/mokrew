@@ -53,7 +53,7 @@ export function activationTools(owner: Extensions, { store, catalogue }: Extensi
             const value = status(id);
             if (value.selected?.evidence !== evidence) throw new Error('Growth 选择已变化，请重新核对');
             return { ok: true, value, text: JSON.stringify(value),
-              summary: value.restart ? { growthRestart: id, evidence } : undefined };
+              ...(value.restart && { summary: { growthRestart: id, evidence } }) };
           },
         };
       }),

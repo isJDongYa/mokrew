@@ -1,5 +1,5 @@
 import { shape, list as listOf } from '@mokrew/contracts/response-checks';
-import { omitUndefined, optionalField, object, itemAt, finite, isList, isObject, numbers } from '@mokrew/contracts/field-values';
+import { setOptionalField, omitUndefined, optionalField, object, itemAt, finite, isList, isObject, numbers } from '@mokrew/contracts/field-values';
 import { isBox, isGlyphRun, isMatrix, isPair, isQuad } from '@mokrew/contracts/pdf-values';
 import { samePdfEditorNode, type PdfSelectedWidget, type PdfSelection } from './pdf-selection.js';
 import { preparePrintRegions } from './pdf-print-regions.js';
@@ -1391,7 +1391,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       }));
     }
     slot.tiles?.dispose();
-    slot.tiles=overviewScale<scale ? mountPdfRasterTiles(slot.stage,viewport,prepared,renderResources,scale,ratio) : undefined;
+    setOptionalField(slot, 'tiles', overviewScale<scale ? mountPdfRasterTiles(slot.stage,viewport,prepared,renderResources,scale,ratio) : undefined);
     function attachTiles() {
       if (!slot.tiles) return;
       canvas.after(slot.tiles.layer);

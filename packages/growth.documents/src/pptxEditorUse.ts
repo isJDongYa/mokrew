@@ -1,4 +1,4 @@
-import { isList, isObject } from '@mokrew/contracts/field-values';
+import { setOptionalField, isList, isObject } from '@mokrew/contracts/field-values';
 import type { State } from '@mokrew/contracts/schema';
 
 export function presentationClient(value: unknown): string {
@@ -88,7 +88,7 @@ export class PptxEditorUse {
     if (!users || typeof client !== 'string' || !users.clients.delete(client)) return false;
     if (users.clients.size) return false;
     if (!users.busy) return true;
-    users.idle = whenIdle;
+    setOptionalField(users, 'idle', whenIdle);
     return false;
   }
 

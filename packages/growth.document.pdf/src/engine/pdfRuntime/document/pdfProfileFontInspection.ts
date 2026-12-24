@@ -1,4 +1,4 @@
-import { optionalField, isList } from '@mokrew/contracts/field-values';
+import { setOptionalField, optionalField, isList } from '@mokrew/contracts/field-values';
 import type { PdfDecodedGlyph, PdfFontDefinition } from '../pdfTypes.js';
 import type { PdfValue, PdfDictValue, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -125,13 +125,13 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
                     else if (operator === 'Q') Object.assign(state,stack.pop() ?? initial);
                     else if (operator === 'Tf') {
                         state.fontName = pdfNameValue(operands[0]);
-                        state.font = font(resources,state.fontName);
+                        setOptionalField(state, 'font', font(resources,state.fontName));
                     } else if (operator === 'Tr' && typeof operands[0]==='number') state.mode = operands[0];
                     else if (operator === 'gs') {
                         const settings = graphics(resources,pdfNameValue(operands[0]));
                         const selected = value(settings,'Font');
                         if (isList(selected)) {
-                            state.font = selected[0];
+                            setOptionalField(state, 'font', selected[0]);
                             delete state.fontName;
                         }
                         const mask = value(settings,'SMask');
@@ -139,8 +139,8 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
                     } else if (operator === 'Do') scanForm(value(value(resources,'XObject'),pdfNameValue(operands[0])),resources,state);
                     else if (operator === 'scn' || operator === 'SCN') {
                         const pattern = value(value(resources,'Pattern'),pdfNameValue(operands.at(-1)));
-                        if (operator === 'scn') state.fillPattern = pattern;
-                        else state.strokePattern = pattern;
+                        if (operator === 'scn') setOptionalField(state, 'fillPattern', pattern);
+                        else setOptionalField(state, 'strokePattern', pattern);
                     } else if (['cs','rg','g','k','sc'].includes(operator)) delete state.fillPattern;
                     else if (['CS','RG','G','K','SC'].includes(operator)) delete state.strokePattern;
                     else if (showText.has(operator) && state.mode !== 3) {

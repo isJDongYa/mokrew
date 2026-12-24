@@ -1,4 +1,4 @@
-import { optionalField, itemAt, isList, isObject, strings, finite } from '@mokrew/contracts/field-values';
+import { omitUndefined, setOptionalField, optionalField, itemAt, isList, isObject, strings, finite } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { DiagnosticError, diagnosticMessage, rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import type { DiagnosticNotice, DiagnosticPublisher, DiagnosticReader } from '@mokrew/contracts/diagnostics';
@@ -235,7 +235,7 @@ function newSession(args: Record<string, unknown>, next: State, templateFor: (re
     id: randomUUID(), name,
     createdAt: created, updatedAt: created, ...optionalField('parentId', parent?.id), ...(workspaceId !== undefined && { workspaceId }),
     systemPrompt, promptLanguage: locale,
-    ...(template ? { template: { id: template.id, name: template.name, language: template.language, version: template.version } } : {}),
+    ...(template ? { template: omitUndefined({ id: template.id, name: template.name, language: template.language, version: template.version }) } : {}),
     permissionMode: args.permissionMode === undefined ? sessionPermissionMode(parent ?? {}) : parsePermissionMode(args.permissionMode),
     ...optionalField('model', parent?.model), queue: [], turns: [],
   };
@@ -253,11 +253,19 @@ interface ModelOutput {
 type PendingStop = '停用' | '替换';
 
 function publicTurn(turn: Turn): Turn {
-  return { ...turn, steps: turn.steps.map(step => step.kind === 'assistant' ? {
-    ...step, reasoning: step.reasoning ?? reasoningFromContinuation(step.continuation), continuation: undefined,
-    // Keep the original observation intact for model history and replay.
-    tools: step.tools.map(call => call.completion ? { ...call, result: call.completion, completion: undefined } : call),
-  } : step) };
+  return { ...turn, steps: turn.steps.map(step => {
+    if (step.kind !== 'assistant') return step;
+    const { continuation, reasoning, tools, ...rest } = step;
+    return {
+      ...rest, ...optionalField('reasoning', reasoning ?? reasoningFromContinuation(continuation)),
+      // Keep the original observation intact for model history and replay.
+      tools: tools.map(call => {
+        if (!call.completion) return call;
+        const { completion, ...original } = call;
+        return { ...original, result: completion };
+      }),
+    };
+  }) };
 }
 function publicSession(value: Session): Session {
   const { queueHistory: _history, ...visible } = value;
@@ -352,7 +360,7 @@ export class Sessions {
       const check = turn.goalCheck;
       if (!check) continue;
       const detail = checks.get(check.turnId);
-      if (detail) turn.goalCheck = { ...check, steps: publicTurn(detail).steps, usage: detail.usage, usageAttempts: detail.usageAttempts };
+      if (detail) turn.goalCheck = omitUndefined({ ...check, steps: publicTurn(detail).steps, usage: detail.usage, usageAttempts: detail.usageAttempts });
     }
     return view;
   }
@@ -766,9 +774,9 @@ export class Sessions {
         next.receipts.push(queued);
         if (data.composer !== undefined) {
           const submitted = record(data.composer);
-          next.workbench = next.workbench?.filter(draft => draft.kind !== 'composer'
+          setOptionalField(next, 'workbench', next.workbench?.filter(draft => draft.kind !== 'composer'
             || draft.key !== submitted.key || draft.revision !== submitted.revision
-            || draft.sessionId !== (reference ? session.id : undefined) || draft.workspaceId !== session.workspaceId);
+            || draft.sessionId !== (reference ? session.id : undefined) || draft.workspaceId !== session.workspaceId));
         }
         if (data.commandDraft !== undefined) {
           const submitted = record(data.commandDraft);
@@ -824,7 +832,7 @@ export class Sessions {
       const model = selection ?? selectedModel(next, live.model);
       if (!model) throw new DiagnosticError('model-configuration', '请先选择可用模型');
       for (const step of turn.steps) {
-        if (step.kind === 'assistant' && step.continuation) step.continuationModel ??= turn.model;
+        if (step.kind === 'assistant' && step.continuation && turn.model) step.continuationModel ??= turn.model;
       }
       turn.model = model;
       if (selection) live.model = selection;
@@ -832,7 +840,7 @@ export class Sessions {
       delete turn.failureCode;
       delete turn.interruptedText;
       turn.retryRequestId = requestId;
-      turn.executionEntry = entryName(args.clientEntry) ?? turnEntry(turn);
+      setOptionalField(turn, 'executionEntry', entryName(args.clientEntry) ?? turnEntry(turn));
       if (live.goal && live.goal.id === turn.goalId && (live.goal.blockedTurnId === turn.id ||
         live.goal.status === 'blocked' && live.goal.reason === mainTurnFailure(live))) activateGoal(live);
       delete turn.endedAt;
@@ -907,7 +915,7 @@ export class Sessions {
       if (session.goal?.pendingRequestId === input.requestId) delete session.goal.pendingRequestId;
       if (input.source.kind === 'user' && session.goal?.status === 'blocked') activateGoal(session);
       if (session.workspaceId === undefined && session.parentId) {
-        session.workspaceId = next.sessions.find(entry => entry.id === session.parentId)?.workspaceId;
+        setOptionalField(session, 'workspaceId', next.sessions.find(entry => entry.id === session.parentId)?.workspaceId);
       }
       const turn = freshTurn(session, input, next);
       if (session.goal?.status === 'active' && !session.goal.pendingRequestId) {
@@ -1021,7 +1029,7 @@ export class Sessions {
       checker.systemPrompt = goalPrompt(parent);
       const input = goalInput(randomUUID(), goalCheckMessage(parent, turn, goal.objective),
         { kind: 'goal-check', sessionId: parent.id, turnId: turn.id }, turnEntry(turn));
-      input.model = turn.model;
+      setOptionalField(input, 'model', turn.model);
       const check = freshTurn(checker, input, next);
       checker.activeTurnId = check.id;
       checker.turns.push(check);
@@ -1307,7 +1315,7 @@ export class Sessions {
       onMedia: media => {
         if (signal.aborted || this.streams.get(session.id) !== stream) return;
         if (!stream.media) this.change(session.id, turn.id, (_next, _live, active) => { active.pendingMedia = media.type });
-        stream.media = { ...media, preview: media.preview ?? (media.type === stream.media?.type ? stream.media.preview : undefined) };
+        stream.media = omitUndefined({ ...media, preview: media.preview ?? (media.type === stream.media?.type ? stream.media.preview : undefined) });
         this.emit();
       },
       onDelta: delta => {
@@ -1361,8 +1369,8 @@ export class Sessions {
       if (!turn) return;
       const reported = attempt.usage;
       const total = reported?.total ?? (reported?.input !== undefined && reported.output !== undefined ? reported.input + reported.output : undefined);
-      const usage = reported && { ...reported, total };
-      (turn.usageAttempts ??= []).push({ ...attempt, usage });
+      const usage = reported && { ...reported, ...optionalField('total', total) };
+      (turn.usageAttempts ??= []).push(omitUndefined({ ...attempt, usage }));
       if (!usage) return;
       const cumulative = turn.usage ??= {};
       for (const field of ['input', 'output', 'total'] as const) {
@@ -1647,7 +1655,7 @@ export class Sessions {
       if (archive.workspaceId) {
         const workspace = this.catalog.restoreIn(next, archive.workspaceId, archive.workspaceName);
         session.workspaceId = workspace.id;
-      } else session.workspaceId = next.defaultWorkspace?.id;
+      } else setOptionalField(session, 'workspaceId', next.defaultWorkspace?.id);
       delete session.archive;
       return session;
     });

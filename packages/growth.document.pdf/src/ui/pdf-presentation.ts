@@ -160,8 +160,8 @@ export function startPdfPresentation(app: Workbench, options: PresentationOption
     const sibling = neighbor(page, node, direction);
     const following = sequentialPage(page,direction);
     const position = destination && destination !== page ? enter(destination, direction)
-      : sibling ? { page, node: sibling, transition }
-      : following ? enter(following, direction) : { page, node, transition };
+      : sibling ? { page, node: sibling, ...(transition !== undefined && { transition }) }
+      : following ? enter(following, direction) : { page, ...(node !== undefined && { node }), ...(transition !== undefined && { transition }) };
     if (!scheduled || !timedPositions.has(positionKey(position))) show(position);
   }
 

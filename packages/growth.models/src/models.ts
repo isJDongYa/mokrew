@@ -1,4 +1,4 @@
-import { omitUndefined, optionalField, isList } from '@mokrew/contracts/field-values';
+import { setOptionalField, omitUndefined, optionalField, isList } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { readProvider } from '@mokrew/contracts/action-results';
 import { contextWindowLimits, readContextWindowLimit } from '@mokrew/contracts/context-window';
@@ -97,7 +97,7 @@ export class Models {
     const manualModels = provider.manualModels.filter(model => !included.has(model.id));
     const configure = (model: Model) => {
       const media = provider.mediaOverrides?.[model.id] ?? model.media;
-      return media ? { ...model, media, vision: media.imageInput ?? model.vision } : model;
+      return media ? { ...model, media, ...optionalField('vision', media.imageInput) } : model;
     };
     return omitUndefined({ id, name, url, protocol, presetId, modelSource, secret, mediaOverrides: provider.mediaOverrides,
       models: models.map(configure), manualModels: manualModels.map(configure) });
@@ -145,15 +145,15 @@ export class Models {
         }
         const model = this.adapters.resolveModel(known, { providerId: id, modelId });
         const saved = known.manualModels.find(item => item.id === modelId);
-        return {
+        return omitUndefined({
           ...model, vision: vision ?? saved?.vision ?? model.vision, media: media ?? saved?.media ?? model.media,
           contextWindow: contextWindow ?? saved?.contextWindow ?? model.contextWindow,
           inputLimit: inputLimit ?? saved?.inputLimit ?? model.inputLimit,
           outputLimit: outputLimit ?? saved?.outputLimit ?? model.outputLimit,
-          thinking: { fields: model.thinking.fields, levels, defaultLevel: levels[0], outputTokensByLevel: model.thinking.outputTokensByLevel,
+          thinking: omitUndefined({ fields: model.thinking.fields, levels, defaultLevel: levels[0], outputTokensByLevel: model.thinking.outputTokensByLevel,
             limitsByLevel: model.thinking.limitsByLevel, budgetOutsideOutput: model.thinking.budgetOutsideOutput, budget: model.thinking.budget,
-            reasoning: levels.length > 0 || model.thinking.reasoning, adjustable: levels.length > 0 },
-        };
+            reasoning: levels.length > 0 || model.thinking.reasoning, adjustable: levels.length > 0 }),
+        });
       });
     }
     const modelId = data.modelId === undefined || data.modelId === null ? undefined : string(data.modelId, '模型 ID');
@@ -183,7 +183,7 @@ export class Models {
             !providerModels(provider).some(model => model.id === route.modelId) && provider.modelSource === 'custom')) delete next.mediaModels[kind];
         }
         if (provider.modelSource === 'custom' && next.defaultModel?.providerId === provider.id) {
-          next.defaultModel = selectedModel({ activeProviderId: provider.id, defaultModel: next.defaultModel, providers: [provider] });
+          setOptionalField(next, 'defaultModel', selectedModel({ activeProviderId: provider.id, defaultModel: next.defaultModel, providers: [provider] }));
         }
         if (requestId) (next.configReceipts ??= []).push({ id: requestId, value: view });
       });
@@ -232,7 +232,7 @@ export class Models {
     const provider = this.withCatalog(this.provider(string(data.providerId, '提供商')));
     const modelId = string(data.modelId, '模型 ID');
     if (!providerModels(provider).some(model => model.id === modelId)) throw new Error('此提供商没有模型 ' + modelId);
-    const selection = { providerId: provider.id, modelId, thinking: thinkingFrom(data.thinking) };
+    const selection = { providerId: provider.id, modelId, ...optionalField('thinking', thinkingFrom(data.thinking)) };
     return withDefaultThinking(selection, this.adapters.resolveModel(provider, selection));
   }
 
@@ -251,7 +251,7 @@ export class Models {
       : matches.find(entry => entry.id === fallback) ?? matches[0]
         ?? (fallback ? named(configured, fallback, 'Provider') : configured.length === 1 ? configured[0] : undefined);
     if (!provider) throw new Error('请选择或配置 Provider');
-    const selection = { providerId: provider.id, modelId, thinking: thinkingFrom(data.thinking) };
+    const selection = { providerId: provider.id, modelId, ...optionalField('thinking', thinkingFrom(data.thinking)) };
     const model = this.adapters.resolveModel(provider, selection);
     if (rememberManual && !providerModels(provider).some(entry => entry.id === modelId)) {
       this.rememberModel(provider, model);
@@ -282,7 +282,7 @@ export class Models {
   snapshot() {
     const state = this.store.read();
     return { providers: state.providers.map(provider => this.publicProvider(provider)),
-      activeProviderId: selectedProviderId(state), mediaModels: state.mediaModels, defaultModel: selectedModel(state) };
+      ...optionalField('activeProviderId', selectedProviderId(state)), mediaModels: state.mediaModels, ...optionalField('defaultModel', selectedModel(state)) };
   }
   list(provider?: string) {
     const entries = provider ? [this.provider(provider)] : this.store.read().providers;
@@ -312,7 +312,7 @@ export class Models {
       next.activeProviderId = provider.id;
       if (next.defaultModel?.providerId !== provider.id) {
         const firstModel = providerModels(provider)[0];
-        next.defaultModel = firstModel ? { providerId: provider.id, modelId: firstModel.id } : undefined;
+        setOptionalField(next, 'defaultModel', firstModel ? { providerId: provider.id, modelId: firstModel.id } : undefined);
       }
       return { providerId: provider.id, modelId: next.defaultModel?.modelId };
     });

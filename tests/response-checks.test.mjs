@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { optionalField, omitUndefined } from '../dist/tree/node_modules/@mokrew/contracts/dist/field-values.js';
+import { optionalField, omitUndefined, setOptionalField } from '../dist/tree/node_modules/@mokrew/contracts/dist/field-values.js';
 import { choice, either, finite, flag, list, nullable, optional, reader, shape, text, valuesOf } from '../dist/tree/node_modules/@mokrew/contracts/dist/response-checks.js';
 
 test('response projections validate fields and preserve the original document including extension data', () => {
@@ -30,4 +30,12 @@ test('optional record properties preserve explicit empty values and leave the so
   assert.equal(Object.hasOwn(input, 'missing'), true);
   assert.deepEqual(optionalField('empty', ''), { empty: '' });
   assert.deepEqual(optionalField('missing', undefined), {});
+});
+
+test('clearing an existing optional field removes the previous value', () => {
+  const model = { visible: true, count: 4 };
+  setOptionalField(model, 'visible', false);
+  assert.equal(model.visible, false);
+  setOptionalField(model, 'visible', undefined);
+  assert.deepEqual(model, { count: 4 });
 });

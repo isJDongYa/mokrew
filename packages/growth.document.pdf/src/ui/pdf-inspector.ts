@@ -1,5 +1,5 @@
 import { readScanPreview, readScanPrepared, readScanExport, readOcrLanguages, readOcrResult, readOcrDrop } from './pdf-responses.js';
-import { optionalField, isList, numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
+import { setOptionalField, optionalField, isList, numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { mountPdfFormFields, orderPdfFormFields } from './pdf-form-controls.js';
 import { mountPdfObjectPanel } from './pdf-object-panel.js';
@@ -251,7 +251,7 @@ export function createPdfInspector(session: PdfSession, pane: InspectorPane, edi
     await session.pending;
     if (inspector.querySelector('.pdf-review-list button:focus')) documentRoot.focus({preventScroll:true});
     const prior = hidden;
-    edits.pending.location = session.reader?.location();
+    setOptionalField(edits.pending, 'location', session.reader?.location());
     selected.clear();
     session.restorePosition({page:session.page});
     hidden = !prior;

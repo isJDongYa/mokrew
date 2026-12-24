@@ -1,4 +1,4 @@
-import { optionalField, omitUndefined, strings, stringFields, isObject, isList } from '@mokrew/contracts/field-values';
+import { setOptionalField, optionalField, omitUndefined, strings, stringFields, isObject, isList } from '@mokrew/contracts/field-values';
 import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import { randomUUID } from 'node:crypto';
 import { ProtocolError, SdkErrorCode, SdkHttpError, type ElicitResult } from '@modelcontextprotocol/client';
@@ -414,7 +414,8 @@ export class Mcp {
       throw new StaleToolError('MCP 服务配置已变化，请重新登录');
     }
     const updated = { ...actual, oauthRef: credential,
-      revision: newIdentity ? randomUUID() : config.revision, readOnlyTools: newIdentity ? undefined : config.readOnlyTools };
+      revision: newIdentity ? randomUUID() : config.revision };
+    setOptionalField(updated, 'readOnlyTools', newIdentity ? undefined : config.readOnlyTools);
     this.store.write(next => {
       next.mcpServers = (next.mcpServers ?? []).map(item => item.id === config.id ? updated : item);
     });

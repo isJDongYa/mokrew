@@ -228,7 +228,7 @@ async function shellInfo(path: string, signal: AbortSignal): Promise<Omit<Progra
   if (answer.split('\n')[0] !== 'mokrew-shell') return { problem: 'unrecognized' };
   try {
     const version = /\d+(?:\.\d+){1,}/u.exec(await probe(path, ['--version'], signal))?.[0];
-    return { version, shell: 'posix' };
+    return { ...(version !== undefined && { version }), shell: 'posix' };
   } catch { signal.throwIfAborted(); return { shell: 'posix' } }
 }
 
@@ -274,7 +274,7 @@ export async function inspectProgram(kind: ProgramKind, path: string, signal: Ab
       : await (kind === 'node' ? nodeInfo(path, signal) : kind === 'shell' ? shellInfo(path, signal) : chromeInfo(path, signal));
     const nodeCommand = kind === 'node' && (windows ? /^node\.exe$/iu.test(basename(path)) : basename(path) === 'node')
       && !dirname(path).includes(delimiter);
-    return { path, ...info, nodeCommand: nodeCommand || undefined };
+    return { path, ...info, ...(nodeCommand && { nodeCommand }) };
   } catch { signal.throwIfAborted(); return { path, problem: 'unrecognized' } }
 }
 

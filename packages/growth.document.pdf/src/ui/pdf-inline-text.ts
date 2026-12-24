@@ -1,4 +1,4 @@
-import { optionalField, itemAt, numbers, finite, isList, isObject } from '@mokrew/contracts/field-values';
+import { setOptionalField, optionalField, itemAt, numbers, finite, isList, isObject } from '@mokrew/contracts/field-values';
 import { isMatrix, isGlyphRun, isQuad } from '@mokrew/contracts/pdf-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { pdfRunCaption, placePdfTextTools, type PdfContext } from './pdf-context.js';
@@ -999,7 +999,7 @@ export function createPdfInlineTextEditor(options: {
         input.value=prior.value;
         input.setSelectionRange(prior.start,prior.end);
       }
-      edit.beforeInput=prior && {start:prior.start,end:prior.end};
+      setOptionalField(edit, 'beforeInput', prior && {start:prior.start,end:prior.end});
       syncRuns(edit);
       const waiting = edit.afterComposition;
       delete edit.afterComposition;

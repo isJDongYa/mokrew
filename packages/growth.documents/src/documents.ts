@@ -1,4 +1,4 @@
-import { omitUndefined, optionalField, hasKey, object, evictOldest, itemAt, isList, isObject, numbers, strings } from '@mokrew/contracts/field-values';
+import { setOptionalField, omitUndefined, optionalField, hasKey, object, evictOldest, itemAt, isList, isObject, numbers, strings } from '@mokrew/contracts/field-values';
 import { labelPrintedPdf } from '@mokrew/document/pdf/printed-pages';
 import { projectDocument, reviewDocument } from './read-projection.js';
 import type { DocumentReviews } from './compatibility/index.js';
@@ -669,7 +669,7 @@ export class Documents {
           this.store.write(state => {
             const document = state.documents?.find(item => item.id === entry.id);
             if (!document) throw new Error('文档会话已关闭');
-            document.password = credential;
+            setOptionalField(document, 'password', credential);
           });
         } catch (error) {
           provider.close(entry.id);
@@ -814,7 +814,7 @@ export class Documents {
       const id = randomUUID();
       const provider = this.provider(format);
       if (!provider.probe(name, signature)) throw new Error('引擎不支持此文档格式');
-      const input = { id, name, path, bytes, password, ...(format === 'docx' ? {signal:context.signal} : {}), ...(format === 'pdf' && recipient ? { pdfRecipient: recipient } : {}),
+      const input = { id, name, ...(path !== undefined && { path }), bytes, ...(password !== undefined && { password }), ...(format === 'docx' ? {signal:context.signal} : {}), ...(format === 'pdf' && recipient ? { pdfRecipient: recipient } : {}),
         history: [], cleanCursor: 0, cursor: 0 } satisfies OpenDocument;
       const companions = await this.openWithPdfXrefCompanions(provider, input, format, data.pdfExternalXrefPaths, context, client);
       const entry: DocumentEntry = {
@@ -1004,7 +1004,9 @@ export class Documents {
     const latest = this.get(entry.id);
     if (latest.revision !== entry.revision && this.selectionVersion(latest) !== selectionVersion) throw changed();
     if (entry.format === 'docx') wordReadSource(latest,'reference',materialize?'excerpt':'validate');
-    return { ...item, ...(entry.format === 'docx' && !materialize ? {excerpt:undefined} : {}),
+    const selection = { ...item };
+    if (entry.format === 'docx' && !materialize) delete selection.excerpt;
+    return { ...selection,
       name: latest.name, revision: latest.revision, version: latest.version, selectionVersion, ...(materialize ? {
       ...optionalField('path', latest.path), ...optionalField('workspaceId', latest.workspaceId), ...optionalField('resourceId', latest.resourceId), ...(excerpt !== undefined && { excerpt }),
       ...(latest.format==='pdf' && (latest.password || latest.pdfCertificateSession ||
@@ -1016,7 +1018,7 @@ export class Documents {
     for (const document of state.documents ?? []) {
       const path = project(document.path);
       if (path === document.path) continue;
-      document.path = path;
+      setOptionalField(document, 'path', path);
       if (path) document.name = basename(path);
       document.revision += 1;
     }
@@ -2204,7 +2206,7 @@ export class Documents {
           if (selections) {
             const selected=docxSelection(change,fromAgent?undefined:args.beforeSelection,
               fromAgent?undefined:args.afterSelection,receipt?.positionChanges);
-            if (join || replaceWordPaste) selected.before=selections[replacing]?.before??selected.before;
+            if (join || replaceWordPaste) setOptionalField(selected, 'before', selections[replacing]?.before??selected.before);
             selections.length=replacing;
             selections.push(selected);
             receipt={...receipt,selection:selected.after};
@@ -2233,7 +2235,7 @@ export class Documents {
           item.pdfTransactions=Array.from({length:cursor-1},(_,i)=>entry.pdfTransactions?.[i]??null);
           item.pdfTransactions.push(transaction);
         }
-        item.recoveryBase = recoveryBase;
+        setOptionalField(item, 'recoveryBase', recoveryBase);
         if (entry.format==='xlsx') {
           item.xlsxJournal={version:1,...optionalField('baseline', recoveryBase),digest:this.xlsxDigest(id,recoveryBase,cursor,history)};
           const { nodeCount, partCount } = xlsxChange ?? {};
@@ -2380,7 +2382,7 @@ export class Documents {
     const versionId = randomUUID();
     const source = {
       id: versionId, name: entry.name, bytes: disk.bytes, history: [], cursor: 0, cleanCursor: 0,
-      password: entry.password ? this.credentials.get(entry.password) : undefined,
+      ...(entry.password ? { password: this.credentials.get(entry.password) } : {}),
     };
     try {
       context.signal.throwIfAborted();
@@ -3160,7 +3162,7 @@ export class Documents {
     const hash = versionOf(bytes);
     const wordBackup = current?.state === 'available' && current.file.version !== hash
       ? this.files.stageBackup(current.bytes) : undefined;
-    const pending = { hash, path, saveId, revision: entry.revision, node: historyNode(entry), cursor: entry.cursor, ...(wordBackup ? { wordBackup } : {}) };
+    const pending = { hash, path, saveId, revision: entry.revision, ...optionalField('node', historyNode(entry)), cursor: entry.cursor, ...(wordBackup ? { wordBackup } : {}) };
     try {
       if (wordBackup) {
         const latest = this.files.readVersion(path);
@@ -3378,7 +3380,7 @@ export class Documents {
       throw new Error('PDF 保护设置无效');
     }
     const base = {
-      currentPassword: args.currentPassword === undefined ? undefined : documentPassword(args.currentPassword),
+      ...optionalField('currentPassword', args.currentPassword === undefined ? undefined : documentPassword(args.currentPassword)),
       permissions, encryptMetadata: args.encryptMetadata,
     };
     if (args.method === 'certificate') {
@@ -3564,7 +3566,7 @@ export class Documents {
       return value;
     };
     const documentView = (value: DocumentEntry) => ({
-      type: 'document' as const, resource: value.id, name: value.name, path: value.path,
+      type: 'document' as const, resource: value.id, name: value.name, ...optionalField('path', value.path),
     });
     const pdfActor = (context:ToolContext) => JSON.stringify([context.session.workspaceId, context.homeWorkspaceId, context.session.id]);
     const pdfReadCheck=(context:ToolContext,entry:DocumentEntry|undefined,path?:string)=>{
@@ -3658,7 +3660,7 @@ export class Documents {
     const openDocument: DocumentHandlers['document_open'] = (args, context) => {
       return this.tools.plan(context, true, async () => {
         const value = await this.open(context.callId === undefined ? args : { path: args.path, resource: args.resource }, context);
-        return { ok: true, text: JSON.stringify(value), value, views: [{ type: 'document', resource: value.id, name: value.name, path: value.path }] };
+        return { ok: true, text: JSON.stringify(value), value, views: [{ type: 'document', resource: value.id, name: value.name, ...optionalField('path', value.path) }] };
       });
     };
     const readDocument: DocumentHandlers['document_read'] = (args, context) => {
@@ -3907,7 +3909,7 @@ export class Documents {
           id: current.id, path: current.path, revision: expected, version: current.version, historyNode: current.savedNode,
         } } : current;
         return { ok: true, text: JSON.stringify(result), value: result,
-          views: [{ type: 'document', resource: result.id, name: result.name, path: result.path }] };
+          views: [{ type: 'document', resource: result.id, name: result.name, ...optionalField('path', result.path) }] };
       }), [{ kind: 'file', value: target }]);
      };
     return { document_create: createDocument, document_open: openDocument, document_read: readDocument,

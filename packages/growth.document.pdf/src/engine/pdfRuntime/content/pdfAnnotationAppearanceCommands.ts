@@ -1,3 +1,4 @@
+import { setOptionalField } from '@mokrew/contracts/field-values';
 import { isBox } from '@mokrew/contracts/pdf-values';
 import type {
   PdfAnnotationAppearanceCommandContext, PdfPathState,
@@ -20,7 +21,7 @@ function restorePdfPathState(target: PdfPathState, source: PdfPathState): void {
     target.pathOpen = source.pathOpen;
     target.currentPathPoint = source.currentPathPoint;
     target.currentSubpathStart = source.currentSubpathStart;
-    target.pendingClip = source.pendingClip;
+    setOptionalField(target, 'pendingClip', source.pendingClip);
 }
 export function normalizedRect(rect: number[]): { x: number; y: number; width: number; height: number } | null {
     if (rect.length < 4) {

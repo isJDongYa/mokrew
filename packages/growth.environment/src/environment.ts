@@ -86,7 +86,7 @@ export class Environment {
   }
 
   track(role: EnvironmentRole, program: EnvironmentCandidate, workspaceId?: string): () => void {
-    const use = { kind: kindOf(role), path: program.path, workspaceId };
+    const use = { kind: kindOf(role), path: program.path, ...(workspaceId !== undefined && { workspaceId }) };
     this.uses.add(use);
     this.publish();
     return () => { if (this.uses.delete(use)) this.publish() };
@@ -110,7 +110,7 @@ export class Environment {
         const key = keyOf(use.path);
         active.set(key, (active.get(key) ?? 0) + 1);
       }
-      return { kind, preference, programs: entries.map(program => ({ ...program, active: active.get(keyOf(program.path)) ?? 0 })) };
+      return { kind, ...(preference !== undefined && { preference }), programs: entries.map(program => ({ ...program, active: active.get(keyOf(program.path)) ?? 0 })) };
     }));
     signal.throwIfAborted();
     return { host: this.programs.programHost(), ...(workspaceId !== undefined && { workspaceId }), revision: prefs.revision, generation, groups };

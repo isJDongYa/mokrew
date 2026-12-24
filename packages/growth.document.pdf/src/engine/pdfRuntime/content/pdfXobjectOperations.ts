@@ -1,4 +1,4 @@
-import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
+import { setOptionalField, omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import type { PdfImageEncodingContext, PdfImageResourceSnapshot, PdfPathState, PdfXObjectContext } from '../pdfTypes.js';
 import type { PdfDictValue, PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
@@ -15,7 +15,7 @@ function restorePathState(target: PdfPathState, source: PdfPathState): void {
     target.pathOpen = source.pathOpen;
     target.currentPathPoint = source.currentPathPoint;
     target.currentSubpathStart = source.currentSubpathStart;
-    target.pendingClip = source.pendingClip;
+    setOptionalField(target, 'pendingClip', source.pendingClip);
 }
 function appendPdfImageMask(context: PdfXObjectContext, stream: PdfStreamValue, encoding: PdfImageEncodingContext): boolean {
     const command = createPdfImageMaskCommand(stream,context.graphicsState.fillColor,encoding,{external:true});

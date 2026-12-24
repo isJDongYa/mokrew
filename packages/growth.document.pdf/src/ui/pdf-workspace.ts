@@ -9,7 +9,7 @@ import { createPdfProjection, type ProjectionPane } from './pdf-projection.js';
 import type { mountPdfReader } from './pdf-reader.js';
 import { createPdfEditHistory } from './pdf-edit-history.js';
 import type { PdfSelection } from './pdf-selection.js';
-import { optionalField, itemAt, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { setOptionalField, optionalField, itemAt, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Tab } from '@mokrew/workbench/workbench';
 import type { OutputHost } from '@mokrew/document/ui/document-output';
@@ -241,7 +241,7 @@ export function createPdfWorkspace<T extends PdfDocument>(context: WorkspaceHost
       insertAnnotation:launch=>{
         const origin=ribbon.querySelector<HTMLElement>('[data-office-tab][aria-selected="true"]')?.dataset.officeTab;
         session.activate('comment',false,()=>{
-          mode.annotationOrigin=origin;
+          setOptionalField(mode, 'annotationOrigin', origin);
           launch();
         });
       },

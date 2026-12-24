@@ -184,10 +184,10 @@ export function markdownHtml(source: string): string {
 interface TextNode {
   type: string;
   value?: string;
-  alt?: string | null;
-  checked?: boolean | null;
-  ordered?: boolean | null;
-  start?: number | null;
+  alt?: string | null | undefined;
+  checked?: boolean | null | undefined;
+  ordered?: boolean | null | undefined;
+  start?: number | null | undefined;
   children?: TextNode[];
 }
 

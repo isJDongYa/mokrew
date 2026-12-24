@@ -1,3 +1,4 @@
+import { setOptionalField } from '@mokrew/contracts/field-values';
 type PageDrag = {
   pointer: number;
   page: number;
@@ -58,7 +59,7 @@ export function enablePdfPageReorder(list: HTMLElement, scroll: HTMLElement, sig
       return y < (rect.top + rect.bottom)/2;
     });
     let next = near ? (index < 0 ? tiles.at(-1) : tiles[index]) : undefined;
-    gesture.boundary = next ? Number(next.dataset.officePdfPage) + (index < 0 ? 1 : 0) : undefined;
+    setOptionalField(gesture, 'boundary', next ? Number(next.dataset.officePdfPage) + (index < 0 ? 1 : 0) : undefined);
     if (gesture.boundary !== undefined) {
       const selected = gesture.selection;
       const first = selected[0];

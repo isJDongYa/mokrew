@@ -32,7 +32,7 @@ export function pdfPrintPaperSizes(content:Fields):PdfPrintSource['sizes'] {
       const w=(rect[2]-rect[0])*unit,h=(rect[3]-rect[1])*unit;
       if(w>0 && h>0)boxes[key]=rotated?{width:h,height:w}:{width:w,height:h};
     }
-    return {width:number(size.width),height:number(size.height),label:labels.get(index+1),boxes};
+    return {width:number(size.width),height:number(size.height),...optionalField('label', labels.get(index+1)),boxes};
   });
 }
 export function choosePdfPrintFiles(app: Workbench, { tab, key }: PrintBatch, receive: (files: PdfPrintSource[]) => void, signal: AbortSignal): void {

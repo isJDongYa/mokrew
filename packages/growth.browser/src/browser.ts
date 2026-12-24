@@ -714,10 +714,10 @@ export class Browser {
     const extension = () => active() && this.bridge.has(this.extension);
     const internal = (context?: ToolAvailability) => this.embedded(context);
     const register = (value: Tool, enabled: NonNullable<Tool['enabled']>) => this.toolKit.register({ ...value, enabled,
-      probe: value.name === 'external_browser_connect' ? (_context, signal) => this.reachable(signal) : undefined });
+      ...(value.name === 'external_browser_connect' && { probe: (_context, signal) => this.reachable(signal) }) });
     const output = (value: unknown, page?: Target) => ({
       ok: true, value, text: value === undefined ? '页面操作完成' : JSON.stringify(value),
-      views: page ? [{ type: 'webpage' as const, resource: page.id, name: page.title || page.url }] : undefined,
+      ...(page ? { views: [{ type: 'webpage' as const, resource: page.id, name: page.title || page.url }] } : {}),
     });
     const views = new Map<string, { id: string; turn: string; page: string; url: string }>();
     const observe = (page: Target, context: ToolContext) => {

@@ -1,6 +1,6 @@
 import type { FileKind } from '@mokrew/contracts/file-format';
 import { textEncodings } from '@mokrew/contracts/file-encodings';
-import { finite, hasKey, isList, isObject, strings } from '@mokrew/contracts/field-values';
+import { optionalField, finite, hasKey, isList, isObject, strings } from '@mokrew/contracts/field-values';
 import { readToolResult } from '@mokrew/contracts/action-results';
 import type { FileReplaceReport, FileSearchHit, FileSearchReport, ToolResult } from '@mokrew/contracts/schema';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -51,7 +51,7 @@ export function fileRead(report: ToolResult) {
   const version = fileVersion(report);
   if (!isObject(value) || !hasKey(textEncodings, value.encoding)
     || value.bom !== undefined && typeof value.bom !== 'boolean') invalid();
-  return { version, encoding: value.encoding, bom: value.bom };
+  return { version, encoding: value.encoding, ...optionalField('bom', value.bom) };
 }
 export function fileEntries({ value }: ToolResult): FileEntry[] {
   if (!isList(value) || !value.every((item): item is FileEntry => isObject(item) &&

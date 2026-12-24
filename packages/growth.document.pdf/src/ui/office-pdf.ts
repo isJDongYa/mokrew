@@ -175,7 +175,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       const date = /^D:(\d{4})(\d{2})(\d{2})/u.exec(raw);
       return { id:stringValue(value.key), label:stringValue(value.name || value.key),
         value:value.type==='D' ? date?.slice(1,4).join('-') ?? '' : raw,
-        type:value.type==='N' ? 'number' : 'text', step:value.type==='N' ? 'any' : undefined };
+        type:value.type==='N' ? 'number' : 'text', ...(value.type==='N' ? { step: 'any' } : {}) };
     });
     tools.app.form(anchor.getBoundingClientRect(), specs, async changes => {
       const changed = specs.flatMap((spec,index) => {
@@ -540,7 +540,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
           field('offsetX',['水平偏移（pt）','Horizontal offset (pt)'],'0','number'),
           field('offsetY',['垂直偏移（pt）','Vertical offset (pt)'],'0','number')];
       const rows=specs.map(({id,label,value,type,options})=>({id,label:tools.label(label),value,type,step:'any',
-        options:options?.map(([value,caption])=>({value,label:tools.label(caption)}))}));
+        ...optionalField('options', options?.map(([value,caption])=>({value,label:tools.label(caption)})))}));
       const command=(values:Record<string,string>)=>{
         const range = pageBounds(values);
         if (!Number.isSafeInteger(range.pageNumber) || !Number.isSafeInteger(range.lastPage) || range.pageNumber < 1

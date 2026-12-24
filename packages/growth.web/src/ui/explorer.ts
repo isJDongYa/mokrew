@@ -1,4 +1,4 @@
-import { isObject, strings } from '@mokrew/contracts/field-values';
+import { optionalField, isObject, strings } from '@mokrew/contracts/field-values';
 import { parentDirectory } from '@mokrew/contracts/file-observation';
 import type { FileSearchReport, Workspace } from '@mokrew/contracts/schema';
 import type { Label } from '@mokrew/workbench/workbench-ui';
@@ -138,7 +138,7 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
 
   async function rows(workspace: Workspace, path: string, target: HTMLElement, indent: number, request: number): Promise<void> {
     if (request !== generation || !list.contains(target)) return;
-    const branch = { target, indent, revision: app.fileRevision('directory', path) };
+    const branch = { target, indent, ...optionalField('revision', app.fileRevision('directory', path)) };
     branches.set(path, branch);
     observations();
     const live = () => request === generation && branches.get(path) === branch;

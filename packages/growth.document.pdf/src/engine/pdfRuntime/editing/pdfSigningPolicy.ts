@@ -352,7 +352,7 @@ export async function pdfSigningPlan(source: Uint8Array, signal?: AbortSignal): 
     const fieldLock = dictionary(model, rawLock);
     const lock = fieldLock && fieldRule(model, fieldLock.entries, names);
     if (rawLock != null && (!lock || fieldLock?.entries.P !== undefined && !permissionNumber(fieldLock.entries.P))) return [];
-    return [{ id: field.id, label: field.alternateName || field.name || field.id, ref: key, dictionary: native, lock, seed }];
+    return [{ id: field.id, label: field.alternateName || field.name || field.id, ref: key, dictionary: native, ...(lock !== undefined && { lock }), ...(seed !== undefined && { seed }) }];
   });
   if (!fields.length) return unavailable(unsupportedSeed ?? 'No writable unsigned signature field is available under the PDF signing policy.');
   return omitUndefined({ model, catalogRef, formRef, form, perms, fields, signingExtensions:signingExtensions(model,history.signed),

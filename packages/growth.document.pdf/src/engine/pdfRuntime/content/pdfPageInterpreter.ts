@@ -1,4 +1,4 @@
-import { optionalField, isList } from '@mokrew/contracts/field-values';
+import { setOptionalField, optionalField, isList } from '@mokrew/contracts/field-values';
 import type {
     PdfContentOwner, PdfFormHit, PdfFormInvocation, PdfResourceScope, PdfGlyphHits, PdfMatrix,
     PdfGraphicsState, PdfPathState, PdfTextTrace, PdfTextState, PdfObservedText, PdfXObjectContext,
@@ -376,7 +376,7 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
                     scope.kind==='generated-annotation-appearance')?.kind),
                 ...(astSelection !== undefined && { astSelection }),
             },
-            ...optionalField('traceText', analysis && ((run: import('../pdfTypes.js').PdfTextTrace) => analysis.text({ ...run, stream: activeContentSource,
+            ...optionalField('traceText', analysis && ((run: import('../pdfTypes.js').PdfTextTrace) => analysis.text({ ...run, ...optionalField('stream', activeContentSource),
                 operatorIndex: activeOperatorIndex, ctm: [...graphicsState.ctm], lineWidth: graphicsState.lineWidth,
                 miterLimit: graphicsState.miterLimit, textLineMatrix:textOperationState.textLineMatrix }))),
             ...((textBlockObserver && observedStream && !activeResourceScope.length && !activeOcr
@@ -518,8 +518,8 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
         if (invocation) {
             invocation.unsafeClip = ast.nodes.some((node)=>node.operator==='W' || node.operator==='W*');
             invocation.safe &&= !ast.opaque;
-            invocation.localText = invocation.safe && document.canonicalEditTargets && isPdfStream(content)
-                && pdfLocalFormTextProgram(document.objects,content,ast);
+            setOptionalField(invocation, 'localText', invocation.safe && document.canonicalEditTargets && isPdfStream(content)
+                && pdfLocalFormTextProgram(document.objects,content,ast));
         }
         if (pageStream && ast.opaque) {
             const problem = ast.diagnostics?.find((d)=>d.code==='pdf-content.incomplete-inline-image') ?? ast.diagnostics?.[0];

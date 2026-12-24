@@ -105,7 +105,7 @@ function appendPdfTextItem(context: PdfTextShowingContext, rawText: string, text
                 ...context.editorTextStyle}} : {}),
         ...(font.subtype === 'Type0' || context.agentReading ? { sourceCodes: decoded.glyphs.map(glyph=>({
             ...(glyph.missingGlyph?{missingGlyph:true}:{}),
-            hex:glyph.sourceHex, ...(glyph.cid!==undefined ? {cid:glyph.cid} : {}), unicodeMapped:glyph.unicodeMapped,
+            ...optionalField('hex', glyph.sourceHex), ...(glyph.cid!==undefined ? {cid:glyph.cid} : {}), unicodeMapped:glyph.unicodeMapped,
             ...(context.glyphDetails ? {code:glyph.code,unicode:glyph.text,...optionalField('mapping', glyph.mapping),
                 ...(glyph.conflict?{conflict:true}:{}),...(glyph.glyphName?{glyphName:glyph.glyphName}:{}),
                 ...(font.subtype==='Type3'?{outlineSource:'Type3'}:{})} : {}),

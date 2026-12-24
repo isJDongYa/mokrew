@@ -476,7 +476,7 @@ export function catalogFieldDiagnostics(ast: FieldSource) {
         const indirect=catalogIndirect.has(key) || legacy && legacyIndirect.has(key) ? 'required'
             : key==='Extensions' ? 'forbidden' : undefined;
         rules.push({owner,path:[key],required,alternatives:types.map(type=>({
-            type,indirect,...(key==='Type' ? {values:['Catalog']} : {}),
+            type,...(indirect !== undefined && { indirect }),...(key==='Type' ? {values:['Catalog']} : {}),
         }))});
     }
     if (owns(model.catalog.entries,'Requirements')) requirementRules(model,owner,rules);

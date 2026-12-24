@@ -20,8 +20,8 @@ export function readPdfMetadataEntry(document: PdfDocumentModel, entry: PdfValue
     if (!isPdfStream(metadata)) return undefined;
     const base = {
         ...(isPdfRef(entry) ? { ref: pdfStructureRefKey(entry) ?? undefined } : {}),
-        type: pdfNameValue(metadata.dict.entries.Type) ?? undefined,
-        subtype: pdfNameValue(metadata.dict.entries.Subtype) ?? undefined,
+        ...optionalField('type', pdfNameValue(metadata.dict.entries.Type) ?? undefined),
+        ...optionalField('subtype', pdfNameValue(metadata.dict.entries.Subtype) ?? undefined),
     };
     let byteLength = metadata.data.byteLength;
     try {

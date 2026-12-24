@@ -1,4 +1,4 @@
-import { isObject } from '@mokrew/contracts/field-values';
+import { setOptionalField, isObject } from '@mokrew/contracts/field-values';
 import { randomBytes } from 'node:crypto';
 import { auth, isSpecType, type OAuthClientProvider, type OAuthDiscoveryState, type StoredOAuthClientInformation,
   type StoredOAuthTokens } from '@modelcontextprotocol/client';
@@ -52,7 +52,7 @@ class Login implements OAuthClientProvider {
   }
   saveClientInformation(client: StoredOAuthClientInformation, context?: { issuer?: string }) {
     this.data.client = client;
-    this.data.issuer = context?.issuer;
+    setOptionalField(this.data, 'issuer', context?.issuer);
   }
   tokens(context?: { issuer?: string }) {
     if (!context?.issuer || !this.data.issuer || context.issuer === this.data.issuer) return this.data.tokens;
@@ -61,7 +61,7 @@ class Login implements OAuthClientProvider {
   saveTokens(tokens: StoredOAuthTokens, context?: { issuer?: string }) {
     if (tokens.token_type.toLowerCase() !== 'bearer') throw new Error('MCP OAuth 服务要求当前未启用的令牌类型');
     this.data.tokens = tokens;
-    this.data.issuer = context?.issuer ?? this.data.issuer;
+    setOptionalField(this.data, 'issuer', context?.issuer ?? this.data.issuer);
   }
   redirectToAuthorization(url: URL) { this.url = checkedUrl(url.href).href }
   saveCodeVerifier(code: string) { this.verifier = code }
@@ -106,7 +106,8 @@ export class McpOAuth {
     }
     if (this.pending.size >= 12) throw new Error('已有过多待完成的 MCP 登录');
     const prior = this.read(config);
-    const data = prior?.redirect === redirect ? { ...prior, tokens: undefined } : { redirect };
+    const data = prior?.redirect === redirect ? { ...prior } : { redirect };
+    if ('tokens' in data) delete data.tokens;
     const login = new Login(config, challenge, data);
     await auth(login, { ...this.options(login, signal), forceReauthorization: true });
     if (!login.url) throw new Error('MCP 服务未返回授权地址');

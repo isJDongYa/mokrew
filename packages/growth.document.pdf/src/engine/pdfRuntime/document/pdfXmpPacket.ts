@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 // PDF metadata uses namespace-aware RDF/XML regardless of the source prefixes.
 import {
   childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlName, parseOoxmlXml,
@@ -126,7 +126,7 @@ function identifierProperties(descriptions: ReturnType<typeof rdfDescriptions>) 
       ['PDF/X', value(prepress, 'GTS_PDFXVersion')],
       ['PDF/VT', value(printing, 'PDFVTVersion') ?? value(printing, 'GTS_PDFVTVersion')],
       ['PDF/E', value(engineering, 'ISO_PDFEVersion')],
-    ].flatMap(([family, raw]) => family && fixedIdentifier(family, raw) ? [{ family, label: raw, source: 'xmp' }] : []),
+    ].flatMap(([family, raw]) => family && fixedIdentifier(family, raw) ? [{ family, ...optionalField('label', raw), source: 'xmp' }] : []),
     ...[...wtpdfClaims].map(level=>({family:'WTPDF',label:'WTPDF 1.0 '+level,source:'xmp'})),
   ].filter(item => item !== undefined);
 }

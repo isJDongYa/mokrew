@@ -6,8 +6,8 @@ type Source = { id: string; revision: number; astRevision?: number; name: string
 export type OutputHost = {
   app: Workbench;
   lifetime: AbortSignal;
-  readonly document?: Source;
-  readonly signal?: AbortSignal;
+  readonly document?: Source | undefined;
+  readonly signal?: AbortSignal | undefined;
   readonly snapshot: Fields;
   readonly pending: Promise<unknown>;
 };

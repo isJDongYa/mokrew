@@ -205,7 +205,7 @@ function createDocumentSnapshot(filePath: string, document: RenderDocument, opti
         formFields: document.structure.formFields,
         pageLinks: [...document.structure.pageAnnotations.values()].flatMap(items => items.flatMap(item =>
             item.subtype === 'Link' && item.destination?.pageNumber
-                ? [{ from: item.pageNumber, to: item.destination.pageNumber }] : [])),
+                ? [{ ...optionalField('from', item.pageNumber), to: item.destination.pageNumber }] : [])),
         annotationIndex: [...document.structure.pageAnnotations.values()].flat().filter(item =>
             !['Widget', 'Popup', 'Link'].includes(item.subtype) && (item.screenVisible!==false && !((item.flags??0) & (2 | 32))
                 || item.inReplyToRef && item.stateModel === 'Review')),

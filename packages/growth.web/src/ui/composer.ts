@@ -3,7 +3,7 @@ import { readMessageReceipt, readReceipt, readRestoredQueue } from '@mokrew/cont
 import { decodeJson } from '@mokrew/contracts/json-values';
 import { createQueueBar } from './composer-queue.js';
 import { activeTurn, canSteer, keepQueueEdit, staleQueueEdit, queueEditCommand, composerActionLabels, composerButtons, composerContext, composerModels, composerPermission, composerPermissions as permissions,
-  confirmSubmission, hasComposerContent, prepareSubmission, submittingDraft, withoutSubmission } from '@mokrew/workbench/session-ui';
+  confirmSubmission, hasComposerContent, prepareSubmission, submittingDraft, editDraft, clearDraftRequest } from '@mokrew/workbench/session-ui';
 import type { DraftInput, SendMode, Submission } from '@mokrew/workbench/session-ui';
 import { approvalForSession } from '@mokrew/workbench/approval-ui';
 export type { DraftInput } from '@mokrew/workbench/session-ui';
@@ -59,7 +59,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   chips.setAttribute('role', 'group');
   chips.setAttribute('aria-label', app.tr('attach'));
   const directive = button(app.tr('cancelGoalMark'), () => {
-    app.putDraft(key, { ...withoutSubmission(draft.value), directive: undefined });
+    app.putDraft(key, editDraft(draft.value, { directive: undefined }));
     editorText.focus({ preventScroll: true });
   }, undefined, 'composer-directive');
   directive.dataset.directive = 'goal';
@@ -172,11 +172,11 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
       if (reference.kind !== 'directive') return appendReferences([reference], text);
       if (draft.value.queueEdit) { showFeedback(app.tr('queueConflict')); draft.update?.(); return false }
       if (currentSession()?.goal) {
-        app.putDraft(key, { ...withoutSubmission(draft.value), directive: undefined, text });
+        app.putDraft(key, editDraft(draft.value, { directive: undefined, text }));
         goalBar.reveal();
         return false;
       }
-      app.putDraft(key, { ...withoutSubmission(draft.value), directive: reference.directive, text, replace: undefined });
+      app.putDraft(key, editDraft(draft.value, { directive: reference.directive, text, replace: undefined }));
       return true;
     });
   function selectedPermission(session = currentSession()): PermissionMode {
@@ -200,12 +200,12 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     app.popups.menu(permission.offsetWidth ? permission : settings, permissions.map(([value, label]) => ({
       label: app.tr(label),
       checked: value === mode,
-      icon: value === mode ? 'check' : undefined,
+      ...(value === mode ? { icon: 'check' } : {}),
       run: () => {
         permission.focus({ preventScroll: true });
         if (value === mode) return;
         if (!id) {
-          app.putDraft(key, { ...withoutSubmission(draft.value), permissionMode: value });
+          app.putDraft(key, editDraft(draft.value, { permissionMode: value }));
           return;
         }
         draft.savingPermission = true;
@@ -226,7 +226,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
 
   function revise(text: string, references: ConversationReference[], replace?: DraftInput['replace']): void {
     delete draft.feedback;
-    app.putDraft(key, { ...withoutSubmission(draft.value), text, references, replace, directive: replace ? undefined : draft.value.directive });
+    app.putDraft(key, editDraft(draft.value, { text, references, replace, directive: replace ? undefined : draft.value.directive }));
   }
 
   function sendSteer(): void {
@@ -401,7 +401,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
         return;
       }
       if (value.pendingRequestId && result.submissionId !== request.submissionId) {
-        if (draft.value === value) app.putDraft(key, { ...value, submission: undefined, pendingRequestId: undefined });
+        if (draft.value === value) app.putDraft(key, clearDraftRequest(value));
         showFeedback(app.tr('previousDraftAccepted'), 'info');
         await app.refresh();
         return;
@@ -624,7 +624,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     const workspace = attachmentWorkspace();
     openPathPicker(app, { kind, title: app.tr(kind === 'file' ? 'pickerAttachments' : 'referenceDirectory'),
       accept: app.tr('pickerAddAttachments'), multiple: kind === 'file', ...(workspace !== undefined && { workspace }),
-      confirm: async paths => { await appendReferences(paths.map(path => ({ kind, path, workspaceId: workspace }))) },
+      confirm: async paths => { await appendReferences(paths.map(path => ({ kind, path, ...optionalField('workspaceId', workspace) }))) },
     });
   }
   function chooseSkills(): void {
@@ -676,7 +676,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   function thinkingActions(choice: typeof choices[number]): MenuAction[] {
     const options = thinkingChoices(choice.thinking);
     const current = currentThinking(options);
-    return options.map(option => ({ label: option.label, icon: current === option ? 'check' : undefined,
+    return options.map(option => ({ label: option.label, ...(current === option ? { icon: 'check' } : {}),
       run: () => {
         thinking.focus({ preventScroll: true });
         app.act(() => setModel(choice, option.thinking));
@@ -691,7 +691,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   function showModels(): void {
     const current = selectedChoice();
     const items: MenuAction[] = choices.map(choice => ({
-      label: choice.label, icon: current === choice ? 'check' : undefined,
+      label: choice.label, ...(current === choice ? { icon: 'check' } : {}),
       run: () => {
         models.focus({ preventScroll: true });
         if (current !== choice) app.act(() => setModel(choice));
@@ -733,7 +733,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
         session.turns.some(turn => turn.input.requestId === requestId));
       if (!acceptedHere) {
         showFeedback(app.tr('goalConflict'), 'info');
-        app.putDraft(key, { ...withoutSubmission(draft.value), directive: undefined });
+        app.putDraft(key, editDraft(draft.value, { directive: undefined }));
         return;
       }
     }

@@ -286,7 +286,7 @@ export function createPdfPageContentSequence(pageNumber?:number,readAhead?:(inde
     let view=ast;
     if (prefix.length && first) {
       const argumentsForCall=Object.freeze(prefix.concat(first.operands));
-      const part=Object.freeze({streamIndex,ref,sourceSpan:first.sourceSpan,count:first.operands.length});
+      const part=Object.freeze({streamIndex,...(ref !== undefined && { ref }),sourceSpan:first.sourceSpan,count:first.operands.length});
       const {operandError, ...entry}=first;
       const call=Object.freeze({...entry,...createPdfContentOperator(first.operator,argumentsForCall,depth),
         ...(operandError==='inline-image-filter'?{operandError}:{}),operandSources:Object.freeze([...sources,part])});
@@ -299,7 +299,7 @@ export function createPdfPageContentSequence(pageNumber?:number,readAhead?:(inde
         throw Object.assign(new RangeError('PDF page operand limit'),{code:'PDF_CONTENT_LIMIT',stage:'content',metric:'operands',limit:1_000_000});
       }
       for(const value of ast.trailingOperands) prefix.push(value);
-      sources.push(Object.freeze({streamIndex,ref,sourceSpan:ast.trailingSpan,count:ast.trailingOperands.length}));
+      sources.push(Object.freeze({streamIndex,...(ref !== undefined && { ref }),sourceSpan:ast.trailingSpan,count:ast.trailingOperands.length}));
     }
     return view;
   };
@@ -402,7 +402,7 @@ function decodeContentAst(model: RefModel, stream: PdfStream, ref: PdfRef | unde
     // establish which remaining bytes are instructions and which are pixels.
     const opaque = diagnostics.some((item:Diagnostic)=>item.code==='pdf-content.incomplete-inline-image');
     ast = Object.freeze({
-      ...parsed, kind: 'content-stream', ref, meta, nodes: Object.freeze(nodes), opaque, diagnostics,
+      ...parsed, kind: 'content-stream', ...(ref !== undefined && { ref }), meta, nodes: Object.freeze(nodes), opaque, diagnostics,
       ...(parsed.trailingOperands && parsed.trailingSpan ? {trailingOperands:Object.freeze(parsed.trailingOperands.map(immutableOperand)),
         trailingSpan:Object.freeze(parsed.trailingSpan)} : {}),
     });
@@ -416,7 +416,7 @@ function decodeContentAst(model: RefModel, stream: PdfStream, ref: PdfRef | unde
       ...(offset === undefined ? {} : { sourceSpan: Object.freeze({ start: offset, end: offset }) }),
     });
     ast = Object.freeze({
-      kind: 'content-stream', ref, meta, nodes: Object.freeze([]),
+      kind: 'content-stream', ...(ref !== undefined && { ref }), meta, nodes: Object.freeze([]),
       sourceLength: source.decoded?.length ?? stream.data.length,
       trailingOperandCount: 0, compatibilityDepth: 0, opaque: true,
       diagnostics: Object.freeze([diagnostic]),
@@ -553,7 +553,7 @@ export function createPdfAuthoredContentStreamAst(model: RefModel, newRef: PdfRe
     const priorId = nodeId ?? meta?.nodeId;
     if (priorId === undefined) return payload;
     if (!currentIds.has(priorId)) throw new Error(`Invalid copied PDF operation identity ${priorId}`);
-    return { ...payload, nodeId: copiedIds.get(priorId) };
+    return { ...payload, ...optionalField('nodeId', copiedIds.get(priorId)) };
   }));
 }
 

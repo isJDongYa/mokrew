@@ -9,7 +9,7 @@ export type ChartSeries = { lineColor?:string;fillColor?:string; pointColor?:(i:
 
 export function readChartTrendlines(value: unknown): Trendline[] {
   return records(value).map(line => ({ type: stringValue(line.type), displayEquation: line.displayEquation === true,
-    equationLabel: stringValue(line.equationLabel), intercept: typeof line.intercept === 'number' ? line.intercept : undefined }));
+    equationLabel: stringValue(line.equationLabel), ...(typeof line.intercept === 'number' ? { intercept: line.intercept } : {}) }));
 }
 
 export function paintLinearTrendline(context: CanvasRenderingContext2D, series: ChartSeries, number: (index: number) => number,

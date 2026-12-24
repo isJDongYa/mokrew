@@ -1,4 +1,4 @@
-import { omitUndefined, optionalField, itemAt } from '@mokrew/contracts/field-values';
+import { setOptionalField, omitUndefined, optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { PdfFormScalar, PdfFormFieldOptionSnapshot, PdfFormFieldSnapshot, PdfFormInheritedAttributes } from '../pdfTypes.js';
 import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -282,9 +282,9 @@ function extractFormFields(document: PdfDocumentModel, values: PdfValue[], outpu
         }
         if (type === 'Sig') {
             const signature=pdfStructureResolvedDict(document,signatureValue);
-            if (signature && isPdfRef(signatureValue)) fieldSnapshot.signatureRef=refSnapshot(signatureValue);
+            if (signature && isPdfRef(signatureValue)) setOptionalField(fieldSnapshot, 'signatureRef', refSnapshot(signatureValue));
             if (isPdfRef(signatureDefault) && pdfStructureResolvedDict(document,signatureDefault))
-                fieldSnapshot.defaultSignatureRef=refSnapshot(signatureDefault);
+                setOptionalField(fieldSnapshot, 'defaultSignatureRef', refSnapshot(signatureDefault));
             const signed=signature?.entries.Contents!==undefined && pdfStructureResolvedArray(document,signature.entries.ByteRange).length>=4;
             fieldSnapshot.signatureStatus=signed ? 'signed' : signature || ((flags ?? 0)&1) ? 'restricted' : 'unsigned';
             const lock = signatureLock(document, field);

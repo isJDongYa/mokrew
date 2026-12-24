@@ -38,6 +38,6 @@ export function groupTimelineItems(items: TimelineItem[]): TimelineGroup[] {
 function cloneItem(item: TimelineItem): TimelineItem {
   return {
     ...item,
-    metadata: item.metadata ? { ...item.metadata } : undefined,
+    ...(item.metadata && { metadata: { ...item.metadata } }),
   };
 }

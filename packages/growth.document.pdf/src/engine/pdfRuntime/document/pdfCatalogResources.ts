@@ -23,7 +23,7 @@ const reference = (value: PdfValue | undefined) => isPdfRef(value) ? pdfStructur
 export function collectPdfNumberTree(document: PdfDocumentModel, root: PdfValue | undefined, {strict=false}: {strict?:boolean}={}) {
     const diagnostics: {code:string;ref?:string;depth:number;index?:number;key?:number;previous?:number;previousRef?:string;expected?:number[]}[]=[];
     const issue=(reason: string,ref: string | undefined,depth: number,detail:Pick<typeof diagnostics[number],"index"|"key"|"previous"|"previousRef"|"expected">={})=>{
-        const diagnostic={code:'pdf-number-tree.'+reason,ref,depth,...detail};
+        const diagnostic={code:'pdf-number-tree.'+reason,...(ref !== undefined && { ref }),depth,...detail};
         if (strict) throw Object.assign(new Error('Invalid PDF number tree at '+(ref??'direct dictionary')+' ('+reason+')'),
             {code:diagnostic.code,detail:diagnostic});
         if (diagnostics.length<256) diagnostics.push(diagnostic);

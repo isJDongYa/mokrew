@@ -25,7 +25,7 @@ export class ContextBuilder {
   private inputMessage(session: Session, input: Input, includeImages: boolean, mode?: PermissionMode): ModelMessage {
     const parts: ImagePart[] = [];
     if (includeImages) for (const id of resourceReferenceIds(input.references)) {
-      const scope = { workspaceId: session.workspaceId, sessionId: session.id };
+      const scope = { ...optionalField('workspaceId', session.workspaceId), sessionId: session.id };
       const asset = this.resources.get(id, scope);
       if (!asset.mediaOrigin && images.has(asset.mime)) parts.push({ mime: asset.mime, data: this.resources.bytes(id, scope).toString('base64') });
     }
@@ -84,7 +84,7 @@ export class ContextBuilder {
         let inputBytes = 0;
         const mediaLimit = capabilities?.maxInputBytes ?? 14 * 1024 * 1024;
         for (const call of item.tools) {
-          const scope = { sessionId: session.id, workspaceId: session.workspaceId };
+          const scope = { sessionId: session.id, ...optionalField('workspaceId', session.workspaceId) };
           const original = call.result;
           let note = '';
           const selectedMedia = ['audio_listen', 'video_watch', 'image_view'].includes(call.name);
@@ -142,7 +142,7 @@ export class ContextBuilder {
         }
         if (media.length) messages.push({ role: 'user', text: '本轮工具选取的媒体片段，按调用顺序排列。', media });
         if (previews.size) {
-          const scope = { sessionId: session.id, workspaceId: session.workspaceId };
+          const scope = { sessionId: session.id, ...optionalField('workspaceId', session.workspaceId) };
           const visuals = [...previews].flatMap(([id, desktop]): ImagePart[] => {
             const image = this.resources.get(id, scope);
             if (!images.has(image.mime)) return [];
@@ -174,7 +174,7 @@ export class ContextBuilder {
     }
     const active = session.turns.find(turn => turn.id === session.activeTurnId);
     const turn = active ?? session.turns.at(-1);
-    const current = { turn, input: turn?.steps.findLast(step => step.kind === 'supplement')?.input ?? turn?.input,
+    const current = { ...(turn !== undefined && { turn }), ...optionalField('input', turn?.steps.findLast(step => step.kind === 'supplement')?.input ?? turn?.input),
       mode: sessionPermissionMode(session) };
     const { model } = target;
     const sizeOf = (messages: ModelMessage[]) => Math.ceil(estimate(system, messages, tools) * estimates.conversation);
@@ -183,13 +183,13 @@ export class ContextBuilder {
       return { estimate: inputTokens, ...target.budget({ inputTokens, ...(outputTokens !== undefined && { outputTokens }) }) };
     };
     if (session.goalChecker && active) {
-      const messages = this.history({ ...session, turns: [active] }, select, { ...current, input: undefined }, false, () => {})
+      const messages = this.history({ ...session, turns: [active] }, select, { turn: active, mode: current.mode }, false, () => {})
         .flatMap(block => block.messages);
       return { system, messages, ...requestBudget(messages, output), summaries: [], warnings: [] };
     }
     const vision = model.media?.imageInput ?? model.vision;
     if (vision === false) {
-      const scope = { workspaceId: session.workspaceId, sessionId: session.id };
+      const scope = { ...optionalField('workspaceId', session.workspaceId), sessionId: session.id };
       const inputs = active ? [active.input, ...active.steps.flatMap(step => step.kind === 'supplement' ? [step.input] : [])] : [];
       if (inputs.some(input => resourceReferenceIds(input.references).some(id => {
         const asset = this.resources.get(id, scope);

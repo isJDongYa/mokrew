@@ -100,7 +100,7 @@ export async function connect(config: McpServer, hooks: Hooks): Promise<Connecti
     }
     client.onclose = hooks.closed;
     return { client, async close() {
-      client.onclose = undefined;
+      delete client.onclose;
       if (transport instanceof StreamableHTTPClientTransport && transport.sessionId) {
         await transport.terminateSession().catch(() => {});
       }

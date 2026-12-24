@@ -3,7 +3,7 @@ import type { PdfSelectedWidget } from './pdf-selection.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption } from '@mokrew/document/ui/office-ribbon';
-import { itemAt, isList, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, isList, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 import { openPdfPlacementForm, type PdfPagePlacement } from './pdf-page-placement.js';
 import { pdfWidgetBox } from './pdf-selection-transform.js';
@@ -91,7 +91,7 @@ export function pdfFieldGroupTools(view:OfficeView, entries:readonly PdfSelected
     });
     const location=anchor.getBoundingClientRect();
     tools.app.form(location,selected.map(({field},i)=>({
-      id:String(i),label:tools.label(['独立字段名','Independent field name'])+' · '+stringValue(field.name),value:base[i],
+      id:String(i),label:tools.label(['独立字段名','Independent field name'])+' · '+stringValue(field.name),...optionalField('value', base[i]),
     })),async values=>{
       const edits=selected.map(({field,widget,box},i)=>{
         const [x1,y1,x2,y2]=box;
@@ -116,7 +116,7 @@ export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: nu
   const dispatch = (operation: string, values: Fields) => tools.dispatch({ operation, pageNumber, ...values });
   const text = (id: string, label: Caption, value = ''): OfficeField => ({ id, label, value });
   const size = (id: string, label: Caption, value: number): OfficeField => ({ id, label, type: 'number', value: String(value) });
-  const controls = (spec: OfficeField[]) => spec.map(item => ({ ...item, label: tools.label(item.label), step: item.type === 'number' ? 'any' : undefined,
+  const controls = (spec: OfficeField[]) => spec.map(item => omitUndefined({ ...item, label: tools.label(item.label), step: item.type === 'number' ? 'any' : undefined,
     options: item.options?.map(([value, label]) => ({ value, label: tools.label(label) })) }));
   function addFields(caption:Caption, direct:boolean) {
     const command=tools.action(caption, 'plus', anchor => tools.app.popups.menu(anchor,
@@ -188,7 +188,7 @@ export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: nu
       ['set', ['设置默认值', 'Set default']], ['clear', ['移除本字段的默认值', 'Remove this default']],
     ] }, { id: 'value', label: multi(field) ? ['默认值（每行一个）', 'Default values (one per line)'] : ['默认值', 'Default value'],
       value: selectValue && !options.some(([key]) => key === value) ? itemAt(options, 0)[0] : value,
-      type: multi(field) ? 'textarea' : 'text', options: selectValue ? options : undefined }];
+      type: multi(field) ? 'textarea' : 'text', ...(selectValue ? { options: options } : {}) }];
   }, ({ field }, values) => ({ defaultValue: values.mode === 'clear' ? null
     : multi(field) ? (values.value ?? '').split(/\r?\n/u).filter(value => value.length) : values.value }));
   const widgets = targets.flatMap(field => records(field.widgets).flatMap<Fields & {rect:[number,number,number,number]}>(widget =>

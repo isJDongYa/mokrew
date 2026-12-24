@@ -75,7 +75,8 @@ type Prepare = (args: Args, context: ToolContext) => PreparedTool | Promise<Prep
 
 export interface Tool extends ToolDescription {
   prepare: Prepare;
-  binding?: string;
+  /** A live binding can disappear when the external application disconnects. */
+  binding?: string | undefined;
   readOnly?: boolean | 'per-call';
   rootSessionOnly?: boolean;
   /** Checked on the execution host for each catalogue and again before planning a call. */

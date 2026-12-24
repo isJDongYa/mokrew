@@ -147,7 +147,7 @@ export class AccountService {
       });
     }
     const profile: AccountProfile = { id, name, ...optionalField('avatar', avatar && createHash('sha256').update(avatar.mime).update(avatar.data).digest('hex')) };
-    return { profile, avatar };
+    return { profile, ...(avatar !== undefined && { avatar }) };
   }
 
   private async readAvatar(headers: Record<string, string>, signal: AbortSignal): Promise<AccountAvatar | undefined> {

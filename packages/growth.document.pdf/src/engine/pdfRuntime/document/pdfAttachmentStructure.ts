@@ -227,7 +227,7 @@ export function readPdfFileAttachmentBytes(document: FileLookup, fileSpecValue: 
     const context = createAttachmentContext(document, { value: fileSpecValue });
     if (!context?.embedded) return undefined;
     const { stream } = context.embedded;
-    return { filename: context.filename, contentType: context.contentType, bytes: Buffer.from(decodePdfEmbeddedStreamData(document.objects, stream)) };
+    return { filename: context.filename, ...optionalField('contentType', context.contentType), bytes: Buffer.from(decodePdfEmbeddedStreamData(document.objects, stream)) };
 }
 export function extractPdfAttachments(document: PdfDocumentModel) {
     const inCollection=Boolean(pdfStructureResolvedDict(document,document.catalog.entries.Collection)?.entries.Folders);

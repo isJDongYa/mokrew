@@ -42,7 +42,7 @@ function customGeometry(node: Xml): GeometryDefinition {
       r: value(textRectangle, 'r'), b: value(textRectangle, 'b'),
     } } : {}),
     paths: elements(child(node,'pathLst')).filter(path => path.name.localName === 'path').map(path => ({
-      width: attr(path,'w'), height: attr(path,'h'), fill: attr(path,'fill'), stroke: attr(path,'stroke'),
+      ...omitUndefined({ width: attr(path,'w'), height: attr(path,'h'), fill: attr(path,'fill'), stroke: attr(path,'stroke') }),
       commands: elements(path).map(command => ({
         kind: command.name.localName,
         points: elements(command).filter(item => item.name.localName === 'pt').map(point),

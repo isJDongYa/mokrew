@@ -1,5 +1,5 @@
 import { readTemplate } from '@mokrew/contracts/action-results';
-import { isObject } from '@mokrew/contracts/field-values';
+import { optionalField, isObject } from '@mokrew/contracts/field-values';
 import { parentDirectory } from '@mokrew/contracts/file-observation';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { invoke, fileInspection } from '@mokrew/workbench/ui/panel-tools';
@@ -31,7 +31,7 @@ export interface Panel {
   headerAction?: HTMLButtonElement;
   update?: () => void;
   preserveDockLayout?: () => (() => void) | undefined;
-  pendingWordExit?: () => Promise<'ready'|'draft'|'composing'>;
+  pendingWordExit?: (() => Promise<'ready'|'draft'|'composing'>) | undefined;
   preserveCloseSelection?: () => (() => void) | undefined;
   saveWordTab?: (asCopy: boolean) => Promise<boolean>;
   exportWordTabImages?: (tab:Tab) => void;
@@ -413,7 +413,7 @@ export function createPanel(app: Workbench, tab: Tab, host: HTMLElement): Panel 
             signal.throwIfAborted();
             if (!viewClient(client)) throw new Error('Growth UI 缺少 mount');
             const cleanup = await client.mount(panel, Object.freeze({
-              signal, language: app.language, path: tab.path, workspace: tab.workspaceId, readOnly: tab.readOnly,
+              signal, language: app.language, ...optionalField('path', tab.path), ...optionalField('workspace', tab.workspaceId), ...optionalField('readOnly', tab.readOnly),
               invoke: (input: unknown, operation = action) => app.api('growth.invoke',
                 { growth, action: operation, input, evidence: entry.evidence }, signal),
             }));

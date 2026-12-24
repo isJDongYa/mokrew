@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type {
   OoxmlDraftEntries, OoxmlEntrySource, OoxmlPackageRelationship, OoxmlPackageRelationshipSet,
   OoxmlRelationshipGraphInspection, OoxmlRelationshipGraphIssue, OoxmlRelationshipMutation,
@@ -188,7 +189,7 @@ function normalizeMutation(sourcePart: string, mutation: OoxmlRelationshipMutati
             throw new TypeError(`Unsafe internal relationship target: ${target}`);
         }
     }
-    return Object.freeze({ id, type, target, targetMode: mutation.targetMode });
+    return Object.freeze({ id, type, target, ...optionalField('targetMode', mutation.targetMode) });
 }
 // Existing relationship IDs may be non-ASCII. Opt in when preserving
 // imported XML IDs, leaving the usual generated-ID contract unchanged.

@@ -39,7 +39,7 @@ function parseQuestion(value: unknown): UserQuestion {
       || entry.recommended !== undefined && typeof entry.recommended !== 'boolean') throw new Error('选项重复或格式无效');
     labels.add(label);
     const description = entry.description === undefined ? undefined : line(entry.description, fields.options.items.properties.description.maxLength);
-    return { label, description, recommended: entry.recommended === true };
+    return { label, ...(description !== undefined && { description }), recommended: entry.recommended === true };
   }) };
 }
 

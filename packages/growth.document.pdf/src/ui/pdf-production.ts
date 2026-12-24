@@ -82,8 +82,8 @@ export function createPdfProduction(host: ProductionHost) {
     const canCopy = object(host.snapshot.pdfAccess).copy !== false;
     return {
       batchOutput, finalize, inspectProfile,
-      processScreenProof: hasProcessScreen() ? processScreenProof : undefined,
-      outputProof: records(host.snapshot.outputIntents).some(pdfProofableOutputIntent) ? outputProof : undefined,
+      ...(hasProcessScreen() ? { processScreenProof: processScreenProof } : {}),
+      ...(records(host.snapshot.outputIntents).some(pdfProofableOutputIntent) ? { outputProof: outputProof } : {}),
       readThumbnail: canCopy ? (page, signal) => capturePdfSource(host).read({ view: 'page-thumbnail', page }, signal) : undefined,
       readAlternatePresentation: canCopy ? (presentationId, signal) =>
         capturePdfSource(host).read({ view: 'alternate-presentation-preview', presentationId }, signal) : undefined,

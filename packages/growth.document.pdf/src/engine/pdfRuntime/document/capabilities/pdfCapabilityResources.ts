@@ -142,7 +142,7 @@ function unsupportedExtGStateResources(document: PdfDocumentModel, extGState: un
             ? []
             : [{
                     name,
-                    objectNumber: isPdfRef(value) ? value.objectNumber : undefined,
+                    ...(isPdfRef(value) ? { objectNumber: value.objectNumber } : {}),
                 }];
     });
 }

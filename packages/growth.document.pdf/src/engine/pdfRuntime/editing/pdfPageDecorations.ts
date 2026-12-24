@@ -208,7 +208,7 @@ export function pdfDecorationTargets(model:PdfDocumentModel, requested:unknown, 
             const unit=page.userUnit||1;
             const style=role==='watermark'?{
                 rotationDegrees:((mark.rotationDegrees-(page.rotation||0)+540)%360)-180,
-                fontSize:mark.fontSize*unit,color:mark.color,opacity:mark.opacity??1,face,
+                fontSize:mark.fontSize*unit,color:mark.color,opacity:mark.opacity??1,...(face !== undefined && { face }),
                 ...(grid?{spacing:[grid[2]*unit,grid[3]*unit]}:{}),
             }:undefined;
             targets.push({pageNumber:index+1,groupId:id,nodeId,text,...(style?{style}:{})});

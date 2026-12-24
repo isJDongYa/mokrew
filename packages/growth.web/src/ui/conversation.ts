@@ -4,7 +4,7 @@ import { reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { Input, MediaBlock, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
 import { referenceLabel } from '@mokrew/contracts/references';
 import { canAssociateWorkspace, checkingGoal, resumableTurn } from '@mokrew/contracts/schema';
-import { confirmSubmission, localCalendarDay, turnEndTime, turnOutcomeLabel, withoutSubmission } from '@mokrew/workbench/session-ui';
+import { confirmSubmission, localCalendarDay, turnEndTime, turnOutcomeLabel, editDraft } from '@mokrew/workbench/session-ui';
 import { approvalForSession } from '@mokrew/workbench/approval-ui';
 import type { TurnDiagnostic } from '@mokrew/workbench/session-ui';
 import { sessionTreeRows } from '@mokrew/workbench/workbench';
@@ -215,9 +215,9 @@ function createSessionHome(app: Workbench, host: HTMLElement): Panel {
   const template = templateButton(app, () => {
     const draft = app.draft(key).value;
     return {
-      selected: draft.template,
+      ...optionalField('selected', draft.template),
       select: id => {
-        app.putDraft(key, { ...withoutSubmission(app.draft(key).value), template: id ?? undefined });
+        app.putDraft(key, editDraft(app.draft(key).value, { template: id ?? undefined }));
         update();
       },
     };

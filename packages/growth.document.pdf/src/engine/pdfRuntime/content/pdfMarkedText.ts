@@ -1,4 +1,4 @@
-import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
+import { setOptionalField, omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import type { PdfMatrix, PdfPageOperationSnapshot, PdfTextItemSnapshot } from '../pdfTypes.js';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { privateValue } from '../privateEntries.js';
@@ -29,14 +29,14 @@ function attachShapedSpan(item: PdfTextItemSnapshot,runs: PdfTextItemSnapshot[],
     item.clusters=shape.clusters.map(cluster=>{
         const {start,end,glyphStart,glyphEnd}=cluster;
         const glyphs=runs.slice(glyphStart,glyphEnd).map(g=>({
-            origin:[g.x,g.y],width:g.width,code:g.sourceCodes?.[0]?.hex,
+            origin:[g.x,g.y],width:g.width,...optionalField('code', g.sourceCodes?.[0]?.hex),
         }));
         return {...cluster,text:item.text.slice(start,end),glyphs};
     });
     item.compoundGlyphRanges=shape.clusters.filter(c=>c.end>c.start+1).map(c=>[c.start,c.end]);
     item.nativeEditRestriction='shaped-cluster';
     item.editTarget=target;
-    item.editorAppearance=anchor.editorAppearance;
+    setOptionalField(item, 'editorAppearance', anchor.editorAppearance);
     if(anchor.style)item.style=anchor.style;
     if(anchor.astSelection)item.astSelection={...anchor.astSelection,start:0,end:item.text.length};
 }
@@ -74,7 +74,7 @@ export function substitutePdfTextItems(items: PdfTextItemSnapshot[], actualText:
     // ActualText is a logical replacement, possibly for many glyph sequences.
     // Retain the painted anchors without granting a single editable text target.
     const nativeSources=items.flatMap(item=>item.nativeSources ??
-        (item.astSelection || item.contentSource ? [{selection:item.astSelection,origin:item.contentSource}] : []));
+        (item.astSelection || item.contentSource ? [{...optionalField('selection', item.astSelection),...optionalField('origin', item.contentSource)}] : []));
     return [{
         ...(nativeSources.length ? {nativeSources} : {}),
         text:actualText,x,y,width:Math.max(1,right-x),height:Math.max(1,upper-y),
@@ -129,7 +129,7 @@ export function createPdfMarkedTextState(){
             if(!frame || frame.actualText===undefined || !frame.visible || frame.artifact) return;
             const runs=frame.items.slice(frame.point);
             const tag=frame.mcid===undefined ? runs[0]?.semanticTag : {
-                mcid:frame.mcid,streamRef:frame.streamRef,local:frame.local,
+                mcid:frame.mcid,...optionalField('streamRef', frame.streamRef),local:frame.local,
             };
             const replacements=substitutePdfTextItems(runs,frame.actualText,frame.bounds,tag);
             for (const item of replacements) {
@@ -148,8 +148,8 @@ export function createPdfMarkedTextState(){
             if (['l','v','c','y'].includes(operator)) for (const frame of active) frame.segments++;
             if (['f','F','f*','B','B*','b','b*','S','s'].includes(operator)) for (const frame of active) {
                 frame.pathPaint=true;
-                frame.paintIndex=operatorIndex;
-                frame.paintNode=nodeId;
+                setOptionalField(frame, 'paintIndex', operatorIndex);
+                setOptionalField(frame, 'paintNode', nodeId);
             }
             for(const [x,y] of coordinatesOfPaint(operator,operands)){
                 const [u,v]=transformed(matrix,x,y);

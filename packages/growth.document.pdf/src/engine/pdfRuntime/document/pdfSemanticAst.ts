@@ -215,7 +215,7 @@ function describeRun(run:Run, readOnly:boolean, details=false) {
   return {...rest,sourceType:textSource(run), ...(direct?{glyphs}:{}),...(details&&direct?{clusters}:{}),
     rect:bounds(run), ...(reason || !direct
     ? {readOnly:true,reason:reason ?? 'substituted-text',actions:[]}
-    : {editTarget,actions:['replaceText'],legalOffsets})};
+    : {...(editTarget !== undefined && { editTarget }),actions:['replaceText'],legalOffsets})};
 }
 
 function overlaps(rect:unknown, box:readonly number[]|undefined) {
@@ -311,7 +311,7 @@ function within(rect:unknown) {
 
 function anchor(run:Run, start=0,end=run.text.length) {
   return {source:run.source ?? 'native', style:run.style, text:run.text.slice(start,end), start,end,
-    bounds:[run.x,run.y,run.width,run.height],rect:bounds(run), selection:run.astSelection, origin:run.contentSource,
+    bounds:[run.x,run.y,run.width,run.height],rect:bounds(run), ...optionalField('selection', run.astSelection), origin:run.contentSource,
     ...(run.split ? {split:run.split,start:run.split.start+start,end:run.split.start+end}:{}),
     ...(run.groupingConflict ? {groupingConflict:run.groupingConflict}:{}),
     ...(run.readingRegion ? {region:run.readingRegion}:{}),
@@ -520,7 +520,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
     throw new Error('仅 PDF 文字查询支持字体诊断');
   if (request.glyphDetails!==undefined && (!textQuery || typeof request.glyphDetails!=='boolean'))
     throw new Error('仅 PDF 文字查询支持字形明细');
-  const doc = {...createPdfRenderDocument(ast,!options.readOnly),agentReading:true,querySignal:options.signal,fontDiagnostics:request.fontDiagnostics===true,
+  const doc = {...createPdfRenderDocument(ast,!options.readOnly),agentReading:true,...optionalField('querySignal', options.signal),fontDiagnostics:request.fontDiagnostics===true,
     glyphDetails:request.glyphDetails===true || scope==='tables',
     inspectGlyphs:request.glyphDetails===true,
     inspectLayerGeometry:request.layerVisibility!==undefined || request.layerMode!==undefined,inspectObjectPaths:scope==='objects'};

@@ -1,5 +1,5 @@
 import { finite, flag, list, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
-import { isList, isObject } from '@mokrew/contracts/field-values';
+import { optionalField, isList, isObject } from '@mokrew/contracts/field-values';
 import { hasDocumentEditor } from '@mokrew/workbench/ui/document-modules';
 import { pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { requestDocumentPassword } from '@mokrew/document/ui/document-protection';
@@ -261,7 +261,7 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
       }
     } finally { operation=undefined;busy(false) }
   }
-  const picker={workspace:scope.workspace,accept:app.tr('confirm')};
+  const picker={...optionalField('workspace', scope.workspace),accept:app.tr('confirm')};
   const quality=element('select');
   quality.setAttribute('aria-label',t('图像质量','Picture quality'));
   quality.append(new Option(t('保真 · 保留原像素','Lossless · keep pixels'),'lossless'),

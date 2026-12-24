@@ -1,3 +1,4 @@
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import type { ContextBuilder } from './context.js';
 import type { Models } from '@mokrew/growth.models/models';
 import type { ContextOptions, ModelSelection, ModelUsageAttempt, Session } from '@mokrew/contracts/schema';
@@ -51,7 +52,7 @@ export class Agent {
         // compressor must not abort the user's request or replay a large payload.
         compressionSignal ??= AbortSignal.any([signal, AbortSignal.timeout(compressionDeadlineMs)]);
         const reply = await requestModelAttempt(target.request, {
-          ...options, signal: compressionSignal, onUsage: onUsage && (attempt => onUsage({ ...attempt, kind: 'compression' })),
+          ...options, signal: compressionSignal, ...(onUsage && { onUsage: attempt => onUsage({ ...attempt, kind: 'compression' }) }),
         }, undefined, { retryTransient: false });
         if (reply.usage?.input !== undefined) {
           estimates.compression = calibrate(estimates.compression, estimate(options.system, options.messages, options.tools), reply.usage.input);
@@ -75,12 +76,12 @@ export class Agent {
           select: selection, system: context.system, messages: context.messages, tools, signal, ...output, budget: context.outputBudget,
           allowImageTool: !session.goalChecker && mode === 'full' && target.model.media?.tools !== false &&
             !tools.some(tool => tool.name === 'image_generate'),
-          onMedia: output.onMedia && (progress => { receivingMedia = true; output.onMedia?.(progress) }),
+          ...(output.onMedia && { onMedia: progress => { receivingMedia = true; output.onMedia?.(progress) } }),
           ...(onUsage && { onUsage: attempt => onUsage({ ...attempt, kind: session.goalChecker ? 'goal-check' : 'conversation' }) }),
         }, onRetry);
         if (target.model.media?.tools === false && reply.calls.length) throw new DiagnosticError('model-configuration', '所选模型已关闭工具调用');
         estimates.conversation = calibrate(estimates.conversation, size, reply.usage?.input);
-        return { ...reply, calls: reply.calls.map(call => ({ ...call, binding: bindings.get(call.name) })) };
+        return { ...reply, calls: reply.calls.map(call => omitUndefined({ ...call, binding: bindings.get(call.name) })) };
       } catch (error) {
         if (!(error instanceof ModelLimitError) || recovery || receivingMedia) throw error;
         const reported = error.usage;

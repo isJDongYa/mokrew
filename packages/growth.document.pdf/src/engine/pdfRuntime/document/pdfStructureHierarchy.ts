@@ -64,7 +64,7 @@ export function inspectPdfStructureHierarchy(tree: { elements: StructureElement[
       if (kid.kind !== 'element') return { role: contentItem };
       const element = kid.ref ? byRef.get(kid.ref) : inlineByParent.get(parent)?.[inlineIndex++];
       const role = element && roles.get(element.id);
-      return { role: role ?? unknown, id: element?.id };
+      return { role: role ?? unknown, ...optionalField('id', element?.id) };
     });
   };
   const children = new Map(elements.map(element => [element.id, childrenOf(element.id, element.kids)]));
@@ -119,7 +119,7 @@ export function inspectPdfStructureHierarchy(tree: { elements: StructureElement[
       const kind = declaredRules?.get(child.role);
       const count = (counts.get(child.role) ?? 0) + 1;
       counts.set(child.role, count);
-      const location = { parent, child:child.role, parentId, childId:child.id };
+      const location = { parent, child:child.role, parentId, ...optionalField('childId', child.id) };
       if (kind === 'once' && count > 1 || child.role === 'Caption' && count > 1 && kind === 'grouped') {
         issues.push({ ...location, reason:'quantity' });
       } else if (kind === 'grouped' && !grouped) {

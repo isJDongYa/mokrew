@@ -79,11 +79,13 @@ function packInput(input: Input, store: StoreText): StoredInput {
     ...optionalField('referenceText', referenceText?.map(item => ({ ...item, text: store(item.text) }))),
     references: references.map(reference => {
       if (reference.kind === 'skill') {
-        return { ...reference, content: reference.content === undefined ? undefined : store(reference.content) };
+        const { content, ...rest } = reference;
+        return content === undefined ? rest : { ...rest, content: store(content) };
       }
       if (reference.kind === 'text' || reference.kind === 'document') {
-        const excerpt = reference.kind === 'document' && reference.transientPdf ? undefined : reference.excerpt;
-        return { ...reference, excerpt: excerpt === undefined ? undefined : store(excerpt) };
+        const { excerpt, ...rest } = reference;
+        return excerpt === undefined || (reference.kind === 'document' && reference.transientPdf)
+          ? rest : { ...rest, excerpt: store(excerpt) };
       }
       return reference;
     }),
@@ -93,10 +95,16 @@ function packInput(input: Input, store: StoreText): StoredInput {
 function unpackInput(input: StoredInput, load: LoadText): Input {
   const { prompt, references, referenceText, ...attributes } = input;
   const parts = {
-    ...attributes, referenceText: referenceText?.map(item => ({ ...item, text: load(item.text) })),
+    ...attributes, ...optionalField('referenceText', referenceText?.map(item => ({ ...item, text: load(item.text) }))),
     references: references.map((reference): ConversationReference => {
-      if (reference.kind === 'skill') return { ...reference, content: reference.content === undefined ? undefined : load(reference.content) };
-      if (reference.kind === 'text' || reference.kind === 'document') return { ...reference, excerpt: reference.excerpt === undefined ? undefined : load(reference.excerpt) };
+      if (reference.kind === 'skill') {
+        const { content, ...rest } = reference;
+        return content === undefined ? rest : { ...rest, content: load(content) };
+      }
+      if (reference.kind === 'text' || reference.kind === 'document') {
+        const { excerpt, ...rest } = reference;
+        return excerpt === undefined ? rest : { ...rest, excerpt: load(excerpt) };
+      }
       return reference;
     }),
   };
@@ -159,15 +167,15 @@ export function unpackTurn(turn: StoredTurn, load: LoadText): Turn {
 }
 
 export function packSession(session: SessionRecord, store: StoreText): StoredSession {
-  const { replacement, queue } = session;
-  return { ...session, queueHistory: session.queueHistory?.map(entry => ({ ...entry, input: packInput(entry.input, store) })),
+  const { replacement, queue, queueHistory, ...rest } = session;
+  return { ...rest, ...optionalField('queueHistory', queueHistory?.map(entry => ({ ...entry, input: packInput(entry.input, store) }))),
     queue: queue.map(input => packInput(input, store)),
-    replacement: replacement && { ...replacement, input: packInput(replacement.input, store) } };
+    ...(replacement && { replacement: { ...replacement, input: packInput(replacement.input, store) } }) };
 }
 
 export function unpackSession(session: StoredSession, load: LoadText): SessionRecord {
-  const { replacement, queue } = session;
-  return { ...session, queueHistory: session.queueHistory?.map(entry => ({ ...entry, input: unpackInput(entry.input, load) })),
+  const { replacement, queue, queueHistory, ...rest } = session;
+  return { ...rest, ...optionalField('queueHistory', queueHistory?.map(entry => ({ ...entry, input: unpackInput(entry.input, load) }))),
     queue: queue.map(input => unpackInput(input, load)),
-    replacement: replacement && { ...replacement, input: unpackInput(replacement.input, load) } };
+    ...(replacement && { replacement: { ...replacement, input: unpackInput(replacement.input, load) } }) };
 }

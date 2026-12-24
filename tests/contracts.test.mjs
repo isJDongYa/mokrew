@@ -13,7 +13,7 @@ import { DiagnosticError } from '../dist/tree/node_modules/@mokrew/contracts/dis
 import { ModelLimitError } from '../dist/tree/node_modules/@mokrew/contracts/dist/model-providers.js';
 import { pendingMessages } from '../dist/tree/node_modules/@mokrew/contracts/dist/pending.js';
 import { canSteer, editQueuedDraft, keepQueueEdit, staleQueueEdit, composerButtons, confirmSubmission, goalStateLabel, prepareSubmission, readSystemPrompt, selectedSystemPrompt,
-  SessionDiagnosticView, submittingDraft, systemPromptOption } from '../dist/tree/node_modules/@mokrew/workbench/dist/session-ui.js';
+  SessionDiagnosticView, submittingDraft, systemPromptOption, editDraft, clearDraftRequest } from '../dist/tree/node_modules/@mokrew/workbench/dist/session-ui.js';
 import { archivedSessionTreeRows, extent, followEvents, menuRect, sessionTreeRows, tabKey } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench.js';
 import { changeWindowLayout, displayedDocks, dockNumbers, initialWindowLayout,
   occupiedDocks, restoreWindowLayout, validWindowLayout } from '../dist/tree/node_modules/@mokrew/workbench/dist/window-layout.js';
@@ -1333,4 +1333,14 @@ test('required sequence access checks bounds and holes without rejecting falsy v
   evictOldest(keys);
   evictOldest(keys);
   assert.equal(keys.size, 0);
+});
+
+test('draft edits remove cleared fields while keeping the pending request until reconciliation', () => {
+  const source = { text: 'first', references: [], template: 'default', directive: 'goal',
+    replace: { turnId: 't', requestId: 'r' }, submission: { requestId: 'pending', mode: 'send' } };
+  const next = editDraft(source, { text: '', directive: undefined, replace: undefined });
+  assert.deepEqual(next, { text: '', references: [], template: 'default', pendingRequestId: 'pending' });
+  assert.deepEqual(clearDraftRequest(next), { text: '', references: [], template: 'default' });
+  assert.equal(source.submission.requestId, 'pending');
+  assert.equal(source.directive, 'goal');
 });

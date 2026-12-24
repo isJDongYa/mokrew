@@ -1,4 +1,4 @@
-import { isObject } from '@mokrew/contracts/field-values';
+import { optionalField, isObject } from '@mokrew/contracts/field-values';
 import { byteChunks } from '@mokrew/contracts/streams';
 import { isProvider, isSessionGoal, readDraft, readMessageQueue, readMessageReceipt, readPathListing, readProviderCatalog, readReceipt, readSession, readTemplate, readToolResult, readWorkspace } from '@mokrew/contracts/action-results';
 import { list as listOf, nullable, reader, shape, text } from '@mokrew/contracts/response-checks';
@@ -161,7 +161,7 @@ async function resolveReference(context: Context, input: string) {
   const listing = await context.call('workspace.browse', { path: input, base: workspace.path }).then(readPathListing);
   const path = listing.file ?? listing.path;
   return { kind: listing.file ? 'file' : 'directory', path, workspaceId: workspace.id,
-    name: path.split(listing.separator).filter(Boolean).at(-1) } satisfies ConversationReference;
+    ...optionalField('name', path.split(listing.separator).filter(Boolean).at(-1)) } satisfies ConversationReference;
 }
 
 async function readStdin(): Promise<string> {

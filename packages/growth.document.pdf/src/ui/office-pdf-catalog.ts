@@ -1,4 +1,4 @@
-import { itemAt, numbers, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, numbers, isList } from '@mokrew/contracts/field-values';
 import { isPair } from '@mokrew/contracts/pdf-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
@@ -621,7 +621,7 @@ export function showPdfSpecialAnnotations(app: Workbench, annotations: Fields[],
     if (renditionRows.length) {
       const selected=element('div');
       const refresh=()=>{
-        const environment={language:app.language,preferences,bitrate:browserDownlink()};
+        const environment={language:app.language,preferences,...optionalField('bitrate', browserDownlink())};
         selected.replaceChildren(...renditionRows.flatMap(row=>{
           const asset=renditionMedia(object(row.rendition),environment);
           const item=asset && assetRow(asset);

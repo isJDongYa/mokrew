@@ -1,4 +1,4 @@
-import { optionalField, isObject } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, isObject } from '@mokrew/contracts/field-values';
 import { checkingGoal, defaultPromptId, promptVariant, providerModels, selectedModel, selectedProviderId, sessionPermissionMode, turnRequestId } from '@mokrew/contracts/schema';
 import type { AssistantStep, ApprovalTarget, GoalCheck, ModelSelection, PermissionMode, Receipt, Session, Template, TemplateSummary, Turn, Workspace } from '@mokrew/contracts/schema';
 import { diagnosticIsLive, diagnosticMessage, receiptLookupMs, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
@@ -295,6 +295,22 @@ export function prepareSubmission(value: DraftInput, mode: SendMode, createId: (
 export function withoutSubmission(value: DraftInput): DraftInput {
   const { submission, ...draft } = value;
   return submission ? { ...draft, pendingRequestId: submission.requestId } : draft;
+}
+
+type DraftEdit = Pick<Partial<DraftInput>, 'text' | 'references' | 'permissionMode'> & {
+  directive?: DraftInput['directive'];
+  replace?: DraftInput['replace'];
+  template?: DraftInput['template'];
+};
+
+/** A change supersedes the submitted payload but keeps its request for reconciliation. */
+export function editDraft(value: DraftInput, change: DraftEdit): DraftInput {
+  return omitUndefined({ ...withoutSubmission(value), ...change });
+}
+
+export function clearDraftRequest(value: DraftInput): DraftInput {
+  const { submission: _submission, pendingRequestId: _pending, ...draft } = value;
+  return draft;
 }
 
 export function submittingDraft(value: DraftInput, submission: Submission): DraftInput {

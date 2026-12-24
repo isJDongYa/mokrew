@@ -40,11 +40,11 @@ export class RuntimeConnectionRegistry implements RuntimeConnections {
     const attempt = scope?.attempt;
     return {
       available: sshAvailable(), hosts: this.savedHosts(),
-      ...optionalField('target', active && { host: active.link.host, route: active.id, online: active.link.online, error: active.link.error }),
+      ...optionalField('target', active && { host: active.link.host, route: active.id, online: active.link.online, ...optionalField('error', active.link.error) }),
       ...optionalField('attempt', attempt && {
         id: attempt.id, host: attempt.link.host,
         state: attempt.link.online ? 'ready' : attempt.link.error ? 'failed' : 'connecting',
-        prompt: attempt.link.prompt, error: attempt.link.error,
+        ...optionalField('prompt', attempt.link.prompt), ...optionalField('error', attempt.link.error),
       }),
     };
   }

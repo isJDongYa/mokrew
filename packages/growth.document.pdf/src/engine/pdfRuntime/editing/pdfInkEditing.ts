@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { type Ink, type Rectangle, finiteArray, rgb } from './pdfAnnotationCommands.js';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
@@ -47,9 +48,9 @@ export function pdfInkStyle(command: Ink, entries: Record<string, PdfValue> = {}
     const opacity = command.opacity ?? (typeof alpha === 'number' ? alpha : 1);
     const contents = resolve(entries.Contents);
     return Object.freeze({
-        path,
-        inkList: inkList?.map(stroke => [...stroke]),
-        pressure,
+        ...(path !== undefined && { path }),
+        ...optionalField('inkList', inkList?.map(stroke => [...stroke])),
+        ...(pressure !== undefined && { pressure }),
         width,
         color,
         opacity,

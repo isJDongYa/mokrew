@@ -1,5 +1,5 @@
 import { isBox } from '@mokrew/contracts/pdf-values';
-import { optionalField, itemAt } from '@mokrew/contracts/field-values';
+import { setOptionalField, optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { getOoxmlAttribute, childOoxmlElements, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { deflateSync, inflateSync } from 'node:zlib';
@@ -132,7 +132,7 @@ function annotation(node: XmlElement, parentPage?: number): XfdfAnnotation {
     const value = attr(name);
     if (value !== undefined) data[field] = rgb(value);
   }
-  if (data.style !== undefined && Object.hasOwn(borderStyles, data.style)) data.style = borderStyles[data.style];
+  if (data.style !== undefined && Object.hasOwn(borderStyles, data.style)) setOptionalField(data, 'style', borderStyles[data.style]);
   const alignment = attr('justification');
   if (alignment !== undefined) {
     const index = justify.indexOf(alignment.toLowerCase().replace('-justified', ''));
@@ -177,7 +177,7 @@ function annotation(node: XmlElement, parentPage?: number): XfdfAnnotation {
   if (type === 'Line') {
     data.linePoints = [...coordinates(attr('start') ?? '', 'line start', 2, 2, 2), ...coordinates(attr('end') ?? '', 'line end', 2, 2, 2)];
   }
-  if (type === 'FreeText') data.intent ??= attr('tail');
+  if (type === 'FreeText' && data.intent === undefined) setOptionalField(data, 'intent', attr('tail'));
   else if (attr('head') !== undefined || attr('tail') !== undefined) {
     data.lineEndings = [attr('head') ?? 'None', attr('tail') ?? 'None'];
     if (!data.lineEndings.every(value => endings.has(value))) throw new TypeError('Unsupported XFDF line ending');

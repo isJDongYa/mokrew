@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { setOptionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { Stats } from 'node:fs';
 import { dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
@@ -86,7 +86,7 @@ export class FileChanges {
       visit: (path: string, info: Stats) => {
         if (path !== root && !this.protected(path)) directories.push([path, directoryStamp(info)]);
       },
-      finish: () => { group.search = directories.length ? { directories, cursor: 0 } : undefined },
+      finish: () => { setOptionalField(group, 'search', directories.length ? { directories, cursor: 0 } : undefined) },
     };
   }
 

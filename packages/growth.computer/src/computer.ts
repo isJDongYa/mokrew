@@ -1,4 +1,4 @@
-import { omitUndefined, evictOldest, isList, isObject, strings } from '@mokrew/contracts/field-values';
+import { setOptionalField, omitUndefined, evictOldest, isList, isObject, strings } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import type { Operations } from '@mokrew/contracts/operations';
 import type { ApprovalTarget, ToolResult } from '@mokrew/contracts/schema';
@@ -180,7 +180,7 @@ export class ComputerUse implements ToolSource {
     if (controlTarget) frame.windowTarget = { id: controlTarget, label: 'Wayland 已共享的显示器' };
     else if (frame.activeWindow && sessionPermissionMode(context.session) === 'approval') {
       if (!this.seenWindows(context)?.has(frame.activeWindow)) await this.windows(context);
-      frame.windowTarget = this.seenWindows(context)?.get(frame.activeWindow);
+      setOptionalField(frame, 'windowTarget', this.seenWindows(context)?.get(frame.activeWindow));
     }
     context.signal.throwIfAborted();
     const asset = this.resources.create('桌面截图.png', bytes, this.tools.scope(context), 'image/png');

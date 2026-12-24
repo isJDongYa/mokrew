@@ -1,4 +1,4 @@
-import { optionalField, itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { TuiFocusTarget, TuiFrame, TuiMarkdownRow, TuiNavigation, TuiPage, TuiRect, TuiStyle, TuiSurface, TuiTextEditor } from '@mokrew/contracts/tui';
 
 export interface Marker { text: string; tone: Tone; open?: boolean }
@@ -150,9 +150,9 @@ export class View {
         if (bar) this.put(area.x, area.y, ' '.repeat(area.width), area.width, style);
         if (bordered) this.box(area, label, tone);
         else if (!bar) this.text(area.x, area.y, focused ? '›' : '│', 1, tone);
-        if (prefix) this.put(body.x - prefixWidth, body.y, prefix, prefixWidth, { ...this.styles[tone], bg: style.bg });
+        if (prefix) this.put(body.x - prefixWidth, body.y, prefix, prefixWidth, omitUndefined({ ...this.styles[tone], bg: style.bg }));
         if (hasPager) this.pager(region, counterX, area.y + area.height - 1, counter);
-        if (!model.value) this.put(body.x, body.y, placeholder, body.width, { ...this.styles.muted, bg: style.bg });
+        if (!model.value) this.put(body.x, body.y, placeholder, body.width, omitUndefined({ ...this.styles.muted, bg: style.bg }));
         const selected = model.selection;
         for (let i = visible.start; i < visible.end && model.value; i++) {
           const line = itemAt(lines, i);

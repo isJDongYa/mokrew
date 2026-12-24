@@ -95,7 +95,7 @@ export function installMediaTools(tools: Pick<ToolKit, 'register' | 'scope' | 'p
           const label = asset?.name ?? basename(path);
           const preview = resources.create(width ? label + '.png' : label, bytes, scope, kind.mime, undefined, { mediaOrigin: 'observation' });
           return { ok: true, text: asset?.name ?? path, value: { path: asset ? undefined : path, mime: kind.mime, width }, resources: [preview.id],
-            views: asset ? undefined : [{ type: 'file', resource: path, name: label }] };
+            ...(!asset && { views: [{ type: 'file', resource: path, name: label }] }) };
         }
         const { streams, format } = await decoder.probe();
         const videos = streams.filter(s => s.codec_type === 'video');

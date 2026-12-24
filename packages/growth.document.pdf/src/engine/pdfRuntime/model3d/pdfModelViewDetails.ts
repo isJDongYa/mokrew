@@ -79,8 +79,8 @@ export function pdfModelRenderMode(document:ReaderDocument,value:ReaderObject):M
         return pdfNameValue(space)==='DeviceRGB' ? componentColor(color) : undefined;
     };
     const opacity=source.number('O'), crease=source.number('CV');
-    return compact({type,edgeColor:usesPdfMember('renderMode','AC',source.get)?rgb('AC'):undefined,faceColor:rgb('FC'),
-        opacity:opacity!==undefined && opacity>=0 && opacity<=1 ? opacity : undefined,
+    return compact({type,...optionalField('edgeColor', usesPdfMember('renderMode','AC',source.get)?rgb('AC'):undefined),...optionalField('faceColor', rgb('FC')),
+        ...(opacity!==undefined && opacity>=0 && opacity<=1 ? { opacity: opacity } : {}),
         crease:crease!==undefined && crease>=0 && crease<=180 ? crease : undefined});
 }
 

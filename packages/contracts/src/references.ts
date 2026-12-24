@@ -109,17 +109,17 @@ export function parseReferences(value: unknown): ConversationReference[] {
     const item = record(entry, '引用');
     const name = optional(item.name), workspaceId = optional(item.workspaceId);
     switch (item.kind) {
-      case 'resource': case 'skill': return { kind: item.kind, id: short(item.id, '引用 ID'), name };
-      case 'file': case 'directory': return { kind: item.kind, path: short(item.path, '路径'), workspaceId, name };
-      case 'text': return { kind: 'text', path: short(item.path, '路径'), workspaceId, version: short(item.version, '编辑版本', 128),
-        encoding: item.encoding === undefined ? undefined : short(item.encoding, '文件编码', 64),
-        draftVersion: item.draftVersion === undefined ? undefined : short(item.draftVersion, '草稿版本', 128),
+      case 'resource': case 'skill': return { kind: item.kind, id: short(item.id, '引用 ID'), ...optionalField('name', name) };
+      case 'file': case 'directory': return { kind: item.kind, path: short(item.path, '路径'), ...optionalField('workspaceId', workspaceId), ...optionalField('name', name) };
+      case 'text': return { kind: 'text', path: short(item.path, '路径'), ...optionalField('workspaceId', workspaceId), version: short(item.version, '编辑版本', 128),
+        ...(item.encoding !== undefined && { encoding: short(item.encoding, '文件编码', 64) }),
+        ...(item.draftVersion !== undefined && { draftVersion: short(item.draftVersion, '草稿版本', 128) }),
         start: textPoint(item.start), end: textPoint(item.end) };
       case 'document': {
         if (JSON.stringify(item.anchor)?.length > 64_000) throw new Error('文档选区定位过长');
         return { kind: 'document', documentId: short(item.documentId, '文档 ID'), revision: integer(item.revision), anchor: officeAnchor(item.anchor),
-          name, version: item.version === undefined ? undefined : short(item.version, '文档版本', 128),
-          selectionVersion: item.selectionVersion === undefined ? undefined : short(item.selectionVersion, '选区版本', 128) };
+          ...optionalField('name', name), ...(item.version !== undefined && { version: short(item.version, '文档版本', 128) }),
+          ...(item.selectionVersion !== undefined && { selectionVersion: short(item.selectionVersion, '选区版本', 128) }) };
       }
       default: throw new Error('引用类型无效');
     }

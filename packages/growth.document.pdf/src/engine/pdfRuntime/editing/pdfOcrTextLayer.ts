@@ -109,7 +109,7 @@ export function planPdfOcrPages(model: PdfDocumentModel, input: unknown): Plan[]
             }
             encodePdfTextStringHex(run.text);
         }
-        return { page, pageNumber, region, runs, ...(candidateId===undefined?{}:{candidateId}) };
+        return { page, pageNumber, ...(region !== undefined && { region }), runs, ...(candidateId===undefined?{}:{candidateId}) };
     });
 }
 

@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import type {
   PdfOptionalContentConfigSnapshot, PdfOptionalContentGroupSnapshot,
   PdfOptionalContentMembershipSnapshot, PdfOptionalContentSnapshot,
@@ -49,10 +49,10 @@ function extractOptionalContentUsage(document: PdfDocumentModel, group: PdfDictV
     const user = resolvedDictEntry(document, usage, 'User');
     const pageElement = resolvedDictEntry(document, usage, 'PageElement');
     return compactObject({
-        creatorInfo: creatorInfo ? compactObject({
+        ...optionalField('creatorInfo', creatorInfo ? compactObject({
             creator: pdfStructureStringValue(creatorInfo.entries.Creator),
             subtype: pdfNameValue(creatorInfo.entries.Subtype) ?? undefined,
-        }) : undefined,
+        }) : undefined),
         language: language ? compactObject({
             lang: pdfStructureStringValue(language.entries.Lang),
             preferred: preferredLanguage === 'ON' ? true : preferredLanguage === 'OFF' ? false
@@ -88,7 +88,7 @@ function extractUsageApplications(document: PdfDocumentModel, value: PdfValue | 
             return [];
         }
         const snapshot = compactObject({
-            event: pdfNameValue(application.entries.Event) ?? undefined,
+            ...optionalField('event', pdfNameValue(application.entries.Event) ?? undefined),
             categories: pdfStructureNameArrayOrSingle(application.entries.Category),
             groups: ocgRefIdsFromValue(document, application.entries.OCGs),
         });

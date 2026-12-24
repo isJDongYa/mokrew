@@ -28,8 +28,8 @@ export async function requestModelAttempt(request: (options: ContextOptions) => 
     };
     try {
       const result = await request({ ...options, signal, onModelProgress: progress,
-        onDelta: options.onDelta ? text => { progress(); output ||= text.length > 0; options.onDelta?.(text) } : undefined,
-        onReasoning: options.onReasoning ? text => { progress(); output ||= text.length > 0; options.onReasoning?.(text) } : undefined });
+        ...(options.onDelta && { onDelta: text => { progress(); output ||= text.length > 0; options.onDelta?.(text) } }),
+        ...(options.onReasoning && { onReasoning: text => { progress(); output ||= text.length > 0; options.onReasoning?.(text) } }) });
       signal.throwIfAborted();
       return result;
     } catch (error) {
