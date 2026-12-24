@@ -46,8 +46,8 @@ export class Soil {
     });
     const matches = configured ? candidates.filter(entry => entry.sand.declaration.id === configured) : candidates;
     if (optional && !configured && !matches.length) return undefined;
-    if (matches.length !== 1) throw new Error((matches.length ? '环境 Trait 提供方有歧义 ' : '找不到环境 Trait 提供方 ') + need.trait.id);
-    const picked = matches[0]!;
+    const picked = matches[0];
+    if (!picked || matches.length !== 1) throw new Error((matches.length ? '环境 Trait 提供方有歧义 ' : '找不到环境 Trait 提供方 ') + need.trait.id);
     const opened = this.open(seed, issuer, picked.sand);
     const expression = { provider: opened.instance, trait: picked.trait };
     const receipt = issuer.issue(requirement, expression);

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { devNull, homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
@@ -45,7 +46,7 @@ function safeUtility(files: FileEnvironment, name: string, args: string[]): stri
 function psQualifiedName(name: string): string | undefined {
   const lowered = name.toLowerCase();
   const parts = lowered.split('\\');
-  const key = parts.at(-1)!;
+  const key = itemAt(parts, parts.length - 1);
   const cmdlet = Object.hasOwn(psNames, key) ? psNames[key] : undefined;
   if (!cmdlet) return;
   const module = cmdlet === 'Get-Command' || cmdlet === 'Where-Object' ? core : psUtility.has(cmdlet) ? utility : management;
@@ -72,7 +73,8 @@ function nativeGit(files: FileEnvironment, probe: ProcessEnvironment['probeComma
     GIT_ALLOW_PROTOCOL: '', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0',
   };
   const globalArgs = global.map(arg => arg.value);
-  const [verb, ...tail] = invocation.map(arg => arg.value);
+  const verb = invocation[0].value;
+  const tail = invocation.slice(1).map(arg => arg.value);
   if (compound && verb === 'config') throw new Error('请单独执行只读 git config，或授权执行组合命令');
   if (worktree) {
     const result = probe(path, [...gitFlags, ...gitDefaults, ...globalArgs, 'config', '--includes',
@@ -81,8 +83,8 @@ function nativeGit(files: FileEnvironment, probe: ProcessEnvironment['probeComma
     if (result !== 1) throw new Error('无法核对 Git 工作区配置');
   }
   if (verb === 'config') { delete env.GIT_CONFIG_NOSYSTEM; delete env.GIT_CONFIG_GLOBAL; }
-  const operands = verb === 'stash' ? [tail[0]!, '--no-ext-diff', '--no-textconv', ...tail.slice(1)] : [...safeguards, ...tail];
-  return { path, env, args: [...gitFlags, ...(verb === 'config' ? [] : gitDefaults), ...globalArgs, verb!, ...operands] };
+  const operands = verb === 'stash' ? [itemAt(tail, 0), '--no-ext-diff', '--no-textconv', ...tail.slice(1)] : [...safeguards, ...tail];
+  return { path, env, args: [...gitFlags, ...(verb === 'config' ? [] : gitDefaults), ...globalArgs, verb, ...operands] };
 }
 
 const isGit = (call: NativeCall) => /^(?:git|git\.exe)$/iu.test(call.words[0] ?? '');
@@ -145,7 +147,7 @@ export function checkNativeShell(files: FileEnvironment, probe: ProcessEnvironme
     }
     const literalHead = source.slice(call.start, call.headEnd).toLowerCase() === name;
     if (kind === 'cmd' && literalHead && (cmdBuiltins.has(name) || (name === 'date' || name === 'time') &&
-      args.length === 1 && /^\/[t?]$/iu.test(args[0]!))) continue;
+      args.length === 1 && /^\/[t?]$/iu.test(itemAt(args, 0)))) continue;
     const executable = safeUtility(files, name, args);
     if (executable) {
       script = script.slice(0, call.start) + nativeInvocation(kind, executable) + script.slice(call.headEnd);

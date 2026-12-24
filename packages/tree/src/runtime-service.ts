@@ -142,9 +142,14 @@ async function waitForStop(instance: string): Promise<void> {
   }
 }
 
+function currentDirectory(make: true): string;
+function currentDirectory(): string | undefined;
 function currentDirectory(make = false): string | undefined {
   const directory = dataDirectory();
-  if (make) mkdirSync(directory, { recursive: true, mode: 0o700 });
+  if (make) {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    return realpathSync(directory);
+  }
   try { return realpathSync(directory) }
   catch (error) { if (systemCode(error, 'ENOENT')) return undefined; throw error }
 }
@@ -153,7 +158,10 @@ async function managedConnection(directory: string, owner?: string, browser?: Br
   const endpoint = readLocalEndpoint(directory);
   if (!endpoint) throw new Error('本机运行端地址不可用');
   let channel: RuntimeChannel | undefined;
-  const desktop = browser && desktopBrowserCommands(browser, () => channel!);
+  const desktop = browser && desktopBrowserCommands(browser, () => {
+    if (!channel) throw new Error('运行端通道尚未就绪');
+    return channel;
+  });
   const link = await openRuntimeChannel(controlPath(endpoint.address.socket), desktop ? desktop.handle : undefined);
   channel = link;
   try {
@@ -232,7 +240,7 @@ async function existing(directory: string, mode: RuntimeMode, options: ServerOpt
 }
 
 export async function startService(options: ServerOptions, signal?: AbortSignal): Promise<Service> {
-  const directory = currentDirectory(true)!;
+  const directory = currentDirectory(true);
   const deadline = Date.now() + startupMs;
   for (;;) {
     await existing(directory, 'persistent', options, signal);
@@ -284,11 +292,12 @@ export interface InteractiveRuntime {
 export async function openInteractiveRuntime(mode: Owner, browser?: BrowserHost, scope?: string): Promise<InteractiveRuntime> {
   const remote = process.env.MOKREW_RUNTIME_URL;
   if (remote) {
-    const client = (await connect(undefined, mode))!;
+    const client = await connect(undefined, mode);
+    if (!client) throw new Error('无法连接到远程运行端');
     return { client, local: false, url: remote, token: process.env.MOKREW_RUNTIME_TOKEN,
       exitAffectsOthers: async () => false, close: () => client.close() };
   }
-  const directory = currentDirectory(true)!;
+  const directory = currentDirectory(true);
   const { owner, managed } = await existing(directory, mode, process.env.MOKREW_TEST_RUNTIME_LOCK_PORT ? { port: 0 } : {});
   const hosted = managed ? await managedConnection(directory, owner, browser, true, scope) : undefined;
   try {

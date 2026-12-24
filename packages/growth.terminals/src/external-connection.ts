@@ -140,14 +140,16 @@ export class ExternalTerminals {
     if (!grant.application.placements.includes(placement)) throw new Error('外部终端不支持所选窗口位置');
     this.require(grant.id);
     if (this.attachments.has(terminal.id)) throw new Error('此终端的外部窗口已经打开或正在接入');
-    const attachment: Attachment = { terminal, ticket: randomUUID() };
+    const windowId = terminal.location.windowId;
+    const ticket = randomUUID();
+    const attachment: Attachment = { terminal, ticket };
     this.attachments.set(terminal.id, attachment);
     const ready = new Promise<void>(resolve => { attachment.connected = resolve });
     const exited = () => attachment.connected?.();
     terminal.exitWaiters.add(exited);
     try {
-      const release = await this.bridge.launchExternalTerminal(grant.application, { ticket: attachment.ticket!,
-        directory: this.store.directory, title: terminal.title ?? 'Mokrew', placement, windowId: terminal.location.windowId! });
+      const release = await this.bridge.launchExternalTerminal(grant.application, { ticket,
+        directory: this.store.directory, title: terminal.title ?? 'Mokrew', placement, windowId });
       if (this.attachments.get(terminal.id) !== attachment) { release(); throw new Error('外部终端连接已断开') }
       attachment.release = release;
       await Promise.race([ready, delay(18_000, undefined, { signal, ref: false })]);

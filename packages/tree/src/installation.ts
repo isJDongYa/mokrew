@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { choice, flag, isObject, list, optional, shape, strings, text, valuesOf } from '@mokrew/contracts/response-checks';
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
@@ -100,7 +100,11 @@ export function installation(base = installDirectory) {
       || item.files.some(file => !verified.has(rootOf(name) + file))) {
       throw new Error('组件包材料不完整 ' + name);
     }
-    if (packageEvidence(item.files.map(file => [file, release.materials[rootOf(name) + file]!])) !== item.evidence) {
+    if (packageEvidence(item.files.map(file => {
+      const hash = release.materials[rootOf(name) + file];
+      if (!hash) throw new Error('组件包材料不完整 ' + name);
+      return [file, hash];
+    })) !== item.evidence) {
       throw new Error('组件包摘要不符 ' + name);
     }
     const metadata: unknown = JSON.parse(readFileSync(material(base, rootOf(name) + 'package.json'), 'utf8'));
@@ -122,7 +126,9 @@ export function installation(base = installDirectory) {
     const { declaration, kind } = part;
     if (!['seed', 'soil', 'sand', 'growth'].includes(kind) || !item || names.has(part.package)) throw new Error('发行组件包无效 ' + part.package);
     names.add(part.package);
-    componentDeclaration(manifests.get(part.package)!, declaration);
+    const manifest = manifests.get(part.package);
+    if (!manifest) throw new Error('组件清单不存在 ' + part.package);
+    componentDeclaration(manifest, declaration);
     if (ids.has(declaration.id) || declaration.version !== item.version
       || !/^\.\/dist\/[a-z\d_./-]+\.js$/iu.test(declaration.entry)
       || !item.files.includes(declaration.entry.slice(2))) {
@@ -171,7 +177,7 @@ export function installation(base = installDirectory) {
   const { selection } = release;
   const installedFormats = new Set<string>();
   for (const part of components) {
-    const document = manifests.get(part.package)!.mokrew?.document;
+    const document = manifests.get(part.package)?.mokrew?.document;
     if (!document) continue;
     if (part.kind !== 'growth' || !/^[a-z][a-z0-9]+$/u.test(document.format)
       || !part.declaration.provides.some(item => item.id === 'mokrew.document.engine.' + document.format)) {
@@ -199,11 +205,12 @@ export function installation(base = installDirectory) {
     if (!member || !verified.has(file)) throw new Error('浏览器材料未锁定 ' + file);
     if (scripts.has(file)) continue;
     const [, name, entry] = member;
+    if (!name || !entry) throw new Error('浏览器材料未锁定 ' + file);
     const part = components.find(item => item.package === name);
     const ui = part?.declaration.browser;
-    const allowed = entry!.startsWith('assets/')
-      ? ui?.assets.some(prefix => entry === prefix || prefix.endsWith('/') && entry!.startsWith(prefix))
-      : entry!.endsWith('.js') && (part ? !!ui && entry!.startsWith('dist/ui/') : entry!.startsWith('dist/'));
+    const allowed = entry.startsWith('assets/')
+      ? ui?.assets.some(prefix => entry === prefix || prefix.endsWith('/') && entry.startsWith(prefix))
+      : entry.endsWith('.js') && (part ? !!ui && entry.startsWith('dist/ui/') : entry.startsWith('dist/'));
     if (!allowed) throw new Error('浏览器材料越过公开边界 ' + file);
   }
   for (const part of components) {
@@ -221,7 +228,7 @@ export function installation(base = installDirectory) {
   const one = (kind: 'soil' | 'seed') => {
     const items = components.filter(part => part.kind === kind);
     if (items.length !== 1) throw new Error('Tree 必须锁定唯一的 ' + kind + ' 包');
-    return items[0]!;
+    return itemAt(items, 0);
   };
   for (const kind of ['sand', 'growth'] as const) {
     const choices = release.choices[kind];
@@ -235,7 +242,7 @@ export function installation(base = installDirectory) {
   return {
     directory: base, version: release.version, evidence, choices: release.choices, components,
     bootstrap: [release.root, ...release.bootstrap],
-    root: roots[0]!, seed: one('seed'), soil: one('soil'),
+    root: itemAt(roots, 0), seed: one('seed'), soil: one('soil'),
     legalMaterial(path: string): string {
       if (!['LICENSE','LICENSE.zh-CN','NOTICE'].includes(path) && !path.startsWith('LICENSES/')) throw new Error('许可材料路径无效');
       return verify(path);

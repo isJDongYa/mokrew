@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { Redirect, TestExpr, WhileClause, Word } from 'sh-syntax/sync';
 import type { ShellArgument } from './read-commands.js';
 import { ShellIssue } from './shell-diagnostic.js';
@@ -15,8 +16,8 @@ export function checkLoopData(program: string, args: ShellArgument[], item: Shel
   } else if (program === 'test' || program === '[') {
     const parts = program === '[' && args.at(-1)?.value === ']' ? args.slice(0, -1) : args;
     if (parts.length === 1 ||
-        parts.length === 2 && /^-[defhLnprSwxsz]$/u.test(parts[0]!.value) ||
-        parts.length === 3 && ['=', '!=', '=='].includes(parts[1]!.value)) return;
+        parts.length === 2 && /^-[defhLnprSwxsz]$/u.test(itemAt(parts, 0).value) ||
+        parts.length === 3 && ['=', '!=', '=='].includes(itemAt(parts, 1).value)) return;
     throw new ShellIssue('dynamic', '循环变量仅支持文件或字符串条件判断');
   }
 }

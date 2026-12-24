@@ -45,9 +45,9 @@ export function terminalApplications(): TerminalApplication[] {
   const hasWayland = wayland && socket(isAbsolute(wayland) ? wayland : join(process.env.XDG_RUNTIME_DIR ?? '', wayland));
   if (graphical && (hasX || hasWayland)) {
     for (const [id, name] of [['gnome-terminal', 'GNOME Terminal'], ['konsole', 'Konsole'],
-      ['xfce4-terminal', 'Xfce Terminal'], ['x-terminal-emulator', 'Terminal'], ['xterm', 'XTerm']]) {
-      const path = executable(id!);
-      if (path) applications.push({ id: id!, name: name!, placements: ['window'], path });
+      ['xfce4-terminal', 'Xfce Terminal'], ['x-terminal-emulator', 'Terminal'], ['xterm', 'XTerm']] as const) {
+      const path = executable(id);
+      if (path) applications.push({ id, name, placements: ['window'], path });
     }
   }
   const tmux = process.env.TMUX?.split(',')[0];
@@ -60,7 +60,7 @@ const shQuote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 const batchQuote = (value: string) => '"' + value.replaceAll('%', '%%') + '"';
 
 export async function launchExternalTerminal(application: TerminalApplication, input: {
-  ticket: string; directory: string; placement: TerminalPlacement; windowId: string; title: string;
+  ticket: string; directory: string; placement: TerminalPlacement; windowId?: string; title: string;
 }): Promise<() => void> {
   const { id, path } = application;
   const cli = fileURLToPath(new URL('../../../../cli.js', import.meta.url));
@@ -78,10 +78,12 @@ export async function launchExternalTerminal(application: TerminalApplication, i
       writeFileSync(file, '#!/bin/sh\nexport ELECTRON_RUN_AS_NODE=1\nexport MOKREW_DATA_DIR='
         + shQuote(input.directory) + '\nexec ' + args.map(shQuote).join(' ') + '\n', { mode: 0o700 });
     }
+    const tmux = process.env.TMUX?.split(',')[0];
+    if (id === 'tmux' && !tmux) throw new Error('tmux socket is unavailable');
     const launch = process.platform === 'darwin' ? { path: '/usr/bin/open', args: ['-a', path, file] }
-      : process.platform === 'win32' ? { path, args: ['-w', input.windowId, input.placement === 'pane' ? 'split-pane' : 'new-tab',
+      : process.platform === 'win32' ? { path, args: [...(input.windowId ? ['-w', input.windowId] : []), input.placement === 'pane' ? 'split-pane' : 'new-tab',
         '--title', input.title, resolve(process.env.SystemRoot ?? 'C:\\Windows', 'System32/cmd.exe'), '/d', '/c', file] }
-      : id === 'tmux' ? { path, args: ['-S', process.env.TMUX!.split(',')[0]!,
+      : id === 'tmux' && tmux ? { path, args: ['-S', tmux,
         input.placement === 'pane' ? 'split-window' : 'new-window', shQuote(file)] }
       : { path, args: id === 'gnome-terminal' ? ['--', file] : ['-e', file] };
     await new Promise<void>((ready, reject) => {

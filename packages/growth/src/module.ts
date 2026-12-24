@@ -79,8 +79,9 @@ function moduleAt(material: GrowthMaterial, declaration: Declaration, context: G
       // A browser module is never evaluated in the host process. Its only server endpoint
       // reads the statically resolved, verified graph for this specific placement.
       if (declaration.browser?.clientOnly) {
-        if (!material.readScript) throw new Error('浏览器脚本未安装 ' + declaration.id);
-        return { script: (file: string) => material.readScript!(declaration.entry, file) };
+        const readScript = material.readScript?.bind(material);
+        if (!readScript) throw new Error('浏览器脚本未安装 ' + declaration.id);
+        return { script: (file: string) => readScript(declaration.entry, file) };
       }
       implementation = material.load(declaration.entry);
       if (typeof implementation.start !== 'function') throw new Error('Growth 缺少启动入口 ' + declaration.id);

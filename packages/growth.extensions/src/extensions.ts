@@ -241,7 +241,7 @@ export class Extensions {
         const state = join(this.context.catalogue.directory, 'state', entry.pack.id, entry.pack.evidence);
         for (const need of entry.declaration.environment) {
           const endpoint = wiring.use(need.trait);
-          dependencies.set(need.trait.id + '|', scopedEnvironment(need.trait, endpoint, entry.pack.permissions!, state, this.files));
+          dependencies.set(need.trait.id + '|', scopedEnvironment(need.trait, endpoint, entry.pack.permissions ?? {}, state, this.files));
         }
         const process = worker = new ExtensionProcess(entry, dependencies, this.files, this.processes, this.environment, this.context.version);
         return Object.fromEntries(entry.declaration.provides.flatMap(trait => trait.operations.map(name =>
@@ -250,7 +250,10 @@ export class Extensions {
       healthy: endpoint => Object.keys(endpoint).length > 0,
       release: () => worker?.close(),
     });
-    return () => worker!.connection();
+    return () => {
+      if (!worker) throw new Error('扩展进程尚未启动');
+      return worker.connection();
+    };
   }
   private publish(entry: External) {
     const id = entry.pack.id;
@@ -308,7 +311,9 @@ export class Extensions {
   async readExport(capability: string, input: unknown, signal?: AbortSignal) {
     const found = this.peerExports().find(item => item.capability === capability);
     if (!found) throw new Error('Growth 未开放此操作或制品已经变化');
-    return this.call(this.services.get(found.growth)!, found.operation, input ?? {}, signal ?? new AbortController().signal);
+    const service = this.services.get(found.growth);
+    if (!service) throw new Error('扩展已退出');
+    return this.call(service, found.operation, input ?? {}, signal ?? new AbortController().signal);
   }
   list() {
     const { catalogue, tree } = this.context;
@@ -422,7 +427,10 @@ export class Extensions {
     if (this.services.get(entry.declaration.id) !== entry) throw new Error('扩展已退出');
     const contract = entry.declaration.provides.find(trait => trait.operations.includes(operation)) as Trait<Interface> | undefined;
     if (!contract) throw new Error('Growth 动作不可用 ' + operation);
-    return this.importTrait(contract, entry.declaration.id)[operation]!(input, signal);
+    const target = this.importTrait(contract, entry.declaration.id);
+    const invoke = target[operation];
+    if (!invoke) throw new Error('Growth 动作不可用 ' + operation);
+    return invoke.call(target, input, signal);
   }
 }
 

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { ShellIssue } from './shell-diagnostic.js';
 
 export interface ShellArgument {
@@ -48,7 +49,7 @@ function options(args: ShellArgument[], rule: Options) {
   const operands: ShellArgument[] = [];
   let end = false;
   for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index]!;
+    const arg = itemAt(args, index);
     const text = arg.value;
     const unknown = (key: string) => writes.has(key)
       ? new ShellIssue('write', '选项 ' + key + ' 会写入文件', arg.line)
@@ -164,7 +165,7 @@ function sed(args: ShellArgument[]): void {
   let scriptExpected = true;
   let end = false;
   for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index]!;
+    const arg = itemAt(args, index);
     if (!end && !arg.glob) {
       if (arg.value === '--') { end = true; continue }
       if (/^-(?:n|E|r)+$/u.test(arg.value) || arg.value === '--quiet' || arg.value === '--silent') continue;
@@ -195,7 +196,7 @@ const findValues = new Set('-name -iname -path -ipath -regex -iregex -type -xtyp
 function find(args: ShellArgument[]): void {
   let expression = false;
   for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index]!;
+    const arg = itemAt(args, index);
     if (arg.mayBeOption) throw new Error('请以 ./ 开头指定 find 的通配路径');
     const text = arg.value;
     if (!expression && !text.startsWith('-') && !['!', '(', ')'].includes(text)) continue;
@@ -203,7 +204,7 @@ function find(args: ShellArgument[]): void {
       if (!['-H', '-L', '-P'].includes(text)) expression = true;
     } else if (findValues.has(text) && !arg.glob) {
       expression = true;
-      if (!args[index + 1] || args[++index]!.glob) throw new Error('find 需要为 ' + text + ' 提供明确的参数值');
+      if (!args[index + 1] || itemAt(args, ++index).glob) throw new Error('find 需要为 ' + text + ' 提供明确的参数值');
     } else throw new Error('find 用法 ' + text + ' 未确认为只读');
   }
 }
@@ -292,11 +293,11 @@ function gitConfig(args: ShellArgument[]): void {
   }
 }
 
-export function checkedGit(args: ShellArgument[]): { global: ShellArgument[]; invocation: ShellArgument[]; safeguards: string[]; worktree: boolean } {
+export function checkedGit(args: ShellArgument[]): { global: ShellArgument[]; invocation: [ShellArgument, ...ShellArgument[]]; safeguards: string[]; worktree: boolean } {
   let offset = 0;
   const global: ShellArgument[] = [];
   while (offset < args.length) {
-    const option = args[offset]!;
+    const option = itemAt(args, offset);
     if (option.glob) break;
     if (option.value === '--no-pager' || option.value === '--no-optional-locks') { offset += 1; continue }
     if (option.value !== '-C') break;
@@ -418,5 +419,5 @@ export function checkedGit(args: ShellArgument[]): { global: ShellArgument[]; in
       if (writingGitCommands.has(verb)) throw new ShellIssue('write', 'git ' + verb + ' 可能修改仓库，需要授权', command.line);
       throw new Error('git ' + verb + ' 未确认为只读');
   }
-  return { global, invocation: args.slice(offset), safeguards, worktree };
+  return { global, invocation: [command, ...operands], safeguards, worktree };
 }

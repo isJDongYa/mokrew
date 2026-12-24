@@ -1,3 +1,4 @@
+import { evictOldest } from '@mokrew/contracts/field-values';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Obj } from '@mokrew/contracts/json-values';
 import { sessionPermissionMode, string, type ToolResult } from '@mokrew/contracts/schema';
@@ -124,7 +125,7 @@ export class McpToolSource implements ToolSource {
   private save(session: string, selected: Selection) {
     this.selections.delete(session);
     this.selections.set(session, selected);
-    if (this.selections.size > 256) this.selections.delete(this.selections.keys().next().value!);
+    if (this.selections.size > 256) evictOldest(this.selections);
   }
 
   private searchTool(): Tool {

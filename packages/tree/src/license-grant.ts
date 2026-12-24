@@ -83,7 +83,9 @@ export function verifyOrder(input: unknown, release: LicenseInfo, now = Date.now
   if (!isObject(doc) || typeof doc.keyId !== 'string' || !Object.hasOwn(release.issuers,doc.keyId) ||
     typeof doc.payload !== 'string' || doc.payload.length > 32768 || typeof doc.signature !== 'string'
     || !/^[\w-]+$/u.test(doc.payload) || !/^[\w-]{86}$/u.test(doc.signature)) throw new Error('签发人或授权凭证无效');
-  const key = createPublicKey(release.issuers[doc.keyId]!);
+  const issuer = release.issuers[doc.keyId];
+  if (!issuer) throw new Error('签发人或授权凭证无效');
+  const key = createPublicKey(issuer);
   const signature = Buffer.from(doc.signature,'base64url');
   if (key.asymmetricKeyType !== 'ed25519' || signature.toString('base64url') !== doc.signature
     || !verify(null,Buffer.from(domain + doc.payload),key,signature)) throw new Error('授权签名验证失败');

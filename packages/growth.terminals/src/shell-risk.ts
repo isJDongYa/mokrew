@@ -41,8 +41,8 @@ function commandStart(args: Words, optionValues: ReadonlySet<string>): number {
   let index = 0;
   while (args[index]?.startsWith('-')) {
     const option = args[index++];
-    if (option === '--') break;
-    if (optionValues.has(option!)) index += 1;
+    if (option === undefined || option === '--') break;
+    if (optionValues.has(option)) index += 1;
   }
   return index;
 }

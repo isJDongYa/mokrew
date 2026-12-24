@@ -108,14 +108,16 @@ export async function connect(config: McpServer, hooks: Hooks): Promise<Connecti
   }
 
   if (local) {
+    if (!config.command) throw new Error('MCP stdio 未配置启动命令');
     return open(new StdioTransport(hooks.processes.openPipe,
-      [expand(config.command!), (config.args ?? []).map(expand), workingDirectory, environment(config, hooks.credentials)], hooks.stderr));
+      [expand(config.command), (config.args ?? []).map(expand), workingDirectory, environment(config, hooks.credentials)], hooks.stderr));
   }
+  if (!endpoint) throw new Error('MCP 服务未配置地址');
   const options = { fetch, requestInit: { headers } };
-  if (config.transport === 'sse') return open(new SSEClientTransport(endpoint!, options), true);
-  try { return await open(new StreamableHTTPClientTransport(endpoint!, options)) }
+  if (config.transport === 'sse') return open(new SSEClientTransport(endpoint, options), true);
+  try { return await open(new StreamableHTTPClientTransport(endpoint, options)) }
   catch (error) {
     if (requested !== 'auto' || hooks.signal.aborted || ![404, 405, 415].includes(lastStatus ?? 0)) throw error;
-    return open(new SSEClientTransport(endpoint!, options), true);
+    return open(new SSEClientTransport(endpoint, options), true);
   }
 }

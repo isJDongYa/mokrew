@@ -108,11 +108,13 @@ export function stageEndpoint<T extends object>(seed: Seed, value: object, requi
   try {
     seed.prepare({ transaction, scope, requirement, expression, receipt, selection, endpoint: endpoint.description, ...options });
     const permit = seed.commit(transaction, endpoint.description);
+    const record = seed.lookup(transaction);
+    if (!record) throw new Error("Bond 未登记");
     endpoint.watch(seed, permit);
     let active: T | undefined;
     let closed = false;
     return {
-      record: seed.lookup(transaction)!,
+      record,
       validate: inspect => endpoint.validate(seed, permit, inspect),
       activate(): T {
         if (closed) throw new Error('Bond 已关闭');

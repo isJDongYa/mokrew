@@ -69,7 +69,9 @@ export function start(wiring: Wiring, { tree, store, version }: EntryContext): E
     const bound = wiring.use(contract as Trait<Record<string, Operation>>);
     for (const action of contract.operations) {
       if (actions.has(action)) throw new Error('入口动作重复 ' + action);
-      actions.set(action, bound[action]!);
+      const operation = bound[action];
+      if (!operation) throw new Error('未绑定入口动作 ' + action);
+      actions.set(action, operation);
     }
   }
   actions.set('runtime.status', () => ({ version, ...tree.seed.identity(), pid: process.pid, state: 'ready' }));

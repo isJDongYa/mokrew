@@ -109,14 +109,18 @@ export function licensing(directory:string, info:LicenseInfo, request:Record<str
   try {
     const data=loadLedger(file);
     const orders = data.orders;
-    function valid(key:string) {
-      if (!Object.hasOwn(orders,key)) throw new Error('无此订单');
-      return verifyOrder(orders[key]!.document,info,now);
+    function entry(key: string) {
+      const record = orders[key];
+      if (!Object.hasOwn(orders, key) || !record) throw new Error('无此订单');
+      return record;
+    }
+    function valid(key: string) {
+      return verifyOrder(entry(key).document, info, now);
     }
     function report(key:string) {
       try {
         const order = valid(key);
-        const events = orders[key]!.events;
+        const events = entry(key).events;
         return { order:key, valid:true, holder:order.holder, deployment:order.deployment, until:order.until,
           internal:order.internal && { seats:order.internal.seats,free:order.internal.free,paid:order.internal.seats-order.internal.free,
             reviewDue:order.internal.reviewMonth < stamp(now), ...seats(events,'internal',now) },
@@ -147,7 +151,7 @@ export function licensing(directory:string, info:LicenseInfo, request:Record<str
       if (kind !== 'internal' && kind !== 'special') throw new Error('请选择 internal 或 special');
       const capacity = kind === 'internal' ? order.internal?.seats : order.special?.operators;
       if (capacity === undefined) throw new Error('订单未覆盖此用途');
-      const events = orders[key]!.events;
+      const events = entry(key).events;
       const state = seats(events,kind,now);
       const operator = field(request.operator,'operator');
       const active = state.active.includes(operator);

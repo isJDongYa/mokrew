@@ -308,7 +308,8 @@ export class Mcp {
   private async refresh(instance: Instance) {
     const stamp = instance.changed;
     if (!instance.connection) await this.establish(instance);
-    const { client } = instance.connection!;
+    if (!instance.connection) throw new Error('MCP 服务未连接');
+    const { client } = instance.connection;
     const result = client.getServerCapabilities()?.tools
       ? await client.listTools(undefined, { signal: instance.lifetime.signal, timeout: instance.registration.timeout ?? 12_000,
         cacheMode: 'refresh' })

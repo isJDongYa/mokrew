@@ -82,8 +82,8 @@ function posixAskpassRoot(): string {
 
 export async function startAskpass(handle: (prompt: string, kind: SshPrompt['kind']) => Promise<string | null>) {
   const root = process.platform === 'win32' ? undefined : posixAskpassRoot();
-  const socket = process.platform === 'win32' ? '\\\\.\\pipe\\mokrew-ssh-' + randomUUID() : join(root!, 'prompt.sock');
-  const executable = process.platform === 'win32' ? fileURLToPath(new URL('./ssh-askpass-windows.exe', import.meta.url)) : join(root!, 'askpass');
+  const socket = root === undefined ? '\\\\.\\pipe\\mokrew-ssh-' + randomUUID() : join(root, 'prompt.sock');
+  const executable = root === undefined ? fileURLToPath(new URL('./ssh-askpass-windows.exe', import.meta.url)) : join(root, 'askpass');
   if (process.platform === 'win32') accessSync(executable);
   const cli = join(installDirectory, 'cli.js');
   const token = Buffer.from(randomUUID(), 'utf8');

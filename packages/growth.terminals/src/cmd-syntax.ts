@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { NativeCall, NativeShellSyntax } from './native-shell-syntax.js';
 
 function commandName(value: string): string {
@@ -7,7 +8,7 @@ function commandName(value: string): string {
 function commandOffset(words: string[]): number {
   let cursor = 0;
   while (cursor < words.length) {
-    const name = commandName(words[cursor]!);
+    const name = commandName(itemAt(words, cursor));
     if (name === 'else') { cursor += 1; continue }
     if (name === 'for') {
       const delimiter = words.findIndex((word, index) => index > cursor && /^do$/iu.test(word));
@@ -34,9 +35,9 @@ function commandWords(words: string[]): string[] {
   // Some CMD built-ins accept switches adjacent to the command or to one another.
   const attached = /^(rd|rmdir|del|erase|format)(\/.+)$/iu.exec(program);
   const name = attached?.[1] ?? program;
-  const operands = attached ? [attached[2]!, ...args] : args;
+  const operands = attached ? [itemAt(attached, 2), ...args] : args;
   return [name, ...(/^(rd|rmdir|del|erase)$/iu.test(name)
-    ? operands.flatMap(arg => /^\/(?:[fsq]\/)*[fsq]$/iu.test(arg) ? arg.match(/\/[fsq]/giu)! : [arg])
+    ? operands.flatMap(arg => /^\/(?:[fsq]\/)*[fsq]$/iu.test(arg) ? arg.match(/\/[fsq]/giu) ?? [arg] : [arg])
     : operands)];
 }
 
@@ -79,8 +80,8 @@ export function parseCmd(source: string): NativeShellSyntax {
     if (redirect) { syntaxError('CMD 重定向缺少目标'); redirect = undefined; }
     if (!words.length) return;
     pendingConnector = 0;
-    const first = commandName(words[0]!);
-    if (['if', 'for', 'else'].includes(first) || words[0]!.startsWith('@')) unsupportedAt('CMD 控制语句需要授权', callLine);
+    const first = commandName(itemAt(words, 0));
+    if (['if', 'for', 'else'].includes(first) || itemAt(words, 0).startsWith('@')) unsupportedAt('CMD 控制语句需要授权', callLine);
     if (first !== 'rem' && !first.startsWith('::')) calls.push({
       words: commandWords(words),
       start: callStart, headEnd, end, line: callLine,
@@ -90,7 +91,7 @@ export function parseCmd(source: string): NativeShellSyntax {
   }
 
   for (let index = 0; index < source.length; index += 1) {
-    const char = source[index]!;
+    const char = itemAt(source, index);
     if (char === '%') uncertainty ??= { kind: 'dynamic', message: 'CMD 命令含有变量展开', line };
     if (char === '"') {
       if (tokenStart < 0) tokenStart = index;

@@ -32,7 +32,8 @@ function covers(published: readonly Trait[], requested: Trait): boolean {
 /** Look up actual ownership edges. Neither dotted identifiers nor path prefixes confer access. */
 export function visible(consumer: Placement | undefined, provider: Placement, demand: Trait): boolean {
   for (let i = provider.boundaries.length - 1; i >= 0; i--) {
-    const edge = provider.boundaries[i]!;
+    const edge = provider.boundaries[i];
+    if (!edge) return false;
     if (consumer && (consumer.position === edge.parent || consumer.position === edge.position
       || consumer.boundaries.some(item => item.position === edge.position))) return true;
     if (!covers(edge.expose, demand)) return false;

@@ -74,5 +74,9 @@ export function scopedEnvironment(trait: Trait, endpoint: object, permissions: N
       });
     },
   };
-  return Object.fromEntries(trait.operations.map(name => [name, operations[name]!]));
+  return Object.fromEntries(trait.operations.map(name => {
+    const operation = operations[name];
+    if (!operation) throw new Error('未提供环境操作 ' + name);
+    return [name, operation];
+  }));
 }

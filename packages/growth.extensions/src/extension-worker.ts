@@ -71,7 +71,9 @@ stream.on('line', line => {
         return;
       }
       if (!owner || !readable.has(message.operation)) throw new Error('Growth operation unavailable');
-      const result = await owner[message.operation]!(message.value);
+      const operation = owner[message.operation];
+      if (!operation) throw new Error('Growth operation unavailable');
+      const result = await operation.call(owner, message.value);
       send({ id: message.id, value: result });
     } catch (error) { send({ id: message.id, error: error instanceof Error ? error.message : String(error) }) }
   })().catch(() => { process.exitCode = 1; stream.close(); process.stdin.pause() });

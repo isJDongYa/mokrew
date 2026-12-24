@@ -103,16 +103,17 @@ function describePackage(declaration: Declaration, source: Source, access: reado
   const isolation = declaration.isolation ?? 'local';
   if (isolation !== 'local' && isolation !== 'process') throw new Error('不支持的运行环境');
   const { id, name, publisher, version, evidence } = declaration;
+  if (!evidence) throw new Error('缺少 Growth 材料摘要 ' + id);
   const activation: PackageInfo['activation'] = [...(declaration.activation ?? (isolation === 'process' ? ['dynamic'] : ['startup']))];
   if (typeof name !== 'undefined' && typeof name !== 'string' || typeof publisher !== 'undefined' && typeof publisher !== 'string') {
     throw new Error('Growth 名称或发布者无效');
   }
-  return { id, version, name: name || id, publisher, license: typeof license === 'string' ? license.slice(0,200) : undefined, isolation, evidence: evidence!, activation, source, access,
+  return { id, version, name: name || id, publisher, license: typeof license === 'string' ? license.slice(0,200) : undefined, isolation, evidence, activation, source, access,
     permissions: declaration.permissions, format };
 }
 
 /** Inspect bytes only. Never import plugin code while discovering or displaying it. */
-export function inspectPackage(directory: string, source: Source = 'installed', location?: string): GrowthPackage {
+export function inspectPackage(directory: string, source: Source = 'installed', location?: string): GrowthPackage & { directory: string; files: Map<string, string> } {
   const path = realpathSync(directory);
   const files = contents(path);
   if (!files.has('growth.json') || !files.has('package.json')) throw new Error('缺少 growth.json 或 package.json');
@@ -165,7 +166,8 @@ export function inspectPackage(directory: string, source: Source = 'installed', 
 
 function checkedFile(pack: GrowthPackage, file: string) {
   safeMember(file);
-  const path = join(pack.directory!, file);
+  if (!pack.directory) throw new Error('缺少 Growth 目录 ' + pack.id);
+  const path = join(pack.directory, file);
   if (!pack.files?.has(file) || realpathSync(path) !== path || hash(readFileSync(path)) !== pack.files.get(file)) {
     throw new Error('Growth 材料发生变化 ' + file);
   }
@@ -252,7 +254,9 @@ export class GrowthCatalogue {
     for (const item of this.resolve(this.selection).values()) this.live.set(item.id, item);
   }
   get modified() { return this.live.size !== this.bundled.size || [...this.live.values()].some(pack => pack.source !== 'builtin') }
-  private get formats() { return [...this.live.values()].filter(pack => pack.format) }
+  private get formats() {
+    return [...this.live.values()].filter((pack): pack is GrowthPackage & { format: string } => !!pack.format);
+  }
   private get workspace() {
     return [...this.bundled.values()].some(pack => pack.format) ? undefined :
       this.formats.find(pack => pack.files?.has('dist/ui/workspace.js'));
@@ -267,8 +271,8 @@ export class GrowthCatalogue {
       }
       return Buffer.concat(pieces);
     }
-    const editors = Object.fromEntries(this.formats.filter(p => p.format && Object.hasOwn(extensions, p.format))
-      .map(p => [p.format!, extensions[p.format!]]));
+    const editors = Object.fromEntries(this.formats.filter(p => Object.hasOwn(extensions, p.format))
+      .map(p => [p.format, extensions[p.format]]));
     return Buffer.from(body.toString('utf8').replace(/data-document-editors='[^']*'/u,
       "data-document-editors='" + JSON.stringify(editors) + "'" +
       (this.workspace ? ' data-document-workspace="' + this.workspace.format + '"' : '')));
@@ -288,7 +292,7 @@ export class GrowthCatalogue {
     let template = '';
     for (const pack of formats) {
       const source = join(pack.directory ? join(pack.directory, 'skills') : bundled, 'document');
-      const format = pack.format!;
+      const format = pack.format;
       const file = join(source, 'SKILL.md');
       if (!existsSync(file) || !existsSync(join(source, format, 'guide.md'))) continue;
       const content = readFileSync(file, 'utf8');
@@ -312,8 +316,8 @@ export class GrowthCatalogue {
   }
   get projectedDocuments() { return this.projection }
   skillRoots() {
-    const sources = [...this.live.values()].filter(pack => pack.isolation === 'local' && pack.directory &&
-      [...pack.files!.keys()].some(file => /^skills\/[^/]+\/SKILL\.md$/u.test(file))).map(pack => join(pack.directory!, 'skills'));
+    const sources = [...this.live.values()].flatMap(pack => pack.isolation === 'local' && pack.directory && pack.files &&
+      [...pack.files.keys()].some(file => /^skills\/[^/]+\/SKILL\.md$/u.test(file)) ? [join(pack.directory, 'skills')] : []);
     if (this.projection) sources.push(this.projection);
     return sources;
   }
@@ -334,13 +338,14 @@ export class GrowthCatalogue {
       .map(({id,version,license,evidence})=>({id,version,license,evidence}));
     const pack = typeof evidence === 'string' ? this.packages.get(evidence) : undefined;
     if (!pack?.directory || !pack.files || pack.source === 'builtin') throw new Error('未知的 Growth 版本');
+    const files = pack.files;
     const documents = ['LICENSE','LICENSE.txt','LICENSE.md','LICENSE.zh-CN','NOTICE','NOTICE.txt',
       'THIRD-PARTY-NOTICES.md','THIRD-PARTY-NOTICES.txt','LICENSES/third-party/THIRD-PARTY-NOTICES.txt'];
-    return { text: [pack.id+' '+pack.version,pack.license,...documents.filter(file=>pack.files!.has(file)).map(file=>{
+    return { text: [pack.id+' '+pack.version,pack.license,...documents.filter(file=>files.has(file)).map(file=>{
       const path = checkedFile(pack,file);
       if (lstatSync(path).size > 8*1024*1024) throw new Error('许可文件过大，请在包内查看');
       const body=readFileSync(path);
-      if (hash(body)!==pack.files!.get(file)) throw new Error('Growth 声明已改变');
+      if (hash(body)!==files.get(file)) throw new Error('Growth 声明已改变');
       return file+'\n\n'+body.toString('utf8');
     })].filter(Boolean).join('\n\n--------------------\n\n') };
   }
@@ -377,7 +382,10 @@ export class GrowthCatalogue {
   private packagePath(item: Saved) {
     checkName(item.id);
     if (!validHash(item.evidence) || !/^\d+\.\d+\.\d+$/u.test(item.version)) throw new Error('安装记录无效');
-    if (item.source === 'development') return item.location!;
+    if (item.source === 'development') {
+      if (!item.location) throw new Error('缺少 Growth 开发目录 ' + item.id);
+      return item.location;
+    }
     return join(this.directory, 'packages', item.id, item.version, item.evidence);
   }
   private stage() {
@@ -394,19 +402,20 @@ export class GrowthCatalogue {
     if (development && archive) throw new Error('开发目录必须是本地文件夹');
     const staging = archive || install && !development ? this.stage() : undefined;
     try {
-      if (archive) {
+      if (archive && staging) {
         if (!remote && lstatSync(location).size > maxBytes * 1.4) throw new Error('Growth 文件过大');
         const bytes = remote ? await download(location, signal, request) : readFileSync(location);
-        extract(bytes, staging!);
+        extract(bytes, staging);
       }
-      let pack = inspectPackage(archive ? staging! : location, development ? 'development' : remote ? 'remote' : 'installed', location);
+      let pack = inspectPackage(archive && staging ? staging : location, development ? 'development' : remote ? 'remote' : 'installed', location);
       if (!install) return pack;
       if (pack.evidence !== install.digest || pack.isolation === 'local' && !install.trust || pack.declaration.environment.length && pack.isolation === 'process' && !install.grant) {
         throw new Error('请核对当前 Growth 摘要并明确授权所请求的运行权限');
       }
       if (this.protected(pack.id)) throw new Error('引导组件必须随发行材料更新 ' + pack.id);
-      if (this.packages.has(pack.evidence)) return this.packages.get(pack.evidence)!;
-      if (staging && !archive) for (const file of pack.files!.keys()) {
+      const installed = this.packages.get(pack.evidence);
+      if (installed) return installed;
+      if (staging && !archive) for (const file of pack.files.keys()) {
         const target = join(staging, file);
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, readFileSync(checkedFile(pack, file)), { flag: 'wx' });
@@ -474,7 +483,8 @@ export class GrowthCatalogue {
   commit(id: string, pack: GrowthPackage | undefined, plan: ReturnType<GrowthCatalogue['plan']>) {
     const selected = { ...this.state.selected };
     if (!plan.restart) {
-      if (Object.hasOwn(plan.selection, id)) selected[id] = plan.selection[id]!;
+      const selection = plan.selection[id];
+      if (selection !== undefined && Object.hasOwn(plan.selection, id)) selected[id] = selection;
       else delete selected[id];
     }
     const pending = digest(plan.selection) === digest(selected) ? undefined : plan.selection;

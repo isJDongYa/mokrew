@@ -1,3 +1,4 @@
+import { evictOldest } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -106,7 +107,7 @@ export class TerminalSession {
     const done = new Promise<void>(resolve => { complete = resolve });
     const run: Run = { id, cwd, status: 'starting', capture, tail: '', bytes: 0, done, complete, permission: options.permission };
     this.runs.set(id, run);
-    if (this.runs.size > 128) this.runs.delete(this.runs.keys().next().value!);
+    if (this.runs.size > 128) evictOldest(this.runs);
     this.job = run;
     this.prompt = 'waiting';
     this.revision++;

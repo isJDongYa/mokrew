@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import { createHash, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
@@ -43,7 +44,7 @@ Promise<CommandExit> {
     });
     signal.addEventListener('abort', abort, { once: true });
     if (signal.aborted) abort();
-    for (const channel of ['stdout', 'stderr'] as const) child[channel]!.on('data', (data: Buffer) => {
+    for (const channel of ['stdout', 'stderr'] as const) child[channel]?.on('data', (data: Buffer) => {
       if (failure) return;
       try { onOutput(channel, data) }
       catch (error) { failure = error instanceof Error ? error : new Error(String(error)); abort() }
@@ -128,7 +129,7 @@ export class Terminals {
       if (!guarded.length) return;
       const sessions = new Map(store.read().sessions.map(session => [session.id, session]));
       for (const item of guarded) {
-        const session = sessions.get(item.owner.sessionId!);
+        const session = item.owner.sessionId && sessions.get(item.owner.sessionId);
         const mode = session && sessionPermissionMode(session);
         if (!session || session.archive || mode === 'read-only' || mode === 'approval' && item.runningPermission === 'full') {
           item.interrupt(item.describe().runId);
@@ -338,7 +339,7 @@ export class Terminals {
         this.external.requireLive(terminal);
         if (!this.external.attached(terminal.id)) {
           const grant = this.external.require(terminal.location.connectionId);
-          await this.external.open(terminal, grant, grant.application.placements[0]!, context.signal);
+          await this.external.open(terminal, grant, itemAt(grant.application.placements, 0), context.signal);
         }
       } else throw new Error('当前终端不支持此动作');
       return information(this.describe(terminal));

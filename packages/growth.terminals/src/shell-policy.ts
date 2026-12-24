@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { Command, Redirect, Stmt as Statement, Word } from 'sh-syntax/sync';
 import { devNull, homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve as resolvePath, sep } from 'node:path';
@@ -156,13 +157,13 @@ export function checkShell(files: FileEnvironment, probe: ProcessEnvironment['pr
     function git(path: string, args: ShellArgument[], workingDirectories: string[]): string {
       const { global, invocation, safeguards, worktree } = checkedGit(args);
       const [verb, ...operands] = invocation;
-      const defaults = verb!.value === 'config' ? [] : gitDefaults;
-      const base = [quote(shellPath(path)), ...[...gitFlags, ...defaults].map(quote), ...global.map(arg => arg.script), verb!.script];
-      const tail = verb!.value === 'stash'
-        ? [operands[0]!.script, ...['--no-ext-diff', '--no-textconv'].map(quote), ...operands.slice(1).map(arg => arg.script)]
+      const defaults = verb.value === 'config' ? [] : gitDefaults;
+      const base = [quote(shellPath(path)), ...[...gitFlags, ...defaults].map(quote), ...global.map(arg => arg.script), verb.script];
+      const tail = verb.value === 'stash'
+        ? [itemAt(operands, 0).script, ...['--no-ext-diff', '--no-textconv'].map(quote), ...operands.slice(1).map(arg => arg.script)]
         : [...safeguards.map(quote), ...operands.map(arg => arg.script)];
       const argv = [...base, ...tail].join(' ');
-      if (verb!.value === 'config') return '(unset GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM\n' + argv + '\n)';
+      if (verb.value === 'config') return '(unset GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM\n' + argv + '\n)';
       if (worktree) {
         const configArgs = [...gitFlags, ...gitDefaults, ...global.map(arg => arg.value),
           'config', '--includes', '--get-regexp', '^filter\\..*\\.(clean|process)$'];
@@ -188,7 +189,7 @@ export function checkShell(files: FileEnvironment, probe: ProcessEnvironment['pr
     function xargs(args: ShellArgument[]): string {
       let offset = 0;
       while (offset < args.length) {
-        const arg = args[offset]!;
+        const arg = itemAt(args, offset);
         if (arg.glob) throw new Error('xargs 需要明确的选项和子命令');
         if (arg.value === '--') { offset += 1; break }
         if (!arg.value.startsWith('-')) break;
@@ -353,7 +354,7 @@ export function checkShell(files: FileEnvironment, probe: ProcessEnvironment['pr
       const pass = list(cmd.then, fallback(condition.success, incoming));
       const next = fallback(condition.failure, incoming);
       const other = cmd.else && (cmd.else.cond.length ? conditional(cmd.else, next) : list(cmd.else.then, next));
-      const otherwise = other ? (cmd.else!.cond.length ? '\nel' : '\nelse\n') + other.code : '';
+      const otherwise = other && cmd.else ? (cmd.else.cond.length ? '\nel' : '\nelse\n') + other.code : '';
       return {
         code: 'if\n' + condition.code + '\nthen\n' + pass.code + otherwise,
         success: directories(pass.success, other?.success ?? next),
@@ -396,7 +397,7 @@ export function checkShell(files: FileEnvironment, probe: ProcessEnvironment['pr
             result = { code: ':', success: incoming, failure: [] };
             break;
           }
-          const program = readWord(cmd.args[0]!);
+          const program = readWord(itemAt(cmd.args, 0));
           const args = cmd.args.slice(1).map(loopName && loopConsumers.has(program.value) ? dataWord : read);
           checkLoopData(program.value, args, loopItem);
           const assignments = cmd.assigns.map(({ name, value, index, append, array }) => {

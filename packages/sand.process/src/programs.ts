@@ -19,8 +19,8 @@ const chromePlatforms = mac
   ? ['/Applications', join(homedir(), 'Applications')].flatMap(root => ['Google Chrome', 'Chromium']
     .map(name => join(root, name + '.app', chromeApp, name)))
   : windows
-    ? [...new Set([process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA].filter(Boolean))]
-      .map(root => join(root!, 'Google', 'Chrome', 'Application', 'chrome.exe'))
+    ? [...new Set([process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA].filter((root): root is string => !!root))]
+      .map(root => join(root, 'Google', 'Chrome', 'Application', 'chrome.exe'))
     : ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
 
 function executable(path: string): boolean {
@@ -178,7 +178,7 @@ function cmdLines(source: string): string {
   let quoted = false;
   let output = '';
   for (let index = 0; index < source.length; index += 1) {
-    const char = source[index]!;
+    const char = source.charAt(index);
     const next = source[index + 1];
     if (char === '^' && !quoted && next !== undefined) {
       index += 1;

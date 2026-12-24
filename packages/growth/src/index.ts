@@ -81,8 +81,10 @@ export class Tree {
     }
     this.seed.register(definition.declaration);
     for (const slot of plan) {
+      const child = pending.get(slot.position);
+      if (!child) throw new Error('Growth 未登记 ' + slot.position);
       this.positions.set(slot.position, slot);
-      this.definitions.set(slot.position, pending.get(slot.position)!);
+      this.definitions.set(slot.position, child);
     }
     return definition;
   }
@@ -162,11 +164,12 @@ export class Tree {
     });
     const eligible = configured ? candidates.filter(entry => entry.position === configured) : candidates;
     if (!eligible.length && need.optional && !configured) return undefined;
-    if (eligible.length !== 1) throw new Error((eligible.length ? 'Trait 提供方有歧义 ' : '缺少 Trait 提供方 ') + need.trait.id);
+    const selected = eligible[0];
+    if (!selected || eligible.length !== 1) throw new Error((eligible.length ? 'Trait 提供方有歧义 ' : '缺少 Trait 提供方 ') + need.trait.id);
     const replacement = choice && installed?.has(consumer.id) && installed.has(choice);
     const reason: Selection['reason'] = replacement ? 'replacement' : restored ? 'restored' :
       configured ? 'configured' : 'sole-candidate';
-    return { ...eligible[0]!, candidates: candidates.map(item => item.position), reason };
+    return { ...selected, candidates: candidates.map(item => item.position), reason };
   }
   private connect(consumer: Component, need: Need, key?: string): Link | undefined {
     const existing = new Set(this.running.keys());
@@ -184,7 +187,7 @@ export class Tree {
     if (!selected) return undefined;
     const value = this.startAt(selected.position);
     const requirement = { consumer, need };
-    const expression = { provider: this.running.get(selected.position)!.component, trait: selected.trait };
+    const expression = { provider: this.mounted(selected.position).component, trait: selected.trait };
     const receipt = this.issuer.issue(requirement, expression);
     const selection: Selection = { id: randomUUID(), candidates: selected.candidates, provider: expression.provider.id,
       reason: selected.reason, receipt: receipt.id };
@@ -195,13 +198,19 @@ export class Tree {
     const id = definition.declaration.id;
     if (this.definitions.get(id) !== definition || this.positions.get(id)?.parent) throw new Error('Growth 未登记 ' + id);
     const value = this.startAt(id);
-    this.running.get(id)!.pinned = true;
+    this.mounted(id).pinned = true;
     return value as T;
+  }
+  private mounted(position: string): Mounted {
+    const active = this.running.get(position);
+    if (!active) throw new Error('Growth 未启动 ' + position);
+    return active;
   }
   private startAt(position: string): object {
     if (this.closing) throw new Error('Tree 正在退出');
-    const definition = this.definitions.get(position)!;
-    const declaration = this.positions.get(position)!.declaration;
+    const definition = this.definitions.get(position);
+    const declaration = this.positions.get(position)?.declaration;
+    if (!definition || !declaration) throw new Error('Growth 未登记 ' + position);
     if (this.releasing.has(position)) throw new Error('Growth 正在回收 ' + position);
     const active = this.running.get(position);
     if (active) return active.value;
@@ -250,8 +259,9 @@ export class Tree {
         const match = (need: Need) => digest(need.trait) === wanted && need.provider === id;
         const business = declaration.needs.find(match);
         const environment = declaration.environment.find(match);
-        if (!business && !environment) throw new Error('未声明 Trait ' + contract.id);
-        return prepare<V>(business ?? environment!, Boolean(environment));
+        const need = business ?? environment;
+        if (!need) throw new Error('未声明 Trait ' + contract.id);
+        return prepare<V>(need, Boolean(environment));
       };
       const value = definition.start({
         declaration: structuredClone(declaration), shared: activity.shared, hold: activity.hold,
@@ -291,14 +301,16 @@ export class Tree {
           if (link) links.set(id, link);
           return link?.value as V | undefined;
         },
-        import: (contract, id) => {
+        import: <V extends object>(contract: Trait<V>, id: string) => {
           id = localProvider(position, id);
           const target = this.positions.get(id)?.declaration;
           const need = { trait: contract, provider: id };
           if (!target || !allowsImport(declaration, need, {
             id, isolation: target.isolation ?? 'local',
           })) throw new Error('提供方超出 Growth 的 Trait 导入范围 ' + id);
-          return prepare(need, false)!;
+          const endpoint = prepare<V>(need, false);
+          if (!endpoint) throw new Error('缺少 Trait 提供方 ' + contract.id);
+          return endpoint;
         },
         load: id => {
           check();
@@ -336,14 +348,14 @@ export class Tree {
     if (slot?.parent) throw new Error('禁止从外部更替内部联结');
     const declaration = slot?.declaration;
     const need = declaration?.needs.find(item => digest(item.trait) === digest(contract));
-    if (!active || !need || need.provider && need.provider !== provider) throw new Error('提供方超出已声明的选择范围');
+    if (!active || !definition || !need || need.provider && need.provider !== provider) throw new Error('提供方超出已声明的选择范围');
     const key = digest(need);
     const previous = active.links.get(key);
     if (previous?.bond.record.provider === provider) return;
     const change = digest([active.component.instance, key, provider]);
     if (this.replacing.has(change)) throw new Error('正在验证相同的候选 Growth');
     this.replacing.add(change);
-    try { await this.replaceLink(active, need, key, provider, previous, definition!) }
+    try { await this.replaceLink(active, need, key, provider, previous, definition) }
     finally { this.replacing.delete(change) }
   }
   private async replaceLink(active: Mounted, need: Need, key: string, provider: string,
@@ -353,7 +365,12 @@ export class Tree {
     const existing = new Set(this.running.keys());
     const environment = this.options.soil.checkpoint();
     let candidate: CandidateBond<object>;
-    try { candidate = this.stage(active.component, need, provider)! }
+    let nextValue: object;
+    try {
+      const staged = this.stage(active.component, need, provider);
+      if (!staged) throw new Error('缺少 Trait 提供方 ' + contract.id);
+      candidate = staged;
+    }
     catch (error) {
       this.rollback(existing, environment);
       await Promise.all(this.disposals);
@@ -366,14 +383,15 @@ export class Tree {
         throw new Error('绑定在验证候选 Growth 时已改变');
       }
       check?.();
-      active.links.set(key, { bond: candidate, value: candidate.activate() });
+      nextValue = candidate.activate();
+      active.links.set(key, { bond: candidate, value: nextValue });
     } catch (error) {
       candidate.close();
       await this.releaseUnused(provider);
       throw error;
     }
     if (!previous) return;
-    try { definition.providerReplaced?.(active.value, contract, previous.value, active.links.get(key)!.value) }
+    try { definition.providerReplaced?.(active.value, contract, previous.value, nextValue) }
     catch (error) { this.releaseErrors.push(error) }
     finally { previous.bond.close() }
     await this.releaseUnused(previous.bond.record.provider);
@@ -403,8 +421,10 @@ export class Tree {
     let offering: Component | undefined;
     try {
       offering = this.seed.enroll(provider, 'growth');
-      const demand = { consumer: using, need: consumer.needs[0]! };
-      const expression = { provider: offering, trait: provider.provides[0]! };
+      const need = consumer.needs[0], trait = provider.provides[0];
+      if (!need || !trait) throw new Error('对等连接缺少 Trait 声明');
+      const demand = { consumer: using, need };
+      const expression = { provider: offering, trait };
       const receipt = this.issuer.issue(demand, expression);
       const selection: Selection = { id: randomUUID(), candidates: [provider.id], provider: provider.id, reason: 'peer-agreement', receipt: receipt.id };
       const pending = stageEndpoint<T>(this.seed, value, demand, expression, receipt, selection, 'peer', { lease, peer });
@@ -462,7 +482,8 @@ export class Tree {
       if (visited.has(id)) return;
       visited.add(id);
       for (const consumer of consumers.get(id) ?? []) visit(consumer);
-      ordered.push([id, mounted.get(id)!]);
+      const item = mounted.get(id);
+      if (item) ordered.push([id, item]);
     };
     for (const [id] of [...active].reverse()) visit(id);
     return ordered;

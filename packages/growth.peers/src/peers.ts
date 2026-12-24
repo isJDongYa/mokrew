@@ -34,9 +34,12 @@ type LocalBond = { terms: Terms; staged: StagedBond<Directory>; receipt: Signed<
 export class PeerError extends Error {
   constructor(readonly status: number, message: string) { super(message) }
 }
+function queryName(name: string): name is QueryName {
+  return name === 'status' || name === 'sessions' || /^growth\.[a-f0-9]{64}$/u.test(name);
+}
 function selected(value: unknown): QueryName[] {
-  const names = [...new Set(strings(value, 'Peer 能力'))].sort() as QueryName[];
-  if (!names.length || names.some(name => !allowed.has(name) && !/^growth\.[a-f0-9]{64}$/u.test(name))) throw new Error('Peer 能力未声明');
+  const names = [...new Set(strings(value, 'Peer 能力'))].sort();
+  if (!names.length || !names.every(queryName)) throw new Error('Peer 能力未声明');
   return names;
 }
 function peerEndpoint(value: unknown): URL {
@@ -247,7 +250,9 @@ export class Peers {
         const endpoint = this.inbound.get(id)?.endpoint;
         if (!agreement.remote || !endpoint) throw new PeerError(409, 'Peer Bond 尚未激活');
         this.checkExports([operation]);
-        return endpoint[operation]!(signal, request.body.input);
+        const handler = endpoint[operation];
+        if (!handler) throw new PeerError(403, 'Peer 操作未声明');
+        return handler.call(endpoint, signal, request.body.input);
       }
       default: throw new PeerError(403, 'Peer 操作未声明');
     }
@@ -294,11 +299,14 @@ export class Peers {
 
   async invoke(id: string, action: string, signal?: AbortSignal, input?: unknown) {
     const config = this.store.read().peers?.find(item => item.id === id);
-    if (!config || !config.capabilities.includes(action as QueryName) || config.expires <= Date.now()) throw new Error('未取得有效 Peer 授权');
+    if (!config || !queryName(action) || !config.capabilities.includes(action) || config.expires <= Date.now()) throw new Error('未取得有效 Peer 授权');
     const run = async () => {
       const current = this.store.read().peers?.find(item => item.id === id);
       if (!current) throw new Error('Peer 授权已撤销');
-      return (await this.ensure(current, signal)).endpoint![action as QueryName]!(signal, input);
+      const { endpoint } = await this.ensure(current, signal);
+      const handler = endpoint?.[action];
+      if (!handler) throw new Error('Peer Bond 尚未激活');
+      return handler.call(endpoint, signal, input);
     };
     try { return await run() }
     catch (error) {
