@@ -6,7 +6,7 @@ import {isPdfRef} from '@mokrew/document/pdf/syntax/pdfValues';
 import {collectPdfNameTree,pdfStructureRefKey,pdfStructureResolvedDict,pdfStructureResolvedValue,pdfStructureStringValue} from './pdfDocumentStructureHelpers.js';
 
 const fitArity=new Map([['Fit',0],['FitB',0],['FitH',1],['FitV',1],['FitBH',1],['FitBV',1],['XYZ',3],['FitR',4]]);
-const elementIds=new WeakMap();
+const elementIds=new WeakMap<PdfDocumentModel,Map<string | undefined, PdfValue>>();
 
 function embeddedElementById(document: PdfDocumentModel,id: string) {
     let cached=elementIds.get(document);

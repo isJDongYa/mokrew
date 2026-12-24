@@ -30,7 +30,7 @@ function current(tree:Tree) {
 }
 function freeze<T>(value:T):T {
   if(value && typeof value==='object') {
-    for(const nested of Object.values(value)) freeze(nested);
+    for(const key in value) if(Object.hasOwn(value,key)) freeze(value[key]);
     Object.freeze(value);
   }
   return value;

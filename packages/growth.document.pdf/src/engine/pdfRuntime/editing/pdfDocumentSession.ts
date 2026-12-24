@@ -65,7 +65,7 @@ import type { FormChange } from './pdfFormEditingValues.js';
 import { applyPdfFormCommandValues, applyPdfStandardCalculations, validatePdfFormCommand } from './pdfFormEditing.js';
 import { createPdfOptionalContentMutation, isPdfOptionalContentCommand, validatePdfOptionalContentCommand } from './pdfOptionalContentEditing.js';
 import { validPdfPageTabs } from '../document/pdfPageFields.js';
-import { validatePdfTabOrder, writePdfTabOrder } from './pdfTabOrderEditing.js';
+import { type TabOrder, validatePdfTabOrder, writePdfTabOrder } from './pdfTabOrderEditing.js';
 import { createPdfDocumentAst, createPdfAuthoredContentStreamAst } from '../document/pdfDocumentAst.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { validatePdfFormDefinition, writePdfFormDefinition } from './pdfFormDefinitionEditing.js';
@@ -792,7 +792,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
     const pageGeometry = new Map<string, Edit<'pdf.setPageGeometry'>>();
     const pageSurfaces = new Map<string,import('./pdfPageSurfaceEditing.js').Surfaces>();
     const pagePresentation = new Map<string, ReturnType<typeof pdfPagePresentationValues>>();
-    let openView;
+    let openView: { pageRef?: PdfRefValue; zoom: number } | undefined;
     const pageText = new Map<string, import('./pdfPageDecorations.js').AppendedText[]>();
     const decorationDeletes = new Map<string, Edit<'pdf.removePageDecoration' | 'pdf.removePageWatermark'>[]>();
     const pageVectors = new Map<string, Edit<'pdf.addVectorShape'>[]>();
@@ -801,7 +801,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
     const pageImageReplacements = new Set<string>();
     const pageImageAdditions = new Map<string,import('./pdfImageReplacement.js').ImageAddition[]>();
     const pageImageOccurrenceEdits = new Map<string,import('./pdfImagePlacementEditing.js').ImageCommand[]>();
-    const pageTabOrders = new Map();
+    const pageTabOrders = new Map<string,TabOrder>();
     const formValues = new Map<string, FormChange>();
     const formIndexes = new Map<string, number[]>();
     const annotationUpdates = new Map<string, Annotation & {command: Edit<`pdf.update${string}Annotation`>}>();
@@ -864,6 +864,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             const key = pageObjectKey(pdfPageAt(virtualPages,command.pageNumber));
             const previous = pageTabOrders.get(key);
             pageTabOrders.set(key, {
+                pageNumber: command.pageNumber,
                 mode: command.mode,
                 widgetIds: command.widgetIds ?? previous?.widgetIds,
             });

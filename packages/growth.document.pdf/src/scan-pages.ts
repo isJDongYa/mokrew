@@ -1,3 +1,4 @@
+import { isBox, numbers } from './pdfValues.js';
 import type { Pdf2DocumentEditCommand } from './engine/pdfRuntime/pdfTypes.js';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
 import { record } from '@mokrew/contracts/schema';
@@ -40,7 +41,7 @@ function imageBox(matrix: number[]) {
 }
 function scopeInImage(region: unknown, page: Record<string,unknown>, matrix: number[]): ScanScope | undefined {
   if (region===undefined) return undefined;
-  if (!Array.isArray(region)||region.length!==4||!region.every(Number.isFinite)||region[2]<=region[0]||region[3]<=region[1]) throw new TypeError('Invalid scan image selection');
+  if (!isBox(region)||region[2]<=region[0]||region[3]<=region[1]) throw new TypeError('Invalid scan image selection');
   const view = transformPdfOcrBox(region, pdfPageUserSpaceTransform(page as Parameters<typeof pdfPageUserSpaceTransform>[0] & Record<string, unknown>));
   const [a,b,c,d,e,f]=matrix as [number,number,number,number,number,number];
   const determinant=a*d-b*c;
@@ -184,13 +185,14 @@ export async function exportScanImages(source:ScanSource, request:Record<string,
   const grouping=request.imageGrouping??'resource';
   if(request.imageGrouping!==undefined&&(request.mode!=='original'||request.imageGrouping!=='resource'&&request.imageGrouping!=='occurrence'))throw new TypeError('请选择按资源或按出现位置提取原图。');
   const seen=new Set<string>();
-  if (!Array.isArray(pages)||!pages.length||pages.length>200||pages.some(page=>!Number.isSafeInteger(page)||page<1||page>source.document.pages.length)) {
+  if (!numbers(pages)||!pages.length||pages.length>200||pages.some(page=>!Number.isSafeInteger(page)||page<1||page>source.document.pages.length)) {
     throw new RangeError('Select valid pages to export PDF images');
   }
   const template=typeof request.template==='string' ? request.template.trim() : '{name}-{page}';
   if (!template||template.length>120) throw new RangeError('Choose a filename pattern with up to 120 characters');
   const name=safeName(String(source.filePath).split(/[\\/]/u).at(-1)?.replace(/\.pdf$/iu,'') ?? 'PDF');
-  const files:Record<string,Uint8Array>=Object.create(null);
+  const files:Record<string,Uint8Array>={};
+  Reflect.setPrototypeOf(files,null);
   let total=0,index=0, fileType='';
   const selected=[...new Set(pages)];
   if(!render||request.imageFormat===undefined)selected.sort((a,b)=>a-b);
@@ -230,8 +232,8 @@ export async function exportScanImages(source:ScanSource, request:Record<string,
     }
     else throw new TypeError('Choose original images or rendered PDF pages');
     for (const [occurrence,file] of values.entries()) {
-      const base=safeName(template.replace(/\{(name|page|index|image)\}/gu,(_,key:string)=>
-        String(({name,page,index:index+1,image:occurrence+1})[key as 'name'|'page'|'index'|'image'])));
+      const base=safeName(template.replace(/\{(name|page|index|image)\}/gu,(_,key:'name'|'page'|'index'|'image')=>
+        String(({name,page,index:index+1,image:occurrence+1})[key])));
       index++;
       const ext=extensions[file.mimeType];
       let output=base+'.'+ext;

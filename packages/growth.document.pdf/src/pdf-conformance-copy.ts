@@ -72,7 +72,7 @@ function run(openPipe:ProcessEnvironment['openPipe'],program:string,selected:Fla
     child.once('error',problem=>{error=problem});
     child.once('close',code=>{
       cancel.removeEventListener('abort',stop);
-      if(cancel.aborted) { reject(cancel.reason); return }
+      try { cancel.throwIfAborted() } catch (error) { reject(error); return }
       if(error) { reject(error); return }
       if(bytes===0||bytes>reportLimit) { reject(new Error('veraPDF 未能生成可读取的验证报告。')); return }
       try {

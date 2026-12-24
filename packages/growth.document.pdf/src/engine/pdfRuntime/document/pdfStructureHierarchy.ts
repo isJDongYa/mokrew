@@ -31,7 +31,7 @@ const contentItem = 'content-item';
 const root = 'StructTreeRoot';
 const unknown = 'unknown-structure';
 const rules = new Map(Object.entries(pdfStructureInclusionRules).map(([parent, row]) => [parent,
-  new Map(Object.entries(row).flatMap(([kind, children]) => children.split(' ').map((child: string) => [child, kind] as const))),
+  new Map(Object.entries({...row}).flatMap(([kind, children]) => children.split(' ').map(child => [child, kind] as const))),
 ]));
 
 function roleOf(element: StructureElement): string {

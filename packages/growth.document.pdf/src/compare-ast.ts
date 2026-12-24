@@ -1,3 +1,4 @@
+import { finite, isList, isObject, strings } from './pdfValues.js';
 import { isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createHash } from 'node:crypto';
 import { readPdfAgentAst } from './engine/pdfRuntime/document/pdfAgentAst.js';
@@ -14,9 +15,28 @@ export type ComparisonPage = {
   content:string; appearance:string; encoding:string; environment:string; size:string;
 };
 export type ComparisonPlan = {source:string;pages:ComparisonPage[]};
+function entries(value: unknown): value is Entry[] {
+  return isList(value) && value.every(row=>isObject(row) && typeof row.nodeId==='string' && typeof row.key==='string');
+}
+
+function isPage(value: unknown): value is ComparisonPage {
+  if(!isObject(value) || !finite(value.page) || !isObject(value.handle))return false;
+  const {documentId,revision,nodeId}=value.handle;
+  return typeof documentId==='string' && finite(revision) && typeof nodeId==='string'
+    && typeof value.text==='string' && strings(value.words) && entries(value.textNodes) && entries(value.objects)
+    && typeof value.content==='string' && typeof value.appearance==='string' && typeof value.encoding==='string'
+    && typeof value.environment==='string' && typeof value.size==='string';
+}
+
+export function comparisonPlan(value: unknown): ComparisonPlan {
+  if(!isObject(value) || typeof value.source!=='string' || !isList(value.pages) || !value.pages.every(isPage))
+    throw new TypeError('Invalid PDF comparison plan');
+  return {source:value.source,pages:value.pages};
+}
+
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const digest=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
-const strings=(row:Row|undefined)=>typeof row?.nodeId==='string'?row.nodeId:undefined;
+const nodeIdOf=(row:Row|undefined)=>typeof row?.nodeId==='string'?row.nodeId:undefined;
 const excluded = new Set(['source','editTarget','handle','nodeId','resourceId','occurrenceId','pageNumber','pageRef','id','ref','documentId','revision','paintIndex']);
 const shape=(v:unknown)=>JSON.stringify(v,(key,value)=>excluded.has(key)?undefined:value);
 
@@ -49,7 +69,7 @@ export async function pdfComparisonPlan(ast:Ast, options:Parameters<typeof readP
       return rows;
     };
     const runs=collect('text');
-    const textNodes=runs.map(r=>({nodeId:strings(r.astSelection as Row)??handle.nodeId,key:hash(r.text)}));
+    const textNodes=runs.map(r=>({nodeId:nodeIdOf(r.astSelection as Row)??handle.nodeId,key:hash(r.text)}));
     const text=hash(runs.map(r=>r.text));
     const words=Array.from(new Set(runs.flatMap(r=>String(r.text).normalize('NFC').match(/[\p{L}\p{N}]+/gu)??[]))).slice(0,128);
     const environment=hash(runs.map(r=>(r.fontDiagnostics as Row)?.sha256));
@@ -59,10 +79,10 @@ export async function pdfComparisonPlan(ast:Ast, options:Parameters<typeof readP
       const item=r.item as Row;
       const match=typeof item.resourceId==='string' && /^pdf-image:(\d+):(\d+):/u.exec(item.resourceId);
       const image=match && ast.model.objects.get(match[1]+' '+match[2])?.value;
-      return {nodeId:strings(item.source as Row)??strings(item.editTarget as Row)??handle.nodeId,
+      return {nodeId:nodeIdOf(item.source as Row)??nodeIdOf(item.editTarget as Row)??handle.nodeId,
         key:hash([r.type,shape(item),isPdfStream(image)?digest(image.data):undefined])};
     });
-    for(const r of collect('annotations'))objects.push({nodeId:strings(r.handle as Row)??handle.nodeId,key:hash(shape(r.annotation))});
+    for(const r of collect('annotations'))objects.push({nodeId:nodeIdOf(r.handle as Row)??handle.nodeId,key:hash(shape(r.annotation))});
     const programs=[];
     const streams=[];
     const raw=entry.dict.entries.Contents;

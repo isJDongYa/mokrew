@@ -59,7 +59,8 @@ function finiteVertex(point:Vector3): boolean { return point.every(value=>Number
 
 export function gltfPreviewGeometry(bytes:Buffer,sceneNumber?:number,animation?:PdfModelAnimation,elapsed=0): Geometry3D {
   const source=splitGlb(bytes);
-  const gltf=object(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(source.json)));
+  const decoded:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(source.json));
+  const gltf=object(decoded);
   if (object(gltf.asset).version!=='2.0' || list(gltf.extensionsRequired).length) throw new Error('Unsupported glTF profile');
   const bufferItems=list(gltf.buffers);
   if (bufferItems.length>256) throw new RangeError('Too many glTF buffers');

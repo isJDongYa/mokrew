@@ -2,7 +2,8 @@ import bidiFactory, {type Bidi} from 'bidi-js';
 import * as hb from 'harfbuzzjs';
 
 // NodeNext exposes the CommonJS export as a namespace in the declaration.
-const bidi=(bidiFactory as unknown as ()=>Bidi)();
+const createBidi = typeof bidiFactory === 'function' ? bidiFactory : bidiFactory.default;
+const bidi: Bidi = createBidi();
 const graphemes=new Intl.Segmenter('und',{granularity:'grapheme'});
 export type PdfShapedGlyph={gid:number;start:number;end:number;x:number;y:number;advance:number;unicode:string};
 

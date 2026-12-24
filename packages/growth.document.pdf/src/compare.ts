@@ -1,3 +1,4 @@
+import { finite, isBox, isGlyphAdvance, isList, isMatrix, isObject } from './pdfValues.js';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
 import { record } from '@mokrew/contracts/schema';
 
@@ -16,12 +17,24 @@ export type CapturedPdfPage = {
   tokens: Token[];
 };
 
+function isToken(value: unknown): value is Token {
+  return isObject(value) && typeof value.text==='string' && isBox(value.box);
+}
+
+export function capturedPage(value: unknown): CapturedPdfPage {
+  if(!isObject(value) || typeof value.name!=='string' || !finite(value.total) || !finite(value.page)
+    || !finite(value.width) || !finite(value.height) || (value.image!==undefined && typeof value.image!=='string')
+    || !isList(value.tokens) || !value.tokens.every(isToken))throw new TypeError('Invalid PDF comparison page');
+  const {name,total,page,width,height,image,tokens}=value;
+  return {name,total,page,width,height,image,tokens};
+}
+
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
 
 function glyphBounds(matrix: Matrix, start: number, end: number, size: number): Rect {
   const [a, b, c, d, x, y] = matrix;
-  const points = [start, end].flatMap(offset => [-size * .23, size * .86].map(height => (
-    [x + a * offset + c * height, y + b * offset + d * height] as [number, number]
+  const points = [start, end].flatMap(offset => [-size * .23, size * .86].map((height): [number, number] => (
+    [x + a * offset + c * height, y + b * offset + d * height]
   )));
   return [Math.min(...points.map(point => point[0])), Math.min(...points.map(point => point[1])),
     Math.max(...points.map(point => point[0])), Math.max(...points.map(point => point[1]))];
@@ -37,9 +50,9 @@ export function tokenizePdfComparison(runs: unknown[], width: number, height: nu
   let previous: { endX: number; endY: number; angle: number; scale: number } | undefined;
   for (const raw of runs) {
     const run = record(raw);
-    if (!Array.isArray(run.transform) || run.transform.length !== 6 || !run.transform.every(Number.isFinite)
-      || typeof run.fontSize !== 'number' || !Number.isFinite(run.fontSize) || !Array.isArray(run.advances)) continue;
-    const matrix = run.transform as Matrix;
+    if (!isMatrix(run.transform)
+      || typeof run.fontSize !== 'number' || !Number.isFinite(run.fontSize) || !isList(run.advances)) continue;
+    const matrix = run.transform;
     const [a, b, , , x, y] = matrix;
     const direction = Math.atan2(b, a);
     const scale = Math.max(.001, Math.hypot(a, b));
@@ -55,9 +68,9 @@ export function tokenizePdfComparison(runs: unknown[], width: number, height: nu
     }
     let offset = 0;
     for (const glyph of run.advances) {
-      if (!Array.isArray(glyph) || typeof glyph[0] !== 'string' || !Number.isFinite(glyph[1]) || !Number.isFinite(glyph[2])) continue;
-      const advance = glyph[1] as number;
-      const glyphWidth = (glyph[2] as number) || size * .3;
+      if (!isGlyphAdvance(glyph) || !finite(glyph[2])) continue;
+      const advance = glyph[1];
+      const glyphWidth = glyph[2] || size * .3;
       const start = text.length;
       text += glyph[0];
       const [left, low, right, high] = glyphBounds(matrix, offset, offset + glyphWidth, size);

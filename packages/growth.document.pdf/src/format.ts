@@ -1,3 +1,4 @@
+import { isBox, isList, isObject, strings } from './pdfValues.js';
 import type { Pdf2DocumentEditCommand } from './engine/pdfRuntime/pdfTypes.js';
 import { displayGeometry,displayRequest,PdfDisplayCache,pdfDisplayProfiles,type PdfDisplayProfile,type Tile } from './pdf-display.js';
 import { pdfTextImpact } from './engine/pdfRuntime/editing/pdfTextClearance.js';
@@ -28,8 +29,7 @@ import { pdfOcrCoverage, pdfRegionText, removeRecognizedNativeText } from './ocr
 import { planPdfOcrBlockEdit, planPdfOcrPages, transformPdfOcrBox } from './engine/pdfRuntime/editing/pdfOcrTextLayer.js';
 import { scanFilter } from './scan-filters.js';
 import { exportScanImages, scanCommands, pdfPngDensity, pdfJpegDensity } from './scan-pages.js';
-import type { ComparisonPlan } from './compare-ast.js';
-import { comparePdfPages, tokenizePdfComparison } from './compare.js';
+import { capturedPage, comparePdfPages, tokenizePdfComparison } from './compare.js';
 import type { CapturedPdfPage } from './compare.js';
 import { pdfExternalXrefRequiredCode, pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
 import type { OpenDocument } from '@mokrew/contracts/document-engine';
@@ -49,6 +49,19 @@ import type { pdfConformanceCopy } from './pdf-conformance-copy.js';
 import { pdfEditorIntent } from './engine/pdfRuntime/editing/pdfDocumentEditor.js';
 
 type PdfAst = PdfDocumentAst;
+
+// These hooks are supplied by the local document provider. The reference
+// provider may differ, so validate its projection before comparing pages.
+function isPublisher(value: unknown): value is (bytes: Uint8Array) => void {
+  return typeof value === 'function';
+}
+function isOfficeReader(value: unknown): value is (reader: NativeFormat) => void {
+  return typeof value === 'function';
+}
+function isReference(value: unknown): value is (page?: number, plan?: boolean) => unknown {
+  return typeof value === 'function';
+}
+
 function sessionAst(ast:unknown) {
   if (ast===undefined) return;
   assertPdfDocumentAst(ast);
@@ -122,7 +135,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
   const ocr = imageRecognition(processes.spawn, files.existsSync);
   async function raster(content: Record<string, unknown>, resource: (id: string) => Promise<{ bytes: Uint8Array; mimeType: string } | undefined>,
     signal: AbortSignal, maxDimension: number, maxScale: number, whitePaper = false, rasterTile?:Tile) {
-    const page = Array.isArray(content.pages) ? record(content.pages[0], 'PDF 页面') : {};
+    const page = isList(content.pages) ? record(content.pages[0], 'PDF 页面') : {};
     if (typeof page.width !== 'number' || typeof page.height !== 'number') throw new Error('PDF 页面不可用');
     const [{ createCanvas, Image }, { renderPdfPageToCanvas }] = await Promise.all([
       drawing.context(), import('@mokrew/document/canvas/pdfCanvasDevice'),
@@ -257,7 +270,8 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         },request,drawing,cancel);
       }
       if (request.view==='pdf-edit-plan') {
-        if (!ast || !native || !('stage' in native) || typeof native.stage!=='function' || access?.copy===false)
+        const {Pdf2DocumentSession}=await import('./engine/pdfRuntime/editing/pdfDocumentSession.js');
+        if (!ast || !(native instanceof Pdf2DocumentSession) || access?.copy===false)
           throw new Error('此 PDF 无法提供可编辑的 AST 预演');
         const cancel=signal ?? new AbortController().signal;
         cancel.throwIfAborted();
@@ -273,8 +287,8 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         }
         const {ast:candidate,changes,affectedPages,pageRelations}=staged;
         const plan=planPdfCompilation(candidate);
-        const warnings=[...candidate.diagnostics];
-        if (plan.invalidatesLinearization) warnings.push({code:'pdf-linearization',message:'保存会使原线性化提示失效'});
+        const warnings=[...candidate.diagnostics,...(plan.invalidatesLinearization
+          ? [{code:'pdf-linearization',message:'保存会使原线性化提示失效'}] : [])];
         const textImpact=pdfTextImpact(ast,candidate,edit,engineOptions.environmentBonds,cancel);
         const prediction={...restrictions,...(textImpact?{textImpact}:{}),documentId:ast.documentId,baseRevision:ast.revision,candidateRevision:candidate.revision,
           changed:candidate!==ast,changes,affectedPages,...(pageRelations?{pageRelations}:{}),canCompile:plan.canCompile,blockers:plan.blockers,warnings,
@@ -338,7 +352,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const frozen=ast ?? await readOnlyTree(source);
         // The office writer can outlive a typing transaction. All of its page,
         // text and asset requests must see the same persistent document tree.
-        if (typeof request.captureOffice==='function' && ast && !protectedPdf && !signedPdf && !certification) {
+        if (isOfficeReader(request.captureOffice) && ast && !protectedPdf && !signedPdf && !certification) {
           const reader=new NativeFormat('pdf',{...driver,open:async copy=>{
             readOnlyTrees.set(copy,frozen);
             return undefined;
@@ -476,7 +490,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const plan=record(request.plan,'定稿设置');
         const {draft,report}=preparePdfFinalization(readingTree,plan,engineOptions.environmentBonds,signal);
         if(request.view==='finalization-review')return report;
-        if(typeof request.publish!=='function'||request.confirmed!==true)
+        if(!isPublisher(request.publish)||request.confirmed!==true)
           throw new Error('请预检并确认要固化和保留的内容。');
         if(!report.before.signed&&(!native||!ast||certification||signedPdf||access?.modify===false))
           throw new Error('当前 PDF 不允许改写定稿副本。');
@@ -832,7 +846,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       }
       if(request.view==='compressed-copy'){
         if(!ast||!native||signedPdf||certification||protectedPdf||legacyPageReorderOnly||access?.modify===false||
-          access?.copy===false||typeof request.publish!=='function')throw new Error('仅可压缩允许修改和复制、无签名且未加密的 PDF。');
+          access?.copy===false||!isPublisher(request.publish))throw new Error('仅可压缩允许修改和复制、无签名且未加密的 PDF。');
         const {compressedPdfCopy}=await import('./compressed-copy.js');
         const cancel=signal??new AbortController().signal;
         const {bytes,compression}=await compressedPdfCopy(ast,request.quality,drawing,cancel);
@@ -842,7 +856,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       }
       if(request.view==='watermark-copy'){
         if(!ast||!native||signedPdf||certification||protectedPdf||legacyPageReorderOnly||access?.modify===false||
-          access?.copy===false||typeof request.publish!=='function')throw new Error('受限或已签名的 PDF 不允许批量更改水印。');
+          access?.copy===false||!isPublisher(request.publish))throw new Error('受限或已签名的 PDF 不允许批量更改水印。');
         const {pdfWatermarkCopyPlan}=await import('./engine/pdfRuntime/editing/pdfPageDecorations.js');
         const {previewPdfDocumentAstCommand}=await import('./engine/pdfRuntime/editing/pdfDocumentSession.js');
         signal?.throwIfAborted();
@@ -860,7 +874,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       }
       if (request.view === 'ocr-layer-copy') {
         if (!ast || !native || signedPdf || certification || protectedPdf || legacyPageReorderOnly ||
-            access?.modify===false || access?.copy===false || typeof request.publish!=='function') {
+            access?.modify===false || access?.copy===false || !isPublisher(request.publish)) {
           throw new Error('仅可为未加密、无签名、允许编辑的 PDF 生成可搜索副本。');
         }
         if(!Array.isArray(request.proposals) || !Array.isArray(request.languages))throw new Error('请先识别所选页。');
@@ -903,13 +917,13 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
             tokens: tokenizePdfComparison(runs, rendered.width, rendered.height),
           };
         };
-        const {pdfComparisonPlan,alignPdfPages,comparePdfNodes}=await import('./compare-ast.js');
+        const {pdfComparisonPlan,alignPdfPages,comparePdfNodes,comparisonPlan}=await import('./compare-ast.js');
         const plan=()=>pdfComparisonPlan(readingTree,{...optionsForRead,filePath:source.name,access,readOnly:true},cancel);
         if (request.view === 'compare-pdf-page') return request.plan===true ? plan() : capture(request.page);
-        if (typeof request.reference !== 'function') throw new Error('Choose a second PDF to compare');
+        if (!isReference(request.reference)) throw new Error('Choose a second PDF to compare');
         const reference=request.reference;
         if(request.align===true) {
-          const [a,b]=await Promise.all([plan(),reference(0,true) as Promise<ComparisonPlan>]);
+          const [a,b]=await Promise.all([plan(),Promise.resolve(reference(0,true)).then(comparisonPlan)]);
           const pairs=alignPdfPages(a,b);
           let index=request.pairIndex;
           if(index===undefined)index=Math.max(0,pairs.findIndex(p=>p.left?.page===request.leftPage));
@@ -917,13 +931,13 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
             throw new RangeError('比对页组不存在');
           const selected=pairs[index]!;
           const [left,right]=await Promise.all([capture(selected.left?.page??0),
-            reference(selected.right?.page??0,false) as Promise<CapturedPdfPage>]);
+            Promise.resolve(reference(selected.right?.page??0,false)).then(capturedPage)]);
           const diff=await comparePdfPages(await drawing.context(),left,right,cancel);
           const pair=comparePdfNodes(selected,diff.changedPixels);
           return {...diff,alignment:{index,pair,sources:[a.source,b.source],
             pairs:pairs.map((p,k)=>k===index?pair:comparePdfNodes(p))}};
         }
-        const [left, right] = await Promise.all([capture(request.leftPage), reference() as Promise<CapturedPdfPage>]);
+        const [left, right] = await Promise.all([capture(request.leftPage), Promise.resolve(reference()).then(capturedPage)]);
         if (!left.page && !right.page) throw new Error('Choose at least one existing PDF page');
         return comparePdfPages(await drawing.context(), left, right, cancel);
       }
@@ -1037,7 +1051,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const prefix=sourceId+'/';
         if (request.view === 'text-redaction-options') return {...options,
           marks:options.marks.map((mark:{id:string})=>({...mark,id:prefix+mark.id}))};
-        if (!Array.isArray(request.markIds) || request.markIds.some(id=>typeof id!=='string' || !id.startsWith(prefix))) {
+        if (!strings(request.markIds) || request.markIds.some(id=>!id.startsWith(prefix))) {
           throw new Error('遮盖标记的文档或版本已变更，请重新选择。');
         }
         const markIds=request.markIds.map(id=>id.slice(prefix.length));
@@ -1101,7 +1115,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const {previewPdfDocumentAstCommand}=await import('./engine/pdfRuntime/editing/pdfDocumentSession.js');
         const cancel=signal ?? new AbortController().signal;
         cancel.throwIfAborted();
-        if(recognizing&&(!Array.isArray(edit.pages)||edit.pages.length!==1||edit.pages[0]?.pageNumber!==page))
+        if(recognizing&&(!isList(edit.pages)||edit.pages.length!==1||!isObject(edit.pages[0])||edit.pages[0].pageNumber!==page))
           throw new Error('请重新选择要预览的识别页。');
         const staged=previewPdfDocumentAstCommand(ast,recognizing?edit:{...edit,pageNumber:page,lastPage:page},engineOptions.environmentBonds);
         const projected=pdf.createPdfPreviewDocumentSourceFromAst(source.name,staged,optionsForRead);
@@ -1425,7 +1439,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         let crop = canvas;
         let region: [number, number, number, number] = [0, 0, width, height];
         if (request.region !== undefined) {
-          if (!Array.isArray(request.region) || request.region.length !== 4 || !request.region.every(Number.isFinite)
+          if (!isBox(request.region)
             || request.region[2] <= request.region[0] || request.region[3] <= request.region[1]) throw new TypeError('Select a PDF image region');
           const [left, lower, upperX, upperY] = transformPdfOcrBox(request.region, pdfPageUserSpaceTransform(rendered.page as Parameters<typeof pdfPageUserSpaceTransform>[0] & Record<string, unknown>));
           const x = Math.max(0, Math.floor(left / width * canvas.width));

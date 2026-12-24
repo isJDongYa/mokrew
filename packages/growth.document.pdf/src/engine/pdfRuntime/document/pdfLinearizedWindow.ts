@@ -85,6 +85,7 @@ export function planPdfLinearizedFirstWindow(prefix:Buffer,totalLength:number,
             const owners=index.incoming.get(from)??[];
             if(!owners.length)return false;
             for(const owner of owners){
+                if(owner.fromKey===null)return false;
                 const parent=graph.objects.get(owner.fromKey)?.value;
                 const dict=isPdfDict(parent) ? parent.entries : undefined;
                 if(owner.path.length!==1 || !(owner.path[0]==='D' && pdfNameValue(dict?.S)==='GoTo' ||

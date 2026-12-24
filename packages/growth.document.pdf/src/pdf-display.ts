@@ -1,3 +1,4 @@
+import { isList, isObject } from './pdfValues.js';
 import { unchangedImageTile } from './engine/pdfRuntime/document/pdfImageImpact.js';
 import type { DocumentTarget,DocumentFields } from '@mokrew/contracts/document-engine';
 import { documentTarget } from '@mokrew/contracts/document-review';
@@ -81,10 +82,10 @@ export function displayGeometry(page:DocumentFields,bitmap:{width:number;height:
   if(!Number.isSafeInteger(bitmap.width)||!Number.isSafeInteger(bitmap.height)
       ||x+width>bitmap.width||y+height>bitmap.height)throw new RangeError('PDF 图块超出页面');
   const transforms=pdfPageSurfaceTransforms(page as Parameters<typeof pdfPageSurfaceTransforms>[0] & Record<string, unknown>,Number(page.width)*scale,Number(page.height)*scale,undefined,-x,-y);
-  if (profile?.missingFont && Array.isArray(page.textItems)
-    && page.textItems.some(item=>item?.fontSource==='system-substitute'))
+  if (profile?.missingFont && isList(page.textItems)
+    && page.textItems.some(item=>isObject(item)&&item.fontSource==='system-substitute'))
     throw new Error('当前 PDF 显示目标不允许替代字体。');
-  const composite=profile?.transparency==='compose-page'||Array.isArray(page.renderOps)&&page.renderOps.some(op=>op?.type==='beginTransparencyGroup'||op?.type==='setSoftMask');
+  const composite=profile?.transparency==='compose-page'||isList(page.renderOps)&&page.renderOps.some(op=>isObject(op)&&(op.type==='beginTransparencyGroup'||op.type==='setSoftMask'));
   const complete=x===0&&y===0&&width===bitmap.width&&height===bitmap.height;
   // Keep backdrop-dependent operations together. Never silently render an
   // oversized backdrop as an independent partial surface.

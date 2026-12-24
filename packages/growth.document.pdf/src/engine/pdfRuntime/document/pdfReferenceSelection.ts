@@ -1,3 +1,4 @@
+import { isList, isPair } from '../../../pdfValues.js';
 import { officeAnchor } from '@mokrew/contracts/references';
 import { object as fields, records as list, type Fields } from '@mokrew/contracts/field-values';
 import { readPdfAgentAst } from './pdfAgentAst.js';
@@ -13,8 +14,8 @@ function pdfBoundary(item:Fields|undefined,offset:number) {
   if (offset===0 || offset===value.length) return;
   if (pdfGraphemes.segment(value).containing(offset)?.index!==offset ||
       (Array.isArray(item.glyphs) && !list(item.glyphs).some(glyph=>glyph.start===offset)) ||
-      (Array.isArray(item.compoundGlyphRanges) && item.compoundGlyphRanges.some(span=>
-        Array.isArray(span) && span[0]<offset && span[1]>offset))) throw unavailable();
+      (isList(item.compoundGlyphRanges) && item.compoundGlyphRanges.some(span=>
+        isPair(span) && span[0]<offset && span[1]>offset))) throw unavailable();
 }
 
 function pdfTargetIndex(items: Fields[], address: Fields): number {

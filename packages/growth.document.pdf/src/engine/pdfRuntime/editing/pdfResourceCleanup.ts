@@ -1,3 +1,4 @@
+import { isList } from '../../../pdfValues.js';
 import { decodePdfStreamDataWithDiagnostics } from '../filters/pdfFilters.js';
 import { parsePdfContentStreamAst } from '../content/pdfContentStream.js';
 import { applyPdfDocumentAstMutation, compilePdfDocumentAst, createPdfDocumentAst, materializePdfDocumentAst,
@@ -125,7 +126,7 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
       if (!devices.has(name)) touch(scope,'ColorSpace',name,scan,depth+1);
       return;
     }
-    if (!Array.isArray(value)) { scope.incomplete=true; return }
+    if (!isList(value)) { scope.incomplete=true; return }
     const family=pdfNameValue(resolve(value[0]));
     if (family==='Indexed' || family==='I' || family==='Pattern') {
       if (value.length>1) color(value[1],scope,scan,depth+1);
@@ -158,7 +159,7 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
     const entries=dict(raw)?.entries;
     if (!entries) { scope.incomplete=true; return }
     const font=resolve(entries.Font);
-    if (Array.isArray(font)) {
+    if (isList(font)) {
       const name=pdfNameValue(resolve(font[0]));
       if (name) touch(scope,'Font',name,scan,depth+1);
       else {

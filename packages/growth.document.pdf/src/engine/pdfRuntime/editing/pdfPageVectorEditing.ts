@@ -1,3 +1,4 @@
+import { isList } from '../../../pdfValues.js';
 import { privateValue } from '../privateEntries.js';
 import { localObjectMatrix, objectMatrix } from '../geometry/pdfObjectMatrix.js';
 import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
@@ -126,7 +127,7 @@ export function writePdfPageVectors({ model, entries, commands, nextRef, addObje
 }): void {
     if (!commands.length) return;
     const resolved = resolveValue(entries.Contents);
-    const contents = Array.isArray(resolved) ? [...resolved] : entries.Contents == null ? [] : [entries.Contents];
+    const contents = isList(resolved) ? [...resolved] : entries.Contents == null ? [] : [entries.Contents];
     const makeStream = (program: Operation[], metadata?: Record<string, unknown>) => {
         const reference = nextRef();
         addObject(reference, pdfStream(Buffer.alloc(0), metadata));
@@ -145,7 +146,7 @@ function selectedVectorPath(model: PdfDocument, { pageNumber, target }: VectorSe
     if (!page || !isPdfRef(page.pageRef) || !target) throw new RangeError('PDF vector edit requires a page and path target');
     const raw = page.dict.entries.Contents;
     const resolved = model.resolve(raw);
-    const contents: unknown[] = Array.isArray(resolved) ? [...resolved] : [raw];
+    const contents: unknown[] = isList(resolved) ? [...resolved] : [raw];
     const source = { objectNumber: target.streamObjectNumber, generationNumber: target.streamGenerationNumber, kind: 'ref' };
     const matching = contents.filter(entry => samePdfRef(entry as import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, source as Parameters<typeof samePdfRef>[1]));
     if (matching.length !== 1) throw new RangeError('PDF vector path does not identify one stream occurrence on the selected page');

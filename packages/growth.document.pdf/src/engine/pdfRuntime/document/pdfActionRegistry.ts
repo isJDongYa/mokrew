@@ -1,3 +1,4 @@
+import { isList, isObject } from '../../../pdfValues.js';
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { extractPdfNamedDestinations } from './pdfDestinationStructure.js';
 import { collectPdfNameTree, pdfStructureRefSnapshot, pdfStructureResolvedArray, pdfStructureResolvedDict } from './pdfDocumentStructureHelpers.js';
@@ -29,10 +30,10 @@ type Action = NonNullable<ReturnType<typeof pdfStructureActionSnapshot>>;
 type Continuation = { event:'after-action'; after:string; action:string; order:number };
 
 function continuations(action:Action): Continuation[] {
-  const chain=Array.isArray(action.linkedActions) ? [action,...action.linkedActions] : [];
+  const chain=isList(action.linkedActions) ? [action,...action.linkedActions.filter(isObject)] : [];
   return chain.flatMap(node=>{
-    const after: unknown=node.id;
-    if (typeof after!=='string' || !Array.isArray(node.next)) return [];
+    const after=node.id;
+    if (typeof after!=='string' || !isList(node.next)) return [];
     return node.next.flatMap((target:unknown,index:number): Continuation[] =>
       typeof target==='string' ? [{event:'after-action',after,action:target,order:index+1}] : []);
   });

@@ -1,3 +1,4 @@
+import { strings } from '../../../pdfValues.js';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import { privateValue } from '../privateEntries.js';
 import { objectMatrix } from '../geometry/pdfObjectMatrix.js';
@@ -186,8 +187,8 @@ function blockLines(runs: Run[], marker?: Record<string, unknown>) {
     }
     const breakCount = Math.max(0, baselines.length - 1);
     const storedGaps = marker?.Gaps;
-    const gaps = Array.isArray(storedGaps) && storedGaps.length === baselines.length + 1
-        && storedGaps.every(value => typeof value === 'string' && /^[ \n]*$/u.test(value))
+    const gaps = strings(storedGaps) && storedGaps.length === baselines.length + 1
+        && storedGaps.every(value => /^[ \n]*$/u.test(value))
         && storedGaps.reduce((length, gap) => length + gap.length, 0) <= 4000 ? storedGaps : undefined;
     const head = gaps?.[0] ?? '', tail = gaps?.at(-1) ?? '';
     const text = baselines.map(({ text }, index) => (gaps?.[index] ?? (index ? '\n' : '')) + text).join('') + tail;

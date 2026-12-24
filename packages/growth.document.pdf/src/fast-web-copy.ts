@@ -28,7 +28,7 @@ function checkCopy(spawn:ProcessEnvironment['spawn'],path:string,input:string,si
     let processError:Error|undefined;
     child.once('error',error=>{processError=error});
     child.once('close',(code,termination)=>{
-      if (cancel.aborted) { reject(cancel.reason); return }
+      try { cancel.throwIfAborted() } catch (error) { reject(error); return }
       if (processError || code!==0) {
         const diagnostic=details.trim().replaceAll(input,basename(input));
         const status=termination??('退出码 '+String(code));

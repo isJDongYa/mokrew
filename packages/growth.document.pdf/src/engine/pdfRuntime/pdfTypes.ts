@@ -334,6 +334,8 @@ export interface PdfStreamFilterStepSnapshot {
 }
 
 export interface PdfOutlineItemSnapshot {
+  pageNumber?: number;
+  destinationName?: string;
   pageRef?: string;
   structureDestination?: {pageRef?: string};
   title: string;

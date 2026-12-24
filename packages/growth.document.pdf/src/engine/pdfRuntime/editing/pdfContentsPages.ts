@@ -22,8 +22,7 @@ const cleaned=(value:unknown)=>typeof value!=='string'?'':value.replace(/[\s\p{C
 
 export function pdfContentsRows(model:PdfDocumentModel,namePage:(page:number)=>string):ContentsRow[] {
   const out:ContentsRow[]=[];
-  const visit=(items:unknown,depth:number)=>{
-    if(!Array.isArray(items)) return;
+  const visit=(items:ReturnType<typeof extractPdfOutline>,depth:number)=>{
     for(const item of items) {
       if(typeof item.pageNumber==='number' && cleaned(item.title)) out.push({
         title:cleaned(item.title),pageNumber:item.pageNumber,depth,

@@ -1,7 +1,7 @@
+import { finite, isList, isMatrix, isObject } from '../../../pdfValues.js';
 import type { OcrLine } from '@mokrew/document/canvas/image-recognition';
 
 type Box=OcrLine['rect'];
-type Raster={occurrenceId?:string;resourceId?:string;width:number;height:number;transform:number[]};
 const segmenter=new Intl.Segmenter(undefined,{granularity:'grapheme'});
 
 export function reviewCharacters(line:OcrLine){
@@ -27,14 +27,20 @@ export function reviewCharacters(line:OcrLine){
 
 export function imagePlacements(input:unknown,operations:unknown){
   const sizes=new Map<string,{width:number;height:number}>();
-  if(Array.isArray(operations))for(const op of operations)
-    if(op?.type==='drawImage'&&op.resourceId&&op.width>0&&op.height>0)sizes.set(op.resourceId,op);
-  const images=Array.isArray(input)?input as Raster[]:[];
-  return images.flatMap(({transform,occurrenceId,resourceId,width,height})=>{
+  if(isList(operations)) for(const op of operations) {
+    if(!isObject(op)||op.type!=='drawImage'||typeof op.resourceId!=='string'||!op.resourceId)continue;
+    const {width,height}=op;
+    if(finite(width)&&width>0&&finite(height)&&height>0)sizes.set(op.resourceId,{width,height});
+  }
+  if(!isList(input))return [];
+  return input.flatMap(image=>{
+    if(!isObject(image))return [];
+    const {transform,occurrenceId}=image;
+    const resourceId=typeof image.resourceId==='string'?image.resourceId:undefined;
     const extent=resourceId?sizes.get(resourceId):undefined;
-    if(extent&&(!width||!height)){width=extent.width;height=extent.height}
-    if(!occurrenceId||!(width>0&&height>0)||!Array.isArray(transform)||transform.length!==6||!transform.every(Number.isFinite))return [];
-    const [a,b,c,d,e,f]=transform as [number,number,number,number,number,number];
+    const {width,height}=extent&&(!image.width||!image.height)?extent:image;
+    if(typeof occurrenceId!=='string'||!occurrenceId||!finite(width)||!finite(height)||width<=0||height<=0||!isMatrix(transform))return [];
+    const [a,b,c,d,e,f]=transform;
     const det=a*d-b*c;
     if(!Number.isFinite(det)||Math.abs(det)<1e-10)return [];
     return [{occurrenceId,resourceId,width,height,transform,pageToPixel:[

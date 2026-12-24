@@ -1,3 +1,4 @@
+import { isBox, isList, numbers } from '../../../pdfValues.js';
 import { isPdfCommand } from '../editing/pdfCommandInputs.js';
 import { readPdfSemanticAst } from './pdfSemanticAst.js';
 
@@ -12,7 +13,7 @@ type Cell={
 type Obstacle={type:string;reason?:string;rect:Rect;occurrenceId?:string;item?:{
   fill?:string;clips?:unknown[];stroke?:unknown;points?:number[];matrix?:number[];source?:{paintOrder?:number;nodeId?:string;formPath?:unknown};
 }};
-const box=(r:unknown):r is Rect=>Array.isArray(r)&&r.length===4&&r.every(Number.isFinite)&&r[0]<r[2]&&r[1]<r[3];
+const box=(r:unknown):r is Rect=>isBox(r)&&r[0]<r[2]&&r[1]<r[3];
 const contains=(outer:Rect,inner:Rect)=>outer[0]<inner[0]&&outer[1]<inner[1]&&outer[2]>inner[2]&&outer[3]>inner[3];
 
 // Only a plain axis-aligned filled rectangle containing this one text cell
@@ -102,19 +103,35 @@ export function pdfTableBoundaryReview(ast:Ast,page:unknown,options:Options){
   return {page,documentId:ast.documentId,revision:ast.revision,tables,warnings};
 }
 
+function edgeAt(columns: readonly number[], index: number): number {
+  const edge=columns[index];
+  if(edge===undefined)throw new Error('推断列线无效或相交。');
+  return edge;
+}
+
+function separated(columns: readonly number[]): boolean {
+  let previous: number | undefined;
+  for(const edge of columns){
+    if(previous!==undefined&&edge-previous<1)return false;
+    previous=edge;
+  }
+  return true;
+}
+
 export function planPdfTableColumns(review:ReturnType<typeof pdfTableBoundaryReview>,request:Record<string,unknown>){
   const table=review.tables.find(t=>t.id===request.tableId);
   const edges=request.columnEdges;
-  if(!table?.resizable||review.warnings.length||!Array.isArray(edges)||edges.length!==table.xs.length
+  if(!table?.resizable||review.warnings.length||!numbers(edges)||edges.length!==table.xs.length
       ||edges[0]!==table.xs[0]||edges.at(-1)!==table.xs.at(-1)
-      ||edges.some((x,i)=>!Number.isFinite(x)||(i>0&&x-edges[i-1]<1)))
+      ||!separated(edges))
     throw new Error('只能调整具有独立原生色块的标记表格内部列宽。');
   const commands=[];
   for(const cell of table.cells){
     const i=cell.column-1,j=i+cell.columnSpan;
-    const dx=edges[i]-table.xs[i]!,dr=edges[j]-table.xs[j]!;
+    const dx=edgeAt(edges,i)-edgeAt(table.xs,i),dr=edgeAt(edges,j)-edgeAt(table.xs,j);
     if(!dx&&!dr)continue;
-    const [x,y,r,top]=cell.frame!;
+    if(!cell.frame)throw new Error('请重新选择并确认当前单元格及推断边界。');
+    const [x,y,r,top]=cell.frame;
     const moved:Rect=[x+dx,y,r+dr,top];
     if(moved[2]-moved[0]<1||cell.parts.some(part=>!box(part)||!contains(moved,part)))
       throw new Error('第 '+cell.row+' 行第 '+cell.column+' 列无法容纳原文字，请放宽边界。');
@@ -135,12 +152,10 @@ export function approvedPdfTableBounds(review:ReturnType<typeof pdfTableBoundary
   const cell=table?.cells.find(c=>c.id===request.cellId);
   const xs=request.columnEdges;
   if(!table||!cell?.editable||cell.row!==request.tableRow||cell.column!==request.tableColumn||
-    request.confirmBoundaries!==true||!Array.isArray(xs)||xs.length!==table.xs.length||
+    request.confirmBoundaries!==true||!isList(xs)||xs.length!==table.xs.length||
     xs[0]!==table.xs[0]||xs.at(-1)!==table.xs.at(-1))throw new Error('请重新选择并确认当前单元格及推断边界。');
-  for(let i=0;i<xs.length;i++){
-    if(!Number.isFinite(xs[i])||i>0&&xs[i]-xs[i-1]<1)throw new Error('推断列线无效或相交。');
-  }
-  const edges=(item:typeof cell):Rect=>[xs[item.column-1],item.rect[1],xs[item.column+item.columnSpan-1],item.rect[3]];
+  if(!numbers(xs)||!separated(xs))throw new Error('推断列线无效或相交。');
+  const edges=(item:typeof cell):Rect=>[edgeAt(xs,item.column-1),item.rect[1],edgeAt(xs,item.column+item.columnSpan-1),item.rect[3]];
   for(const other of table.cells){
     const candidate=edges(other);
     if(other.parts.some(p=>!box(p)||!contains(candidate,p)))throw new Error('调整后的列线跨越文字，请恢复或移动边界。');

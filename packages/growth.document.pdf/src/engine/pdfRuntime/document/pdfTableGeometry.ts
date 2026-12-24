@@ -1,3 +1,4 @@
+import { finite, isList } from '../../../pdfValues.js';
 type Fields=Record<string,unknown>;
 const obj=(value:unknown):Fields=>value && typeof value==='object' && !Array.isArray(value)?value as Fields:{};
 const list=(value:unknown):Fields[]=>Array.isArray(value)?value.map(obj):[];
@@ -145,7 +146,9 @@ type Grid<T extends Item>={
 };
 function visibleLine(item:Item) {
   const m=item.transform;
-  return !Array.isArray(m) || m[0]>0 && Math.abs(m[1])<.001 && Math.abs(m[2])<.001 && m[3]>0;
+  if(!isList(m))return true;
+  const [a,b,c,d]=m;
+  return finite(a)&&finite(b)&&finite(c)&&finite(d)&&a>0&&Math.abs(b)<.001&&Math.abs(c)<.001&&d>0;
 }
 const amount=/^(?:[$€£¥￥])?[(+-]?\d[\d,.]*[)%]?$/u;
 

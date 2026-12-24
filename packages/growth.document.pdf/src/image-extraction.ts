@@ -1,3 +1,4 @@
+import { isBox, isList } from './pdfValues.js';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import { createHash } from 'node:crypto';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
@@ -40,7 +41,7 @@ export async function extractPdfImage(ast:Tree, filename:string, options:Options
   const meta:Fields={mode,page,pageId:pdfPageAt(ast.pages,page).meta.nodeId};
   if (mode!=='page') {
     const result=record(readPdfAgentAst(ast,{scope:'objects',page,imageResource:resource,imageInstance:occurrenceId,limit:1},options));
-    const match=record(Array.isArray(result.items)?result.items[0]:undefined,'当前 PDF 图像实例');
+    const match=record(isList(result.items)?result.items[0]:undefined,'当前 PDF 图像实例');
     const image=record(match.item);
     if (match.type!=='image'||image.resourceId!==resource || occurrenceId!==undefined && image.occurrenceId!==occurrenceId)
       throw new Error('所选图像不在当前 PDF 修订的页面中');
@@ -80,7 +81,7 @@ export async function extractPdfImage(ast:Tree, filename:string, options:Options
   const sheet=preview.pages[0]!;
   const {width,height}=sheet;
   const area=rect ?? [0,0,width,height];
-  if (!Array.isArray(area)||area.length!==4||!area.every(Number.isFinite)||area[0]>=area[2]||area[1]>=area[3] ||
+  if (!isBox(area)||area[0]>=area[2]||area[1]>=area[3] ||
     mode==='page'&&(area[0]<0||area[1]<0||area[2]>width||area[3]>height)) throw new Error('PDF 输出范围超出当前页面');
   const {renderPdfPageToCanvas,resolvePdfCanvasBitmapSize}=await import('@mokrew/document/canvas/pdfCanvasDevice');
   const bitmap=resolvePdfCanvasBitmapSize(sheet,scale);

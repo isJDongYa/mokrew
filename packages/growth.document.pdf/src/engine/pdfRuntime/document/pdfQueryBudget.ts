@@ -76,7 +76,8 @@ export function pdfQueryBudget(request:Data, parent?:Signal, snapshot?:object) {
       if (!json) throw Object.assign(new RangeError('PDF 查询字节上限不足，请提高上限或缩小范围'),
         {code:'PDF_QUERY_BYTES'});
     }
-    const detached = record(JSON.parse(json), 'PDF 查询结果');
+    const parsed: unknown = JSON.parse(json);
+  const detached = record(parsed, 'PDF 查询结果');
     signal.throwIfAborted();
     if(snapshot) {
       const prior=pdfQueryUsage(snapshot);

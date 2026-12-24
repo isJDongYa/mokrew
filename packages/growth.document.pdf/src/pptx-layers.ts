@@ -1,3 +1,4 @@
+import { isList } from './pdfValues.js';
 import {record} from '@mokrew/contracts/schema';
 
 type Fields=Record<string,unknown>;
@@ -27,7 +28,7 @@ export function pdfPptxLayers(page:Fields,scale:number) {
     const op=ops[i]!;
     if(!textState.has(String(op.type)))break;
     if(op.type!=='showGlyphRun') continue;
-    if(op.renderingMode!==0||!Array.isArray(op.glyphs))break;
+    if(op.renderingMode!==0||!isList(op.glyphs))break;
     const glyphs=op.glyphs;
     const item=index.get(key(glyphs[5],glyphs[6]));
     if(!item?.astSelection || !item.editTarget || !item.paintsVisibleInk || !item.editorAppearance

@@ -20,7 +20,11 @@ const rowId=(r:number,c:number)=>r*128+c;
 function attributes(layout:Layout,element:Element) {
   if(element.effectiveAttributes) return element.effectiveAttributes.find(attr=>attr.owner==='Table')?.values??{};
   const inherited=(element.classes??[]).flatMap(name=>layout.classMap?.find(c=>c.className===name)?.attributes??[]);
-  return Object.assign({},...[...inherited,...element.attributes??[]].filter(a=>a.owner==='Table').map(a=>a.values)) as Record<string,unknown>;
+  const merged: Record<string,unknown>={};
+  for(const entry of [...inherited,...element.attributes??[]]) {
+    if(entry.owner==='Table' && entry.values)Object.assign(merged,entry.values);
+  }
+  return merged;
 }
 function describe(text:string) {
   const raw=text.trim();

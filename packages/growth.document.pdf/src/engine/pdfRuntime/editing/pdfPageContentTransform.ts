@@ -1,3 +1,4 @@
+import { isList } from '../../../pdfValues.js';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { readPdfDocumentContentStreamAst } from '../document/pdfDocumentContentAst.js';
@@ -42,7 +43,7 @@ export function planPdfContentTransform(model:PdfDocumentModel,command:Transform
   };
   const array=(v:PdfValue | undefined)=>{
     const a=model.resolve(v);
-    if(!Array.isArray(a)) throw new Error('页面几何数据不是数组。');
+    if(!isList(a)) throw new Error('页面几何数据不是数组。');
     return a;
   };
   const points=(v:PdfValue | undefined)=>{
@@ -119,7 +120,7 @@ export function planPdfContentTransform(model:PdfDocumentModel,command:Transform
   const explicit=new Set<unknown>();
   const add=(v:unknown)=>{
     const a=resolve(v);
-    if(Array.isArray(a) && samePdfRef(a[0],page.pageRef)) explicit.add(a);
+    if(isList(a) && isPdfRef(a[0]) && samePdfRef(a[0],page.pageRef)) explicit.add(a);
   };
   for(const entry of collectPdfNamedDestinationContexts(model)) {
     const value=resolve(entry.entryValue);
