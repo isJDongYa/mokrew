@@ -212,7 +212,12 @@ test('real Chrome combines packaged Native Messaging with CDP for windows, tabs 
     const previous = Object.fromEntries(['HOME', 'USERPROFILE', 'CHROME_USER_DATA_DIR', 'CHROME_CONFIG_HOME',
       'MOKREW_DEFAULT_WORKSPACE_DIR'].map(key => [key, process.env[key]]));
     process.env.HOME = home;
-    if (process.platform === 'win32') process.env.USERPROFILE = home;
+    if (process.platform === 'win32') {
+      // Chrome must be able to resolve the default Windows profile directory
+      // before it will accept the separate --user-data-dir for debugging.
+      mkdirSync(join(home, 'AppData', 'Local'), { recursive: true });
+      process.env.USERPROFILE = home;
+    }
     process.env.CHROME_USER_DATA_DIR = profile;
     process.env.CHROME_CONFIG_HOME = join(home, '.config');
     process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(root, 'workspace');
@@ -234,8 +239,7 @@ test('real Chrome combines packaged Native Messaging with CDP for windows, tabs 
         '--vmodule=launch_context*=1,native_message*=1',
         '--enable-unsafe-extension-debugging', '--remote-debugging-pipe', '--remote-debugging-port=0',
         '--user-data-dir=' + profile, 'about:blank'], {
-        // Only Mokrew needs the profile hint. Chrome disallows debugging its default data directory.
-        env: { ...process.env, CHROME_USER_DATA_DIR: undefined, CFFIXED_USER_HOME: home }, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
+        env: { ...process.env, CFFIXED_USER_HOME: home }, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
       });
       child.stderr.on('data', chunk => { chromeError = (chromeError + chunk).slice(-9000); });
       const loaded = await loadUnpacked(child, path);

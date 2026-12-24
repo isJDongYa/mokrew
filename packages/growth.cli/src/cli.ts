@@ -187,18 +187,19 @@ async function runService(): Promise<number> {
 // Windows GUI Electron attaches console output but leaves stdin on the null
 // device. Reopen the attached console once for both CLI prompts and the TUI.
 // Redirected files and pipes must still reach their original consumers.
-function attachConsoleInput(): void {
+function attachConsoleInput(): ReadStream | undefined {
   if (process.platform !== 'win32' || !process.versions.electron || !process.stdout.isTTY || process.stdin.isTTY) return;
   if (!fstatSync(0).isCharacterDevice()) return;
   let fd: number;
   try { fd = openSync('\\\\.\\CONIN$', 'r+') }
   catch { return }
   if (!isatty(fd)) { closeSync(fd); return }
-  Object.defineProperty(process, 'stdin', { configurable: true, enumerable: true, value: new ReadStream(fd) });
+  const input = new ReadStream(fd);
+  Object.defineProperty(process, 'stdin', { configurable: true, enumerable: true, value: input });
+  return input;
 }
 
 async function main(args: string[]): Promise<number> {
-  attachConsoleInput();
   if (args[0] === '--terminal-attach' && args.length === 2) {
     await (await import('./terminal-attach.js')).attachTerminal(itemAt(args, 1));
     return 0;
@@ -299,7 +300,11 @@ try {
     process.exitCode = await sshAskpass(argv[1] ?? process.env.MOKREW_SSH_ASKPASS_TEXT ?? '');
   }
   else if (argv[0] === '--chrome-native') process.exitCode = await (await import('./chrome-native.js')).chromeNative(argv.slice(1));
-  else process.exitCode = await main(argv);
+  else {
+    const input = attachConsoleInput();
+    try { process.exitCode = await main(argv) }
+    finally { input?.destroy() }
+  }
 } catch (error) {
   const message = errorText(error);
   const endOfOptions = argv.indexOf('--');

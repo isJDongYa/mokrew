@@ -563,7 +563,7 @@ try {
     last.steps.unshift({ kind: 'supplement', input: { ...last.input, requestId: 'extra', text: 'Added detail' } });
     last.input = { ...last.input, directive: 'goal', text: last.input.text + '\n**原文**',
       references: [{ kind: 'resource', id: 'brief', name: 'brief.md' }] };
-    const tool = (id, name) => ({ id, name, input: {}, state: 'done', result: { ok: true } });
+    const tool = (id, name) => ({ id, name, input: {}, state: 'done', result: { ok: true, text: 'Done' } });
     session.turns.at(-1).goalCheck = { status: 'complete', sessionId: 'history-check', turnId: 'check',
       result: { outcome: 'complete', evidence: ['Verified historic reply.'], gaps: [] }, usage: { total: 264 },
       steps: [
@@ -621,7 +621,7 @@ try {
     last.input = { ...last.input, source: { kind: 'goal' }, directive: undefined, references: [], text: 'Internal continuation prompt' };
     last.steps = [{ kind: 'assistant', reasoning: 'Collapsed explanation', text: 'Reviewing files', tools: [
       { id: 'read', name: 'file_read', input: { path: 'missing.txt' }, state: 'done', result: { ok: false, text: 'File not found' } },
-      { id: 'exit', name: 'terminal_run', input: { command: 'test -f missing.txt' }, state: 'done', result: { ok: true, value: { code: 1 } } },
+      { id: 'exit', name: 'terminal_run', input: { command: 'test -f missing.txt' }, state: 'done', result: { ok: true, text: 'Exit 1', value: { code: 1 } } },
     ] }];
   });
   await wait('自动续跑');
