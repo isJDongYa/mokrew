@@ -618,7 +618,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         const page = pdfPageAt(model.getPages(), command.pageNumber);
         const annotation = writablePdfAnnotationContext(model, page, command);
         const subtype = isPdfName(annotation.entries.Subtype) ? annotation.entries.Subtype.value : undefined;
-        if (!PDF_SHAPE_ANNOTATION_TYPES.includes(subtype ?? '')) throw new Error(`PDF shape update requires a ${PDF_SHAPE_ANNOTATION_TYPES.join(', ')}, annotation`);
+        if (!subtype || !PDF_SHAPE_ANNOTATION_TYPES.includes(subtype)) throw new Error(`PDF shape update requires a ${PDF_SHAPE_ANNOTATION_TYPES.join(', ')}, annotation`);
         validatePdfShapeAnnotationCommand({ ...command, shapeType: subtype }, { update: true });
         if (command.text !== undefined) validatePdfTextString(command.text);
         return;

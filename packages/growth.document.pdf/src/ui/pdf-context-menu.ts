@@ -9,10 +9,10 @@ import { pdfEditableAnnotation } from './office-pdf-annotations.js';
 export interface MenuHost {
   app: Workbench;
   documentRoot: HTMLElement;
-  readonly document?: { id:string; revision:number; mode:string };
+  readonly document?: { id:string; revision:number; mode:string } | undefined;
   readonly page: number;
   readonly snapshot: Fields;
-  readonly reader?: Pick<NonNullable<ReturnType<typeof mountPdfReader>>, 'contextWidget'|'contextImage'>;
+  readonly reader?: Pick<NonNullable<ReturnType<typeof mountPdfReader>>, 'contextWidget'|'contextImage'> | undefined;
   pageCaption(page:number): string;
   commandControl(tab:string, command:string): HTMLElement | undefined;
   apply(edit:Fields): Promise<void>;

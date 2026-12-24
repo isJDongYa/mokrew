@@ -205,10 +205,10 @@ export function createPdfProtectedIncrementalUpdate(
         ID:[{ kind:'hex-bytes', data:Buffer.from(firstId,'latin1') },{ kind:'hex-bytes', data:cryptography.randomBytes(16) }],
       };
     },
-    seal: typeof salt === 'string' && integrityDigest ? (prefix: Buffer[], suffix: Buffer) => {
+    ...(typeof salt === 'string' && integrityDigest && { seal: (prefix: Buffer[], suffix: Buffer) => {
       if (!fileKey) throw new Error('The protected PDF editing session has ended');
       return sealPdfStandaloneMac(prefix,suffix,fileKey,Buffer.from(salt,'latin1'),integrityDigest,cryptography);
-    } : undefined,
+    } }),
     close() {
       fileKey?.fill(0);
       fileKey = undefined;

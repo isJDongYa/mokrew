@@ -1,5 +1,5 @@
 import { readScanPreview, readScanPrepared, readScanExport, readOcrLanguages, readOcrResult, readOcrDrop } from './pdf-responses.js';
-import { setOptionalField, optionalField, isList, numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
+import { omitUndefined, setOptionalField, optionalField, isList, numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { mountPdfFormFields, orderPdfFormFields } from './pdf-form-controls.js';
 import { mountPdfObjectPanel } from './pdf-object-panel.js';
@@ -179,7 +179,7 @@ export function createPdfInspector(session: PdfSession, pane: InspectorPane, edi
       selection: () => {
         const region = session.selection.page === session.page ? selectedRegion() : undefined;
         const image = session.selection.page === session.page ? text(session.selection.image?.resourceId) : '';
-        return { page: session.page, total: number(session.snapshot.pageCount), pages: session.selectedPages(), region, image: image || undefined };
+        return omitUndefined({ page: session.page, total: number(session.snapshot.pageCount), pages: session.selectedPages(), region, image: image || undefined });
       },
       revision: () => session.document?.revision ?? -1,
       preview: async (source, filter, signal) => {
@@ -209,7 +209,7 @@ export function createPdfInspector(session: PdfSession, pane: InspectorPane, edi
       }),
       selection: () => {
         const region = selectedRegion();
-        return { page:region ? session.selection.page : session.page,total:number(session.snapshot.pageCount),region,name:session.document?.name };
+        return omitUndefined({ page:region ? session.selection.page : session.page,total:number(session.snapshot.pageCount),region,name:session.document?.name });
       },
       revision: () => session.document?.revision ?? -1,
       languages: async signal => readOcrLanguages((await session.read({ view: 'ocr-languages' }, signal)).content),

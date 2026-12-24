@@ -94,7 +94,7 @@ export function createPdfFontDefinition(objects: Map<string, PdfIndirectObject>,
     return {
         resourceName,
         ...(subtype==='Type0' && fontDict?.entries.MokrewShaped===1 ? {shaped:true} : {}),
-        ...(slot && { program: {slot,sourceRef,format:embeddedTrueTypeFont?'TrueType':embeddedCffFont?'CFF':type1Font?'Type1':undefined,
+        ...(slot && { program: {slot,...(sourceRef !== undefined && { sourceRef }),...optionalField('format', embeddedTrueTypeFont?'TrueType':embeddedCffFont?'CFF':type1Font?'Type1':undefined),
             ...(damaged?{issue:unreadable?'unreadable-program':'invalid-or-unsupported-program'}:{})} }),
         resourceId: embeddedFont?.resourceId ?? pdfFontResourceId(resourceName, fontRef),
         displayName: baseFont,

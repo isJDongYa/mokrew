@@ -1,3 +1,4 @@
+import { setOptionalField } from '@mokrew/contracts/field-values';
 import type { PdfXmpEdit } from '../document/pdfXmpPacket.js';
 import type { CatalogWriter, ObjectWriter, Entries } from './pdfCatalogWriter.js';
 
@@ -16,7 +17,7 @@ export function pdfInfoXmpChanges(command: Metadata) {
   if (!command.syncXmp) return undefined;
   const result: PdfXmpEdit = {};
   for (const [key, property] of Object.entries(infoKeys)) {
-    if (Object.hasOwn(command.values, key)) result[property] = command.values[key];
+    if (Object.hasOwn(command.values, key)) setOptionalField(result, property, command.values[key]);
   }
   return Object.keys(result).length ? result : undefined;
 }

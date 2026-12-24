@@ -17,7 +17,7 @@ export type PdfPageDestination = number | {
 };
 
 export type OrganizationHost = PdfOutputHost & {
-  readonly document?: { mode: 'read' | 'edit' };
+  readonly document?: { mode: 'read' | 'edit' } | undefined;
   readonly reader?: ReturnType<typeof mountPdfReader>;
   documentRoot: HTMLElement;
   apply(edit: Fields, destination?: PdfPageDestination): Promise<void>;

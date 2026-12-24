@@ -15,7 +15,6 @@ export function createPdfTools(session: PdfSession) {
     annotationOrigin?:string; widgetFocus?:string;
   } = {
     filling: false, returnToFill: false, linkEditing: false, textOnly: false,
-    annotationOrigin: undefined, widgetFocus: undefined,
   };
   function setPdfLinkEditing(active:boolean): void {
     mode.linkEditing=active;

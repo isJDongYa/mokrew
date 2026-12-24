@@ -159,7 +159,7 @@ function createDocumentSnapshot(filePath: string, document: RenderDocument, opti
             hasImages: interpretation.images.length > 0,
             pageKind: classifyPdfPage(text.length > 0, interpretation.images.length),
             colorTarget:{space:'sRGB',usage:options.layers?.usage==='Print'?'Print':'View',
-                simulation:options.environmentBonds?.pdfProofSpace?.alternate.kind},
+                ...optionalField('simulation', options.environmentBonds?.pdfProofSpace?.alternate.kind)},
             diagnostics: interpretation.diagnostics,
             renderResources: interpretation.renderResources,
             renderOps: interpretation.renderOps,

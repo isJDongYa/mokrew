@@ -112,7 +112,7 @@ export function createPdfImageResourceSnapshot({ filePath, pageNumber, name, str
     const jbigParams = jbigIndex < 0 ? undefined : Array.isArray(filterParams) ? resolve(filterParams[jbigIndex]) : filterParams;
     const globalsRef = isPdfDict(jbigParams) ? jbigParams.entries.JBIG2Globals : undefined;
     const globals = streamFromValue(resolve(globalsRef));
-    const jbig2Globals = globals ? { ...(isPdfRef(globalsRef) ? { ref:refSnapshot(globalsRef) } : {}), byteLength:globals.data.length } : undefined;
+    const jbig2Globals = globals ? { ...optionalField('ref', isPdfRef(globalsRef) ? refSnapshot(globalsRef) : undefined), byteLength:globals.data.length } : undefined;
     const mask = imageMaskSnapshot(objects, stream.dict.entries.Mask);
     const softMask = imageSoftMaskSnapshot(objects, stream.dict.entries.SMask);
     const bitsPerComponent = numericValue(resolve(stream.dict.entries.BitsPerComponent)) ?? pixelInfo?.bitsPerComponent;

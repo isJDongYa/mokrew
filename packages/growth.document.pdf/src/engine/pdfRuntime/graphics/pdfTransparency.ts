@@ -86,7 +86,7 @@ function groupFromSoftMaskSource(objects: Map<string, PdfIndirectObject>, value:
         : undefined;
     const commands = resolveCommands?.(source);
     const group = resolvePdfTransparencyGroup(objects, source.dict.entries.Group, fallbackBBox, sourceRef) ?? {
-        ...(sourceRef ? { ref: refSnapshot(sourceRef) } : {}),
+        ...optionalField('ref', sourceRef ? refSnapshot(sourceRef) : undefined),
         ...(fallbackBBox ? { bbox: fallbackBBox } : {}),
         isolated: false,
         knockout: false,

@@ -135,7 +135,7 @@ export class OfficeTools {
           close?.();
           if (!applied) queueMicrotask(restore);
         };
-       } : decorate, dialogFocus && { label: this.label(caption), restoreFocus: dialogFocus(anchor) }, binding?.focus);
+       } : decorate, dialogFocus && omitUndefined({ label: this.label(caption), restoreFocus: dialogFocus(anchor) }), binding?.focus);
       binding?.track(dismiss);
     };
     const control = this.action(caption, glyph, open, { disabled: !run });

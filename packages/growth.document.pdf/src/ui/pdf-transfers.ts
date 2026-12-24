@@ -14,7 +14,7 @@ import { showPdfPageImportPreview } from './pdf-page-import-preview.js';
 type Transfers = Pick<PdfReviewTools, 'sourcePages' | 'previewPageImport' | 'importFormData' | 'importAnnotations' | 'flattenFormCopy'>;
 type Version = { id: string; revision: number; astRevision?: number; mode?: 'read' | 'edit' };
 type TransferHost = PdfOutputHost & {
-  readonly document?: Version;
+  readonly document?: Version | undefined;
   officePages(file: OfficeFile, signal: AbortSignal): Promise<{ input: Fields; details: string }>;
   status(signal: AbortSignal): Promise<Version>;
   pageCaption(page: number): string;

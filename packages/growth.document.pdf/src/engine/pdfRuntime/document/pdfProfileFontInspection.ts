@@ -55,7 +55,7 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
         signal?.throwIfAborted();
         const active = new Set<PdfStreamValue>();
         const scannedType3 = new Set<PdfDictValue>();
-        const initial:ScanState = { mode:0, fontName:undefined, font:undefined, fillPattern:undefined, strokePattern:undefined };
+        const initial:ScanState = { mode:0 };
         function inspectCodes(state: ScanState,strings: readonly PdfValue[],stream: PdfStreamValue,operatorIndex: number) {
             const fontDict=object(state.font);
             if (!isPdfDict(fontDict)) { mapping.unresolved=true; return; }
@@ -86,7 +86,7 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
             const name = pdfNameValue(dict?.entries.BaseFont) ?? current.fontName ?? '<default>';
             const key = dict ?? 'missing:' + name;
             const found = references.get(key) ?? {
-                name, ...(isPdfRef(current.font) ? { ref:pdfStructureRefSnapshot(current.font) } : {}),
+                name, ...optionalField('ref', isPdfRef(current.font) ? pdfStructureRefSnapshot(current.font) : undefined),
                 embedded:fontProgram(dict), pages:new Set<number>(),
             };
             found.pages.add(page.pageNumber);
@@ -104,7 +104,8 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
         }
         function scanPattern(pattern: PdfValue|undefined, resources: PdfDictValue, state: ScanState) {
             if (isPdfStream(pattern) && pattern.dict.entries.PatternType === 1) {
-                scan(pattern,formResources(pattern,resources),{ ...state,fillPattern:undefined,strokePattern:undefined });
+                const { fillPattern: _fill, strokePattern: _stroke, ...parent } = state;
+                scan(pattern,formResources(pattern,resources),parent);
             }
         }
         function scan(stream: PdfStreamValue,resources: PdfDictValue,state: ScanState,stack: ScanState[] = []) {

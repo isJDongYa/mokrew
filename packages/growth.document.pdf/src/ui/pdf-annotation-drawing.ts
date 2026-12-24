@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 export type PdfDrawingMode = 'ink' | 'line' | 'arrow' | 'distance' | 'area' | 'perimeter' | 'redaction-area' | 'redaction-move' | 'zoom-area' | 'text-area'
   | 'ocr-area' | 'capture-area' | 'crop-area' | 'widget-area' | 'link-area' | 'annotation-point' | 'annotation-area' | 'annotation-batch' | 'image-point' | 'polygon' | 'cloud';
 type Point = { x: number; y: number; pressure?:number };
@@ -237,7 +237,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
     if (work && work.points.length < 4096 && (!last || Math.hypot(last.x - point.x, last.y - point.y) >= .4)) work.points.push(point);
   }
   const penPressure=(event:PointerEvent)=>event.pointerType==='pen' && event.pressure>0 ? Math.min(1,event.pressure) : undefined;
-  const inkPoint=(point:Point,event:PointerEvent):Point=>work?.mode==='ink' ? {...point,pressure:penPressure(event)} : point;
+  const inkPoint=(point:Point,event:PointerEvent):Point=>work?.mode==='ink' ? omitUndefined({...point,pressure:penPressure(event)}) : point;
   const stop = (event: Event) => { event.preventDefault(); event.stopImmediatePropagation() };
   function nearStart(target:Target,event:MouseEvent): boolean {
     const first=work?.points[0];

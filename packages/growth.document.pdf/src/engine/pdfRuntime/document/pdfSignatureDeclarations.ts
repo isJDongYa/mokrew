@@ -114,8 +114,8 @@ export function pdfSignatureRules(document: PdfDocumentModel, key: string, signa
     return [{ action, fields } as const];
   });
   const usageRights = rights ? {
-    version: pdfNameValue(document.resolve(rights.V)) ?? undefined,
-    message: text(document, rights.Msg),
+    ...optionalField('version', pdfNameValue(document.resolve(rights.V)) ?? undefined),
+    ...optionalField('message', text(document, rights.Msg)),
     permissions: Object.fromEntries(['Document','Form','Annots','Signature','EF'].flatMap(category => {
       const names = items(document, rights[category]).slice(0, 64)
         .map(item => pdfNameValue(document.resolve(item))).filter((item): item is string => typeof item === 'string');

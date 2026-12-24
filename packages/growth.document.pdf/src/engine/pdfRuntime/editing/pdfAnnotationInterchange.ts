@@ -423,7 +423,7 @@ export function exportPdfAnnotations(document: ParsedPdfDocument, selection: Ann
     const rect = pdfNumberArray(get('Rect'));
     if (!isRectangle(rect)) throw new TypeError('PDF annotation has no valid rectangle: ' + entry.id);
     const item: XfdfAnnotation = { subtype, pageNumber: page.pageNumber, rect };
-    for (const [field, key] of textFields) item[field] = decodePdfTextString(get(key));
+    for (const [field, key] of textFields) setOptionalField(item, field, decodePdfTextString(get(key)));
     for (const [field, key] of numberFields) {
       const value = get(key);
       if (typeof value === 'number') item[field] = value;
@@ -432,8 +432,8 @@ export function exportPdfAnnotations(document: ParsedPdfDocument, selection: Ann
       const value = get(key);
       if (typeof value === 'boolean') item[field] = value;
     }
-    for (const [field, key] of nameFields) item[field] = pdfNameValue(get(key)) || undefined;
-    for (const [field, key] of geometryFields) item[field] = pdfNumberArray(get(key)) ?? undefined;
+    for (const [field, key] of nameFields) setOptionalField(item, field, pdfNameValue(get(key)) || undefined);
+    for (const [field, key] of geometryFields) setOptionalField(item, field, pdfNumberArray(get(key)) ?? undefined);
     if (entry.ref) setOptionalField(item, 'name', named.get(refId(entry.ref)) ?? item.name);
     setOptionalField(item, 'color', pdfNumberArray(get('C')) ?? undefined);
     setOptionalField(item, 'interiorColor', pdfNumberArray(get('IC')) ?? undefined);

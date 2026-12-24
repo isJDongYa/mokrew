@@ -126,9 +126,9 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
     const colors=pdfColorFallbacks(diagnostics,page.pageNumber,graphicsState,()=>{
         const op=activeContentNodes?.[activeOperatorIndex];
         const components=op?.operands?.filter((c)=>typeof c==='number'&&Number.isFinite(c)).length;
-        return {nodeId:op?.meta?.nodeId,operator:op?.operator ?? '',operatorIndex:activeOperatorIndex,intent:graphicsState.renderingIntent,
+        return {...optionalField('nodeId', op?.meta?.nodeId),operator:op?.operator ?? '',operatorIndex:activeOperatorIndex,intent:graphicsState.renderingIntent,
             ...(components?{components}:{}),
-            stream:activeContentSource ? [activeContentSource.objectNumber,activeContentSource.generationNumber] : undefined};
+            ...(activeContentSource && { stream: [activeContentSource.objectNumber,activeContentSource.generationNumber] })};
     });
     const host=environmentBonds;
     environmentBonds={...host,requireById:(name: string)=>host?.requireById?.(name),pdfColorHost:host??null,pdfColorFallback:colors.note};
@@ -460,7 +460,7 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
                 appendPdfHitPath(points,{type:'rectangle',x:Math.min(a,c),y:Math.min(b,d),width:Math.abs(c-a),height:Math.abs(d-b)}, IDENTITY_PDF_MATRIX);
                 const clips = pathHit.reserveHit(points.length);
                 if (!clips) return;
-                formHits.push({ ...(document.inspectLayerGeometry ? {layerSources:optionalContent.sources()}:{}),points, matrix:[...matrix], fill:'nonzero', clips,
+                formHits.push({ ...optionalField('layerSources', document.inspectLayerGeometry ? optionalContent.sources() : undefined),points, matrix:[...matrix], fill:'nonzero', clips,
                     source:{ formName:name, formObjectNumber:reference.objectNumber, formGenerationNumber:reference.generationNumber,
                         streamObjectNumber:owner.objectNumber, streamGenerationNumber:owner.generationNumber,
                         streamIndex:activeStreamIndex, operatorIndex:activeOperatorIndex, start:operation.sourceSpan.start,

@@ -82,7 +82,7 @@ function gridStrokes(data:Fields) {
       case 'endPath': clear(); break;
     }
   }
-  const groups:{horizontal:Stroke[];vertical:Stroke[];tiles?:Set<string>}[]=[{horizontal:joined(horizontal),vertical:joined(vertical),tiles:undefined}];
+  const groups:{horizontal:Stroke[];vertical:Stroke[];tiles?:Set<string>}[]=[{horizontal:joined(horizontal),vertical:joined(vertical)}];
   if(tiles.size>=4 && tiles.size<=512) groups.push({horizontal:joined(filledRows),vertical:joined(filledColumns),tiles});
   return groups;
 }

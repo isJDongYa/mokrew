@@ -569,9 +569,9 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         const show=async(asset:WatermarkImage)=>{
           const preview=review?.previewDecoration;
           if (!preview) { await tools.dispatch({...plan,...asset}); return }
-          showPdfDecorationForm(tools,location,specs.map(spec=>({...spec,value:settings[spec.id]})),
+          showPdfDecorationForm(tools,location,specs.map(spec=>omitUndefined({...spec,value:settings[spec.id]})),
             next=>({...command(next),...asset}),preview.inspect,{page:plan.pageNumber,total,signal:preview.signal,automatic:true,
-              watermarkImage:watermark?asset:undefined});
+              ...(watermark && { watermarkImage: asset })});
         };
         if(chosen?.image)return show(chosen.image);
         view.file(caption,anchor,['png','jpeg','jpg'],data=>show({mimeType:data.mime,dataBase64:data.base64}));
@@ -1162,7 +1162,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     ]);
   const shapeCommand=split(tools.primary(addVector),['更多正文形状','More page shapes'],
     (itemAt(vectorFields, 0).options??[]).map(([name,caption])=>({label:tools.label(caption),icon:'shapes',run:()=>{
-      const setup=vectorFields.map(spec=>({...spec,label:tools.label(spec.label),
+      const setup=vectorFields.map(spec=>omitUndefined({...spec,label:tools.label(spec.label),
         value:spec.id==='shape'?name:spec.value,options:spec.options?.map(([value,text])=>({value,label:tools.label(text)}))}));
       tools.app.form(shapeCommand,setup,values=>tools.dispatch(action('addVectorShape',shapeDetails(values))));
     }})));
@@ -1230,7 +1230,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         ]),
       tools.action(['在页上创建链接','Create link on page'],'link',()=>review?.placeLink?.(placement=>{
         const [x,y,right,top]=placement.box;
-        openPdfPlacementForm(tools.app,placement,linkFields().map(spec=>({ ...spec,label:tools.label(spec.label),
+        openPdfPlacementForm(tools.app,placement,linkFields().map(spec=>omitUndefined({ ...spec,label:tools.label(spec.label),
           options:spec.options?.map(([value,label])=>({value,label:tools.label(label)})) })), values=>tools.dispatch({
           operation:'addLinkAnnotation',pageNumber:placement.page,x,y,width:right-x,height:top-y,target:linkTarget(values),
         }));

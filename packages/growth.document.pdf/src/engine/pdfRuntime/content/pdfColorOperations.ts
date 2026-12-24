@@ -1,3 +1,4 @@
+import { setOptionalField } from '@mokrew/contracts/field-values';
 import type { PdfColorContext, PdfColorOperatorContext, PdfPaintingColorSpace, PdfManagedColor, PdfEnvironment } from '../pdfTypes.js';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfShadingPattern } from '../graphics/pdfShadings.js';
@@ -13,7 +14,7 @@ const deviceColorOperators = {
 };
 function setPdfColor(context: PdfColorOperatorContext, isStroke: boolean, color: [number, number, number], managedColor?: PdfManagedColor, ink?: ReturnType<NonNullable<PdfEnvironment['pdfInkProof']>>) {
     context.state[isStroke ? 'strokeColor' : 'fillColor'] = color;
-    context.state[isStroke ? 'strokeManagedColor' : 'fillManagedColor'] = managedColor;
+    setOptionalField(context.state, isStroke ? 'strokeManagedColor' : 'fillManagedColor', managedColor);
     context.renderOps.push({ type: isStroke ? 'setStrokeColor' : 'setFillColor', color, ...(ink?{ink}:{}) });
 }
 function colorContextOf(context: PdfColorOperatorContext) {
@@ -82,7 +83,7 @@ export function applyPdfColorOperator(context: PdfColorOperatorContext, operator
         const colorContext = colorContextOf(context);
         const resolvedColorSpace = resolvePdfPaintingColorSpace(colorContext, context.resources, activeColorSpace);
         if (resolvedColorSpace?.kind === 'Pattern') {
-            context.state[isStroke ? 'strokeManagedColor' : 'fillManagedColor'] = undefined;
+            delete context.state[isStroke ? 'strokeManagedColor' : 'fillManagedColor'];
             if (context.appendPatternCommand?.({ activeColorSpace, isStroke, operands })) {
                 return true;
             }

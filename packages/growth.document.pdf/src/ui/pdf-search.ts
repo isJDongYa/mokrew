@@ -24,10 +24,10 @@ type SearchContext = {
   documentRoot: HTMLElement;
   find: HTMLInputElement;
   lifetime: AbortSignal;
-  readonly document?: { id:string; revision:number; mode:string };
-  readonly signal?: AbortSignal;
+  readonly document?: { id:string; revision:number; mode:string } | undefined;
+  readonly signal?: AbortSignal | undefined;
   readonly snapshot: Fields;
-  readonly reader?: Pick<NonNullable<ReturnType<typeof mountPdfReader>>, 'searchRange' | 'searchMatches' | 'jumpToSearch'>;
+  readonly reader?: Pick<NonNullable<ReturnType<typeof mountPdfReader>>, 'searchRange' | 'searchMatches' | 'jumpToSearch'> | undefined;
   found: (query:string) => void;
   openPage: (page:number) => void;
   read: (fields:Fields, signal?:AbortSignal) => Promise<{document:{id:string; revision:number};content:Fields}>;

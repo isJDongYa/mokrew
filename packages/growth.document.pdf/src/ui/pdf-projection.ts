@@ -198,8 +198,8 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
           operation: 'updateFormField', fieldId: field.id, widgetId: widget.id,
           x: placement.x, y: placement.y, width: placement.width, height: placement.height,
         }),
-        writeFreeText:canAnnotate ? change=>change.operation==='addFreeTextAnnotation'
-          ? tools.addAnnotation(change) : session.apply(change) : undefined,
+        ...(canAnnotate && { writeFreeText: change=>change.operation==='addFreeTextAnnotation'
+          ? tools.addAnnotation(change) : session.apply(change) }),
         moveAnnotation: (pageNumber,annotation,placement) => {
           const geometry={x:placement.x,y:placement.y};
           if (annotation.subtype==='FreeText' && isBox(annotation.rect)) {
@@ -264,8 +264,7 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
           try { await tools.applyEdits(edits); }
           catch (error) { app.act(() => { throw error }); throw error; }
         },
-        cropImage:canModify ? objects.cropImage : undefined,
-        replaceImage:canModify ? objects.replaceImage : undefined,
+        ...(canModify && { cropImage: objects.cropImage, replaceImage: objects.replaceImage }),
         transformImage: (pageNumber,image,placement) => session.apply({operation:'setImagePlacement',pageNumber,
           imageName:image.name,target:image.editTarget,...placement}),
       } : {}),

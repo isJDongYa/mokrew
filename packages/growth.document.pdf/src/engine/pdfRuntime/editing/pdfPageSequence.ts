@@ -207,7 +207,7 @@ export function pdfSiblingPageOrder(model: PdfDocumentModel,tree: PageTree,origi
 export function describePageReferences(model: PdfDocumentModel, page: PdfPageModel, incoming: readonly PdfObjectReference[]=[]) {
     const target=pdfStructureRefKey(page.pageRef);
     if (!target) throw new Error('PDF page does not have an editable indirect object');
-    const matches=(item?: { pageRef?: string; structureDestination?: { pageRef?: string } })=>item?.pageRef===target || item?.structureDestination?.pageRef===target;
+    const matches=(item?: { pageRef?: string; structureDestination?: { pageRef?: string } | undefined })=>item?.pageRef===target || item?.structureDestination?.pageRef===target;
     const references: { kind:string; id?:string; source?:number; label:string }[]=[];
     const named=extractPdfNamedDestinations(model);
     for (const entry of named) if(matches(entry))

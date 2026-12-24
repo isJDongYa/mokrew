@@ -94,8 +94,9 @@ function describeTable(id:string, group:Cell[], objects:Obstacle[],locked:boolea
 export function pdfTableBoundaryReview(ast:Ast,page:unknown,options:Options){
   if(typeof page!=='number'||!Number.isSafeInteger(page)||page<1||page>ast.pages.length)
     throw new Error('请选择要复核的 PDF 表格页。');
+  const { exportText: _exportText, ...review } = options;
   const read=(scope:string)=>{
-    const result=readPdfSemanticAst(ast,{scope,page,limit:100},{...options,exportText:undefined,tableExport:false});
+    const result=readPdfSemanticAst(ast,{scope,page,limit:100},{...review,tableExport:false});
     if(!('items' in result)||!result.complete||result.errors?.length||result.unreadable?.length)
       throw new Error('当前表格或相邻对象未读完，无法完整核对边界。');
     return result;

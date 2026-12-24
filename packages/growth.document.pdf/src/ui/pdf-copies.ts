@@ -12,7 +12,7 @@ import type { PdfOutputHost } from './pdf-output.js';
 import type { mountPdfReader } from './pdf-reader.js';
 
 type CopyHost = PdfOutputHost & {
-  readonly document?: { mode: 'read' | 'edit' };
+  readonly document?: { mode: 'read' | 'edit' } | undefined;
   readonly reader?: ReturnType<typeof mountPdfReader>;
   showReviewAnnotation(annotation: Fields): void;
 };

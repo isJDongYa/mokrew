@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfDecodedImagePixels, PdfImageEncodingContext } from '../pdfTypes.js';
 import type { PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { colorFromPdfPaintingSpace } from '../color/pdfColorspaces.js';
@@ -32,7 +33,7 @@ export function decodePdfImagePixels(context: PdfImageEncodingContext, stream: P
     const matteSpace = colorSpace.kind === 'Indexed' ? (colorSpace).baseSpace : colorSpace;
     const matte = matteSpace && alpha && 'matte' in alpha && alpha.matte?.length === pdfImageComponentCount(matteSpace) ? alpha.matte : null;
     const renderingIntent = nameValue(context.resolve(stream.dict.entries.Intent)) ?? context.colorContext.renderingIntent;
-    const colorContext = { ...context.colorContext, renderingIntent };
+    const colorContext = { ...context.colorContext, ...optionalField('renderingIntent', renderingIntent) };
     const rgba = Buffer.alloc(width * height * 4);
     for (let y = 0; y < height; y += 1) {
         for (let x = 0; x < width; x += 1) {

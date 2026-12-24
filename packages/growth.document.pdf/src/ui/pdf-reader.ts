@@ -2595,7 +2595,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       ...((!grouped && typeof block.text === 'string') && { preview: {text:block.text,
         fontFamily:stringValue(appearance.fontName ?? run?.fontName),fontSize:value(run?.fontSize),
         fontWeight:appearance.bold===true ? 700 : 400,fontStyle:appearance.italic===true ? 'italic' : 'normal',
-        color,opacity:typeof appearance.opacity==='number' ? appearance.opacity : undefined,
+        ...(color !== undefined && { color }), ...(typeof appearance.opacity==='number' && { opacity:appearance.opacity }),
         lineHeight:value(block.lineHeight),
       } }),
       toPaper: (x,y) => onPaper(slot,x,y), fromScreen: (x,y) => pointOnPage(slot,x,y),

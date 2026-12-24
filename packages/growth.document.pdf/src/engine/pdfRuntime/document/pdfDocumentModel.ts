@@ -53,7 +53,7 @@ type DictionaryConflict = NonNullable<ConflictSource['duplicateKeys']>[number] &
 };
 type PageTreeRepair = ReturnType<typeof recoverPdfPageTree>['repairs'][number]['diagnostic'];
 type ModelSeed = Pick<PdfDocumentModel, 'originalBytes' | 'header' | 'xref' | 'trailer' | 'objects' |
-    'objectSources' | 'security' | 'catalog' | 'objectReferences' | 'dictionaryConflicts'> & { sourcePageTreeRepairs?: PageTreeRepair[] };
+    'objectSources' | 'security' | 'catalog' | 'objectReferences' | 'dictionaryConflicts'> & { sourcePageTreeRepairs?: PageTreeRepair[] | undefined };
 
 export class PdfDocumentModel {
     originalBytes: Buffer;

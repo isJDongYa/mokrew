@@ -135,7 +135,7 @@ export function effectiveRole(element: PdfStructureElementSnapshot, globalMap: R
     const path: {role:string;ref?:string;namespace:string}[] = [];
     let issue: 'invalid-namespace-target'|'repeated-namespace'|undefined;
     function result(cycle=false) {
-        return {role,namespace:namespace ?? {name:LEGACY_STRUCTURE_NAMESPACE,standard:'PDF1.7'},
+        return {...(role !== undefined && { role }),namespace:namespace ?? {name:LEGACY_STRUCTURE_NAMESPACE,standard:'PDF1.7'},
             ...(cycle?{cycle:true}:{}),...(cycle||issue?{mappingIssue:cycle?'cycle':issue,mappingPath:path}:{})};
     }
     while (role && used.size < 128) {

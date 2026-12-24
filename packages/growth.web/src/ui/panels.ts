@@ -32,10 +32,10 @@ export interface Panel {
   update?: () => void;
   preserveDockLayout?: () => (() => void) | undefined;
   pendingWordExit?: (() => Promise<'ready'|'draft'|'composing'>) | undefined;
-  preserveCloseSelection?: () => (() => void) | undefined;
+  preserveCloseSelection?: (() => (() => void) | undefined) | undefined;
   saveWordTab?: (asCopy: boolean) => Promise<boolean>;
-  exportWordTabImages?: (tab:Tab) => void;
-  inspectWordTab?: (page: 'properties' | 'history') => void;
+  exportWordTabImages?: ((tab:Tab) => void) | undefined;
+  inspectWordTab?: ((page: 'properties' | 'history') => void) | undefined;
   wordTemplateChoice?: () => MenuAction;
   restoreViewport?: () => void;
   restoreLayoutFocus?: () => void;

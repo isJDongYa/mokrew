@@ -1,4 +1,4 @@
-import { optionalField, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, isList } from '@mokrew/contracts/field-values';
 import type {
   PdfOptionalContentConfigSnapshot, PdfOptionalContentGroupSnapshot,
   PdfOptionalContentMembershipSnapshot, PdfOptionalContentSnapshot,
@@ -10,9 +10,9 @@ import {pdfProcessingStep} from './pdfProcessingSteps.js';
 import { pdfArrayValue, pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfRef, isPdfStream, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureNameArrayOrSingle, pdfStructureOcgRefIds, pdfStructureRefKey, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue, } from './pdfDocumentStructureHelpers.js';
-function compactObject<T extends Record<string, unknown>>(value: T): T | undefined {
+function compactObject<T extends Record<string, unknown>>(value: T) {
     return Object.values(value).some((entry) => (isList(entry) ? entry.length > 0 : typeof entry !== 'undefined'))
-        ? value
+        ? omitUndefined(value)
         : undefined;
 }
 function resolvedDictEntry(document: PdfDocumentModel, dict: PdfDictValue, key: string) {
@@ -50,7 +50,7 @@ function extractOptionalContentUsage(document: PdfDocumentModel, group: PdfDictV
     const pageElement = resolvedDictEntry(document, usage, 'PageElement');
     return compactObject({
         ...optionalField('creatorInfo', creatorInfo ? compactObject({
-            creator: pdfStructureStringValue(creatorInfo.entries.Creator),
+            ...optionalField('creator', pdfStructureStringValue(creatorInfo.entries.Creator)),
             subtype: pdfNameValue(creatorInfo.entries.Subtype) ?? undefined,
         }) : undefined),
         language: language ? compactObject({

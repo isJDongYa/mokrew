@@ -81,7 +81,7 @@ export function pdfModelRenderMode(document:ReaderDocument,value:ReaderObject):M
     const opacity=source.number('O'), crease=source.number('CV');
     return compact({type,...optionalField('edgeColor', usesPdfMember('renderMode','AC',source.get)?rgb('AC'):undefined),...optionalField('faceColor', rgb('FC')),
         ...(opacity!==undefined && opacity>=0 && opacity<=1 ? { opacity: opacity } : {}),
-        crease:crease!==undefined && crease>=0 && crease<=180 ? crease : undefined});
+        ...(crease!==undefined && crease>=0 && crease<=180 ? { crease: crease } : {})});
 }
 
 export function pdfModelMeasures(document:ReaderDocument,value:ReaderObject):ModelMeasure[]|undefined {

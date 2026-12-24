@@ -7,7 +7,7 @@ import type { TableReviewService } from './pdf-table-review.js';
 import { showPdfXlsxConversion } from './pdf-xlsx-conversion.js';
 
 type TableHost = PdfOutputHost & {
-  readonly document?: { mode: 'edit' | 'read' };
+  readonly document?: { mode: 'edit' | 'read' } | undefined;
   apply(edit: Fields): Promise<void>;
   status(signal: AbortSignal): Promise<{ id: string; revision: number; astRevision?: number }>;
 };

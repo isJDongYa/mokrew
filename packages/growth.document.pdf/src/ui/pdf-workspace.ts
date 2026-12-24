@@ -47,7 +47,7 @@ type PdfDocument = {
 };
 type Preview<T> = (fields:Fields, signal?:AbortSignal) => Promise<{document:T; content:Fields}>;
 type WorkspaceHost = Omit<OutputHost, 'document'> & {
-  readonly document?: PdfDocument;
+  readonly document?: PdfDocument | undefined;
   tab: Tab;
   view: OfficeView;
   host: HTMLElement;

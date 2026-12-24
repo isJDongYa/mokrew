@@ -87,7 +87,7 @@ export function tableCells<T extends Item,B extends Block>(layout:Layout,fields:
   const groups=(element:Element)=>['THead','TBody','TFoot'].includes(role(element));
   const pageRef=pageId.replace(/^pdf:page:/u,'');
   for(const table of (layout.elements??[]).filter(e=>role(e)==='Table')) {
-    const rows=byParent(table).flatMap<{row:Element;section?:string}>(e=>groups(e)?byParent(e).map(row=>({row,section:role(e)})):[{row:e,section:undefined}])
+    const rows=byParent(table).flatMap<{row:Element;section?:string}>(e=>groups(e)?byParent(e).map(row=>({row,section:role(e)})):[{row:e}])
       .filter(({row})=>role(row)==='TR');
     const container=ancestor(table,['TH','TD']);
     const nesting=container?{parentCell:container.id,parentTable:ancestor(container,['Table'])?.id}:{};

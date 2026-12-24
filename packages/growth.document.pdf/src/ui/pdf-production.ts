@@ -10,7 +10,7 @@ import { showPdfProcessScreenProof } from './pdf-process-screen-proof.js';
 import { showPdfProfileInspection } from './pdf-profile-inspection.js';
 
 type ProductionHost = PdfOutputHost & {
-  readonly document?: { format: string; mode: 'edit' | 'read'; path?: string };
+  readonly document?: { format: string; mode: 'edit' | 'read'; path?: string } | undefined;
   readonly draftDirty: boolean;
   readonly localFile: boolean;
   scope: Fields & { workspace?: string };
@@ -84,9 +84,11 @@ export function createPdfProduction(host: ProductionHost) {
       batchOutput, finalize, inspectProfile,
       ...(hasProcessScreen() ? { processScreenProof: processScreenProof } : {}),
       ...(records(host.snapshot.outputIntents).some(pdfProofableOutputIntent) ? { outputProof: outputProof } : {}),
-      readThumbnail: canCopy ? (page, signal) => capturePdfSource(host).read({ view: 'page-thumbnail', page }, signal) : undefined,
-      readAlternatePresentation: canCopy ? (presentationId, signal) =>
-        capturePdfSource(host).read({ view: 'alternate-presentation-preview', presentationId }, signal) : undefined,
+      ...(canCopy && {
+        readThumbnail: (page, signal) => capturePdfSource(host).read({ view: 'page-thumbnail', page }, signal),
+        readAlternatePresentation: (presentationId, signal) =>
+          capturePdfSource(host).read({ view: 'alternate-presentation-preview', presentationId }, signal),
+      }),
     } satisfies Partial<PdfReviewTools>;
   }
 
