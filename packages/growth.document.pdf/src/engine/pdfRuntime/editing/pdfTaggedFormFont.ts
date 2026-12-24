@@ -1,4 +1,4 @@
-import {isPdfStream,isPdfDict,type PdfValue} from '@mokrew/document/pdf/syntax/pdfValues';
+import {isPdfStream,isPdfDict,type PdfIndirectObject,type PdfValue} from '@mokrew/document/pdf/syntax/pdfValues';
 import {createHash} from 'node:crypto';
 import {deflateSync} from 'node:zlib';
 import {isDeepStrictEqual} from 'node:util';
@@ -44,7 +44,7 @@ function writeFace(model:PdfDocumentModel,bonds:Bonds|undefined,next:()=>Ref,add
   if(!face.postScriptName || !face.advanceWidth)throw new Error('可访问表单缺少字体名称或字宽。');
   const font=name(face.postScriptName);
   const encoding=name('WinAnsiEncoding');
-  const {unicode}=buildPdfEncodingMaps(new Map(),dict({Encoding:encoding}));
+  const {unicode}=buildPdfEncodingMaps(new Map<string, PdfIndirectObject>(),dict({Encoding:encoding}));
   const codes:string[]=[],widths:number[]=[];
   for (let c=32;c<=255;c++) {
     const char=unicode.get(c);

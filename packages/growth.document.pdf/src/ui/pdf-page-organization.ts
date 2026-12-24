@@ -129,7 +129,7 @@ export function createPdfPageOrganization(host: OrganizationHost, pane: Pane) {
     const total = number(host.snapshot.pageCount);
     return [...pdfPageSelection].filter(page => page >= 1 && page <= total).sort((a, b) => a - b);
   }
-  function pdfPagesExceptSelection(selection:Iterable<number>=pdfPageSelection) {
+  function pdfPagesExceptSelection(selection:Iterable<number, void, void>=pdfPageSelection) {
     const picked=new Set(selection);
     return Array.from({ length: number(host.snapshot.pageCount) }, (_, index) => index + 1).filter(page => !picked.has(page));
   }

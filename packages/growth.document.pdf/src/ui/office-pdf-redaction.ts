@@ -18,7 +18,7 @@ const redactedCopies=new WeakMap<Workbench,Map<string,PdfRedactedCopyProof>>();
 
 export function rememberPdfRedactedCopy(app:Workbench,filename:string,proof:PdfRedactedCopyProof):void {
   let outputs=redactedCopies.get(app);
-  if (!outputs) { outputs=new Map(); redactedCopies.set(app,outputs) }
+  if (!outputs) { outputs=new Map<string, PdfRedactedCopyProof>(); redactedCopies.set(app,outputs) }
   outputs.delete(filename);
   outputs.set(filename,proof);
   if (outputs.size>16) {

@@ -1,7 +1,7 @@
 import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PdfFormScalar, PdfFormValue, PdfFormFieldSnapshot, PdfAnnotationSnapshot, PdfEnvironment } from '../pdfTypes.js';
 import type { ObjectWriter, PendingWriter } from './pdfCatalogWriter.js';
-import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDictValue, PdfIndirectObject, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { taggedFormAppearances } from './pdfTaggedFormFont.js';
 import { encodePdfTextForFont } from './pdfPageTextEditing.js';
@@ -51,7 +51,7 @@ export function pdfAppendedTextOperations(command: import('./pdfPageDecorations.
     const shows = [operation('Tm',matrix),operation('Tj',[encodedText])];
     if (command.boxWidth!==undefined || /[\r\n]/u.test(command.text)) {
         const text=command.text.replace(/\r\n?/gu,'\n').replace(/\t/gu,'    ');
-        const font=createPdfFontDefinition(new Map(),fontName,dict({
+        const font=createPdfFontDefinition(new Map<string, PdfIndirectObject>(),fontName,dict({
             Type:name('Font'), Subtype:name('Type1'), BaseFont:name('Helvetica'), Encoding:name('WinAnsiEncoding'),
         }));
         const width=command.boxWidth ?? 14400, height=command.boxHeight ?? 14400, lineHeight=fontSize*1.2;

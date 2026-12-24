@@ -267,7 +267,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
   const freeText=options.editing && writeFreeText
     ? createPdfFreeTextEditor(viewport,signal,local,error=>app.alert(error),options.draftChanged) : undefined;
   const visible = new Set<Page>();
-  const commentPopups=pdfCommentPopups(app,viewport,signal,options.commentPopups ?? new Map(),Boolean(options.editing),
+  const commentPopups=pdfCommentPopups(app,viewport,signal,options.commentPopups ?? new Map<string, boolean>(),Boolean(options.editing),
     ()=>activeTool()==='annotation');
   const pages = element('div', 'pdf-pages');
   const initial = list(snapshot.pages)[0];
@@ -350,7 +350,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
   function setSearchMatches(matches:Fields[], active:number): void {
     const changed = new Set([...searchPaint.keys()]);
     activeSearch=active;
-    searchPages=new Map();
+    searchPages=new Map<number, { match: Fields; index: number; }[]>();
     for (const [index, match] of matches.entries()) {
       const slot=slots[value(match.page)-1];
       if (!slot) continue;

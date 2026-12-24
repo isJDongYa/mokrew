@@ -1,5 +1,5 @@
 import { isObject } from '@mokrew/contracts/field-values';
-import type { PdfCrossReference, PdfXrefSection, PdfXrefSectionSource } from '../pdfTypes.js';
+import type { PdfCrossReference, PdfXrefEntry, PdfXrefSection, PdfXrefSectionSource } from '../pdfTypes.js';
 import { parseHybridXrefStreamSection, parseXrefSection } from './xref/parser.js';
 import { findLatestXrefMarker, parseClassicXrefSection, pdfOffsetFromValue } from '@mokrew/document/pdf/document/xref/classic';
 import { buildPdfXrefRevisions, mergePdfXrefEntries } from '@mokrew/document/pdf/document/xref/revisions';
@@ -56,7 +56,7 @@ export function parsePdfCrossReference(buffer: Buffer, options: PdfXrefOptions =
             trailer: { kind: 'dict' as const, entries: {} },
             sections: [],
             revisions: [],
-            entries: new Map(),
+            entries: new Map<string, PdfXrefEntry>(),
             repairs: [],
         };
     }

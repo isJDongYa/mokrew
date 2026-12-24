@@ -5,7 +5,7 @@ const CRC32_TABLE = Uint32Array.from({ length: 256 }, (_value, index) => {
     }
     return entry >>> 0;
 });
-export function pdfCrc32(buffers: Iterable<Iterable<number>>) {
+export function pdfCrc32(buffers: Iterable<Iterable<number, void, void>, void, void>) {
     let crc = 0xffffffff;
     for (const buffer of buffers) {
         for (const byte of buffer) {

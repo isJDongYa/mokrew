@@ -94,7 +94,7 @@ export async function inspectPdfSignatures(
   const bytes: Buffer = document.originalBytes;
   const rows: SignatureResult[] = [];
   const nativeEvidence: PdfDssNativeEvidence | undefined = document.catalog.entries.DSS !== undefined && options.includeValidationEvidence !== false
-    ? {certificates: [], crls: [], ocsp: [], timestamps: new Map()} : undefined;
+    ? {certificates: [], crls: [], ocsp: [], timestamps: new Map<string, ContentInfo>()} : undefined;
   const validationStore = options.includeValidationEvidence !== false ? readPdfValidationStore(document, options.signal, nativeEvidence) : undefined;
   const validation = new Map<SignatureResult,{ end: number; signers: ValidationSigners; timestamp?: SignatureResult['timestamp'];
     indexTimestamp?: true; archivePrefix?: number }>();

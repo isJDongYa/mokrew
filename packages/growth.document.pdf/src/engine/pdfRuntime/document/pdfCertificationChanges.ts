@@ -85,7 +85,7 @@ function annotationEntries(document: PdfDocumentModel, raw: unknown): { key: str
 }
 
 function annotationScope(document: PdfDocumentModel, pages: Page[], step: () => void): Witness {
-  const witness: Witness = { pages: new Map(), arrays: new Set(), roots: new Set(), objects: new Set() };
+  const witness: Witness = { pages: new Map<string, number>(), arrays: new Set<string>(), roots: new Set<string>(), objects: new Set<string>() };
   const roots: unknown[] = [];
   for (const page of pages) {
     step();

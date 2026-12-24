@@ -180,7 +180,7 @@ function articleThreads(document: PdfDocumentModel, pages: import('@mokrew/docum
         const threadRef = reference(value);
         const info = pdfStructureResolvedDict(document,thread.entries.I);
         const beads: {ref?:string;pageRef?:string;pageNumber?:number;readingOrder?:number;rect:ReturnType<typeof pdfStructureNormalizedRect>;previousRef?:string;nextRef?:string}[] = [];
-        const seen = new Set();
+        const seen = new Set<string | undefined>();
         let bead = thread.entries.F;
         while (reference(bead) && !seen.has(reference(bead)) && seen.size < 100_000) {
             const ref = reference(bead);

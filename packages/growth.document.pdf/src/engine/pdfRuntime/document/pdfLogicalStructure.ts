@@ -331,7 +331,7 @@ function collectParentTreeEntries(document: PdfDocumentModel, value: PdfValue | 
 }
 function extractParentTree(document: PdfDocumentModel, root: PdfDictValue): PdfParentTreeSnapshot | undefined {
     const entries: PdfParentTreeSnapshot['entries'] = [];
-    collectParentTreeEntries(document, root.entries.ParentTree, entries, new Set());
+    collectParentTreeEntries(document, root.entries.ParentTree, entries, new Set<string>());
     return entries.length > 0 ? { entries } : undefined;
 }
 function extractIdTree(document: PdfDocumentModel, root: PdfDictValue): PdfStructureIdTreeSnapshot | undefined {
@@ -369,7 +369,7 @@ export function extractPdfLogicalStructure(document: PdfDocumentModel): PdfLogic
         topLevelKids: structureKids(document, root),
         elements: [],
     };
-    collectStructureElements(document, root.entries.K, snapshot.elements, new Set(), {
+    collectStructureElements(document, root.entries.K, snapshot.elements, new Set<string>(), {
         parentRef:isPdfRef(document.catalog.entries.StructTreeRoot) ? refSnapshot(document.catalog.entries.StructTreeRoot) : undefined,
         language:pdfStructureStringValue(document.catalog.entries.Lang),
     });

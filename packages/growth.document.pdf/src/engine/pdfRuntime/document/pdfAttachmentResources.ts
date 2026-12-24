@@ -12,7 +12,7 @@ class PdfAttachmentResources {
     bind(tree:object,resource:string):string {
         let ids=this.trees.get(tree);
         if (!ids) {
-            ids={byResource:new Map(),byToken:new Map()};
+            ids={byResource:new Map<string, string>(),byToken:new Map<string, string>()};
             this.trees.set(tree,ids);
         }
         const existing=ids.byResource.get(resource);

@@ -54,7 +54,7 @@ function sameRef(left: PdfValue | undefined, right: PdfValue | undefined) {
 }
 
 function assertOutlineMember(model: PdfDocumentModel, item: ReturnType<typeof editableOutlineItemContext>, rootRef: PdfRefValue) {
-    const visited = new Set();
+    const visited = new Set<string>();
     let current = item.dict;
     while (true) {
         const parentRef = current.entries.Parent;
@@ -69,7 +69,7 @@ function assertOutlineMember(model: PdfDocumentModel, item: ReturnType<typeof ed
 function outlineChildRefs(model: PdfDocumentModel, containerRef: PdfRefValue) {
     const container = modelDict(model, containerRef, 'outline container');
     const children: PdfRefValue[] = [];
-    const visited = new Set();
+    const visited = new Set<string | null>();
     let currentRef = container.entries.First;
     while (isPdfRef(currentRef)) {
         const key = refKey(currentRef);
@@ -155,7 +155,7 @@ export function validatePdfOutlineCommand(model: PdfDocumentModel, command: Outl
         if (sameRef(parent.ref, item.ref)) throw new Error('PDF outline item cannot parent itself');
         if (parent.item) {
             let current = parent.item.dict;
-            const visited = new Set();
+            const visited = new Set<string>();
             while (true) {
                 const parentRef = current.entries.Parent;
                 if (sameRef(parentRef, item.ref)) throw new Error('PDF outline item cannot move below its descendant');
@@ -194,7 +194,7 @@ function pendingChildRefs(context: OutlineWriter, containerRef: PdfRefValue) {
     const container = context.pendingDict(containerRef);
     if (!container) throw new Error('PDF outline container is not an editable indirect dictionary');
     const children: PdfRefValue[] = [];
-    const visited = new Set();
+    const visited = new Set<string | null>();
     let currentRef = container.entries.First;
     while (isPdfRef(currentRef)) {
         const key = refKey(currentRef);
@@ -272,7 +272,7 @@ function attachOutlineItem(context: OutlineWriter, itemRef: PdfRefValue, parentR
 function recomputeOutlineCounts(context: OutlineWriter) {
     const rootRef = context.getRootRef();
     if (!rootRef) return;
-    const visited = new Set();
+    const visited = new Set<string>();
     const visit = (itemRef: PdfRefValue): {visible:number} => {
         const key = refKey(itemRef);
         if (!key || visited.has(key)) throw new Error('PDF outline tree contains a cycle');

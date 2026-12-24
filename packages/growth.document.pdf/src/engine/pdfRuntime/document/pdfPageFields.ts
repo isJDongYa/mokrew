@@ -37,7 +37,7 @@ function templateEntries(model:PdfDocumentModel) {
             if (!ref || !value) continue;
             if (field==='Pages') {
                 pages.add(ref);
-                entries.set(entry.name,new Set());
+                entries.set(entry.name,new Set<string>());
             } else if (type(model.resolve(value.Type))==='Template') {
                 const contents=model.resolve(value.Contents);
                 const parts=Array.isArray(contents)?contents:[value.Contents];

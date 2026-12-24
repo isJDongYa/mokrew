@@ -1,7 +1,7 @@
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfFontDefinition } from '../pdfTypes.js';
-import type { PdfDictValue, PdfIndirectObject, PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDictValue, PdfIndirectObject, PdfRefValue, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createHash } from 'node:crypto';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { pdfFontFileStreamForDescriptor } from './pdfFontDescriptors.js';
@@ -68,7 +68,7 @@ export function createPdfFontDefinition(objects: Map<string, PdfIndirectObject>,
     const type1Font = subtype === 'Type1' || subtype === 'MMType1' ? type1FontForDefinition(objects,fontDict) : null;
     const encodingMaps = fontDict
         ? buildPdfEncodingMaps(objects, fontDict, type1Font?.encoding)
-        : { unicode: new Map(), glyphNames: new Map() };
+        : { unicode: new Map<number, string>(), glyphNames: new Map<number, string>() };
     const hasEmbeddedOutlineFont = Boolean(embeddedTrueTypeFont || embeddedCffFont || type1Font);
     const damaged=slot && !hasEmbeddedOutlineFont && subtype!=='Type3';
     const embeddedFont=damaged?null:declaredFont;
@@ -124,7 +124,7 @@ export function createPdfFontDefinition(objects: Map<string, PdfIndirectObject>,
         cidUnicode,
         type3FontMatrix: subtype === 'Type3' ? type3FontMatrixForDefinition(fontDict) : [0.001, 0, 0, 0.001, 0, 0],
         type3Resources: subtype === 'Type3' ? dictFromValue(dictValue(objects, fontDict, 'Resources')) : null,
-        type3CharProcs: subtype === 'Type3' ? type3CharProcsForDefinition(objects, fontDict) : new Map(),
+        type3CharProcs: subtype === 'Type3' ? type3CharProcsForDefinition(objects, fontDict) : new Map<string, { stream: PdfStreamValue; reference?: PdfRefValue; }>(),
         trueTypeFont,
         cffFont,
         type1Font,

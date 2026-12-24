@@ -2,7 +2,7 @@ import {
     collectPdfNameTree, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue,
 } from './pdfDocumentStructureHelpers.js';
 import { pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { type PdfValue, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfDictValue, type PdfValue, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 
 export function extractPdfWebCapture(document: import('./pdfDocumentModel.js').PdfDocumentModel) {
     const info = pdfStructureResolvedDict(document,document.catalog.entries.SpiderInfo);
@@ -22,7 +22,11 @@ export function extractPdfWebCapture(document: import('./pdfDocumentModel.js').P
         });
         return [{url,chains,retrieved:text(source.entries.TS),expires:text(source.entries.E)}];
     };
-    const sets = new Map();
+    type CaptureSet = {
+        subtype: 'SPS' | 'SIS'; title?: string; contentType?: string; captured?: string;
+        objectCount: number; sources: ReturnType<typeof recordSource>;
+    };
+    const sets = new Map<PdfDictValue, CaptureSet>();
     for (const {value} of collectPdfNameTree(document,names?.entries.URLS).entries) {
         const resolved = get(value);
         for (const item of Array.isArray(resolved) ? resolved : [value]) {

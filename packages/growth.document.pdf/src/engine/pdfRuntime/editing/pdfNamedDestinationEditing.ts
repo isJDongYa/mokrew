@@ -96,7 +96,7 @@ export function collectPdfNamedDestinationReferences(model: PdfDocumentModel, ta
     const references: string[] = [];
     const resolve = (value: PdfValue | undefined) => isPdfRef(value) ? model.objects.get(objectKey(value.objectNumber, value.generationNumber))?.value : value;
     for (const [key, object] of model.objects) {
-        valueReferencesName(resolve, object.value, target, `${key}`, references, new Set());
+        valueReferencesName(resolve, object.value, target, `${key}`, references, new Set<object>());
     }
     return references;
 }

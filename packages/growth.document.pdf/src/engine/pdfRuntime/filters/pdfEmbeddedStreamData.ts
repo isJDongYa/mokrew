@@ -1,5 +1,5 @@
 import type { PdfEnvironment } from '../pdfTypes.js';
-import { isPdfDict, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
+import { isPdfDict, isPdfStream, type PdfIndirectObject } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { decodePdfStreamData } from './pdfFilters.js';
 
@@ -16,7 +16,7 @@ type DecodeOptions = {
 };
 
 const embeddedLimit = 24 * 1024 * 1024;
-const emptyObjects = new Map();
+const emptyObjects = new Map<string, PdfIndirectObject>();
 
 function normalizedDictionary(objects: ObjectTable, dict: import("../pdfTypes.js").PdfFilterDict) {
     const resolve = (value: Parameters<typeof resolvePdfValue>[1]) => resolvePdfValue(objects, value);

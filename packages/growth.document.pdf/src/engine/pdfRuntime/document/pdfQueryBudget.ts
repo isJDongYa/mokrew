@@ -1,4 +1,4 @@
-import { isObject } from '@mokrew/contracts/field-values';
+import { isList, isObject } from '@mokrew/contracts/field-values';
 import { record } from '@mokrew/contracts/schema';
 
 type Data = Record<string, unknown>;
@@ -47,12 +47,12 @@ export function pdfQueryBudget(request:Data, parent?:Signal, snapshot?:object) {
       (key === 'editTarget' || key === 'editTargets' || key === 'blockTarget' || key === 'replacementTarget') ? undefined : value;
     const section = result.section === undefined ? undefined : record(result.section);
     const source = section ?? result;
-    const key = section || Array.isArray(source.items) ? 'items'
-      : result.scope === 'content-stream' && Array.isArray(source.nodes) ? 'nodes'
+    const key = section || isList(source.items) ? 'items'
+      : result.scope === 'content-stream' && isList(source.nodes) ? 'nodes'
       : result.scope === 'compilation' ? 'objects' : result.scope === 'overview' ? 'pages' : undefined;
     const list = key ? source[key] : undefined;
     const offset = Number(request.offset ?? 0);
-    const length = typeof list === 'string' || Array.isArray(list) ? list.length : 0;
+    const length = typeof list === 'string' || isList(list) ? list.length : 0;
     const full = {...result, complete: result.complete ?? (result.nextOffset === undefined),
       ...(key ? {returned:{offset, count:length}} : {})};
     let json = JSON.stringify(full, hide);
@@ -60,7 +60,7 @@ export function pdfQueryBudget(request:Data, parent?:Signal, snapshot?:object) {
     if (Buffer.byteLength(json) > maxBytes) {
       let start = 1, end = length - 1;
       json = '';
-      if (key && (Array.isArray(list) || typeof list === 'string')) {
+      if (key && (isList(list) || typeof list === 'string')) {
         while (start <= end) {
           signal.throwIfAborted();
           const count = Math.floor((start + end) / 2);

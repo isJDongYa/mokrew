@@ -152,7 +152,7 @@ export function createPdfDocumentAst(model: PdfDocumentModel, { documentId, repa
     }),
   });
   lineages.set(ast, { lastRevision: 0 });
-  touchedObjects.set(ast,new Set());
+  touchedObjects.set(ast,new Set<string>());
   return ast;
 }
 
@@ -490,7 +490,7 @@ function fieldDiagnostics(ast: PdfAstState) {
   const issues=catalogFieldDiagnostics(ast);
   for (const observation of restrictedPdfFields(ast.model).values()) issues.push(observation.detail);
   if (ast.fieldRules) issues.push(...validatePdfAstFields(ast,ast.fieldRules));
-  const seen=new Set();
+  const seen=new Set<string>();
   return issues.flatMap(detail=>{
     const id=JSON.stringify(detail);
     if (seen.has(id)) return [];

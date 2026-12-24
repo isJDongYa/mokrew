@@ -115,7 +115,7 @@ function textTargets(ast:PdfAst,ref:PdfRef,options:Options) {
   let allowed:Map<string,import('../pdfTypes.js').PdfTextEditTarget>|undefined;
   return (nodeId:string,operand:number)=>{
     if (!allowed) {
-      allowed=new Map();
+      allowed=new Map<string, import('../pdfTypes.js').PdfTextEditTarget>();
       if (options.readOnly) return undefined;
       const pages=ast.pages.flatMap((entry,index:number)=>{
         const raw=entry.dict.entries.Contents;

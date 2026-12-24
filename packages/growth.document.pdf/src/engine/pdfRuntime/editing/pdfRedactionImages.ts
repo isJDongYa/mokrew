@@ -304,7 +304,7 @@ export function preparePdfImageRedaction(model: PdfDocumentModel, pages: readonl
             const child=model.resolve(source);
             if (child===undefined || entry==='Mask'&&Array.isArray(child) || pdfNameValue(child)==='None') continue;
             if (!isPdfRef(source) || !isPdfStream(child) || child===target || model.objects.get(key(source))?.value!==child) throw formatError();
-            const association:MaskGroup=masks.get(child) ?? { ref:source,kind,group:[], parents:new Set(), sizes:[] };
+            const association:MaskGroup=masks.get(child) ?? { ref:source,kind,group:[], parents:new Set<PdfDictValue>(), sizes:[] };
             if (association.kind!==kind || key(source)!==key(association.ref)) throw formatError();
             association.group.push(...group);
             association.parents.add(target.dict);
@@ -336,7 +336,7 @@ export function preparePdfImageRedaction(model: PdfDocumentModel, pages: readonl
             if (!isPdfRef(variantRef) || !isPdfStream(variant) || variant===target ||
                 pdfNameValue(variant.dict.entries.Subtype)!=='Image' || variant.dict.entries.Alternates!==undefined ||
                 model.objects.get(key(variantRef))?.value!==variant) throw formatError();
-            const association:ImageGroup=alternatives.get(variant) ?? {ref:variantRef,parents:new Set(),group:[]};
+            const association:ImageGroup=alternatives.get(variant) ?? {ref:variantRef,parents:new Set<PdfDictValue>(),group:[]};
             if (key(variantRef)!==key(association.ref)) throw imageOwnershipError();
             if (!association.parents.has(target.dict)) {
                 association.parents.add(target.dict);

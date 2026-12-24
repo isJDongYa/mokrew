@@ -69,7 +69,7 @@ function acroFormDict(document: PdfAnnotationAppearanceDocumentContext): PdfDict
     return pdfDictFromValue(resolvePdfValue(document.objects, document.catalog.entries.AcroForm));
 }
 function inheritedFieldValue(document: PdfAnnotationAppearanceDocumentContext, field: PdfDictValue | null, key: string): PdfValue | undefined {
-    const visited = new Set();
+    const visited = new Set<PdfDictValue>();
     while (field && !visited.has(field)) {
         if (typeof field.entries[key] !== 'undefined') return field.entries[key];
         visited.add(field);

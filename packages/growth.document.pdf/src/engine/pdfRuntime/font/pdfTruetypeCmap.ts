@@ -1,6 +1,6 @@
 import { readPdfInt16, readPdfUInt16, readPdfUInt32, } from './pdfTruetypeReader.js';
 function parseCmapFormat0(subtable: Buffer) {
-    const mapping = new Map();
+    const mapping = new Map<number, number>();
     if (subtable.length < 262) return mapping;
     for (let code = 0; code < 256; code += 1) {
         const glyph = subtable[6 + code];
@@ -9,7 +9,7 @@ function parseCmapFormat0(subtable: Buffer) {
     return mapping;
 }
 function parseCmapFormat6(subtable: Buffer) {
-    const mapping = new Map();
+    const mapping = new Map<number, number>();
     const first = readPdfUInt16(subtable, 6);
     const count = readPdfUInt16(subtable, 8);
     if (first === null || count === null || first + count > 0x10000 || 10 + 2 * count > subtable.length) return mapping;
@@ -86,7 +86,7 @@ function parseCmapFormat12(subtable: Buffer): Map<number, number> {
     return mapping;
 }
 export function parsePdfTrueTypeCmap(data: Buffer): { unicode: Map<number, number>; encoded: Map<number, number> } {
-    const empty = new Map();
+    const empty = new Map<number, number>();
     const tableCount = readPdfUInt16(data, 2);
     if (typeof tableCount !== 'number') {
         return { unicode: empty, encoded: empty };

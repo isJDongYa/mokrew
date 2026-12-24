@@ -91,7 +91,7 @@ function loadQcms(environment: IccEnvironment) {
             if (format === undefined || profile.length < 132 || profile.length > 16*1024*1024) return null;
             let profileTransforms=transforms.get(profile);
             if (!profileTransforms) {
-                profileTransforms=new Map();
+                profileTransforms=new Map<string, number>();
                 transforms.set(profile,profileTransforms);
             }
             const intentNumber = Object.hasOwn(intentNumbers,intent) ? intentNumbers[intent] ?? 1 : 1;

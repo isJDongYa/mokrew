@@ -78,8 +78,8 @@ function closedSectionContours(segments:Vector3[][],signal:AbortSignal) {
         if (!first || !second) continue;
         const a=pointKey(first),b=pointKey(second);
         if (a===b) continue;
-        if (!nodes.has(a)) nodes.set(a,{point:first,links:new Set()});
-        if (!nodes.has(b)) nodes.set(b,{point:second,links:new Set()});
+        if (!nodes.has(a)) nodes.set(a,{point:first,links:new Set<string>()});
+        if (!nodes.has(b)) nodes.set(b,{point:second,links:new Set<string>()});
         nodes.get(a)?.links.add(b);
         nodes.get(b)?.links.add(a);
     }
