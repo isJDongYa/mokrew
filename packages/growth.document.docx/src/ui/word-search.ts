@@ -1,5 +1,5 @@
 import { selectMatch } from '@mokrew/document/ui/document-search';
-import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { element } from '@mokrew/workbench/ui/elements';
@@ -242,7 +242,8 @@ export function createWordSearch(context:WordSearchHost) {
           const rendered = new Map<string, WordFindGroup['paragraphs'][number]>();
           for (const root of context.stream()?.roots(true) ?? [documentRoot]) for (const node of root.querySelectorAll<HTMLElement>('p[data-paragraph]')) {
             if (node.closest('[data-word-repeated-header], .word-page-story, .word-page-notes')) continue;
-            const id = node.dataset.paragraph!;
+            const id = node.dataset.paragraph;
+            if(!id)continue;
             const retained = rendered.get(id);
             if (retained) { retained.nodes.push(node); continue }
             const model = wordNodes.get(id);
@@ -256,7 +257,7 @@ export function createWordSearch(context:WordSearchHost) {
             const paragraph = { id, text: text(model.text), nodes: [node], runs,
               editable: wordEditable() && context.word().trackChanges !== true && isWordTextEditable(list(model.runs)) };
             rendered.set(id, paragraph);
-            groups.at(-1)!.paragraphs.push(paragraph);
+            itemAt(groups,groups.length-1).paragraphs.push(paragraph);
           }
         }
         clearWordSearch();
@@ -276,8 +277,8 @@ export function createWordSearch(context:WordSearchHost) {
         if (selection) {
           const begin = order.get(selection.start.paragraphId), end = order.get(selection.end.paragraphId);
           if (options.selection) matches = matches.filter(hit=>{
-            const a = order.get(hit.first.source.id)!, b = order.get(hit.last.source.id)!;
-            return begin !== undefined && end !== undefined && (a > begin || a === begin && hit.first.offset >= selection.start.offset)
+            const a = order.get(hit.first.source.id), b = order.get(hit.last.source.id);
+            return a !== undefined && b !== undefined && begin !== undefined && end !== undefined && (a > begin || a === begin && hit.first.offset >= selection.start.offset)
               && (b < end || b === end && hit.last.offset <= selection.end.offset);
           });
           if (state && state.direction !== 'all') {

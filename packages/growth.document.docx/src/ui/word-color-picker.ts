@@ -222,8 +222,8 @@ export function wordColorPalette(tools: OfficeTools, word: Fields, value: unknow
         shades.push({color:'#'+hex});
       }
       section(['色调','Hue'],shades,colors);
-      const extra=colors.firstElementChild as HTMLElement;
-      extra.style.gridTemplateColumns='repeat(12,minmax(0,1fr))';
+      const extra=colors.firstElementChild;
+      if(extra instanceof HTMLElement)extra.style.gridTemplateColumns='repeat(12,minmax(0,1fr))';
       actions.append(more);
       if(surface){
         colors.hidden=true;

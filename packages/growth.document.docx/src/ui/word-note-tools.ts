@@ -32,7 +32,7 @@ export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,par
             opt(['sectEnd','节的结尾','End of section'],['docEnd','文档结尾','End of document'])},
         {key:type+'Symbol',title:['符号','Symbol'],value:'',
           options:opt(['','自动编号','Automatic'],...['*','†','‡','§','※','★','①','②','③'].map((m):[string,string,string]=>[m,m,m])),
-          link:d=>({[type+'Mark']:d[type+'Symbol']!})},
+          link:d=>({[type+'Mark']:d[type+'Symbol'] ?? ''})},
         {key:type+'Mark',title:['自定义标记','Custom mark'],value:''},
         flag(type+'Brackets',['添加方括号','Enclose mark in brackets'],false),
         {key:type+'Format',disabled:d=>!!d[type+'Mark'],title:['编号格式','Number format'],value:props.format??defaultWordNoteFormat(type),
@@ -100,7 +100,8 @@ export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,par
         return commands.length?changes(commands):undefined;
       },node=>{node.textContent=tools.label(['脚注','Footnotes'])+' '+foot.length+' · '+tools.label(['尾注','Endnotes'])+' '+end.length},
         undefined,()=>dialog.close());
-      const selector=chooser.querySelector<HTMLSelectElement>('[name=direction]')!;
+      const selector=chooser.querySelector<HTMLSelectElement>('[name=direction]');
+      if (!selector) return;
       for (const option of selector.options) option.disabled=option.value==='footnote'?!foot.length:
         option.value==='endnote'?!end.length:!foot.length||!end.length;
     });
@@ -138,13 +139,14 @@ function wordNoteReferences(pages:HTMLElement[],type:'footnote'|'endnote',
     const here=current.paragraphId===p.dataset.paragraph;
     if(here && wordFragmentStart(p)<=current.offset)before=false;
     for(const marker of p.querySelectorAll<HTMLElement>('[data-word-note-ref]')) {
-      const key=marker.dataset.wordNoteRef!;
+      const key=marker.dataset.wordNoteRef;
+      if(!key || !p.dataset.paragraph || !marker.parentNode) continue;
       if(!includeDuplicates && seen.has(key))continue;
       seen.add(key);
-      const parent=marker.parentNode!;
+      const parent=marker.parentNode;
       const offset=wordSourceOffset(p,{node:parent,offset:Array.from(parent.childNodes).indexOf(marker)});
       const prior=here ? offset<current.offset : before;
-      if(key.startsWith(type+':'))references.push({key,before:prior,offset,paragraphId:p.dataset.paragraph!,marker,page:pages.indexOf(page)+1});
+      if(key.startsWith(type+':'))references.push({key,before:prior,offset,paragraphId:p.dataset.paragraph,marker,page:pages.indexOf(page)+1});
     }
     if(here && wordFragmentStart(p)<=current.offset)before=false;
   }

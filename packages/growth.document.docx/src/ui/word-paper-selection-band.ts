@@ -29,7 +29,7 @@ export function wordPaperSelectionBand(root: HTMLElement, signal: AbortSignal, o
   enabled: () => boolean;
 }): void {
   const document = root.ownerDocument;
-  const view = document.defaultView!;
+  const view = document.defaultView ?? window;
   const paragraphs = 'p[data-word-paper-text]:not(td p, th p, .word-page-story p, .word-text-box p, .word-page-notes p)';
   let drag: { pointer: number; x: number; anchor: PaperLine; paragraph: HTMLElement; moved: boolean; y: number } | undefined;
   let mouse: { pointer: number; paragraph: HTMLElement } | undefined;
@@ -56,11 +56,11 @@ export function wordPaperSelectionBand(root: HTMLElement, signal: AbortSignal, o
     if (!selection || !caret || !paragraph.contains(caret.startContainer)) return;
     selection.setBaseAndExtent(caret.startContainer, caret.startOffset, caret.startContainer, caret.startOffset);
     selection.modify('move', 'backward', 'lineboundary');
-    const start = { node: selection.focusNode!, offset: selection.focusOffset };
+    const start = { node: selection.focusNode, offset: selection.focusOffset };
     selection.modify('move', 'forward', 'lineboundary');
-    const end = { node: selection.focusNode!, offset: selection.focusOffset };
-    if (!paragraph.contains(start.node) || !paragraph.contains(end.node)) return;
-    return { start, end };
+    const end = { node: selection.focusNode, offset: selection.focusOffset };
+    if (!start.node || !end.node || !paragraph.contains(start.node) || !paragraph.contains(end.node)) return;
+    return { start:{node:start.node,offset:start.offset}, end:{node:end.node,offset:end.offset} };
   }
 
   function finish(): void {

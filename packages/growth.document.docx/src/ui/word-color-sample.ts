@@ -1,3 +1,4 @@
+import { wordCanvasContext } from './word-dom.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -8,7 +9,7 @@ export type WordColorSampler = (apply:(hex:string)=>void,release?:()=>void)=>voi
 // uniform fill. Recover the authored RGB only on an opaque paper or paragraph
 // with matching, flat pixels. Keep the actual capture on art and gradients.
 function sampledRgb(canvas:HTMLCanvasElement,x:number,y:number,hit:Element,page:HTMLElement) {
-  const g=canvas.getContext('2d')!;
+  const g=wordCanvasContext(canvas);
   const rgb=[...g.getImageData(x,y,1,1).data.slice(0,3)];
   if(hit!==page && !hit.matches('p[data-paragraph]') || x<1 || y<1 || x+1>=canvas.width || y+1>=canvas.height)return rgb;
   const style=getComputedStyle(hit);
@@ -25,10 +26,12 @@ function sampledRgb(canvas:HTMLCanvasElement,x:number,y:number,hit:Element,page:
 // the renderer, the owner and the intersection before returning any pixels.
 export function sampleWordColor(root:HTMLElement,life:AbortSignal,tools:OfficeTools,valid:()=>boolean,
   apply:(hex:string)=>void,release?:()=>void) {
-  if(life.aborted||!valid()||root.hasAttribute('data-word-clipping')||!window.mokrew?.wordClip){
+  const capture=window.mokrew?.wordClip?.bind(window.mokrew);
+  if(life.aborted||!valid()||root.hasAttribute('data-word-clipping')||!capture){
     release?.();
     return;
   }
+  const clip=capture;
   const handle=new AbortController(),{signal}=handle;
   const stop=()=>handle.abort();
   const tip=element('div','word-color-sample');
@@ -62,7 +65,7 @@ export function sampleWordColor(root:HTMLElement,life:AbortSignal,tools:OfficeTo
     try{
       await new Promise<void>(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())));
       if(signal.aborted||!valid()||!page.isConnected)throw new Error(prompt);
-      image.src='data:image/png;base64,'+await window.mokrew!.wordClip!();
+      image.src='data:image/png;base64,'+await clip();
       await image.decode();
     }finally{
       if(page.dataset.wordClip===rect)delete page.dataset.wordClip;
@@ -70,7 +73,7 @@ export function sampleWordColor(root:HTMLElement,life:AbortSignal,tools:OfficeTo
     }
     const canvas=document.createElement('canvas');
     canvas.width=image.width;canvas.height=image.height;
-    canvas.getContext('2d',{willReadFrequently:true})!.drawImage(image,0,0);
+    wordCanvasContext(canvas, {willReadFrequently:true}).drawImage(image,0,0);
     return canvas;
   }
   function at(e:PointerEvent,commit:boolean){
@@ -91,13 +94,14 @@ export function sampleWordColor(root:HTMLElement,life:AbortSignal,tools:OfficeTo
     if(w<3||h<3){if(commit)stop();return}
     const frame={page,x,y,w,h};
     const last=cache?.frame;
-    if(!last||last.page!==page||last.x!==x||last.y!==y||last.w!==w||last.h!==h)cache={frame,data:read(frame)};
+    if(!cache||!last||last.page!==page||last.x!==x||last.y!==y||last.w!==w||last.h!==h)cache={frame,data:read(frame)};
+    const data=cache.data;
     const request=++version;
     pending=commit;
     const clientX=e.clientX,clientY=e.clientY;
     tools.app.act(async()=>{
       try{
-        const canvas=await cache!.data;
+        const canvas=await data;
         if(signal.aborted||request!==version)return;
         if(!valid()||!page.isConnected){stop();return}
         const pixel=(value:number,size:number)=>Math.max(0,Math.min(size-1,Math.floor(value*size)));

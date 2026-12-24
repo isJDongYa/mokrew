@@ -24,7 +24,7 @@ export async function renderOfficePageImages({ app, projection, resource, signal
       paper.dataset.documentPage=String(index+1);
       tray.append(paper);
       for(const image of paper.querySelectorAll<HTMLImageElement>('img[data-word-page-image]')){
-        try { image.src=await resource(image.dataset.wordPageImage!) }
+        try { if(image.dataset.wordPageImage)image.src=await resource(image.dataset.wordPageImage) }
         catch(error) {
           if(!image.dataset.wordPageImageFallback)throw error;
           image.src=await resource(image.dataset.wordPageImageFallback);

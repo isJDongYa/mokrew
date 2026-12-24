@@ -129,7 +129,7 @@ export function wordRibbonLayout(context: WordEditingContext, wordEditing: Retur
     const layoutTab = paragraphLayout.update(allowed ? {id:owner, word, block, siblings, selected,
       grid:Boolean(grid && grid !== 'default')} : storyEntry && block ? {
       id:owner,word,block,selected:[],grid:Boolean(grid && grid !== 'default'),
-      siblings:[...wordPageStoryParagraphs.keys()].map(id=>wordNodes.get(id)!),
+      siblings:[...wordPageStoryParagraphs.keys()].map(id=>wordNodes.get(id)).filter(node=>node!==undefined),
       storyCommand:{kind:'word.editPageStory',...storyEntry.target,action:'decorate',paragraph:storyEntry.index},
     } : undefined);
     if (layoutTab) tabs.push(layoutTab);

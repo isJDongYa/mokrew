@@ -1,3 +1,4 @@
+import { wordCanvasContext } from './word-dom.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { readAvailability, readOcr } from './word-action-results.js';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
@@ -75,7 +76,7 @@ export function wordImageText(tools:OfficeTools,host:Host){
   const summary=element('span','muted');
   const review=element('div','word-image-text-controls');
   review.append(reset,summary);
-  right.append(field(raw.ariaLabel!,raw),field(edit.ariaLabel!,edit),review);
+  right.append(field(raw.ariaLabel ?? '',raw),field(edit.ariaLabel ?? '',edit),review);
   display.append(left,right);
   const dismiss=button(t('取消','Cancel'),cancel);
   const scan=textButton(t('识别当前图片','Recognize current image'),()=>task(recognize),'scan-line');
@@ -180,18 +181,18 @@ const whole=():Region=>({x:0,y:0,width:image.naturalWidth,height:image.naturalHe
       y:pixel((e.clientY-rect.top)/rect.height,image.naturalHeight)};
   }
   let drag:{x:number;y:number;id:number}|undefined;
-  const rectangle=(e:PointerEvent):Region=>{
-    const p=point(e),a=drag!;
+  const rectangle=(e:PointerEvent,a:{x:number;y:number}):Region=>{
+    const p=point(e);
     return {x:Math.min(a.x,p.x),y:Math.min(a.y,p.y),width:Math.abs(a.x-p.x),height:Math.abs(a.y-p.y)};
   };
   plane.onpointerdown=e=>{
     if(e.button||full.disabled||drag)return;
     e.preventDefault();plane.setPointerCapture(e.pointerId);drag={...point(e),id:e.pointerId};
   };
-  plane.onpointermove=e=>{if(drag?.id===e.pointerId)draw(rectangle(e))};
+  plane.onpointermove=e=>{if(drag?.id===e.pointerId)draw(rectangle(e,drag))};
   plane.onpointerup=e=>{
     if(!current?.region||drag?.id!==e.pointerId)return;
-    const area=rectangle(e);drag=undefined;
+    const area=rectangle(e,drag);drag=undefined;
     if(area.width>=8 && area.height>=8 && !full.disabled)change(current,area);
     else draw(current.region);
   };
@@ -219,7 +220,7 @@ function local(){
     message.textContent=t('正在本机识别…','Recognizing locally…');
     const canvas=element('canvas');
     canvas.width=width;canvas.height=height;
-    const ctx=canvas.getContext('2d')!;
+    const ctx=wordCanvasContext(canvas);
     ctx.fillStyle='#fff';ctx.fillRect(0,0,width,height);
     ctx.drawImage(image,x,y,width,height,0,0,width,height);
     const pngBase64=canvas.toDataURL('image/png').split(',')[1];
@@ -233,13 +234,14 @@ function local(){
     message.textContent=text?hint():t('未识别出文字，请调整区域或手动录入。','No text found. Adjust the region or type the text.');
   }
   function commit(draft:boolean){
-    if(busy||(!draft&&!host.insert))return;
+    const insertText=host.insert;
+    if(busy||(!draft&&!insertText))return;
     applying=true;
     task(async()=>{
       local();
       const text=pages.map(page=>page.edited).join('\n');
       if(draft)await host.create(text);
-      else await host.insert!(text);
+      else if(insertText)await insertText.call(host,text);
       accepted=true;dialog.close();
     });
   }

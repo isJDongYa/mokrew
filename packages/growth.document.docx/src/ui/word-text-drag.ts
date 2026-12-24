@@ -11,7 +11,7 @@ export function mountWordTextDrag<T extends { range: WordPaperRange }>(root: HTM
 }): void {
   const guide = element('div', 'word-text-drop-caret');
   guide.setAttribute('aria-hidden', 'true');
-  const view = root.ownerDocument.defaultView!;
+  const view = root.ownerDocument.defaultView ?? window;
   const mac = view.navigator.platform.startsWith('Mac');
   let gesture: { source: T; start: PointerEvent; pointer: PointerEvent; moved: boolean } | undefined;
   let pressed: PointerEvent | undefined;

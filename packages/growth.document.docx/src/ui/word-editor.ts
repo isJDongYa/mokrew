@@ -57,7 +57,7 @@ import type { Caption } from '@mokrew/workbench/ui/values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import { toolOwnerArgs } from '@mokrew/workbench/workbench';
-import { itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { isList, itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 
 import { wordViewControls, type WordLayout } from './word-view-controls.js';
 type WindowActions = Parameters<typeof createWordWindowCommands>[2];
@@ -174,8 +174,8 @@ export function createWordEditor(shell: WordEditorHost) {
 
   let wordPair: ReturnType<typeof createWordPairedView>;
   const paragraphs: WordParagraphIndex = {
-    wordNodes: new Map(), wordControlParagraphs: new Map(), wordTextBoxParagraphs: new Map(),
-    wordPageStoryParagraphs: new Map(), wordNoteParagraphs: new Map(),
+    wordNodes: new Map<string, Fields>(), wordControlParagraphs: new Map<string, Fields>(), wordTextBoxParagraphs: new Map<string, { drawingId: string; index: number; }>(),
+    wordPageStoryParagraphs: new Map<string, { target: import('./word-page-story.js').WordPageStory; index: number; }>(), wordNoteParagraphs: new Map<string, { noteType: "footnote" | "endnote"; noteId: string; paragraph: number; }>(),
   };
   const { wordNodes, wordControlParagraphs, wordTextBoxParagraphs, wordPageStoryParagraphs, wordNoteParagraphs } = paragraphs;
   let wordStoryEdit: (WordPageStoryEdit & { bodyRange?: WordHistorySelection; bodyScroll: { left: number; top: number } }) | undefined;
@@ -362,7 +362,7 @@ export function createWordEditor(shell: WordEditorHost) {
     view, navigation, properties, workspace, wordPreferenceKey, officeRibbon, syncDisplay, syncRibbon,
     canRestoreWordOutline(id) {
       const ids = obj(shell.snapshot.wordEditHints).restorableBodyOutlines;
-      return !wordSession.inStory && Array.isArray(ids) && ids.includes(id);
+      return !wordSession.inStory && isList(ids) && ids.includes(id);
     },
     get nav() { return wordNav },
     grouping: drawing.grouping,
@@ -377,7 +377,7 @@ export function createWordEditor(shell: WordEditorHost) {
     toggleBox: drawing.toggleBox,
     goto: () => wordSearch.advanced(false, true, true),
     openDocument: files.openLocalWordDocument,
-    importPdf: shell.importPdf && (() => shell.importPdf!((word, viewport) => pagination.renderWordPapers(word, viewport, false, true, true))),
+    importPdf: shell.importPdf && (() => shell.importPdf?.((word, viewport) => pagination.renderWordPapers(word, viewport, false, true, true))),
     fieldSource: shell.fieldSource,
     exportPdf: () => printWordDocument(undefined, 'pdf'),
   });
@@ -456,7 +456,7 @@ export function createWordEditor(shell: WordEditorHost) {
     layout() { syncRibbon(); paragraphLayout.startStory(); },
   });
   wordNav = createWordNavigation({
-    documentName:()=>shell.document!.name, paragraphId:()=>text(wordTarget.paragraph?.id),
+    documentName:()=>shell.document?.name ?? '', paragraphId:()=>text(wordTarget.paragraph?.id),
     app, host, navigation, navContent, documentRoot, savedWord, wordEditable, currentWordRange,
     selectWordCells: (cell, range) => paperSelection.selectWordCells(cell, range),
     edit: (command, range) => applyCommand({ command }, { word: range && { before: range, after: range } }),
@@ -608,7 +608,7 @@ export function createWordEditor(shell: WordEditorHost) {
     mountWebSplit: (viewport,signal) => pagination.mountWebSplit(viewport,signal),
     render: (viewport,other) => pagination.renderWordPapers(other ?? obj(shell.snapshot.word),viewport,other ? true : wordReview.mode === 'markup',true,true),
     async readOther(other,signal) {
-      await shell.panelReady(other.resource!);
+      if(other.resource)await shell.panelReady(other.resource);
       const value = await app.api('document.preview',{
         id:other.resource,workspace:other.workspaceId,...toolOwnerArgs(other),view:'workbench',
       },signal).then(readPreview);

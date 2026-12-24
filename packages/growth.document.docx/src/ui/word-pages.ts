@@ -201,7 +201,7 @@ export function mountWordPages(app: Workbench, viewport: HTMLElement, toolbar: H
       page.style.setProperty('--word-scale-inline', (paintedScale - 1) * paper.width / 2 + 'px');
       page.style.setProperty('--word-scale-block', (paintedScale - 1) * paper.height + 'px');
     }
-    for (const row of spreadRows) if (row.spacer) row.spacer.style.inlineSize = row.spacerWidth! * scale + 'px';
+    for (const row of spreadRows) if (row.spacer && row.spacerWidth !== undefined) row.spacer.style.inlineSize = row.spacerWidth * scale + 'px';
   }), options.signal, {
     controlsClass: 'word-zoom-controls', sliderClass: 'word-zoom-slider',
     label: title('文档缩放滑杆', 'Document zoom slider'), initial: 'natural', maxPercent: 500,
@@ -215,7 +215,7 @@ export function mountWordPages(app: Workbench, viewport: HTMLElement, toolbar: H
       // A caret can be on a later sheet than the one at the top of the viewport.
       const selection=viewport.ownerDocument.getSelection();
       const anchor=selection?.focusNode;
-      const owner=anchor?.nodeType===1?anchor as Element:anchor?.parentElement;
+      const owner=anchor instanceof Element?anchor:anchor?.parentElement;
       const page=owner?.closest<HTMLElement>('.office-page[data-document-page]');
       if (page && stack.contains(page)) current=Number(page.dataset.documentPage);
       setMode(next);

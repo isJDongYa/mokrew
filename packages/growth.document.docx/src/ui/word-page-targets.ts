@@ -50,7 +50,8 @@ export function mountWordPageTargets(context: WordEditingContext, wordEditing: R
   const { typography } = context;
   const bodyParagraphs = new Map<string, HTMLElement[]>();
   for (const node of documentRoot.querySelectorAll<HTMLElement>('[data-paragraph]')) {
-    const id = node.dataset.paragraph!;
+    const id = node.dataset.paragraph;
+    if(!id)continue;
     if (node.closest('.word-page-notes') && !wordNoteParagraphs.has(id)) continue;
     const fragments = bodyParagraphs.get(id) ?? [];
     fragments.push(node);
@@ -68,7 +69,7 @@ export function mountWordPageTargets(context: WordEditingContext, wordEditing: R
       paragraphs:bodyParagraphs,
       compose:()=>{
         const surface=element('div','document-body office-print-measure');
-        documentRoot.parentElement!.append(surface);
+        documentRoot.parentElement?.append(surface);
         const fonts=window.document.fonts;
         const inactive=(typography?.faces??[]).filter(face=>!fonts.has(face));
         try{return layout.compose(surface)}
@@ -207,7 +208,7 @@ export function mountWordPageTargets(context: WordEditingContext, wordEditing: R
     }
     return mark;
   };
-  const navigationRevision = context.document!.revision;
+  const navigationRevision = context.document?.revision;
   layout.nav.mount({
     word, wordPage: context.pagination.page, wordSection: layout.section, signal, editing: editable,
     current: () => context.document?.revision === navigationRevision,

@@ -63,7 +63,7 @@ export function wordChildWindow(app: Workbench, tab: Tab, handlers: WordWindowHa
     if (!selection?.rangeCount || !body.contains(selection.focusNode)) return;
     const range=selection.getRangeAt(0);
     const start=range.startContainer;
-    const block=(start.nodeType===1?start as HTMLElement:start.parentElement)?.closest<HTMLElement>('[data-word-child-editor]');
+    const block=(start instanceof Element?start:start.parentElement)?.closest<HTMLElement>('[data-word-child-editor]');
     if (!block?.dataset.paragraph || !block.contains(range.endContainer)) return;
     const span = childTextSpan(block, range);
     if (span) return { paragraph: block.dataset.paragraph, offset: span.start, length: span.end - span.start };
@@ -76,7 +76,8 @@ export function wordChildWindow(app: Workbench, tab: Tab, handlers: WordWindowHa
     const point=(offset:number):[Node,number]=>{
       const texts=doc.createTreeWalker(p,4);
       while(texts.nextNode()) {
-        const node=texts.currentNode as Text;
+        const node=texts.currentNode;
+        if(!(node instanceof Text))continue;
         if(offset<=node.length)return [node,offset];
         offset-=node.length;
       }
@@ -88,7 +89,8 @@ export function wordChildWindow(app: Workbench, tab: Tab, handlers: WordWindowHa
   function prepareChildText(state:ChildView,signal:AbortSignal) {
     if (state.other) return;
     for(const block of state.body.querySelectorAll<HTMLElement>('p[data-paragraph]')) {
-      const id=block.dataset.paragraph!;
+      const id=block.dataset.paragraph;
+      if(!id)continue;
       let current=handlers.editableText(id);
       // Read-only fallback for a split paragraph or an object-bearing run. A
       // double click there routes to the full editor with its inline handlers.

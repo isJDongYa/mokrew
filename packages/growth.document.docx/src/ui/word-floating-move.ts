@@ -21,7 +21,7 @@ export function mountWordFloatingMove(root: HTMLElement, signal: AbortSignal, op
   commit: (command: Fields) => void;
 }) {
   const doc = root.ownerDocument;
-  const view = doc.defaultView!;
+  const view = doc.defaultView ?? window;
   const offset = (value: number) => `${Math.round(value * 10) / 10} pt`;
   root.addEventListener('pointerdown', event => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || !options.enabled() || !(event.target instanceof Element)

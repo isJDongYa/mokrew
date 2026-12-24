@@ -17,9 +17,9 @@ export type WordReplaceRange = { paragraphId: string; startOffset: number; endOf
 export type WordFindHit = { first: FindEnd; last: FindEnd; story: string; result: string; excerpt: string; replace?: WordReplaceRange };
 
 const paragraphBreak = '\u0000';
-export const decodeWordFindQuery = (value: string) => value.replace(/\^([tpl^])/giu, (_, key: string) => ({
+export const decodeWordFindQuery = (value: string) => value.replace(/\^([tpl^])/giu, (match, key: string) => ({
   p: paragraphBreak, t: '\t', l: '\n', '^': '^',
-})[key.toLowerCase()]!);
+})[key.toLowerCase()] ?? match);
 const matchedWord = (value: string) => /^[\p{L}\p{M}\p{N}_]$/u.test(value);
 const displayMatch = (value: string) => value.replaceAll(paragraphBreak,' ¶ ').replace(/\t/gu,' ⇥ ').replace(/\n/gu,' ↵ ');
 
@@ -195,8 +195,10 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
     query.focus();
     query.dispatchEvent(new Event('input',{bubbles:true}));
   };
-  for (const [key, control] of Object.entries({matchCase,wholeWord,prefix,suffix,exactWidth,skipSpaces,skipPunctuation,wildcard})) {
-    control.checked = Boolean(state.options?.[key as keyof WordFindOptions]);
+  const switches={matchCase,wholeWord,prefix,suffix,exactWidth,skipSpaces,skipPunctuation,wildcard};
+  for (const key of ['matchCase','wholeWord','prefix','suffix','exactWidth','skipSpaces','skipPunctuation','wildcard'] as const) {
+    const control=switches[key];
+    control.checked = Boolean(state.options?.[key]);
   }
   matchFormat.checked = !!state.options?.format && !matchFormat.disabled;
   if (source.compact && !state.options) exactWidth.checked=true;
@@ -276,7 +278,8 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
     replaceTab.setAttribute('aria-pressed',String(replace));
     replacementRow.hidden = !replace;
     const caption = label(replace || source.compact ? ['查找和替换','Find and replace'] : ['高级查找','Advanced find']);
-    bar.querySelector('strong')!.textContent = caption;
+    const title=bar.querySelector('strong');
+    if(title)title.textContent = caption;
     dialog.setAttribute('aria-label',caption);
     const action = label(replace ? ['预览替换范围','Preview replacements'] : ['查找','Find']);
     go.textContent = action;

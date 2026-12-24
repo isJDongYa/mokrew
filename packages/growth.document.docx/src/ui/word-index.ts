@@ -1,3 +1,4 @@
+import { type WordPageMap } from '@mokrew/docx-shared/pagination';
 import { wordIndexInstruction, wordReferenceFieldResult } from '@mokrew/docx-shared/reference-entries';
 import { element } from '@mokrew/workbench/ui/elements';
 import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -9,13 +10,12 @@ export function wordIndexOptions(values:Record<string,string>) {
     rightAlign:!runIn && values.right==='true',columns:Number(values.columns)};
 }
 
-export function wordIndexPreview(tools:OfficeTools,word:Fields,pagination:Fields) {
+export function wordIndexPreview(tools:OfficeTools,word:Fields,pagination:WordPageMap | undefined) {
   const fields=records(word.fields).filter(f=>f.sourcePartPath===word.documentPart&&!f.hiddenByParent)
     .filter(f=>object(f.referenceEntry).kind==='index');
   const bookmarks=records(word.bookmarks).map(b=>({name:stringValue(b.name),startParagraphId:stringValue(b.startParagraphId),
     endParagraphId:stringValue(b.endParagraphId)||undefined}));
-  type Locations=Parameters<typeof wordReferenceFieldResult>[1]['pages'];
-  const pages=object(pagination.paragraphs) as Locations,fieldPages=object(pagination.fields) as Locations;
+  const pages=pagination?.paragraphs ?? {},fieldPages=pagination?.fields ?? {};
   const node=element('div','word-index-preview');
   node.setAttribute('aria-label',tools.label(['索引预览','Index preview']));
   node.setAttribute('role','status');

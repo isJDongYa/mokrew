@@ -107,7 +107,7 @@ export function wordCaptionDialog(tools:OfficeTools,anchor:HTMLElement,word:Fiel
         else if (!/\\c\b/iu.test(field)) count++;
       }
     }
-    node.textContent=(d.omitLabel==='true'?'':actual(d)+(d.omitSpace==='true'?'':' '))+sequenceLabel(count+1,d.format!)
+    node.textContent=(d.omitLabel==='true'?'':actual(d)+(d.omitSpace==='true'?'':' '))+sequenceLabel(count+1,d.format ?? 'decimal')
       +(d.text?.trim()?' — '+d.text.trim():'');
   },undefined,d=>{
     // Label management is a local preference, separate from the document's SEQ fields.
@@ -117,8 +117,10 @@ export function wordCaptionDialog(tools:OfficeTools,anchor:HTMLElement,word:Fiel
     removed.delete(normalize(name));
     try {localStorage.setItem(key,JSON.stringify({labels:[...custom],removed:[...removed]}))} catch { /* local storage unavailable */ }
   });
-  const select=dialog.querySelector<HTMLSelectElement>('select[name=label]')!;
-  const format=dialog.querySelector<HTMLSelectElement>('select[name=format]')!;
+  const select=dialog.querySelector<HTMLSelectElement>('select[name=label]');
+  if (!select) return;
+  const format=dialog.querySelector<HTMLSelectElement>('select[name=format]');
+  if (!format) return;
   const set=(field:HTMLSelectElement,value:string)=>{
     field.value=value;
     field.dispatchEvent(new Event('change',{bubbles:true}));
@@ -127,7 +129,7 @@ export function wordCaptionDialog(tools:OfficeTools,anchor:HTMLElement,word:Fiel
     openWordSettings(tools,add,['新建标签','New label'],[{name:['标签','Label'],fields:[
       {key:'name',title:['标签名称','Label name'],required:true},
     ]}],draft=>{
-      const name=draft.name!.trim();
+      const name=(draft.name ?? '').trim();
       if(!valid(name))throw invalid();
       if([...select.options].some(option=>normalize(option.value)===normalize(name)))
         throw new Error(tools.label(['该标签已存在。','This label already exists.']));
@@ -153,10 +155,10 @@ export function wordCaptionDialog(tools:OfficeTools,anchor:HTMLElement,word:Fiel
   const numbering=button(tools.label(['编号…','Numbering…']),()=>{
     openWordSettings(tools,numbering,['题注编号','Caption numbering'],[{name:['编号','Numbering'],fields:[
       {key:'numberStyle',title:['格式','Format'],value:format.value,options:numbers},
-    ]}],draft=>{set(format,draft.numberStyle!);return undefined},
-    (node,draft)=>{node.textContent=[1,2,3].map(n=>sequenceLabel(n,draft.numberStyle!)).join(', ')});
+    ]}],draft=>{set(format,draft.numberStyle ?? 'decimal');return undefined},
+    (node,draft)=>{node.textContent=[1,2,3].map(n=>sequenceLabel(n,draft.numberStyle ?? 'decimal')).join(', ')});
   });
-  dialog.querySelector('.word-settings-footer')!.prepend(add,remove,numbering);
+  dialog.querySelector('.word-settings-footer')?.prepend(add,remove,numbering);
 }
 
 function pageLabel(pane:Element|null,id:string) {
@@ -199,14 +201,14 @@ export function wordContentsDialog(tools:OfficeTools,anchor:HTMLElement,word:Fie
         disabled:v=>v.pages!=='true'||v.right!=='true'},
       flag('links',['使用超链接','Use hyperlinks'],options.hyperlinks!==false),
     ],options:useFigureOptions?{name:['选项…','Options…'],title:['图表目录选项','Table of figures options'],footer:true,fields:[
-      {...flag('fromStyle',['样式','Style'],!!options.styleOnly),link:d=>d.fromStyle==='true'?{fromEntry:'false'}:{} as Values},
-      {key:'figureStyle',title:['题注样式','Caption style'],options:styles.map(s=>[stringValue(s.id),labelOf(stringValue(s.name??s.id))] as OfficeOption),
+      {...flag('fromStyle',['样式','Style'],!!options.styleOnly),link:(d):Values=>d.fromStyle==='true'?{fromEntry:'false'}:{}},
+      {key:'figureStyle',title:['题注样式','Caption style'],options:styles.map(s=>[stringValue(s.id),labelOf(stringValue(s.name??s.id))]),
         value:styles.find(s=>mappings.some(m=>m.name===s.name)||s.id==='Caption')?.id??styles[0]?.id,disabled:d=>d.fromStyle!=='true'},
-      {...flag('fromEntry',['目录项域','Table entry fields'],!!options.entryId),link:d=>d.fromEntry==='true'?{fromStyle:'false'}:{} as Values},
+      {...flag('fromEntry',['目录项域','Table entry fields'],!!options.entryId),link:(d):Values=>d.fromEntry==='true'?{fromStyle:'false'}:{}},
       {key:'entryId',title:['标识符','Identifier'],value:options.entryId??'A',disabled:d=>d.fromEntry!=='true',
-        options:[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(v=>[v,labelOf(v)] as OfficeOption)},
+        options:[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(v=>[v,labelOf(v)])},
     ]}:undefined},
-    ...useFigureOptions?[]:[{name:['样式映射','Style mapping'] as Caption,fields:styles.map(style=>({key:'style-'+style.id,title:labelOf(stringValue(style.name??style.id)),
+    ...useFigureOptions?[]:[{name:['样式映射','Style mapping'] as const,fields:styles.map(style=>({key:'style-'+style.id,title:labelOf(stringValue(style.name??style.id)),
       value:mappings.find(item=>item.name===(style.name??style.id))?.level??'',options:styleLevels,disabled:(v:Values)=>!!v.caption}))}],
   ],values=>settle({...(table?{kind:'word.updateHeadingContents',tableId:table.id,scope:'all'}:
     {kind:'word.insertHeadingContents',afterParagraphId:paragraphId,...insertion}),depth:Number(values.depth),contentsOptions:settings(values)}),(preview,values)=>{
@@ -399,18 +401,21 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
     add({kind:'bookmark',id,bookmark:name,title:name+(excerpt?' · '+excerpt.slice(0,60):''),text:excerpt,bookmarkText});
   }
   const selected=(v:Values)=>entries.find(e=>v.target===e.key&&e.kind===v.kind);
-  const numberSwitch=(mode:string)=>mode==='number'?'n':mode==='fullNumber'?'w':mode==='relativeNumber'?'r':undefined;
-  const result=(e:Candidate,mode:string)=>mode==='labelNumber' || mode==='description' ? e[mode] : mode==='captionNumber'?e.sequence:mode==='page'?pageLabel(pane,e.id) : mode==='relative'
+  const numberSwitch=(mode?:string)=>mode==='number'?'n':mode==='fullNumber'?'w':mode==='relativeNumber'?'r':undefined;
+  const result=(e:Candidate,mode='text')=>{
+    const numbering=numberSwitch(mode);
+    return mode==='labelNumber' || mode==='description' ? e[mode] : mode==='captionNumber'?e.sequence:mode==='page'?pageLabel(pane,e.id) : mode==='relative'
     ? position(e.id)<position(paragraphId)?tools.label(['上方','above']):tools.label(['下方','below'])
-    :numberSwitch(mode)?referenceNumber(sources.get(e.id),sources.get(paragraphId),numberSwitch(mode)!):mode==='note'?e.note:e.bookmarkText?.()??e.text;
+    :numbering?referenceNumber(sources.get(e.id),sources.get(paragraphId),numbering):mode==='note'?e.note:e.bookmarkText?.()??e.text;
+  };
   openWordSettings(tools,anchor,['交叉引用','Cross-reference'],[{name:['引用目标','Reference target'],submitName:['插入','Insert'],fields:[
     {key:'kind',title:['引用类型','Reference type'],options:kinds,value:'list',link:v=>({
-      target:entries.find(e=>e.kind===v.kind)?.key??'',mode:v.kind==='list'?'page':['footnote','endnote'].includes(v.kind!)?'note':'text',
+      target:entries.find(e=>e.kind===v.kind)?.key??'',mode:v.kind==='list'?'page':['footnote','endnote'].includes(v.kind ?? '')?'note':'text',
     })},
     {key:'target',title:['引用目标','Reference target'],required:true,choices:v=>[['',['请选择','Select an item']],
       ...entries.filter(e=>e.kind===v.kind).map((e):OfficeOption=>[e.key,labelOf(e.title)])]},
     {key:'mode',title:['引用内容','Insert reference to'],value:'page',choices:v=>[
-      ...(['footnote','endnote'].includes(v.kind!)?opt(['note',v.kind==='footnote'?'脚注编号':'尾注编号','Note number']):
+      ...(['footnote','endnote'].includes(v.kind ?? '')?opt(['note',v.kind==='footnote'?'脚注编号':'尾注编号','Note number']):
         opt(['text',v.kind==='heading'?'标题文字':v.kind==='bookmark'?'书签文字':selected(v)?.captionFieldId || v.kind==='caption'?'整项题注':'段落文字','Text'])),
       ...(selected(v)?.sequence?opt(['captionNumber','仅题注编号','Caption number only']):[]),
       ...(selected(v)?.labelNumber?opt(['labelNumber','仅标签和编号','Only label and number']):[]),
@@ -422,21 +427,21 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
   ]}],v=>{
     const entry=selected(v);
     if (!entry) return;
-    if (entry.captionFieldId && ['captionNumber','text','labelNumber','description'].includes(v.mode!)) {
+    if (entry.captionFieldId && ['captionNumber','text','labelNumber','description'].includes(v.mode ?? '')) {
       return {kind:'word.insertCaptionReference',paragraphId,offset,captionFieldId:entry.captionFieldId,
         referencePart:v.mode==='captionNumber'?'number':v.mode==='text'?'full':v.mode,hyperlink:v.link==='true'};
     }
     const name=entry.bookmark??'_Ref'+crypto.randomUUID().replaceAll('-','');
-    const source=sources.get(entry.id)!;
+    const source=sources.get(entry.id);
     const command:Fields = {kind:'word.insertField',paragraphId,offset,representation:'simple',
       instruction:(v.mode==='page'?'PAGEREF ':v.mode==='note'?'NOTEREF ':'REF ')+name+
-        (v.mode==='relative'?' \\p':numberSwitch(v.mode!)?' \\'+numberSwitch(v.mode!):'')+(v.link==='true'?' \\h':''),
-      result:result(entry,v.mode!)??''};
+        (v.mode==='relative'?' \\p':numberSwitch(v.mode)?' \\'+numberSwitch(v.mode):'')+(v.link==='true'?' \\h':''),
+      result:result(entry,v.mode)??''};
     return entry.bookmark?command:changes([{kind:'word.insertBookmark',name,startParagraphId:entry.id,startOffset:entry.from??0,
-      endParagraphId:entry.id,endOffset:entry.to??stringValue(source.text).length},command]);
+      endParagraphId:entry.id,endOffset:entry.to??stringValue(source?.text).length},command]);
   },(preview,v)=>{
     const entry=selected(v);
-    preview.textContent=entry ? [entry.title,tools.label(['第 ','Page '])+(pageLabel(pane,entry.id)??'–'),result(entry,v.mode!)].join(' · '):
+    preview.textContent=entry ? [entry.title,tools.label(['第 ','Page '])+(pageLabel(pane,entry.id)??'–'),result(entry,v.mode)].join(' · '):
       tools.label(['选择目标以预览引用内容','Select a target to preview']);
   });
 }

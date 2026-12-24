@@ -1,3 +1,4 @@
+import { isWordGeometry } from './word-geometry-input.js';
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { itemAt, numeric, object, records } from '@mokrew/contracts/field-values';
@@ -14,9 +15,10 @@ const supported = new Set(['moveTo', 'lnTo', 'quadBezTo', 'cubicBezTo']);
 
 export async function mountWordPathPoints(frame: HTMLElement, vector: SVGSVGElement, drawing: Fields, signal: AbortSignal,
   label: (title: Caption) => string, commit: (change: WordPathPoint) => void): Promise<void> {
-  const model = object(drawing.geometryDetail) as DrawingGeometrySource;
+  const model = object(drawing.geometryDetail);
   const view = object(object(drawing.geometryDetail).view);
   const width = numeric(view.width), height = numeric(view.height);
+  if (!isWordGeometry(model)) return;
   const source = model.source;
   if (model.kind !== 'custom' || !source || width <= 0 || height <= 0 || drawing.noEditPoints === true) return;
   const { resolveDrawingShapeGeometry } = await import('@mokrew/document/drawing/shape-geometry-core');

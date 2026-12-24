@@ -1,8 +1,9 @@
+import { choice, flag, list, optional, shape, text } from '@mokrew/contracts/response-checks';
 import { readWordPreference } from './word-values.js';
-import { object as obj, numeric as number } from '@mokrew/contracts/field-values';
+import { object as obj } from '@mokrew/contracts/field-values';
 import type { WordTabPosition } from '@mokrew/growth.web/ui/web';
 import type { WordEditorHost } from './word-editor.js';
-import type { WordHistorySelection } from './word-paper-input.js';
+import type { WordHistorySelection, WordPaperPoint } from './word-paper-input.js';
 import { preserveWordSettings } from './word-settings.js';
 
 type Session = Pick<WordEditorHost, 'app' | 'host' | 'documentRoot' | 'document' | 'disposed' | 'pending'>;
@@ -17,6 +18,22 @@ interface Selection {
   equationChanged(): boolean;
 }
 
+const isOffset = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const paperPoint = shape<WordPaperPoint>({
+  paragraphId: text,
+  offset: isOffset,
+  inlinePicture: optional(shape({ id: text, side: choice('before', 'after') })),
+  fragmentEnd: optional(flag),
+  repeatedOnPage: optional(isOffset),
+});
+const rangeFields = { start: paperPoint, end: paperPoint, backward: optional(flag) };
+const isSelection = shape<WordHistorySelection>({
+  ...rangeFields,
+  additive: optional(flag),
+  collected: optional(list(shape({ ...rangeFields, active: flag }))),
+});
+
 export function wordViewRanges(wordViewSelectionKey: string) {
   function rememberWordRange(revision: number, selection: WordHistorySelection | undefined): void {
     if (selection) localStorage.setItem(wordViewSelectionKey,JSON.stringify({ revision, selection }));
@@ -25,11 +42,7 @@ export function wordViewRanges(wordViewSelectionKey: string) {
   function recoverWordRange(revision: number): WordHistorySelection | undefined {
     try {
       const record = obj(readWordPreference(wordViewSelectionKey));
-      const selection = obj(record.selection);
-      const start = obj(selection.start), end = obj(selection.end);
-      if (record.revision === revision && typeof start.paragraphId === 'string' && typeof end.paragraphId === 'string'
-        && Number.isSafeInteger(start.offset) && Number.isSafeInteger(end.offset)
-        && number(start.offset) >= 0 && number(end.offset) >= 0) return selection as WordHistorySelection;
+      if (record.revision === revision && isSelection(record.selection)) return record.selection;
     } catch { /* Invalid persisted presentation metadata is ignored. */ }
   }
   return { rememberWordRange, recoverWordRange };

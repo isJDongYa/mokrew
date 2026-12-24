@@ -315,7 +315,7 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
   }
   const handles = new Map<Side,HTMLButtonElement>();
   const vals = () => object(state?.block.paragraphFormat);
-  for (const side of Object.keys(labels) as Side[]) {
+  for (const side of ['spaceBefore','spaceAfter','leftIndent','rightIndent','firstLineIndent','hangingIndent'] as const) {
     const vertical = side.startsWith('space');
     const handle = button(label(labels[side]), () => undefined, undefined, 'word-layout-grip');
     handle.replaceChildren();
@@ -417,7 +417,7 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
     const paragraph = anchor();
     // Headers and footers carry their own margin button on the active sheet.
     layer.hidden = !paragraph || (!!state?.storyCommand && !active);
-    if (layer.hidden || !paragraph) return;
+    if (layer.hidden || !paragraph || !state) return;
     const view = root.getBoundingClientRect();
     if (!layer.isConnected) host.append(layer);
     const parent = layer.offsetParent?.getBoundingClientRect() ?? host.getBoundingClientRect();
@@ -428,8 +428,8 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
     const x = box.left-view.left, y = box.top-view.top, right = x+box.width, bottom = y+box.height;
     const mid = x + box.width / 2;
     const scale = box.width / Math.max(1,paragraph.offsetWidth) / .75;
-    const measure = measureParagraph(state!.block,paragraph);
-    const extra = active ? fragmentsOf(state!.id).filter(p=>p!==paragraph && p.getClientRects().length) : [];
+    const measure = measureParagraph(state.block,paragraph);
+    const extra = active ? fragmentsOf(state.id).filter(p=>p!==paragraph && p.getClientRects().length) : [];
     while (otherBands.length>extra.length) otherBands.pop()?.remove();
     for (const [i,node] of extra.entries()) {
       const mark = otherBands[i] ??= element('div','word-paragraph-band');
@@ -463,7 +463,8 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
     locate(grip, Math.max(1, handleX), y);
     if (table?.hasAttribute('data-word-floating-table')) {
       // Text can flow on either side of a floating table. Use the paper margin.
-      const page = table.closest<HTMLElement>('.office-page')!;
+      const page = table.closest<HTMLElement>('.office-page');
+      if (!page) return;
       const rect = page.getBoundingClientRect();
       const factor = rect.width / Math.max(1,page.offsetWidth);
       const left = rect.left - view.left + parseFloat(getComputedStyle(page).paddingLeft)*factor - 28;

@@ -149,7 +149,7 @@ export function mountWordSpelling(root: HTMLElement, signal: AbortSignal, getPar
         const term = pick(block, start, match[0],display.showIgnored);
         if (!term) return [];
         if (!cached.has(term.key) && !pending.has(term.key)) {
-          const batch = words.get(term.locale) ?? new Set();
+          const batch = words.get(term.locale) ?? new Set<string>();
           batch.add(match[0]);
           words.set(term.locale, batch);
         }
@@ -238,7 +238,8 @@ function mountWordGrammar(signal: AbortSignal, getParagraph: (id: string) => Fie
       const paragraphs = pages.flatMap(page => [...page.querySelectorAll<HTMLElement>('p[data-word-paper-text]')]
         .flatMap(node => {
           if (node.closest('.word-page-story, .word-page-notes, [data-word-control-id], .word-text-box')) return [];
-          const id = node.dataset.paragraph!;
+          const id = node.dataset.paragraph;
+          if(!id)return [];
           const data = sample(id);
           if (!data) return [];
           if (!cache.has(data.key)) {
@@ -252,7 +253,7 @@ function mountWordGrammar(signal: AbortSignal, getParagraph: (id: string) => Fie
         const requests = [...group];
         for (let index = 0; index < requests.length; index += 24) {
           const batch = requests.slice(index, index + 24);
-          const pending = check(batch.map(([, value]) => value), locale).catch(() => [] as GrammarIssue[][]);
+          const pending = check(batch.map(([, value]) => value), locale).catch(() => []);
           for (const [index, [id]] of batch.entries()) cache.set(id, pending.then(results => results[index] ?? []));
         }
       }
@@ -262,7 +263,7 @@ function mountWordGrammar(signal: AbortSignal, getParagraph: (id: string) => Fie
         if (cache.size <= 160) break;
         cache.delete(stored);
       }
-      drawn = new Map();
+      drawn = new Map<string, { source: string; issues: GrammarIssue[]; }>();
       highlight.clear();
       for (const { node, id, data, issues } of result) {
         if (!node.isConnected || sample(id)?.key !== data.key || !issues.length) continue;

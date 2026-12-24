@@ -1,3 +1,4 @@
+import { cloneWordElement } from '../../word-dom.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 import { wordFragmentStart, wordSourceOffset } from './word-paragraph-flow.js';
@@ -16,7 +17,8 @@ function tokensFor(paragraph: HTMLElement): Token[] {
     if (node instanceof Text) {
       for (const { segment, index } of words.segment(node.data)) result.push({ end: { node, offset: index + segment.length } });
     } else if (node instanceof HTMLElement && (node.hasAttribute('data-word-inline-length') || node.tagName === 'BR')) {
-      const parent = node.parentNode!;
+      const parent = node.parentNode;
+      if (!parent) return;
       result.push({ end: { node: parent, offset: [...parent.childNodes].indexOf(node) + 1 }, softBreak: node.tagName === 'BR' });
     } else {
       for (const child of node.childNodes) visit(child);
@@ -33,8 +35,8 @@ export function planWordWrappedParagraph(paragraph: HTMLElement, probe: HTMLElem
   if (sources.length === 0) return;
   const tokens = tokensFor(paragraph);
   if (!tokens.length) return;
-  const preview = paragraph.cloneNode(false) as HTMLElement;
-  const scratch = paragraph.cloneNode(false) as HTMLElement;
+  const preview = cloneWordElement(paragraph, HTMLElement);
+  const scratch = cloneWordElement(paragraph, HTMLElement);
   scratch.removeAttribute('data-paragraph');
   scratch.style.width = area.width + 'px';
   const indent=paragraph.style.textIndent;
@@ -132,8 +134,8 @@ export function planWordWrappedParagraph(paragraph: HTMLElement, probe: HTMLElem
         offset = end;
       }
       if (offset === limit && nextBreak !== -1) {
-        if (!row.lastChild) row.append(element('span'));
-        row.lastChild!.appendChild(contents(offset, offset + 1));
+        const last = row.lastChild ?? row.appendChild(element('span'));
+        last.appendChild(contents(offset, offset + 1));
         offset++;
       }
       rows.push({ node: row, end: offset, carriesText: offset > startOffset });
@@ -152,7 +154,7 @@ export function planWordWrappedParagraph(paragraph: HTMLElement, probe: HTMLElem
       while (count > 0 && tailLines(count) < minimum) count--;
       const end = rows[count - 1]?.end ?? 0;
       if (!end || rows.slice(0, count).filter(row => row.carriesText).length < (hasPrevious ? minimum : 1)) return;
-      const piece = preview.cloneNode(false) as HTMLElement;
+      const piece = cloneWordElement(preview, HTMLElement);
       piece.style.marginBottom = '0px';
       piece.dataset.wordContinues = '';
       piece.append(...rows.slice(0, count).map(row => row.node.cloneNode(true)));

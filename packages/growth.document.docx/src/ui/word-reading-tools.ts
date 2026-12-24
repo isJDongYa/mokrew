@@ -1,7 +1,8 @@
+import { cloneWordElement } from './word-dom.js';
 import { literalWordSearch, wordSearchRanges } from '@mokrew/docx-shared/search';
 import { countWordText, hiddenFromWordCount, omittedFromWordCount, wordStatistics, type CountPart } from '@mokrew/docx-shared/word-statistics';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { type Fields, records, stringValue, object } from '@mokrew/contracts/field-values';
+import { itemAt, type Fields, records, stringValue, object } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 export { countWordText, wordStatistics };
@@ -111,7 +112,7 @@ function sourceText(paragraph: HTMLElement): Text[] {
     },
   });
   const nodes: Text[] = [];
-  while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+  while (walker.nextNode()) if (walker.currentNode instanceof Text) nodes.push(walker.currentNode);
   return nodes;
 }
 
@@ -129,16 +130,17 @@ export function findWordText(roots: readonly PageRoot[], query: string, previous
       return { node, start };
     });
     const cursor = waitingForCursor && chunks.find(({ node }) => node === previous?.endContainer);
-    const from = cursor ? cursor.start + previous!.endOffset : 0;
+    const from = cursor && previous ? cursor.start + previous.endOffset : 0;
     if (cursor) waitingForCursor = false;
     let match: { start: number; end: number } | undefined;
     for (const hit of wordSearchRanges(value, expression, {exactWidth:true})) {
       if (hit.start >= from) { match = hit; break }
     }
     if (!match) continue;
-    const start = chunks.findLast(chunk => chunk.start <= match.start)!;
-    const end = chunks.findLast(chunk => chunk.start < match.end)!;
-    const found = { start: start.node, end: end.node, from: match.start - start.start, to: match.end - end.start, source };
+    const start = chunks.findLast(chunk => chunk.start <= match.start);
+    const end = chunks.findLast(chunk => chunk.start < match.end);
+    if (!start || !end) continue;
+      const found = { start: start.node, end: end.node, from: match.start - start.start, to: match.end - end.start, source };
     first ??= found;
     if (!waitingForCursor) return range(found);
   }
@@ -186,7 +188,7 @@ export function plainWordRange(root: HTMLElement, range: Range, purpose?: 'count
 }
 
 function cloneWordThumbnail(source: HTMLElement, content: PageRoot): HTMLElement {
-  const clone = source.cloneNode(false) as HTMLElement;
+  const clone = cloneWordElement(source, HTMLElement);
   clone.removeAttribute('data-document-page');
   clone.removeAttribute('data-word-page-assets');
   clone.style.removeProperty('zoom');
@@ -224,7 +226,7 @@ export function wordReaderThumbnails(papers: readonly HTMLElement[], roots: () =
   function populate(entries: IntersectionObserverEntry[]): void {
     for (const entry of entries) {
       if (!entry.isIntersecting || signal.aborted) continue;
-      const index = Number((entry.target as HTMLElement).dataset.wordReaderThumbnail) - 1;
+      const index = Number(entry.target.getAttribute("data-word-reader-thumbnail")) - 1;
       const frame = frames[index]?.frame;
       const source = papers[index];
       if (!frame || !source || frame.firstElementChild) continue;
@@ -292,7 +294,7 @@ export function wordOutlineFlow(blocks: HTMLElement[], collapsed: Set<string>,
       (active.at(-1)?.body ?? output).append(block);
       continue;
     }
-    while (active.length && active.at(-1)!.level >= level) active.pop();
+    while (active.length && itemAt(active, active.length-1).level >= level) active.pop();
     const group = element('details', 'word-outline-group');
     group.open = !collapsed.has(id);
     group.dataset.wordOutlineHeading = id;

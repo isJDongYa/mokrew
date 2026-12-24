@@ -391,7 +391,8 @@ export function wordRunFormatting(ranges: WordFormatRange[], typingFormat?: Fiel
       if (start === end) {
         const at = Math.max(0, start - from - 1);
         const first = at && /[\uDC00-\uDFFF]/u.test(text[at] ?? '') ? at - 1 : at;
-        sample = text ? String.fromCodePoint(text.codePointAt(first)!) : '';
+        const point = text.codePointAt(first);
+        sample = point === undefined ? '' : String.fromCodePoint(point);
       } else sample = text.slice(Math.max(0, start - from), end - from);
       selected.push(item);
       families.push(wordRangeFamily(item, sample));
@@ -483,6 +484,10 @@ export function wordFontControls(tools: OfficeTools, formatting: ReturnType<type
   previewFont?: (format?: Fields) => void, typography?: OfficeTypography, split=false, moreUnderlines?:(anchor:HTMLElement)=>void,
   sample?:import('./word-color-sample.js').WordColorSampler) {
   const { canFormat, format, formats, patch, pressed, toggle, uniform } = formatting;
+  const submitPatch=(changes:Fields)=>{
+    const command=patch(changes);
+    if(command)tools.app.act(()=>tools.dispatch(command));
+  };
   const mixed = tools.label(['混合', 'Mixed']);
   const valueFor = (key: string) => key === 'fontFamily'
     ? formatting.displayFamily ?? mixed : uniform(key) ? stringValue(format[key]) : mixed;
@@ -503,12 +508,12 @@ export function wordFontControls(tools: OfficeTools, formatting: ReturnType<type
         return east?ref.eastAsiaTheme===group+'EastAsia':ref.asciiTheme===group+'Ascii'&&ref.hAnsiTheme===group+'HAnsi';
       });
       themeFonts.push({name,label:name+' · '+usage+' · '+script,slot:group+(east?'EastAsia':'Latin'),selected,
-        apply:()=>tools.app.act(()=>tools.dispatch(patch({[key]:group})!))});
+        apply:()=>submitPatch({[key]:group})});
     }
   }
   const selection = (label: Caption, key: string, options: readonly OfficeOption[], update: (value: string) => Fields) =>
     wordFontCombo(tools, label, key === 'fontSize' ? 'size' : 'family', valueFor(key), options,
-      canFormat ? (value,face) => tools.app.act(() => tools.dispatch(patch({...update(value),...face})!)) : undefined, holdColorTarget,
+      canFormat ? (value,face) => submitPatch({...update(value),...face}) : undefined, holdColorTarget,
       value => previewFont?.(value ? update(value) : undefined), typography, key==='fontFamily'?themeFonts:undefined);
   const family = selection(['字体', 'Font family'], 'fontFamily',
     [...typefaces, ...records(word.fonts).flatMap(font => {
@@ -542,7 +547,7 @@ export function wordFontControls(tools: OfficeTools, formatting: ReturnType<type
       if (addLine) last.underlineStyle='single';
       else if (uniform('underlineStyle')) last.underlineStyle=stringValue(format.underlineStyle);
       last.underlineColor=underlineColor;
-      tools.app.act(()=>tools.dispatch(patch({underlineColor,...(addLine?{underlineStyle:'single'}:{})})!));
+      submitPatch({underlineColor,...(addLine?{underlineStyle:'single'}:{})});
     },undefined,holdColorTarget,'underline').open(underline);
   }
   const underline:HTMLButtonElement = tools.menu(['下划线样式', 'Underline style'], 'underline', canFormat
@@ -580,7 +585,7 @@ export function wordFontControls(tools: OfficeTools, formatting: ReturnType<type
   const color = wordColorPicker(tools, word, mixedColor ? undefined : format.glyphFill??format.color,
     canFormat ? values => {
       last.color=values;
-      tools.app.act(() => tools.dispatch(patch(values)!));
+      submitPatch(values);
     } : undefined, previewColor, holdColorTarget,split,undefined,format.themeColor,sample);
   if (mixedColor) {
     color.dataset.wordMixedColor = '';

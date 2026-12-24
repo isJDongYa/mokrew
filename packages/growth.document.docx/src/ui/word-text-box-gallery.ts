@@ -84,7 +84,7 @@ function directionFilter(tools:OfficeTools,select:(vertical:boolean)=>void){
   const control=button(tools.label(['文本框方向','Text box orientation']),()=>{
     const menu=element('div','menu word-box-directions');
     menu.setAttribute('role','menu');
-    menu.setAttribute('aria-label',control.ariaLabel!);
+    if(control.ariaLabel)menu.setAttribute('aria-label',control.ariaLabel);
     const options=directions.map((name,index)=>{
       const option=button(tools.label(name),()=>{
         tools.app.popups.close(true);
@@ -135,7 +135,7 @@ export function wordTextBoxGallery(tools:OfficeTools,anchor:HTMLElement,afterPar
     if(!['ArrowDown','ArrowUp','ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
     event.preventDefault();
     const delta=event.key==='ArrowDown'||event.key==='ArrowRight'?1:-1;
-    const index=actions.indexOf(document.activeElement as HTMLButtonElement);
+    const index=actions.findIndex(action=>action===document.activeElement);
     actions[event.key==='Home'?0:event.key==='End'?2:(index+delta+3)%3]?.focus();
   });
   panel.prepend(commands);

@@ -13,8 +13,8 @@ export function wordPaperControls(context: WordEditingContext, ops: {
   const local = (caption: Caption) => officeLabel(app, caption);
   return function mountWordPaperControls(paragraph: HTMLElement, runs: Fields[]): void {
     let current: HTMLElement | undefined;
-    for (const part of [...paragraph.children] as HTMLElement[]) {
-      const id = part.dataset.wordControlRun;
+    for (const part of [...paragraph.children]) {
+      const id = part.getAttribute('data-word-control-run');
       if (!id) { current = undefined; continue }
       const control = list(context.model.contentControls).find(item => item.contentControlId === id);
       if (!control) { current = undefined; continue }
@@ -66,7 +66,7 @@ export function wordPaperControls(context: WordEditingContext, ops: {
           current.title = local(['此内容控件已锁定', 'This content control is locked']);
         }
       }
-      current.append(part);
+      current?.append(part);
     }
   };
 }

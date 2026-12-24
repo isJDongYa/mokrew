@@ -16,7 +16,7 @@ export interface WordTabRow {
 export function openWordTabList(app:Workbench, anchor:HTMLElement, rows:WordTabRow[], restore?:()=>void) {
   const en = app.language === 'en';
   const panel = element('div','menu word-tab-list');
-  panel.setAttribute('aria-label',anchor.getAttribute('aria-label')!);
+  panel.setAttribute('aria-label',anchor.getAttribute('aria-label') ?? '');
   const search = input(en?'Filter by name or location':'按名称或位置筛选','','search');
   const list = element('div','word-tab-rows');
   const empty = element('p','menu-label',en?'No matching tabs':'没有匹配的标签页');

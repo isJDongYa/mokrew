@@ -1,4 +1,4 @@
-import { records } from '@mokrew/contracts/field-values';
+import { object, itemAt, records } from '@mokrew/contracts/field-values';
 import { wordLigatureSettings } from '@mokrew/docx-shared/open-type';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { isGenericOfficeFont, officeFontAvailable, officeFontFamily, readOfficeTypography,
@@ -36,7 +36,8 @@ export function paintWordPunctuation(paragraph:HTMLElement, hang:boolean, trim:b
   const walker=document.createTreeWalker(paragraph,NodeFilter.SHOW_TEXT);
   const sources:Text[]=[];
   while (walker.nextNode()) {
-    const node=walker.currentNode as Text;
+    const node=walker.currentNode;
+    if(!(node instanceof Text))continue;
     if (signs.test(node.data)
       && !node.parentElement?.closest('button,rt,ruby,math,[hidden],[aria-hidden="true"],[data-word-inline-length]')) sources.push(node);
   }
@@ -122,9 +123,11 @@ const eastAsianChinese = /[\u00E0-\u00E1\u00E8-\u00EA\u00EC-\u00ED\u00F2-\u00F3\
 
 function wordFontRole(value: string, run: FontFields, previous: WordFontRole): WordFontRole {
   if (run.complexScript === true || run.rightToLeft === true) return 'complex';
-  const character = String.fromCodePoint(value.codePointAt(0)!);
+  const point = value.codePointAt(0);
+  if (point === undefined) return previous;
+  const character = String.fromCodePoint(point);
   if (/^[\p{Mark}\u200C\u200D]$/u.test(character)) return previous;
-  if (character.codePointAt(0)! < 0x80) return 'ascii';
+  if (point < 0x80) return 'ascii';
   if (complexScripts.test(character)) return 'complex';
   if (eastAsianScripts.test(character)) return 'eastAsia';
   // ISO/IEC 29500-1:2026 §17.18.41 adds a complex-script preference
@@ -163,7 +166,7 @@ export function wordRangeFamily(run: FontFields, text: string) {
 
 export function paintWordRunFonts(span: HTMLElement, run: FontFields, typography?: OfficeTypography): void {
   if (run.openType && typeof run.openType==='object') {
-    const settings=wordLigatureSettings((run.openType as FontFields).ligatures,run.openTypeEnabled===true);
+    const settings=wordLigatureSettings(object(run.openType).ligatures,run.openTypeEnabled===true);
     if (settings) span.style.fontFeatureSettings=settings;
   }
   if (typeof run.kerning==='number') {
@@ -173,7 +176,7 @@ export function paintWordRunFonts(span: HTMLElement, run: FontFields, typography
   const value = span.textContent ?? '';
   const baseFamily = typeof run.fontFamily === 'string' ? run.fontFamily : '';
   const baseLanguage = typeof run.language === 'string' ? run.language : '';
-  const symbol = run.symbol && typeof run.symbol === 'object' ? run.symbol as FontFields : undefined;
+  const symbol = run.symbol && typeof run.symbol === 'object' ? object(run.symbol) : undefined;
   const set = (element: HTMLElement, family: unknown, language: unknown, complex = false) => {
     if (typeof family === 'string' && family) {
       element.style.fontFamily = officeFontFamily(family, typography);
@@ -202,7 +205,8 @@ export function paintWordRunFonts(span: HTMLElement, run: FontFields, typography
   let previous: WordFontRole = 'ascii';
   for (const { segment } of graphemes.segment(value)) {
     const role = wordFontRole(segment, run, previous);
-    if (groups.at(-1)?.role === role) groups.at(-1)!.text += segment;
+    const last = groups.at(-1);
+    if (last?.role === role) last.text += segment;
     else groups.push({ text: segment, role });
     previous = role;
   }
@@ -211,9 +215,9 @@ export function paintWordRunFonts(span: HTMLElement, run: FontFields, typography
     language: (group.role === 'complex' ? run.bidiLanguage : group.role === 'eastAsia' ? run.eastAsiaLanguage : undefined) ?? baseLanguage,
   }));
   if (selected.length === 1) {
-    const [selection] = selected;
-    span.dataset.wordFontRole=selection!.role;
-    set(span, selection!.family, selection!.language, selection!.role === 'complex');
+    const selection = itemAt(selected, 0);
+    span.dataset.wordFontRole=selection.role;
+    set(span, selection.family, selection.language, selection.role === 'complex');
   } else if (selected.some(group => group.family !== baseFamily || group.language !== baseLanguage || group.role === 'complex')) {
     span.replaceChildren(...selected.map(group => {
       const segment = span.ownerDocument.createElement('span');
@@ -245,7 +249,7 @@ export function wordTableIdeographicLine(run:FontFields,typography?:OfficeTypogr
   const name=run.eastAsiaFont.toLowerCase();
   if ((name!=='arial unicode ms' && name!=='pingfang sc') || typography.embedded.has(name)) return;
   let metrics=tableLineMetrics.get(typography);
-  if (!metrics) tableLineMetrics.set(typography,metrics=new Map());
+  if (!metrics) tableLineMetrics.set(typography,metrics=new Map<string, number>());
   let height=metrics.get(name);
   if (height===undefined) {
     if (!officeFontAvailable(name,typography.availability)) return;

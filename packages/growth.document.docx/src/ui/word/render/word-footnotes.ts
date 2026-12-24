@@ -1,3 +1,4 @@
+import { cloneWordElement } from '../../word-dom.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { wordFragmentEnd } from './word-paragraph-flow.js';
 
@@ -10,16 +11,19 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 // the initial tab and formatting of the first visible grapheme. An indivisible
 // first block needs its entire height before the reference can land here.
 export function measureWordFootnoteStart(entry: HTMLElement, measure: Measure): number {
-  const content = entry.querySelector<HTMLElement>('.word-note-content')!;
+  const content = entry.querySelector<HTMLElement>('.word-note-content');
+  const label = entry.firstElementChild;
+  if (!content || !label) return measure(entry);
   const first = content.firstElementChild;
   if (!(first instanceof HTMLElement)) return measure(entry);
-  const part = entry.cloneNode(false) as HTMLElement;
-  const body = content.cloneNode(false) as HTMLElement;
-  part.append(entry.firstElementChild!.cloneNode(true), body);
+  const part = cloneWordElement(entry, HTMLElement);
+  const body = cloneWordElement(content, HTMLElement);
+  part.append(label.cloneNode(true), body);
   if (first.tagName === 'P' && !first.querySelector(atomicContent)) {
     const walker = document.createTreeWalker(first, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
-      const node = walker.currentNode as Text;
+      const node = walker.currentNode;
+      if(!(node instanceof Text))continue;
       const segment = graphemes.segment(node.data).containing(node.data.search(/\S/u));
       if (!segment) continue;
       const end = segment.index + segment.segment.length;
@@ -27,7 +31,7 @@ export function measureWordFootnoteStart(entry: HTMLElement, measure: Measure): 
       const range = document.createRange();
       range.selectNodeContents(first);
       range.setEnd(node, end);
-      const prefix = first.cloneNode(false) as HTMLElement;
+      const prefix = cloneWordElement(first, HTMLElement);
       prefix.style.marginBottom = '0';
       prefix.append(range.cloneContents());
       body.append(prefix);
@@ -41,16 +45,17 @@ export function measureWordFootnoteStart(entry: HTMLElement, measure: Measure): 
 export function fitWordFootnote(entry: HTMLElement, room: number, measure: Measure): Split {
   const height = measure(entry);
   if (height <= room + .25) return { part: entry, height };
-  const source = entry.querySelector<HTMLElement>('.word-note-content')!;
-  const label = entry.firstElementChild!;
-  const part = entry.cloneNode(false) as HTMLElement;
-  const content = source.cloneNode(false) as HTMLElement;
+  const source = entry.querySelector<HTMLElement>('.word-note-content');
+  const label = entry.firstElementChild;
+  if (!source || !label) return {};
+  const part = cloneWordElement(entry, HTMLElement);
+  const content = cloneWordElement(source, HTMLElement);
   part.append(label.cloneNode(true), content);
-  for (const block of [...source.children] as HTMLElement[]) {
+  for (const block of [...source.children]) {
     content.append(block);
     if (measure(part) <= room + .25) continue;
     source.prepend(block);
-    if (block.tagName === 'P') {
+    if (block instanceof HTMLElement && block.tagName === 'P') {
       const pieces = splitNoteParagraph(block, content, () => measure(part) <= room + .25);
       if (pieces) {
         const [first, rest] = pieces;
@@ -71,13 +76,14 @@ function splitNoteParagraph(paragraph: HTMLElement, destination: HTMLElement, fi
   const points: { node: Text; offset: number }[] = [];
   const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
-    const node = walker.currentNode as Text;
+    const node = walker.currentNode;
+    if(!(node instanceof Text))continue;
     for (const { index, segment } of graphemes.segment(node.data)) points.push({ node, offset: index + segment.length });
   }
   points.pop();
   if (!points.length) return;
   const range = document.createRange();
-  const prefix = paragraph.cloneNode(false) as HTMLElement;
+  const prefix = cloneWordElement(paragraph, HTMLElement);
   prefix.style.marginBottom = '0';
   destination.append(prefix);
   function draw(count: number): void {
@@ -107,7 +113,7 @@ function splitNoteParagraph(paragraph: HTMLElement, destination: HTMLElement, fi
   const { node, offset: start } = itemAt(points, low - 1);
   range.selectNodeContents(paragraph);
   range.setStart(node, start);
-  const tail = paragraph.cloneNode(false) as HTMLElement;
+  const tail = cloneWordElement(paragraph, HTMLElement);
   tail.dataset.wordFragmentStart = String(wordFragmentEnd(prefix));
   prefix.dataset.wordContinues = '';
   tail.removeAttribute('id');
@@ -119,7 +125,8 @@ function splitNoteParagraph(paragraph: HTMLElement, destination: HTMLElement, fi
 }
 
 export function markWordFootnoteContinuation(entry:HTMLElement):void {
-  const label = entry.firstElementChild!;
+  const label = entry.firstElementChild;
+  if (!label) return;
   const continuation = document.createElement('span');
   continuation.className = 'word-note-back';
   continuation.textContent = label.textContent;

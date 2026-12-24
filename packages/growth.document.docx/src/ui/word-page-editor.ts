@@ -1,5 +1,5 @@
 import { pageStoryParagraphId } from './word-paragraphs.js';
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -214,7 +214,7 @@ export function createWordPageEditor(context:WordStoryHost) {
     const inherited = linked ? local(['与上一节相同', 'Same as previous']) : '';
     const linkedSections = story?.partPath && sections.flatMap((owner,i) =>
       list(owner[target.story === 'header' ? 'headers' : 'footers']).some(s=>s.partPath===story.partPath) ? [i+1] : []);
-    const sharing = Array.isArray(linkedSections) && linkedSections.length>1
+    const sharing = isList(linkedSections) && linkedSections.length>1
       ? local(['将同步修改第 '+linkedSections.join('、')+' 节', 'Edits apply to sections '+linkedSections.join(', ')]) : '';
     const label = element('span', 'word-story-editor-label', [name, sectionName, variant, inherited, sharing].filter(Boolean).join(' · '));
     label.contentEditable = 'false';
@@ -339,7 +339,10 @@ export function createWordPageEditor(context:WordStoryHost) {
         controls.style.top=top+'px';
       };
       region.addEventListener('pointerdown',event=>{
-        if (event.target instanceof Element && !controls.contains(event.target)) show(fields.indexOf(event.target.closest<HTMLElement>('[data-word-page-field="PAGE"]')!));
+        if (event.target instanceof Element && !controls.contains(event.target)) {
+      const field=event.target.closest<HTMLElement>('[data-word-page-field="PAGE"]');
+      show(field ? fields.indexOf(field) : -1);
+    }
       });
       if (editing.field !== undefined) show(editing.field);
     }

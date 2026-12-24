@@ -9,13 +9,14 @@ import { visibleLines } from './word/render/word-page-margins.js';
 type Point = { id:string; offset:number; page:number; comment?:string };
 export type WordLocation = Point & {name:string;comment?:string};
 function destinations(word:Fields,pages:HTMLElement[],current:Point) {
-  const items:Record<string,WordLocation[]>={page:[],section:[],bookmark:[],comment:[],footnote:[],endnote:[]};
+  const pagePoints:WordLocation[]=[], bookmarks:WordLocation[]=[], comments:WordLocation[]=[];
+  const items:Record<string,WordLocation[]>={page:pagePoints,section:[],bookmark:bookmarks,comment:comments,footnote:[],endnote:[]};
   const positions=new Map<string,WordLocation[]>();
   const position=(id:string,offset:number)=>positions.get(id)?.findLast(point=>point.offset<=offset);
   const paragraphs:HTMLElement[]=[];
   const add=(kind:string,id:string,offset=0,name='',comment?:string)=>{
     const p=position(id,offset);
-    if (p) items[kind]!.push({...p,offset,name:name||p.name,comment});
+    if (p) (items[kind] ??= []).push({...p,offset,name:name||p.name,comment});
   };
   for(const [i,page] of pages.entries()) {
     const lines=[...page.querySelectorAll<HTMLElement>('p[data-paragraph]')].filter(p=>
@@ -26,16 +27,18 @@ function destinations(word:Fields,pages:HTMLElement[],current:Point) {
     const landing = lines.find(p=>p.dataset.wordHardBreakOrdinal===undefined ||
       p.textContent || p.querySelector('img,[data-word-graphic],[data-word-equation-ordinal]')) ?? lines[0];
     for (const p of lines) {
-      const id=p.dataset.paragraph!;
+      const id=p.dataset.paragraph;
+      if (!id) continue;
       const point={id,offset:wordFragmentStart(p),page:i+1,name:p.textContent?.slice(0,42)||String(i+1)};
       const fragments=positions.get(id);
       if(fragments) fragments.push(point); else positions.set(id,[point]);
-      if(p===landing) items.page!.push(point);
+      if(p===landing) pagePoints.push(point);
       for (const marker of p.querySelectorAll<HTMLElement>('[data-word-note-ref]')) {
         const kind=marker.dataset.wordNoteRef?.split(':')[0];
         if (kind==='footnote'||kind==='endnote') {
-          const index=Array.from(marker.parentNode!.childNodes).indexOf(marker);
-          add(kind,id,wordSourceOffset(p,{node:marker.parentNode!,offset:index}),marker.textContent+' · '+point.name);
+          if (!marker.parentNode) continue;
+          const index=Array.from(marker.parentNode.childNodes).indexOf(marker);
+          add(kind,id,wordSourceOffset(p,{node:marker.parentNode,offset:index}),marker.textContent+' · '+point.name);
         }
       }
       paragraphs.push(p);
@@ -65,12 +68,14 @@ function destinations(word:Fields,pages:HTMLElement[],current:Point) {
     if(kind==='line' && !items.line) {
       items.line=[];
       for(const p of paragraphs) {
-        const id=p.dataset.paragraph!, lines=visibleLines(p);
+        const id=p.dataset.paragraph, lines=visibleLines(p);
+        if (!id) continue;
         if (!lines.length) { add('line',id,wordFragmentStart(p)); continue }
         const range=document.createRange(), walker=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);
         let line=0;
         while(line<lines.length && walker.nextNode()) {
-          const node=walker.currentNode as Text;
+          const node=walker.currentNode;
+          if(!(node instanceof Text))continue;
           if(node.parentElement?.closest('button,[aria-hidden=true],rt,[hidden]')) continue;
           let start=0;
           while(line<lines.length && start<node.length) {
@@ -91,11 +96,11 @@ function destinations(word:Fields,pages:HTMLElement[],current:Point) {
     }
     return items[kind]??[];
   }
-  for(const anchors of [items.bookmark!,items.comment!]) {
-    anchors.sort((a,b)=>order.get(a.id)!-order.get(b.id)! || a.offset-b.offset);
+  for(const anchors of [bookmarks,comments]) {
+    anchors.sort((a,b)=>(order.get(a.id) ?? Infinity)-(order.get(b.id) ?? Infinity) || a.offset-b.offset);
   }
   function resolve(d:Record<string,string>) {
-    const kind=d.kind!, targets=locations(kind);
+    const kind=d.kind ?? 'page', targets=locations(kind);
     const input=d.value?.trim().replace(/^−/u,'-');
     if(!input) return targets[Number(d.choice?.split('-')[1])];
     if(kind==='bookmark' && !/^[+-]?\d+$/u.test(input)) return targets.find(t=>t.name===input);
@@ -112,7 +117,7 @@ function destinations(word:Fields,pages:HTMLElement[],current:Point) {
     const active=kind==='comment' && current.comment!==undefined
       ? targets.findIndex(t=>t.comment===current.comment) : -1;
     if (active>=0) return targets[active+n];
-    const index=targets.findLastIndex(t=>order.get(t.id)!<here || t.id===current.id && t.offset<=current.offset);
+    const index=targets.findLastIndex(t=>(order.get(t.id) ?? Infinity)<here || t.id===current.id && t.offset<=current.offset);
     const previous=targets[index];
     const between=previous && (previous.id!==current.id || previous.offset!==current.offset);
     const anchor=['bookmark','comment','footnote','endnote'].includes(kind);
@@ -130,7 +135,7 @@ export function wordGoTo(tools:OfficeTools,anchor:HTMLElement,word:Fields,pages:
     {key:'value',title:['编号、名称或相对偏移','Number, name or relative offset'],value:'',link:()=>({choice:''})},
     {key:'choice',title:['候选位置','Locations'],value:'',link:()=>({value:''}),choices:d=>[
       ['', ['输入编号或选择位置','Type a number or choose']] as const,
-      ...locations(d.kind!).slice(0,500).map((item,i)=>{
+      ...locations(d.kind ?? 'page').slice(0,500).map((item,i)=>{
         const name=(d.kind==='page'?item.page:i+1)+' · '+item.name.slice(0,38);
         return [d.kind+'-'+i,[name,name]] as const;
       })]},
@@ -141,7 +146,7 @@ export function wordGoTo(tools:OfficeTools,anchor:HTMLElement,word:Fields,pages:
     return undefined;
   },(node,d)=>{
     const found=resolve(d);
-    node.textContent = (found?'P'+found.page+' · '+found.name:tools.label(['可用位置','Locations'])+' · '+locations(d.kind!).length)+'    +2 / −1';
+    node.textContent = (found?'P'+found.page+' · '+found.name:tools.label(['可用位置','Locations'])+' · '+locations(d.kind ?? 'page').length)+'    +2 / −1';
   },()=>{ if(destination) go(destination); else cancel() });
 }
 

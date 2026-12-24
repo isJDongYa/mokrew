@@ -17,7 +17,9 @@ export function wordRulerMargins(horizontal: HTMLElement, vertical: HTMLElement,
     active: boolean; limited: boolean } | undefined;
   let scale = 1;
   const clamp = (point: number, target: WordRulerMargin) => Math.max(0, Math.min(target.maximum, Math.round(point * 2) / 2));
-  const handles = (Object.entries(labels) as [WordMarginSide, string][]).map(([side, title]) => {
+  const sides: WordMarginSide[] = ['top','right','bottom','left','header','footer'];
+  const handles = sides.map(side => {
+    const title = labels[side];
     const control = button(title, () => {}, undefined, 'word-ruler-margin');
     control.textContent = '';
     control.dataset.wordRulerMargin = side;

@@ -5,10 +5,12 @@ import { numeric, object, solidColor, type Fields } from '@mokrew/contracts/fiel
 export function paintWordFontHover(range: Range, format: Fields): (() => void) | undefined {
   const owner = range.commonAncestorContainer;
   if (!owner.isConnected || range.collapsed) return;
-  const document = owner.ownerDocument!;
+  const document = owner.ownerDocument;
+  if (!document) return;
   const walk = document.createTreeWalker(owner, NodeFilter.SHOW_TEXT);
   const parts: { node: Text; first: number; last: number }[] = [];
-  for (let node = owner instanceof Text ? owner : walk.nextNode() as Text | null; node; node = walk.nextNode() as Text | null) {
+  for (let node = owner instanceof Text ? owner : walk.nextNode(); node; node = walk.nextNode()) {
+    if(!(node instanceof Text))continue;
     if (!range.intersectsNode(node) || node.parentElement?.closest('[contenteditable="false"], .word-list-marker')) continue;
     const first = node === range.startContainer ? range.startOffset : 0;
     const last = node === range.endContainer ? range.endOffset : node.length;

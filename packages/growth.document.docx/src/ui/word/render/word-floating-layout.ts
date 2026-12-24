@@ -1,7 +1,7 @@
 import { recordWordBreak, recordWordPlacement } from './word-page-metrics.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { measureWordFloatingTable, paintWordFloatingTable } from './word-floating-table.js';
-import { itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { isList, itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 type Point = { x: number; y: number };
 type Edges = { left: number; top: number; right: number; bottom: number };
@@ -89,7 +89,8 @@ export function floatingWordPlacements(pages: readonly WordFloatingPage[], viewp
       const noteBounds=notes?.getBoundingClientRect();
       const occupied = new Set<string>();
       for (const origin of origins) {
-        const id = origin.dataset.wordFloatingOrigin!;
+        const id = origin.dataset.wordFloatingOrigin;
+        if (id === undefined) continue;
         const item = frames.get(id);
         if (!item || occupied.has(id)) continue;
         const anchor = object(item.picture.anchor);
@@ -148,7 +149,7 @@ export function floatingWordPlacements(pages: readonly WordFloatingPage[], viewp
           ? records(object(item.picture.group).items)[0] : item.picture;
         const rotation = numeric(transform?.rotation) * Math.PI / 180;
         const outlineSource = object(anchor.polygon).points;
-        const outline = (Array.isArray(outlineSource) ? outlineSource.map(object) : []).map(point => {
+        const outline = (isList(outlineSource) ? outlineSource.map(object) : []).map(point => {
           const a = width * (numeric(point.x) / 21600 - .5);
           const b = height * (numeric(point.y) / 21600 - .5);
           return { x: x + width / 2 + a * Math.cos(rotation) - b * Math.sin(rotation),
@@ -260,10 +261,10 @@ export function wordWrapIntervals(placements: readonly WordFloatingPlacement[], 
     if (anchor.wrap === 'top-bottom') return [];
     const shaped = outline.length >= 3 && ['tight', 'through'].includes(stringValue(anchor.wrap));
     let occupied = shaped ? polygonIntervals(outline, row.top - distances.bottom, row.bottom + distances.top) : [[left, right] as const];
-    if (anchor.wrap === 'tight' && occupied.length > 1) occupied = [[itemAt(occupied, 0)[0], occupied.at(-1)![1]]];
+    if (anchor.wrap === 'tight' && occupied.length > 1) occupied = [[itemAt(occupied, 0)[0], itemAt(occupied, occupied.length - 1)[1]]];
     if (!occupied.length) continue;
     const minimum = itemAt(occupied, 0)[0] - distances.left;
-    const maximum = occupied.at(-1)![1] + distances.right;
+    const maximum = itemAt(occupied, occupied.length - 1)[1] + distances.right;
     const side = anchor.side === 'largest' ? minimum - row.left >= row.right - maximum ? 'left' : 'right' : anchor.side;
     if (side === 'left') exclusions.push([minimum, row.right]);
     else if (side === 'right') exclusions.push([row.left, maximum]);

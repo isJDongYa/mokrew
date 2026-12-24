@@ -5,7 +5,7 @@ import { itemAt, object, solidColor, stringValue, type Fields } from '@mokrew/co
 import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { wordTableMergeTarget } from './word-table-tools.js';
-import { wordTableBorderCommands, type WordTablePen } from './word-table-border-panel.js';
+import { isWordTableBorderPreset, wordTableBorderCommands, type WordTablePen } from './word-table-border-panel.js';
 import { openWordSurfaceBorders, type SurfaceTarget } from './word-borders.js';
 import { changes } from './word-settings.js';
 import { wordColorPicker, wordShadingColor } from './word-color-picker.js';
@@ -34,9 +34,10 @@ export function wordParagraphPaint(view:WordWorkbench,word:Fields,paragraphs:Fie
     ? wordTableMergeTarget(target)?.cells??[] : target.cell?[target.cell]:[];
   const cellMode=!!(table && target.cell);
   const tableInk=()=>pen?.border??{style:'single',size:.5,color:'#000000'};
-  type Preset=Parameters<typeof wordTableBorderCommands>[2];
-  const cellCommands=(side:string)=>table?wordTableBorderCommands(table,cells,
-    (side==='box'?'outside':side) as Preset,tableInk()):[];
+  const cellCommands=(side:string)=>{
+    const preset=side==='box'?'outside':side;
+    return table && isWordTableBorderPreset(preset)?wordTableBorderCommands(table,cells,preset,tableInk()):[];
+  };
   const usable=(side:string)=>cellMode ? !!cells.length && (!side.startsWith('inside')||!!cellCommands(side).length)
     : enable && (!side.startsWith('inside') || side!=='insideVertical' && ids.length>1);
   function more(anchor:HTMLElement) {
@@ -57,8 +58,9 @@ export function wordParagraphPaint(view:WordWorkbench,word:Fields,paragraphs:Fie
       targets.push({id:'table',name:['表格','Table'],source:itemAt(cells, 0),apply:props=>{
         const commands:Fields[]=[];
         for(const [side,edge] of Object.entries(object(props.borders))) {
+          if(!isWordTableBorderPreset(side))continue;
           const ink=object(edge);
-          commands.push(...wordTableBorderCommands(table,cells,side as Preset,
+          commands.push(...wordTableBorderCommands(table,cells,side,
             {style:stringValue(ink.style),color:stringValue(ink.color),size:Number(ink.size??.5)}));
         }
         if (props.shading)for(const c of cells)commands.push({kind:'word.setTableCellProperties',tableId:table.id,

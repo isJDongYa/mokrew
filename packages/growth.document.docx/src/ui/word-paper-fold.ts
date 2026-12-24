@@ -1,5 +1,5 @@
 import { button } from '@mokrew/workbench/ui/elements';
-import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 
 type HeadingRange = { first: number; end: number };
@@ -10,7 +10,8 @@ export function wordPaperHeadingRanges(word: Fields): Map<string, HeadingRange> 
   const result = new Map<string, HeadingRange>();
   const open: { id: string; index: number; level: number }[] = [];
   const close = (end: number) => {
-    const heading = open.pop()!;
+    const heading = open.pop();
+    if (!heading) return;
     if (end > heading.index + 1) result.set(heading.id, { first: heading.index + 1, end });
   };
   for (const section of sections.length ? sections : [{ startBlockIndex: 0, endBlockIndex: blocks.length }]) {
@@ -18,7 +19,7 @@ export function wordPaperHeadingRanges(word: Fields): Map<string, HeadingRange> 
     for (let index = first; index < end; index++) {
       const block = blocks[index];
       if (block?.type !== 'paragraph' || typeof block.outlineLevel !== 'number' || block.outlineLevel < 0 || block.outlineLevel >= 9 || block.parentContentControlId) continue;
-      while (open.length && open.at(-1)!.level >= block.outlineLevel) close(index);
+      while (open.length && itemAt(open, open.length - 1).level >= block.outlineLevel) close(index);
       const id = stringValue(block.id);
       if (id) open.push({ id, index, level: block.outlineLevel });
     }
@@ -40,7 +41,8 @@ export function mountWordPaperFolds(pages: readonly HTMLElement[], ranges: Reado
   folded: ReadonlySet<string>, label: (caption: Caption) => string, toggle: (id: string, node: HTMLElement) => void): void {
   const seen = new Set<string>();
   for (const page of pages) for (const title of page.querySelectorAll<HTMLElement>('p[data-paragraph][data-word-outline-level]')) {
-    const id = title.dataset.paragraph!;
+    const id = title.dataset.paragraph;
+    if (!id) continue;
     const range = ranges.get(id);
     if (!range || seen.has(id) || title.closest('table, [data-word-story], .word-page-notes')) continue;
     seen.add(id);

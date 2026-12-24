@@ -86,7 +86,7 @@ export function createWordSelectionSurface(documentRoot: HTMLElement,
     const selected = source.cloneRange();
     const backward = live?.direction === 'backward';
     const ids = firstId === lastId ? [firstId] : [...new Set([...documentRoot.querySelectorAll<HTMLElement>('p[data-paragraph]')]
-      .filter(node => bodyParagraph(node) === node && selected.intersectsNode(node)).map(node => node.dataset.paragraph!))];
+      .filter(node => bodyParagraph(node) === node && selected.intersectsNode(node)).flatMap(node => node.dataset.paragraph ?? []))];
     const parts = ids.flatMap(paragraphId => {
       const paragraph = wordNodes.get(paragraphId);
       if (!paragraph) return [];
@@ -110,8 +110,8 @@ export function createWordSelectionSurface(documentRoot: HTMLElement,
       const range = selection.getRangeAt(0);
       const point = (node: Node, offset: number) => {
         const owner = bodyParagraph(node);
-        return owner && !owner.closest('.word-page-story,.word-page-notes,[data-word-repeated-header]')
-          ? { paragraphId: owner.dataset.paragraph!, offset: wordSourceOffset(owner,{ node, offset }) } : undefined;
+        return owner?.dataset.paragraph && !owner.closest('.word-page-story,.word-page-notes,[data-word-repeated-header]')
+          ? { paragraphId: owner.dataset.paragraph, offset: wordSourceOffset(owner,{ node, offset }) } : undefined;
       };
       const start = point(range.startContainer, range.startOffset);
       const end = point(range.endContainer, range.endOffset);

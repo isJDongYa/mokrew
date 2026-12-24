@@ -137,7 +137,7 @@ export function mountWordTableBorderTool(root: HTMLElement, signal: AbortSignal,
     }
     event.preventDefault();
     event.stopImmediatePropagation();
-    gesture = { pointer: event.pointerId, table: edge.tableId, edges: new Map(),origin:edge,x:event.clientX };
+    gesture = { pointer: event.pointerId, table: edge.tableId, edges: new Map<string, Edge>(),origin:edge,x:event.clientX };
     root.setPointerCapture(event.pointerId);
     show(event);
   }, { signal, capture: true });

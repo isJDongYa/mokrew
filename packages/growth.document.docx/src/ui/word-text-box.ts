@@ -287,10 +287,10 @@ export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow,
   if (styled) {
     const blocks = fragments.map(({ paragraph }) => ({ type: 'paragraph',
       paragraphFormat: paragraph.paragraphFormat, styleId: object(paragraph.paragraphFormat).styleId }));
-    applyWordContextSpacing(blocks, Array.from(block.children) as HTMLElement[]);
+    applyWordContextSpacing(blocks, Array.from(block.children).filter(child=>child instanceof HTMLElement));
     // The final after-spacing separates paragraphs. It must not create an
     // overflow warning when the last line fits and there is no next paragraph.
-    (block.lastElementChild as HTMLElement).style.marginBottom = '0px';
+    if (block.lastElementChild instanceof HTMLElement) block.lastElementChild.style.marginBottom = '0px';
   }
   return frame;
 }

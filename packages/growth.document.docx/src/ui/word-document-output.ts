@@ -99,7 +99,7 @@ export function wordDocumentOutput(tools:OfficeTools,anchor:HTMLElement,mode:'sp
     control.min='1';control.step='1';control.required=true;
     return control;
   };
-  const caption=(control:HTMLInputElement|HTMLSelectElement)=>field(control.ariaLabel!,control);
+  const caption=(control:HTMLInputElement|HTMLSelectElement)=>field(control.ariaLabel ?? '',control);
   const rows:Row[]=[];
   let reading=false,task:AbortController|undefined,customFolder='',manual=false;
   let pending:Output[]|undefined;
@@ -173,7 +173,7 @@ export function wordDocumentOutput(tools:OfficeTools,anchor:HTMLElement,mode:'sp
   const footer=element('div','word-settings-footer');
   const close=button(label(['关闭','Close']),()=>dialog.close());
   const stop=button(label(['取消任务','Cancel job']),()=>task?.abort());
-  const retry=button(label(['重试未完成项','Retry unfinished']),()=>void run(pending!),undefined,'primary-button');
+  const retry=button(label(['重试未完成项','Retry unfinished']),()=>{if(pending)void run(pending)},undefined,'primary-button');
   const start=button(label(merge?['开始合并','Merge']:['开始拆分','Split']),()=>void run(plan()),undefined,'primary-button');
   footer.append(status,close,stop,retry,start);
   dialog.append(element('h2','',title),main,feedback,progress,history,footer);
@@ -245,7 +245,7 @@ async function load(paths:(string|undefined)[],retryRow?:Row){
     const style=method.value;
     const byHeading=!merge&&style==='heading';
     if(!merge){
-      for(const [key,control] of Object.entries({fixed,parts,ranges,heading:level}))control.parentElement!.hidden=key!==style;
+      for(const [key,control] of Object.entries({fixed,parts,ranges,heading:level}))if(control.parentElement)control.parentElement.hidden=key!==style;
     }
     all.checked=!!checked.length&&checked.length===rows.length;
     all.indeterminate=checked.length>0&&checked.length<rows.length;

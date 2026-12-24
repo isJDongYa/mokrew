@@ -63,7 +63,8 @@ export function selectedWordFonts(root:HTMLElement,selection:{start:Point;end:Po
   for(const p of root.querySelectorAll<HTMLElement>('p[data-paragraph="'+CSS.escape(start.paragraphId)+'"]')){
     if(p.closest('[data-word-repeated-header]'))continue;
     const walk=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);
-    for(let node=walk.nextNode() as Text|null;node;node=walk.nextNode() as Text|null){
+    for(let node=walk.nextNode();node;node=walk.nextNode()){
+      if(!(node instanceof Text))continue;
       const owner=node.parentElement;
       if(!owner||owner.closest('[data-word-inline-length],rt,[hidden]'))continue;
       const base=wordSourceOffset(p,{node,offset:0});

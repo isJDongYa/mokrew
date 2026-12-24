@@ -1,3 +1,4 @@
+import { wordCanvasContext } from './word-dom.js';
 import { findBackground, pictureCorrection, sharpenPicture } from '@mokrew/document/drawing/picture-effects';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { numeric, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -12,7 +13,7 @@ export type Correction=keyof typeof corrections;
 const zoom=(image:HTMLImageElement,scale=1)=>{
   const canvas=element('canvas');
   canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
-  const context=canvas.getContext('2d')!;
+  const context=wordCanvasContext(canvas);
   context.drawImage(image,0,0,canvas.width,canvas.height);
   return context;
 };
@@ -117,7 +118,8 @@ export function pickTransparentColor(tools:OfficeTools,picture:Fields,image:HTML
     if(x<0||x>=w||y<0||y>=h){if(commit)stop();return}
     event.preventDefault();event.stopImmediatePropagation();
     const offset=4*(y*w+x),data=pixels.data,[r,green,b,alpha]=data.slice(offset,offset+4);
-    const color='#'+[r,green,b].map(c=>c!.toString(16).padStart(2,'0')).join('').toUpperCase();
+    if (r===undefined || green===undefined || b===undefined || alpha===undefined) return;
+      const color='#'+[r,green,b].map(c=>c.toString(16).padStart(2,'0')).join('').toUpperCase();
     tip.textContent=color;tip.style.setProperty('--word-picked',color);
     tip.style.left=Math.min(innerWidth-tip.offsetWidth-6,event.clientX+16)+'px';
     tip.style.top=Math.min(innerHeight-tip.offsetHeight-6,event.clientY+18)+'px';

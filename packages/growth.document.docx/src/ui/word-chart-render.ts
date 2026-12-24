@@ -196,7 +196,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
         if (points) report(index, x - 6, y - 6, 12, 12);
       }
       for (const points of segments) {
-        const first = itemAt(points, 0), last = points.at(-1)!;
+        const first = itemAt(points, 0), last = itemAt(points, points.length-1);
         if (mode.includes('area')) {
           context.save();
           context.globalAlpha = .35;

@@ -123,10 +123,10 @@ export function openWordPictureStyle(tools:OfficeTools,picture:Fields,anchor:HTM
   const id=stringValue(picture.drawingId);
   const pane=anchor.closest('.document-pane')??document;
   const frame=pane.querySelector<HTMLElement>('[data-word-picture="'+CSS.escape(id)+'"][data-selected] .word-picture-surface');
-  const preview=frame?.cloneNode(true) as HTMLElement|undefined;
-  const style=(d:Record<string,string>)=>({borderWidth:Number(d.borderWidth),borderColor:d.borderColor!.slice(1).toUpperCase(),effect:d.effect,
+  const preview=frame?.cloneNode(true);
+  const style=(d:Record<string,string>)=>({borderWidth:Number(d.borderWidth),borderColor:(d.borderColor ?? '').slice(1).toUpperCase(),effect:d.effect,
     shadowAngle:Number(d.shadowAngle),shadowBlur:Number(d.shadowBlur),shadowDistance:Number(d.shadowDistance),rotateShadow:d.rotateShadow==='true',
-    glowRadius:Number(d.glowRadius),glowColor:d.glowColor!.slice(1).toUpperCase(),softEdge:Number(d.softEdge),
+    glowRadius:Number(d.glowRadius),glowColor:(d.glowColor ?? '').slice(1).toUpperCase(),softEdge:Number(d.softEdge),
     reflection:d.reflect==='true'?Number(d.reflection):null,reflectionLength:Number(d.reflectionLength),reflectionOpacity:Number(d.reflectionOpacity),
     threshold:d.grayscale==='true'?undefined:original.threshold,
     grayscale:d.grayscale==='true',brightness:Number(d.brightness),contrast:Number(d.contrast),transparency:Number(d.transparency)});
@@ -168,7 +168,7 @@ export function openWordPictureStyle(tools:OfficeTools,picture:Fields,anchor:HTM
       if(keys.some(key=>dirty.has(key))) for(const key of keys) dirty.add(key);
     return {kind:'word.setImageProperties',drawingId:id,pictureStyle:Object.fromEntries(Object.entries(style(d)).filter(([key])=>dirty.has(key)))};
   },(node,d)=>{
-    if (!preview) return;
+    if (!(preview instanceof HTMLElement)) return;
     Object.assign(preview.style,{display:'block',position:'relative',inset:'auto',margin:'6px auto',height:'90px',
       aspectRatio:numeric(picture.width)+'/'+numeric(picture.height),maxWidth:'90%'});
     node.replaceChildren(preview);

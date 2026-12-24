@@ -17,7 +17,7 @@ export function wordAlignmentItems(view: WordWorkbench): MenuAction[] {
   const targets=wordObjects?.arrangement();
   return [
     {label:tools.label(references[targets?.reference ?? 'page']),run:()=>{},children:
-      (Object.keys(references) as AlignmentReference[]).map(value=>({
+      (['selection','page','last'] as const).map(value=>({
         label:tools.label(references[value]),checked:targets?.reference===value,disabled:!targets?.count || value!=='page' && targets.count<2,
         run:()=>targets?.setReference(value),
       }))},
@@ -100,7 +100,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
     picture: (node:HTMLElement)=>void;
     cells: (first:HTMLTableCellElement,last:HTMLTableCellElement)=>void;
   }) {
-  const view = root.ownerDocument.defaultView!;
+  const view = root.ownerDocument.defaultView ?? window;
   const selected = new Set<HTMLElement>();
   const children=new Set<HTMLElement>();
   const resetChildren=()=>{
@@ -116,7 +116,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
       paint(parent);
     }
     const scope=(id:string)=>id.slice(0,id.lastIndexOf('/')+1);
-    if (!additive||[...children].some(n=>scope(n.dataset.wordGroupChild!)!==scope(member))) resetChildren();
+    if (!additive||[...children].some(n=>scope(n.dataset.wordGroupChild ?? '')!==scope(member))) resetChildren();
     if (children.has(node)) children.delete(node);
     else children.add(node);
     node.toggleAttribute('data-word-child-selected',children.has(node));
@@ -199,7 +199,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
   function memberOperation(operation:string,minimum=1) {
     const [outer]=selected;
     if (!editable() || !outer || !root.contains(outer) || selected.size!==1 || children.size<minimum) return;
-    const paths=[...children].map(n=>n.dataset.wordGroupChild!.split('/'));
+    const paths=[...children].map(n=>(n.dataset.wordGroupChild ?? '').split('/'));
     return {kind:'word.transformGroupMembers',drawingId:outer.dataset.wordGroupMember,parentIds:itemAt(paths, 0).slice(0,-1),
       drawingIds:paths.map(path=>path.at(-1)),operation};
   }
@@ -217,7 +217,9 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
     event.preventDefault();
     event.stopImmediatePropagation();
     const life=new AbortController(),options={capture:true,signal:life.signal};
-    const page=node.closest<HTMLElement>('.office-page')!,origin=page.getBoundingClientRect();
+    const page=node.closest<HTMLElement>('.office-page');
+    if(!page)return;
+    const origin=page.getBoundingClientRect();
     const members=[...children];
     const finish=()=>{
       life.abort();
@@ -238,10 +240,12 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
       if (!moving && Math.hypot(next.clientX-event.clientX,next.clientY-event.clientY)<3) return;
       moving=true;
       const {deltaX,deltaY}=movement(next);
-      const extent=groupViewport.get(node.parentElement!)!;
+      if(!node.parentElement)return;
+      const extent=groupViewport.get(node.parentElement);
+      if(!extent)return;
       // translate percentages use the element itself, so compute the
       // preview in its parent's untransformed CSS pixels.
-      const style=getComputedStyle(node.parentElement!);
+      const style=getComputedStyle(node.parentElement);
       const x=deltaX*parseFloat(style.width)/extent.width,y=deltaY*parseFloat(style.height)/extent.height;
       for (const member of members) member.style.translate=x+'px '+y+'px';
     },options);
@@ -278,7 +282,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
     else choose(frame??undefined,additive);
   });
   root.addEventListener('keydown', event => {
-    if (children.size && event.target instanceof Element && event.target.matches(selector) && !event.isComposing
+    if (children.size && event.target instanceof HTMLElement && event.target.matches(selector) && !event.isComposing
         && !event.altKey && !event.metaKey && !event.ctrlKey && !event.defaultPrevented) {
       const x=+(event.key==='ArrowRight')-+(event.key==='ArrowLeft'),y=+(event.key==='ArrowDown')-+(event.key==='ArrowUp');
       const convert=(x||y) && localMovement(itemAt([...children], 0));
@@ -306,9 +310,9 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
       if (children.size) ascend();
       else clear(true);
     }
-    else if ((event.key === ' ' || event.key === 'Enter') && event.target instanceof Element && event.target.matches(selector)) {
+    else if ((event.key === ' ' || event.key === 'Enter') && event.target instanceof HTMLElement && event.target.matches(selector)) {
       event.preventDefault();
-      choose(event.target as HTMLElement, event.metaKey || event.ctrlKey || event.shiftKey);
+      choose(event.target, event.metaKey || event.ctrlKey || event.shiftKey);
     }
   });
   root.addEventListener('scroll', showOutline, { passive: true });
@@ -490,12 +494,13 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
       const size=axis==='x'?'width':'height';
       const attr=axis==='x'?'horizontalOffset':'verticalOffset';
       const ordered=[...positioned].sort((a,b)=>a[axis]-b[axis]);
-      const target=positioned.at(-1)!;
-      const page=(axis==='x'?target.referenceX:target.referenceY).page!;
+      const target=itemAt(positioned,positioned.length-1);
+      const page=(axis==='x'?target.referenceX:target.referenceY).page;
       // A single object cannot be a distribution interval. For 'last'
       // distribute between the two outer objects, leaving the extremes fixed.
       const relativeToLast=reference==='last' && edge!=='distribute';
-      const [first,last]=reference==='page'?page:relativeToLast?[target[axis],target[axis]+target[size]]:
+      if (reference==='page' && !page) return;
+      const [first,last]=reference==='page' && page?page:relativeToLast?[target[axis],target[axis]+target[size]]:
         [itemAt(ordered, 0)[axis],Math.max(...ordered.map(item=>item[axis]+item[size]))];
       const gap=ordered.length>1?(last-first-ordered.reduce((sum,item)=>sum+item[size],0))/(ordered.length-1):0;
       let next=first;
@@ -508,7 +513,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
     };
     const matchSize=(mode:'width'|'height'|'both')=>{
       if(!ready || active.length<2 || active.some(node=>!node.hasAttribute('data-word-picture')))return;
-      const target=positioned.at(-1)!;
+      const target=itemAt(positioned,positioned.length-1);
       const others=positioned.slice(0,-1);
       if(others.some((item,i)=>itemAt(active, i).hasAttribute('data-word-group-fixed-size') ||
           item.anchor.relativeWidth || item.anchor.relativeHeightSize || !(item.width>0 && item.height>0)))return;
@@ -532,7 +537,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
   }
   function homeArrangement() {
     const active = editable() && !children.size ? [...selected].filter(node=>root.contains(node) && !node.hasAttribute('data-word-group-inline')) : [];
-    const ids = active.map(node=>node.dataset.wordGroupMember!);
+    const ids = active.map(node=>node.dataset.wordGroupMember);
     return { ...arrangement(active), count:ids.length,
       group:ids.length>1&&!active.some(node=>node.hasAttribute('data-word-canvas'))?{kind:'word.groupShapes',drawingIds:ids}:undefined,
       ungroup:ids.length===1 && active[0]?.dataset.wordGroupKind==='shape-group'
@@ -583,13 +588,13 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
     showOutline();
   }
 
-  return { clear, ribbon, homeArrangement, choose, chooseChild, focusSelection, showOutline, childIds:()=>[...children].map(n=>n.dataset.wordGroupChild!), boxActive, cancelBox, toggleBox(mode:'objects'|'cells') {
+  return { clear, ribbon, homeArrangement, choose, chooseChild, focusSelection, showOutline, childIds:()=>[...children].flatMap(n=>n.dataset.wordGroupChild ?? []), boxActive, cancelBox, toggleBox(mode:'objects'|'cells') {
     if (!editable()) return;
     const cancel=root.dataset.wordObjectBox===mode;
     cancelBox();
     if (!cancel) root.dataset.wordObjectBox=mode;
     change(selected.size > 0);
-  }, ids() { return [...selected].map(node => node.dataset.wordGroupMember!) },
+  }, ids() { return [...selected].flatMap(node => node.dataset.wordGroupMember ?? []) },
   restore(ids: readonly string[], nested:readonly string[]=[]) {
     if (!editable() || !ids.length) return;
     const visible=new Map([...root.querySelectorAll<HTMLElement>(selector)].map(node=>[node.dataset.wordGroupMember,node]));
@@ -600,7 +605,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
       if (node) {
         selected.add(node); paint(node);
         if (ids.length===1 && nested.length) for(const item of node.querySelectorAll<HTMLElement>('[data-word-group-child]')){
-          if (nested.includes(item.dataset.wordGroupChild!)) {
+          if (item.dataset.wordGroupChild && nested.includes(item.dataset.wordGroupChild)) {
             children.add(item);
             item.dataset.wordChildSelected='';
           }

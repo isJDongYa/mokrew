@@ -310,8 +310,8 @@ export function openWordDocument(app: Workbench, workspace: string | undefined,
   list.addEventListener('keydown', event => {
     if (!(event.target instanceof HTMLButtonElement) || event.isComposing) return;
     const row = event.target;
-    if (event.key === 'ArrowDown') (row.nextElementSibling as HTMLElement | null)?.focus();
-    else if (event.key === 'ArrowUp') ((row.previousElementSibling as HTMLElement | null) ?? search).focus();
+    if (event.key === 'ArrowDown') {if (row.nextElementSibling instanceof HTMLElement) row.nextElementSibling.focus()}
+    else if (event.key === 'ArrowUp') (row.previousElementSibling instanceof HTMLElement ? row.previousElementSibling : search).focus();
     else if (event.key === 'Enter') { row.click(); void choose() }
     else return;
     event.preventDefault();

@@ -1,3 +1,4 @@
+import { cloneWordElement } from '../../word-dom.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 type Point = { node: Node; offset: number };
 type Inline = { node: Text | HTMLElement; length: number };
@@ -37,7 +38,8 @@ export function wordSourceOffset(paragraph: HTMLElement, point: Point): number {
 }
 
 function edge(node: Node, after: boolean): Point {
-  const parent = node.parentNode!;
+  const parent = node.parentNode;
+  if (!parent) return { node, offset: 0 };
   return { node: parent, offset: Array.from(parent.childNodes).findIndex(child => child === node) + Number(after) };
 }
 
@@ -137,13 +139,14 @@ export function planWordParagraphSplit(paragraph: HTMLElement, probe: HTMLElemen
     paragraph.style.orphans = savedWidows[1];
   }
   if (!boundary) return;
+  const end = boundary;
   const range = document.createRange();
   function prefixRange(): Range {
     range.selectNodeContents(paragraph);
-    range.setEnd(boundary!.node, boundary!.offset);
+    range.setEnd(end.node, end.offset);
     return range;
   }
-  const part = paragraph.cloneNode(false) as HTMLElement;
+  const part = cloneWordElement(paragraph, HTMLElement);
   part.style.marginBottom = '0px';
   part.dataset.wordContinues = '';
   part.append(prefixRange().cloneContents());

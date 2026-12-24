@@ -361,7 +361,7 @@ export function createWordBlockRenderer(host: BlockHost) {
           span.dataset.wordFieldId = run.fieldId;
           if(!fieldCodeVisible && !run.fieldContinuation && /^INDEX\s/iu.test(instruction)){
             const count=wordIndexColumns(instruction);
-            if(count>1)(indexColumns??=new Map()).set(run.fieldId,count);
+            if(count>1)(indexColumns??=new Map<string, number>()).set(run.fieldId,count);
           }
           if (!printing && /^MERGEFIELD(?:\s|$)/iu.test(instruction.trimStart())) span.dataset.wordMergeField = '';
           if (!printing && !fieldCodeVisible && instruction.trimStart().startsWith('=') && run.text === '#DIV/0!') {
@@ -558,13 +558,13 @@ export function createWordBlockRenderer(host: BlockHost) {
             const address = {paragraphId,ordinal};
             equationHandles(span,local,()=>editor.math.reveal(address,true),anchor=>{
               const selectedTerm = editor.math.selectedTerm();
-              const previous=selectedTerm?.isConnected && span.contains(selectedTerm) ? selectedTerm as MathMLElement : span;
+              const previous=selectedTerm?.isConnected && span.contains(selectedTerm) ? selectedTerm : span;
               editor.math.reveal(address);
               app.popups.menu(anchor.getBoundingClientRect(),[
                 {label:local(['线性输入','Linear input']),run:()=>app.act(()=>editor.math.switchToLinear(address))},
                 {label:local(['LaTeX 输入','LaTeX input']),run:()=>editor.math.latex(anchor,address)},
                 {label:local(['编辑第一项','Edit first term']),run:()=>{editor.math.editSlot(span.querySelector('[data-word-math-slot][tabindex]'))}},
-              ],{onClose:()=>{if(previous.isConnected)previous.focus({preventScroll:true})}});
+              ],{onClose:()=>{if(previous instanceof HTMLElement && previous.isConnected)previous.focus({preventScroll:true})}});
             },(x,y)=>{
               const hit=window.document.elementFromPoint(x,y);
               if(!hit||!editor.documentRoot.contains(hit)||hit.closest('[data-word-equation-ordinal],table,header,footer'))return;

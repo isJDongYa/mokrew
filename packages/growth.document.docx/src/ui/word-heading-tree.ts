@@ -17,7 +17,7 @@ export function wordHeadingTree(headings: readonly WordHeading[], collapsed: Set
   let roving = 0;
   const levels: number[] = [];
   const entries = headings.map((heading, index) => {
-    while (levels.length && itemAt(headings, levels.at(-1)!).level >= heading.level) levels.pop();
+    while (levels.length && itemAt(headings, itemAt(levels, levels.length-1)).level >= heading.level) levels.pop();
     const ancestors = [...levels];
     levels.push(index);
     const row = element('div', 'word-heading-row');

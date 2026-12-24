@@ -73,7 +73,8 @@ function caretPosition(page:HTMLElement):LinePosition|undefined {
   const walker=document.createTreeWalker(paragraph,NodeFilter.SHOW_TEXT);
   const prefix=new Range();prefix.setStart(paragraph,0);prefix.setEnd(point,selection.focusOffset);
   while(walker.nextNode()){
-    const node=walker.currentNode as Text;
+    const node=walker.currentNode;
+    if(!(node instanceof Text))continue;
     if (!prefix.intersectsNode(node)) continue;
     if(node.parentElement?.closest('[aria-hidden=true],[data-word-decoration]'))continue;
     const length=node===point?selection.focusOffset:node.length;
@@ -137,7 +138,7 @@ export function installWordStatusMenu(app:Workbench,bar:HTMLElement,page:HTMLEle
       item.hidden=true;
       if(name==='number') page.before(item);
       else if(name==='section'||name==='line'||name==='column'||name==='position')words.before(item);
-      else words.parentElement!.insertBefore(item,words.parentElement!.querySelector('.word-collected-status'));
+      else if(words.parentElement)words.parentElement.insertBefore(item,words.parentElement.querySelector('.word-collected-status'));
       nodes.set(name,item);
     }
     item.dataset.wordStatus=name;
@@ -200,7 +201,7 @@ export function installWordStatusMenu(app:Workbench,bar:HTMLElement,page:HTMLEle
       shortcut:summary[name],
       run(){
         if(hidden.has(name))hidden.delete(name);else hidden.add(name);
-        back();refresh();localStorage.setItem(key,bar.dataset.wordHidden!);
+        back();refresh();localStorage.setItem(key,bar.dataset.wordHidden ?? '');
       }}));
     app.popups.menu({x:event.clientX,y:event.clientY,width:0,height:0},items,{
       caption:label(['自定义状态栏','Customize status bar']),word:true,preserveFocus:true,

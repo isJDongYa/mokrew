@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 // External values from preferences and document projections are untrusted.
 export function readWordPreference(key: string): unknown {
   const raw = localStorage.getItem(key);
@@ -7,7 +8,7 @@ export function readWordPreference(key: string): unknown {
 }
 
 export function wordValues(value: unknown): readonly unknown[] {
-  return Array.isArray(value) ? value : [];
+  return isList(value) ? value : [];
 }
 
 // User-controlled identifiers (including "__proto__") must be plain keys.

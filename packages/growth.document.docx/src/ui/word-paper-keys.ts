@@ -477,7 +477,7 @@ export function bindWordPaperKeys(host: SelectionHost, selection: ReturnType<typ
     const target = event.key === 'Enter' && event.target instanceof HTMLElement && wordPageStoryTarget(event.target);
     if (target) {
       event.preventDefault();
-      keys.storyEditor.enter(event.target as HTMLElement, target);
+      keys.storyEditor.enter(event.target, target);
       return;
     }
     const paragraph = inputTarget(event.target);

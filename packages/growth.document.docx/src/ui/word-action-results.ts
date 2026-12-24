@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { choice, finite, flag, isObject, list, nullable, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
 import type { WordPositionChange } from '@mokrew/docx-shared/positions';
 import type { WordImageLine } from './word-image-order.js';
@@ -29,7 +30,7 @@ export const readCompression = reader(shape({
 export const readTextLines = reader(shape({ content:shape({ lines:list(shape({ text })) }) }), 'image text');
 export const readAvailability = reader(shape({ content:shape({ available:flag }) }), 'OCR availability');
 function rectangle(value: unknown): value is WordImageLine['rect'] {
-  return Array.isArray(value) && value.length === 4 && value.every(finite);
+  return isList(value) && value.length === 4 && value.every(finite);
 }
 export const readOcr = reader(shape({ content:shape({
   lines:list(shape<WordImageLine>({ text, rect:rectangle, confidence:finite })),

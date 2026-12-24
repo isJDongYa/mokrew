@@ -142,7 +142,8 @@ export function openWordBorders(tools:OfficeTools,owner:HTMLElement,sections:Fie
 }
 
 function preview(tools:OfficeTools,node:HTMLElement,values:Values,surface?:string,shading=false) {
-  const form=node.closest('form')!;
+  const form=node.closest('form');
+  if(!form)return;
   const current=Array.from(form.querySelectorAll('.word-settings-tabs [role=tab]')).findIndex(
     tab=>tab.getAttribute('aria-selected')==='true');
   const prefix=surface??(current===1?'b':'p');
@@ -163,8 +164,9 @@ function preview(tools:OfficeTools,node:HTMLElement,values:Values,surface?:strin
     }
   }
   node.dataset.prefix=prefix;
-  const sample=node.firstElementChild as HTMLElement;
-  sample.style.backgroundColor=fill&&values.pattern!=='nil'?values.fill!:'';
+  const sample=node.firstElementChild;
+  if(!(sample instanceof HTMLElement))return;
+  sample.style.backgroundColor=fill&&values.pattern!=='nil'?(values.fill ?? ''):'';
   sample.dataset.surface=prefix;
   sample.style.width=surface==='text'?'fit-content':'';
   sample.style.color=sample.style.backgroundColor?'#222':'';
@@ -176,10 +178,11 @@ function preview(tools:OfficeTools,node:HTMLElement,values:Values,surface?:strin
   sample.style.backgroundRepeat=art?activeSides.map(s=>s==='left'||s==='right'?'repeat-y':'repeat-x').join(','):'';
   sample.style.backgroundSize=art?activeSides.map(()=>Math.min(24,Number(values.artSize))+'px').join(','):'';
   for(const side of sides){
-    const control=node.querySelector<HTMLButtonElement>('[data-side='+side+']')!;
+    const control=node.querySelector<HTMLButtonElement>('[data-side='+side+']');
+    if(!control)continue;
     control.hidden=fill||surface==='text';
-    const input=form.elements.namedItem(prefix+side) as HTMLInputElement;
-    control.disabled=input.disabled;
+    const input=form.elements.namedItem(prefix+side);
+    control.disabled=!(input instanceof HTMLInputElement) || input.disabled;
     const enabled=values[prefix+side]==='true';
     control.setAttribute('aria-pressed',String(enabled));
     const style=values[prefix+'style'];
@@ -200,7 +203,7 @@ export function openWordSurfaceBorders(tools:OfficeTools,owner:HTMLElement,targe
   if(!targets.length)return;
   const scope=targets.some(t=>t.id===initial)?initial:itemAt(targets, 0).id;
   const picker=(key:string,other:string):Field=>({key,title:['应用于','Apply to'],value:scope,
-    options:targets.map(t=>[t.id,t.name] as const),link:d=>({[other]:d[key]!})});
+    options:targets.map(t=>[t.id,t.name] as const),link:d=>({[other]:d[key] ?? ''})});
   const controls:Field[]=[picker('surface','shadeSurface')],fills:Field[]=[picker('shadeSurface','surface')];
   for(const {id,source} of targets){
     const visible=(d:Values)=>d.surface===id;
@@ -213,13 +216,14 @@ export function openWordSurfaceBorders(tools:OfficeTools,owner:HTMLElement,targe
     fills.push({key:id+'pattern',title:['图案','Pattern'],options:opt(['nil','无底纹','None'],['clear','纯色背景','Clear'],
       ['pct25','25% 网点','25%'],['pct50','50% 网点','50%']),value:shade.pattern??'nil',visible},
       {key:id+'fill',title:['填充','Fill'],type:'color',value:colorValue(shade.fill,'#ffffff'),visible,
-        link:d=>({[id+'pattern']:d[id+'pattern']==='nil'?'clear':d[id+'pattern']!})},
+        link:d=>({[id+'pattern']:d[id+'pattern']==='nil'?'clear':d[id+'pattern'] ?? ''})},
       {key:id+'ink',title:['图案色','Pattern color'],type:'color',value:colorValue(shade.color),visible});
   }
   openWordSettings(tools,owner,['边框和底纹','Borders and shading'],[
     {name:['边框','Borders'],fields:controls},{name:['底纹','Shading'],fields:fills},
   ],(draft,dirty)=>{
-    const target=targets.find(t=>t.id===draft.surface)!;
+    const target=targets.find(t=>t.id===draft.surface);
+    if(!target)return;
     const id=target.id,props:Fields={},borders:Fields={},was=object(target.source.borders);
     const edited=(name:string)=>dirty.has(id+name);
     const whole=edited('mode')&&draft[id+'mode']!=='custom';
@@ -236,8 +240,8 @@ export function openWordSurfaceBorders(tools:OfficeTools,owner:HTMLElement,targe
       {pattern:draft[id+'pattern'],fill:draft[id+'fill'],color:draft[id+'ink']};
     if(Object.keys(props).length)return target.apply(props);
   },(node,d)=>{
-    const id=d.surface!;
+    const id=d.surface;
     const current=Number(node.closest('form')?.querySelectorAll('.word-settings-tabs [role=tab]')[1]?.ariaSelected==='true');
-    preview(tools,node,{...d,fill:d[id+'fill']!,pattern:d[id+'pattern']!},id,!!current);
+    preview(tools,node,{...d,fill:d[id+'fill'] ?? '',pattern:d[id+'pattern'] ?? ''},id,!!current);
   },restore);
 }

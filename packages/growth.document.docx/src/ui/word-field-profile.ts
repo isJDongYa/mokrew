@@ -1,6 +1,7 @@
+import { isObject } from '@mokrew/contracts/field-values';
 type FieldProfile = { name?: string; initials?: string; address?: string };
 
-const valueLimits = { name: 256, initials: 32, address: 4096 } as const;
+const valueLimits = [['name', 256], ['initials', 32], ['address', 4096]] as const;
 
 type File = {id:string; workspaceId?:string; path?:string; version:string};
 
@@ -34,11 +35,10 @@ export function wordFieldProfile(owner:object, file:File) {
 }
 
 function validatedProfile(value: unknown): FieldProfile {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Word field profile');
+  if (!isObject(value)) throw new Error('Invalid Word field profile');
   const profile: FieldProfile = {};
-  const source = value as Record<string, unknown>;
-  for (const [field, limit] of Object.entries(valueLimits) as Array<[keyof FieldProfile, number]>) {
-    const raw = source[field];
+  for (const [field, limit] of valueLimits) {
+    const raw = value[field];
     if (raw === undefined) continue;
     if (typeof raw !== 'string') throw new Error('Invalid Word field profile');
     const text = raw.replace(/\r\n?/gu, '\n').trim();

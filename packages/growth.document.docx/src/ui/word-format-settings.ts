@@ -7,7 +7,7 @@ import { attachWordFontFields } from './word-font-fields.js';
 import { itemAt, type Fields, numeric, object, records, stringValue, solidColor } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import { type Field, type WordSettingsSwitch, changes, flag, openWordSettings, opt, unit, wordLauncher } from './word-settings.js';
+import { type Field, type Page, type WordSettingsSwitch, changes, flag, openWordSettings, opt, unit, wordLauncher } from './word-settings.js';
 import { paintWordEmphasis, paintWordRunFonts, wordFontReplacement } from './word-typography.js';
 import { wordSizeValue } from './word-font-combo.js';
 import { decorateWordRun, quickUnderlines } from './word-run-decoration.js';
@@ -44,7 +44,7 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
   };
   const ligatures=wordLigatures.map(({value,features})=>{
     const name:Caption=value==='none'?['无','None']:value==='all'?['全部','All']:
-      [features.map(tag=>names[tag]![0]).join('、'),features.map(tag=>names[tag]![1]).join(', ')];
+      [features.map(tag=>names[tag]?.[0] ?? tag).join('、'),features.map(tag=>names[tag]?.[1] ?? tag).join(', ')];
     return [value,name] as const;
   });
   const read = (key:string, fallback?:unknown) => uniform(key) ? format[key] ?? fallback : undefined;
@@ -90,10 +90,11 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
     const fillColor = solidColor(fillPaint.color??read('glyphFill'));
     const outlineColor = solidColor(outline.color);
     const glyphFields:Field[]=[];
-    const effectDraft=(d:Record<string,string>,key:keyof typeof glyphDefaults)=>{
+    const effectDraft=(d:Record<string,string>,key:string)=>{
+      if(key!=='glyphGlow' && key!=='glyphShadow' && key!=='glyphReflection')return false;
       if (d[key]!=='true') return false;
       return Object.fromEntries(Object.keys(glyphDefaults[key]).map(prop=>{
-        const value=d[key+'.'+prop]!;
+        const value=d[key+'.'+prop];
         return [prop,prop==='color' ? value : prop==='alpha'||prop==='extent' ? Number(value)/100 : Number(value)];
       }));
     };
@@ -118,10 +119,10 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
     const effects:Field[]=[
       {key:'fillMode',title:['文本填充','Text fill'], value:!uniform('glyphFill')?'':fillPaint.endColor?'gradient':read('glyphFill')==='none'?'none':fillColor?'solid':'auto',
         options:opt(['auto','跟随文字颜色','Use font color'],['none','无填充','No fill'],['solid','纯色填充','Solid fill'],['gradient','渐变填充','Gradient fill'])},
-      {key:'fillColor',title:['填充颜色','Fill color'],type:'color',value:fillColor||solidColor(read('color'))||'#000000',disabled:d=>!['solid','gradient'].includes(d.fillMode!)},
+      {key:'fillColor',title:['填充颜色','Fill color'],type:'color',value:fillColor||solidColor(read('color'))||'#000000',disabled:d=>!['solid','gradient'].includes(d.fillMode ?? '')},
       {key:'fillEnd',title:['填充终止色','End color'],type:'color',value:solidColor(fillPaint.endColor)||'#459BD6',visible:d=>d.fillMode==='gradient'},
       {...unit('fillAngle',['渐变方向（度）','Gradient direction (degrees)'],fillPaint.angle??90,0,359.9999),visible:d=>d.fillMode==='gradient'},
-      {...unit('fillAlpha',['填充透明度（%）','Fill transparency (%)'],fillPaint.transparency??0,0,100),disabled:d=>!['solid','gradient'].includes(d.fillMode!)},
+      {...unit('fillAlpha',['填充透明度（%）','Fill transparency (%)'],fillPaint.transparency??0,0,100),disabled:d=>!['solid','gradient'].includes(d.fillMode ?? '')},
       {key:'outlineMode',title:['文本轮廓','Text outline'],value:!uniform('glyphOutline')?'':outline.endColor?'gradient':outlineColor?'solid':'none',
         options:opt(['none','无线条','No line'],['solid','实线','Solid line'],['gradient','渐变线','Gradient line'])},
       {key:'outlineColor',title:['轮廓颜色','Outline color'],type:'color',value:outlineColor||'#000000',disabled:d=>d.outlineMode==='none'},
@@ -131,9 +132,9 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
       {...unit('outlineWidth',['轮廓宽度（磅）','Outline width (pt)'],outline.width??0.75,0.05,1584),disabled:d=>d.outlineMode==='none'},
     ];
     const effectTitle:Caption=['设置文本效果格式','Format text effects'];
-    const effectPages=(fields:Field[])=>[
-      {name:['填充与轮廓','Fill and outline'] as Caption,fields:fields.filter(f=>!f.key.startsWith('glyph'))},
-      {name:['效果','Effects'] as Caption,fields:fields.filter(f=>f.key.startsWith('glyph'))},
+    const effectPages=(fields:Field[]):Page[]=>[
+      {name:['填充与轮廓','Fill and outline'],fields:fields.filter(f=>!f.key.startsWith('glyph'))},
+      {name:['效果','Effects'],fields:fields.filter(f=>f.key.startsWith('glyph'))},
     ];
     const dialog=openWordSettings(tools,anchor,effectsOnly?effectTitle:title,effectsOnly?effectPages(effects):[
       {name:['字体','Font'],fields:[
@@ -175,7 +176,8 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
       const updates:Fields = {};
       for (const key of dirty) {
         if(useDefault&&!defaultKeys.includes(key))continue;
-        const v = d[key]!;
+        const v = d[key];
+        if (v === undefined) continue;
         if(key==='color'){
           updates.color=ink.color??v;
           updates.themeColor=ink.themeColor??null;
@@ -206,7 +208,7 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
             ...(d.outlineMode==='gradient'?{endColor:d.outlineEnd}:{}),...(Number(d.outlineAlpha)?{transparency:Number(d.outlineAlpha)}:{})};
         } else if(key.startsWith('glyph')) {
           const parent=itemAt(key.split('.'), 0);
-          updates[parent]=parent==='glyphDepth'?v==='true':effectDraft(d,parent as keyof typeof glyphDefaults);
+          updates[parent]=parent==='glyphDepth'?v==='true':effectDraft(d,parent);
         } else if (['snapToGrid','hidden'].includes(key)) updates[key] = v === 'true';
         else if (key === 'characterSpacing' || key === 'spacingMode') updates.characterSpacing = spacing(d);
         else if (key === 'scaling' || key === 'position') updates[key] = Number(v);
@@ -279,7 +281,7 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
           glyphFill:!d.fillMode?run.glyphFill:d.fillMode==='solid'||d.fillMode==='gradient'?{color:d.fillColor,...(d.fillMode==='gradient'?{endColor:d.fillEnd,angle:Number(d.fillAngle)}:{}),transparency:Number(d.fillAlpha)}:d.fillMode,
           glyphOutline:!d.outlineMode?run.glyphOutline:{color:d.outlineColor,width:d.outlineMode==='none'?0:Number(d.outlineWidth),transparency:Number(d.outlineAlpha),
             ...(d.outlineMode==='gradient'?{endColor:d.outlineEnd}:{})},
-          ...Object.fromEntries((Object.keys(glyphDefaults) as (keyof typeof glyphDefaults)[]).map(key=>
+          ...Object.fromEntries(Object.keys(glyphDefaults).map(key=>
             [key,d[key]?effectDraft(d,key):run[key]])),
           glyphDepth:d.glyphDepth?d.glyphDepth==='true':run.glyphDepth,
         },true);
@@ -300,19 +302,24 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
           const label=isGenericOfficeFont(substitute) ? tools.label(['系统回退字体','System fallback']) : substitute;
           return name+' → '+label;
         }).join('、') : '';
-      (hint as HTMLElement).hidden=!missing.length;
+      hint.toggleAttribute('hidden',!missing.length);
     },restore,()=>{ if(lineChoice) Object.assign(lastWordFormat(tools),lineChoice) });
     if(effectsOnly)return;
-    const page=dialog.querySelector('.word-settings-page')!;
+    const page=dialog.querySelector('.word-settings-page');
+    if(!page)return;
     const columns=document.createElement('div');
     columns.className='word-font-choices';
     for (const name of ['eastAsiaFont','asciiFont','face','fontSize','complexScriptFont','complexFace','complexScriptFontSize']) {
-      columns.append(page.querySelector('[name="'+name+'"]')!.closest('label')!);
+      const label=page.querySelector('[name="'+name+'"]')?.closest('label');
+      if(label)columns.append(label);
     }
     page.prepend(columns);
     dialog.classList.add('word-font-dialog');
     const move=(parent:HTMLElement,keys:string[])=>{
-      for(const name of keys)parent.append(page.querySelector('[name="'+name+'"]')!.closest('label')!);
+      for(const name of keys) {
+        const label=page.querySelector('[name="'+name+'"]')?.closest('label');
+        if(label)parent.append(label);
+      }
     };
     const common=element('div','word-font-common');
     const checkboxes=element('div','word-font-checkboxes');
@@ -321,8 +328,8 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
     const section=(title:Caption)=>element('strong','word-font-heading',tools.label(title));
     columns.append(section(['复杂文种','Complex script']));
     page.append(section(['所有文字','All text']),common,section(['效果','Effects']),checkboxes);
-    const preview=dialog.querySelector<HTMLElement>('.word-font-sample')!;
-    preview.before(section(['预览','Preview']));
+    const preview=dialog.querySelector<HTMLElement>('.word-font-sample');
+    preview?.before(section(['预览','Preview']));
     attachWordFontFields(dialog,tools,word,typography,ink);
     reset = button(tools.label(['默认…','Default…']),()=>{
       if(!defaultStyle)return;
@@ -333,7 +340,7 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
       const apply=button(tools.label(['仅此文档','This document only']),()=>{
         prompt.close();
         useDefault=true;
-        try{dialog.querySelector('form')!.requestSubmit()}finally{useDefault=false}
+        try{dialog.querySelector('form')?.requestSubmit()}finally{useDefault=false}
       },undefined,'primary-button');
       const text=tools.label([
         '将改动的字体、字形和字号应用到本文档的默认段落样式。此操作会影响继承该样式的文字，其他文档和模板保持原样。',
@@ -350,7 +357,7 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
     reset.disabled=true;
     reset.title=tools.label(defaultStyle?['更改字体、字形或字号后可设为本文档默认值','Change a font, face or size to set this document’s default']:
       ['本文档没有唯一的默认段落样式','This document has no unique default paragraph style']);
-    dialog.querySelector('.word-settings-footer')!.prepend(reset);
+    dialog.querySelector('.word-settings-footer')?.prepend(reset);
     if (focusLine) dialog.querySelector<HTMLSelectElement>('select[name=underlineStyle]')?.focus();
     else if (!showSpacing) {
       const face=dialog.querySelector<HTMLInputElement>('input[name=eastAsiaFont]');
@@ -367,10 +374,16 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
 // Keep the fields and their event handlers owned by openWordSettings. The
 // paragraph page groups each number next to its unit, in reading order.
 function arrangeParagraphSettings(dialog:HTMLDialogElement,tools:OfficeTools) {
-  const panel=dialog.querySelector<HTMLElement>('.word-settings-page')!;
-  const field=(key:string)=>panel.querySelector<HTMLInputElement>('[name="'+key+'"]')!;
-  const row=(key:string)=>field(key).closest('label')!;
-  field('amount').placeholder='';
+  const panel=dialog.querySelector<HTMLElement>('.word-settings-page');
+  if(!panel)return;
+  const field=(key:string)=>panel.querySelector<HTMLInputElement>('[name="'+key+'"]');
+  const row=(key:string)=>{
+    const label=field(key)?.closest('label');
+    if(!label)throw new Error('缺少段落设置项 '+key);
+    return label;
+  };
+  const amount=field('amount');
+  if(amount)amount.placeholder='';
   const section=(label:Caption)=>{
     const group=document.createElement('fieldset'),legend=document.createElement('legend');
     legend.textContent=tools.label(label);
@@ -390,6 +403,7 @@ function arrangeParagraphSettings(dialog:HTMLDialogElement,tools:OfficeTools) {
   direction.setAttribute('role','radiogroup');
   direction.setAttribute('aria-label',heading.textContent);
   const check=field('bidi');
+  if(!check)return;
   row('bidi').hidden=true;
   direction.append(heading,row('bidi'));
   for(const rtl of [true,false]) {
@@ -411,11 +425,11 @@ function arrangeParagraphSettings(dialog:HTMLDialogElement,tools:OfficeTools) {
   indent.append(measure('leftIndent'),row('special'),measure('rightIndent'),measure('amount','indentUnit'),row('adjustRightIndent'));
   spacing.append(measure('spaceBefore'),row('lineRule'),measure('spaceAfter'),row('lineSpacing'),row('snapToGrid'));
   panel.append(general,indent,spacing);
-  const preview=dialog.querySelector<HTMLElement>('.word-settings-preview')!;
+  const preview=dialog.querySelector<HTMLElement>('.word-settings-preview');
   const label=document.createElement('strong');
   label.className='word-paragraph-preview-label';
   label.textContent=tools.label(['预览','Preview']);
-  preview.before(label);
+  preview?.before(label);
   const trigger=dialog.querySelector<HTMLElement>('.word-settings-footer [data-word-settings-page="2"]');
   if(trigger)trigger.textContent=tools.label(['制表位…','Tabs…']);
   dialog.classList.add('word-paragraph-settings');
@@ -509,16 +523,16 @@ export function wordParagraphSettings(view:WordWorkbench, paragraphs:Fields[],
       {key:'lineRule',title:['行距','Line rule'],value:initialRule,options:opt(['single','单倍行距','Single'],
         ['oneAndHalf','1.5 倍行距','1.5 lines'],['double','2 倍行距','Double'],['atLeast','最小值（磅）','At least (pt)'],
         ['exact','固定值（磅）','Exact (pt)'],['auto','多倍行距','Multiple']),
-        link:d=>switchRule(d.lineRule!,d.lineSpacing!)},
+        link:d=>switchRule(d.lineRule ?? 'auto',d.lineSpacing ?? '')},
       {...num('lineSpacing',['行距值','Line spacing'],1,.05),value:typeof spacing==='number'?Number(spacing.toFixed(2)):spacing,
-        disabled:d=>!!multiples[d.lineRule!]},
+        disabled:d=>!!multiples[d.lineRule ?? 'auto']},
     ];
     const stops = records(read('tabStops'));
     const entries = stops.concat([{},{}]);
     const tabs:Field[] = entries.flatMap((stop,index) => [
       unit('tab'+index,[`制表位 ${index+1}（磅）`,`Tab ${index+1} (pt)`],stop.position ?? 0),
-      {key:'align'+index,title:['对齐','Align'] as Caption,value:stop.alignment??'left',options:opt(['left','左','Left'],['center','中','Center'],['right','右','Right'],['decimal','小数点','Decimal'],['bar','竖线','Bar'])},
-      {key:'leader'+index,title:['前导符','Leader'] as Caption,value:stop.leader??'none',options:opt(['none','无','None'],['dot','点线','Dots'],['hyphen','短线','Dash'],['underscore','下划线','Line'])},
+      {key:'align'+index,title:['对齐','Align'],value:stop.alignment??'left',options:opt(['left','左','Left'],['center','中','Center'],['right','右','Right'],['decimal','小数点','Decimal'],['bar','竖线','Bar'])},
+      {key:'leader'+index,title:['前导符','Leader'],value:stop.leader??'none',options:opt(['none','无','None'],['dot','点线','Dots'],['hyphen','短线','Dash'],['underscore','下划线','Line'])},
       ...(index < stops.length ? [flag('delete'+index,['删除此制表位','Delete tab stop'],false)] : []),
     ]);
     const dialog=openWordSettings(tools,anchor,title,[
@@ -541,7 +555,7 @@ export function wordParagraphSettings(view:WordWorkbench, paragraphs:Fields[],
       }
       for (const key of [...checks.map(item=>item[0]),'bidi','adjustRightIndent']) if (dirty.has(key)) result[key] = d[key]==='true';
       if (dirty.has('lineSpacing') || dirty.has('lineRule')) {
-        result.lineRule = multiples[d.lineRule!]?'auto':d.lineRule || 'auto';
+        result.lineRule = multiples[d.lineRule ?? 'auto']?'auto':d.lineRule || 'auto';
         result.lineSpacing = Number(d.lineSpacing);
         if (!result.lineSpacing) throw new Error(tools.label(['请指定行距','Specify line spacing']));
       }
@@ -554,9 +568,9 @@ export function wordParagraphSettings(view:WordWorkbench, paragraphs:Fields[],
       if (['special','indentUnit','amount'].some(key=>dirty.has(key))) {
         if (d.special==='none') { result.firstLineIndent = null; result.hangingIndent = null }
         else {
-          if (!d.amount) throw new Error(tools.label(['请指定缩进量','Enter an indent']));
+          if (!d.amount || (d.special!=='firstLineIndent' && d.special!=='hangingIndent')) throw new Error(tools.label(['请指定缩进量','Enter an indent']));
           const characters=d.indentUnit==='chars';
-          result[d.special!] = Number(d.amount)*(characters?size:1);
+          result[d.special] = Number(d.amount)*(characters?size:1);
           result[d.special==='firstLineIndent'?'firstLineChars':'hangingChars']=characters?Number(d.amount):null;
         }
       }
@@ -576,11 +590,11 @@ export function wordParagraphSettings(view:WordWorkbench, paragraphs:Fields[],
       const automatic=autoAlignment&&!dirty.has('alignment');
       const alignment=automatic?(d.bidi==='true'?'right':'left'):d.alignment;
       const align=node.closest('form')?.querySelector<HTMLSelectElement>('[name=alignment]');
-      if (automatic && align) align.value=alignment!;
+      if (automatic && align && alignment) align.value=alignment;
       node.style.textAlign = alignment==='distribute'?'justify':alignment ?? '';
       node.style.textAlignLast = alignment==='distribute'?'justify':'auto';
       node.style.direction = d.bidi==='true'?'rtl':'ltr';
-      const multiple = d.lineRule==='auto'||!!multiples[d.lineRule!];
+      const multiple = d.lineRule==='auto'||!!multiples[d.lineRule ?? 'auto'];
       const requested = Number(d.lineSpacing);
       node.style.lineHeight = requested>0 ? lineHeight(d.lineRule,requested)+'pt' : 'normal';
       const unit=node.closest('form')?.querySelector<HTMLInputElement>('[name=lineSpacing]');
@@ -622,14 +636,14 @@ function gradientStroke(span:HTMLElement,start:string,end:string,width:number,ho
   const svg='http://www.w3.org/2000/svg';
   const radius=Math.max(1,Math.round(width*2/3));
   const id='word-outline-'+start.slice(1)+'-'+end.slice(1)+'-'+radius+(hollow?'-open':body?'-wide-'+body.map(c=>c.slice(1)).join('-'):'');
-  let root=doc.getElementById('word-outline-filters');
+  let root:Element|null=doc.getElementById('word-outline-filters');
   if (!root) {
     const defs=doc.createElementNS(svg,'svg');
     defs.setAttribute('id','word-outline-filters');
     defs.setAttribute('aria-hidden','true');
     defs.style.cssText='position:absolute;width:0;height:0;overflow:hidden;pointer-events:none';
     doc.body.append(defs);
-    root=doc.getElementById('word-outline-filters')!;
+    root=defs;
   }
   if (!doc.getElementById(id)) {
     const filter=doc.createElementNS(svg,'filter');

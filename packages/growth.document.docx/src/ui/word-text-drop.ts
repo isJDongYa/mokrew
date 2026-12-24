@@ -1,4 +1,4 @@
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { isWordTextEditable } from './word-format-controls.js';
 import type { WordHistorySelection, WordPaperPoint } from './word-paper-input.js';
@@ -69,7 +69,7 @@ export function mountWordTextDrop(host: TextDropHost, signal: AbortSignal): void
         const newParagraphIds = source.ids.slice(1).map(newWordParagraphId);
         const head = !copy && target.paragraphId === end.paragraphId
           ? { paragraphId: start.paragraphId, offset: start.offset + target.offset - end.offset } : target;
-        const after = { start: head, end: { paragraphId: newParagraphIds.at(-1)!, offset: end.offset }, backward };
+        const after = { start: head, end: { paragraphId: itemAt(newParagraphIds,newParagraphIds.length-1), offset: end.offset }, backward };
         await host.applySelection({ kind: 'word.moveText', startParagraphId: start.paragraphId, startOffset: start.offset,
           endParagraphId: end.paragraphId, endOffset: end.offset, targetParagraphId: target.paragraphId,
           targetOffset: target.offset, copy, newParagraphIds }, source.range, after);

@@ -1,8 +1,9 @@
+import { cloneWordElement } from './word-dom.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { WordPrintSide } from './word-print-layout.js';
 
 function thumbnailPaper(source: HTMLElement): HTMLElement {
-  const clone = source.cloneNode(true) as HTMLElement;
+  const clone = cloneWordElement(source, HTMLElement, true);
   for (const paper of [clone, ...clone.querySelectorAll<HTMLElement>('.word-print-paper')]) {
     paper.classList.replace('word-print-paper', 'word-print-thumbnail-paper');
     for (const name of ['data-word-print-page', 'data-word-print-label', 'data-word-print-output-side',
@@ -25,7 +26,7 @@ export function wordPrintThumbnails(label: string, select: (index: number) => vo
     for (const { target, isIntersecting } of entries) {
       const frame = visible.get(target);
       if (isIntersecting && frame && !frame.firstElementChild) {
-        const paper = cards[Number((target as HTMLElement).dataset.wordPrintThumbnail)];
+        const paper = cards[Number(target.getAttribute('data-word-print-thumbnail'))];
         if (paper) frame.append(thumbnailPaper(paper.paper.node));
       }
     }

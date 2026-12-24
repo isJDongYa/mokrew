@@ -190,7 +190,7 @@ export function createWordDrawingTools(context: WordEditingContext, wordEditing:
           if (frame) {
             context.selection.selectWord(frame);
             const child = [...frame.querySelectorAll<HTMLElement>('[data-word-group-child]')].at(-1);
-            if (child) grouping.chooseChild(frame, child.dataset.wordGroupChild!, false);
+            if (child?.dataset.wordGroupChild) grouping.chooseChild(frame, child.dataset.wordGroupChild, false);
           }
         }
         if (repeat && !wordBoxTool) placeWordTextBox(vertical, drawing, true);

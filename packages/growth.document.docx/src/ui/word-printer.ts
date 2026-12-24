@@ -63,7 +63,7 @@ export function createWordPrinter(context: WordEditingContext, printPreviews: Pr
     const restoreDraft = !row && (other || merged) ? actions.restoreFile() : undefined;
     if (other?.resource) await app.pendingOfficeEdits.get(other.resource);
     if (unavailable() || !context.document || (other && !other.resource)) return;
-    const target = other ? { id: other.resource!, workspace: other.workspaceId, ...toolOwnerArgs(other) } : scope;
+    const target = other ? { id: other.resource, workspace: other.workspaceId, ...toolOwnerArgs(other) } : scope;
     const preview = (reviewMode: string, signal: AbortSignal) => app.api(
       'document.preview', { ...target, view: 'workbench', reviewMode }, signal).then(readPrintPreview);
     const peer = other && await preview('markup', signal);
@@ -209,12 +209,12 @@ export function createWordPrinter(context: WordEditingContext, printPreviews: Pr
     if (!ready) return;
     const { options, item, selection, printReports, release, restoreDraft } = ready;
     if (options.folder) options.files = app.openDocumentTabs()
-      .filter(t => t.workspaceId === tab.workspaceId && t.localFile && t.resource !== item.id && /\.do[ct][xm]$/iu.test(t.name))
-      .map(t => ({ name: t.name, path: t.localFile!, load: async (signal: AbortSignal) => {
+      .filter(t => t.workspaceId === tab.workspaceId && t.resource !== item.id && /\.do[ct][xm]$/iu.test(t.name))
+      .flatMap(t => t.localFile ? [{ name: t.name, path: t.localFile, load: async (signal: AbortSignal) => {
         const prepared = await prepare('pdf', undefined, t, signal);
         if (!prepared) throw new Error(local(['请重新打开文稿', 'Reopen this document']));
         return prepared.options;
-      } }));
+      } }] : []);
     let dialog: HTMLDialogElement;
     try { dialog = openWordPrintPreview(app, options) }
     catch (error) { release(); throw error }

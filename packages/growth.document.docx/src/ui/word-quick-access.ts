@@ -19,7 +19,7 @@ export function wordQuickAccess(app:Workbench, ribbon:HTMLElement, firstPin:HTML
   const usable=buttons.filter(b=>!b.unavailable);
   const defaults=usable.filter(b=>b.standard).map(b=>b.id);
   const known=(id:unknown):id is string=>typeof id==='string' && usable.some(b=>b.id===id);
-  const name=(b:QuickAction)=>b.label??b.control.getAttribute('aria-label')!;
+  const name=(b:QuickAction)=>b.label??b.control.getAttribute('aria-label')??b.id;
   const fresh=():Preferences=>({order:[...defaults],names:false,center:true,auto:true});
   let state=fresh();
   const lastPositions=new Map<string,number>();
@@ -41,7 +41,10 @@ export function wordQuickAccess(app:Workbench, ribbon:HTMLElement, firstPin:HTML
       b.control.hidden=!state.order.includes(b.id);
       b.control.dataset.wordQuick=b.id;
     }
-    for(const id of state.order)firstPin.before(usable.find(b=>b.id===id)!.control);
+    for(const id of state.order){
+      const entry=usable.find(b=>b.id===id);
+      if(entry)firstPin.before(entry.control);
+    }
     fit();
   }
   function reset() {
@@ -99,7 +102,7 @@ export function wordQuickAccess(app:Workbench, ribbon:HTMLElement, firstPin:HTML
     function refresh(index=0) {
       const option=(b:QuickAction)=>new Option(name(b),b.id);
       source.replaceChildren(...usable.filter(b=>!order.includes(b.id)).map(option));
-      chosen.replaceChildren(...order.map(id=>option(usable.find(b=>b.id===id)!)));
+      chosen.replaceChildren(...order.flatMap(id=>{const entry=usable.find(b=>b.id===id);return entry?[option(entry)]:[]}));
       source.selectedIndex=0;
       chosen.selectedIndex=Math.min(index,order.length-1);
       enable();

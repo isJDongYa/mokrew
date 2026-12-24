@@ -7,7 +7,7 @@ function pageSections(pages: readonly HTMLElement[], sections: readonly Fields[]
   const counts = new Map<string, number>();
   for (const page of pages) {
     const ids = new Set([page.dataset.wordSection ?? '', ...Array.from(page.querySelectorAll<HTMLElement>('.word-section-flow[data-word-section]'),
-      band => band.dataset.wordSection!)]);
+      band => band.dataset.wordSection ?? '')]);
     for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
   }
   const sectionIndices = new Map(sections.map((section, index) => [stringValue(section.id), index + 1]));
@@ -25,21 +25,23 @@ function paragraphPositions(pages: readonly HTMLElement[], { counts, sectionIndi
   const fragments: Record<string, WordPageFragment[]> = wordDictionary();
   const first = new Map<string, HTMLElement>();
   for (const [index, page] of pages.entries()) for (const element of page.querySelectorAll<HTMLElement>('p[data-paragraph]')) {
-    const id = element.dataset.paragraph!;
+    const id = element.dataset.paragraph;
+    if (!id) continue;
     const section = element.closest<HTMLElement>('[data-word-section]')?.dataset.wordSection ?? '';
     const position = { label: page.dataset.pageLabel || String(index + 1), section: sectionIndices.get(section) ?? 1,
       sectionPages: counts.get(section) ?? 1, physical: index + 1 };
     // Track ranges only for repeated paragraphs. Measuring every single-page
     // paragraph would walk the entire document on every pagination pass.
     const head = first.get(id);
-    if (head) {
-      const spans = fragments[id] ??= [{ ...paragraphs[id]!, start: wordFragmentStart(head), end: wordFragmentEnd(head) }];
+    const previous = paragraphs[id];
+    if (head && previous) {
+      const spans = fragments[id] ??= [{ ...previous, start: wordFragmentStart(head), end: wordFragmentEnd(head) }];
       spans.push({ ...position, start: wordFragmentStart(element), end: wordFragmentEnd(element) });
     } else {
       first.set(id, element);
       paragraphs[id] = position;
     }
-    for (const marker of element.querySelectorAll<HTMLElement>('[data-word-field-id]')) fields[marker.dataset.wordFieldId!] ??= position;
+    for (const marker of element.querySelectorAll<HTMLElement>('[data-word-field-id]')) if (marker.dataset.wordFieldId) fields[marker.dataset.wordFieldId] ??= position;
   }
   return { count: pages.length, paragraphs, fields, fragments };
 }
