@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { createPptxSlideFooterMarkup, setPptxSlideFooterText } from '../ast/slideFooter.js';
@@ -16,17 +17,18 @@ export function editPptxSlideFooter(ast: PresentationSnapshot, command: Presenta
     || /[\x00-\x1f]/u.test(date))) throw new TypeError('PPTX footer date must contain 1–128 printable characters');
   if (dateAutomatic !== undefined && (typeof dateAutomatic !== 'boolean' || typeof date !== 'string'))
     throw new TypeError('PPTX automatic date requires a cached date value');
-  const slide = ast.presentation.slides[index]!;
+  const slide = itemAt(ast.presentation.slides, index);
   const layout = ast.presentation.layouts.find((item) => item.partPath === slide.layout?.partPath);
   const master = ast.presentation.masters.find((item) => item.partPath === slide.master?.partPath);
   const { width, height } = ast.presentation.slideSize;
-  const changed = [];
+  type FooterChange = ReturnType<typeof deletePptxAstShape> | ReturnType<typeof editPptxAstTextRange> | ReturnType<typeof addPptxAstDrawing>;
+  const changed: Extract<FooterChange,{ structuralChanges: readonly object[] }>[] = [];
   let current = ast;
   const pageNumber = showNumber === undefined ? undefined : showNumber ? String(ast.presentation.properties.firstSlideNumber + index) : null;
   for (const [field, value] of [['sldNum', pageNumber], ['ftr', footer], ['dt', date]] as const) {
     if (value === undefined) continue;
     const existing = slide.elements.find((item: PresentationDrawing) => item.placeholder?.type === field && item.type === 'shape');
-    let result;
+    let result: FooterChange | undefined;
     if (value === null) {
       if (existing) result = deletePptxAstShape(current, { kind: 'presentation.deleteShape', slideId, shapeId: existing.id });
     } else if (existing) {
@@ -46,13 +48,13 @@ export function editPptxSlideFooter(ast: PresentationSnapshot, command: Presenta
       result = addPptxAstDrawing(current, { kind: command.kind, slideId, field, value, bounds,
         dateAutomatic, placeholderIndex: inherited?.placeholder?.index }, sourceEntries, createPptxSlideFooterMarkup);
     }
-    if (result?.changed) {
+    if (result?.changed && 'structuralChanges' in result) {
       current = result.ast;
       changed.push(result);
     }
   }
   return Object.freeze({ ast: current, changed: Boolean(changed.length), reportChangedParts: Boolean(changed.length),
-    changedNodeIds: Object.freeze([...new Set(changed.flatMap(item => item.changedNodeIds))]),
+    changedNodeIds: Object.freeze([...new Set(changed.flatMap<string>(item => item.changedNodeIds))]),
     structuralChanges: Object.freeze(changed.flatMap<{kind:string; nodeId?:string; property?:string}>(item => item.structuralChanges)),
     ...(changed.some(item => 'textRelationshipsRemoved' in item && item.textRelationshipsRemoved) ? { textRelationshipsRemoved: true } : {}),
     inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),

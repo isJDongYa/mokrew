@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { checkTemplateBounds } from './templateBounds.js';
 import { checkConstraints, continuationPolicy, paragraphPages } from './pageContinuation.js';
 import { stylePlan } from './stylePlan.js';
@@ -48,7 +49,7 @@ function duplicate(slideId: string, position: number, count: number, trial: Tria
 function fill(presentation: Deck, options: EditPlanOptions, trial: Trial) {
   const { slide, position } = selectSlideByIdOrPage(presentation, options);
   const pages = options.pages ?? [];
-  if (!Array.isArray(options.pages) || !pages.length) throw new Error('请指定模板各页要替换的内容。');
+  if (!isList(options.pages) || !pages.length) throw new Error('请指定模板各页要替换的内容。');
   const template = slideTemplate(presentation, slide, options.layoutPartPath, options.masterPartPath);
   if (!template.current) throw new Error('源页与所选母版或版式不一致。');
   const { ids, commands } = duplicate(slide.id, position + 1, pages.length, trial);
@@ -59,7 +60,7 @@ function fill(presentation: Deck, options: EditPlanOptions, trial: Trial) {
   }
   for (const [index, page] of pages.entries()) {
     const bindings = page.bindings;
-    if (!Array.isArray(page.bindings) || !page.bindings.length) throw new Error('每个新页面至少需要一个绑定。');
+    if (!isList(page.bindings) || !page.bindings.length) throw new Error('每个新页面至少需要一个绑定。');
     const bound = new Set<string>();
     for (const input of bindings) {
       const slot = input.slotIndex === undefined ? undefined : template.slots.filter(x => x.index === input.slotIndex);
@@ -70,7 +71,7 @@ function fill(presentation: Deck, options: EditPlanOptions, trial: Trial) {
       const shape = single([...slide.elements], shapeId);
       if (bound.has(shapeId)) throw new Error('同一模板对象不能绑定两次。');
       bound.add(shapeId);
-      const target = location(ids[index]!, shapeId);
+      const target = location(itemAt(ids, index), shapeId);
       const runs = shape.textBody?.paragraphs?.[0]?.runs;
       if (typeof input.text === 'string' && input.imageResourceId === undefined) {
         if (shape.type !== 'shape' || shape.textBody?.paragraphs?.length !== 1 || runs?.length !== 1 || !runs[0] ||
@@ -108,7 +109,7 @@ function split(presentation: Deck, options: EditPlanOptions, trial: Trial) {
   if (blockers.length) return { policy, conflicts: blockers, commands: [] };
   const heights = [0];
   for (const row of table.rows) heights.push(heights.at(-1)! + row.height);
-  const height = (start: number, end: number) => heights[headerRows]! + heights[end]! - heights[start]!;
+  const height = (start: number, end: number) => itemAt(heights, headerRows) + itemAt(heights, end) - itemAt(heights, start);
 
   const spans: { start: number; end: number; cellId: string }[] = [];
   for (const row of table.rows) for (const cell of row.cells) {
@@ -134,7 +135,7 @@ function split(presentation: Deck, options: EditPlanOptions, trial: Trial) {
   for (const [index, { start, end }] of pages.entries()) {
     for (let row = table.rows.length - 1; row >= headerRows; row--) {
       if (row >= start && row < end) continue;
-      commands.push({ kind: 'presentation.deleteTableRow', ...location(ids[index]!, table.id), rowId: table.rows[row]?.id });
+      commands.push({ kind: 'presentation.deleteTableRow', ...location(itemAt(ids, index), table.id), rowId: table.rows[row]?.id });
     }
   }
   return { ids, pages: pages.map(p => ({ ...p, height: height(p.start, p.end) })), headerRows, commands, policy,
@@ -151,7 +152,7 @@ function splitText(presentation: Deck, options: EditPlanOptions, trial: Trial, m
   const ids = [slide.id, ...copies.ids], commands = copies.commands;
   const targets = ids.map(slideId => ({ ...location(slideId, shape.id), type: 'shape' }));
   for (const [i, { start, end, number }] of result.pages.entries()) {
-    commands.push({ kind: 'presentation.setShapeText', ...location(ids[i]!, shape.id),
+    commands.push({ kind: 'presentation.setShapeText', ...location(itemAt(ids, i), shape.id),
       paragraphSlice: { start, end, expectedCount: result.expectedCount, ...(start && number ? { number } : {}) } });
   }
   return { ...result, ids, targets, sourceSlideId: slide.id, shapeId: shape.id, commands };

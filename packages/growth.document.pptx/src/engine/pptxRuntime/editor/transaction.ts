@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isPresentationTable } from '../presentationTypes.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { refreshPptxSlideNumbers } from './textRange.js';
@@ -48,7 +49,7 @@ export function applyPptxTransaction(snapshot: TransactionSnapshot, command: Pre
   if (baseRevision !== undefined && baseRevision !== snapshot.revision) {
     throw new Error('PPTX AST revision is stale; read the current document version before editing');
   }
-  if (!command || typeof command !== 'object' || Array.isArray(command) || typeof command.kind !== 'string') {
+  if (!command || typeof command !== 'object' || isList(command) || typeof command.kind !== 'string') {
     throw new TypeError('A PPTX edit must be a command object');
   }
   if (command.kind !== 'document.removeDigitalSignatures' && !snapshot.ast.signatureRemoval
@@ -147,7 +148,7 @@ const structural = new Set(['deleteShape', 'mergeShapes', 'groupShapes', 'ungrou
 
 function checkTargetLocks(ast: PresentationSnapshot, command: PresentationEdit) {
   if (!command.slideId) return;
-  const targets = new Set(Array.isArray(command.shapeIds) ? command.shapeIds : []);
+  const targets = new Set(isList(command.shapeIds) ? command.shapeIds : []);
   if (command.shapeId) targets.add(command.shapeId);
   if (!targets.size) return;
   const slide = ast.presentation.slides.find((s: PresentationSlide) => s.id === command.slideId);
@@ -200,7 +201,7 @@ function retainReviewAnchors(before: PresentationSnapshot, after: PresentationSn
   const original = ids(previous.elements), remaining = ids(slide.elements);
   const detached = (anchor: unknown): boolean => {
     if (!anchor || typeof anchor !== 'object') return false;
-    if ('targets' in anchor && Array.isArray(anchor.targets)) return anchor.targets.some(detached);
+    if ('targets' in anchor && isList(anchor.targets)) return anchor.targets.some(detached);
     return 'shapeId' in anchor && typeof anchor.shapeId === 'string' && original.has(anchor.shapeId) && !remaining.has(anchor.shapeId);
   };
   for (const thread of slide.modernComments) {
@@ -218,7 +219,7 @@ function visibilityPart(before: PresentationSnapshot, after: PresentationSnapsho
   if (before.source !== after.source || before.presentation.conformance !== after.presentation.conformance ||
       before.resourcePaths !== after.resourcePaths || before.retiredIdentities !== after.retiredIdentities ||
       old.length !== next.length || !Object.isFrozen(old) || !Object.isFrozen(next)) return;
-  let part;
+  let part: string | undefined;
   for (let i = 0; i < old.length; i++) {
     const previous = old[i], page = next[i];
     if (previous === page) continue;
@@ -261,7 +262,7 @@ function applyOne(working: Draft, command: PresentationEdit, options: Transactio
   if (command.kind === 'presentation.processPictures') {
     const planned = planPptxPictureBatch(working.ast, working.sourceEntries, {...command,slideId:command.slideId,shapeIds:command.shapeIds});
     let current: Draft = working;
-    const changes = [];
+    const changes: Change[] = [];
     for (const edit of planned) {
       const next = applyOne(current, edit, options);
       current = next;
@@ -274,7 +275,7 @@ function applyOne(working: Draft, command: PresentationEdit, options: Transactio
     : command.kind === 'presentation.translateShapes' ? pptxNestedShapeTranslation(working.ast, {slideId,shapeIds,deltaX,deltaY}) : undefined;
   if (moves) {
     let current: Draft = working;
-    const changes = [];
+    const changes: Change[] = [];
     for (const move of moves) {
       const next = applyOne(current, move, options);
       current = next;
@@ -284,7 +285,7 @@ function applyOne(working: Draft, command: PresentationEdit, options: Transactio
   }
   if (command.kind === 'presentation.duplicateShapes') {
     let current: Draft = working;
-    const changes = [];
+    const changes: Change[] = [];
     const placements = pptxShapeCopyPlacements(working.ast, {slideId,shapeIds,dx,dy});
     if (!command.slideId) throw new TypeError('PPTX drawing copy requires a slide ID');
     const copyPlan = planPptxDrawingCopies(working.ast, command.slideId, placements.map(item => item.shapeId));
@@ -365,26 +366,26 @@ function verifyTarget(ast: PresentationSnapshot, command: PresentationEdit) {
   const { slideId, shapeId, expectedTarget: locator } = command;
   const mismatch = () => { throw new Error('PPTX 编辑目标的页面、对象或父组已变更，请重新定位。') };
   if (!locator || typeof slideId !== 'string' || typeof shapeId !== 'string' || locator.slideId !== slideId ||
-      locator.shapeId !== shapeId || !Array.isArray(locator.groupPath) || typeof locator.nodeId !== 'string') return mismatch();
+      locator.shapeId !== shapeId || !isList(locator.groupPath) || typeof locator.nodeId !== 'string') return mismatch();
   const pages = ast.presentation.slides.filter((s: PresentationSlide) => s.id === slideId);
   if (pages.length !== 1) mismatch();
-  let children = pages[0]!.elements;
+  let children = itemAt(pages, 0).elements;
   for (const id of locator.groupPath) {
     const group = children.filter((s) => s.id === id);
-    if (group.length !== 1 || !Array.isArray(group[0]!.children)) mismatch();
-    children = group[0]!.children!;
+    if (group.length !== 1 || !isList(itemAt(group, 0).children)) mismatch();
+    children = itemAt(group, 0).children!;
   }
   const found = children.filter((s) => s.id === shapeId);
-  if (found.length !== 1 || locator.nodeId !== (found[0]!.meta?.nodeId ?? 'pptx:shape:' + slideId + ':' + shapeId)) mismatch();
+  if (found.length !== 1 || locator.nodeId !== (itemAt(found, 0).meta?.nodeId ?? 'pptx:shape:' + slideId + ':' + shapeId)) mismatch();
 }
 
 function validateDocumentBatch(command: PresentationEdit): readonly PresentationEdit[] {
-  if (!Array.isArray(command.commands)) throw new TypeError('Document batch commands must be an array');
+  if (!isList(command.commands)) throw new TypeError('Document batch commands must be an array');
   if (command.commands.length === 0) throw new RangeError('Document batch commands must not be empty');
   if (command.commands.length > 1_000) throw new RangeError('Document batch cannot contain more than 1,000 commands');
   const nestedCommands: readonly PresentationEdit[] = command.commands;
   for (const [index, nested] of nestedCommands.entries()) {
-    if (!nested || typeof nested !== 'object' || Array.isArray(nested) || typeof nested.kind !== 'string') {
+    if (!nested || typeof nested !== 'object' || isList(nested) || typeof nested.kind !== 'string') {
       throw new TypeError(`Document batch command ${index} must be an edit command object`);
     }
     if (nested.kind === 'document.batch') throw new TypeError('Nested document batches are not supported');

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {DocxPageCheckpoint,DocxPageCursor,DocxRemainder,DocxTableCursor} from '@mokrew/docx-shared/reflow';
 import type {WordFloatingPlacement} from './word-floating-layout.js';
 import {markWordFootnoteContinuation} from './word-footnotes.js';
@@ -55,7 +56,7 @@ export function continueNote(node:HTMLElement,saved:WordPageState['notes'][numbe
 }
 
 export function tableCursor(rows:HTMLTableRowElement[],index:number,expansions:DocxTableCursor['expansions']):DocxTableCursor{
-  const row=rows[index]!;
+  const row=itemAt(rows, index);
   const continued=row.dataset.wordRowFragment==='continuation';
   return {row:index,rowId:row.dataset.wordRow!,continued,expansions:expansions.slice(),cells:Array.from(row.cells,c=>({
     id:c.dataset.wordCell!,column:Number(c.dataset.wordColumn),span:c.colSpan,...remainder(c) }))};
@@ -70,7 +71,7 @@ export function continueTable(rows:HTMLTableRowElement[],saved:DocxTableCursor,e
   const row=rows[saved.row];
   if(!row||row.dataset.wordRow!==saved.rowId||row.cells.length!==saved.cells.length)throw new Error('续表行号不匹配');
   for(const [index,cell]of [...row.cells].entries()){
-    const track=saved.cells[index]!;
+    const track=itemAt(saved.cells, index);
     if(cell.dataset.wordCell!==track.id || cell.colSpan!==track.span || Number(cell.dataset.wordColumn)!==track.column)
       throw new Error('续表网格不匹配');
     if(!saved.continued)continue;

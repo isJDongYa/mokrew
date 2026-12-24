@@ -831,6 +831,8 @@ export interface WordTableBordersEdit {
   readonly left?: WordTableBorderEdit;
   readonly insideHorizontal?: WordTableBorderEdit;
   readonly insideVertical?: WordTableBorderEdit;
+  readonly diagonalDown?: WordTableBorderEdit;
+  readonly diagonalUp?: WordTableBorderEdit;
 }
 
 export interface WordTableBorderEdit {

@@ -20,7 +20,7 @@ export function wordEquationField(instruction: string) {
       literal='';
     };
     while (cursor<source.length) {
-      const c=source[cursor]!;
+      const c=source.charAt(cursor);
       if (c===')' || c===separator) break;
       cursor++;
       if (c==='(') return;

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OfficePackage, OfficeWordExtension, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE, childOoxmlElements, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
 import { wordInfrastructureAst } from './wordInfrastructure.js';
@@ -51,7 +52,7 @@ export function parseWordExtensions(pkg: OfficePackage): Extension[] {
                     ast,
                     order: order++,
                 });
-                const entry = output.at(-1)!;
+                const entry = itemAt(output, output.length - 1);
                 classifyConflict(entry, parent, ancestor, ranges);
                 if (entry.conflict?.kind === 'inline') ancestor = entry.id;
             }
@@ -112,7 +113,7 @@ function classifyConflict(entry: Extension, parent: OoxmlXmlElement | undefined,
         : conflictContentHosts.has(host) ? 'inline' : undefined;
     if (!kind) return;
     entry.semantic = 'revision';
-    const action = (change ?? boundary!)[1] === 'Ins' ? 'insert' : 'delete';
+    const action = (change ?? boundary)?.[1] === 'Ins' ? 'insert' : 'delete';
     const id = source('id'), author = source('author');
     const conflict: Conflict = entry.conflict = { kind, action, id, ...(author !== undefined ? { author } : {}),
         ...(ancestor ? { parent: ancestor } : {}) };

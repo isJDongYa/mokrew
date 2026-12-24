@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { SKRSContext2D } from '@napi-rs/canvas';
 import type { PptxMathProjection } from '../ast/mathSelection.js';
 
@@ -48,7 +49,7 @@ export function layoutMath(ctx:SKRSContext2D, math:PptxMathProjection, font:stri
     // also widens the two fences and can push the last column off the line.
     function symbol(text:string,role:Atom['role'],top:number,bottom:number,grow:boolean,height=em):Box {
       if(!text)return empty();
-      const glyph:Box=leaf(text,height), item=glyph.text[0]!;
+      const glyph:Box=leaf(text,height), item=itemAt(glyph.text, 0);
       const extent=item.ascent+item.descent;
       const stretch=grow&&extent>0?Math.max(1,(bottom-top)/extent):1;
       item.role=role;
@@ -135,10 +136,10 @@ export function layoutMath(ctx:SKRSContext2D, math:PptxMathProjection, font:stri
       let y=-heights.reduce((h,v)=>h+v.up+v.down+em*.22,0)/2-em*.12;
       rows.forEach((row,i)=>{
         let x=0;
-        const h=heights[i]!;
+        const h=itemAt(heights, i);
         row.forEach((cell,j)=>{
-          put(out,cell,x+(widths[j]!-cell.width)/2,y+h.up);
-          x+=widths[j]!+.55*em;
+          put(out,cell,x+(itemAt(widths, j)-cell.width)/2,y+h.up);
+          x+=itemAt(widths, j)+.55*em;
         });
         y+=h.up+h.down+.22*em;
       });

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { randomInt } from 'node:crypto';
 
 import type { PresentationDrawing as Shape, PresentationSlide as Slide, PresentationSnapshot as State } from '../presentationTypes.js';
@@ -66,7 +67,7 @@ export function revisePptxDrawings(ast: State, changed: readonly string[] = [], 
   let slides: Slide[] | undefined;
   const pages = ast.presentation.slides;
   for (let index = 0; index < pages.length; index++) {
-    const slide = pages[index]!;
+    const slide = itemAt(pages, index);
     const prefix = 'pptx:shape:' + slide.id + ':';
     if (!changed.some(key => key.startsWith(prefix))) continue;
     const found: RevisionTargets = {};

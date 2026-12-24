@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { posix } from 'node:path';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { resolveOoxmlInternalRelationshipTarget } from '@mokrew/document/opc/ooxml/packageModel';
@@ -45,12 +46,12 @@ export function importCustomXml<T extends Package>(pkg: T, donor: Package, confo
           const value = schema[name];
           if (!value || /^(?:[a-z][a-z0-9+.\-]*:|\/\/|#)/iu.test(value)) continue;
           const resolved = resolveOoxmlInternalRelationshipTarget(item.partPath,value);
-          const key = resolved.split(/[?#]/u,1)[0]!;
+          const key = itemAt(resolved.split(/[?#]/u,1), 0);
           if (!source.has(key)) continue;
           const replacement = paths.get(key);
           if (!replacement) throw new Error('导入的 XML 架构库依赖未随页复制，无法安全重建引用。');
           const next = (value.startsWith('/') ? '/'+replacement : posix.relative(posix.dirname(partPath),replacement)) + resolved.slice(key.length);
-          const node = nodes[i]!;
+          const node = itemAt(nodes, i);
           const attr = node.attributes.find(field => field.name.localName === name && field.name.namespaceUri === uri)!;
           setOoxmlAttribute(node,ooxmlName(attr.name.prefix,name,uri),next);
           row[name] = next;

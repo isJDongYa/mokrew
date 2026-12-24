@@ -66,7 +66,7 @@ export function* pageImageSteps(current: Source, saved: Source, options: RenderO
   const now = yield* renderPageSteps(current, slide, options, signal);
   // The raster traversal includes inherited, nested and diagram drawings.
   if (dependencies) dependencies.usesTableStyles = now.tables.length > 0;
-  let comparison;
+  let comparison: ({ snapshot: string } & ReturnType<typeof difference>) | undefined;
   if (options.compareSaved === true) {
     const before = yield* referenceSteps(saved, slide.id, { ...options, width: now.metadata.width, height: now.metadata.height }, signal);
     if (!before) throw new Error('保存版本中没有唯一对应的幻灯片。');

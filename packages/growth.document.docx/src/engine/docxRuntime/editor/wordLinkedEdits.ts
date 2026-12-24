@@ -30,7 +30,7 @@ export function prepareWordLinkedFieldCache(ast: WordSessionSnapshot, command: W
     return { kind: 'word.writeLinkedFieldCache', ...start, picture: { base64: command.base64, mimeType: image.mimeType,
       fileName: item.name, alt: item.name, width: image.width * scale, height: image.height * scale } };
   }
-  let runs;
+  let runs: WordTextRunEdit[];
   if (/\.txt$/iu.test(item.name)) {
     if (item.bookmark) throw new Error('Plain text sources cannot contain a Word bookmark');
     const value = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/\r\n?/gu, '\n');
@@ -88,7 +88,7 @@ function subDocuments(ast: WordSessionSnapshot) {
   return (ast.container.auxiliary?.subdocuments ?? [])
     .filter(rel => rel.targetMode === 'External' && rel.id && rel.target)
     .map(rel => {
-      let target;
+      let target: string;
       if (!rel.target) return;
       try { target = decodeURIComponent(rel.target) } catch { return }
       if (/["\x00-\x1f]/u.test(target)) return;

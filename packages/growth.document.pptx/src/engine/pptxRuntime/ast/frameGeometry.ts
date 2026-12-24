@@ -1,10 +1,11 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { DrawingBounds, DrawingPoint as Point } from '@mokrew/pptx-shared/drawing-frame';
 
 type Size = { width: number; height: number };
 
 const cross = (a: Point, b: Point, p: Point) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
 export const area = (polygon: readonly Point[]) => polygon.reduce((sum, p, i) => {
-  const next = polygon[(i + 1) % polygon.length]!;
+  const next = itemAt(polygon, (i + 1) % polygon.length);
   return sum + p.x * next.y - p.y * next.x;
 }, 0) / 2;
 
@@ -15,7 +16,7 @@ export function clip(subject: Point[], mask: Point[]) {
   const winding = Math.sign(area(mask));
   if (!winding) return [];
   for (let i = 0; i < mask.length && result.length; i++) {
-    const a = mask[i]!, b = mask[(i + 1) % mask.length]!;
+    const a = itemAt(mask, i), b = itemAt(mask, (i + 1) % mask.length);
     const input = result;
     result = [];
     let previous = input.at(-1)!;
@@ -39,7 +40,7 @@ export const corners = ({ width, height }: Size) => [{ x: 0, y: 0 }, { x: width,
 // edges for zero-area connectors, and preserve the original point order.
 export function clipToRectangle(points: Point[], mask: Point[]) {
   if (!(area(mask)>0)) return clip(points,mask);
-  const topLeft=mask[0]!, bottomRight=mask[2]!;
+  const topLeft=itemAt(mask, 0), bottomRight=itemAt(mask, 2);
   let left=0, right=0, above=0, below=0;
   for (const p of points) {
     if (p.x < topLeft.x) left++;

@@ -1,4 +1,4 @@
-import { object as obj, stringValue as text } from '@mokrew/contracts/field-values';
+import { itemAt, object as obj, stringValue as text } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { WordCheck } from './word-proofing-rules.js';
 import { button, type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -20,12 +20,12 @@ export function createWordProofing(context: WordEditingContext, selection: Retur
   let dictionaryTags:Set<string>|undefined;
   function loadDictionaries(){
     return dictionaries ??= window.mokrew?.wordDictionaries?.().then(tags=>{
-      dictionaryTags=new Set(tags.map(tag=>tag.split('-')[0]!.toLowerCase()));
+      dictionaryTags=new Set(tags.map(tag=>itemAt(tag.split('-'), 0).toLowerCase()));
       if (!lifetime.aborted) wordSpelling?.refresh();
       return tags;
     }).catch(()=>{dictionaries=undefined;return []});
   }
-  const missingDictionary=(locale:string)=>!!dictionaryTags && !dictionaryTags.has(locale.split('-')[0]!.toLowerCase());
+  const missingDictionary=(locale:string)=>!!dictionaryTags && !dictionaryTags.has(itemAt(locale.split('-'), 0).toLowerCase());
   const dictionaryNotice=(language:string)=>local(['本机没有此语言的词典','No local dictionary for this language'])+' · '+language;
   let proofingPanel:ReturnType<typeof openWordSpelling> | undefined;
   function checkPanel() {
@@ -57,7 +57,7 @@ export function createWordProofing(context: WordEditingContext, selection: Retur
       target => place(wordParagraphSelection(target.paragraphId,target.start,target.end), true),
       async (matches, replacement) => {
         if (!valid() || !matches.length) return;
-        const first=matches[0]!;
+        const first=itemAt(matches, 0);
         const before=wordParagraphSelection(first.paragraphId,first.start,first.end);
         const after=wordParagraphSelection(first.paragraphId,first.start,first.start+replacement.length);
         await context.write({command:{kind:'word.replaceFoundRanges',replacement,ranges:matches.map(target=>({

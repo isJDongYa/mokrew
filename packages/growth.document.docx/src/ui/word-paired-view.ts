@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { wordChildWindow, type WordWindowHandlers } from './word-child-window.js';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -406,7 +407,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       comparisons.set(other,pair);
       set('compare');
     };
-    if (anchor && others.length===1) start(others[0]!);
+    if (anchor && others.length===1) start(itemAt(others, 0));
     else if (others.length) {
       // A native command has no ribbon anchor. Place its chooser within the
       // current document, even while the corresponding ribbon tab is hidden.

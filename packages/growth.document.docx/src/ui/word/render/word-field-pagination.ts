@@ -1,7 +1,7 @@
 import { wordDictionary } from '../../word-values.js';
 import { wordPageFieldText, wordRunningHeading, wordPageAt, type WordPageFragment } from '@mokrew/docx-shared/pagination';
 import { wordFragmentStart, wordFragmentEnd } from './word-paragraph-flow.js';
-import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 function pageSections(pages: readonly HTMLElement[], sections: readonly Fields[]) {
   const counts = new Map<string, number>();
@@ -102,7 +102,7 @@ function samePosition(a: Position | undefined, b: Position | undefined) {
 function sameFragments(a: WordPagination, b: WordPagination, id: string) {
   const left = a.fragments?.[id] ?? [], right = b.fragments?.[id] ?? [];
   return left.length === right.length && left.every((f, index) => {
-    const next = right[index]!;
+    const next = itemAt(right, index);
     return f.start === next.start && f.end === next.end && samePosition(f, next);
   });
 }
@@ -130,7 +130,7 @@ export async function settleWordPagination(command: Fields, initial: WordPaginat
   const states = [initial];
   const passes: Pass[] = [];
   for (let pass = 0; pass < paginationPassLimit; pass++) {
-    const input = states[pass]!;
+    const input = itemAt(states, pass);
     const candidate = { ...command, pagination: input };
     const next = await render(candidate);
     const changedParagraphs = paragraphs.filter(id => moved(input,next,id));
@@ -148,7 +148,7 @@ export async function settleWordPagination(command: Fields, initial: WordPaginat
   // exhausting the same four attempts used for all other unstable layouts.
   const last = states.length-1;
   for (let i=last-2; i>=0; --i) {
-    if (matches(states[i]!,states[last]!)) {
+    if (matches(itemAt(states, i),itemAt(states, last))) {
       report?.({status:'cycle',cycleLength:last-i,passes});
       return undefined;
     }

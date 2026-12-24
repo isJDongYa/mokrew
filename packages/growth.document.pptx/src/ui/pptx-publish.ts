@@ -9,7 +9,7 @@ import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { toolOwnerArgs, type Tab } from '@mokrew/workbench/workbench';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { blobBase64, officeLabel } from '@mokrew/workbench/ui/values';
-import { records, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, records, type Fields } from '@mokrew/contracts/field-values';
 import type { PrintablePage } from '@mokrew/workbench/ui/values';
 import { presentationSources } from './presentation-sources.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -220,7 +220,7 @@ const selected=()=>rows.filter(row=>row.checked);
       counter.textContent=(pageIndex+1)+' / '+pages.length;
       previous.disabled=pageIndex<=0;next.disabled=pageIndex>=pages.length-1;
     }
-    const visible=previewOnly?[pages[pageIndex]!]:pages;
+    const visible=previewOnly?[itemAt(pages, pageIndex)]:pages;
     for(const page of visible) {
       if(watermark.checked&&message.value.trim()) {
         const overlay=element('div','pptx-output-watermark',message.value);
@@ -286,7 +286,7 @@ const selected=()=>rows.filter(row=>row.checked);
       paper.node.style.margin='0';
       paper.node.style.left=(monitor.clientWidth-paper.width*scale)/2+'px';
       paper.node.style.top=(monitor.clientHeight-paper.height*scale)/2+'px';
-    }).catch(error=>{
+    }).catch((error: unknown)=>{
       if(!work.signal.aborted&&source.checked){
         start.disabled=true;
         status.textContent=source.name+' · '+(error instanceof RangeError?t('页码范围无效','Invalid range'):errorText(error));
@@ -389,7 +389,7 @@ const selected=()=>rows.filter(row=>row.checked);
                 const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
                 const data=pixels.data;
                 for(let j=0;j<data.length;j+=4){
-                  const color=data[j]!>=128?255:0;
+                  const color=itemAt(data, j)>=128?255:0;
                   data[j]=data[j+1]=data[j+2]=color;
                 }
                 ctx.putImageData(pixels,0,0);

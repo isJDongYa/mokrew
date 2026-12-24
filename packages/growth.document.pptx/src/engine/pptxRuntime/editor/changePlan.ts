@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { diagramEditParts } from './diagramChangePlan.js';
 import { pptxSourceGraph } from '../ast/sourceGraph.js';
@@ -181,8 +182,8 @@ export function planPptxEdit(before: PresentationSnapshot, after: PresentationSn
   // ID and part-path checks below. Never retain the list across operations.
   const affectedSlideIds: string[] | undefined = inPlace && collectAffectedSlides ? [] : undefined;
   const previous = inPlace ? undefined : new Map(old.slides.map((s: PresentationSlide) => [s.id, s]));
-  const touched = [];
-  const ids = new Set(), paths = new Set();
+  const touched: PresentationSlide[] = [];
+  const ids = new Set<string>(), paths = new Set<string>();
   const kind = command.kind;
   const diagramPicture = kind==='presentation.replaceImage' && command.nodeId!==undefined;
   const last = after.structuralEdits !== before.structuralEdits ? after.structuralEdits.at(-1) : undefined;
@@ -210,7 +211,7 @@ export function planPptxEdit(before: PresentationSnapshot, after: PresentationSn
         for (const members of after.drawingWrappers?.[page.id] ?? []) {
           const check = (siblings: PresentationSlide['elements']) => {
             const selected = siblings.flatMap((s, i) => members.includes(s.id) ? [i] : []);
-            if (selected.length > 1 && selected.at(-1)! - selected[0]! + 1 !== selected.length) {
+            if (selected.length > 1 && selected.at(-1)! - itemAt(selected, 0) + 1 !== selected.length) {
               throw new Error('PPTX drawing order cannot split the objects of a compatibility wrapper');
             }
             for (const item of siblings) if (item.children) check(item.children);

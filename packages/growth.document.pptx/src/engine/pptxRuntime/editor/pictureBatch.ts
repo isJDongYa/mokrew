@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { pictureLayout, pictureStitchPlan } from '@mokrew/pptx-shared/pptx-picture-effects';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import type { Image } from '@napi-rs/canvas';
@@ -26,7 +27,7 @@ export function planPptxPictureBatch(ast: Snapshot, sourceEntries: ReadonlyMap<s
       || item.locks?.noMove || item.locks?.noResize)) throw new Error('Select unlocked pictures outside groups');
     const layout = pictureLayout(ast.presentation.slideSize, pictures, finite(command.columns, 1, pictures.length, 'columns'),
       finite(command.gap, 0, 10, 'spacing'));
-    return pictures.map(({ id }, i) => ({ kind: 'presentation.setShapeTransform', slideId, shapeId: id, bounds: layout[i]! }));
+    return pictures.map(({ id }, i) => ({ kind: 'presentation.setShapeTransform', slideId, shapeId: id, bounds: itemAt(layout, i) }));
   }
   if (mode === 'rotate') {
     const degrees = finite(command.degrees, -Infinity, Infinity, 'picture rotation');
@@ -101,7 +102,7 @@ function combinePictures(images: readonly Image[], horizontal: boolean) {
   const { width, height, boxes } = pictureStitchPlan(images, horizontal);
   const canvas = pptxPictureCanvas(width, height);
   for (const [index, box] of boxes.entries()) {
-    canvas.drawImage(images[index]!, box.x, box.y, box.width, box.height);
+    canvas.drawImage(itemAt(images, index), box.x, box.y, box.width, box.height);
   }
   return canvas;
 }

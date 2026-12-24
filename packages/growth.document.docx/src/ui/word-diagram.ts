@@ -4,7 +4,7 @@ import { renderWordChart } from './word-chart.js';
 import { renderWordInk } from '@mokrew/document/ui/word-ink';
 import { appendWordShapeCaption, wordShapeOutline } from './word-shape-geometry.js';
 import { renderWordPicture } from './word-picture.js';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { WordWorkbench } from './word-workbench.js';
@@ -73,7 +73,7 @@ function surfaces(items: Fields[], extent: Rect, scaleWidth: number, picture?: (
         : renderWordInk({ ...drawing, ink:item.model }, '');
       Object.assign(rendered.style, { width:'100%', height:'100%', inlineSize:'100%', blockSize:'100%' });
       node.append(rendered);
-    } else if (Array.isArray(item.vectorPaths) && item.vectorPaths.length) {
+    } else if (isList(item.vectorPaths) && item.vectorPaths.length) {
       const ns = 'http://www.w3.org/2000/svg';
       const figure = document.createElementNS(ns, 'svg');
       figure.setAttribute('viewBox', '0 0 ' + local.width + ' ' + local.height);
@@ -169,7 +169,7 @@ export function renderWordShapeGroup(drawing: Fields, label: string, picture: (i
           if(member.kind==='group')markMembers(node,member,address);
         }
       }
-      markMembers(layers[0]!,items[0],[]);
+      markMembers(itemAt(layers, 0),items[0],[]);
     }
     frame.append(...layers);
   }
@@ -320,7 +320,7 @@ export function wordDiagramEditor(view:WordWorkbench,layout:DiagramLayout,afterP
     function refresh(){
       add.disabled=items.length>=18;
       const valid=items.length>=2&&items.every((item,i)=>item.text.trim()&&(!mind||
-        (i===0?item.depth===0:item.depth>=1&&item.depth<=Math.min(4,items[i-1]!.depth+1))));
+        (i===0?item.depth===0:item.depth>=1&&item.depth<=Math.min(4,itemAt(items, i-1).depth+1))));
       status.textContent=valid?'':L('至少填写两个节点，请检查层级和空白文字。','Enter at least two nodes and check levels and text.');
       accept.disabled=!valid;
       preview.classList.toggle('tree',mind);
@@ -373,7 +373,7 @@ export function wordDiagramEditor(view:WordWorkbench,layout:DiagramLayout,afterP
         }
         const reorder=(delta:number)=>move(i,i+delta);
         if(mind)row.append(btn(L('提升','Promote'),()=>{item.depth--;paint(i)},item.depth<2),
-          btn(L('降低','Demote'),()=>{item.depth++;paint(i)},!i||item.depth>=Math.min(4,items[i-1]!.depth+1)));
+          btn(L('降低','Demote'),()=>{item.depth++;paint(i)},!i||item.depth>=Math.min(4,itemAt(items, i-1).depth+1)));
         row.append(btn('↑',()=>reorder(-1),i<=(mind?1:0)),btn('↓',()=>reorder(1),i===items.length-1||mind&&!i),
           btn(L('删除','Remove'),()=>{items.splice(i,1);paint(Math.max(0,i-1))},mind&&!i||items.length<=2));
         return row;

@@ -215,7 +215,7 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
     tools.dispatch(changes(commands)).then(()=>{
       if(!picture)acceptedEnd=start+value.length;
       dialog.close();
-    },reason=>{
+    },(reason:unknown)=>{
       sending=cancel.disabled=remove.disabled=false;
       sync();
       error.textContent=String(reason instanceof Error?reason.message:reason);

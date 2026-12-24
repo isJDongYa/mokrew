@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { SlideEditContext } from '../presentation/editorXmlSupport.js';
 import type { PresentationEdit } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlAttribute, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -236,13 +237,13 @@ export type ValidatedSeries = {
 
 export function validateChartSeries(input: PresentationEdit['series']) {
   const value = input ?? [];
-  if (!Array.isArray(input) || input.length === 0) throw new TypeError('PPTX chart series must be a non-empty array');
+  if (!isList(input) || input.length === 0) throw new TypeError('PPTX chart series must be a non-empty array');
   const seen = new Set<number>();
   const series = new Array<ValidatedSeries>(value.length);
   for (let position = 0; position < series.length; position++) {
     if (!(position in value)) continue;
     const item = value[position];
-    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new TypeError(`PPTX chart series ${position} must be an object`);
+    if (!item || typeof item !== 'object' || isList(item)) throw new TypeError(`PPTX chart series ${position} must be an object`);
     const index = nonnegativeInteger(item.index, `series[${position}].index`);
     if (seen.has(index)) throw new TypeError(`PPTX chart series index is duplicated: ${index}`);
     seen.add(index);
@@ -252,12 +253,12 @@ export function validateChartSeries(input: PresentationEdit['series']) {
     if (categories) result.categories = categories;
     // Check lengths while copying. Report invalid points before any length
     // mismatch, as the original full validation did.
-    let length = Array.isArray(categories) ? categories.length : undefined;
+    let length = isList(categories) ? categories.length : undefined;
     let mismatch = false;
     for (const field of ['values', 'xValues', 'bubbleSizes'] as const) {
       const data = item[field] ?? (field === 'values' ? item.yValues : undefined);
       if (data === undefined) continue;
-      if (!Array.isArray(data)) throw new TypeError('PPTX chart data must be an array');
+      if (!isList(data)) throw new TypeError('PPTX chart data must be an array');
       const values: (string | number)[] = [];
       for (const entry of data) {
         if (entry === null || entry === '') values.push('');
@@ -286,7 +287,7 @@ function setChartTitle(chart: OoxmlXmlElement | undefined, value: string) {
   const valueElements = descendants(title, 'v');
   const targets = textElements.length > 0 ? textElements : valueElements;
   if (targets.length === 0) throw new Error('PPTX chart title has no editable text source');
-  setElementText(targets[0]!, string(value, 'title'));
+  setElementText(itemAt(targets, 0), string(value, 'title'));
   for (const target of targets.slice(1)) setElementText(target, '');
 }
 
@@ -340,7 +341,7 @@ export function replaceChartCache(reference: OoxmlXmlElement | undefined, values
 }
 
 export function chartCacheElement(localName: string, values: readonly (number | string)[], dataKind: string, prefix: string, namespace: string) {
-  const children = [];
+  const children: OoxmlXmlElement[] = [];
   if (dataKind === 'number') children.push(ooxmlElement(ooxmlName(prefix, 'formatCode', namespace), [], [{ kind: 'text', value: 'General' }]));
   children.push(ooxmlElement(ooxmlName(prefix, 'ptCount', namespace), [{ name: ooxmlName('', 'val', ''), value: String(values.length) }]));
   children.push(...values.flatMap((value, index) => value === '' && dataKind === 'number' ? [] : ooxmlElement(ooxmlName(prefix, 'pt', namespace), [

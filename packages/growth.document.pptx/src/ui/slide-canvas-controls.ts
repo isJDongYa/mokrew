@@ -2,7 +2,7 @@ import { previewFrame, pointerSurfaceDeactivated, trackPointer } from '@mokrew/w
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { isStraightDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -434,7 +434,7 @@ export function mountSlideResizeHandles(app: Workbench, node: HTMLElement, surfa
       const { x, y } = resizeAxes(direction);
       const bearing = Math.atan2(x * east.y / width + y * south.y / height, x * east.x / width + y * south.x / height);
       const index = (Math.round(bearing / (Math.PI / 4)) + 4) % 4;
-      handle.style.cursor = resizeCursors[index]!;
+      handle.style.cursor = itemAt(resizeCursors, index);
       handle.style.transform = upright;
       handle.style.setProperty('--slide-resize-hit-size', hitSize + 'px');
       const point = positions.get(direction)!;
@@ -480,7 +480,7 @@ export function mountSlideResizeHandles(app: Workbench, node: HTMLElement, surfa
           child.style.transform = ratio === 1 ? transform : 'scaleX(' + ratio + ') ' + transform + ' scaleX(' + 1 / ratio + ')';
         }
       };
-      const toPercent = (value: number, axis: number) => value / (axis % 2 ? before.height : before.width) * parseFloat(initialStyle[axis % 2 + 2]!);
+      const toPercent = (value: number, axis: number) => value / (axis % 2 ? before.height : before.width) * parseFloat(itemAt(initialStyle, axis % 2 + 2));
       const sheet = surface.getBoundingClientRect();
       const readout = slideGestureReadout(surface);
       const points = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
@@ -544,8 +544,8 @@ export function mountSlideResizeHandles(app: Workbench, node: HTMLElement, surfa
       let measuring:AbortController|undefined;
       const paint = (next: ReturnType<typeof resize>) => {
         const { bounds, crossX, crossY } = next;
-        node.style.left = parseFloat(initialStyle[0]!) + toPercent(bounds.x - before.x, 0) + '%';
-        node.style.top = parseFloat(initialStyle[1]!) + toPercent(bounds.y - before.y, 1) + '%';
+        node.style.left = parseFloat(itemAt(initialStyle, 0)) + toPercent(bounds.x - before.x, 0) + '%';
+        node.style.top = parseFloat(itemAt(initialStyle, 1)) + toPercent(bounds.y - before.y, 1) + '%';
         node.style.width = toPercent(bounds.width, 0) + '%';
         node.style.height = toPercent(bounds.height, 1) + '%';
         node.style.transform = crossX || crossY ? `${initialTransform} scale(${crossX ? -1 : 1},${crossY ? -1 : 1})` : initialTransform;
@@ -654,7 +654,7 @@ export async function mountSlideAdjustmentHandles(app: Workbench, node: HTMLElem
       handle.style.top = numeric(target.y) / height * 100 + '%';
     }
     place(point);
-    const axis = axes[0]!;
+    const axis = itemAt(axes, 0);
     const span = axis.axis === 'y' ? height : width;
     const minSegment = Math.min(8 * emuPerPoint, span / 3);
     const minGuide = Math.ceil(minSegment * 100_000 / span);
@@ -724,7 +724,7 @@ export async function mountSlideAdjustmentHandles(app: Workbench, node: HTMLElem
       }, finish => {
         readout?.remove();
         handle.removeAttribute('data-slide-adjustment-limit');
-        outlines.forEach((outline, at) => outline.setAttribute('d',sourcePaths[at]!));
+        outlines.forEach((outline, at) => outline.setAttribute('d',itemAt(sourcePaths, at)));
         place(point);
         if (finish && moved) apply(update(local(finish)).values);
       });
@@ -736,8 +736,8 @@ export async function mountSlideAdjustmentHandles(app: Workbench, node: HTMLElem
       event.stopPropagation();
       const scale = event.shiftKey ? 10 : 1;
       apply(update({
-        x: numeric(point.x) + offset[0]! * width / 100 * scale,
-        y: numeric(point.y) + offset[1]! * height / 100 * scale,
+        x: numeric(point.x) + itemAt(offset, 0) * width / 100 * scale,
+        y: numeric(point.y) + itemAt(offset, 1) * height / 100 * scale,
       }).values);
     }, { signal });
     handles.append(handle);
@@ -842,7 +842,7 @@ export function mountSlideGeometry(app: Workbench, target: HTMLElement, slide: F
     const maximum = angle ? maxInt : maxInt * emuPerPoint;
     const canFlatten = line && !locked && ((key === 'width' && bounds.height > 0) || (key === 'height' && bounds.width > 0));
     const minimum = angle ? minInt : side ? (canFlatten ? 0 : 1) : minInt * emuPerPoint;
-    const value = geometries[0]![key];
+    const value = itemAt(geometries, 0)[key];
     const common = geometries.every(item => item[key] === value);
     const format = (raw: number) => String(Number((raw / units).toFixed(angle ? 6 : 5)));
     let committed = Math.round(angle ? value * units : value);

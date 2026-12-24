@@ -19,7 +19,7 @@ export function chartExRoot(pkg:Source, target:string|undefined) {
         || pkg.partTypes && pkg.partTypes.get(target)!=='application/vnd.ms-office.chartex+xml') return;
     try {
         const part=pkg.readXmlPart?.(target);
-        const xml=part && 'tree' in part ? part.tree : part ?? parseOoxmlXml(pkg.readText(target)!,target);
+        const xml=part && 'tree' in part ? part.tree : part ?? parseOoxmlXml(pkg.readText(target) ?? '',target);
         const root=child(xml,'chartSpace');
         if (root && child(root,'chartData') && child(root,'chart')) return root;
     } catch {
@@ -79,7 +79,7 @@ export function chartExChoiceSupport(pkg:Source, partPath:string) {
                 if (name!=='chart' || !placement) return false;
                 const rel=placement.name.namespaceUri===OOXML_NAMESPACE.strictWordprocessingDrawing
                     ? OOXML_NAMESPACE.strictRelationshipAttributes:OOXML_NAMESPACE.relationshipAttributes;
-                const relation=relations?.get(getOoxmlAttribute(node,rel,'id')!);
+                const relation=relations?.get(getOoxmlAttribute(node,rel,'id') ?? '');
                 if (!relation || wordChartReferenceIssue(placement,node,relation.type)) return false;
                 const root=chartExRoot(pkg,internalDocxTarget(relation));
                 if (!root || !chartExCanDraw(root)) return false;

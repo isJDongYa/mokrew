@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { slideFramePainter, readSlideFrame } from './slide-author-frames.js';
 import { refreshSlideFonts } from './slide-typography.js';
 import { solvePptxTextFit } from '@mokrew/pptx-shared/pptx-text-fit';
@@ -100,12 +101,12 @@ export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fi
     let index = 0;
     for (const column of columns) column.replaceChildren();
     for (const paragraph of paragraphs) {
-      const current = columns[index]!;
+      const current = itemAt(columns, index);
       current.append(paragraph);
       const arrangeTabs = paragraphTabs.get(paragraph);
       arrangeTabs?.();
       if (current.scrollWidth > current.clientWidth + 1 && index + 1 < columns.length && current.childElementCount > 1) {
-        columns[++index]!.append(paragraph);
+        itemAt(columns, ++index).append(paragraph);
         arrangeTabs?.();
       }
     }

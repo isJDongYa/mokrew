@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { playbackVisibility } from './agentPlayback.js';
 import { chartSharing } from './chartSharing.js';
 import type { CustomXmlItem } from './customXml.js';
@@ -171,7 +172,7 @@ export type Presentation = {
 type LocatedShape = { shape: Shape; parentShapeId?: string; groupPath: readonly string[]; position: number };
 
 function record(value: unknown): Fields {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('请选择有效的 PPTX AST 查询范围。');
+  if (!value || typeof value !== 'object' || isList(value)) throw new TypeError('请选择有效的 PPTX AST 查询范围。');
   return value as Fields;
 }
 
@@ -225,7 +226,7 @@ function drawingReferences(elements: readonly Shape[], extension: import('./draw
   const references=Object.fromEntries(Object.entries(summary.attributes).map(([key, guid])=>{
     const targets=[...shapes(elements)].filter(({shape})=>typeof shape.drawingCreationId==='string'
       && shape.drawingCreationId.toUpperCase()===guid.toUpperCase());
-    return [key,targets.length===1 ? {shapeId:targets[0]!.shape.id,groupPath:targets[0]!.groupPath}
+    return [key,targets.length===1 ? {shapeId:itemAt(targets, 0).shape.id,groupPath:itemAt(targets, 0).groupPath}
       : {status:targets.length?'ambiguous':'missing'}];
   }));
   return {...summary,references};
@@ -269,7 +270,7 @@ function locateShape(elements:readonly Shape[], id:string, failure?:string) {
   const parents:string[] = [];
   function visit(items:readonly Shape[]) {
     for (let position=0; position<items.length; position++) {
-      const shape=items[position]!;
+      const shape=itemAt(items, position);
       if (shape.id === id) {
         if (match) throw new Error(failure ?? 'PPTX 形状 ID 重复，请重新选择。');
         match = { shape, position, groupPath:parents.slice(), parentShapeId:parents.at(-1) };
@@ -374,7 +375,7 @@ function projectedChartLabels(labels:PptxChartLabelExtensions, offset:number, li
     return { ...settings, ...(text === undefined ? {} : excerpt(text,480)),
       ...(fields ? { fields:window(fields,0,Math.min(limit,16),field => ({
         id:field.id, formula:field.formula, cached:field.points?.length,
-        ...(field.points?.length ? { value:excerpt(field.points[0]!.value,480) } : {}),
+        ...(field.points?.length ? { value:excerpt(itemAt(field.points, 0).value,480) } : {}),
       })) } : {}) };
   };
   return {
@@ -439,7 +440,7 @@ function commentSelection(slide: Slide, options: Fields, offset: number, limit: 
     for (const reply of comment.replies ?? []) if (matches(reply)) matching.push({ comment: reply, parent: comment });
   }
   if (matching.length !== 1) throw new Error('PPTX 批注已失效、不存在或 ID 重复，请用列表中返回的 nodeId。');
-  const { comment, parent } = matching[0]!;
+  const { comment, parent } = itemAt(matching, 0);
   return {
     comment: { ...commentSummary(comment, 2000), ...(parent ? { parentCommentId: parent.id, parentNodeId: parent.meta.nodeId } : {}),
       ...(comment.taskHistory ? {taskHistory:window(comment.taskHistory,offset,limit,event=>{
@@ -529,7 +530,7 @@ function slideDesignSelection(presentation: Presentation, options: Fields, offse
   const shapeId = identifier(options.shapeId, '需要有效的 PPTX 母版或版式形状 ID。');
   const matches = contents.filter(item => item.shape.id === shapeId);
   if (matches.length !== 1) throw new Error('PPTX 母版或版式形状已失效、不存在或 ID 重复。');
-  return { ...selected, ...references, shape: describeShape(matches[0]!) };
+  return { ...selected, ...references, shape: describeShape(itemAt(matches, 0)) };
 }
 
 
@@ -549,7 +550,7 @@ function richTextSelection(body: TextBody | undefined, options: Fields, offset: 
   });
   const offsets = { unit: 'utf16', endExclusive: true, length: Math.max(0, cursor - 1) };
   function runsFor(paragraph: number) {
-    let start = starts[paragraph]!;
+    let start = itemAt(starts, paragraph);
     return (paragraphs[paragraph]?.runs ?? []).map((run, index) => {
       const range = { start, end: start + (run.text?.length ?? 0) };
       start = range.end;
@@ -558,7 +559,7 @@ function richTextSelection(body: TextBody | undefined, options: Fields, offset: 
   }
   function describe({ run, range, index, paragraph }: ReturnType<typeof runsFor>[number]) {
     const { math, ...style } = run;
-    const cascade = options.detail === true && !math && !run.break ? effectivePptxRun(paragraphs[paragraph]!, style, fonts) : undefined;
+    const cascade = options.detail === true && !math && !run.break ? effectivePptxRun(itemAt(paragraphs, paragraph), style, fonts) : undefined;
     return { ...style, index, paragraph, range, ...excerpt(run.text, 1000),
       ...(cascade ? { effective: cascade.values, sources: cascade.sources } : {}),
       ...(math ? { math: pptxMathOverview(math) } : {}) };
@@ -583,13 +584,13 @@ function richTextSelection(body: TextBody | undefined, options: Fields, offset: 
     const paragraph = integer(options.paragraph, 0, 'PPTX 段落序号必须为非负整数。');
     const block = paragraphs[paragraph];
     if (!block) throw new Error('PPTX 段落已失效或不存在。');
-    const start = starts[paragraph]!;
+    const start = itemAt(starts, paragraph);
     return { offsets, paragraph, range: { start, end: start + (block.text?.length ?? 0) }, ...excerpt(block.text, 2000),
       runs: window(runsFor(paragraph), offset, limit, describe) };
   }
   return { properties: body?.properties, offsets, paragraphs: window(paragraphs, offset, limit,
     ({ text, runs: _runs, ...format }, index) => {
-      const start = starts[index]!;
+      const start = itemAt(starts, index);
       return { ...format, index, range: { start, end: start + (text?.length ?? 0) }, ...excerpt(text, 2000),
         runs: window(runsFor(index), 0, 100, describe) };
     }) };
@@ -600,7 +601,7 @@ function tableCell(shape: Shape, requested: unknown): Cell {
   if (shape.type !== 'table') throw new Error('请选择 PPTX 表格形状。');
   const matches = shape.rows?.flatMap(row => row.cells.filter(cell => cell.id === id));
   if (matches?.length !== 1) throw new Error('PPTX 表格单元格已失效或不存在。');
-  return matches[0]!;
+  return itemAt(matches, 0);
 }
 
 function describeCell(table: Shape, cell: Cell, identity: ReturnType<typeof tableIdentity>, detail = false) {
@@ -631,24 +632,24 @@ export function readPptxSelection(input: unknown, selection: unknown) {
   const { presentation } = input as PptxPresentationSnapshot<Presentation>;
   const anchor = record(selection);
   const unavailable = () => new Error('文档选区已失效，请重新选择');
-  if (anchor.format !== 'pptx' || typeof anchor.slideId !== 'string' || !Array.isArray(anchor.shapes)
+  if (anchor.format !== 'pptx' || typeof anchor.slideId !== 'string' || !isList(anchor.shapes)
       || !anchor.shapes.length || new Set(anchor.shapes).size !== anchor.shapes.length
       || !anchor.shapes.every((id: unknown): id is string => typeof id === 'string' && !!id) || anchor.cell && anchor.range) throw unavailable();
   const pages = presentation.slides.filter(page => page.id === anchor.slideId);
   if (pages.length !== 1) throw unavailable();
   const selected = new Map<string, Shape>();
   const requested = new Set(anchor.shapes);
-  for (const { shape } of shapes(pages[0]!.elements)) {
+  for (const { shape } of shapes(itemAt(pages, 0).elements)) {
     if (!requested.has(shape.id)) continue;
     if (selected.has(shape.id)) throw unavailable();
     selected.set(shape.id, shape);
   }
   if (selected.size !== requested.size) throw unavailable();
   if (anchor.cell !== undefined) {
-    const table = selected.get(anchor.shapes[0]!)!;
+    const table = selected.get(itemAt(anchor.shapes, 0))!;
     const cells = table.rows?.flatMap(row => row.cells).filter(cell => cell.id === anchor.cell);
     if (selected.size !== 1 || table.type !== 'table' || cells?.length !== 1) throw unavailable();
-    return cells[0]!.text ?? '';
+    return itemAt(cells, 0).text ?? '';
   }
   if (anchor.range !== undefined) {
     const { shapeId, start, end } = record(anchor.range);
@@ -669,7 +670,7 @@ export function selectSlideByIdOrPage<T extends { id: string }>(presentation: { 
   let position = -1;
   if (requestedSlideId === undefined) position = integer(options.page ?? fallbackPage, 1, 'PPTX 页码必须为正整数。', 1) - 1;
   else for (let i=0; i<presentation.slides.length; i++) {
-    if (presentation.slides[i]!.id !== requestedSlideId) continue;
+    if (itemAt(presentation.slides, i).id !== requestedSlideId) continue;
     if (position >= 0) throw new Error('PPTX 幻灯片 ID 重复，请重新选择。');
     position = i;
   }
@@ -791,7 +792,8 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
     const selectedPage = page === undefined ? undefined : integer(page, 1, '页码无效。', 1);
     if (selectedPage !== undefined && (selectedPage > presentation.slides.length ||
         fallbackPage !== undefined && selectedPage !== fallbackPage)) throw new RangeError('搜索页码越界或不匹配。');
-    const items = [];
+    const items: { target: string; paragraph?: number; cell?: string; name: string; shape: string; inherited: boolean;
+      slideId?: string; nodeId?: string; page: number; slide: string; offset: number; length: number; excerpt: string }[] = [];
     let index = 0;
     for (const match of pptxSearchMatches(presentation, query, selectedPage, true)) {
       if (index++ < offset) continue;
@@ -907,7 +909,7 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   }
   const shapeId = identifier(options.shapeId, '需要有效的 PPTX 形状 ID。');
   const located = locateShape(slide.elements, shapeId);
-  if (options.groupPath !== undefined && (!Array.isArray(options.groupPath)
+  if (options.groupPath !== undefined && (!isList(options.groupPath)
     || options.groupPath.length !== located.groupPath.length
     || options.groupPath.some((id, i) => id !== located.groupPath[i]))) {
     throw new Error('PPTX 形状的组合路径不匹配，请重新读取幻灯片。');
@@ -1009,7 +1011,7 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
       return { sheet: sheet.name, reference, value: cell.value, formula: cell.formula,
         writable: !sheet.protected && !book.signed && !cell.formula };
     };
-    let sourceCell;
+    let sourceCell: { sheet: string; reference: string; value: string | number | undefined; formula: boolean; writable: boolean } | undefined;
     if (options.address !== undefined) {
       const address = options.address;
       if (typeof address !== 'string' || address.length > 447) throw new TypeError('需要本地工作表名称和单元格地址。');

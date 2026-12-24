@@ -7,7 +7,7 @@ import { changes, flag, openWordSettings, opt } from './word-settings.js';
 import { wordColorPicker, wordShadingColor } from './word-color-picker.js';
 import { tableFormPreview, tableProperties, tableSizeControls } from './word-table-settings.js';
 import { wordTableDirectionOption } from './word-table-appearance.js';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -214,12 +214,12 @@ export function wordInsertTablePicker(tools: OfficeTools, plan: ((rows: number, 
       form.addEventListener('submit', event => {
         event.preventDefault();
         if (!form.reportValidity()) return;
-        insert(dimensions[0]!.valueAsNumber, dimensions[1]!.valueAsNumber,
+        insert(itemAt(dimensions, 0).valueAsNumber, itemAt(dimensions, 1).valueAsNumber,
           mode.value==='default'?{}:{tableSizing:mode.value,...(mode.value==='fixed'?{columnWidth:width.valueAsNumber*72/2.54}:{})});
       });
       panel.dataset.customDimensions = '';
       panel.replaceChildren(form);
-      dimensions[0]!.focus({ preventScroll: true });
+      itemAt(dimensions, 0).focus({ preventScroll: true });
     }, undefined, 'word-table-picker-more');
     more.disabled=!plan;
     const convert = textToTable(),toText=convertTableButton(tools,table,'position');
@@ -328,7 +328,7 @@ function showTableShift(tools:OfficeTools,target:WordSelection,anchor:HTMLElemen
     const whole=cellStructureActions(target);
     const plan=(direction:string)=>{
       const index=['row','column','removeRow','removeColumn'].indexOf(direction);
-      if (index>=0) return whole[[0,3,2,5][index]!]![2];
+      if (index>=0) return itemAt(whole, itemAt([0,3,2,5], index))[2];
       const row = rows.findIndex(candidate=>candidate.id===rowId);
       const alongRow = direction==='insertRight' || direction==='deleteLeft';
       const width=records(table.columns).length || Math.max(...rows.map(r=>records(r.cells).reduce((sum,c)=>sum+Math.max(1,numeric(c.colSpan)),0)));
@@ -365,7 +365,8 @@ function showTableShift(tools:OfficeTools,target:WordSelection,anchor:HTMLElemen
 }
 
 function cellAlignmentChoices(tableId:unknown,cells:Fields[],enabled:boolean) {
-  const result=[];
+  const result: { caption: Caption; vertical: 'top' | 'center' | 'bottom'; glyph: string; selected: boolean; command?: {
+    kind:string; commands: Fields[] } }[]=[];
   const paragraphs=cells.flatMap(cell=>records(cell.blocks).filter(p=>p.type==='paragraph'));
   for (const [v,zhV] of [['top','顶端'],['center','垂直居中'],['bottom','底端']] as const) {
     for (const [h,zhH] of [['left','左对齐'],['center','居中'],['right','右对齐']] as const) {
@@ -453,7 +454,7 @@ export function wordTableMergeTarget(target: WordSelection) {
   const rows = grid.slice(top, bottom + 1).map(row => row.filter(item => item.start < right && left < item.end));
   if (rows.some(row => row[0]?.start !== left || row.at(-1)?.end !== right
     || row.reduce((width, item) => width + item.end - item.start, 0) !== right - left)) return;
-  const head = rows[0]!;
+  const head = itemAt(rows, 0);
   if (head.some(item => item.cell.verticalMerge === 'continue')) return;
   const tail = rows.at(-1)!;
   if (grid[bottom + 1]?.some(item => item.cell.verticalMerge === 'continue' && tail.some(prior =>
@@ -537,7 +538,7 @@ export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readO
   const region = wordTableMergeTarget(target);
   const cells = range && range.startCellId!==range.endCellId ? region?.cells ?? [] : target.cell ? [target.cell] : [];
   const directionsInRange = new Set(cells.map(c=>wordTableDirectionOption(c.textDirection)));
-  const direction = directionsInRange.size === 1 ? [...directionsInRange][0]! : '';
+  const direction = directionsInRange.size === 1 ? itemAt([...directionsInRange], 0) : '';
   const propertiesForCells = (properties:Fields) => cells.map(cell=>({...cellCommand(properties),cellId:cell.id}));
   for (const option of cellAlignmentChoices(tableId,cells,layout)) {
     const control = tools.command(option.caption, option.glyph, option.command, {pressed:option.selected,compact:true});
@@ -613,14 +614,14 @@ export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readO
     openWordSettings(tools,anchor,['行列互换','Transpose table'],[{name:['互换预览','Transpose preview'],fields:[
       flag('repeatHeader',['跨页重复新首行（原首列）','Repeat the new first row (original first column)'],rows[0]?.repeatHeader===true),
     ]}],v=>({...transform,repeatHeader:v.repeatHeader==='true'}),(frame,v)=>{
-      const height=source[0]!.length,width=source.length;
+      const height=itemAt(source, 0).length,width=source.length;
       frame.classList.add('word-transpose-preview');
       frame.textContent=tools.label([height+' 行 × '+width+' 列，原首行移到首列',height+' rows × '+width+' columns. First row becomes first column.']);
       const grid=element('table');
       for(let row=0;row<height;row++){
         const tr=grid.insertRow();
         for(let col=0;col<width;col++){
-          const original=source[col]![row]!;
+          const original=itemAt(itemAt(source, col), row);
           const cell=tr.insertCell();
           cell.textContent=records(original.blocks).map(p=>stringValue(p.text)).join(' ');
           cell.title=(col+1)+','+(row+1)+' → '+(row+1)+','+(col+1)+' · '+cell.textContent;

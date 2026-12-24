@@ -1,9 +1,7 @@
+import { numeric, object, records } from '@mokrew/contracts/field-values';
 // Resolve once per table. Keep authored edges on their original cells. The
 // drawing code sees one winner per visible, physical grid segment.
 type Fields = Record<string, unknown>;
-const object = (v: unknown): Fields => v && typeof v === 'object' && !Array.isArray(v) ? v as Fields : {};
-const records = (v: unknown): Fields[] => Array.isArray(v) ? v.map(object) : [];
-const numeric = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : 0;
 const stringValue = (v: unknown) => typeof v === 'string' ? v : '';
 type Side = 'left' | 'right' | 'top' | 'bottom' | 'diagonalDown' | 'diagonalUp';
 type PositionedCell = { row: number; col: number; lastRow: number; lastCol: number; style: Fields[] };
@@ -42,7 +40,9 @@ export function resolvePptxTable(base: Fields, slide: Fields, table: Fields, inh
   const height = Math.max(1, numeric(frame.height) || rows.reduce((sum, row) => sum + numeric(row.height), 0));
   let xs = offsets(cols.map(column => numeric(column.width)), width);
   let ys = offsets(rows.map(row => numeric(row.height)), height);
-  const x = (column: number) => rtl ? width - xs[column]! : xs[column]!;
+  const columnOffset = (column: number) => xs[column] ?? width;
+  const y = (row: number) => ys[row] ?? height;
+  const x = (column: number) => rtl ? width - columnOffset(column) : columnOffset(column);
   const chooseFill = (paint: Fields) => paint.kind === 'group' ? inheritedFill : paint;
   const tableFill = chooseFill(object(table.tableFill ?? object(style.tblBg).fill));
 
@@ -76,7 +76,10 @@ export function resolvePptxTable(base: Fields, slide: Fields, table: Fields, inh
       }
       const origin = { row, col, lastRow: endRow, lastCol: endCol, style: layers.map(name => object(style[name])) };
       positions.push(origin);
-      for (let r = row; r <= endRow; r++) for (let c = col; c <= endCol; c++) owners[r]![c] = origin;
+      for (let r = row; r <= endRow; r++) {
+        const line = owners[r];
+        if (line) for (let c = col; c <= endCol; c++) line[c] = origin;
+      }
     }
   }
 
@@ -88,8 +91,8 @@ export function resolvePptxTable(base: Fields, slide: Fields, table: Fields, inh
     const fallback = !fill.kind && useFallback && !tableFill.kind && (firstRow && row === 0 || table.bandedRows && row % 2);
     return { fill: fallback ? { kind: 'solid', color: '#eaf0f7' } : fill,
       text: layers.reduce<Fields>((text, layer) => ({ ...text, ...object(layer.text) }), {}),
-      width: origin ? Math.max(1, xs[origin.lastCol + 1]! - xs[col]!) : 1,
-      height: origin ? Math.max(1, ys[origin.lastRow + 1]! - ys[row]!) : 1 };
+      width: origin ? Math.max(1, columnOffset(origin.lastCol + 1) - columnOffset(col)) : 1,
+      height: origin ? Math.max(1, y(origin.lastRow + 1) - y(row)) : 1 };
   }
 
   const border = (row: number, col: number, side: Side, outer: boolean) => {
@@ -113,7 +116,7 @@ export function resolvePptxTable(base: Fields, slide: Fields, table: Fields, inh
         if (r > 0 && r < rows.length && owners[r - 1]?.[c] === owners[r]?.[c]) continue;
         const outer = r === 0 || r === rows.length;
         const line = preferBorder(border(r - 1, c, 'bottom', outer), border(r, c, 'top', outer));
-        stroke(() => [x(c), ys[r]!, x(c + 1), ys[r]!], line, `h:${r}:${c}`);
+        stroke(() => [x(c), y(r), x(c + 1), y(r)], line, `h:${r}:${c}`);
       }
     }
     for (let c = 0; c <= cols.length; c++) {
@@ -121,14 +124,14 @@ export function resolvePptxTable(base: Fields, slide: Fields, table: Fields, inh
         if (c > 0 && c < cols.length && owners[r]?.[c - 1] === owners[r]?.[c]) continue;
         const outer = c === 0 || c === cols.length;
         const line = preferBorder(border(r, c - 1, rtl ? 'left' : 'right', outer), border(r, c, rtl ? 'right' : 'left', outer));
-        stroke(() => [x(c), ys[r]!, x(c), ys[r + 1]!], line, `v:${r}:${c}`);
+        stroke(() => [x(c), y(r), x(c), y(r + 1)], line, `v:${r}:${c}`);
       }
     }
     for (const { row, col, lastRow, lastCol } of positions) {
       const left = () => Math.min(x(col), x(lastCol + 1));
       const right = () => Math.max(x(col), x(lastCol + 1));
-      stroke(() => [left(), ys[row]!, right(), ys[lastRow + 1]!], border(row, col, 'diagonalDown', false)?.line, `diag-down:${row}:${col}`);
-      stroke(() => [left(), ys[lastRow + 1]!, right(), ys[row]!], border(row, col, 'diagonalUp', false)?.line, `diag-up:${row}:${col}`);
+      stroke(() => [left(), y(row), right(), y(lastRow + 1)], border(row, col, 'diagonalDown', false)?.line, `diag-down:${row}:${col}`);
+      stroke(() => [left(), y(lastRow + 1), right(), y(row)], border(row, col, 'diagonalUp', false)?.line, `diag-up:${row}:${col}`);
     }
   }
   return { rtl, width, height, chooseFill, tableFill, cellAppearance, visitEdges,

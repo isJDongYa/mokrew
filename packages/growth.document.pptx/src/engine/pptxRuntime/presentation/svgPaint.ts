@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
@@ -75,7 +76,7 @@ function appendDeclarations(source: string, declarations: string) {
   let escaped = false;
   const groups: string[] = [];
   for (let index = 0; index < source.length; index++) {
-    const char = source[index]!;
+    const char = source.charAt(index);
     const next = source[index + 1];
     if (comment) {
       if (char === '*' && next === '/') { comment = false; index++; }
@@ -112,13 +113,13 @@ export function paintPptxSvg(bytes: Uint8Array, command: SvgPaintCommand): Buffe
   if (root?.name.namespaceUri !== svgNamespace || root.name.localName !== 'svg') throw new TypeError('PPTX graphic is not SVG');
 
   const paint = validatedPaint(command.paint);
-  if (!Array.isArray(command.targets) || !command.targets.length || command.targets.length > 100_000
+  if (!isList(command.targets) || !command.targets.length || command.targets.length > 100_000
       || new Set(command.targets).size !== command.targets.length) throw new TypeError('PPTX SVG paint needs distinct target nodes');
   const allowed = editableSvgNodes(root);
   const styles = paint.channel + ':' + paint.color + ' !important;'
     + (paint.width === undefined ? '' : 'stroke-width:' + paint.width + ' !important;');
   for (const index of command.targets) {
-    const target = Number.isSafeInteger(index) && index >= 0 ? allowed[index] : undefined;
+    const target = typeof index === 'number' && Number.isSafeInteger(index) && index >= 0 ? allowed[index] : undefined;
     if (!target) throw new RangeError('Invalid or nonpaintable PPTX SVG target');
     const before = attribute(target, 'style') ?? '';
     if (before === styles || before.endsWith(';' + styles)) continue;

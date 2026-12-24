@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { BibliographySource, WordBibliography, WordBibliographyStyle } from './wordBibliography.js';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 
@@ -45,7 +46,7 @@ function citationReferences(instruction: string): CitationReference[] | undefine
   const refs: CitationReference[] = [{ tag: field.args[0], switches: new Map() }];
   for (const { key, value } of field.orderedSwitches) {
     if (key === 'm' && typeof value === 'string' && value) refs.push({ tag: value, switches: new Map() });
-    else if (key !== 'm' && (citationValueSwitches.includes(key) || citationBooleanSwitches.has(key))) refs.at(-1)!.switches.set(key, value);
+    else if (key !== 'm' && (citationValueSwitches.includes(key) || citationBooleanSwitches.has(key))) itemAt(refs, refs.length - 1).switches.set(key, value);
     else if (key !== wordResultFormatSwitch) return undefined;
   }
   return refs;
@@ -97,7 +98,7 @@ function joinAuthorNames(source: BibliographySource, style: WordBibliographyStyl
   });
   if (!names.length) return '';
   if (style === 'MLA') return names.length > 2 ? names[0] + ', et al.' : names.join(', and ');
-  if (names.length === 1) return names[0]!;
+  if (names.length === 1) return itemAt(names, 0);
   return names.slice(0, -1).join(', ') + ', & ' + names.at(-1);
 }
 

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { installWindowStyles } from '@mokrew/document/ui/child-window-styles';
 import { element } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -12,7 +13,7 @@ export async function selectSlideAudience(app: Workbench, anchor: HTMLElement, o
   const displays = await bridge.presentationDisplays();
   if (!anchor.isConnected || !context.valid() || !displays.length) return;
   app.form(anchor, [{ id: 'display', label: officeLabel(app, ['放映屏幕', 'Audience display']),
-    value: String(displays.find(d => String(d.id) === preferredDisplay)?.id ?? displays.find(display => !display.current)?.id ?? displays[0]!.id),
+    value: String(displays.find(d => String(d.id) === preferredDisplay)?.id ?? displays.find(display => !display.current)?.id ?? itemAt(displays, 0).id),
     options: displays.map((display, index) => ({ value: String(display.id),
       label: `${display.label || officeLabel(app, ['屏幕', 'Display']) + ' ' + (index + 1)} · ${display.width} × ${display.height}` })),
   }], async ({ display }) => {

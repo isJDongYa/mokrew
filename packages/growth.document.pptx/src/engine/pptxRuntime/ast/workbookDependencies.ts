@@ -1,12 +1,12 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { parseChartWorkbookAst, type ChartWorkbookAst } from '@mokrew/document/drawing/chart-workbook';
 import { sheetAddress, sheetLimits } from '@mokrew/document/sheet-layout';
-import { parseXlsxFormula } from '@mokrew/document/xlsx/formula-language';
+import { parseXlsxFormula, type FormulaExpression } from '@mokrew/document/xlsx/formula-language';
 
 type Address = { row: number; column: number };
 type Input = Readonly<{ sheet: string; left: number; right: number; top: number; bottom: number }>;
 type Formula = Readonly<{ sheet: string; cell: string; inputs?: readonly Input[] }>;
 type EmbeddedBook = ChartWorkbookAst & { readonly formulas?: readonly Formula[] };
-type Node = Record<string, unknown>;
 const functionsWithStaticInputs = new Set([
   'ABS','AND','AVERAGE','COUNT','COUNTA','IF','IFERROR','MAX','MIN','NOT','OR','PRODUCT','ROUND','ROUNDDOWN','ROUNDUP','SUM',
 ]);
@@ -22,21 +22,22 @@ function inputs(owner: string, source: string): readonly Input[] | undefined {
       top:Math.min(a.row,b.row),bottom:Math.max(a.row,b.row)}));
     return true;
   }
-  function collect(node: Node): boolean {
+  function collect(node: FormulaExpression): boolean {
     const sheet = node.sheet ?? owner;
     switch(node.kind) {
-      case 'number': case 'string': case 'boolean': return true;
-      case 'group': return collect(node.expression as Node);
-      case 'unary': case 'percent': return collect(node.operand as Node);
-      case 'binary': return collect(node.left as Node) && collect(node.right as Node);
+      case 'number': case 'boolean': return true;
+      case 'group': return collect(node.expression);
+      case 'unary': case 'percent': return collect(node.operand);
+      case 'binary': return collect(node.left) && collect(node.right);
       case 'call': return functionsWithStaticInputs.has(String(node.name).toUpperCase())
-        && Array.isArray(node.arguments) && node.arguments.every(collect);
+        && isList(node.arguments) && node.arguments.every(collect);
       case 'reference': {
         const point = sheetAddress(String(node.reference));
         return include(sheet,point,point);
       }
       case 'range': {
-        const start = node.start as Node, end = node.end as Node;
+        const start = node.start, end = node.end;
+        if (start.kind !== 'reference' || end.kind !== 'reference') return false;
         const name = start.sheet ?? sheet;
         if (end.sheet && end.sheet !== name) return false;
         return include(name,sheetAddress(String(start.reference)),sheetAddress(String(end.reference)));

@@ -1,6 +1,6 @@
 import { readWordPreference, wordValues } from './word-values.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { isList, object, records, strings, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, object, records, strings, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeField, OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { alignments } from '@mokrew/document/ui/office-workbench';
@@ -262,7 +262,7 @@ export function wordStyleSetStorage(tools:OfficeTools,word:Fields){
   function readNamed():Entry[]{
     let value:unknown;
     try { value=readWordPreference(catalog) } catch { return [] }
-    return records(value).flatMap(row=>typeof row.name==='string'&&Array.isArray(row.formats)&&row.formats.length===ids.length
+    return records(value).flatMap(row=>typeof row.name==='string'&&isList(row.formats)&&row.formats.length===ids.length
       ? [{name:row.name,formats:row.formats.map(clean)}]:[]);
   }
   function save(anchor:HTMLElement) {
@@ -359,14 +359,14 @@ export function wordStyleSets(tools:OfficeTools,word:Fields,disabled:boolean){
       tile.setAttribute('aria-pressed',String(current(formats)));
       [tools.label(['文档标题','Document title']),...examples].forEach((value,i)=>{
         const span=element('span','',value);
-        span.style.fontSize=Math.min(19,sizes[i+1]!*.85)+'px';span.style.color=color;tile.append(span);
+        span.style.fontSize=Math.min(19,itemAt(sizes, i+1)*.85)+'px';span.style.color=color;tile.append(span);
       });
       tile.append(element('small','',name));
       grid.append(tile);
     }
     const mine=button(tools.label(['我的样式集','My style set']),()=>{
       const stored=readWordPreference(key);
-      if(Array.isArray(stored))apply(wordValues(stored).slice(0,4).map(clean));
+      if(isList(stored))apply(wordValues(stored).slice(0,4).map(clean));
     });
     mine.disabled=!localStorage.getItem(key);
     const save=button(tools.label(['保存此文档为我的样式集','Save this document as my style set']),()=>store(save));

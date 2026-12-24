@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand, WordDonor } from '../../wordTypes.js';
 import type { OoxmlDraftEntries, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { wordAttributePrefix, ensureIgnorableNamespace, setNativeParagraphId } from './wordAttributeNames.js';
@@ -159,7 +160,8 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
     numbering.destination.children.unshift(copy);
     return id;
   }
-  function list(old: string,abstract: boolean) {
+  function list(old: string | undefined,abstract: boolean) {
+    if (old === undefined) throw new Error('Missing DOCX list id');
     if (!old||!abstract&&old==='0') return old;
     const map=abstract?abstractIds:numIds;
     const prior = map.get(old);
@@ -182,7 +184,8 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
     return id;
   }
   const noteIds=new Map<string,string>();
-  function note(kind: string,old: string) {
+  function note(kind: string,old: string | undefined) {
+    if (old === undefined) throw new Error('Missing DOCX note id');
     const key=kind+'#'+old;
     const prior = noteIds.get(key);
     if (prior) return prior;
@@ -190,7 +193,7 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
     const def=children(notes?.original,kind).find(n=>read(n,'id')===old);
     if(!def || !notes)throw new Error('原稿中的注释引用已失效。');
     if(!children(notes.destination,kind).length){
-      for(const n of children(notes.original,kind))if(['separator','continuationSeparator','continuationNotice'].includes(read(n,'type')!))
+      for(const n of children(notes.original,kind))if(['separator','continuationSeparator','continuationNotice'].includes(read(n,'type') ?? ''))
         notes.destination.children.push(clone(n,notes.original));
     }
     const ids=new Set(children(notes.destination,kind).map(n=>read(n,'id')));
@@ -218,7 +221,7 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
     const prior = relationIds.get(key);
     if (prior) return prior;
     const relation=relationships.get(owner)?.find(item=>item.id===old);
-    let address;
+    let address: string;
     if(append && relation?.targetMode==='Internal' && (relation.type===rel+'/header'||relation.type===rel+'/footer')){
       address=story(relation.type.slice(rel.length+1),relation.resolvedTarget);
     } else if (ink) {
@@ -259,12 +262,12 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
     const kind=node.name.localName;
     if (node.name.namespaceUri===ns) {
       if(append && ['footnoteReference','endnoteReference'].includes(kind)){
-        write(node,'id',note(kind.slice(0,-'Reference'.length),read(node,'id')!));
+        write(node,'id',note(kind.slice(0,-'Reference'.length),read(node,'id')));
       } else if (unsupported.has(kind)) throw new Error('原稿含有修订、注释或嵌入部件，请先处理这些内容或插入附件');
       const value=read(node,'val');
       if (styleRefs.has(kind) && value) write(node,'val',style(value));
       if (kind==='lvlPicBulletId') write(node,'val',pictureBullet(read(node,'val')));
-      if (kind==='numId'||kind==='abstractNumId') write(node,'val',list(read(node,'val')!,kind==='abstractNumId'));
+      if (kind==='numId'||kind==='abstractNumId') write(node,'val',list(read(node,'val'),kind==='abstractNumId'));
       if (kind==='sdtPr') {
         const id=directWordChild(node,'id');
         const previous=read(id,'val');
@@ -380,7 +383,7 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
       props.children.push(end);
     }else destination.push(wordElement(context,'p',[],[wordElement(context,'pPr',[],[end])]));
     const sections=imported.flatMap(n=>isWord(n,'sectPr')?[n]:descendantElementsByLocalName(n,'sectPr'));
-    const first=sections[0]!;
+    const first=itemAt(sections, 0);
     const type=directWordChild(first,'type');
     if(type)write(type,'val','nextPage');
     else {
@@ -396,7 +399,8 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
       if(!earlier.size)continue;
       const id=ensurePartRelationship(draft,dest,rel+'/'+kind,story(kind),undefined);
       for(const value of earlier){
-        const reference=wordElement(context,role,[wordAttribute(context,'type',value!)]);
+        if (value === undefined) continue;
+        const reference=wordElement(context,role,[wordAttribute(context,'type',value)]);
         setOoxmlAttribute(reference,ooxmlName('r','id',rel),id);
         first.children.unshift(reference);
       }

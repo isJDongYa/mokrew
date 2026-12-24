@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -60,8 +61,8 @@ export function writeDrawingExtensions(entries: Map<string,Uint8Array>, slideId:
       if(matches.length!==1)throw new Error('PPTX model animation is missing or ambiguous');
       // animPr is mandatory in CT_EmbeddedAnimation. Remove the binding,
       // retaining the poster selector, raster, model and other extensions.
-      removeNode(matches[0]!.ext as OoxmlXmlElement,matches[0]!.marker as OoxmlXmlNode);
-      if (!matches[0]!.ext.children.some((node)=>node.kind==='element')) removeNode(list,matches[0]!.ext as OoxmlXmlNode);
+      removeNode(itemAt(matches, 0).ext as OoxmlXmlElement,itemAt(matches, 0).marker as OoxmlXmlNode);
+      if (!itemAt(matches, 0).ext.children.some((node)=>node.kind==='element')) removeNode(list,itemAt(matches, 0).ext as OoxmlXmlNode);
       continue;
     }
     if (summary.host === 'embedAnim') throw new Error('Invalid PPTX model extension');

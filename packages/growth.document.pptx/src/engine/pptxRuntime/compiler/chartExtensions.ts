@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -10,7 +11,7 @@ export function writeChartExtension(entries:Map<string,Uint8Array>, edit:Edit) {
   const {part,document,chartSpace}=isolatedChart(entries,edit);
   const matches=scanChartExtensions(chartSpace as Parameters<typeof scanChartExtensions>[0]).filter(match=>match.field.id===edit.fieldId);
   if(matches.length!==1) throw new Error('Chart extension target has changed');
-  const {node,parent,field,ancestors}=matches[0]!;
+  const {node,parent,field,ancestors}=itemAt(matches, 0);
   if(field.name==='@formatcode2') {
     setOoxmlAttribute(node,ooxmlName('','formatcode2','http://schemas.microsoft.com/office/drawing/2015/06/chart'),edit.formatCode);
   } else if(edit.action==='setFormat') {

@@ -1,4 +1,5 @@
 
+import { itemAt } from '@mokrew/contracts/field-values';
 type Reading = {paused:boolean; pause():void; resume():void; stop():void};
 
 export function wordReading(signal:AbortSignal, unavailable:()=>void){
@@ -14,7 +15,7 @@ export function wordReading(signal:AbortSignal, unavailable:()=>void){
     stop();
     const synth=window.speechSynthesis;
     const language=/\p{Script=Han}/u.test(text)?'zh-CN':navigator.language;
-    const locale=language.split('-')[0]!.toLowerCase();
+    const locale=itemAt(language.split('-'), 0).toLowerCase();
     let pending=true, timer:number|undefined;
     const task:Reading={
       paused:false,

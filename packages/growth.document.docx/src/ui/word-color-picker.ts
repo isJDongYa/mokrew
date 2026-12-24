@@ -2,7 +2,7 @@ import { readWordPreference, wordValues } from './word-values.js';
 import { wordThemeTone } from '@mokrew/docx-shared/theme-tone';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { WordColorSampler } from './word-color-sample.js';
-import { object, solidColor, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, solidColor, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -27,7 +27,7 @@ function shadingTones(swatches:Swatch[],font=false) {
   return [...base,...[0,1,2,3,4].flatMap(i=>base.map(s=>{
     const rgb=[1,3,5].map(offset=>parseInt(s.color.slice(offset,offset+2),16)/255);
     const high=Math.max(...rgb),low=Math.min(...rgb),light=(high+low)/2;
-    const delta=light>.9?-tones[1][i]!:light<.1?tones[2][i]!:tones[0][i]!;
+    const delta=light>.9?-itemAt(tones[1], i):light<.1?itemAt(tones[2], i):itemAt(tones[0], i);
     const factor=Math.round(255*(1-Math.abs(delta)/100));
     const tone=factor.toString(16).padStart(2,'0').toUpperCase();
     const change=delta<0?{shade:tone}:{tint:tone};

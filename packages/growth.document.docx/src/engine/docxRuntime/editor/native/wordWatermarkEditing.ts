@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlDraftEntries } from '@mokrew/document/opc/ooxml/index';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import { OOXML_NAMESPACE, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -100,20 +101,22 @@ function pictureShape(entries: OoxmlDraftEntries,path: string,context: StoryCont
   option: Extract<Options,{type:'picture'}>): void {
   const paragraph = addWordImage(entries,path,context,{...option,alt:'Picture watermark'});
   context.root.children.push(paragraph);
-  const info=within(paragraph,'docPr')[0]!;
+  const info=itemAt(within(paragraph,'docPr'), 0);
   setOoxmlAttribute(info,raw('name'),'MokrewWatermarkPicture');
+  const drawingId = getOoxmlAttribute(info, '', 'id');
+  if (!drawingId) throw new Error('Missing DOCX watermark drawing id');
   patchWordImageProperties(entries,path,context,{
-    drawingId:getOoxmlAttribute(info,'','id')!, placement:'floating',wrap:'none',behindText:true,
+    drawingId, placement:'floating',wrap:'none',behindText:true,
   });
-  const anchor=within(paragraph,'anchor')[0]!;
+  const anchor=itemAt(within(paragraph,'anchor'), 0);
   for (const name of ['positionH','positionV']) {
-    const position=within(anchor,name)[0]!;
+    const position=itemAt(within(anchor,name), 0);
     setOoxmlAttribute(position,raw('relativeFrom'),'page');
     const alignment=make(ooxmlName(position.name.prefix,'align',position.name.namespaceUri));
     alignment.children.push({kind:'text',value:'center'});
     position.children=[alignment];
   }
-  const image=within(paragraph,'blip')[0]!;
+  const image=itemAt(within(paragraph,'blip'), 0);
   const alpha=make(ooxmlName(image.name.prefix,'alphaModFix',image.name.namespaceUri));
   setOoxmlAttribute(alpha,raw('amt'),String(Math.round(option.opacity*1000)));
   image.children.unshift(alpha);

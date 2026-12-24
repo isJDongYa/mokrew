@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { DrawingNode as Node } from './drawingExtensions.js';
@@ -49,7 +50,7 @@ export function matchedAlternative(info:ChoiceInfo,wrapper:Node) {
   const picture=only(children(one(wrapper,ns.markupCompatibility,'Fallback')));
   if(!selected||!picture||!([ns.presentationml,ns.strictPresentationml] as readonly string[]).includes(picture.name.namespaceUri))return;
   const rule=rules.get(selected.name.localName);
-  const required=info.choices[0]!.requires.map(entry=>entry.namespace);
+  const required=itemAt(info.choices, 0).requires.map(entry=>entry.namespace);
   if(!rule||rule.fallback!==picture.name.localName||rule.ns!==selected.name.namespaceUri
     ||rule.required.length!==required.length||!rule.required.every(uri=>required.includes(uri)))return;
   return {selected,picture};
@@ -124,7 +125,7 @@ export function resolvePptxZoom(zoom:PptxZoom,deck:Deck) {
       const sections=deck.sections?.filter(section=>section.id.toUpperCase()===item.sectionId?.toUpperCase())??[];
       if(sections.length!==1)status=sections.length?'ambiguous-section':'missing-section';
       else {
-        const section=new Set(sections[0]!.slideIds);
+        const section=new Set(itemAt(sections, 0).slideIds);
         targets=deck.slides.flatMap(page=>page.id&&section.has(page.id)?[page.id]:[]);
         if(!targets.length)status='empty-section';
       }

@@ -1,6 +1,6 @@
 import { readPath } from './word-action-results.js';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
@@ -58,7 +58,7 @@ export function openWordDocumentInspection(app: Workbench, scope: Fields, name: 
         'Reviewers '+scan.reviewers+' · Hidden runs '+scan.hiddenRuns+' · Variables '+scan.variables+' · External relationships '+scan.external+' · Linked fields '+scan.linkedFields,
       ]));
       group.append(element('h3','',local(['副本处理范围','Copy options'])),summary);
-      if(Array.isArray(scan.metadata)&&scan.metadata.length)group.append(element('p','muted',
+      if(isList(scan.metadata)&&scan.metadata.length)group.append(element('p','muted',
         local(['文件属性和缩略图','Properties and thumbnail'])+' · '+scan.metadata.join('、')));
       const clean=local(['接受修订，删除批注、审阅记录、隐藏文字、文档变量、文件属性和缩略图。移除外部链接并保留显示内容。若无法完整处理，将停止另存。',
         'Accept changes. Remove comments, reviewer records, hidden text, document variables, properties and thumbnail. Keep displayed content without external links. Stop if incomplete.']);
@@ -139,7 +139,7 @@ export function openWordDocumentInspection(app: Workbench, scope: Fields, name: 
         card.dataset.entryId = stringValue(row.id);
         card.append(element('small', 'muted', stringValue(row.partPath)),
           element('pre', 'word-inspection-field-source', stringValue(row.instruction)));
-        const rectangles = Array.isArray(row.rectangles) ? row.rectangles.map(stringValue).filter(Boolean) : [];
+        const rectangles = isList(row.rectangles) ? row.rectangles.map(stringValue).filter(Boolean) : [];
         if (rectangles.length) {
           const description = local(['绘图区域', 'Drawing rectangles']) + ' · ' + rectangles.join(' → ');
           card.append(element('small', 'muted', description));
@@ -180,7 +180,7 @@ export function openWordDocumentInspection(app: Workbench, scope: Fields, name: 
         const commands = checks.filter(([, control]) => control.checked).map(([drawingId]) => ({ kind: 'word.deleteDrawing', drawingId }));
         if (!commands.length || !apply) return;
         dialog.close();
-        app.act(() => apply(commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands }));
+        app.act(() => apply(commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands }));
       }, 'trash-2');
       remove.disabled = true;
       for (const row of objects) {
@@ -197,7 +197,7 @@ export function openWordDocumentInspection(app: Workbench, scope: Fields, name: 
       if (apply) group.append(remove);
       body.append(group);
     }
-  }).catch(error => {
+  }).catch((error: unknown) => {
     if (!active.aborted) status.textContent = error instanceof Error ? error.message : String(error);
   });
 }

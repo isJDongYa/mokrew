@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PptxOpaqueMarkup } from './opaqueMarkup.js';
 
 type Target = {
@@ -131,7 +132,7 @@ export function inspectPptxChangeTargets(ast: Snapshot, request: { section?: str
     if (checked !== 'matched') return emit(key, kind, item, { ...parent, status: checked });
     const found = drawingIndex(owner).get(target.objectId!) ?? [];
     if (found.length !== 1) return emit(key, kind, item, { ...parent, status:status(found.length) });
-    const {shape, path} = found[0]!;
+    const {shape, path} = itemAt(found, 0);
     const ids = creationIds.get(owner.partPath + '#' + shape.id) ?? (shape.drawingCreationId ? [shape.drawingCreationId] : []);
     const result = !objectTypes[kind]?.includes(shape.type) ? 'wrong-kind' :
       target.creationId !== undefined && ids.length > 1 ? 'ambiguous' : checkCreation(target.creationId,ids[0]);
@@ -186,7 +187,7 @@ export function inspectPptxChangeTargets(ast: Snapshot, request: { section?: str
     let owners = ref.kind === 'slide' ? p.slides.filter(s => s.id === target.slideId)
       : p.masters.filter(m => m.id === target.masterId);
     if (ref.kind === 'layout' && owners.length === 1) {
-      const master = owners[0]!;
+      const master = itemAt(owners, 0);
       const checked = checkCreation(target.masterCreationId, master.creationId);
       if (checked !== 'matched') {
         record(key, { ...detail, status: checked });

@@ -3,7 +3,7 @@ import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import { effectCaption, recentAnimationKeys, rememberAnimation } from './slide-animation-pane.js';
 import { motionPresetPath,motionPresets,type MotionSample } from './slide-motion-presets.js';
 import type { MotionDrawing } from './slide-motion-path.js';
-import { records, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, records, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -20,7 +20,7 @@ function thumbnail(motion:MotionSample) {
   const points=motion.points.map(([a,b])=>[(a-x)*24,(b-y)*24] as const);
   const trace='M '+points.map(([a,b])=>a+' '+b).join(' L ')+(motion.closed?' Z':'');
   canvas.append(svg('path',{d:trace,stroke:'currentColor',fill:'none','stroke-width':'1.2'}));
-  const [sx,sy]=points[0]!;
+  const [sx,sy]=itemAt(points, 0);
   const [ex,ey]=points.at(-1)!;
   const [px,py]=points.at(-2)!;
   canvas.append(svg('circle',{cx:String(sx),cy:String(sy),r:'2.7',fill:'#219849'}),
@@ -85,7 +85,7 @@ export function animationGallery(tools:OfficeTools,slide:Fields|undefined,shapeI
       for(const card of cards) {
         if(expand&&card.group!==undefined&&card.group!==prior){
           prior=card.group;
-          grid.append(element('strong','office-anim-category',local(groupNames[prior]!)));
+          grid.append(element('strong','office-anim-category',local(itemAt(groupNames, prior))));
         }
         const label=local(card.label);
         const node=button(label,()=>select(card),undefined,'office-anim-tile');

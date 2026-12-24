@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   PresentationDrawing, PresentationEdit, PresentationNamespaces, PresentationSlide,
   PresentationSnapshot,
@@ -163,7 +164,7 @@ export function replaceDiagramNodePicture(ast: PresentationSnapshot,slide: Prese
     if(targeted) docs[slot]=replacePptxDiagramNodes(doc,edits);
     const used=referencedPptxRelationshipIds(root(docs[slot] ?? doc));
     const retired=new Set(images.filter(i=>!used.has(i.relation.id)).map(i=>i.relation.id));
-    const replacement=Object.freeze({...images[0]!.relation,id,target:relativeTarget(part.partPath,path),resolvedTarget:path});
+    const replacement=Object.freeze({...itemAt(images, 0).relation,id,target:relativeTarget(part.partPath,path),resolvedTarget:path});
     bindings[slot]={
       relationships:Object.freeze([...available.filter(r=>!retired.has(r.id)),replacement]),
       // Track only former owned image links. Other unknown dependencies survive.

@@ -1,7 +1,7 @@
+import { isList, isObject, object } from '@mokrew/contracts/field-values';
 type Fields = Record<string, unknown>;
-const records = (value: unknown): Fields[] => Array.isArray(value) ? value.filter(item => item && typeof item === 'object') : [];
+const records = (value: unknown): Fields[] => isList(value) ? value.filter(isObject) : [];
 const text = (value: unknown): string => typeof value === 'string' ? value : '';
-const object = (value: unknown): Fields => value && typeof value === 'object' ? value as Fields : {};
 
 export function inspectWordDocument(snapshot: unknown) {
   const word = object(object(snapshot).word);

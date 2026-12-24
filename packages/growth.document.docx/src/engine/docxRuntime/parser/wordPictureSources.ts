@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {crc32} from 'node:zlib';
 import {OOXML_NAMESPACE, childOoxmlElements} from '@mokrew/document/opc/ooxml/index';
 import {drawingExtension,officeChild} from './wordOfficeFeatures.js';
@@ -34,8 +35,8 @@ export function iconTheme(name:unknown,color:unknown) {
 export function iconColorChange(blip:Node) {
   const ns=blip.name.namespaceUri;
   const effects=childOoxmlElements(blip,ns,'clrChange');
-  if(effects.length!==1||effects[0]!.attributes.length)return;
-  const change=effects[0]!;
+  if(effects.length!==1||itemAt(effects, 0).attributes.length)return;
+  const change=itemAt(effects, 0);
   const ends=childOoxmlElements(change,undefined,undefined);
   if(ends.length!==2)return;
   function value(endpoint:Node,tag:string,kind:string) {
@@ -43,10 +44,10 @@ export function iconColorChange(blip:Node) {
     const children=childOoxmlElements(endpoint,undefined,undefined),child=children[0];
     if(children.length!==1||!child||child.name.namespaceUri!==ns||child.name.localName!==kind||
         childOoxmlElements(child,undefined,undefined).length||child.attributes.length!==1)return;
-    const attr=child.attributes[0]!;
+    const attr=itemAt(child.attributes, 0);
     if(!attr.name.namespaceUri&&attr.name.localName==='val')return attr.value;
   }
-  const theme=iconTheme(value(ends[1]!,'clrTo','schemeClr'),'#'+value(ends[0]!,'clrFrom','srgbClr'));
+  const theme=iconTheme(value(itemAt(ends, 1),'clrTo','schemeClr'),'#'+value(itemAt(ends, 0),'clrFrom','srgbClr'));
   if(theme)return {change,theme};
 }
 const reference=(node:Node,kind:string)=>node?.attributes.find(({name})=>name.localName===kind&&
@@ -120,7 +121,7 @@ function rasterInfo(info:Source,bytes?:Uint8Array):Source {
 // request for that image. Each AST snapshot owns its original archive view.
 function rasterPicture(preview:Source,resource:string,read:Package['pictureBytes']) {
   let inspected:Readonly<{preview:Readonly<Source>}>|undefined;
-  const details=()=>inspected??=Object.freeze({preview:Object.freeze(rasterInfo(preview,read?.(preview.partPath!)))});
+  const details=()=>inspected??=Object.freeze({preview:Object.freeze(rasterInfo(preview,preview.partPath ? read?.(preview.partPath) : undefined))});
   return {
     relationshipId:preview.relationshipId,
     get resourceId(){return details().preview.issue?'':resource},

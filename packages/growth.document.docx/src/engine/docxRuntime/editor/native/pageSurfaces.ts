@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlDraftEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { isWordArtBorder } from '@mokrew/docx-shared/word-art-borders';
@@ -56,7 +57,7 @@ export function patchWordPageBackground(context: WordAstContext, color: string|n
         if (!probe?.width || !probe.height || probe.mimeType !== picture.mimeType)
             throw new Error('DOCX page background media type does not match image');
     }
-    let replaced;
+    let replaced: string | undefined;
     if (old && getOoxmlAttribute(old,undefined,'id') === '_mokrew_page_gradient') removeNode(existing,old);
     else if (old && picture !== undefined) replaced = replacePageDrawing(existing, old);
     else if (options.gradient && old) throw new Error('The DOCX page already contains a native drawing');
@@ -112,7 +113,7 @@ export function patchWordPageBackground(context: WordAstContext, color: string|n
 }
 
 function sectionAt(context: WordAstContext, id: string) {
-    const sections = [];
+    const sections: OoxmlXmlElement[] = [];
     for (const node of childOoxmlElements(context.body)) {
         const paragraph = isWord(node, 'p') ? directWordChild(node, 'pPr') : undefined;
         const current = paragraph && directWordChild(paragraph, 'sectPr');
@@ -120,8 +121,10 @@ function sectionAt(context: WordAstContext, id: string) {
         if (isWord(node, 'sectPr')) sections.push(node);
     }
     const index = typeof id === 'string' ? /^word:section:(\d+)$/u.exec(id)?.[1] : undefined;
-    if (index !== undefined && sections[Number(index)]) return sections[Number(index)];
-    if (index === undefined || Number(index) !== sections.length || sections.includes(directWordChild(context.body, 'sectPr')!)) {
+    const existing = index === undefined ? undefined : sections[Number(index)];
+    if (existing) return existing;
+    const final = directWordChild(context.body, 'sectPr');
+    if (index === undefined || Number(index) !== sections.length || final && sections.includes(final)) {
         throw new Error('DOCX section was not found');
     }
     const section = wordElement(context, 'sectPr');
@@ -129,11 +132,11 @@ function sectionAt(context: WordAstContext, id: string) {
     return section;
 }
 
-function ensureProperty(context: WordAstContext, section: OoxmlXmlElement | undefined, name: string) {
-    const original = directWordChild(section!, name);
+function ensureProperty(context: WordAstContext, section: OoxmlXmlElement, name: string) {
+    const original = directWordChild(section, name);
     if (original) return original;
     const item = wordElement(context, name);
-    insertWordPropertyChild(context, section!, item);
+    insertWordPropertyChild(context, section, item);
     return item;
 }
 
@@ -150,9 +153,9 @@ function bounded(value: number, minimum: number, maximum: number, field: string,
 
 export function patchWordSectionLineNumbers(context: WordAstContext, command: WordCommand<'word.setSectionLineNumbers'>) {
     const section = sectionAt(context, command.sectionId);
-    const existing = directWordChild(section!, 'lnNumType');
+    const existing = directWordChild(section, 'lnNumType');
     if (command.numbering === null) {
-        if (existing) removeNode(section!, existing);
+        if (existing) removeNode(section, existing);
         return;
     }
     const { start, countBy, distance, restart } = command.numbering ?? {};
@@ -169,14 +172,14 @@ export function patchWordSectionLineNumbers(context: WordAstContext, command: Wo
 
 export function patchWordSectionPageBorders(context: WordAstContext, command: WordCommand<'word.setSectionPageBorders'>) {
     const section = sectionAt(context, command.sectionId);
-    const current = directWordChild(section!, 'pgBorders');
+    const current = directWordChild(section, 'pgBorders');
     if (command.borders === null) {
-        if (current) removeNode(section!, current);
+        if (current) removeNode(section, current);
         return;
     }
     const { edges, display, offsetFrom, zOrder } = command.borders ?? {};
     if (!['allPages','firstPage','notFirstPage'].includes(display) || !['page','text'].includes(offsetFrom)
-        || !['front','back'].includes(zOrder) || !edges || typeof edges !== 'object' || Array.isArray(edges)
+        || !['front','back'].includes(zOrder) || !edges || typeof edges !== 'object' || isList(edges)
         || Object.keys(edges).length === 0 || Object.keys(edges).some(edge => !sides.some(side=>side===edge))) {
         throw new TypeError('Invalid DOCX page border settings');
     }
@@ -209,5 +212,5 @@ export function patchWordSectionPageBorders(context: WordAstContext, command: Wo
         updateAttribute(context, node, 'space', gap);
         updateAttribute(context, node, 'color', color);
     }
-    if (!sides.some(side => directWordChild(borders, side)) && !borders.children.some(child => child.kind === 'element')) removeNode(section!, borders);
+    if (!sides.some(side => directWordChild(borders, side)) && !borders.children.some(child => child.kind === 'element')) removeNode(section, borders);
 }

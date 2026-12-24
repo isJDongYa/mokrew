@@ -1,4 +1,4 @@
-import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
 import type { SlideEditorCursor, SlidePanelState } from './slide-editor-host.js';
 import { blobBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -16,7 +16,7 @@ type Deck = {
   raster(deck: Fields, page: Fields, density: number): Promise<Blob>;
 };
 
-const batch = (commands: Fields[]) => commands.length === 1 ? commands[0]! : { kind:'document.batch', commands };
+const batch = (commands: Fields[]) => commands.length === 1 ? itemAt(commands, 0) : { kind:'document.batch', commands };
 
 export function createSlideOperations(context: SlideEditorCursor, deck: Deck) {
   const { app, currentSlide, currentSlideSurface } = context;
@@ -54,7 +54,7 @@ export function createSlideOperations(context: SlideEditorCursor, deck: Deck) {
       const { content } = await context.read({ view: 'slide-clipboard', slideIds });
       const token = text(content.token);
       if (token && content.count === slideIds.length) {
-        return { kind: 'slides', origin: id, token, slideIds, active: slideIds.includes(active) ? active : slideIds[0]! };
+        return { kind: 'slides', origin: id, token, slideIds, active: slideIds.includes(active) ? active : itemAt(slideIds, 0) };
       }
     }, singlePage ? () => deck.raster(sourceDeck, singlePage, 1) : undefined);
     if (!native) app.alert(local(['已复制标题文字，可在画布粘贴', 'Slide titles copied. Paste them onto the canvas.']));
@@ -85,7 +85,7 @@ export function createSlideOperations(context: SlideEditorCursor, deck: Deck) {
     await context.pendingMutation;
     const plan = await context.read({ view: 'slide-clipboard', token, sameDocument, native: true });
     const { dataBase64, slideNumbers, duplicateIds, clipboardToken } = plan.content;
-    if (sameDocument && Array.isArray(duplicateIds)) {
+    if (sameDocument && isList(duplicateIds)) {
       const commands = duplicateIds.map((slideId, index) => ({
         kind: 'presentation.duplicateSlide', slideId, position: position + index,
       }));
@@ -97,7 +97,7 @@ export function createSlideOperations(context: SlideEditorCursor, deck: Deck) {
         theme: 'destination', preferExistingLayout: true }], expected, { kind: 'copy', active, slideIds }, plan.document.revision);
       return;
     }
-    if (typeof dataBase64 !== 'string' || !Array.isArray(slideNumbers)) {
+    if (typeof dataBase64 !== 'string' || !isList(slideNumbers)) {
       throw new Error(local(['复制的页面已失效，请重新复制', 'The copied slides have expired. Copy them again.']));
     }
     await editSlideRoster([{ kind: 'presentation.importSlides', position, dataBase64, slideNumbers,
@@ -113,7 +113,7 @@ export function createSlideOperations(context: SlideEditorCursor, deck: Deck) {
     const value = slideTargets(list(page.elements)).filter(({ shape }) => copiedIds.includes(text(shape.id)))
       .map(({ shape }) => text(shape.text) || text(shape.name)).filter(Boolean).join('\n');
     const surface = currentSlideSurface();
-    const selected = copiedIds.length === 1 && surface?.querySelector<HTMLElement>('[data-slide-shape="' + CSS.escape(copiedIds[0]!) + '"]');
+    const selected = copiedIds.length === 1 && surface?.querySelector<HTMLElement>('[data-slide-shape="' + CSS.escape(itemAt(copiedIds, 0)) + '"]');
     return writeSlideNativeClipboard(app, value, async () => {
       await context.pendingMutation;
       const result = await context.read({ view: 'shape-clipboard', slideId, shapeIds: copiedIds, native: true });

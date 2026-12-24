@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   HtmlNode, InlineFormat, ParsedWordAltChunkSource, WordAltChunkMaterializedBlock,
   WordAltChunkMaterializedRun, WordAltChunkSourceKind,
@@ -71,7 +72,7 @@ export function parseWordAltChunkSource(pkg: OfficePackage, partPath: string): P
     };
 }
 function altChunkSourceKind(contentType: string): WordAltChunkSourceKind {
-    const normalized = contentType.split(';', 1)[0]!.trim().toLowerCase();
+    const normalized = itemAt(contentType.split(';', 1), 0).trim().toLowerCase();
     if (normalized === 'text/html')
         return 'html';
     if (normalized === 'application/xhtml+xml')
@@ -97,8 +98,13 @@ function decodeAltChunkText(buffer: Buffer, contentType: string): string {
 function officeContentTypeForPart(pkg: OfficePackage, partPath: string): string | undefined {
     const types = '[Content_Types].xml';
     if (!pkg.hasPart(types)) return undefined;
-    const document = pkg.peekXmlTree?.(types) ?? pkg.readXmlPart?.(types)?.tree ?? parseOoxmlXml(pkg.readText(types)!, types);
-    const root = (document.children as OoxmlXmlElement[]).find((node: OoxmlXmlElement) => node.kind === 'element');
+    let document = pkg.peekXmlTree?.(types) ?? pkg.readXmlPart?.(types)?.tree;
+    if (!document) {
+        const xml = pkg.readText(types);
+        if (!xml) return undefined;
+        document = parseOoxmlXml(xml, types);
+    }
+    const root = document.children.find(node => node.kind === 'element');
     if (!root)
         return undefined;
     const normalized = `/${partPath.replace(/^\/+|\\/gu, '')}`;
@@ -239,10 +245,11 @@ function sameInlineFormat(left: InlineFormat, right: InlineFormat): boolean {
 function trimMaterializedRuns(runs: WordAltChunkMaterializedRun[]): void {
     if (runs.length === 0)
         return;
-    runs[0] = { ...runs[0], text: runs[0]!.text.replace(/^\s+/u, '') };
-    runs[runs.length - 1] = { ...runs.at(-1), text: runs.at(-1)!.text.replace(/\s+$/u, '') };
+    runs[0] = { ...runs[0], text: itemAt(runs, 0).text.replace(/^\s+/u, '') };
+    const last = itemAt(runs, runs.length - 1);
+    runs[runs.length - 1] = { ...last, text: last.text.replace(/\s+$/u, '') };
     for (let index = runs.length - 1; index >= 0; index -= 1)
-        if (!runs[index]!.text)
+        if (!itemAt(runs, index).text)
             runs.splice(index, 1);
 }
 function htmlAttribute(node: HtmlNode, name: string): string | undefined {
@@ -302,7 +309,7 @@ function decodeQuotedPrintable(source: string): string {
             index += 2;
         }
         else {
-            bytes.push(...Buffer.from(unfolded[index]!, 'utf8'));
+            bytes.push(...Buffer.from(unfolded.charAt(index), 'utf8'));
         }
     }
     return Buffer.from(bytes).toString('utf8');
@@ -313,7 +320,7 @@ function parseRtfAltChunk(source: string, contentType: string): ParsedWordAltChu
     let format: InlineFormat & { skip?: boolean } = {};
     const append = (text: string) => {
         if (!format.skip)
-            pushMaterializedRun(paragraphs.at(-1)!.runs, text, format);
+            pushMaterializedRun(itemAt(paragraphs, paragraphs.length - 1).runs, text, format);
     };
     const control = /\\([a-zA-Z]+)(-?\d+)? ?|\\'([0-9a-fA-F]{2})|\\([^a-zA-Z'])|([{}])|([^\\{}]+)/gu;
     let match: RegExpExecArray | null;
@@ -389,7 +396,7 @@ function parseWordprocessingMlAltChunk(document: OoxmlXmlDocument, contentType: 
         // The part is the base URI. An internal package target cannot be
         // flattened into an external link when replacing the chunk.
         if (link.targetMode !== 'External') {
-            const path = link.target.split(/[?#]/u,1)[0]!;
+            const path = itemAt(link.target.split(/[?#]/u,1), 0);
             if (!pkg.hasPart(path)) throw new Error('DOCX altChunk hyperlink target is missing: '+id);
             materializable = false;
         }

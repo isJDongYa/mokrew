@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { pptxDictionary } from '../ast/dictionary.js';
 import { chartWorkbookAstSource, readChartWorkbookSeries, readChartWorkbookValues } from '@mokrew/document/drawing/chart-workbook';
 import type { ChartWorkbookAst } from '@mokrew/document/drawing/chart-workbook';
@@ -36,7 +37,7 @@ export type ChartDrawing = Readonly<{
   plots?: import('../presentationTypes.js').PresentationDrawing['plots'];
   series: readonly Series[];
 }>;
-type RowCell = Readonly<{sheet:string;cell:string;expected:null;value:number|string}>;
+type RowCell = NonNullable<import('../presentationTypes.js').PresentationEdit['changes']>[number];
 
 // Allow only new points directly below an existing chart source. Existing
 // cells, formulas and independent columns stay under the normal edit guards.
@@ -395,7 +396,7 @@ export function capturePptxChartWorkbookCells(chart: ChartDrawing, series: reado
       const key = range.sheet.toLowerCase() + '!' + address;
       if (Object.hasOwn(cells, key) && cells[key] !== value) throw new Error('PPTX chart series have conflicting values at ' + address);
       if (numeric && offset < previous.length && (value === '' || previous[offset] === '')) {
-        numericPoints.set(key,previous[offset]!);
+        numericPoints.set(key,itemAt(previous, offset));
       }
       cells[key] = value;
     }
@@ -422,7 +423,7 @@ export function capturePptxChartWorkbookCells(chart: ChartDrawing, series: reado
 }
 
 function transposeSeries(chart:ChartDrawing, series:Series[]) {
-  const first=series[0]!;
+  const first=itemAt(series, 0);
   const category=sheetRange(first.categoryFormula??'');
   const count=first.categories.length;
   const appearance=chart.chartAppearance;
@@ -498,7 +499,7 @@ function arrangeSeries(chart:ChartDrawing,command:SeriesAction & {slideId:string
   }
   const series=Object.freeze(transposed??rows.map((item,order)=>Object.freeze({...item,order})));
   const styles=Object.freeze(series.map(item=>{
-    const style=appearance.series!.find(entry=>entry.index===item.index);
+    const style=appearance.series.find(entry=>entry.index===item.index);
     return Object.freeze({points:Object.freeze([]),...style,index:item.index,
       indices:transposed?chartPointIndices(item):style!.indices});
   }));

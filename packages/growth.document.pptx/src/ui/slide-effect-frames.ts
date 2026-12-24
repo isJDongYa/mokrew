@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { pptxNumericLabel,type PptxEffectPreset,type PptxEffectTracks } from '@mokrew/pptx-shared/pptx-timeline';
 import { transitionStart } from './slide-transition-player.js';
 
@@ -11,7 +12,7 @@ export function effectFrames(node:HTMLElement,surface:HTMLElement,tracks:PptxEff
     const sample=(values:readonly number[]|undefined,initial=0)=>{
       if(!values)return initial;
       const index=offset*(values.length-1),i=Math.floor(index);
-      return values[i]!+(index-i)*((values[i+1]??values[i]!)-values[i]!);
+      return itemAt(values, i)+(index-i)*((values[i+1]??itemAt(values, i))-itemAt(values, i));
     };
     const result:Keyframe={offset};
     if(tracks.x||tracks.y||tracks.stageY) {
@@ -32,7 +33,7 @@ export function revealEffect(key:string) {
   if(mask)return transitionStart(mask,'out',0,0,{orientation:'vert'});
   if(name==='random-effects') {
     const choices=['checker','randomBar','circle','plus','wedge','split'];
-    return transitionStart(choices[Math.floor(Math.random()*choices.length)]!,'out',0,0,{orientation:'vert'});
+    return transitionStart(itemAt(choices, Math.floor(Math.random()*choices.length)),'out',0,0,{orientation:'vert'});
   }
   if(name==='peek')return [{translate:'0 100%',clipPath:'inset(0 0 100% 0)'},{translate:'0 0',clipPath:'inset(0)'}];
 }
@@ -93,7 +94,7 @@ export function animateCounter(node:HTMLElement,options:KeyframeAnimationOptions
   const original=pieces.map(part=>part.value).join('');
   if(!pptxNumericLabel(original)||paragraph.isContentEditable)return;
   const raw=original.trim(),digits=raw.replace(/%$/u,''),value=Number(digits);
-  const places=digits.includes('.')?digits.split('.')[1]!.length:0;
+  const places=digits.includes('.')?itemAt(digits.split('.'), 1).length:0;
   const suffix=raw.endsWith('%')?'%':'';
   const prefix=raw.startsWith('+')?'+':'';
   const animation=node.animate([{opacity:1,visibility:'visible'},{opacity:1,visibility:'visible'}],options);

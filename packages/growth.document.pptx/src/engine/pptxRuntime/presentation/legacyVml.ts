@@ -174,7 +174,9 @@ export function readLegacyPptx(context: LegacyContext, commonSlide: OoxmlXmlElem
     if (id) byShape.set(id, Object.freeze({ shape, drawingPart: drawing.partPath, drawingRelationshipId: drawing.relationshipId }));
   }
   const references = shapeReferences(firstChild(commonSlide, 'spTree'), byShape);
-  const preview = [];
+  const preview: Readonly<{ type:string; id:string; name?:string; description?:string;
+    bounds:NonNullable<LegacyShape['bounds']>; rotation?:number; resourceId?:string;
+    naturalSize?:{width:number;height:number}; mimeType?:string; legacyVml:true; legacyVmlClips?:LegacyShape['clips'] }>[] = [];
   const declared = firstChild(commonSlide, 'controls');
   const controls = elementChildren(declared, 'control').map((node, index) => {
     const id = relationshipId(node);
@@ -199,7 +201,7 @@ export function readLegacyPptx(context: LegacyContext, commonSlide: OoxmlXmlElem
     });
   });
   const renderedControls = new Set(controls.map(({ shapeId }) => legacyShapeKey(shapeId)));
-  const renderedReferences = new Set();
+  const renderedReferences = new Set<string | undefined>();
   for (const { name, legacyShapeId, reference } of references) {
     const key = legacyShapeKey(legacyShapeId);
     const shape = reference?.shape;

@@ -100,7 +100,7 @@ export function removePptxPictureSources(blip: OoxmlXmlElement) {
 export function replacePptxPictureBlip(blip: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, edit: { kind?: string; preserveOriginal?: boolean; sources: readonly { relationshipId: string }[] }) {
   const [raster, vector] = edit.sources;
   if (!raster) throw new Error('Missing PPTX picture source');
-  const retired = [];
+  const retired: (string | undefined)[] = [];
   if (edit.preserveOriginal) {
     // Only the display rendition was recompressed. Keep the original
     // image relationship and the complete imgProps effect stack intact.

@@ -1,5 +1,5 @@
 import { readOpened, readPreview } from './word-action-results.js';
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { indexRefreshNotice } from '@mokrew/docx-shared/reference-entries';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { newWordParagraphId } from './word-paragraphs.js';
@@ -52,7 +52,7 @@ export function createWordFieldController(context: WordEditingContext, layout: F
     const document = context.document;
     if (!document || !wordEditable()) throw new Error(local(['请在编辑模式更新 Word 域', 'Update Word fields in editing mode']));
     const word = context.model;
-    const fieldIds = Array.isArray(command.fieldIds) ? new Set(command.fieldIds) : undefined;
+    const fieldIds = isList(command.fieldIds) ? new Set(command.fieldIds) : undefined;
     const indexes=new Set(list(word.fields).filter(field=>command.kind==='word.refreshFields' && field.endParagraphId
       && /^INDEX(?:\s|$)/iu.test(text(field.instruction)) && !field.locked && (!fieldIds || fieldIds.has(field.id))).map(field=>field.id));
     const affectedFields = list(word.fields).filter(field => (isWordPageField(field) || indexes.has(field.id)) && (!fieldIds || fieldIds.has(field.id)));
@@ -62,7 +62,7 @@ export function createWordFieldController(context: WordEditingContext, layout: F
     const rebuild = command.kind === 'word.insertHeadingContents' || command.kind === 'word.refreshReferencedContents'
       || command.kind === 'word.updateHeadingContents' && command.scope === 'all';
     const contentsRows = new Set(list(word.contentsTables).filter(table => table.id === command.tableId)
-      .flatMap(table => Array.isArray(table.paragraphIds) ? table.paragraphIds.map(text) : []));
+      .flatMap(table => isList(table.paragraphIds) ? table.paragraphIds.map(text) : []));
     const revision = document.revision;
     const markup = context.review.mode === 'markup';
     const initial = measure(word, markup);

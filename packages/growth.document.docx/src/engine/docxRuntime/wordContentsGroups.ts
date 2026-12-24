@@ -1,3 +1,5 @@
+import { itemAt } from '@mokrew/contracts/field-values';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
 import { wordFieldText, wordFieldValue, type WordFieldElement } from './wordFieldNodes.js';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
@@ -90,7 +92,7 @@ export function wordHeadingContentsOptions(instruction: string) {
     const entries = raw.split(/[,;]/u).map(item=>item.trim());
     for (let i=0;i<entries.length;i+=2) {
       if (!entries[i] || !/^[1-9]$/u.test(entries[i+1] ?? '')) return undefined;
-      styles.push({name:entries[i]!, level:Number(entries[i+1])});
+      styles.push({name:itemAt(entries, i), level:Number(entries[i+1])});
     }
   }
   return { levels, omit, ...(entryId?{entryId}:{}),
@@ -124,7 +126,8 @@ export function contentsOwners(body:WordFieldElement) {
   const elements=(p:WordFieldElement|undefined)=>p?.children.filter(isElement)??[];
   const find=(n:WordFieldElement|undefined,k:string)=>elements(n).find(e=>isWord(e,k));
   const value=(n:WordFieldElement|undefined)=>n?wordFieldValue(n,'val'):undefined;
-  const output=[];
+  const output: { control: OoxmlXmlElement; content: OoxmlXmlElement; paragraphs: OoxmlXmlElement[];
+    rows: OoxmlXmlElement[]; manual: boolean; page: boolean; tail: boolean; locked: boolean }[]=[];
   for(const control of elements(body)){
     if(!isWord(control,'sdt'))continue;
     const props=find(control,'sdtPr'),content=find(control,'sdtContent');

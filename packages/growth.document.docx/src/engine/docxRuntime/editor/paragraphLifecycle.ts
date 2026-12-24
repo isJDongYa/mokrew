@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { WordDocumentEditCommand, WordSessionSnapshot, WordCommand } from '../wordTypes.js';
 import { nextDocumentParagraphId } from './native/wordIdentifiers.js';
 import { findParagraphLocation } from '../ast/documentTree.js';
@@ -90,7 +91,7 @@ function paragraphCount(blocks: WordSessionSnapshot['word']['blocks']) {
 function validatedNewParagraphId(blocks: WordSessionSnapshot['word']['blocks'], value: string) {
   const match = /^word:para:([0-9a-f]{8})$/iu.exec(value);
   if (!match) throw new TypeError(`DOCX paragraph id is invalid: ${value}`);
-  const normalized = match[1]!.toUpperCase();
+  const normalized = itemAt(match, 1).toUpperCase();
   if (paragraphIds(blocks).has(normalized)) throw new Error(`DOCX paragraph id already exists: ${value}`);
   return `word:para:${normalized}`;
 }

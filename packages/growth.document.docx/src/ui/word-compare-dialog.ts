@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -281,7 +282,7 @@ export function openWordComparison(app: Workbench, options: {
     const matches=(stop:typeof stops[number])=>stop.id===active && (!part || stop.fragment===part);
     const selected=delta===1?stops.findLastIndex(matches):stops.findIndex(matches);
     const index=selected<0?(delta===1?0:stops.length-1):(selected+delta+stops.length)%stops.length;
-    const stop=stops[index]!;
+    const stop=itemAt(stops, index);
     pick(stop.id,stop.fragment);
   }
 
@@ -294,14 +295,14 @@ export function openWordComparison(app: Workbench, options: {
     });
     const bounds = [...new Set([0, side.text.length, ...spans.flatMap(span => [span.start, span.end])])].sort((a, b) => a - b);
     for (const [i, start] of bounds.slice(0, -1).entries()) {
-      const end = bounds[i + 1]!;
+      const end = itemAt(bounds, i + 1);
       const text = side.text.slice(start, end);
       const ids = spans.filter(span => span.start <= start && end <= span.end).map(span => span.id);
       if (!ids.length) cell.append(text);
       else {
         const mark = element('mark', 'word-compare-mark ' + key, text);
         mark.dataset.wordComparisonMark = ids.join(' ');
-        mark.addEventListener('click', () => pick(ids.includes(active) ? active : ids[0]!));
+        mark.addEventListener('click', () => pick(ids.includes(active) ? active : itemAt(ids, 0)));
         cell.append(mark);
       }
     }

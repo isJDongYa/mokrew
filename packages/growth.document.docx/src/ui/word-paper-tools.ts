@@ -8,7 +8,7 @@ import { mountWordTableBorderTool, type WordTableBorderMode } from './word-table
 import { mountWordTableHandles } from './word-table-handles.js';
 import { wordDisplayedInsets } from './word/render/word-paragraph-width.js';
 import { wordParagraphSelection } from './word-paragraphs.js';
-import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { createOfficeRibbon } from '@mokrew/document/ui/office-ribbon';
@@ -227,7 +227,7 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
         commit: value => {
           const commands = targets.map(target => ({ kind: 'word.setParagraphFormat', paragraphId: target.id,
             paragraphFormat: target.format(target.value + value - anchor.value) }));
-          app.act(() => context.write({ command: commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands } },
+          app.act(() => context.write({ command: commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands } },
             selection && { before: selection, after: selection }));
         },
         preview: kind === 'first' ? value => {

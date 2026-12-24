@@ -1,6 +1,6 @@
 import { wordMenuBranch } from './word-native-menu.js';
 import type { WordWorkbench } from './word-workbench.js';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { cm, pts, changes, flag, openWordSettings, opt, unit, wordCentimeters, wordLauncher, type Field, type Values } from './word-settings.js';
 
@@ -288,7 +288,7 @@ export function wordPageControls(view:WordWorkbench, sections:Fields[], id:strin
           const spare = Math.round((available-total)*20)/20;
           if (values.some(item=>item.width<.05) || Math.abs(spare)>n*.025+.001) throw invalid();
           const last=values.findLastIndex((_,i)=>!dirty.has('w'+i));
-          if(last>=0) values[last]!.width+=spare;
+          if(last>=0) itemAt(values, last).width+=spare;
           else if(spare<0) throw invalid();
           changed.columns = {count:n,spacing:gap,separator:d.separator==='true',items:values};
         }

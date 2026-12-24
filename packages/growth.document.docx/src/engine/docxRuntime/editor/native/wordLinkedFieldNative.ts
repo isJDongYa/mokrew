@@ -28,8 +28,9 @@ export function markLinkedFieldRefresh(context: WordAstContext, command: WordFie
   const paragraph = requireParagraph(context, command.paragraphId);
   const active = activeWordElements(context);
   const field = scanWordParagraphFields(paragraph, node => active.has(node)).fields[command.ordinal];
-  const anchor = field?.kind === 'simple' ? field.field : field?.begin;
-  const code = field?.kind === 'simple' ? wordFieldValue(anchor!, 'instr')
+  if (!field) throw new Error('The DOCX linked field changed before refresh');
+  const anchor = field.kind === 'simple' ? field.field : field.begin;
+  const code = field?.kind === 'simple' ? wordFieldValue(anchor, 'instr')
     : field?.instructionParts.map(wordFieldText).join('');
   if (!anchor || code?.trim() !== command.instruction || /^(?:1|true|on)$/iu.test(wordFieldValue(anchor, 'fldLock') ?? '')) {
     throw new Error('The DOCX linked field changed before refresh');
@@ -48,22 +49,22 @@ export function writeWordLinkedFieldCache(entries: OoxmlDraftEntries, path: stri
     if (context.wordPrefix !== 'w') ensureNamespace(run, 'w', context.wordNamespace);
     return [run];
   };
-  let removed;
-  if (field!.kind === 'simple') {
-    removed = field!.field.children;
+  let removed: OoxmlXmlNode[];
+  if (field.kind === 'simple') {
+    removed = field.field.children;
     if (removed.some(node => node.kind === 'element' && !isWord(node, 'r'))) throw new Error('Unsupported content in the DOCX linked field result');
-    field!.field.children = makeRuns();
+    field.field.children = makeRuns();
   } else {
-    if (!field!.separate) throw new Error('The DOCX linked field needs a result separator');
-    const start = findParent(paragraph, field!.separate);
-    const end = findParent(paragraph, field!.end);
+    if (!field.separate || !field.end) throw new Error('The DOCX linked field needs a result separator');
+    const start = findParent(paragraph, field.separate);
+    const end = findParent(paragraph, field.end);
     const container = start && findParent(paragraph, start);
     if (!container || !end || findParent(paragraph, end) !== container
       || !isWord(start, 'r') || !isWord(end, 'r')) throw new Error('The DOCX linked field crosses an incompatible run boundary');
     const from = container.children.indexOf(start), to = container.children.indexOf(end);
     const between = container.children.slice(from + 1, to);
     if (between.some(node => node.kind === 'element' && !isWord(node, 'r'))) throw new Error('Unsupported content in the DOCX linked field result');
-    const leftIndex = start.children.indexOf(field!.separate), rightIndex = end.children.indexOf(field!.end);
+    const leftIndex = start.children.indexOf(field.separate), rightIndex = end.children.indexOf(field.end);
     const left = start.children.slice(0, leftIndex + 1);
     const saved = end.children.slice(rightIndex);
     const right = cloneOoxmlNode(end);

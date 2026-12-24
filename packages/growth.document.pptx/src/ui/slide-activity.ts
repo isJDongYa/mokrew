@@ -85,7 +85,7 @@ export function createSlideActivity(session: SlideEditorHost, cursor: SlideEdito
     const existing = tasks.get(kind);
     if (existing && kind === 'image') return existing;
     if (failure?.kind === kind) failure = undefined;
-    const task = Promise.resolve().then(run).catch(error => {
+    const task = Promise.resolve().then(run).catch((error: unknown) => {
       failure = { kind, message: diagnosticMessage(error) };
     }).finally(() => {
       if (tasks.get(kind) === task) tasks.delete(kind);

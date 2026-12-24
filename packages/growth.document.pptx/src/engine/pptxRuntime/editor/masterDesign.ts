@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type {DesignPart} from '../presentation/presentationModel.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot, PresentationTheme } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
@@ -227,7 +228,7 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
       const bounds = command.bounds === undefined && !adding ? undefined : validateBounds(command.bounds);
       if (!bounds && type === undefined) throw new TypeError('PPTX placeholder update requires a type or bounds');
       const reserved = ast.masterDesignIdentities[layout.partPath];
-      let elements;
+      let elements: typeof layout.elements;
       let masterDesignIdentities = ast.masterDesignIdentities;
       if (adding && type) {
         const drawingIds = [...(reserved?.shapeIds ?? []), ...layout.elements.map((shape: PresentationDrawing) => shape.id)].map(Number);
@@ -246,7 +247,7 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
           indices: Object.freeze([...new Set([...(reserved?.indices ?? []), index])]),
         }) });
       } else {
-        let target;
+        let target: PresentationDrawing | undefined;
         elements = updateShapeTree(layout.elements, shape => {
           if (shape.id !== command.shapeId || !shape.placeholder) return shape;
           target = shape;
@@ -308,7 +309,7 @@ export function newPptxDesignPlan(ast: PresentationSnapshot) {
     part(folder: string, stem: string) {
       const root = posix.dirname(ast.source.presentationPart);
       let suffix = 1;
-      let part;
+      let part: string;
       do { part = posix.join(root, folder, stem + suffix++ + '.xml') }
       while (reserved.has(key(part)) || reserved.has(key(relationshipPart(part))));
       parts.push(part);
@@ -548,7 +549,7 @@ const fontTokens = new Map<string, keyof NonNullable<PresentationTheme['fonts']>
 
 export function refreshProjectedFontFaces<T>(value: T, fonts: NonNullable<PresentationTheme['fonts']>): T {
   if (!value || typeof value !== 'object') return value;
-  const clone = () => Array.isArray(value) ? Object.assign([], value) : { ...value };
+  const clone = () => isList(value) ? Object.assign([], value) : { ...value };
   let next: (T & object) | undefined;
   for (const key in value) {
     if (!Object.hasOwn(value, key) || ['meta', 'source', 'placeholderSources'].includes(key)) continue;

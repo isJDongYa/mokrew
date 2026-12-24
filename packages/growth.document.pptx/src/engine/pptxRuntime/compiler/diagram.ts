@@ -103,7 +103,8 @@ export function writePptxDiagram(entries: Map<string, Uint8Array>, slideId: stri
     const staged=markup[slot];
     if(!staged?.retiredImageIds) continue;
     const owner=parts[slot]!.partPath;
-    const upsert=[], overrides: Record<string, string | null>={};
+    const upsert: { target: string; id: string; type: string; targetMode: 'Internal' | 'External'; resolvedTarget: string;
+      diagnostic?: string }[]=[], overrides: Record<string, string | null>={};
     const before=inspectPptxPackage(entries);
     const links=pptxRelationshipsFor(before.packageModel,owner);
     for (const relation of staged.relationships) {
@@ -166,7 +167,7 @@ function preserveDiagramSiblings(context: SlideEditContext, frame: OoxmlXmlEleme
   const owner = context.slide.partPath;
   const relations: OoxmlRelationshipMutation[] = [...context.slide.relationships];
   const profile = context.inspection.profile;
-  const copied = [];
+  const copied: OoxmlRelationshipMutation[] = [];
   const overrides: Record<string, string | null> = {};
   for (const [slot, suffix] of [['data', 'diagramData'], ['drawing', 'diagramDrawing']] as const) {
     const part = parts[slot];
@@ -213,7 +214,7 @@ function preserveAppearanceSiblings(context: SlideEditContext, frame: OoxmlXmlEl
   const associations = packageModel.relationshipSets.flatMap((set) => set.relationships);
   const links = allDescendants(context.slideRoot).filter(node => isDiagram(node) && node.name.localName === 'relIds');
   const selected = firstDescendant(frame, 'relIds');
-  const copied = [];
+  const copied: OoxmlRelationshipMutation[] = [];
   const overrides: Record<string, string | null> = {};
   for (const slot of slots.filter(slot => slot !== 'data' && slot !== 'drawing')) {
     const part = parts[slot];

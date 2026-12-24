@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { WordTablePen } from './word-table-border-panel.js';
@@ -169,7 +170,7 @@ export function mountWordTableBorderTool(root: HTMLElement, signal: AbortSignal,
     clear();
     const commands = [...changes.values()].map(({ tableId, cellId, borders }) =>
       ({ kind: 'word.patchTableCellBorders', tableId, cellId, borders }));
-    if (commands.length) options.commit(commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands });
+    if (commands.length) options.commit(commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands });
   }, { signal, capture: true });
   root.addEventListener('pointerleave', () => { if (!gesture) clear() }, { signal });
   root.addEventListener('scroll', clear, { signal });

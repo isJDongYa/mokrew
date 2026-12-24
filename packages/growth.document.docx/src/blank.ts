@@ -15,9 +15,9 @@ function elements(ns: string, prefix = '') {
   return (name: string, attributes: Record<string, string> = {}, children: Child[] = []): Element => ({
     kind: 'element', name: ooxmlName(prefix, name, ns), children,
     attributes: Object.entries(attributes).map(([key, value]) => {
-      const [part, local] = key.split(':');
+      const [part = '', local] = key.split(':');
       const namespace = part === 'xmlns' ? 'http://www.w3.org/2000/xmlns/' : local ? ns : '';
-      return { name: ooxmlName((local ? part : '')!, (local ?? part)!, namespace), value };
+      return { name: ooxmlName(local ? part : '', local ?? part, namespace), value };
     }),
   });
 }

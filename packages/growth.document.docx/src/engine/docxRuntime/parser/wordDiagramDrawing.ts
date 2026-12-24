@@ -101,7 +101,7 @@ function shapeList(tree: XmlElement, theme: Record<string, string>, depth: numbe
     if (!box.width || !box.height) return [];
     const line = child(properties, 'ln');
     const label = parseLabel(node, theme);
-    const paths = line && child(properties, 'noFill') ? strokePaths(properties!, box) : [];
+    const paths = line && properties && child(properties, 'noFill') ? strokePaths(properties, box) : [];
     return [{ ...box, kind: 'shape', modelId: attr(node, 'modelId'),
       geometry: attr(child(properties, 'prstGeom'), 'prst') ?? '',
       fill: paint(properties, theme), stroke: paint(line, theme), strokeWidth: Math.max(0, bounded(numberAttr(line, 'w'))),

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { createPptxTableShape } from '../ast/tableCreation.js';
@@ -8,14 +9,14 @@ import { pptxContentPlacement, putPptxContentDrawing, withoutPptxPlaceholderShap
 export function addPptxAstTable(ast: PresentationSnapshot, command: PresentationEdit) {
   const slideIndex = ast.presentation.slides.findIndex((slide: PresentationSlide) => slide.id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex]!;
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   const placement = pptxContentPlacement(ast, slide, command, 'table');
   const { id, bounds, placeholder } = placement;
   const name = command.name === undefined ? `Table ${id}` : nonemptyString(command.name, 'name');
   const parentNodeId = `pptx:slide:${slide.id}`;
   const nodeId = `pptx:shape:${slide.id}:${id}`;
   const scheme = command.headerScheme;
-  let headerFill;
+  let headerFill: Readonly<{ kind: "solid"; scheme: string; color: string }> | undefined;
   if (scheme !== undefined) {
     if (typeof scheme !== 'string' || !/^accent[1-6]$/u.test(scheme)) throw new TypeError('Invalid PPTX table header accent');
     const color = pptxTableThemeColors(slide.theme)[scheme];

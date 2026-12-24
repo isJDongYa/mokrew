@@ -1,3 +1,5 @@
+import type { OoxmlQualifiedName } from '@mokrew/document/opc/ooxml/index';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { EditParagraph, TextStyle, TextSettings } from '../presentationTypes.js';
 import type { PresentationEdit, PresentationNamespaces, PresentationSlide } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
@@ -71,7 +73,7 @@ function requiredShape(slideRoot: OoxmlXmlElement, shapeId: string | undefined) 
     },
   });
   if (matches.length !== 1) throw new Error(`PPTX shape was not found or duplicated: ${id}`);
-  return matches[0]!;
+  return itemAt(matches, 0);
 }
 
 function drawingLockContext(shape: OoxmlXmlElement) {
@@ -82,7 +84,7 @@ function drawingLockContext(shape: OoxmlXmlElement) {
 }
 
 function setShapeLocks(shape: OoxmlXmlElement | undefined, value: PresentationEdit['locks'], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PPTX locks must be an object');
+  if (!value || typeof value !== 'object' || isList(value)) throw new TypeError('PPTX locks must be an object');
   const { definition, container, locks: authored } = drawingLockContext(shape!);
   if (!definition || !container) throw new Error(`PPTX shape type does not expose DrawingML locks: ${shape?.name?.localName ?? 'unknown'}`);
   const names = Object.keys(value);
@@ -109,7 +111,7 @@ function setShapeLocks(shape: OoxmlXmlElement | undefined, value: PresentationEd
 }
 
 function directShapeIdentity(shape: OoxmlXmlElement | undefined) {
-  const definition = DRAWING_LOCK_DEFINITIONS[shape!?.name?.localName! as keyof typeof DRAWING_LOCK_DEFINITIONS];
+  const definition = DRAWING_LOCK_DEFINITIONS[shape!?.name?.localName as keyof typeof DRAWING_LOCK_DEFINITIONS];
   if (shape?.name?.localName === 'contentPart') return firstChild(firstChild(shape, 'nvContentPartPr'), 'cNvPr');
   return definition ? firstChild(firstChild(shape, definition.path[0]), 'cNvPr') : undefined;
 }
@@ -185,7 +187,7 @@ function assertShapeTransformUnlocked(shape: OoxmlXmlElement, bounds: NonNullabl
 }
 
 function selectedTopLevelShapes(shapes: readonly OoxmlXmlElement[], values: readonly string[] | undefined) {
-  if (!Array.isArray(values)) throw new TypeError('PPTX shapeIds must be an array');
+  if (!isList(values)) throw new TypeError('PPTX shapeIds must be an array');
   return values.map((value) => {
     const id = validatedId(value, 'shapeId');
     const shape = shapes.find((candidate) => shapeIdentity(candidate) === id);
@@ -349,11 +351,11 @@ function replaceTextBodyParagraphs(textBody: OoxmlXmlElement, paragraphs: readon
 }
 
 function paragraphElement(paragraph: EditParagraph, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
-  const properties = [];
+  const properties: { name: OoxmlQualifiedName; value: string }[] = [];
   if (paragraph.alignment !== undefined) properties.push({ name: ooxmlName('', 'algn', ''), value: paragraphAlignment(paragraph.alignment) });
   if (paragraph.level !== undefined) properties.push({ name: ooxmlName('', 'lvl', ''), value: String(nonnegativeInteger(paragraph.level, 'paragraph level')) });
   for (const [field, attributeName] of [['marginLeft', 'marL'], ['marginRight', 'marR'], ['indent', 'indent'], ['defaultTabSize', 'defTabSz']] as const) {
-    if (paragraph[field!] !== undefined) properties.push({ name: ooxmlName('', attributeName!, ''), value: String(Math.round(finite(paragraph[field!], `paragraph ${field}`) * 12_700)) });
+    if (paragraph[field] !== undefined) properties.push({ name: ooxmlName('', attributeName, ''), value: String(Math.round(finite(paragraph[field], `paragraph ${field}`) * 12_700)) });
   }
   if (paragraph.rightToLeft !== undefined) properties.push({ name: ooxmlName('', 'rtl', ''), value: requiredBoolean(paragraph.rightToLeft, 'paragraph rightToLeft') ? '1' : '0' });
   if (paragraph.fontAlignment !== undefined) {
@@ -366,9 +368,9 @@ function paragraphElement(paragraph: EditParagraph, profile: Pick<PresentationNa
     ['latinLineBreak', 'latinLnBrk'],
     ['hangingPunctuation', 'hangingPunct'],
   ] as const) {
-    if (paragraph[field!] !== undefined) properties.push({
-      name: ooxmlName('', attributeName!, ''),
-      value: requiredBoolean(paragraph[field!], `paragraph ${field}`) ? '1' : '0',
+    if (paragraph[field] !== undefined) properties.push({
+      name: ooxmlName('', attributeName, ''),
+      value: requiredBoolean(paragraph[field], `paragraph ${field}`) ? '1' : '0',
     });
   }
   const paragraphPropertyChildren = [
@@ -382,7 +384,7 @@ function paragraphElement(paragraph: EditParagraph, profile: Pick<PresentationNa
     tabStopListElement(paragraph.tabStops, profile),
     textCharacterPropertiesElement('defRPr', explicitParagraphFonts(paragraph), profile),
   ].filter(node => node !== undefined);
-  const children = [];
+  const children: OoxmlXmlElement[] = [];
   if (properties.length > 0 || paragraphPropertyChildren.length > 0) children.push(ooxmlElement(ooxmlName('a', 'pPr', profile.drawingml), properties, paragraphPropertyChildren));
   for (const run of paragraph.runs) {
     if (run.break === true) {
@@ -414,8 +416,8 @@ function explicitParagraphFonts({ defaultRunProperties: style, defaultRunSources
 
 function textCharacterPropertiesElement(localName: string, value: TextStyle | undefined, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, { always = false, hyperlink = false } = {}) {
   if (value === undefined) return undefined;
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError(`PPTX ${localName} must be an object`);
-  const attributes = [];
+  if (!value || typeof value !== 'object' || isList(value)) throw new TypeError(`PPTX ${localName} must be an object`);
+  const attributes: { name: OoxmlQualifiedName; value: string }[] = [];
   if (value.bold !== undefined) attributes.push({ name: ooxmlName('', 'b', ''), value: requiredBoolean(value.bold, `${localName}.bold`) ? '1' : '0' });
   if (value.italic !== undefined) attributes.push({ name: ooxmlName('', 'i', ''), value: requiredBoolean(value.italic, `${localName}.italic`) ? '1' : '0' });
   if (value.underline !== undefined) attributes.push({ name: ooxmlName('', 'u', ''), value: ({ none: 'none', single: 'sng', double: 'dbl', heavy: 'heavy' })[value.underline as 'none'|'single'|'double'|'heavy'] ?? (() => { throw new TypeError(`Unsupported PPTX underline: ${value.underline}`); })() });
@@ -431,7 +433,7 @@ function textCharacterPropertiesElement(localName: string, value: TextStyle | un
   }
   if (value.spacing !== undefined) attributes.push({ name: ooxmlName('', 'spc', ''), value: String(Math.round(finite(value.spacing, `${localName}.spacing`) * 100)) });
   if (value.kerning !== undefined) attributes.push({ name: ooxmlName('', 'kern', ''), value: String(Math.round(nonnegativeFinite(value.kerning, `${localName}.kerning`) * 100)) });
-  const children = [];
+  const children: OoxmlXmlElement[] = [];
   const outline = textOutlineElement(value.textOutline, profile);
   const paint = textPaintElement(value.textPaint, profile);
   if (outline) children.push(outline);
@@ -441,7 +443,7 @@ function textCharacterPropertiesElement(localName: string, value: TextStyle | un
   if (effects) children.push(effects);
   if (value.highlight !== undefined && value.highlight !== null) children.push(highlightElement(value.highlight, profile));
   const roles = value.fontRoles;
-  if (roles !== undefined && (!roles || typeof roles !== 'object' || Array.isArray(roles))) {
+  if (roles !== undefined && (!roles || typeof roles !== 'object' || isList(roles))) {
     throw new TypeError(`PPTX ${localName}.fontRoles must be an object`);
   }
   // Parsed fontFamily can be the fallback for an East Asian or complex
@@ -450,9 +452,9 @@ function textCharacterPropertiesElement(localName: string, value: TextStyle | un
   const override = value.fontFamily !== undefined && value.fontFamily !== primary
     ? nonemptyString(value.fontFamily, `${localName}.fontFamily`) : undefined;
   for (const [role, tag] of [['latin','latin'], ['eastAsian','ea'], ['complexScript','cs'], ['symbol','sym']] as const) {
-    const typeface = role === 'latin' && override !== undefined ? override : roles?.[role!];
+    const typeface = role === 'latin' && override !== undefined ? override : roles?.[role];
     if (typeface === undefined) continue;
-    children.push(ooxmlElement(ooxmlName('a', tag!, profile.drawingml), [
+    children.push(ooxmlElement(ooxmlName('a', tag, profile.drawingml), [
       { name: ooxmlName('', 'typeface', ''), value: string(typeface, `${localName}.fontRoles.${role}`) },
     ]));
   }
@@ -490,7 +492,7 @@ export function textPaintElement(fill: import('../presentationTypes.js').TextPai
 
 export function textOutlineElement(line: TextStyle['textOutline'] | null, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   if (line === undefined || line === null) return;
-  if (!line || typeof line !== 'object' || Array.isArray(line)) throw new TypeError('Invalid PPTX text outline');
+  if (!line || typeof line !== 'object' || isList(line)) throw new TypeError('Invalid PPTX text outline');
   if (line.kind === 'none') return ooxmlElement(ooxmlName('a', 'ln', profile.drawingml), [], [
     ooxmlElement(ooxmlName('a', 'noFill', profile.drawingml)),
   ]);
@@ -507,7 +509,7 @@ function tabStopListElement(tabStops: TextSettings['tabStops'], profile: Pick<Pr
   const alignments = { left: 'l', center: 'ctr', right: 'r', decimal: 'dec' };
   const sorted = [...tabStops].sort((left, right) => (left.position ?? 0) - (right.position ?? 0));
   return ooxmlElement(ooxmlName('a', 'tabLst', profile.drawingml), [], sorted.map((tab, index) => {
-    const attributes = [];
+    const attributes: { name: OoxmlQualifiedName; value: string }[] = [];
     if (tab.position !== undefined) attributes.push({
       name: ooxmlName('', 'pos', ''),
       value: String(textCoordinate32(tab.position, `paragraph tab stop ${index} position`)),
@@ -532,7 +534,7 @@ function highlightElement(color: string, profile: Pick<PresentationNamespaces, '
 function runHyperlinkElement(run: TextStyle, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const hyperlinkRelationshipId = run.hyperlink?.relationshipId;
   if (hyperlinkRelationshipId == null && run.action == null && run.tooltip == null) return undefined;
-  const attributes = [];
+  const attributes: { name: OoxmlQualifiedName; value: string }[] = [];
   if (hyperlinkRelationshipId != null) attributes.push(
     { name: ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), value: profile.relationshipAttributes }, {
     name: ooxmlName('r', 'id', profile.relationshipAttributes),
@@ -545,7 +547,7 @@ function runHyperlinkElement(run: TextStyle, profile: Pick<PresentationNamespace
 
 function textSpacingElement(name: string, spacing: TextSettings['lineSpacing'], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   if (spacing === undefined) return undefined;
-  if (!spacing || typeof spacing !== 'object' || Array.isArray(spacing)) throw new TypeError(`PPTX ${name} must be an object`);
+  if (!spacing || typeof spacing !== 'object' || isList(spacing)) throw new TypeError(`PPTX ${name} must be an object`);
   if (spacing.kind === 'points') {
     const value = nonnegativeFinite(spacing.value, `${name}.value`);
     return ooxmlElement(ooxmlName('a', name, profile.drawingml), [], [
@@ -563,7 +565,7 @@ function textSpacingElement(name: string, spacing: TextSettings['lineSpacing'], 
 
 function bulletElement(bullet: TextSettings['bullet'], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   if (bullet === undefined) return undefined;
-  if (!bullet || typeof bullet !== 'object' || Array.isArray(bullet)) throw new TypeError('PPTX bullet must be an object');
+  if (!bullet || typeof bullet !== 'object' || isList(bullet)) throw new TypeError('PPTX bullet must be an object');
   if (bullet.kind === 'none') return ooxmlElement(ooxmlName('a', 'buNone', profile.drawingml));
   if (bullet.kind === 'character') {
     return ooxmlElement(ooxmlName('a', 'buChar', profile.drawingml), [
@@ -678,7 +680,7 @@ export function setShapePaint(container: OoxmlXmlElement, fill: ShapePaint | nul
     Object.entries(attributes).map(([key, value]) => ({ name: ooxmlName('', key, ''), value: String(value) })), children);
   const color = (item: FillColor | undefined) => solidFillElement(validateColor(item?.color), item?.transparency, profile).children[0];
   if (fill?.kind === 'gradient') {
-    if (!Array.isArray(fill.stops) || fill.stops.length < 2 || fill.stops.length > 256) {
+    if (!isList(fill.stops) || fill.stops.length < 2 || fill.stops.length > 256) {
       throw new TypeError('PPTX gradient requires 2 to 256 color stops');
     }
     const strict = profile.drawingml === OOXML_NAMESPACE.strictDrawingml;
@@ -733,7 +735,7 @@ function solidFillElement(color: string, transparency: number | undefined, profi
   if (scheme !== undefined && !/^(?:(?:bg|dk|lt|tx)[12]|accent[1-6]|hlink|folHlink|phClr)$/u.test(scheme)) {
     throw new TypeError('Invalid DrawingML theme color');
   }
-  const srgbChildren = [];
+  const srgbChildren: OoxmlXmlElement[] = [];
   if (transparency !== undefined) {
     const value = 100 - percentageNumber(transparency, 'transparency');
     const opacity = profile.drawingml === OOXML_NAMESPACE.strictDrawingml
@@ -837,7 +839,7 @@ function distributeText(elements: OoxmlXmlElement[], value: string, originalValu
   let offset = 0;
   for (let index = 0; index < elements.length; index += 1) {
     const take = index === elements.length - 1 ? value.length - offset : Math.min((originalValues[index] ?? '').length, value.length - offset);
-    setElementText(elements[index]!, value.slice(offset, offset + Math.max(0, take)));
+    setElementText(itemAt(elements, index), value.slice(offset, offset + Math.max(0, take)));
     offset += Math.max(0, take);
   }
 }
@@ -869,12 +871,12 @@ function setElementText(element: OoxmlXmlElement, value: string): void {
 }
 
 function validateParagraphs(value: PresentationEdit['paragraphs']) {
-  if (!Array.isArray(value) || value.length === 0) throw new TypeError('PPTX paragraphs must be a non-empty array');
+  if (!isList(value) || value.length === 0) throw new TypeError('PPTX paragraphs must be a non-empty array');
   return value.map((paragraph:EditParagraph, paragraphIndex) => {
-    if (!paragraph || typeof paragraph !== 'object' || Array.isArray(paragraph)) throw new TypeError(`PPTX paragraph ${paragraphIndex} must be an object`);
-    if (!Array.isArray(paragraph.runs)) throw new TypeError(`PPTX paragraph ${paragraphIndex} runs must be an array`);
+    if (!paragraph || typeof paragraph !== 'object' || isList(paragraph)) throw new TypeError(`PPTX paragraph ${paragraphIndex} must be an object`);
+    if (!isList(paragraph.runs)) throw new TypeError(`PPTX paragraph ${paragraphIndex} runs must be an array`);
     const runs = paragraph.runs.map((run: EditParagraph['runs'][number], runIndex: number) => {
-      if (!run || typeof run !== 'object' || Array.isArray(run)) throw new TypeError(`PPTX run ${paragraphIndex}:${runIndex} must be an object`);
+      if (!run || typeof run !== 'object' || isList(run)) throw new TypeError(`PPTX run ${paragraphIndex}:${runIndex} must be an object`);
       const validated = { ...run, text: string(run.text, `paragraphs[${paragraphIndex}].runs[${runIndex}].text`) };
       if (validated.action !== undefined && validated.action !== null) {
         const action = nonemptyString(validated.action, `paragraphs[${paragraphIndex}].runs[${runIndex}].action`);
@@ -889,12 +891,12 @@ function validateParagraphs(value: PresentationEdit['paragraphs']) {
     for (const field of ['eastAsianLineBreak', 'latinLineBreak', 'hangingPunctuation'] as const) {
       if (paragraph[field] !== undefined) requiredBoolean(paragraph[field], `paragraph ${field}`);
     }
-    let tabStops;
+    let tabStops: { alignment?: string; position?: number }[] | undefined;
     if (paragraph.tabStops !== undefined) {
-      if (!Array.isArray(paragraph.tabStops)) throw new TypeError(`PPTX paragraph ${paragraphIndex} tab stops must be an array`);
+      if (!isList(paragraph.tabStops)) throw new TypeError(`PPTX paragraph ${paragraphIndex} tab stops must be an array`);
       if (paragraph.tabStops.length > 32) throw new RangeError(`PPTX paragraph ${paragraphIndex} cannot contain more than 32 tab stops`);
       tabStops = paragraph.tabStops.map((tab: {position?:number;alignment?:string}, tabIndex: number) => {
-        if (!tab || typeof tab !== 'object' || Array.isArray(tab)) throw new TypeError(`PPTX paragraph ${paragraphIndex} tab stop ${tabIndex} must be an object`);
+        if (!tab || typeof tab !== 'object' || isList(tab)) throw new TypeError(`PPTX paragraph ${paragraphIndex} tab stop ${tabIndex} must be an object`);
         const alignment = tab.alignment;
         if (alignment !== undefined && !['left', 'center', 'right', 'decimal'].includes(alignment)) {
           throw new TypeError(`Unsupported PPTX paragraph tab alignment: ${alignment}`);
@@ -911,7 +913,7 @@ function validateParagraphs(value: PresentationEdit['paragraphs']) {
 }
 
 function validateBounds(value: PresentationEdit['bounds'], flatLine = false) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PPTX bounds must be an object');
+  if (!value || typeof value !== 'object' || isList(value)) throw new TypeError('PPTX bounds must be an object');
   const extent = flatLine ? nonnegativeInteger : positiveSafeInteger;
   const bounds = {
     x: safeInteger(value.x, 'bounds.x'), y: safeInteger(value.y, 'bounds.y'),

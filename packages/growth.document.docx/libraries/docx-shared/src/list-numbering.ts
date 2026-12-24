@@ -55,9 +55,10 @@ export function formatListCounter(value:number, format:string, customFormat?:str
     if (alphabet) return repeated(value, alphabet);
     if (pattern === 'Α,Β,Γ,...' || pattern === 'α,β,γ,...') return greek(value, pattern.startsWith('α'));
     const numeric = pattern.split(',').filter(token=>token!=='...');
-    if (numeric.length && numeric[0]!.length <= 4096 && numeric.every((token,index)=>
+    const first=numeric[0];
+    if (first!==undefined && first.length <= 4096 && numeric.every((token,index)=>
       /^0*\d+$/u.test(token) && Number(token)===index+1))
-      return String(value).padStart(numeric[0]!.length,'0');
+      return String(value).padStart(first.length,'0');
     format = examples.get(pattern) ?? 'decimal';
   }
   const symbols = digits.get(format);

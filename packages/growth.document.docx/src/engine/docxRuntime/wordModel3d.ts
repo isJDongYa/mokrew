@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
 import {getOoxmlAttribute} from '@mokrew/document/opc/ooxml/xmlAst';
 import {internalDocxTarget} from './opc/internalTarget.js';
@@ -61,7 +62,7 @@ export function modelTiming(model:Node,drawing:string){
 
 type Json=Record<string,unknown>;
 const record=(value:unknown):value is Json=>!!value && typeof value==='object' && !Array.isArray(value);
-const array=(value:unknown):unknown[]=>Array.isArray(value)?value:[];
+const array=(value:unknown):unknown[]=>isList(value)?value:[];
 const at=(list:unknown[],i:unknown)=>{
   const result=typeof i==='number' && Number.isInteger(i) && i>=0 ? list[i] : undefined;
   return record(result)?result:undefined;
@@ -87,7 +88,7 @@ function modelClips(bytes:Uint8Array) {
     }
     i+=8+length;
   }
-  let model;
+  let model: Json;
   try {
     const decoded:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(20,20+size)));
     if (!record(decoded)) return;

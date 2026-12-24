@@ -22,7 +22,7 @@ const percentBounds = new Map<string,Limits>([
   ['PositiveFixedPercentage',[0,100000]],['TextFontScalePercentOrPercentString',[1000,100000]],
   ['TextSpacingPercentOrPercentString',[0,13200000]],
 ]);
-const integer=(s:string,limits:Limits)=>/^[+-]?\d+$/u.test(s)&&Number(s)>=limits[0]&&Number(s)<=limits[1];
+const integer=(s:string,limits:Limits | undefined)=>!!limits&&/^[+-]?\d+$/u.test(s)&&Number(s)>=limits[0]&&Number(s)<=limits[1];
 const measure=/^-?\d+(?:\.\d+)?(cm|mm|pt|pc|pi|in)$/u;
 function typedValue(type:string,raw:string,strict:boolean) {
   const value=raw.trim();
@@ -47,7 +47,7 @@ function typedValue(type:string,raw:string,strict:boolean) {
     case 'long':return /^[+-]?\d{1,19}$/u.test(value)&&BigInt(value)>=-9223372036854775808n&&BigInt(value)<=9223372036854775807n;
     case 'token':case 'GeomGuideFormula':case 'GeomGuideName':return true;
     case 'AdjCoordinate':case 'AdjAngle':
-      if (/^[+-]?\d+$/u.test(value)) return integer(value,limits.get(type==='AdjAngle'?'Angle':'Coordinate')!);
+      if (/^[+-]?\d+$/u.test(value)) return integer(value,limits.get(type==='AdjAngle'?'Angle':'Coordinate'));
       return type==='AdjCoordinate' && measure.test(value) || value.length>0;
     case 'TextBulletSizePercent': return /^0*(?:2[5-9]|[3-9]\d|[1-3]\d\d|400)%$/u.test(raw);
     case 'ST_OnOff':case 'ST_Panose':case 'ST_HexColorRGB':case 'ST_Guid':return docxSharedValue(type.slice(3),raw,strict);
@@ -147,7 +147,9 @@ function effectTarget(container:Element,ref:Element,value:string) {
     found=true;
     const pending=[item];
     while(pending.length) {
-      for(const child of pending.pop()!.children){
+      const parent=pending.pop();
+      if (!parent) break;
+      for(const child of parent.children){
         if(child.kind!=='element')continue;
         if(child.name.namespaceUri!==container.name.namespaceUri||['effect','cont'].includes(child.name.localName))return false;
         pending.push(child);
@@ -215,7 +217,9 @@ function collect(targets:Target[],namespace:string,inspect=false) {
       if(type==='GraphicalObjectData'&&name==='tbl'&&getOoxmlAttribute(node,'','uri')!==namespace.replace(/main$/u,'table'))continue;
       const ordinal=seen.get(name)??0;
       seen.set(name,ordinal+1);
-      visit(child,model.children[name]!,key+'.'+name+'['+ordinal+']',depth+1,geometry,node);
+      const childType = model.children[name];
+      if (!childType) continue;
+      visit(child,childType,key+'.'+name+'['+ordinal+']',depth+1,geometry,node);
     }
   }
   for (const {root,type,key}of targets)visit(root,type,key,0);
@@ -227,7 +231,7 @@ function project(binding:Binding,strict:boolean):DrawingOption {
   const [type,initial,readOnly]=field;
   const value=raw??initial??undefined;
   if (type==='pathClosure') return {key,type,value,alternatives:['open','closed']};
-  if (type==='choice') return {key,type,value,alternatives:Object.keys(markers.get(value!)!)};
+  if (type==='choice') return {key,type,value,alternatives:Object.keys(value === undefined ? {} : markers.get(value) ?? {})};
   const issue=value===undefined?'missing':typedValue(type,value,strict)?undefined:'invalid';
   const measure=value!==undefined&&!issue?unit(type,value):undefined;
   return {key,type,value,...(readOnly?{readOnly:true}:{}),...(measure?{unit:measure}:{}),
@@ -264,9 +268,10 @@ function apply(targets:Target[],namespace:string,changes:Change[]) {
       ||(type==='AdjCoordinate'||type==='AdjAngle')&&unit(type,value)==='guide'&&!hasGuide(item.geometry,value,false))
       throw new Error('Unknown or ambiguous geometry guide');
     if(type==='choice') {
-      const variants=markers.get(node.name.localName)!;
-      if(!Object.hasOwn(variants,value)) throw new Error('Unsupported drawing choice');
-      const next=variants[value]!(node);
+      const variants=markers.get(node.name.localName);
+      const replace = variants && Object.hasOwn(variants,value) && variants[value];
+      if (!replace) throw new Error('Unsupported drawing choice');
+      const next=replace(node);
       return ()=>{node.name=next.name;node.attributes=next.attributes;node.children=next.children};
     }
     // Transitional ST_TextBulletSize allows decimal thousandths, but the

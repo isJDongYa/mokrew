@@ -35,7 +35,7 @@ export function copyPptxDrawingPictures(ast: PresentationSnapshot, entries: Ooxm
       if (!bytes || !mimeType) throw new Error('PPTX copied picture has no embedded resource: ' + resourceId);
       const extension = posix.extname(resourceId);
       const stem = posix.join(posix.dirname(resourceId), posix.basename(resourceId, extension) + '-copy');
-      let index = 1, partPath;
+      let index = 1, partPath: string;
       do { partPath = stem + index++ + extension } while (taken.has(partsComparisonKey(partPath)));
       taken.add(partsComparisonKey(partPath));
       part = { partPath, mimeType, dataBase64: Buffer.from(bytes).toString('base64'), relationships: [] };
@@ -44,7 +44,7 @@ export function copyPptxDrawingPictures(ast: PresentationSnapshot, entries: Ooxm
     let link = byId.get(relationshipId);
     if (!link) {
       const type = image.pictureFillMarkup?.relationships.find(link => link.id === relationshipId)?.type ?? namespace + '/image';
-      let index = 1, id;
+      let index = 1, id: string;
       do { id = 'rIdMokrewCopyImage' + ids.get(image.id) + '_' + index++ } while (usedIds.has(id));
       usedIds.add(id);
       link = { id, type, target: relativeTarget(slide.partPath, part.partPath),

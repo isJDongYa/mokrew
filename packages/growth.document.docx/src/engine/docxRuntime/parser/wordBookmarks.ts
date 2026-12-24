@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { bookmarkContains, bookmarkLocations, type Bookmark } from '../ast/bookmarkRange.js';
 
@@ -84,16 +85,16 @@ export function readWordBookmarks(body:Node, ids:WeakMap<Node,string>,
     }
     mark.columns = {tableId:table.id,first,last};
     let left = from.index, right = to.index;
-    while (left <= right && !bookmarkContains(blocks,mark,locations[left]!.id)) left++;
-    while (right >= left && !bookmarkContains(blocks,mark,locations[right]!.id)) right--;
+    while (left <= right && !bookmarkContains(blocks,mark,itemAt(locations, left).id)) left++;
+    while (right >= left && !bookmarkContains(blocks,mark,itemAt(locations, right).id)) right--;
     if (right < left) { mark.columnIssue = 'empty'; continue }
     if (left !== from.index) {
-      mark.startParagraphId = locations[left]!.id;
+      mark.startParagraphId = itemAt(locations, left).id;
       mark.startOffset = 0;
     }
     if (right !== to.index) {
-      mark.endParagraphId = locations[right]!.id;
-      mark.endOffset = locations[right]!.length;
+      mark.endParagraphId = itemAt(locations, right).id;
+      mark.endOffset = itemAt(locations, right).length;
     }
   }
   return result;

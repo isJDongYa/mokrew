@@ -157,8 +157,8 @@ export function mountWordPageTargets(context: WordEditingContext, wordEditing: R
     const end = range && { node: range.endContainer, offset: range.endOffset };
     jumpToParagraph(node);
     if (start && end) {
-      range!.setStart(start.node, start.offset);
-      range!.setEnd(end.node, end.offset);
+      range.setStart(start.node, start.offset);
+      range.setEnd(end.node, end.offset);
     }
     const firstLine = range?.getClientRects()[0];
     const viewport = documentRoot.getBoundingClientRect();

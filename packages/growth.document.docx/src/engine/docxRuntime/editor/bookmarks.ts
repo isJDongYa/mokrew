@@ -5,8 +5,8 @@ export function applyDocxBookmarkCommand(ast: WordSessionSnapshot, command: Word
   const inserting = command.kind === 'word.insertBookmark';
   if (!inserting && command.kind !== 'word.deleteBookmark') return;
   const bookmarks = ast.word.bookmarks;
-  let before;
-  let after;
+  let before: typeof bookmarks[number] | undefined;
+  let after: { id:string; name:string; startParagraphId:string; startOffset:number; endParagraphId:string; endOffset:number } | undefined;
   let edit = command;
   if (inserting) {
     const name = typeof command.name === 'string' ? command.name.trim() : '';

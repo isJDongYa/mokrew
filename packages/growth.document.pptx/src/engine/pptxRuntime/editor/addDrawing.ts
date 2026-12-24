@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { validateBounds } from '../presentation/editorXmlSupport.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -28,7 +29,7 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
   if (!makeMarkup && command.kind !== 'presentation.insertMath') return undefined;
   const slideIndex = ast.presentation.slides.findIndex((slide: PresentationSlide) => slide.id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex]!;
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   // OCR stays a disposable draft. A confirmed conversion is a normal
   // text creation edit, guarded by the original picture's current identity.
   if (command.fromPicture !== undefined) {
@@ -69,7 +70,7 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
   const { entries, relationshipMap, contentTypes } = preparePptxTextPictures(ast, slide, sourcePart, sourceEntries, undefined, profile);
   const resources = new Set(ast.resourcePaths);
   const mimeTypes = { ...ast.resourceMimeTypes };
-  let textBody;
+  let textBody: PresentationSnapshot['textBodiesBySlide'][string]['boxes'][string] | undefined;
   const [drawing] = parsePptxShapeTree({
     entries, shapeTree: { children: [projectedMarkup] }, relationships: [...relationshipMap.values()],
     packageModel: { contentTypes, relationshipSets: ast.source.relationshipSets }, theme: slide.theme,
@@ -125,7 +126,7 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
 
 function validateConnection(slide: PresentationSlide, connectorId: string, value: { shapeId: string; index: number } | null | undefined, field: string) {
   if (value == null) return undefined;
-  if (typeof value !== 'object' || Array.isArray(value)) throw new TypeError(`PPTX ${field} must be a connection object or null`);
+  if (typeof value !== 'object' || isList(value)) throw new TypeError(`PPTX ${field} must be a connection object or null`);
   const shapeId = validatedId(value.shapeId, `${field}.shapeId`);
   if (shapeId === connectorId) throw new TypeError(`PPTX ${field} cannot target its own connector shape`);
   const target = findDrawing(slide.elements, shapeId);

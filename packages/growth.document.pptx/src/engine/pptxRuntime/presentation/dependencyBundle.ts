@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { fontEmbeddingRights } from '@mokrew/contracts/pdf-font-embedding';
 import { basename, extname } from 'node:path';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
@@ -107,13 +108,15 @@ const fileName = (name: string, fallback: string) => name.normalize('NFC').repla
 
 function packDependencies(sourceName: string, items: Candidate[], request: Request, external: number, embedded: number) {
   const selected:readonly SelectedDependency[] = request.selected ?? [];
-  if (!Array.isArray(request.selected) || !selected.length || selected.length>items.length) {
+  if (!isList(request.selected) || !selected.length || selected.length>items.length) {
     throw new Error('Select one or more authorized presentation dependencies');
   }
   const candidates = new Map(items.map(item => [item.asset.id,item]));
   const seen = new Set<string>(), names = new Set<string>();
   const archive = new Map<string,Uint8Array>();
-  const manifest = [];
+  const manifest: { sourcePart: string; path: string; mimeType: string; category: 'font' | 'image' | 'caption' | 'audio' |
+    'video'; sha256: string; licensePath: string | undefined; permissionConfirmed: boolean; embeddedFontNotice: {
+    copyright: string | undefined; license: string | undefined; licenseUrl: string | undefined } | undefined }[] = [];
   let total = 0;
   for (const reference of selected) {
     const item = reference && candidates.get(reference.id);

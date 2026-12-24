@@ -1,3 +1,4 @@
+import { itemAt, numbers } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { randomInt } from 'node:crypto';
 import { getOoxmlAttribute, childOoxmlElements, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -21,12 +22,12 @@ export function readPptxTableTrack(node: XmlNode, kind: Track, onMarker?: (node:
     .filter((item: XmlNode) => getOoxmlAttribute(item, '', 'uri')?.toUpperCase() === uri);
   if (!extensions.length) return {};
   if (extensions.length !== 1) return { nativeIdIssue: 'duplicate-marker' };
-  const markers = childOoxmlElements(extensions[0]!, identityNamespace, localName);
+  const markers = childOoxmlElements(itemAt(extensions, 0), identityNamespace, localName);
   if (markers.length !== 1) return { nativeIdIssue: markers.length ? 'duplicate-marker' : 'missing-marker' };
   const raw: string | undefined = getOoxmlAttribute(markers[0], '', 'val')?.trim();
   const value = Number(raw);
   if (!raw || !/^(?:\+?\d+|-0+)$/u.test(raw) || value > 0xffffffff) return { nativeIdIssue: 'invalid-value' };
-  onMarker?.(markers[0]!);
+  onMarker?.(itemAt(markers, 0));
   return { nativeId: Math.abs(value) };
 }
 
@@ -90,7 +91,7 @@ export function distributePptxTableTracks(sizes: readonly number[]): number[] {
 }
 
 export function validatePptxTableTrackSizes(sizes: unknown, count: number): number[] {
-  if (!Array.isArray(sizes) || sizes.length !== count
+  if (!numbers(sizes) || sizes.length !== count
     || Array.from(sizes).some(size => !Number.isSafeInteger(size) || size <= 0)) {
     throw new TypeError('PPTX table track sizes must provide a positive integer for each track');
   }

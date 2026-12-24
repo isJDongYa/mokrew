@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { compactPptxFields as compact } from '../ast/dictionary.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide } from '../presentationTypes.js';
 import type {
@@ -251,7 +252,7 @@ export function normalizePptxModernCommentUpdate(command: PresentationEdit, slid
     fields[field] = command[field] === null ? undefined : normalizedDateTime(command[field], `modern comment ${field}`);
   }
   if (command.assignedAuthorIds !== undefined) {
-    if (!Array.isArray(command.assignedAuthorIds)) throw new TypeError('PPTX modern comment assignedAuthorIds must be an array');
+    if (!isList(command.assignedAuthorIds)) throw new TypeError('PPTX modern comment assignedAuthorIds must be an array');
     const assignedAuthorIds = command.assignedAuthorIds.map((value) => standardGuid(value, 'modern comment assigned author id'));
     for (const authorId of assignedAuthorIds) {
       if (!authors.some(({ id }) => id === authorId)) throw new Error(`PPTX modern comment task references an unknown author: ${authorId}`);
@@ -331,7 +332,8 @@ function parseModernCommentProperties(node: OoxmlXmlElement, authors: ModernComm
 }
 
 function parseModernCommentReactions(node: OoxmlXmlElement, authors: ModernCommentAuthors, label: string) {
-  const result = [];
+  const result: Readonly<{ type: string; authorId: string; authorName: string; authorInitials: string | undefined;
+    authorUserId: string; authorProviderId: string; createdAt: string }>[] = [];
   for (const reactions of modernReactionRoots(node)) {
     for (const reaction of elementChildrenInNamespace(reactions, 'rxn', PPTX_MODERN_REACTIONS_NAMESPACE)) {
       const type = reactionType(attribute(reaction, 'type'), `${label} reaction type`, Error);
@@ -1069,7 +1071,7 @@ function parseSlideMonikerSequence(node: OoxmlXmlElement, slideRecord: ModernCom
 
 function normalizedAnchorCommand(value: PresentationEdit['anchor'], slideRecord: ModernCommentSlide, elements: readonly PresentationDrawing[]): CommentAnchor {
   if (value === undefined) return Object.freeze({ kind: 'unknown' });
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || typeof value !== 'object' || isList(value)) {
     throw new TypeError('PPTX modern comment anchor must be an object');
   }
   const kind = string(value.kind, 'modern comment anchor kind');
@@ -1077,7 +1079,7 @@ function normalizedAnchorCommand(value: PresentationEdit['anchor'], slideRecord:
     const { targets } = value;
     const candidates = targets ?? [];
     const firstKind = candidates[0]?.kind;
-    if (!Array.isArray(targets) || targets.length < 2 || !firstKind || !['drawing', 'text'].includes(firstKind)
+    if (!isList(targets) || targets.length < 2 || !firstKind || !['drawing', 'text'].includes(firstKind)
       || candidates.some(target => target?.kind !== firstKind)) {
       throw new TypeError('PPTX multiple modern comment anchors must contain at least two drawing anchors or at least two text anchors');
     }

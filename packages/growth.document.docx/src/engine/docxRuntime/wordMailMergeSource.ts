@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import type { WordMailMergeSource, MergeMappings, HeaderProblem } from './ast/mailMerge.js';
 export type { WordMailMergeSource } from './ast/mailMerge.js';
 import { posix } from 'node:path';
@@ -47,7 +48,7 @@ export function defaultWordMergeMappings(columns: string[]): MergeMappings {
 }
 
 export function wordMailMergeMappings(input: unknown, columns: string[], referenced: readonly string[] = []): MergeMappings {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('Invalid DOCX mail merge mappings');
+  if (!isObject(input)) throw new TypeError('Invalid DOCX mail merge mappings');
   const allowed = new Set(columns);
   const aliases = new Set(referenced);
   const mappings: MergeMappings = {};

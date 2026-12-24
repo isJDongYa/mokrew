@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 
 export type WordCheck = 'spelling' | 'grammar' | 'spacing';
@@ -33,5 +34,5 @@ export function wordLocalChecks(text:string, locale:string, kind:Exclude<WordChe
       if (m[2]!.toLowerCase()!==verb) add(m,['主语和动词的人称或数不一致','Subject–verb disagreement'],[m[1]+' '+verb]);
     }
   }
-  return results.sort((a,b)=>a.start-b.start).filter((item,i,all)=>!i||item.start>=all[i-1]!.start+all[i-1]!.length);
+  return results.sort((a,b)=>a.start-b.start).filter((item,i,all)=>!i||item.start>=itemAt(all, i-1).start+itemAt(all, i-1).length);
 }

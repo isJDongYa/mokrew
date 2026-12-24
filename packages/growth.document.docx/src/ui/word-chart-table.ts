@@ -1,7 +1,7 @@
 import { renderWordMath } from '@mokrew/document/ui/office-math';
 import { renderWordInk } from '@mokrew/document/ui/word-ink';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -14,7 +14,7 @@ export function chartTableActions(tools:OfficeTools,drawing:Fields,anchor:HTMLEl
     return {label,icon:'table',run:()=>openTable(tools,drawing,member,anchor,label)};
   });
   for(const member of unique){
-    const formulas=Array.isArray(member.equations)?member.equations:[];
+    const formulas=isList(member.equations)?member.equations:[];
     const parts=records(member.contentParts);
     if (!formulas.length && !parts.some(p=>p.ink)) continue;
     const name=stringValue(member.name)||stringValue(member.id);
@@ -83,7 +83,7 @@ function openTable(tools:OfficeTools,drawing:Fields,member:Fields,anchor:HTMLEle
     actions.append(command(['第 '+(i+1)+' 行上移','Move row '+(i+1)+' up'],'arrow-up','moveRowUp',row.id,i===0),
       command(['第 '+(i+1)+' 行下移','Move row '+(i+1)+' down'],'arrow-down','moveRowDown',row.id,i===rows.length-1),
       command(['复制第 '+(i+1)+' 行','Duplicate row '+(i+1)],'copy','copyRow',row.id,numeric(row.height)<2));
-    for (const text of Array.isArray(row.cells)?row.cells:[]) {
+    for (const text of isList(row.cells)?row.cells:[]) {
       const td=tr.insertCell();
       td.textContent=stringValue(text);
       Object.assign(td.style,{padding:'6px 10px',whiteSpace:'pre-wrap',border:'1px solid var(--border)'});

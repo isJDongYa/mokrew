@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { ParseContext, WordBlock } from './model.js';
 import type { ListContext, SourceNodes, WordTheme } from './model.js';
 import type { OfficePackage, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlParent, Relationship } from '@mokrew/document/opc/ooxml/index';
@@ -30,10 +31,10 @@ function parseRunProperties(node: OoxmlXmlElement | undefined, themeFonts?: Word
     const font = directWordChild(node, 'rFonts');
     const language = directWordChild(node, 'lang');
     const fontReferences = wordFormattingAttributes(font, ['ascii', 'hAnsi', 'eastAsia', 'cs', 'asciiTheme', 'hAnsiTheme', 'eastAsiaTheme', 'cstheme', 'hint']);
-    const asciiFont = resolveThemeTypeface(fontReferences?.asciiTheme, themeFonts!, 'latin') ?? fontReferences?.ascii;
-    const highAnsiFont = resolveThemeTypeface(fontReferences?.hAnsiTheme, themeFonts!, 'latin') ?? fontReferences?.hAnsi;
-    const eastAsiaFont = resolveThemeTypeface(fontReferences?.eastAsiaTheme, themeFonts!, 'eastAsia') ?? fontReferences?.eastAsia;
-    const complexScriptFont = resolveThemeTypeface(fontReferences?.cstheme, themeFonts!, 'complexScript') ?? fontReferences?.cs;
+    const asciiFont = resolveThemeTypeface(fontReferences?.asciiTheme, themeFonts, 'latin') ?? fontReferences?.ascii;
+    const highAnsiFont = resolveThemeTypeface(fontReferences?.hAnsiTheme, themeFonts, 'latin') ?? fontReferences?.hAnsi;
+    const eastAsiaFont = resolveThemeTypeface(fontReferences?.eastAsiaTheme, themeFonts, 'eastAsia') ?? fontReferences?.eastAsia;
+    const complexScriptFont = resolveThemeTypeface(fontReferences?.cstheme, themeFonts, 'complexScript') ?? fontReferences?.cs;
     const fontFamily = asciiFont ?? highAnsiFont ?? eastAsiaFont;
     const fontSize = halfPoints(wordAttribute(directWordChild(node, 'sz'), 'val'));
     const complexScriptFontSize = halfPoints(wordAttribute(directWordChild(node, 'szCs'), 'val'));
@@ -122,7 +123,7 @@ function parseRunProperties(node: OoxmlXmlElement | undefined, themeFonts?: Word
         ...optional('glyphReflection',glyphEffect(word2010Child(node,'reflection'))),
         ...(word2010Child(node,'props3d')?{glyphDepth:true}:{}),
         ...optional('glyphOutline', outlineColor && outlineColor !== 'none' ? { ...(typeof outlineColor==='object'?outlineColor:{color:outlineColor}), width } : outlineColor),
-        ...(['superscript', 'subscript', 'baseline'].includes(verticalAlign!) ? { verticalAlign } : {}),
+        ...(['superscript', 'subscript', 'baseline'].includes(verticalAlign ?? '') ? { verticalAlign } : {}),
     };
 }
 
@@ -138,7 +139,7 @@ function word2010Child(parent: OoxmlXmlElement | undefined, name: string) {
     return parent && childOoxmlElements(parent).find(child => child.name.namespaceUri === OOXML_NAMESPACE.word2010 && child.name.localName === name);
 }
 
-function glyphNumber(node: OoxmlXmlElement, name: string, scale: number, fallback=0) {
+function glyphNumber(node: OoxmlXmlElement | undefined, name: string, scale: number, fallback=0) {
     const raw=Number(getOoxmlAttribute(node,OOXML_NAMESPACE.word2010,name));
     return Number.isFinite(raw) ? raw/scale : fallback;
 }
@@ -152,7 +153,7 @@ function glyphEffect(node: OoxmlXmlElement | undefined) {
     const paint=word2010Child(node,'srgbClr');
     const color=hexColor(getOoxmlAttribute(paint,OOXML_NAMESPACE.word2010,'val'));
     if (!color) return true;
-    const alpha=glyphNumber(word2010Child(paint,'alpha')!,'val',100000,1);
+    const alpha=glyphNumber(word2010Child(paint,'alpha'),'val',100000,1);
     return node.name.localName==='glow' ? {color,radius:glyphNumber(node,'rad',12700),alpha}
         : {color,direction:glyphNumber(node,'dir',60000),distance,blur:glyphNumber(node,'blurRad',12700),alpha};
 }
@@ -160,12 +161,12 @@ function glyphEffect(node: OoxmlXmlElement | undefined) {
 function glyphEffectColor(effect: OoxmlXmlElement | undefined) {
     if (word2010Child(effect, 'noFill')) return 'none';
     const gradient = word2010Child(effect,'gradFill');
-    const angle=glyphNumber(word2010Child(gradient,'lin')!,'ang',60000,90);
+    const angle=glyphNumber(word2010Child(gradient,'lin'),'ang',60000,90);
     const list = word2010Child(gradient,'gsLst');
     const stops = list ? childOoxmlElements(list) : [];
     const first = word2010Child(stops[0]??word2010Child(effect,'solidFill'),'srgbClr');
-    const read = (node: OoxmlXmlElement)=>node&&hexColor(getOoxmlAttribute(node,OOXML_NAMESPACE.word2010,'val'));
-    const color=read(first!),endColor=read(word2010Child(stops.at(-1),'srgbClr')!);
+    const read = (node: OoxmlXmlElement | undefined)=>node&&hexColor(getOoxmlAttribute(node,OOXML_NAMESPACE.word2010,'val'));
+    const color=read(first),endColor=read(word2010Child(stops.at(-1),'srgbClr'));
     const alpha=Number(getOoxmlAttribute(word2010Child(first,'alpha'),OOXML_NAMESPACE.word2010,'val'));
     const transparency=Number.isFinite(alpha)?Math.min(100,Math.max(0,100-alpha/1000)):0;
     return color && (endColor||transparency) ? {color,...(endColor?{endColor,...(angle!==90?{angle}:{})}:{}),transparency} : color;
@@ -233,8 +234,8 @@ function parseThemeFontCollection(element: OoxmlXmlElement | undefined) {
     };
 }
 
-function resolveThemeTypeface(value: string | undefined, theme: WordTheme, category: string) {
-    if (!value)
+function resolveThemeTypeface(value: string | undefined, theme: WordTheme | undefined, category: string) {
+    if (!value || !theme)
         return undefined;
     const collection = value.toLowerCase().startsWith('major') ? theme.major : theme.minor;
     if (category === 'eastAsia') {
@@ -246,7 +247,7 @@ function resolveThemeTypeface(value: string | undefined, theme: WordTheme, categ
     return collection.latin;
 }
 
-function parsePageLayout(section: OoxmlXmlElement, relationships: ReadonlyMap<string, Relationship>, context: ParseContext) {
+function parsePageLayout(section: OoxmlXmlElement | undefined, relationships: ReadonlyMap<string, Relationship>, context: ParseContext) {
     const size = directWordChild(section, 'pgSz');
     const margins = directWordChild(section, 'pgMar');
     const columns = directWordChild(section, 'cols');
@@ -258,9 +259,9 @@ function parsePageLayout(section: OoxmlXmlElement, relationships: ReadonlyMap<st
     const manuscriptRows = Number(manuscriptAttr('rows')), manuscriptColumns = Number(manuscriptAttr('columns'));
     const manuscript = grid && wordAttribute(grid, 'type') === 'linesAndChars'
         && [manuscriptRows,manuscriptColumns].every(n => Number.isInteger(n) && n >= 1 && n <= 100)
-        && /^[0-9a-f]{6}$/iu.test(manuscriptAttr('color')!)
-        && ['portrait','landscape'].includes(manuscriptAttr('previousOrientation')!)
-        && ['lrTb','tbRl','tbRlV','btLr','tbLrV','lrTbV'].includes(manuscriptAttr('previousDirection')!)
+        && /^[0-9a-f]{6}$/iu.test(manuscriptAttr('color') ?? '')
+        && ['portrait','landscape'].includes(manuscriptAttr('previousOrientation') ?? '')
+        && ['lrTb','tbRl','tbRlV','btLr','tbLrV','lrTbV'].includes(manuscriptAttr('previousDirection') ?? '')
         ? {rows:manuscriptRows, columns:manuscriptColumns, color:manuscriptAttr('color'),
            previousOrientation:manuscriptAttr('previousOrientation'), previousDirection:manuscriptAttr('previousDirection')}
         : undefined;
@@ -300,7 +301,7 @@ function parsePageLayout(section: OoxmlXmlElement, relationships: ReadonlyMap<st
         headerDistance: unsignedPoints(wordAttribute(margins, 'header')) ?? DEFAULT_PAGE_LAYOUT.headerDistance,
         footerDistance: unsignedPoints(wordAttribute(margins, 'footer')) ?? DEFAULT_PAGE_LAYOUT.footerDistance,
         columns: {
-            count: customColumns.length || (Number.isSafeInteger(columnCount) && columnCount! >= 1 ? columnCount : DEFAULT_PAGE_LAYOUT.columns.count),
+            count: customColumns.length || (columnCount !== undefined && Number.isSafeInteger(columnCount) && columnCount >= 1 ? columnCount : DEFAULT_PAGE_LAYOUT.columns.count),
             spacing: roundPoint(points(wordAttribute(columns, 'space')) ?? DEFAULT_PAGE_LAYOUT.columns.spacing),
             separator: wordBoolean(columnSeparator, columns?.name.namespaceUri) === true,
             ...(customColumns.length ? { equalWidth: false, items: customColumns } : {}),
@@ -308,7 +309,7 @@ function parsePageLayout(section: OoxmlXmlElement, relationships: ReadonlyMap<st
         sectionStart: sectionType === 'continuous' || sectionType === 'evenPage' || sectionType === 'oddPage'
             ? sectionType
             : 'nextPage',
-        ...(Number.isSafeInteger(pageNumberStart) && pageNumberStart! >= 0 ? { pageNumberStart } : {}),
+        ...(pageNumberStart !== undefined && Number.isSafeInteger(pageNumberStart) && pageNumberStart >= 0 ? { pageNumberStart } : {}),
         ...(pageNumberFormat ? { pageNumberFormat } : {}),
         ...(Number.isSafeInteger(pageChapterStyle) ? {pageChapterStyle} : {}),
         ...(pageChapterSeparator ? {pageChapterSeparator} : {}),
@@ -328,7 +329,7 @@ function parsePageLayout(section: OoxmlXmlElement, relationships: ReadonlyMap<st
                     const edge = directWordChild(pageBorders, side);
                     const style = wordAttribute(edge, 'val');
                     const width = numberAttribute(edge, 'sz');
-                    const art = isWordArtBorder(style!);
+                    const art = style !== undefined && isWordArtBorder(style);
                     const theme = wordFormattingAttributes(edge, ['themeColor', 'themeTint', 'themeShade']);
                     const resolved = art ? undefined : resolveWordThemeColor(context?.themeFonts?.themePalette,
                         theme?.themeColor, theme?.themeTint, theme?.themeShade);
@@ -363,7 +364,7 @@ function wordPageBorderImages(edge: OoxmlXmlElement | undefined, side: string, r
         if (!id) return [];
         const match = relationships?.get(id);
         const target = internalDocxTarget(match);
-        const resourceId = target && match!.type.endsWith('/image')
+        const resourceId = target && match && match.type.endsWith('/image')
             && context?.pkg.hasPart(target) ? context.addResource(target) : undefined;
         return [[name === 'id' ? 'image' : name, { id, ...optional('resourceId', resourceId) }]];
     }));
@@ -387,7 +388,7 @@ function nextListMarker(context: ListContext, numberingId: string, level: number
         };
     }
     if (definition.format === 'none') return undefined;
-    let chapterNumber;
+    let chapterNumber: string | undefined;
     const text = definition.format === 'bullet' ? definition.levelText : definition.levelText.replace(/%([1-9])/gu, (_match: unknown, number: string) => {
         const referencedLevel = Number(number) - 1;
         if (referencedLevel > level) return '';
@@ -405,7 +406,7 @@ function nextListMarker(context: ListContext, numberingId: string, level: number
     if (!text) return undefined;
     // Build each context from the numbering definitions, including ancestors
     // omitted by a level's display pattern. Keep punctuation and numeral styles.
-    const referenceNumbers = [];
+    const referenceNumbers: string[] = [];
     if (definition.format !== 'bullet') {
         const parts: {text:string;index:number}[] = [];
         for (let index = 0; index <= level; index++) {
@@ -481,7 +482,7 @@ function parsePart(pkg: OfficePackage, partPath: string, families: Record<string
             },
         });
     } catch (error) {
-        throw new Error(`${partPath}: ${(error as Error).message}`, { cause: error });
+        throw new Error(`${partPath}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }
 }
 
@@ -510,7 +511,7 @@ function directWordChildren(parent: OoxmlXmlElement | undefined, localName: stri
 }
 
 function descendantsByLocalName(parent: OoxmlXmlElement, localName: string): OoxmlXmlElement[] {
-    const output = [];
+    const output: OoxmlXmlElement[] = [];
     for (const child of parent.children) {
         if (child.kind !== 'element')
             continue;
@@ -522,7 +523,7 @@ function descendantsByLocalName(parent: OoxmlXmlElement, localName: string): Oox
 }
 
 function lastWordDescendant(parent: OoxmlXmlElement | undefined, localName: string) {
-    return descendantsByLocalName(parent!, localName).filter((element: OoxmlXmlElement) => wordNamespaces.has(element.name.namespaceUri)).at(-1);
+    return parent && descendantsByLocalName(parent, localName).filter((element: OoxmlXmlElement) => wordNamespaces.has(element.name.namespaceUri)).at(-1);
 }
 
 function allElements(parent: OoxmlXmlParent): OoxmlXmlElement[] {
@@ -551,7 +552,8 @@ function numberAttribute(element: OoxmlXmlElement | undefined, localName: string
 }
 
 function elementText(element: OoxmlXmlElement | undefined): string {
-    return element!.children.map((node) => node.kind === 'text' || node.kind === 'cdata' ? node.value : node.kind === 'element' ? elementText(node) : '').join('');
+    if (!element) return '';
+    return element.children.map((node) => node.kind === 'text' || node.kind === 'cdata' ? node.value : node.kind === 'element' ? elementText(node) : '').join('');
 }
 
 function visibleText(element: OoxmlXmlElement) {
@@ -596,7 +598,7 @@ function mergeInline<R, I>(runs: R[], images: I[], value: { runs: R[]; images: I
     images.push(...value.images);
 }
 
-function wordDrawingWrap(container: OoxmlXmlElement) {
+function wordDrawingWrap(container: OoxmlXmlElement | undefined) {
     if (!container)
         return undefined;
     if (descendantsByLocalName(container, 'wrapSquare').length > 0)
@@ -612,7 +614,7 @@ function wordDrawingWrap(container: OoxmlXmlElement) {
     return undefined;
 }
 
-function drawingPositionOffset(container: OoxmlXmlElement, localName: string) {
+function drawingPositionOffset(container: OoxmlXmlElement | undefined, localName: string) {
     if (!container)
         return undefined;
     const position = descendantsByLocalName(container, localName)[0];
@@ -650,7 +652,7 @@ function directVmlChildren(parent: OoxmlXmlElement, localName?: string) {
 }
 
 function topLevelVmlDrawables(parent: OoxmlXmlElement): OoxmlXmlElement[] {
-    const output = [];
+    const output: OoxmlXmlElement[] = [];
     for (const child of parent.children) {
         if (child.kind !== 'element')
             continue;
@@ -680,7 +682,7 @@ function vmlSurface(shape: OoxmlXmlElement, coordinateSpace?: ReturnType<typeof 
     const style = parseVmlStyle(getOoxmlAttribute(shape, undefined, 'style'));
     const placement = vmlPlacement(style);
     const shapeId = getOoxmlAttribute(shape, undefined, 'id');
-    const textBox = directVmlChildren(shape, 'textbox')[0]!;
+    const textBox = directVmlChildren(shape, 'textbox')[0];
     const story = textBox && directWordChild(textBox, 'txbxContent');
     const group = shape.name.localName === 'group';
     const shapeType = getOoxmlAttribute(shape, '', 'type');
@@ -700,14 +702,14 @@ function vmlSurface(shape: OoxmlXmlElement, coordinateSpace?: ReturnType<typeof 
             ? [
                 vmlLineEndpoint(getOoxmlAttribute(shape, undefined, 'from')),
                 vmlLineEndpoint(getOoxmlAttribute(shape, undefined, 'to')),
-            ].filter((value) => Boolean(value))
+            ].filter((value) => value !== undefined)
             : undefined;
     if (shape.name.localName === 'line' && points?.length === 2 && !coordinateSpace) {
-        const [a,b] = points;
-        if (!style.has('width')) style.set('width', Math.abs(a!.x!-b!.x!)+'pt');
-        if (!style.has('height')) style.set('height', Math.abs(a!.y!-b!.y!)+'pt');
-        if (!style.has('margin-left') && !style.has('left')) style.set('left', Math.min(a!.x!,b!.x!)+'pt');
-        if (!style.has('margin-top') && !style.has('top')) style.set('top', Math.min(a!.y!,b!.y!)+'pt');
+        const a = itemAt(points, 0), b = itemAt(points, 1);
+        if (!style.has('width')) style.set('width', Math.abs(a.x-b.x)+'pt');
+        if (!style.has('height')) style.set('height', Math.abs(a.y-b.y)+'pt');
+        if (!style.has('margin-left') && !style.has('left')) style.set('left', Math.min(a.x,b.x)+'pt');
+        if (!style.has('margin-top') && !style.has('top')) style.set('top', Math.min(a.y,b.y)+'pt');
     }
     const width = vmlLayoutLength(style.get('width'), 'horizontal', coordinateSpace);
     const height = vmlLayoutLength(style.get('height'), 'vertical', coordinateSpace);
@@ -769,15 +771,15 @@ function vmlSurface(shape: OoxmlXmlElement, coordinateSpace?: ReturnType<typeof 
 // A line can specify physical endpoint lengths, unlike unitless coordorigin/coordsize.
 function vmlLineEndpoint(value: string | undefined) {
     const values = value?.trim().split(/[\s,]+/u).filter(Boolean).map(vmlLengthPoints);
-    return values?.length === 2 && values.every(Number.isFinite)
-        ? { x: values[0], y: values[1] }
+    return values?.length === 2 && values.every((value): value is number => typeof value === 'number' && Number.isFinite(value))
+        ? { x: itemAt(values, 0), y: itemAt(values, 1) }
         : undefined;
 }
 
 function vmlCoordinatePair(value: string | undefined) {
     const values = value?.trim().split(/[\s,]+/u).filter(Boolean).map(Number);
-    return values?.length === 2 && values.every(Number.isFinite)
-        ? { x: values[0], y: values[1] }
+    return values?.length === 2 && values.every((value): value is number => typeof value === 'number' && Number.isFinite(value))
+        ? { x: itemAt(values, 0), y: itemAt(values, 1) }
         : undefined;
 }
 
@@ -787,8 +789,8 @@ function vmlCoordinatePairs(value: string | undefined) {
         return undefined;
     }
     return Array.from({ length: values.length / 2 }, (_, index) => ({
-        x: values[index * 2],
-        y: values[index * 2 + 1],
+        x: itemAt(values, index * 2),
+        y: itemAt(values, index * 2 + 1),
     }));
 }
 
@@ -812,8 +814,8 @@ function vmlCoordinateSpace(shape: OoxmlXmlElement, width: number, height: numbe
     return {
         width,
         height,
-        coordinateWidth: Number.isFinite(values[0]) && values[0]! > 0 ? values[0]! : 21600,
-        coordinateHeight: Number.isFinite(values[1]) && values[1]! > 0 ? values[1]! : 21600,
+        coordinateWidth: Number.isFinite(values[0]) && itemAt(values, 0) > 0 ? itemAt(values, 0) : 21600,
+        coordinateHeight: Number.isFinite(values[1]) && itemAt(values, 1) > 0 ? itemAt(values, 1) : 21600,
     };
 }
 
@@ -877,7 +879,7 @@ function vmlVerticalTextAlignment(value: string | undefined) {
         : undefined;
 }
 
-function vmlTextDirection(textBox: OoxmlXmlElement) {
+function vmlTextDirection(textBox: OoxmlXmlElement | undefined) {
     if (!textBox)
         return undefined;
     const style = parseVmlStyle(getOoxmlAttribute(textBox, undefined, 'style'));
@@ -892,7 +894,7 @@ function vmlTextDirection(textBox: OoxmlXmlElement) {
     return flow ? 'horizontal' : undefined;
 }
 
-function vmlTextInsets(textBox: OoxmlXmlElement) {
+function vmlTextInsets(textBox: OoxmlXmlElement | undefined) {
     const values = getOoxmlAttribute(textBox, undefined, 'inset')?.split(',')
         .map((value) => vmlLengthPoints(value.trim()));
     if (!values || values.length !== 4 || values.some((value) => value === undefined))

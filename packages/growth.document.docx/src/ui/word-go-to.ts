@@ -1,5 +1,5 @@
 import { type Caption } from '@mokrew/workbench/ui/values';
-import { type Fields, numeric, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, type Fields, numeric, records, stringValue } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { openWordSettings, opt } from './word-settings.js';
@@ -75,12 +75,12 @@ function destinations(word:Fields,pages:HTMLElement[],current:Point) {
           let start=0;
           while(line<lines.length && start<node.length) {
             range.setStart(node,start);range.setEnd(node,node.length);
-            if(range.getBoundingClientRect().bottom<lines[line]!-1) break;
+            if(range.getBoundingClientRect().bottom<itemAt(lines, line)-1) break;
             let lo=start, hi=node.length-1;
             while(lo<hi) {
               const mid=(lo+hi)>>1;
               range.setStart(node,mid);range.setEnd(node,mid+1);
-              if(range.getBoundingClientRect().bottom<lines[line]!-1) lo=mid+1;
+              if(range.getBoundingClientRect().bottom<itemAt(lines, line)-1) lo=mid+1;
               else hi=mid;
             }
             add('line',id,wordSourceOffset(p,{node,offset:lo}),node.data.slice(lo,lo+32));

@@ -87,12 +87,12 @@ export function pairedShapeStories(context:Context, placement:Element, shape:Ele
         const version = getOoxmlAttribute(p,w14,'textId');
         if (version!==undefined && !nativeWordIdentifier(version)) return;
         const id = getOoxmlAttribute(p,w14,'paraId')?.toUpperCase();
-        if (!nativeWordIdentifier(id) || ids.has(id!)) return;
-        ids.set(id!,0);
+        if (!id || !nativeWordIdentifier(id) || ids.has(id)) return;
+        ids.set(id,0);
     }
     for (const p of findOoxmlElements(context.root,w,'p')) {
         const id = getOoxmlAttribute(p,w14,'paraId')?.toUpperCase();
-        if (ids.has(id!)) ids.set(id!,ids.get(id!)!+1);
+        if (id && ids.has(id)) ids.set(id, (ids.get(id) ?? 0) + 1);
     }
     for (const count of ids.values()) if (count!==2) return;
     return {box,legacy,definition,content,peer};

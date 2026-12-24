@@ -56,7 +56,7 @@ export function writeTextRelationships(context: SlideEditContext, written: Ooxml
   const { entries, slide } = context;
   const slideId = slide.id;
   const nextRelationships = referencedPptxRelationshipIds(written);
-  const additions = [];
+  const additions: PresentationTextLink[] = [];
   for (const pending of Object.values(links ?? {})) {
     if (!nextRelationships.has(pending.id)) continue;
     // Created slides have no physical part name until structure is emitted.

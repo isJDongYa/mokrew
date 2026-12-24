@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 type Point = { node: Node; offset: number };
 type Inline = { node: Text | HTMLElement; length: number };
 export type WordInlinePictureBoundary = { id: string; side: 'before' | 'after' };
@@ -37,7 +38,7 @@ export function wordSourceOffset(paragraph: HTMLElement, point: Point): number {
 
 function edge(node: Node, after: boolean): Point {
   const parent = node.parentNode!;
-  return { node: parent, offset: Array.prototype.indexOf.call(parent.childNodes, node) + Number(after) };
+  return { node: parent, offset: Array.from(parent.childNodes).findIndex(child => child === node) + Number(after) };
 }
 
 export function wordInlinePictureBoundary(paragraph: HTMLElement, point: Point, offset: number): WordInlinePictureBoundary | undefined {
@@ -106,7 +107,7 @@ export function planWordParagraphSplit(paragraph: HTMLElement, probe: HTMLElemen
   try {
     const limit = columns.getBoundingClientRect().left + width + gap / 2;
     const fragments = [...paragraph.getClientRects()];
-    if (fragments.length < 2 || fragments[0]!.left >= limit) return;
+    if (fragments.length < 2 || itemAt(fragments, 0).left >= limit) return;
     const range = document.createRange();
     for (const { node } of inlineParts(paragraph)) {
       if (!(node instanceof Text)) {
@@ -120,13 +121,13 @@ export function planWordParagraphSplit(paragraph: HTMLElement, probe: HTMLElemen
       let high = segments.length;
       while (low < high) {
         const middle = Math.floor((low + high) / 2);
-        const { index, segment } = segments[middle]!;
+        const { index, segment } = itemAt(segments, middle);
         range.setStart(node, index);
         range.setEnd(node, index + segment.length);
         if ([...range.getClientRects()].some(rect => rect.left >= limit)) high = middle;
         else low = middle + 1;
       }
-      if (low < segments.length) { boundary = { node, offset: segments[low]!.index }; break }
+      if (low < segments.length) { boundary = { node, offset: itemAt(segments, low).index }; break }
     }
   } finally {
     columns.remove();

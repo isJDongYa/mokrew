@@ -21,9 +21,10 @@ export function writeWordComparisonEdits(context: WordAstContext, edits: WordCom
     const date = trackChanges ? validatedRevisionMetadata({ author: revisionAuthor, date: revisionDate }) : undefined;
     const ids = trackChanges ? usedWordRevisionIds(context) : undefined;
     const revision = (kind: 'ins'|'del', children: OoxmlXmlElement[] = []) => {
-        const id = nextNumericId(ids!, 0);
-        ids!.add(id);
-        return wordRevisionElement(context, kind, id, date!.author, date!.date, children);
+        if (!ids || !date) throw new Error('Tracked DOCX comparison requires revision metadata');
+        const id = nextNumericId(ids, 0);
+        ids.add(id);
+        return wordRevisionElement(context, kind, id, date.author, date.date, children);
     };
     const paragraphIds = new Set(wordParagraphs(context).map((paragraph, index) => paragraphId(paragraph, index).toLowerCase()));
     let collisionId = 0x7F000000;
@@ -90,25 +91,26 @@ export function writeWordComparisonEdits(context: WordAstContext, edits: WordCom
             }, trackChanges);
             continue;
         }
-        if (edit.start < 0 || edit.end < edit.start || edit.end > wordVisibleTextLength(paragraph!)) {
+        if (edit.start < 0 || edit.end < edit.start || edit.end > wordVisibleTextLength(paragraph)) {
             throw new RangeError('DOCX comparison edit is outside its paragraph');
         }
-        const prefix = splitWordChildrenAtOffset(context, paragraph!.children, edit.start);
+        const prefix = splitWordChildrenAtOffset(context, paragraph.children, edit.start);
         const middle = splitWordChildrenAtOffset(context, prefix.after, edit.end - edit.start);
         const modified = edit.runs.map(run => createEditableRunNode(context, run));
         if (!middle.before.filter(item => item.kind === 'element').every(textOnly)) {
             throw new Error('DOCX comparison replacement overlaps protected content');
         }
         const deleted = trackChanges ? middle.before.filter(textOnly).map(run => deletedWordRun(context, run)) : [];
-        paragraph!.children = [...prefix.before, ...(deleted.length ? [revision('del', deleted)] : []),
+        paragraph.children = [...prefix.before, ...(deleted.length ? [revision('del', deleted)] : []),
             ...(trackChanges && modified.length ? [revision('ins', modified)] : modified), ...middle.after];
     }
 
     const insertedAfter = new Map<OoxmlXmlElement,OoxmlXmlElement>();
     for (const { edit, paragraph, before, after } of targets) {
         if (edit.kind === 'paragraph-format') {
-            if (trackChanges) patchTrackedParagraphFormat(context, paragraph!, edit.format, { author: revisionAuthor, date: revisionDate });
-            else patchParagraphFormat(context, paragraph!, edit.format);
+            if (!paragraph) throw new Error('DOCX comparison paragraph changed');
+            if (trackChanges) patchTrackedParagraphFormat(context, paragraph, edit.format, { author: revisionAuthor, date: revisionDate });
+            else patchParagraphFormat(context, paragraph, edit.format);
         } else if (edit.kind === 'insert-paragraph' || edit.kind === 'move-paragraph') {
             let created: OoxmlXmlElement;
             if (edit.kind === 'move-paragraph') {
@@ -117,10 +119,10 @@ export function writeWordComparisonEdits(context: WordAstContext, edits: WordCom
                     created = structuredClone(paragraph);
                     const attr = created.attributes.find(a => a.name.localName === 'paraId');
                     if (!attr) throw new Error('Tracked paragraph moves require a stable paragraph ID');
-                    attr.value = newId(edit.paragraphId).split(':').at(-1)!;
-                    markParagraph(paragraph!, 'del');
+                    attr.value = newId(edit.paragraphId).split(':').at(-1) ?? '';
+                    markParagraph(paragraph, 'del');
                 } else {
-                    const source = context.body.children.indexOf(paragraph!);
+                    const source = context.body.children.indexOf(paragraph);
                     if (source < 0) throw new Error('DOCX comparison duplicate move');
                     context.body.children.splice(source, 1);
                     created = paragraph;
@@ -136,8 +138,9 @@ export function writeWordComparisonEdits(context: WordAstContext, edits: WordCom
     }
     for (const { edit, paragraph } of targets) {
         if (edit.kind !== 'delete-paragraph') continue;
-        if (trackChanges) markParagraph(paragraph!, 'del');
-        else context.body.children.splice(context.body.children.indexOf(paragraph!), 1);
+        if (!paragraph) throw new Error('DOCX comparison paragraph changed');
+        if (trackChanges) markParagraph(paragraph, 'del');
+        else context.body.children.splice(context.body.children.indexOf(paragraph), 1);
     }
     if (!childOoxmlElements(context.body).some(node => word('p')(node) || word('tbl')(node))) {
         throw new Error('A DOCX comparison must retain a document body');

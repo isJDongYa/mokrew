@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-core';
@@ -125,7 +126,7 @@ function bindings(root:Element,source:Source) {
     extensions.forEach((extension,i)=>{
       const payload=elements(extension);
       if (payload.length!==1 || !attr(extension,'uri')) return;
-      const item=payload[0]!;
+      const item=itemAt(payload, 0);
       const local=item.name.localName;
       if (item.name.namespaceUri!==uri || (local!==name && local!==name+'Lst')) return;
       visit(item,local,source.part+'.headers['+i+'].'+local,1);
@@ -179,7 +180,7 @@ function modelOptions(root:Element,strict:boolean):DrawingOption[] {
     const children=elements(ext);
     const uri=attr(ext,'uri');
     if (children.length!==1 || !uri) return;
-    const node=children[0]!, {namespaceUri,localName}=node.name;
+    const node=itemAt(children, 0), {namespaceUri,localName}=node.name;
     const key='data.ext['+i+'].'+localName;
     if (namespaceUri===diagram2010) {
       if (localName==='cNvPr' && uri==='{E40237B7-FDA0-4F09-8148-C483321AD2D9}') add(node,key,'NonVisualDrawingProps');

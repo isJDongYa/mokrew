@@ -1,7 +1,7 @@
 import { abortReason } from './slide-inputs.js';
 import { pptxEffectPlayback, pptxVideoRoute, pptxCueStart, pptxAdvanceSettings } from '@mokrew/pptx-shared/pptx-timeline';
 import { pptxTransitionDuration } from '@mokrew/pptx-shared/pptx-transition';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { playSlideEffect, slideAnimationMediaBookmark, slideAnimationTargets,
   slideEffectDuration, supportedSlideEffect } from './slide-animation-playback.js';
@@ -35,7 +35,7 @@ function inputEvents(source: string, count: number) {
     const [key, ...values] = line.trim().split(/[\s,，]+/u);
     const times = values.map(Number);
     if (!key || !/^[1-9]\d*(?:\.\d+)?$/u.test(key) || Number(key.split('.')[0]) > count ||
-      events.has(key) || !times.length || times.some((t, i) => !Number.isSafeInteger(t) || t < 0 || i && t < times[i - 1]!))
+      events.has(key) || !times.length || times.some((t, i) => !Number.isSafeInteger(t) || t < 0 || i && t < itemAt(times, i - 1)))
       throw new RangeError('按放映页序和毫秒填写点击时间，每页或每个对象一行，时间须递增。');
     events.set(key, times);
   }
@@ -56,7 +56,7 @@ export function planVideo(pages: Fields[], options: Options) {
   const events = inputEvents(route.events, route.pages.length);
   const used = new Set<string>();
   for (let round = 0; round < rounds; round++) for (const [index, visit] of route.pages.entries()) {
-    const page = pages[visit.page]!;
+    const page = itemAt(pages, visit.page);
     const id = String(index + 1), duration = visit.duration;
     const transition = object(page.transition);
     const type = posters ? 'none' : stringValue(transition.type) || 'none';
@@ -72,9 +72,9 @@ export function planVideo(pages: Fields[], options: Options) {
     const objectClick = (target: string) => {
       const key = id + '.' + target, times = events.get(key);
       if (!times) return;
-      if (times.length !== 1 || times[0]! >= duration) throw new RangeError('同一对象仅支持一次页内触发。');
+      if (times.length !== 1 || itemAt(times, 0) >= duration) throw new RangeError('同一对象仅支持一次页内触发。');
       used.add(key);
-      return times[0]!;
+      return itemAt(times, 0);
     };
     if (!posters) for (const [key, shape] of objects) {
       if (!['video','audio'].includes(stringValue(shape.type))) continue;

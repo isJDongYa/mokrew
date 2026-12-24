@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { LegacyAuthor, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 
@@ -76,8 +77,8 @@ function editComment(ast: PresentationSnapshot, command: PresentationEdit, slide
   const position = positions[0];
   const previous = position === undefined ? undefined : slide.comments[position];
   if (position === undefined || !previous) throw new Error('Missing PPTX comment: ' + commentId);
-  let comments;
-  let inverse;
+  let comments: PresentationSlide['comments'][number][];
+  let inverse: ReturnType<typeof snapshotInverse> | PresentationEdit;
   let edit = Object.freeze({ ...command, authorId: previous.authorId });
   if (command.kind === 'presentation.deleteComment') {
     comments = slide.comments.filter((_: unknown, index: number) => index !== position);
@@ -177,8 +178,8 @@ function updateAuthor(ast: PresentationSnapshot, command: PresentationEdit) {
 function restoreComment(ast: PresentationSnapshot, command: PresentationEdit) {
   const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  if (!Array.isArray(command.comments) || !Array.isArray(command.commentAuthors)
-    || !Array.isArray(command.commentEdits)
+  if (!isList(command.comments) || !isList(command.commentAuthors) || 'authors' in command.commentAuthors
+    || !isList(command.commentEdits)
     || ast.commentEdits.length !== command.expectedEditCount) {
     throw new TypeError('PPTX legacy comment snapshot is invalid or stale');
   }

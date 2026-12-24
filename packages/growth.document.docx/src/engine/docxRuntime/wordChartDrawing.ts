@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -91,7 +92,7 @@ function tableModel(frame:Element,main:string):Table|undefined {
   const copyable=(axis:Axis)=>{
     const pending=[axis.node];
     for (let i=0;i<pending.length;++i){
-      const child=pending[i]!;
+      const child=itemAt(pending, i);
       if (child!==axis.marker && (child.name.namespaceUri!==main || local(child)==='fld' ||
           child.attributes.some(a=>a.name.localName==='id' && a.name.namespaceUri===''))) return false;
       for (const item of elements(child)) pending.push(item);
@@ -140,10 +141,11 @@ function editTable(model:Table,main:string,request:TableChange) {
   const duplicate=(axis:Axis,kind:keyof typeof tableIds)=>{
     if (axis.extent<2) throw new Error('Not enough space to divide the table');
     const copy=cloneOoxmlNode(axis.node) as Element;
-    const next=tableAxis(copy,main,kind)!;
+    const next=tableAxis(copy,main,kind);
     const taken=new Set([...columns,...rows].map(e=>e.id));
     let id=1;
     while (taken.has(id)) id++;
+    if (!next) throw new Error('Missing DOCX chart marker');
     replace(next.marker,'val',id);
     const key=kind==='colId'?'w':'h';
     const extent=Math.floor(axis.extent/2);
@@ -154,17 +156,17 @@ function editTable(model:Table,main:string,request:TableChange) {
   if (operation==='insertColumn'){
     const index=columns.findIndex(c=>c.id===targetId);
     if (index<0) throw new Error('Unknown table column');
-    const col=columns[index]!;
+    const col=itemAt(columns, index);
     insert(grid,col.node,duplicate(col,'colId'));
     const create=(tag:string,children:Element[]=[]):Element=>({kind:'element',name:ooxmlName(table.name.prefix,tag,main),attributes:[],children});
-    for (const row of rows) insert(row.node,row.cells[index]!,create('tc',[
+    for (const row of rows) insert(row.node,itemAt(row.cells, index),create('tc',[
       create('txBody',[create('bodyPr'),create('lstStyle'),create('p')]),create('tcPr'),
     ]));
     return;
   }
   const index=rows.findIndex(r=>r.id===targetId);
   if (index<0) throw new Error('Unknown table row');
-  const row=rows[index]!;
+  const row=itemAt(rows, index);
   if (operation==='copyRow') {
     insert(table,row.node,duplicate(row,'rowId'));
     return;
@@ -209,7 +211,7 @@ function chartContent(node:Element,parent:Element,namespace:string,view:Projecti
     if (part.name.namespaceUri!==contentNamespace || index<=previous) throw new Error('Unexpected chart content properties');
     previous=index;
   }
-  const props=one(node,contentNamespace,fields[0]!);
+  const props=one(node,contentNamespace,itemAt(fields, 0));
   const descriptor=one(props,contentNamespace,'cNvPr');
   const options=one(props,contentNamespace,'cNvContentPartPr');
   const restrictions=one(options,ns.drawing2010,'cpLocks');
@@ -259,7 +261,7 @@ function chartEquations(body:Element|undefined,drawing:string) {
           throw new Error('Invalid chart math root');
         const pending=[equation];
         for (let i=0;i<pending.length;i++){
-          const item=pending[i]!;
+          const item=itemAt(pending, i);
           if (item.name.namespaceUri!==math && item.name.namespaceUri!==drawing ||
               item.name.namespaceUri===math && (['cGp','cGpRule','cSp','rSp','rSpRule','mcJc'].includes(item.name.localName) ||
                   local(item)==='r' && !one(item,math,'t')))
@@ -276,7 +278,8 @@ function chartEquations(body:Element|undefined,drawing:string) {
 }
 
 function matchShape(member:Element,namespace:string,view:Projection,depth=0) {
-  const {drawing,shapes}=family(namespace),kind=local(member)!;
+  const {drawing,shapes}=family(namespace),kind=local(member);
+  if (!kind) throw new Error('Missing DOCX chart object kind');
   const spec=objectKinds.get(kind);
   if(!spec||depth>128||member.name.namespaceUri!==shapes)
     throw new Error('Unexpected DOCX chart drawing child');
@@ -403,7 +406,8 @@ export function editChartDrawing(root:Element,namespace:string,change:Change) {
     for(const {tag,x,y} of markers) {
       const marker=one(anchor,stride,tag);
       for(const [key,value] of [['x',x],['y',y]] as const) {
-        const target=one(marker,stride,key)!;
+        const target=one(marker,stride,key);
+        if (!target) throw new Error('Missing DOCX chart position');
         target.children=[{kind:'text',value:String(value)}];
       }
     }

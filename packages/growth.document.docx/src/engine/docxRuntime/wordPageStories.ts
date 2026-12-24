@@ -4,7 +4,7 @@ import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxm
 export function pageStoryParagraphs(root: OoxmlXmlElement, namespace: string) {
   const word = (node: OoxmlXmlElement, name: string) => node.name.namespaceUri === namespace && node.name.localName === name;
   return childOoxmlElements(root).filter(node => word(node, 'p')).map(paragraph => {
-    const slots = [];
+    const slots: OoxmlXmlElement[] = [];
     let fieldDepth = 0;
     for (const run of childOoxmlElements(paragraph).filter(node => word(node, 'r'))) {
       for (const child of childOoxmlElements(run)) {

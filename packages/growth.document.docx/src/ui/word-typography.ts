@@ -263,7 +263,7 @@ export function wordTableIdeographicLine(run:FontFields,typography?:OfficeTypogr
 }
 
 export function wordFontReplacement(name: string, typography?: OfficeTypography): string {
-  const available = typography?.availability ?? new Map();
+  const available = typography?.availability ?? new Map<string,boolean>();
   const families = officeFontFamily(name, typography).split(',').map(family => family.trim().replace(/^["']|["']$/gu, ''));
   return families.find(family => family.toLowerCase() !== name.toLowerCase() && officeFontAvailable(family, available)) ?? 'sans-serif';
 }
@@ -283,7 +283,7 @@ export function wordFontMetricsId(typography?:OfficeTypography, refresh=false) {
   const signatures=new Map<string,string>();
   const epochs=new Map(previous?.epochs);
   for(const name of Array.from(typography.used).sort()) {
-    const probes=[];
+    const probes: (string | number)[][]=[];
     for(const variant of ['normal','bold','italic','italic bold']){
       ctx.font=variant+' 32px '+officeFontFamily(name,typography);
       const m=ctx.measureText('Mwi1文、𠮷あ한عא∫👩‍💻');

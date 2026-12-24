@@ -5,7 +5,7 @@ import { clipboardList, serializeList, pasteLists, importedRuns, planWordFragmen
   type ClipboardList, type Fragment, type SelectedWordRange, type WordClipboardStyle } from '@mokrew/docx-shared/clipboard-paste';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
-import { object } from '@mokrew/contracts/field-values';
+import { itemAt, object } from '@mokrew/contracts/field-values';
 import { countWordText, plainWordRange } from './word-reading-tools.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -179,8 +179,8 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
     ranges.sort((first, second) => first.compareBoundaryPoints(Range.START_TO_START, second));
     let next = 1;
     while (next < ranges.length) {
-      const previous = ranges[next - 1]!;
-      const current = ranges[next]!;
+      const previous = itemAt(ranges, next - 1);
+      const current = itemAt(ranges, next);
       if (previous.comparePoint(current.startContainer, current.startOffset) > 0) next++;
       else {
         if (previous.comparePoint(current.endContainer, current.endOffset) > 0) previous.setEnd(current.endContainer, current.endOffset);
@@ -251,7 +251,7 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
     const backward=!!selected && (selection?.anchorNode!==selected.startContainer||selection.anchorOffset!==selected.startOffset);
     const current = !separateEditor && selected
       && validRange(selected) && plainWordRange(documentBody, selected) ? selected.cloneRange() : undefined;
-    for (let index = ranges.length - 1; index >= 0; index--) if (!validRange(ranges[index]!)) ranges.splice(index, 1);
+    for (let index = ranges.length - 1; index >= 0; index--) if (!validRange(itemAt(ranges, index))) ranges.splice(index, 1);
     paint();
     const edit = (action: 'delete' | 'bold' | 'italic') => options.edit(ranges, action);
     const erase = edit('delete'), emphasize = edit('bold'), slant = edit('italic');
@@ -318,7 +318,7 @@ export function wordCopyHistory(workspace?:string) {
 }
 
 export function clearWordCopies(workspace?:string) {
-  for (let i=copies.length-1;i>=0;i--) if (copies[i]!.workspace===workspace) copies.splice(i,1);
+  for (let i=copies.length-1;i>=0;i--) if (itemAt(copies, i).workspace===workspace) copies.splice(i,1);
 }
 
 function trimCopies() {

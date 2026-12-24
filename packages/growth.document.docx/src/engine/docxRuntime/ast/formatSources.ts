@@ -1,4 +1,6 @@
+import { stringFields, isObject } from '@mokrew/contracts/field-values';
 type Format = Record<string,unknown>;
+function format(value: unknown) { return isObject(value) ? value : undefined }
 type Formatting = {
     defaultRun?:Format; tableRun?:Format; styleRun?:Format;
     formatSources:readonly (Format | undefined)[];
@@ -20,11 +22,11 @@ export function wordFormatSources(paragraph:Paragraph, run:Format | undefined, k
         ['document', input.defaultRun], ['table', input.tableRun],
         ['paragraphStyle', input.styleRun],
         ['characterStyle', typeof run.styleId==='string' ? input.styles.get(run.styleId)?.run : undefined],
-        ['direct', run.directFormat as Format | undefined],
+        ['direct', format(run.directFormat)],
     ] : [
         ['document', input.formatSources[0]], ['table', input.formatSources[1]],
         ['numbering', input.formatSources[2]], ['paragraphStyle', input.formatSources[3]],
-        ['direct', paragraph.directParagraphFormat as Format | undefined],
+        ['direct', format(paragraph.directParagraphFormat)],
     ];
     const effective = run ?? paragraph.paragraphFormat;
     const sources:Record<string,string> = {};
@@ -72,7 +74,7 @@ export function wordFormatOwners(paragraph:Paragraph & {id:string;styleId?:strin
             let authored:Format|undefined;
             if(direct) {
                 owner=paragraph.id;
-                authored=(run?run.directFormat:paragraph.directParagraphFormat) as Format|undefined;
+                authored=format(run ? run.directFormat : paragraph.directParagraphFormat);
             }else if(fallback) {
                 owner='docDefaults';
                 authored=run?selected?.defaultRun:selected?.formatSources[0];
@@ -90,11 +92,11 @@ export function wordFormatOwners(paragraph:Paragraph & {id:string;styleId?:strin
             }
             if(!owner)continue;
             const theme=themes[key];
-            if(theme && (authored?.fontReferences as Format|undefined)?.[theme]!==undefined)name='rFonts/@'+theme;
+            if(theme && format(authored?.fontReferences)?.[theme]!==undefined)name='rFonts/@'+theme;
             result[key]={partPath:direct?partPath:sheet?.partPath,owner,layer,
-                property:(run?'rPr/':'pPr/')+name,...(direct&&run?{runIndex:run.runIndex as number}:{})};
+                property:(run?'rPr/':'pPr/')+name,...(direct && typeof run?.runIndex === 'number' ? {runIndex:run.runIndex} : {})};
         }
         return result;
     }
-    return {paragraph:owners(slice.formatSources),runs:slice.runs.map(run=>owners(run.formatSources as Record<string,string>,run))};
+    return {paragraph:owners(slice.formatSources),runs:slice.runs.map(run=>owners(stringFields(run.formatSources) ? run.formatSources : undefined, run))};
 }

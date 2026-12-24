@@ -1,4 +1,4 @@
-import { object as obj, stringValue as text, records as list, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object as obj, stringValue as text, records as list, type Fields } from '@mokrew/contracts/field-values';
 import { inlineText, replaceRunText, textReplacement } from '@mokrew/document/ui/document-inline';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { wordBodySiblings, wordParagraphSelection, newWordParagraphId } from './word-paragraphs.js';
@@ -55,7 +55,7 @@ export function createWordParagraphEditing(context: WordEditingContext, proofing
   }
   function continueWordInput(commands: Fields[], paragraphId: string, offset: number, before: WordHistorySelection): void {
     app.act(async () => {
-      await context.write({ command: commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands } },
+      await context.write({ command: commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands } },
         { before, after: wordParagraphSelection(paragraphId, offset, offset) });
       const target = documentRoot.querySelector<HTMLElement>('p[data-paragraph="' + CSS.escape(paragraphId) + '"][data-inline-editable]');
       if (!target || !wordEditable()) return;

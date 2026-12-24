@@ -10,7 +10,7 @@ import { wordTableCellAddress, wordTableFormula, wordTableFormulaDetails } from 
 import { element } from '@mokrew/workbench/ui/elements';
 import { wordTableMergeTarget } from './word-table-tools.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import { type Fields, object, records, numeric, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, isList, type Fields, object, records, numeric, stringValue } from '@mokrew/contracts/field-values';
 import type { OfficeTools, OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import type { WordSelection } from './word-workbench.js';
 import { cm, pts, wordCentimeters, openWordSettings, changes, unit, flag, opt, type Field } from './word-settings.js';
@@ -23,7 +23,7 @@ function cellMetrics(target:WordSelection) {
   const tableId = table.id, rowId = row.id, cellId = cell.id;
   const metrics = target.tableMetrics;
   const height = numeric(row.height) || metrics?.autoHeights?.[stringValue(rowId)] || metrics?.rows.find(r=>r.rowId===rowId)?.height || 0;
-  const columns = metrics?.columns ?? (Array.isArray(table.columnWidths) ? table.columnWidths.map(numeric) : []);
+  const columns = metrics?.columns ?? (isList(table.columnWidths) ? table.columnWidths.map(numeric) : []);
   const column = numeric(cell.gridColumnIndex);
   const width = columns[column] ?? 0;
   const setRow = (properties:Fields) => ({kind:'word.setTableRowProperties',tableId,rowId,properties});
@@ -38,7 +38,7 @@ function columnChanges(table:Fields, columns:number[], values:Map<number,number>
   const grid = columns.slice();
   const result:Fields[] = [];
   for (const [column, value] of values) {
-    const delta = value - grid[column]!;
+    const delta = value - itemAt(grid, column);
     if (Math.abs(delta)<.025) continue;
     result.push({kind:'word.resizeTableColumn',tableId:table.id,column,measuredColumns:grid.slice(),delta,growTable:true});
     grid[column] = value;
@@ -51,7 +51,7 @@ export function tableSizeControls(tools:OfficeTools, target:WordSelection, enabl
   const ids = new Set(cells.map(c=>c.id));
   const rows = records(table.rows).filter(r=>records(r.cells).some(c=>ids.has(c.id)));
   const indices = [...new Set(cells.map(c=>numeric(c.gridColumnIndex)))];
-  const uniform = (items:number[])=>items.length && items.every(num=>cm(num)===cm(items[0]!)) ? items[0] : undefined;
+  const uniform = (items:number[])=>items.length && items.every(num=>cm(num)===cm(itemAt(items, 0))) ? items[0] : undefined;
   const heights = new Map(target.tableMetrics?.rows.map(r=>[r.rowId,target.tableMetrics?.autoHeights?.[r.rowId]??r.height]));
   const sizes=wordCentimeters(tools,[
     {name:['行高（厘米）','Row height (cm)'],value:uniform(rows.map(row=>numeric(row.height)||heights.get(stringValue(row.id))||0)),
@@ -89,7 +89,7 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
   const visited = new Set<number>();
   function rowFields(at:number):Field[] {
     visited.add(at);
-    const current = rows[at]!, key = (name:string)=>rowKey(at,name);
+    const current = itemAt(rows, at), key = (name:string)=>rowKey(at,name);
     const height = numeric(current.height) || measured.get(stringValue(current.id)) || 0;
     const inactive = (d:Record<string,string>)=>d[key('specified')]!=='true';
     return [
@@ -110,7 +110,7 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
   const scope = firstColumn < lastColumn ? tools.label(['选区第 '+firstColumn+'–'+lastColumn+' 列 · ',
     'Selection columns '+firstColumn+'–'+lastColumn+' · ']) : '';
   function columnFields(i:number):Field[] {
-    const width=columns[i]!, key=columnKey(i), unitKey=key+'Unit';
+    const width=itemAt(columns, i), key=columnKey(i), unitKey=key+'Unit';
     const disabled=()=>!width || !gridWidth;
     let previous='cm';
     const changed=(d:Record<string,string>):Record<string,string>=>{
@@ -221,7 +221,7 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
         }
         r.repeatHeader = header(d,at);
       }
-      if (Object.keys(r).length) rowCommands.push({kind:'word.setTableRowProperties',tableId:table.id,rowId:rows[at]!.id,properties:r});
+      if (Object.keys(r).length) rowCommands.push({kind:'word.setTableRowProperties',tableId:table.id,rowId:itemAt(rows, at).id,properties:r});
     }
     if (dirty.has('cellWidth')) c.width={type:'points',value:pts(Number(d.cellWidth))};
     if (dirty.has('verticalAlign')) c.verticalAlign=d.verticalAlign;
@@ -255,16 +255,16 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
       // Percentage widths refer to the whole grid. Retain its total and divide the remainder proportionally.
       const free=columns.flatMap((width,i)=>widths.has(i)?[]:[i]);
       let remaining=Math.round(gridWidth*20)-[...widths.values()].reduce((sum,w)=>sum+Math.round(w*20),0);
-      let source=free.reduce((sum,i)=>sum+columns[i]!,0);
+      let source=free.reduce((sum,i)=>sum+itemAt(columns, i),0);
       if (remaining<free.length || !free.length && Math.abs(remaining)>1 || [...widths.values()].some(w=>w<=0)) {
         throw new Error(tools.label(['请为各列保留可用宽度，整表列宽合计应为 100%','Leave space for every column. Total width must be 100%.']));
       }
       for (const i of free) {
-        const twips=Math.round(remaining*columns[i]!/source);
+        const twips=Math.round(remaining*itemAt(columns, i)/source);
         if (twips<1) throw new Error(tools.label(['列宽过小','Column width is too small']));
         widths.set(i,twips/20);
         remaining-=twips;
-        source-=columns[i]!;
+        source-=itemAt(columns, i);
       }
     }
     commands.push(...columnChanges(table,columns,widths));
@@ -361,7 +361,7 @@ export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fi
     ]},
   ],available ? d=>compute(expression(d)):undefined,'position',(form,read)=>{
     const entry=form.querySelector('input')!;
-    const library=form.querySelectorAll('select')[1]!;
+    const library=itemAt(form.querySelectorAll('select'), 1);
     library.addEventListener('change',()=>{
       const name=library.value;
       if (!name) return;
@@ -380,7 +380,7 @@ export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fi
     const info=selection ? wordTableFormulaDetails([table],paragraphId,instruction) : quick;
     const temporary=tools.label(['仅预览','Preview only']);
     return [i===5?'currency':op,{
-      label:tools.label([names[i]!,op])+' ('+preferred+')',
+      label:tools.label([itemAt(names, i),op])+' ('+preferred+')',
       shortcut:selection ? (info?.result??'—')+' · '+(available?'→ '+(info?.target??''):temporary)
         : quick?.range ? quick.range+' → '+quick.target : undefined,
       disabled: !available || !info || (!info.numeric && op!=='COUNT') || !!selection && info.result===undefined,
@@ -421,7 +421,7 @@ export function wordTableStyleTab(tools:OfficeTools, target:WordSelection, word:
       const commands:Fields[] = [diagonal(d.direction!)!];
       if (dirty.has('height')) commands.push(setRow({height:pts(Number(d.height)),heightRule:'at-least'}));
       if (dirty.has('width')) commands.push(resize(pts(Number(d.width))));
-      const first = blocks[0]!.id;
+      const first = itemAt(blocks, 0).id;
       function label(paragraphId:unknown, before:string, after:string, right:boolean) {
         if (before !== after) commands.push({kind:'word.editTextSelection',paragraphId,startOffset:0,endOffset:before.length,text:after});
         commands.push({kind:'word.setParagraphFormat',paragraphId,paragraphFormat:{alignment:right?'right':'left'}});

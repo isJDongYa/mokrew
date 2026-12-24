@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 type Cell = { id:string; gridColumnIndex:number; colSpan?:number; verticalMerge?:string };
 type Table = { id:string; columnWidths:readonly number[];
   rows:readonly {id:string; cells:readonly Cell[]; gridBefore?:number; gridAfter?:number}[] };
@@ -55,7 +56,7 @@ export function checkWordGridEdit(table:Table, command:Record<string,unknown>) {
     ' cannot be restructured: '+first.reason),{code:'docx-invalid-table-grid',...first});
   if (command.kind !== 'word.mergeTableCells' || command.cellIds === undefined) return;
   const a = slots.get(String(command.startCellId)), b = slots.get(String(command.endCellId));
-  if (!a || !b || !Array.isArray(command.cellIds)) throw new Error('Invalid DOCX merge selection');
+  if (!a || !b || !isList(command.cellIds)) throw new Error('Invalid DOCX merge selection');
   const selected = new Set(command.cellIds);
   const left = Math.min(a.column,b.column), right = Math.max(a.column+a.colSpan,b.column+b.colSpan);
   const top = Math.min(a.row,b.row), bottom = Math.max(a.row,b.row);

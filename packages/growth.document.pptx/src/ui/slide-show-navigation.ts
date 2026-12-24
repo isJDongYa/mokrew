@@ -1,7 +1,7 @@
 import type { ShowTool } from './slide-show-ink.js';
 import { menuRect } from '@mokrew/workbench/workbench';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 
 interface ShowControls {
@@ -51,7 +51,7 @@ export function slideShowNavigation(config: ShowControls) {
   const screen = element('div', 'office-show-popup');
   const numberBox = element('output', 'office-show-number');
   const pages = new Map(all.map((item,i) => [item,i+1]));
-  const pageNo = (index: number) => pages.get(slides[index]!)!;
+  const pageNo = (index: number) => pages.get(itemAt(slides, index))!;
   const visits: number[] = [];
   const back: number[] = [];
   let returning = false;
@@ -107,7 +107,7 @@ export function slideShowNavigation(config: ShowControls) {
     locate(last,true);
   };
   function option(index: number): Entry {
-    const page = slides[index]!;
+    const page = itemAt(slides, index);
     const duplicate = slides.indexOf(page) !== slides.lastIndexOf(page);
     const label = String(pageNo(index))+' · '+(title(page)||local(['无标题','Untitled']))
       +(duplicate ? ' · '+local(['位置','Position'])+' '+String(index+1) : '');
@@ -162,7 +162,7 @@ export function slideShowNavigation(config: ShowControls) {
         node.prepend(thumb);
       }
     },{root:card,rootMargin:'100px'});
-    layers[0]!.cleanup=()=>observer.disconnect();
+    itemAt(layers, 0).cleanup=()=>observer.disconnect();
     card.append(grid);
     for (let i=0;i<slides.length;i++) {
       const choice=option(i);
@@ -328,8 +328,8 @@ export function slideShowNavigation(config: ShowControls) {
     const key = event.key;
     if (layers.length) {
       if (key==='Escape') {event.preventDefault();dismiss(layers.length-1)}
-      else if (key==='Tab' && layers[0]!.panel.getAttribute('role')==='dialog') {
-        const targets=[...layers[0]!.panel.querySelectorAll<HTMLElement>('button:enabled,input:enabled')].filter(n=>!n.closest('[inert]'));
+      else if (key==='Tab' && itemAt(layers, 0).panel.getAttribute('role')==='dialog') {
+        const targets=[...itemAt(layers, 0).panel.querySelectorAll<HTMLElement>('button:enabled,input:enabled')].filter(n=>!n.closest('[inert]'));
         const index=targets.indexOf(document.activeElement as HTMLElement);
         targets[(index+(event.shiftKey?-1:1)+targets.length)%targets.length]?.focus();
         event.preventDefault();
@@ -380,7 +380,7 @@ export function slideShowNavigation(config: ShowControls) {
     const paused=config.paused();
     if (!paused) config.pause(true);
     const card=panel(local(['是否保留放映墨迹？','Keep slideshow ink?']));
-    layers[0]!.cleanup=()=>{ if (!paused) config.pause(false) };
+    itemAt(layers, 0).cleanup=()=>{ if (!paused) config.pause(false) };
     const choice=(keep:boolean)=>{dismiss();finish(keep)};
     const row=element('div','office-row');
     const retain=button(local(['保留墨迹','Keep ink']),()=>choice(true),undefined,'primary-button');

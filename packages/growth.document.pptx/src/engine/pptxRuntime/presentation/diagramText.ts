@@ -90,7 +90,7 @@ export function resolveDiagramDrawing(records: Model[], cache: Xml, quickStyle?:
   const byId = new Map<string, Model | undefined>();
   for (const item of records) if (item.id) byId.set(item.id, byId.has(item.id) ? undefined : item);
   const styles = new Map(elementChildren(quickStyle,'styleLbl').map(item => [attribute(item, 'name'), firstChild(item, 'style')]));
-  const conflicts = [];
+  const conflicts: Readonly<{ nodeId: string | undefined; drawingId: string | undefined; cachedText: string }>[] = [];
   for (const shape of cachedShapes(drawing)) {
     const body = firstChild(shape, 'txBody');
     if (!body) continue;

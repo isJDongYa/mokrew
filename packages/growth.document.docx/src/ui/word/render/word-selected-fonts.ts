@@ -56,7 +56,8 @@ export function selectedWordFonts(root:HTMLElement,selection:{start:Point;end:Po
   if(start.paragraphId!==end.paragraphId||start.offset===end.offset||end.offset-start.offset>512)return;
   const identify=identifyGlyphs(typography);
   if(!identify)return;
-  const positions=[];
+  const positions: { baseline: number; ascent: number; descent: number; advance: number; family: string; source: string;
+    start: number; end: number; declared: string }[]=[];
   const context=document.createElement('canvas').getContext('2d');
   if(!context)return;
   for(const p of root.querySelectorAll<HTMLElement>('p[data-paragraph="'+CSS.escape(start.paragraphId)+'"]')){

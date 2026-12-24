@@ -1,3 +1,4 @@
+import { isObject, isList } from '@mokrew/contracts/field-values';
 import { wordPublicRanges, wordReadOnlyPermission } from '@mokrew/docx-shared/permissions';
 import { canStopWordRestriction } from './editRestriction.js';
 
@@ -44,14 +45,15 @@ export function assertWordReadOnlyRangeEdit(word: Word, command: Command): void 
   // Field changes use their evaluated targets. This check runs before
   // evaluation, so the planner must validate its actual writes below.
   if (command.kind === 'word.refreshFields' && wordPublicRanges(word).length) return;
-  const permissions=wordReadOnlyPermission(word)!;
+  const permissions=wordReadOnlyPermission(word);
+  if (!permissions) throw new Error('此 Word 文档已启用只读保护。');
   if (command.kind === 'word.applyComparisonEdits') {
-    if (!Array.isArray(command.edits) || !command.edits.length || command.edits.length>10000 ||
-      !command.edits.every(edit=>edit && permissions.comparison(edit))) throw new Error('比较结果超出了允许编辑的区间');
+    if (!isList(command.edits) || !command.edits.length || command.edits.length>10000 ||
+      !command.edits.every(edit=>isObject(edit) && permissions.comparison(edit))) throw new Error('比较结果超出了允许编辑的区间');
     return;
   }
   if (command.kind === 'word.replaceFoundRanges') {
-    if (!Array.isArray(command.ranges) || !command.ranges.length || command.ranges.length>20000 ||
+    if (!isList(command.ranges) || !command.ranges.length || command.ranges.length>20000 ||
       !command.ranges.every((r:unknown)=>r && typeof r==='object' && 'paragraphId' in r && 'startOffset' in r && 'endOffset' in r
         && permissions.allows(r.paragraphId,r.startOffset,r.endOffset)))
       throw new Error('替换结果超出了允许编辑的区间');

@@ -15,7 +15,8 @@ export function wordSchemaConversion(source: WordConformance, target: WordConfor
     if (!matched) migrationNamespaces.add(uri);
     else if (matched !== uri) namespaces.set(uri, matched);
   }
-  const sourceWml = from.paths.get(source === 'strict' ? OOXML_NAMESPACE.strictWordprocessingml : OOXML_NAMESPACE.wordprocessingml)!;
+  const sourceWml = from.paths.get(source === 'strict' ? OOXML_NAMESPACE.strictWordprocessingml : OOXML_NAMESPACE.wordprocessingml);
+  if (!sourceWml) throw new Error('WordprocessingML schema is missing for ' + source);
   const wordSchema = readOoxmlSchemaDefinition(sourceWml);
   const types = new Map<string, string>();
   for (const [declaration] of wordSchema.matchAll(/<xsd:element\b[^>]*>/gu)) {

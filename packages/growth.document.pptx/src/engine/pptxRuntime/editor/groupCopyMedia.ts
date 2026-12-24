@@ -30,7 +30,7 @@ export function capturePptxGroupMedia(ast: PresentationSnapshot, slide: Presenta
       paths.add(link.resourceId);
       return Object.freeze({ ...link, relationshipId: reserve(role) });
     };
-    let source;
+    let source: typeof previous.source;
     if (previous.source) {
       const old = previous.source;
       if (old.resourceId) paths.add(old.resourceId);

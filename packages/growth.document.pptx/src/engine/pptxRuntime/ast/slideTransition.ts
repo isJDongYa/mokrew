@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { type ProjectedTransition as Transition, copyPptxTransitionMarkup, emptyPptxTransitionMarkup, projectPptxTransitionMarkup } from './transitionMarkup.js';
@@ -73,7 +74,7 @@ export function applyPptxAstSlideTransition(ast: PresentationSnapshot, command: 
 }
 
 function targetIds(value: readonly string[] | undefined, sourceSlideId: string) {
-  if (!Array.isArray(value) || value.length === 0) {
+  if (!isList(value) || value.length === 0) {
     throw new TypeError('PPTX transition targetSlideIds must be a non-empty array');
   }
   const ids = value.map((slideId, index) => requiredId(slideId, `targetSlideIds[${index}]`));

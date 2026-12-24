@@ -40,7 +40,7 @@ export function docxConstraintOrigins(flow: readonly {block:Fields; before?:unkn
     const flags=block.paragraphFormat;
     return isObject(flags) && flags.keepWithNext===true && !flow[i+1]?.before;
   }).reduce<number[]>((result,_,i,flags)=>{
-    result.push(i && flags[i-1] ? result[i-1]! : i);
+    result.push(i && flags[i-1] ? result[i-1] ?? i : i);
     return result;
   },[]);
 }
@@ -79,7 +79,7 @@ export function initialDocxExtent(word:Fields, sheets=3):number|undefined {
   if (!isObject(section)) return;
   const layout=section.pageLayout;
   if (isObject(layout) && ((isObject(layout.columns) && Number(layout.columns.count)>1) || layout.textDirection)) return;
-  if (['fields','footnotes','endnotes','revisions','contentsTables'].some(key=>Array.isArray(word[key]) && word[key].length))return;
+  if (['fields','footnotes','endnotes','revisions','contentsTables'].some(key=>items(word[key]).length))return;
   if (['headers','footers'].some(key=>items(section[key]).some(story=>JSON.stringify(story)?.includes('"NUMPAGES'))))return;
   let remaining=sheets;
   for (let i=1;i<blocks.length;i++) {

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
@@ -102,7 +103,7 @@ function writePathStructure(raw: WeakMap<Syntax, Syntax>, owner: Syntax, namespa
     if (!element || !command || element.name.localName !== command.kind) return false;
     const points: Syntax[] = elementChildrenInNamespace(element, 'pt', namespace);
     return points.length === command.points.length && points.every((point, index) =>
-      ['x', 'y'].every(axis => getOoxmlAttribute(point, '', axis) === command.points[index]![axis as 'x' | 'y']))
+      ['x', 'y'].every(axis => getOoxmlAttribute(point, '', axis) === itemAt(command.points, index)[axis as 'x' | 'y']))
       && (!command.arc || Object.entries(command.arc).every(([key, value]) => getOoxmlAttribute(element, '', key) === value));
   };
   let before = 0;

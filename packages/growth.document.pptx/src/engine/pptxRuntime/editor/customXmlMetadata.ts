@@ -36,7 +36,7 @@ export function editCustomXmlMetadata(ast: import('../presentationTypes.js').Pre
   const edit: CustomXmlEdit = {partPath:target,role,index,field,value};
   const meta = createNodeMeta({ ...ast.meta, dirtyState:'modified' });
   const nodeId = 'pptx:presentation:custom-xml:' + target;
-  const updated = withPptxCustomXml(pkg,pkg.customXml!.map(node => node===item ? next : node));
+  const updated = withPptxCustomXml(pkg,pkg.customXml.map(node => node===item ? next : node));
   return {
     ast: { ...ast,meta,dirtyNodeIds:[...new Set([...ast.dirtyNodeIds,nodeId])],
       customXmlEdits:[...ast.customXmlEdits ?? [],edit],

@@ -1,6 +1,6 @@
 import { pictureLayout, pictureStitchPlan } from '@mokrew/pptx-shared/pptx-picture-effects';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
-import { numeric, object } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { pictureSurface } from '@mokrew/workbench/ui/picture';
@@ -77,17 +77,17 @@ export function openPictureLayout(app: Workbench, page: { width: number; height:
   const render = () => {
     const order = selected.map((_,i) => i).slice(0, Number(count.value));
     if (reverse.checked) order.reverse();
-    const shapes = order.map(index => selected[index]!);
+    const shapes = order.map(index => itemAt(selected, index));
     context.setTransform(1,0,0,1,0,0);
     context.fillStyle = '#fff';
     context.fillRect(0,0,context.canvas.width,context.canvas.height);
     if (stitchSizes) {
-      const plan = pictureStitchPlan(order.map(i => stitchSizes[i]!), stitchDirection.value === 'horizontal');
+      const plan = pictureStitchPlan(order.map(i => itemAt(stitchSizes, i)), stitchDirection.value === 'horizontal');
       const factor = Math.min(context.canvas.width / plan.width, context.canvas.height / plan.height);
       context.translate((context.canvas.width - plan.width * factor) / 2, (context.canvas.height - plan.height * factor) / 2);
       context.scale(factor, factor);
       for (const [i, box] of plan.boxes.entries()) {
-        context.drawImage(images[order[i]!]!, box.x, box.y, box.width, box.height);
+        context.drawImage(itemAt(images, itemAt(order, i)), box.x, box.y, box.width, box.height);
       }
       ids = shapes.map(shape => String(shape.id));
       save.disabled = !name.value.trim();
@@ -102,7 +102,7 @@ export function openPictureLayout(app: Workbench, page: { width: number; height:
         return { bounds: { width: numeric(box.width), height: numeric(box.height) }, rotation: numeric(shape.rotation) };
       }), Number(columns.value), gap.valueAsNumber);
       for (const [i, box] of boxes.entries()) {
-        const source = images[order[i]!]!, shape = shapes[i]!;
+        const source = itemAt(images, itemAt(order, i)), shape = itemAt(shapes, i);
         const crop = object(shape.crop);
         const left = numeric(crop.left)/100, top = numeric(crop.top)/100;
         const w = 1 - left - numeric(crop.right)/100, h = 1 - top - numeric(crop.bottom)/100;

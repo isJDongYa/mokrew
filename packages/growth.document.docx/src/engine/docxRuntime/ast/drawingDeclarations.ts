@@ -44,7 +44,7 @@ function collect(part:DocxXmlPart,family:Family){
   const guid=(value:string)=>docxSharedValue('Guid',value,strict);
   function inspect(node:Node,type:string,path:string,host?:Name){
     const children=node.children?.filter(n=>n.name)??[];
-    const names=children.map(n=>n.name!.namespaceUri===a?n.name!.localName:'?');
+    const names=children.map(n=>n.name?.namespaceUri===a?n.name.localName:'?');
     const fail=(field:string,raw?:string)=>values.push({path,type,field,raw,state:'invalid'});
     const content=(ok:boolean)=>{
       if(!ok)fail('children',names.slice(0,32).join(' '));
@@ -57,7 +57,7 @@ function collect(part:DocxXmlPart,family:Family){
       values.push({path,type,field:name,raw,effective:state==='invalid'?undefined:raw??fallback,state});
     };
     const child=(i:number,subtype:string)=>{
-      if(children[i])inspect(children[i]!,subtype,path+'/'+children[i]!.name!.qualifiedName+'['+(i+1)+']');
+      if(children[i])if (children[i]?.name) inspect(children[i],subtype,path+'/'+children[i].name.qualifiedName+'['+(i+1)+']');
     };
     if(node.name?.namespaceUri===a&&globals.has(node.name.localName)&&host&&
       [a,ns.wordprocessingml,ns.strictWordprocessingml,ns.wordprocessingDrawing,ns.strictWordprocessingDrawing].some(uri=>host.namespaceUri===uri) &&
@@ -67,7 +67,7 @@ function collect(part:DocxXmlPart,family:Family){
       const label=names[0]??'';
       const valid=names.length===1&&Object.hasOwn(choice,label);
       content(valid);
-      if(valid)child(0,choice[label]!);
+      if (valid && choice[label] !== undefined) child(0,choice[label]);
       return;
     }
     switch(type){

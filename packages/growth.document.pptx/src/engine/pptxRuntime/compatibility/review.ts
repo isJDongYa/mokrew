@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import type { CompatibilityIssue, TargetDecision } from '@mokrew/contracts/document-engine';
 import type { ReviewContext, ReviewResult } from '@mokrew/document/native';
@@ -94,7 +95,7 @@ export function reviewPresentation(context: Context, query:ReviewContext):Review
     }
     const boxes=raster?.boxes.filter(b=>!b.cellId && !b.inherited && b.shapeId===shape.id);
     if(boxes?.length!==1) { issue(id,'unmeasured-text','unknown'); continue }
-    const box=boxes[0]!;
+    const box=itemAt(boxes, 0);
     for(const font of box.fonts) fonts.add(JSON.stringify([font.family,font.variant,font.digest,font.face]));
     if(!box.measured || box.fonts.some(f=>f.fallback || !f.digest)) issue(id,'substitute-or-unavailable-face','unknown');
     if(target && target.fonts!=='device' && target.fonts!=='local' && box.fonts.some(f=>f.family!==target.fonts))
@@ -110,7 +111,7 @@ export function reviewPresentation(context: Context, query:ReviewContext):Review
   if(overflow) unchecked.push('truncated-review');
   if(fitPolicy) {
     const index=decisions.findIndex(rule=>rule.rule==='normal-autofit');
-    if(index>=0 && decisions[index]!.behavior!==fitPolicy)
+    if(index>=0 && itemAt(decisions, index).behavior!==fitPolicy)
       decisions[index]={rule:'normal-autofit',basis:fitPolicy==='measure-and-reflow'?'standard':'document',behavior:fitPolicy};
   }
   const digest=createHash('sha256').update(JSON.stringify([...fonts.keys()].sort())).digest('hex');

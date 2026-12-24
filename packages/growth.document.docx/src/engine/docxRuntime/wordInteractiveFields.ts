@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 
 type InputField = { kind: 'ask' | 'fill'; prompt: string; bookmark?: string; defaultValue?: string; once: boolean };
@@ -30,7 +31,7 @@ export function readWordInteractiveField(source: string): InputField | AutoTextL
   if (opcode !== 'AUTOTEXTLIST') return undefined;
   const field = parseWordFieldInstruction(source, ['s', 't']);
   if (!field || field.args.length !== 1 || [...field.switches.keys()].some(key => !['s', 't', '*'].includes(key))) return undefined;
-  return { kind: 'autoTextList', literal: field.args[0]!, style: readSwitch(field, 's'), tip: readSwitch(field, 't') };
+  return { kind: 'autoTextList', literal: itemAt(field.args, 0), style: readSwitch(field, 's'), tip: readSwitch(field, 't') };
 }
 
 export function validatedWordFieldAnswer(value: unknown, fallback: string): string {

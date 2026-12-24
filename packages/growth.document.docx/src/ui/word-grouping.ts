@@ -1,4 +1,4 @@
-import { object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import { type MenuAction, button, element } from '@mokrew/workbench/ui/elements';
@@ -200,7 +200,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
     const [outer]=selected;
     if (!editable() || !outer || !root.contains(outer) || selected.size!==1 || children.size<minimum) return;
     const paths=[...children].map(n=>n.dataset.wordGroupChild!.split('/'));
-    return {kind:'word.transformGroupMembers',drawingId:outer.dataset.wordGroupMember,parentIds:paths[0]!.slice(0,-1),
+    return {kind:'word.transformGroupMembers',drawingId:outer.dataset.wordGroupMember,parentIds:itemAt(paths, 0).slice(0,-1),
       drawingIds:paths.map(path=>path.at(-1)),operation};
   }
   function moveMembers(delta:{deltaX:number;deltaY:number}) {
@@ -281,7 +281,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
     if (children.size && event.target instanceof Element && event.target.matches(selector) && !event.isComposing
         && !event.altKey && !event.metaKey && !event.ctrlKey && !event.defaultPrevented) {
       const x=+(event.key==='ArrowRight')-+(event.key==='ArrowLeft'),y=+(event.key==='ArrowDown')-+(event.key==='ArrowUp');
-      const convert=(x||y) && localMovement([...children][0]!);
+      const convert=(x||y) && localMovement(itemAt([...children], 0));
       if (convert) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -374,7 +374,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
         verticalOffset: wordFloatingOffset(item, 'y', pivot.y + (item.y - pivot.y) * factor + y / scale),
         ...(mode === 'resize' ? { width: item.width * factor * .75, height: item.height * factor * .75 } : {}),
       }));
-      commit(commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands });
+      commit(commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands });
     }, options);
     view.addEventListener('keydown', key => {
       if (key.key !== 'Escape' || key.isComposing) return;
@@ -450,11 +450,11 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
           .sort((a,b)=>from(a,next.clientX,next.clientY)-from(b,next.clientX,next.clientY))[0];
         if (first && last) pick.cells(first,last);
         change(false);
-      } else if (targets.length===1 && targets[0]!.hasAttribute('data-word-picture')) {
-        pick.picture(targets[0]!);
+      } else if (targets.length===1 && itemAt(targets, 0).hasAttribute('data-word-picture')) {
+        pick.picture(itemAt(targets, 0));
       } else {
         const members=targets.filter(node=>node.matches(selector));
-        for (const node of members.filter(node=>sameLayer(members[0]!,node))) {
+        for (const node of members.filter(node=>sameLayer(itemAt(members, 0),node))) {
           selected.add(node);
           paint(node);
         }
@@ -496,7 +496,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
       // distribute between the two outer objects, leaving the extremes fixed.
       const relativeToLast=reference==='last' && edge!=='distribute';
       const [first,last]=reference==='page'?page:relativeToLast?[target[axis],target[axis]+target[size]]:
-        [ordered[0]![axis],Math.max(...ordered.map(item=>item[axis]+item[size]))];
+        [itemAt(ordered, 0)[axis],Math.max(...ordered.map(item=>item[axis]+item[size]))];
       const gap=ordered.length>1?(last-first-ordered.reduce((sum,item)=>sum+item[size],0))/(ordered.length-1):0;
       let next=first;
       return batch(ordered.flatMap(item=>{
@@ -510,10 +510,10 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
       if(!ready || active.length<2 || active.some(node=>!node.hasAttribute('data-word-picture')))return;
       const target=positioned.at(-1)!;
       const others=positioned.slice(0,-1);
-      if(others.some((item,i)=>active[i]!.hasAttribute('data-word-group-fixed-size') ||
+      if(others.some((item,i)=>itemAt(active, i).hasAttribute('data-word-group-fixed-size') ||
           item.anchor.relativeWidth || item.anchor.relativeHeightSize || !(item.width>0 && item.height>0)))return;
       return batch(others.flatMap((item,i)=>{
-        const lock=active[i]!.hasAttribute('data-word-locked-aspect');
+        const lock=itemAt(active, i).hasAttribute('data-word-locked-aspect');
         const width=mode==='height'?(lock?item.width*target.height/item.height:item.width):target.width;
         const height=mode==='width'?(lock?item.height*target.width/item.width:item.height):target.height;
         if (Math.abs(width-item.width)<.00005 && Math.abs(height-item.height)<.00005)return [];

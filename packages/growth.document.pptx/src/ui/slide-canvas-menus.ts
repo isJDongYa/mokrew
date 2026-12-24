@@ -1,4 +1,4 @@
-import { object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
+import { itemAt, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import { cursor, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -53,7 +53,7 @@ export function createSlideCanvasMenus(selection: SlideEditorCursor, state: Canv
       const top = Math.max(viewport.top, Math.min(...boxes.map(box => box.top)));
       const bottom = Math.min(viewport.bottom, Math.max(...boxes.map(box => box.bottom)));
       if (left >= right || top >= bottom) return;
-      if (!editor && nodes.length===1 && nodes[0]!.querySelector('[data-slide-picture-source]')) {
+      if (!editor && nodes.length===1 && itemAt(nodes, 0).querySelector('[data-slide-picture-source]')) {
         // Prefer the upper left gap, then the opposite edge. Keep labels and
         // the rotation grip clear, including at narrow widths and high zoom.
         const w=toolbar.scrollWidth+2,h=toolbar.scrollHeight+2;

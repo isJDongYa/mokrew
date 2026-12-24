@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 type Point = { x: number; y: number };
 type Command = 'M' | 'L' | 'C' | 'Z';
 export type MotionSegment = { command: Command; points: Point[] };
@@ -17,7 +18,7 @@ export function parseMotionPath(source: string): MotionSegment[] | undefined {
       x: Number(numbers[index * 2]) + (command === code ? 0 : from.x),
       y: Number(numbers[index * 2 + 1]) + (command === code ? 0 : from.y),
     }));
-    if (command === 'M') subpath = points[0]!;
+    if (command === 'M') subpath = itemAt(points, 0);
     from = points.at(-1) ?? subpath;
     segments.push({ command, points });
   }

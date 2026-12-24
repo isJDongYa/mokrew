@@ -42,8 +42,8 @@ export function writeWordCaptionReference(context: WordAstContext, command: Word
         // Wrap the actual SEQ, including both controls in a complex field. A mark
         // inside the cached result would disappear on the next field refresh.
         const controlRun = (control: OoxmlXmlElement) => {
-            const run = findParent(context.root, control)!;
-            if (!isWord(run, 'r') || run.children.some(node => node.kind === 'element' && node !== control && !isWord(node,'rPr')))
+            const run = findParent(context.root, control);
+            if (!run || !isWord(run, 'r') || run.children.some(node => node.kind === 'element' && node !== control && !isWord(node,'rPr')))
                 throw new Error('Cannot isolate the caption sequence control');
             return run;
         };
@@ -63,7 +63,7 @@ function bookmarkCaption(context: WordAstContext, paragraph: OoxmlXmlElement, bo
     const allNames = new Set(existing.map(node => getOoxmlAttribute(node, context.wordNamespace, 'name')?.toLowerCase()));
     const ids = new Set([...existing, ...findOoxmlElements(context.root, context.wordNamespace, 'bookmarkEnd')]
         .map(node => getOoxmlAttribute(node, context.wordNamespace, 'id')));
-    let name;
+    let name: string;
     do { name = '_RefCaption' + randomWordId(); } while (allNames.has(name.toLowerCase()));
     const id = nextNumericId(ids, 0);
     if (bounds && 'from' in bounds) {

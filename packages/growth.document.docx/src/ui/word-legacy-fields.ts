@@ -1,6 +1,6 @@
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { element } from '@mokrew/workbench/ui/elements';
-import { object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 
 const kinds: Record<string, Caption> = {
@@ -15,7 +15,7 @@ export function wordLegacyFormTool(tools: OfficeTools, bodyFields: Fields[], edi
   const available = fields.filter(f => {
     const form = object(f.legacyForm);
     return !f.locked && !f.hiddenByParent && !f.preserveReason && form.enabled !== false
-      && !(Array.isArray(f.nestedFieldIds) && f.nestedFieldIds.length)
+      && !(isList(f.nestedFieldIds) && f.nestedFieldIds.length)
       && (form.type !== 'text' || ['regular','number','date'].includes(stringValue(form.inputType ?? 'regular')));
   });
   const options = available.map(f => {
@@ -50,7 +50,7 @@ export function wordLegacyFormTool(tools: OfficeTools, bodyFields: Fields[], edi
       choice!.replaceChildren();
       const value = stringValue(current.result);
       const check = data.type==='checkbox';
-      const labels = check ? ['☐','☒'] : Array.isArray(data.options) ? data.options.map(stringValue) : [];
+      const labels = check ? ['☐','☒'] : isList(data.options) ? data.options.map(stringValue) : [];
       const counts = new Map<string,number>();
       for (const label of labels) counts.set(label,(counts.get(label) ?? 0)+1);
       for (const label of labels) {
@@ -63,8 +63,8 @@ export function wordLegacyFormTool(tools: OfficeTools, bodyFields: Fields[], edi
       choice!.value = value || fallback || '';
       text.value = isText ? value || stringValue(data.defaultValue) : '';
       const validate = () => {
-        const stale = !isText && (!choice!.selectedOptions.length || choice!.selectedOptions[0]!.disabled);
-        const notes = [];
+        const stale = !isText && (!choice!.selectedOptions.length || itemAt(choice!.selectedOptions, 0).disabled);
+        const notes: string[] = [];
         if (stale) notes.push(tools.label(['请重新选择有效项','Select an available entry']));
         if (isText && data.inputType==='number') notes.push(tools.label(['数字','Number']));
         if (isText && data.inputType==='date') notes.push('YYYY-MM-DD');

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { pictureCarousel, type PictureCarouselOptions } from '@mokrew/pptx-shared/pptx-picture-effects';
 import { resolvePptxPictureSelection } from '../ast/pictureBatch.js';
 
@@ -19,13 +20,13 @@ export function applyPptxPictureCarousel(ast:Snapshot,
   const ids = pictures.map(p=>p.id);
   for (let i=ids.length;i<cards.length;i++) {
     const previous = new Set(ast.presentation.slides.find(slide=>slide.id===slideId)!.elements.map(el=>el.id));
-    ast = edit({kind:'presentation.duplicateShape',slideId,shapeId:pictures[i%pictures.length]!.id});
+    ast = edit({kind:'presentation.duplicateShape',slideId,shapeId:itemAt(pictures, i%pictures.length).id});
     const copy = ast.presentation.slides.find(slide=>slide.id===slideId)!.elements.filter(el=>!previous.has(el.id));
-    if (copy.length!==1 || copy[0]!.type!=='image') throw new Error('PPTX picture copy failed');
-    ids.push(copy[0]!.id);
+    if (copy.length!==1 || itemAt(copy, 0).type!=='image') throw new Error('PPTX picture copy failed');
+    ids.push(itemAt(copy, 0).id);
   }
   for (const [i,card] of cards.entries()) {
-    const shapeId = ids[card.index]!;
+    const shapeId = itemAt(ids, card.index);
     ast = edit({kind:'presentation.setShapeTransform',slideId,shapeId,bounds:card.bounds});
     const elements = ast.presentation.slides.find(slide=>slide.id===slideId)!.elements;
     if (elements.at(-1)?.id!==shapeId) edit({kind:'presentation.reorderShape',slideId,shapeId,position:elements.length-1});

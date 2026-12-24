@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { createDocumentFile } from '@mokrew/workbench/ui/panel-tools';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
@@ -141,7 +142,7 @@ const recentKey=(app:Workbench,tab:Tab)=>app.storage(':pptx-files:'+(tab.workspa
 function recentPaths(app:Workbench,tab:Tab):string[] {
   try {
     const raw:unknown=JSON.parse(localStorage.getItem(recentKey(app,tab))??'[]');
-    return Array.isArray(raw)?raw.filter(p=>typeof p==='string'&&/\.pptx$/iu.test(p)).slice(0,10):[];
+    return isList(raw)?raw.filter((p):p is string=>typeof p==='string'&&/\.pptx$/iu.test(p)).slice(0,10):[];
   } catch { return [] }
 }
 

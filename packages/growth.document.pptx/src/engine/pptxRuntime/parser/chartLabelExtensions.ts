@@ -1,3 +1,4 @@
+import { compactPptxFields } from '../ast/dictionary.js';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import type { PptxChartLabelExtensions, PptxChartLabels } from '../ast/chartSources.js';
@@ -21,8 +22,8 @@ const bool = (el: Node | undefined) => {
   return ['1','true'].includes(value) ? true : ['0','false'].includes(value) ? false : undefined;
 };
 const compact = <T extends object>(fields: T) => {
-  const values = Object.entries(fields).filter(([,value]) => value !== undefined);
-  return values.length ? Object.freeze(Object.fromEntries(values)) as Readonly<T> : undefined;
+  const values = compactPptxFields(fields);
+  return Object.keys(values).length ? Object.freeze(values) : undefined;
 };
 
 function extensions(owner: Node | undefined, uri: string, ns: string = c15) {

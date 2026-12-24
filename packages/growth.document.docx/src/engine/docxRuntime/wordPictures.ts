@@ -28,7 +28,7 @@ function pictureLocks(target: PictureTarget) {
   return {frame,picture,locks:[drawingChild(frame,'graphicFrameLocks'),drawingChild(picture,'picLocks')].filter(node=>node!==undefined)};
 }
 export function readWordAspectLock(target: PictureTarget) {
-  return pictureLocks(target).locks.some(lock=>['1','true','on'].includes(getOoxmlAttribute(lock,'','noChangeAspect')!));
+  return pictureLocks(target).locks.some(lock=>['1','true','on'].includes(getOoxmlAttribute(lock,'','noChangeAspect') ?? ''));
 }
 
 // Both frame locks and picture locks are authored by desktop editors. Avoid a
@@ -50,7 +50,7 @@ function writeAspectLock(target: PictureTarget,locked: boolean) {
 // Read only the direct picture shape. A grouped picture or an extension can
 // contain unrelated nested transforms and geometries.
 export function wordPictureMask(target: PictureTarget) {
-  const preset=drawingChild(shape(target)!,'prstGeom');
+  const preset=drawingChild(shape(target),'prstGeom');
   const name=preset && getOoxmlAttribute(preset,'','prst');
   if (!name || name==='rect' || !hasDrawingShapePreset(name)) return;
   const adjustments=childOoxmlElements(drawingChild(preset,'avLst')??preset)
@@ -89,7 +89,7 @@ function percentage(node: OoxmlXmlElement,key: string) {
 export function readWordPictureStyle(target: PictureTarget) {
   const properties=shape(target);
   const line=drawingChild(properties,'ln');
-  const color=drawingChild(drawingChild(line,'solidFill')!,'srgbClr');
+  const color=drawingChild(drawingChild(line,'solidFill'),'srgbClr');
   const effects=drawingChild(properties,'effectLst');
   const light=drawingChild(target.blip,'lum');
   const alpha=drawingChild(target.blip,'alphaModFix');
@@ -110,7 +110,7 @@ export function readWordPictureStyle(target: PictureTarget) {
     result.shadowAngle=Number(getOoxmlAttribute(shadow,'','dir')??0)/60000;
     result.shadowDistance=Number(getOoxmlAttribute(shadow,'','dist')??0)/12700;
     result.shadowBlur=Number(getOoxmlAttribute(shadow,'','blurRad')??0)/12700;
-    result.rotateShadow=!['false','0'].includes(getOoxmlAttribute(shadow,'','rotWithShape')!);
+    result.rotateShadow=!['false','0'].includes(getOoxmlAttribute(shadow,'','rotWithShape') ?? '');
   }
   if (glow) {
     result.effect=shadow?'both':'glow';
@@ -125,7 +125,7 @@ export function readWordPictureStyle(target: PictureTarget) {
     result.reflectionOpacity=getOoxmlAttribute(reflection,'','stA')===undefined?100:percentage(reflection,'stA');
     result.reflectionLength=getOoxmlAttribute(reflection,'','endPos')===undefined?100:percentage(reflection,'endPos');
   }
-  const camera=drawingChild(drawingChild(properties,'scene3d')!,'camera');
+  const camera=drawingChild(drawingChild(properties,'scene3d'),'camera');
   if (camera) {
     const preset=getOoxmlAttribute(camera,'','prst');
     if (preset==='orthographicFront' || preset==='perspectiveFront') {

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { WordConformance, WordSourceAttributes } from '@mokrew/contracts/word-conformance';
 import type { WordPageSlice } from './wordCommandInputs.js';
 import type { WordCommand, WordDocumentEditCommand, WordSessionSnapshot } from './wordTypes.js';
@@ -101,7 +102,7 @@ export function createDocxDocumentSession(filePath: string, input: Uint8Array, o
   signal?.throwIfAborted();
   const { entries, compressed, bytes } = readSource(input, {signal, archiveLimits:settings.archiveLimits});
   signal?.throwIfAborted();
-  let ast;
+  let ast: ReturnType<typeof parseDocxDocumentAst>;
   try { ast = parseDocxDocumentAst(entries, filePath, { signal }) }
   catch (error) {
     signal?.throwIfAborted();
@@ -329,7 +330,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
       // Run only the typed edits produced by the planner. Keep the draft private
       // until every imported reference has been validated against its new owner.
       const batch: WordCommand<'document.batch'> = { kind: 'document.batch', commands };
-      const steps = [];
+      const steps: DocxChange[] = [];
       for (const child of validateDocumentBatch(batch)) {
         const prior = working.ast.word;
         assertWordReadOnlyRangeEdit(prior, child);
@@ -578,7 +579,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
     const { expectedRevision, sessionId: owner, requestId, signal } = context;
     signal?.throwIfAborted();
     if (owner !== undefined && owner !== sessionId) throw Object.assign(new Error('DOCX session mismatch'), {code:'docx-session-mismatch'});
-    let digest;
+    let digest: string | undefined;
     if (requestId !== undefined) {
       if (derived || typeof requestId !== 'string' || !requestId || requestId.length > 256) throw new TypeError('Invalid DOCX request ID');
       digest = sha256Hex(Buffer.from(JSON.stringify([expectedRevision, command, context.typingGroup,context.typingCount,context.wordParagraphUpdate])));
@@ -615,7 +616,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
     if (requestId !== undefined && retries.has(requestId)) throw new Error('DOCX request ID already committed');
     const operation = structuredClone(resolveDocxReferences(command,snapshotKey()));
     const key = {};
-    const contents = (operation?.kind === 'document.batch' && Array.isArray(operation.commands) ? operation.commands : [operation]).some(item =>
+    const contents = (operation?.kind === 'document.batch' && isList(operation.commands) ? operation.commands : [operation]).some(item =>
       ['word.refreshFields', 'word.insertHeadingContents', 'word.updateHeadingContents', 'word.refreshReferencedContents'].includes(item?.kind));
     const pagination = contents ? docxPaginationVersion(requireOpen(),context.viewId) : undefined;
     plans.set(key,{...execute(operation,signal),operation});
@@ -873,7 +874,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
       if(encryptedSource||container.identity!=='document'||container.signatureInspection.signatures.length||
           word.settings?.documentProtection?.enforcement||word.trackChanges)
         throw new Error('请使用未加密、未签名、未受保护且未开启修订的 DOCX 文件。');
-      if(!Array.isArray(pictures)||typeof whole!=='boolean'||typeof discard!=='boolean'||!whole&&!pictures.length)
+      if(!isList(pictures)||typeof whole!=='boolean'||typeof discard!=='boolean'||!whole&&!pictures.length)
         throw new Error('请选择压缩方式和图片。');
       // Rebuild just the native raster replacements. No arbitrary caller
       // command is executed and no edits are published into the source.
@@ -984,7 +985,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
       const documentAst = requireOpen();
       // The dialog can place a TOC between the two halves of a paragraph.
       // Keep arbitrary edit batches out of this read-only pagination view.
-      const steps=command?.kind==='document.batch' && Array.isArray(command.commands) ? command.commands : [];
+      const steps=command?.kind==='document.batch' && isList(command.commands) ? command.commands : [];
       const [split,contents]=steps;
       const atCaret=steps.length===2 && split?.kind==='word.splitAtSelection' && split.startOffset===split.endOffset
         && split.startOffset>0 && contents?.kind==='word.insertHeadingContents' && !contents.before
@@ -1136,7 +1137,7 @@ function originalReviewAnchors(source: WordSessionSnapshot['word'], original: Wo
   }
   const first = near.findIndex(Boolean);
   if (first > 0) near.fill(near[first], 0, first);
-  const anchors = [];
+  const anchors: { id: string; paragraphId: string }[] = [];
   for (const change of source.revisions) {
     const pos = (change.paragraphId === undefined ? undefined : start.get(change.paragraphId)) ?? start.get(change.id);
     const paragraphId = pos !== undefined && near[pos];
@@ -1163,11 +1164,11 @@ function commandLocation(command:WordDocumentEditCommand) {
 }
 
 function validateDocumentBatch(command: WordCommand<'document.batch'>) {
-  if (!Array.isArray(command.commands)) throw new TypeError('Document batch commands must be an array');
+  if (!isList(command.commands)) throw new TypeError('Document batch commands must be an array');
   if (!command.commands.length) throw new RangeError('Document batch commands must not be empty');
   if (command.commands.length > 1_000) throw new RangeError('Document batch cannot contain more than 1,000 commands');
   for (const [index, nested] of command.commands.entries()) {
-    if (!nested || typeof nested !== 'object' || Array.isArray(nested) || typeof nested.kind !== 'string') {
+    if (!nested || typeof nested !== 'object' || isList(nested) || typeof nested.kind !== 'string') {
       throw new TypeError(`Document batch command ${index} must be an edit command object`);
     }
     if (nested.kind === 'document.batch') throw new TypeError('Nested document batches are not supported');

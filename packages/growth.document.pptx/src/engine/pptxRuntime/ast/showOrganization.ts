@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 
@@ -98,7 +99,7 @@ function editSections(ast: PresentationSnapshot, command: PresentationEdit) {
     assertUniqueName(sections, name, 'section');
     let after = [...sections];
     let position = sections.length;
-    let slideIds;
+    let slideIds: string[];
     if (command.startSlideId !== undefined) {
       if (command.slideIds !== undefined) throw new TypeError('PPTX section creation accepts one slide range');
       const slides = ast.presentation.slides.map(({ id }: { id: string }) => id);
@@ -239,7 +240,7 @@ function collectionChange(ast: PresentationSnapshot, options: {
 }
 
 function presentationSlideIds(ast: PresentationSnapshot, value: readonly string[] | undefined, label: string) {
-  if (!Array.isArray(value) || value.length === 0) throw new TypeError(`PPTX ${label} must be a non-empty array`);
+  if (!isList(value) || value.length === 0) throw new TypeError(`PPTX ${label} must be a non-empty array`);
   if (value.some((slideId) => typeof slideId !== 'string' || slideId.length === 0)) {
     throw new TypeError(`PPTX ${label} must contain non-empty slide identities`);
   }

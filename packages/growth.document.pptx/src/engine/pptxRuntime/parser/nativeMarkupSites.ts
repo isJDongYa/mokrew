@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { unregisteredDrawingPayloads } from '../ast/drawingExtensionPayload.js';
 import { modelSites } from './model3d.js';
@@ -102,7 +103,7 @@ export function nativeMarkupSites(document: { children: Node[] }, choices: WeakM
             requirement.namespace && supported.has(requirement.namespace)))) own(branch);
       }
       if (info.choices.length !== 1 || elements(node).length !== 2) return;
-      const required = info.choices[0]!.requires.map(item => item.namespace);
+      const required = itemAt(info.choices, 0).requires.map(item => item.namespace);
       const [choice, fallback] = elements(node);
       if (!choice || !fallback || choice.name.localName !== 'Choice' || fallback.name.localName !== 'Fallback') return;
       const [selected] = elements(choice), [preview] = elements(fallback);

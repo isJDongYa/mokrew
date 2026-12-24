@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationEdit } from '../presentationTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { posix } from 'node:path';
@@ -65,7 +66,7 @@ export function removePptxInkDrawing(root: OoxmlXmlElement, target: OoxmlXmlElem
   const members = branches.map(branch => ({ branch, children: childOoxmlElements(branch) }));
   const inkId = shapeIdentity(target);
   // An isolated ink carrier pairs one contentPart with one fallback drawing, even when their IDs differ.
-  if (members.every(({ children }) => children.length === 0 || children.length === 1 && ['contentPart', 'pic', 'sp'].includes(children[0]!.name.localName))) {
+  if (members.every(({ children }) => children.length === 0 || children.length === 1 && ['contentPart', 'pic', 'sp'].includes(itemAt(children, 0).name.localName))) {
     const references = relationshipReferences(alternate);
     removeNode(findParent(root, alternate), alternate);
     return references;

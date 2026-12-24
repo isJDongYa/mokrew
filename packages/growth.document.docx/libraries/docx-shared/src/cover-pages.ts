@@ -8,14 +8,14 @@ const line=(x:number,y:number,size:number,text:string,color:string,vertical=fals
 const series=(n:number,paint:(i:number)=>CoverPaint)=>Array.from({length:n},(_,i)=>paint(i));
 const report='文档标题',resume='个人简历',byline='作者姓名',sub='项目说明',person='姓名',role='求职方向';
 const ink='183653',blue='2368A5',sky='70BBE0',gold='FFD058',rose='BE2764';
-const warm=['A52940','DC4851','FF8A51','F0543D','FFC04A','EAB640','E35254'];
+const warm=['A52940','DC4851','FF8A51','F0543D','FFC04A','EAB640','E35254'] as const;
 export const coverDesigns:readonly Design[]=[
   {id:'lattice',name:'晶格型',category:'商务',art:[
     area(0,0,520,155,'86223A'),
     ...series(50,i=>{
       const x=i%10,y=Math.floor(i/10);
-      const step=[5,11,6,2,0,6,11,7,2,4][x]!;
-      return area(x*52+2,2+y*52+y*step,48,48,warm[(x*3+y*5)%warm.length]!);
+      const step=[5,11,6,2,0,6,11,7,2,4][x]??0;
+      return area(x*52+2,2+y*52+y*step,48,48,warm[(x*3+y*5)%warm.length]??warm[0]);
     }),
     area(28,360,78,6,'D23E44'),
   ],lines:[line(28,390,40,report,'65283A'),line(30,470,19,sub,'98405B'),line(30,585,16,byline,ink)]},

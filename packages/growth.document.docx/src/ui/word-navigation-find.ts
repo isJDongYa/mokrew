@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { openWordAdvancedFind, WordFindState, WordFindHit } from './word-advanced-find.js';
@@ -35,7 +36,7 @@ export function wordNavigationFind(label: (caption: Caption) => string, name: st
   }
   function select(index: number) {
     state.index = index;
-    source.select(hits[index]!);
+    source.select(itemAt(hits, index));
     if (!rows.has(index)) render();
     mark();
     rows.get(index)?.scrollIntoView({block:'nearest'});
@@ -47,7 +48,7 @@ export function wordNavigationFind(label: (caption: Caption) => string, name: st
     const start = Math.max(0,Math.floor(state.index / 100) * 100);
     if (start) list.append(button(label(['上100项','Previous 100 results']),()=>select(start-1)));
     for (let i=start; i<Math.min(start+100,hits.length); i++) {
-      const hit = hits[i]!;
+      const hit = itemAt(hits, i);
       const node = hit.first.source.nodes[0];
       const section = node?.hasAttribute('data-word-outline-level') || /^Heading/i.test(node?.dataset.style ?? '')
         ? label(['标题','Heading']) : node?.closest('[data-word-cell]') ? label(['表格','Table']) : hit.story;

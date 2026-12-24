@@ -212,7 +212,10 @@ export function createDocxDrafts(ast:WordSessionSnapshot, sourceEntries: Readonl
       return part || resource || child;
     },
     *[Symbol.iterator]() {
-      for (const path of this.keys()) yield [path, this.get(path)!] as const;
+      for (const path of this.keys()) {
+        const bytes = this.get(path);
+        if (bytes !== undefined) yield [path, bytes] as const;
+      }
     },
   };
   const existingPart = (path: string) => {
@@ -261,7 +264,8 @@ export function createDocxDrafts(ast:WordSessionSnapshot, sourceEntries: Readonl
       return {
         sheet: seed ? stagedOfficeChartWorksheet(seed.series)
           : (sheet:string) => {
-            const lookup = readDocxResourceInput('embedded-workbook', () => base!.sheet(sheet));
+            if (!base) throw new Error('The chart has no embedded DOCX workbook');
+            const lookup = readDocxResourceInput('embedded-workbook', () => base.sheet(sheet));
             return (...args: Parameters<typeof lookup>) => readDocxResourceInput('embedded-workbook', () => lookup(...args));
           },
         pending: Object.fromEntries([...changes].map(([key, item]) => [key, item.value])),

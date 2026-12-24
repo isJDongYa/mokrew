@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { readWordPreference, wordValues } from './word-values.js';
 import { button, element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -20,7 +21,7 @@ const matrix=(rows:string[][])=>({kind:'matrix',rows});
 const nary=(operator:string,i:number)=>({kind:'nary',operator,placement:i===2||i===4?'stack':'side',
   ...(i?{lower:''}:{}),...(i===1||i===2?{upper:''}:{}),operand:''});
 const opTiles=(ops:string,n=5)=>[...ops].flatMap(op=>['无界','侧限','上下限','右下限','下限'].slice(0,n)
-  .map((name,i)=>tile(op+name,[op+' □',op+'ₐᵇ □','ᵇ'+op+'ₐ □',op+'ᵢ □',op+'₍ᵢ₎ □'][i]!,nary(op,i))));
+  .map((name,i)=>tile(op+name,itemAt([op+' □',op+'ₐᵇ □','ᵇ'+op+'ₐ □',op+'ᵢ □',op+'₍ᵢ₎ □'], i),nary(op,i))));
 const sine=['sin','cos','tan','csc','sec','cot'];
 const trigs=(mode:'direct'|'inverse'|'hyperbolic')=>sine.map(s=>{
   const name=mode==='hyperbolic'?s+'h':s;
@@ -30,7 +31,7 @@ const trigs=(mode:'direct'|'inverse'|'hyperbolic')=>sine.map(s=>{
 const marks=(base:Term,accent='bar',position='top')=>({kind:'accent',base,accent,position});
 const blankMatrix=(m:number,n:number,ones?:string)=>matrix(Array.from({length:m},(_,i)=>
   Array.from({length:n},(_,j)=>ones===undefined?'':i===j?'1':ones)));
-const pair=(chars:string)=>tile(chars,chars[0]+'□'+chars[1],fence(chars[0]!,chars[1]!));
+const pair=(chars:string)=>tile(chars,chars[0]+'□'+chars[1],fence(chars.charAt(0),chars.charAt(1)));
 const reaction=seq('2',sub('H','2'),'+',sub('O','2'),'→','2',sub('H','2'),'O');
 export const pythagorean=seq(pow('a','2'),'+',pow('b','2'),'=',pow('c','2'));
 export const unitCircle=seq(pow('x','2'),'+',pow('y','2'),'=1');
@@ -67,14 +68,14 @@ const formulas:Record<string,Group[]>={
   括号:[
     ['方括号',['()','[]','{}','⟨⟩','⌊⌋','⌈⌉','||','‖‖','[)','(]','⟦⟧'].map(pair)],
     ['带分隔符的方括号',['()','[]','{}','⟨⟩'].flatMap(pair=>[2,3].map(n=>{
-      const text=pair[0]+Array(n).fill('□').join('|')+pair[1];return tile(text,text,fence(pair[0]!,pair[1]!,...Array(n).fill('')));
+      const text=pair[0]+Array<string>(n).fill('□').join('|')+pair[1];return tile(text,text,fence(pair.charAt(0),pair.charAt(1),...Array<string>(n).fill('')));
     }))],
     ['单方括号',[...'([{⟨)]}⟩'].map((s,i)=>tile('单'+s,i<4?s+'□':'□'+s,fence(i<4?s:'',i<4?'':s)))],
   ],
   函数:[['三角函数',trigs('direct')],['反函数',trigs('inverse')],['双曲函数',trigs('hyperbolic')]],
   导数符号:[
     ['导数符号',[...['dot','doubleDot','tripleDot','hat','check','acute','grave','breve','tilde','arrow','left','both']
-      .map((name,i)=>tile('重音 '+name,['ẋ','ẍ','x⃛','x̂','x̌','x́','x̀','x̆','x̃','x⃗','x⃖','x⃡'][i]!,marks('',name))),
+      .map((name,i)=>tile('重音 '+name,itemAt(['ẋ','ẍ','x⃛','x̂','x̌','x́','x̀','x̆','x̃','x⃗','x⃖','x⃡'], i),marks('',name))),
       ...['top','bottom'].map(position=>tile(position==='top'?'上括弧':'下括弧',position==='top'?'⏞':'⏟',{kind:'group',character:'brace',position,expression:''}))]],
     ['带框公式',[tile('空框','▢',{kind:'box',style:'bordered',expression:''}),
       tile('带框等式','a²=b²+c²',{kind:'box',style:'bordered',expression:seq(pow('a','2'),'=',pow('b','2'),'+',pow('c','2'))})]],
@@ -96,7 +97,7 @@ const formulas:Record<string,Group[]>={
     ['空矩阵',[[1,2],[2,1],[1,3],[3,1],[2,2],[2,3],[3,2],[3,3]].map(([m,n])=>tile(m+'×'+n,m+'×'+n,blankMatrix(m!,n!)))],
     ['点',[...'⋯…⋮⋱⋰'].map(name=>tile(name,name,name))],
     ['单位矩阵',[2,3].flatMap(n=>['0',''].map(z=>tile((z?'零':'空')+n,n+'×'+n+(z?' 0':' □'),blankMatrix(n,n,z))))],
-    ['括号矩阵',['()','[]','||','‖‖'].map(p=>tile('矩阵 '+p,p[0]+'2×2'+p[1],fence(p[0]!,p[1]!,blankMatrix(2,2))))],
+    ['括号矩阵',['()','[]','||','‖‖'].map(p=>tile('矩阵 '+p,p[0]+'2×2'+p[1],fence(p.charAt(0),p.charAt(1),blankMatrix(2,2))))],
     ['稀疏矩阵',[tile('稀疏对角阵','⋱',matrix([['a','⋯',''],['⋮','⋱','⋮'],['','⋯','b']])),
       tile('稀疏反对角阵','⋰',matrix([['','⋯','a'],['⋮','⋰','⋮'],['b','⋯','']]))]],
   ],

@@ -1,8 +1,8 @@
+import { isList, object } from './fields.js';
 // Count authored DOCX runs in logical body order, independent of layout
 // fragments. The dialog and NUM* fields intentionally use the same rules.
 type Fields = Record<string, unknown>;
-const object = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
-const records = (value: unknown): Fields[] => Array.isArray(value) ? value.map(object) : [];
+const records = (value: unknown): Fields[] => isList(value) ? value.map(object) : [];
 const stringValue = (value: unknown): string => ['number', 'boolean', 'string'].includes(typeof value) ? String(value) : '';
 
 // Count Western tokens between spaces or CJK characters. Punctuation inside
@@ -126,7 +126,7 @@ export function wordStatistics(word: Fields, selected: string, ranges: CountPart
     }
   }
   if(selected && ranges?.length && ranges.every(r=>r.paragraph)) {
-    for(const r of ranges)paragraph(r.paragraph!,r.start,r.end);
+    for(const r of ranges)if(r.paragraph)paragraph(r.paragraph,r.start,r.end);
   } else if(selected) {
     for(const line of selected.split(/\r\n?|\n/)) {paragraphs++;text(line)}
   } else visit(records(word.blocks));

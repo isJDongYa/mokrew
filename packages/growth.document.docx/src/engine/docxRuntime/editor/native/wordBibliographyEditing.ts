@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { childOoxmlElements, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import type { OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { WordFieldElement } from '../../wordFieldNodes.js';
@@ -19,14 +20,15 @@ export function planSourceChange(model:WordBibliography, command:Record<string,u
   if(typeof key!=='string'||typeof value!=='string'||!value.trim()||value.length>4096||/[\u0000-\u001f\ufffe\uffff]/u.test(value))
     throw new Error('Expected a nonempty bibliography value');
   const next={...original,values:{...original.values},authors:original.authors.map(person=>({...person}))};
-  let prior;
+  let prior: string | undefined;
   if(key==='Corporate'){
     prior=original.corporateAuthor;
     next.corporateAuthor=value;
   }else if(key==='Last'||key==='First'||key==='Middle'){
-    const field=personKeys.get(key)!;
+    const field=personKeys.get(key);
+    if (!field) throw new Error('Unknown DOCX bibliography name component');
     prior=original.authors[authorIndex]?.[field];
-    if(prior)next.authors[authorIndex]![field]=value;
+    if(prior)itemAt(next.authors, authorIndex)[field]=value;
   }else if(properties.has(key)){
     prior=original.values[key];
     next.values[key]=value;
@@ -47,7 +49,7 @@ export function editBibliographySource(parts:OoxmlPartDrafts, change:SourceChang
   const children=(parent:WordFieldElement,name:string)=>childOoxmlElements(parent,root.name.namespaceUri,name) as WordFieldElement[];
   const single=(list:WordFieldElement[])=>{
     if(list.length!==1)throw new Error('Missing or ambiguous bibliography value');
-    return list[0]!;
+    return itemAt(list, 0);
   };
   let node=single(children(root,'Source').filter(s=>projectSource(s,partPath)?.tag===tag));
   if(!properties.has(key)){
@@ -60,8 +62,8 @@ export function editBibliographySource(parts:OoxmlPartDrafts, change:SourceChang
   const leaf=single(children(node,key));
   if(leaf.children.some(c=>c.kind==='element'))throw new Error('Structured source value cannot be overwritten');
   const texts=leaf.children.filter(c=>c.kind==='text'||c.kind==='cdata');
-  if(texts.length!==1 || !('value' in texts[0]!))throw new Error('Ambiguous source text');
-  Object.assign(texts[0]!,{kind:'text',value});
+  if(texts.length!==1 || !texts[0] || !('value' in texts[0]))throw new Error('Ambiguous source text');
+  Object.assign(texts[0],{kind:'text',value});
   parts.write(partPath,doc);
 }
 

@@ -4,7 +4,7 @@ import { fitDrawingLine, isStraightDrawingLinePreset } from '@mokrew/document/dr
 import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry-core';
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -183,7 +183,7 @@ function painter(member: Member) {
           vector.setAttribute('viewBox', `0 0 ${w} ${h}`);
           if (line) node.style.transformOrigin = w === geometry.view.width && h === geometry.view.height ? transformOrigin
             : `${next.width / w * 50}% ${next.height / h * 50}%`;
-          paths.forEach((path, index) => path.setAttribute('d', geometry.paths[index]?.d ?? outlines[index]!));
+          paths.forEach((path, index) => path.setAttribute('d', geometry.paths[index]?.d ?? itemAt(outlines, index)));
           const bounds = geometry.textBounds;
           if (textBox && textRect?.[0] && bounds) {
             textBox.style.left = bounds.left / w * 100 + '%';
@@ -200,7 +200,7 @@ function painter(member: Member) {
     restore() {
       Object.assign(node.style, { left, top, width, height, transform, transformOrigin });
       vector?.setAttribute('viewBox', viewBox);
-      paths.forEach((path, index) => path.setAttribute('d', outlines[index]!));
+      paths.forEach((path, index) => path.setAttribute('d', itemAt(outlines, index)));
       if (textBox && textRect) [textBox.style.left, textBox.style.top, textBox.style.width, textBox.style.height] = textRect as
         [string, string, string, string];
       refreshText();
@@ -349,8 +349,8 @@ export function mountSlideSelectionFrame(app: Workbench, paper: HTMLElement, sli
       };
       const draw = (next: ReturnType<typeof plan>, values: Draft[]) => {
         orientedFrame = direction ? undefined : { box, angle: next.angle };
-        paints.forEach((paint, index) => paint.paint(values[index]!));
-        previewFollowingSlideConnectors(paper, moving, new Map(activeMembers.map(({ node }, index) => [node, values[index]!])));
+        paints.forEach((paint, index) => paint.paint(itemAt(values, index)));
+        previewFollowingSlideConnectors(paper, moving, new Map(activeMembers.map(({ node }, index) => [node, itemAt(values, index)])));
         position();
       };
       const restore = () => {
@@ -389,7 +389,7 @@ export function mountSlideSelectionFrame(app: Workbench, paper: HTMLElement, sli
         if (!event || !valid()) { restore(); return }
         const { next, values } = update(event);
         const edits = activeMembers.flatMap(({ shape, before }, index) => {
-          const draft = values[index]!;
+          const draft = itemAt(values, index);
           if (draft.rotation === numeric(shape.rotation) && draft.flipHorizontal === Boolean(shape.flipHorizontal)
             && draft.flipVertical === Boolean(shape.flipVertical)
             && Object.keys(before).every(key => before[key as keyof Box] === draft.bounds[key as keyof Box])) return [];

@@ -1,4 +1,4 @@
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { ChartElement } from '@mokrew/document/drawing/slide-chart-scene';
 import { SelectionHistory } from '@mokrew/document/ui/selection-history';
 import { slideTargets } from './slide-canvas-controls.js';
@@ -28,13 +28,13 @@ function availableSlideSelection(page: Fields, selection: ObjectSelection, inclu
     if (typeof shape.id === 'string') targets.set(shape.id, shape);
   }
   const ids = selection.ids.filter(id => targets.has(id));
-  const owner = ids.length === 1 ? targets.get(ids[0]!) : undefined;
+  const owner = ids.length === 1 ? targets.get(itemAt(ids, 0)) : undefined;
   const cell = selection.cell && owner?.type === 'table' && list(owner.rows).some(row => list(row.cells).some(cell =>
     cell.id === selection.cell && !cell.horizontalMerge && !cell.verticalMerge)) ? selection.cell : undefined;
   const cellEnd = slideTableRange(owner, cell, selection.cellEnd) ? selection.cellEnd : undefined;
   let chart = owner?.type === 'chart' ? selection.chart : undefined;
   const appearance = obj(owner?.chartAppearance);
-  if (chart?.seriesIndex !== undefined && Array.isArray(appearance.hiddenSeries) && appearance.hiddenSeries.includes(chart.seriesIndex))
+  if (chart?.seriesIndex !== undefined && isList(appearance.hiddenSeries) && appearance.hiddenSeries.includes(chart.seriesIndex))
     chart = { kind: 'plot' };
   if (chart?.kind === 'legend' && !appearance.legend && !owner?.legend || chart?.kind === 'title' && appearance.titlePresent === false)
     chart = { kind: 'area' };
@@ -125,7 +125,7 @@ export function createSlideSelection(cursor: SlideEditorCursor, host: SelectionH
     const ids = selection.ids.filter(id => shapes.has(id));
     const cell = selection.cell && surface.querySelector(`[data-slide-cell="${CSS.escape(selection.cell)}"]`) ? selection.cell : undefined;
     setSlideSelection(ids, surface, cell, cell ? selection.cellEnd : undefined,
-      ids.length === 1 && shapes.get(ids[0]!)?.type === 'chart' ? selection.chart : undefined);
+      ids.length === 1 && shapes.get(itemAt(ids, 0))?.type === 'chart' ? selection.chart : undefined);
     const range = selection.range;
     if (range && ids.includes(range.shapeId) && range.cellId === cell) {
       const shape = shapes.get(range.shapeId);

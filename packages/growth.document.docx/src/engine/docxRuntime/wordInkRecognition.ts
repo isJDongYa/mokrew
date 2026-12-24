@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { INKML_NAMESPACE as ink } from '@mokrew/document/opc/ooxml/ink-ml';
@@ -63,7 +64,7 @@ function targets(root:Element):Target[] {
   const result:Target[]=[];
   const seen=new Set<string>(),ambiguous=new Set<string>();
   for(let i=0;i<pending.length;i++){
-    const group=pending[i]!;
+    const group=itemAt(pending, i);
     for(const nested of direct(group,ink,'traceGroup'))pending.push(nested);
     const groupId=getOoxmlAttribute(group,ns.xml,'id');
     for(const annotation of direct(group,ink,'annotationXML'))for(const {owner,alternatives,wrapped} of interpretations(annotation)){

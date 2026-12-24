@@ -1,3 +1,4 @@
+import { isList, isObject, object } from './fields.js';
 export { docxVerticalParagraph, docxContinuationLimit, initialDocxExtent, docxLineRules, docxOrphanLines, docxConstraintOrigins } from './layout-profile.js';
 export { docxLayoutTarget, docxLayoutProfiles, docxReviewTargets, type DocxLayoutProfile } from './compatibility/layout.js';
 
@@ -114,11 +115,11 @@ export function startDocxReflow<Metrics>(owner:DocxPaginationCache<Metrics>, wor
   // Document defaults still influence blocks that lack explicit properties.
   const {blocks:_blocks,stories:_stories,outline:_outline,schemaFamilies:_schemaFamilies,
     styleSheet,styles:_styles,styleCompanions:_companions,...settings}=word;
-  settings.styleDefaults=(styleSheet as Fields|undefined)?.documentDefaults;
+  settings.styleDefaults=object(styleSheet).documentDefaults;
   // Block offsets are recomputed when the flow is sliced. Section identity
   // and all of its layout properties still participate in the environment.
-  if (Array.isArray(settings.sections)) settings.sections=settings.sections.map(section=>{
-    if (!section || typeof section!=='object') return section;
+  if (isList(settings.sections)) settings.sections=settings.sections.map(section=>{
+    if (!isObject(section)) return section;
     const {startBlockIndex:_start,endBlockIndex:_end,...properties}=section;
     return properties;
   });
@@ -237,13 +238,20 @@ export function balanceDocxColumns(columns:readonly (readonly {height:number;bef
   const metrics:((start:number,end:number)=>number)[]=[];
   for(const column of columns){
     const totals=[0],overlap:number[]=[];
-    for(const [i,item] of column.entries()){
-      const join=i?Math.min(column[i-1]!.after,item.before):0;
+    let prior=0, total=0;
+    for(const item of column){
+      const join=Math.min(prior,item.before);
+      prior=item.after;
       if(!Number.isFinite(item.height)||item.height<item.before+item.after||item.before<0||item.after<0)return;
-      totals.push(totals[i]!+item.height-join);
+      total=total+item.height-join;
+      totals.push(total);
       overlap.push(join);
     }
-    metrics.push((start:number,end:number)=>totals[end]!-totals[start]!+overlap[start]!);
+    metrics.push((start:number,end:number)=>{
+      const first=totals[start], last=totals[end], collapsed=overlap[start];
+      if(first===undefined || last===undefined || collapsed===undefined) return Infinity;
+      return last-first+collapsed;
+    });
   }
   function fit(capacity:number){
     const cuts:number[][]=[];
@@ -251,17 +259,18 @@ export function balanceDocxColumns(columns:readonly (readonly {height:number;bef
       const cut:number[]=[];
       let start=-1;
       for(let end=i+1;end<=n;end++){
-        if(i===0?end===1:cuts[i-1]![end-1]!==undefined)start=end-1;
+        if(i===0?end===1:cuts[i-1]?.[end-1]!==undefined)start=end-1;
         if(start>=0&&height(start,end)<=capacity)cut[end]=start;
       }
       cuts.push(cut);
     }
-    if(cuts.at(-1)![n]===undefined)return;
-    const result=[];
+    if(cuts.at(-1)?.[n]===undefined)return;
+    const result:{start:number;end:number;height:number}[]=[];
     let end=n;
     for(let i=columns.length-1;i>=0;i--){
-      const start=cuts[i]![end]!;
-      result.push({start,end,height:metrics[i]!(start,end)});
+      const start=cuts[i]?.[end], height=metrics[i];
+      if(start===undefined || !height)return;
+      result.push({start,end,height:height(start,end)});
       end=start;
     }
     return result.reverse();

@@ -27,8 +27,10 @@ export function wordMeasure(value: string | undefined, unitsPerPoint: number, op
   const integer = options.allowInteger === false ? undefined : wordDecimal(value);
   if (integer !== undefined) return !options.signed && integer < 0 ? undefined : integer / unitsPerPoint;
   const match = /^(-?[0-9]+(?:\.[0-9]+)?)(mm|cm|in|pt|pc|pi)$/u.exec(xmlSpace(value));
-  if (!match || !options.signed && match[1]!.startsWith('-')) return undefined;
-  const points = Number(match[1]) * universalPoints.get(match[2]!)!;
+  if (!match?.[1] || !match[2] || !options.signed && match[1].startsWith('-')) return undefined;
+  const scale = universalPoints.get(match[2]);
+  if (scale === undefined) return undefined;
+  const points = Number(match[1]) * scale;
   return Number.isFinite(points) && Math.abs(points) <= Number.MAX_SAFE_INTEGER ? points : undefined;
 }
 

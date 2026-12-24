@@ -32,7 +32,8 @@ function pictureIndex(part:DocxXmlPart){
       const values=new Map<string,Element>();
       let prior=-1;
       for(const child of children(host)){
-        const {localName,namespaceUri,qualifiedName}=child.name!;
+        if (!child.name) continue;
+        const {localName,namespaceUri,qualifiedName}=child.name;
         const position=names.indexOf(localName),address=key+'/'+qualifiedName;
         if(namespaceUri!==expected){
           if(position>=0)issue(address,'child-namespace');

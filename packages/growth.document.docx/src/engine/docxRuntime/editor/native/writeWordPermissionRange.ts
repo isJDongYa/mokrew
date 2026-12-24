@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { insertCommentBoundary } from './wordDocumentEditor.part02.js';
@@ -11,9 +12,10 @@ export function writeWordPermissionRange(context: WordAstContext, command: WordC
     const id = typeof command.id === 'string' ? command.id : '';
     const pair = ['permStart', 'permEnd'].map(tag => all(tag).filter(node => getOoxmlAttribute(node, node.name.namespaceUri, 'id') === id));
     if (!id || pair.some(nodes => nodes.length !== 1)) throw new Error('允许编辑的区间已经变化，请重新选择');
-    for (const [node] of pair) {
-      const parent = findParent(context.root, node!);
-      if (parent) removeNode(parent, node!);
+    for (const nodes of pair) {
+      const node = itemAt(nodes, 0);
+      const parent = findParent(context.root, node);
+      if (parent) removeNode(parent, node);
     }
     return;
   }

@@ -19,7 +19,7 @@ export function writePptxShapePictureFill(entries: Map<string, Uint8Array>, slid
   const shape = requiredShape(context.slideRoot, shapeId);
   const properties = ensureShapeProperties(shape, profile);
   const previous = firstChildInNamespace(properties, 'blipFill', profile.drawingml);
-  const previousIds = previous ? referencedPptxRelationshipIds(previous) : new Set();
+  const previousIds = previous ? referencedPptxRelationshipIds(previous) : new Set<string>();
   const relationships: ImageRelationship[] = [];
   const picture = !asset && previous && !fields.has('pictureFillPlacement')
     ? cloneOoxmlNode(previous) : preparePptxPictureFill(context, previous, fill, asset, relationships);
@@ -72,7 +72,7 @@ export function preparePptxPictureFill(context: SlideEditContext, previous: Retu
   fill: PictureFillProjection, asset: PictureFillAsset | undefined, relationships: ImageRelationship[]) {
   const { entries } = context;
   const { profile } = context.inspection;
-  let picture;
+  let picture: OoxmlXmlElement;
 
   if (asset) {
     const part = fill.partPath;

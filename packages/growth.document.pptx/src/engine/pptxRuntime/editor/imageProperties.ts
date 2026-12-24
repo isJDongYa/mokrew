@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { cropDrawingFrame, localDrawingBounds, validatedDrawingCrop } from './drawingFrame.js';
 import { normalizePictureFillPlacement } from '../ast/pictureFills.js';
@@ -33,7 +34,7 @@ export function editPptxAstImageProperties(ast: PresentationSnapshot, command: P
 
   if (command.kind === 'presentation.setImageFillMode') {
     if (command.fillMode === 'stretch' && command.tile !== undefined) throw new TypeError('PPTX stretch cannot use tile settings');
-    if (command.tile !== undefined && (!command.tile || typeof command.tile!=='object' || Array.isArray(command.tile))) {
+    if (command.tile !== undefined && (!command.tile || typeof command.tile!=='object' || isList(command.tile))) {
       throw new TypeError('PPTX tile settings must be an object');
     }
     const before = {fillMode:image.fillMode,tile:image.tile};
@@ -50,7 +51,7 @@ export function editPptxAstImageProperties(ast: PresentationSnapshot, command: P
   const previous = image[property];
   const changedValue = JSON.stringify(previous) !== JSON.stringify(value);
   const unlockedFrame = !image.locks?.noMove && !image.locks?.noResize;
-  let frame;
+  let frame: PresentationDrawing['bounds'] | undefined;
   if (property === 'crop' && command.frame !== undefined) {
     if (!unlockedFrame) throw new Error(`PPTX crop frame is locked for shape ${image.id}`);
     frame = localDrawingBounds(image, command.frame);

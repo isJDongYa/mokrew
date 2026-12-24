@@ -1,7 +1,7 @@
 import { motionAxes, parseMotionPath } from './slide-motion-coordinates.js';
 import { animateCounter,effectFrames,emphasize,revealEffect } from './slide-effect-frames.js';
 import { pptxEffectPlayback, pptxEffectPreset, pptxEffectTimeline, pptxEffectDuration, pptxLetterUnits } from '@mokrew/pptx-shared/pptx-timeline';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { transitionStart } from './slide-transition-player.js';
 import { mountSlideMediaPlayback, observeSlideMediaBookmark } from './office-slide-media.js';
@@ -167,7 +167,7 @@ async function playBookmarkPreview(frame: HTMLElement, shape: Fields, cues: Book
     const { media, src } = await prepareMedia(shape, lifetime);
     lifetime.throwIfAborted();
     const trim = object(shape.mediaTrim);
-    const startMs = Math.max(numeric(trim.startMs), sequence ? 0 : cues[0]!.timeMs - 750);
+    const startMs = Math.max(numeric(trim.startMs), sequence ? 0 : itemAt(cues, 0).timeMs - 750);
     const ordinaryPlayer = frame.querySelector<HTMLMediaElement>(':scope > video, :scope > audio');
     const resume = ordinaryPlayer && !ordinaryPlayer.paused;
     if (resume) ordinaryPlayer.pause();
@@ -270,7 +270,7 @@ export async function previewSlideAnimations(surface: HTMLElement, effects: Fiel
     }
   }
   await Promise.all(ordinary.map((effect, index) => {
-    const item = timing[index]!;
+    const item = itemAt(timing, index);
     const start = sequence ? (groups.get(item.branch) ?? 0) + item.start : 0;
     return play(effect, start, sequence ? 'sequence' : 'preview');
   }));
@@ -334,10 +334,10 @@ function motionFrames(surface: HTMLElement, node: HTMLElement, effect: Fields): 
     if(points.length>1 && points.length<=2048 && points.every(p=>Number.isFinite(p.x) && Number.isFinite(p.y))) {
       let total=0;
       const progress=points.map((p,i)=>{
-        if(i && !p.move)total+=Math.hypot(p.x-points[i-1]!.x,p.y-points[i-1]!.y);
+        if(i && !p.move)total+=Math.hypot(p.x-itemAt(points, i-1).x,p.y-itemAt(points, i-1).y);
         return total;
       });
-      if(total>0)return points.map((p,i)=>({translate:translate(p),offset:progress[i]!/total}));
+      if(total>0)return points.map((p,i)=>({translate:translate(p),offset:itemAt(progress, i)/total}));
     }
   }
   // Preserve every turn of the authored polyline. Sampling only a fixed
@@ -346,15 +346,15 @@ function motionFrames(surface: HTMLElement, node: HTMLElement, effect: Fields): 
     const coords=rawPath.replace(/\s*Z$/iu,'').split(/[ML]/iu).slice(1).map(part=>part.trim().split(/\s+/u).map(Number));
     if(coords.length>1 && coords.length<=2048 && coords.every(pair=>pair.length===2&&pair.every(Number.isFinite))) {
       const points=coords.map(([x,y])=>({x:x!*rect.width,y:y!*rect.height}));
-      if(/Z$/iu.test(rawPath))points.push(points[0]!);
-      const distances=points.map((point,i)=>i?Math.hypot(point.x-points[i-1]!.x,point.y-points[i-1]!.y):0);
+      if(/Z$/iu.test(rawPath))points.push(itemAt(points, 0));
+      const distances=points.map((point,i)=>i?Math.hypot(point.x-itemAt(points, i-1).x,point.y-itemAt(points, i-1).y):0);
       const total=distances.reduce((sum,step)=>sum+step,0);
       if(!(total>0))return [];
       const frames:Keyframe[]=[];
       let progress=0;
       for(const [i,to] of points.entries()) {
         const from=points[i-1]??to;
-        const step=distances[i]!;
+        const step=itemAt(distances, i);
         const count=i?Math.ceil(30*step/total):1;
         for(let j=1;j<=count;j++) {
           const f=j/count;

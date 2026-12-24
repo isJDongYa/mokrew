@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type {
   WordAstContext, WordAstView, WordDocumentEditCommand, WordMoveRange, WordPartChanges, WordSettingsPart,
   WordTextRunEdit,
@@ -73,7 +74,7 @@ function resolveWordRevision(context: WordAstView, revisionId: string, resolutio
     let matches = 0;
     const resolveChildren = (parent: OoxmlXmlParent, ancestors: OoxmlXmlParent[] = []) => {
         for (let index = 0; index < parent.children.length; index += 1) {
-            const child = parent.children[index]!;
+            const child = itemAt(parent.children, index);
             if (child.kind !== 'element')
                 continue;
             const revisionKind = wordRevisionContainerKind(child);
@@ -179,7 +180,7 @@ function resolveWordTableStructureRevision(context: WordAstView, revisionId: str
     const kinds = new Set(matches.map(({ kind }) => kind));
     if (kinds.size !== 1)
         throw new Error(`DOCX structure revision ${revisionId} mixes incompatible operations`);
-    const kind = matches[0]!.kind;
+    const kind = itemAt(matches, 0).kind;
     const removesStructure = resolution === 'accept'
         ? kind === 'row-delete' || kind === 'cell-delete'
         : kind === 'row-insert' || kind === 'cell-insert';
@@ -200,7 +201,7 @@ function resolveWordTableStructureRevision(context: WordAstView, revisionId: str
         }
         return true;
     }
-    const firstCell = matches[0]!.owner;
+    const firstCell = itemAt(matches, 0).owner;
     const firstRow = tableMemberOwner(context.root, firstCell);
     const table = firstRow && tableMemberOwner(context.root, firstRow);
     if (!firstRow || !isWord(firstRow, 'tr') || !table || !isWord(table, 'tbl')) {
@@ -245,7 +246,7 @@ function unwrapWordMoveRange(context: WordAstView, parent: OoxmlXmlParent, start
 
 function unwrapWordMoveRevisions(context: WordAstView, parent: OoxmlXmlParent, revisionIds: ReadonlySet<string>): void {
     for (let index = 0; index < parent.children.length; index += 1) {
-        const child = parent.children[index]!;
+        const child = itemAt(parent.children, index);
         if (child.kind !== 'element')
             continue;
         const isMove = wordNamespaces.has(child.name.namespaceUri)
@@ -274,7 +275,7 @@ function retainedWordMoveChildren(context: WordAstView, member: OoxmlXmlElement 
 function resolveWordCrossParagraphMove(context: WordAstView, range: WordMoveRange, removesRange: boolean) {
     removeNode(context.root, range.start);
     removeNode(context.root, range.end);
-    for (const { node } of [...range.members!].reverse()) {
+    for (const { node } of [...range.members].reverse()) {
         const parent = findParent(context.root, node);
         if (!parent) continue;
         if (removesRange && isWord(parent, 'rPr')) {
@@ -359,7 +360,7 @@ function wordTrackChangesEnabled(parts: WordPartChanges, documentPartPath: strin
     // Forced recording is independent of the user's ordinary tracking preference.
     const protection = root && directWordChild(root, 'documentProtection');
     if (protection && getOoxmlAttribute(protection, protection.name.namespaceUri, 'edit') === 'trackedChanges'
-        && ['true','1','on'].includes(getOoxmlAttribute(protection, protection.name.namespaceUri, 'enforcement')?.toLowerCase()!)) return true;
+        && ['true','1','on'].includes(getOoxmlAttribute(protection, protection.name.namespaceUri, 'enforcement')?.toLowerCase() ?? '')) return true;
     const tracking = root && directWordChild(root, 'trackRevisions');
     if (!tracking)
         return false;
@@ -394,7 +395,7 @@ function setWordDocumentProtection(documentPartPath: string, context: WordAstCon
         writeWordSettingsPart(context, settings);
         return;
     }
-    if (!protection || typeof protection !== 'object' || Array.isArray(protection))
+    if (!protection || typeof protection !== 'object' || isList(protection))
         throw new TypeError('DOCX document protection must be an object or null');
     const editModes = new Set(['comments', 'forms', 'none', 'readOnly', 'trackedChanges']);
     if (!editModes.has(protection.edit))
@@ -574,7 +575,7 @@ function structuralWordNodeId(kind: 'table' | 'row' | 'cell', element: OoxmlXmlE
 
 function tableMemberOwner(root: OoxmlXmlElement, node: OoxmlXmlElement) {
     let owner = findParent(root, node);
-    while (owner && ['customXml', 'sdt', 'sdtContent'].some(kind => isWord(owner!, kind))) {
+    while (owner && wordNamespaces.has(owner.name.namespaceUri) && ['customXml', 'sdt', 'sdtContent'].includes(owner.name.localName)) {
         owner = findParent(root, owner);
     }
     return owner;
@@ -802,10 +803,10 @@ function ensureStableParagraphIdentifiers(context: WordAstView) {
     // paragraph references and leave unselected MC branches untouched.
     for (const row of findOoxmlElements(context.document, context.wordNamespace, 'tr')) {
         if (!active.has(row)) continue;
-        const current = getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'paraId')?.toUpperCase()!;
+        const current = getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'paraId')?.toUpperCase();
         const text = getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'textId');
         if (current === undefined && text === undefined) continue;
-        if (!nativeWordIdentifier(current) || seen.has(current)) {
+        if (!current || !nativeWordIdentifier(current) || seen.has(current)) {
             const id: string = nextDocumentIdentifierBytes(4).toString('hex').toUpperCase();
             setNativeParagraphId(row, id, [context.root,context.body]);
             seen.add(id);
@@ -818,8 +819,8 @@ function ensureStableParagraphIdentifiers(context: WordAstView) {
 function ensureStableContextStructuralIdentifiers(context: WordAstView, active = activeWordElements(context)): void {
     ensureIgnorableNamespace(context.root, 'mkid', OOXML_NAMESPACE.mokrewWordIdentifiers);
     const seen = new Set<string>();
-    for (const [localName, kind] of [['tbl', 'table'], ['tr', 'row'], ['tc', 'cell']]) {
-        for (const [index, element] of findOoxmlElements(context.document, context.wordNamespace, localName!).entries()) {
+    for (const [localName, kind] of [['tbl', 'table'], ['tr', 'row'], ['tc', 'cell']] as const) {
+        for (const [index, element] of findOoxmlElements(context.document, context.wordNamespace, localName).entries()) {
             if (!active.has(element)) continue;
             const current = getOoxmlAttribute(element, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id');
             const key = current ? `${kind}:${current.toLowerCase()}` : '';
@@ -880,7 +881,7 @@ function trackedAnchors(paragraph: OoxmlXmlElement, oldNodes: Iterable<OoxmlXmlN
 // Split the source before wrapping deleted text. Splitting a finished
 // w:del or w:ins would duplicate its revision ID and swallow inner anchors.
 function anchoredSegments(context: WordAstContext, nodes: OoxmlXmlNode[], markers: ReturnType<typeof trackedAnchors>, start: number, wrap = (segment: OoxmlXmlNode[]) => segment) {
-    const result = [];
+    const result: OoxmlXmlElement['children'][number][] = [];
     for (const {offset,node} of markers) {
         const split = splitWordChildrenAtOffset(context, nodes, offset - start);
         result.push(...wrap(split.before),node);

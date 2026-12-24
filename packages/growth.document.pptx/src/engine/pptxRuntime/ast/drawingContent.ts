@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { DrawingExtension, DrawingNode as Node } from './drawingExtensions.js';
@@ -28,7 +29,7 @@ function alternate(wrapper:Node,namespace:string,backup:string) {
   const choice=one(wrapper,mc,'Choice'),failure=one(wrapper,mc,'Fallback');
   const replacement=one(failure,namespace,backup);
   if (!choice||!failure||!replacement||children(wrapper).length!==2||children(choice).length!==1||children(failure).length!==1) return;
-  const selected=children(choice)[0]!;
+  const selected=itemAt(children(choice), 0);
   const required=(attr(choice,'Requires')??'').trim().split(/\s+/u);
   if (!required.length||!required[0]) return;
   return {selected,replacement,required};
@@ -127,7 +128,7 @@ export function actionSummary(site:Site,root:Node) {
   if(root.name.localName!=='actions'||root.name.namespaceUri!==actionNs||!attr(root,'lengthUnit')||!attr(root,'timeUnit'))return;
   const direct=children(root,actionNs,'action');
   return Object.freeze({summary:summarize(root,site.summary.host,{...site.summary.attributes,...attrs(root,['lengthUnit','timeUnit']),
-    ...(direct.length===1?attrs(direct[0]!,['type','startTime']):{})})});
+    ...(direct.length===1?attrs(itemAt(direct, 0),['type','startTime']):{})})});
 }
 
 export function drawingParts<T extends DrawingExtension>(sites:Site[],prior:readonly T[]|undefined,partPath?:string,syntax?:Node) {

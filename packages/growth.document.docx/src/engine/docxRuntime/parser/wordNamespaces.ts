@@ -56,8 +56,8 @@ export function wordNamespaceAudit() {
   function finish(documentFamily: Family, links: ReadonlyMap<string,readonly Relationship[]> | undefined,
     diagnostics: Array<Record<string,unknown>>) {
     for (const [part,names] of hits) for (const [namespace,name] of names) {
-      const role = roles.get(namespace)!;
-      if (role.family===documentFamily) continue;
+      const role = roles.get(namespace);
+      if (!role || role.family===documentFamily) continue;
       const code=role.kind+'-family-mismatch';
       if (!diagnostics.some(d=>d.code===code && d.part===part && d.namespace===namespace))
         diagnostics.push({code,part,name:name.localName,namespace,documentFamily});

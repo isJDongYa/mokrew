@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -242,7 +243,7 @@ export function openPictureAdjustment(app: Workbench, mode: AdjustmentMode, slid
         const result = await actions.preview(range.pictures()[page.selectedIndex]!,adjustment);
         if (next !== generation) return;
         const url = 'data:image/png;base64,' + result.base64;
-        photo.alt = page.selectedOptions[0]!.text;
+        photo.alt = itemAt(page.selectedOptions, 0).text;
         photo.src = url;
         await photo.decode();
         if (next !== generation) return;

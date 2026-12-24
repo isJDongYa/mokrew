@@ -57,7 +57,7 @@ import type { Caption } from '@mokrew/workbench/ui/values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import { toolOwnerArgs } from '@mokrew/workbench/workbench';
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 
 import { wordViewControls, type WordLayout } from './word-view-controls.js';
 type WindowActions = Parameters<typeof createWordWindowCommands>[2];
@@ -678,7 +678,7 @@ export function createWordEditor(shell: WordEditorHost) {
       documentRoot.querySelector<HTMLElement>('[data-paragraph="'+CSS.escape(first)+'"]')?.scrollIntoView({block:'center'});
     };
     if (!tables.length) { app.alert(local(['请先在引用页插入目录。','Insert a table of contents on the References tab.']));return }
-    if (tables.length===1) {visit(tables[0]!);return}
+    if (tables.length===1) {visit(itemAt(tables, 0));return}
     app.popups.menu(anchor,tables.map((table,i)=>({label:local(['目录 ','Contents '])+(i+1)+' · '+text(table.instruction),run:()=>visit(table)})));
   });
   wordWindowCommands = createWordWindowCommands(wordSession, wordEditing, {

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   OfficePackage, OfficeWordChartAxis, OfficeWordChartContent,
   OfficeWordChartPlot, OfficeWordChartPlotType, OfficeWordChartSeries,
@@ -55,9 +56,10 @@ const CHARTEX_PLOTS = new Map<string, OfficeWordChartPlotType>([
     ['waterfall', 'waterfall'],
 ]);
 export function parseWordChartContent(pkg: OfficePackage, partPath: string, palette: Record<string, string> = {}): (OfficeWordChartContent & {options?:ReturnType<typeof wordChartOptions>; drawingOptions?: ReturnType<typeof chartDrawingOptions>}) | undefined {
-    if (!pkg.hasPart(partPath))
+    if (!pkg.hasPart(partPath) || !pkg.readXmlPart)
         return undefined;
-    const root = firstElement(pkg.readXmlPart!(partPath).tree);
+    const root = firstElement(pkg.readXmlPart(partPath).tree);
+    if (!root) return undefined;
     if (root?.name.namespaceUri === 'http://schemas.microsoft.com/office/drawing/2014/chartex') {
         return parseChartExContent(root);
     }
@@ -76,7 +78,7 @@ export function parseWordChartContent(pkg: OfficePackage, partPath: string, pale
         else {
             userShapes.partPath=part;
             try {
-                const source = pkg.readXmlPart!(part).tree;
+                const source = pkg.readXmlPart(part).tree;
                 userShapes.members=chartDrawingMembers(firstElement(source) as Parameters<typeof chartDrawingMembers>[0],root.name.namespaceUri,id=>{
                     const references=pkg.relationshipsBySource ? pkg.relationshipsBySource.get(part) ?? []
                         : [...parseRelationships(pkg,part).values()].map(rel=>({...rel,resolvedTarget:rel.target}));
@@ -84,8 +86,8 @@ export function parseWordChartContent(pkg: OfficePackage, partPath: string, pale
                     const link=matches[0],target=link?.resolvedTarget;
                     const rel=root.name.namespaceUri===OOXML_NAMESPACE.strictChart?OOXML_NAMESPACE.strictRelationshipAttributes:OOXML_NAMESPACE.relationshipAttributes;
                     if (matches.length!==1 || !link || link.targetMode==='External' || link.type!==rel+'/customXml' ||
-                        !target || !pkg.hasPart(target) || pkg.partTypes?.get(target)!=='application/inkml+xml') return;
-                    const model=parseInkMl(pkg.readXmlPart!(target).tree,target);
+                        !target || !pkg.readXmlPart || !pkg.hasPart(target) || pkg.partTypes?.get(target)!=='application/inkml+xml') return;
+                    const model=parseInkMl(pkg.readXmlPart(target).tree,target);
                     if (model?.traces.length) return model;
                 });
             } catch { userShapes.issue='chart-drawing-structure' }
@@ -94,14 +96,14 @@ export function parseWordChartContent(pkg: OfficePackage, partPath: string, pale
     const drawingOptions=chartDrawingOptions(root as Parameters<typeof chartDrawingOptions>[0]);
     const overrides=relationships.filter((r)=>r.type?.endsWith('/themeOverride'));
     if(overrides.length===1){
-        const strict=root!.name.namespaceUri===OOXML_NAMESPACE.strictChart;
+        const strict=root.name.namespaceUri===OOXML_NAMESPACE.strictChart;
         const ns=strict?OOXML_NAMESPACE.strictDrawingml:OOXML_NAMESPACE.drawingml;
         const rel=strict?OOXML_NAMESPACE.strictRelationshipAttributes:OOXML_NAMESPACE.relationshipAttributes;
-        const target=overrides[0]!;
+        const target=itemAt(overrides, 0);
         if(target.targetMode!=='External' && target.type===rel+'/themeOverride'
             && target.resolvedTarget && pkg.hasPart(target.resolvedTarget)) {
             try {
-                const document=pkg.readXmlPart!(target.resolvedTarget).tree;
+                const document=pkg.readXmlPart(target.resolvedTarget).tree;
                 const host=firstElement(document);
                 if(host?.name.localName==='themeOverride' && host.name.namespaceUri===ns){
                     palette = chartTheme(host as Parameters<typeof chartTheme>[0], palette);
@@ -133,7 +135,7 @@ export function parseWordChartContent(pkg: OfficePackage, partPath: string, pale
     // Keep the cycle separate from dPt overrides, including gaps in sparse caches.
     const vary = varyChartPoints(plots);
     const slots = plots.reduce((count,plot) => Math.max(count, vary || plot.type === 'pie'
-        ? plot.series[0]?.valuePointCount ?? plot.series[0]?.values!.length ?? 0 : plot.series.length), 0);
+        ? plot.series[0]?.valuePointCount ?? plot.series[0]?.values?.length ?? 0 : plot.series.length), 0);
     const styles = readWordChartStyle(pkg as Parameters<typeof readWordChartStyle>[0], relationships, palette, slots);
     const cycle = 'colorStyle' in styles ? styles.colorStyle?.cycle : undefined;
     const pointPalette = vary && (cycle?.length ? cycle : Array.from({ length: 6 }, (_, index) => {
@@ -241,10 +243,10 @@ function parseChartExDimension(element: OoxmlXmlElement, numeric: boolean): Char
         const slots=new Map<number,string|number>();
         for (const point of childElements(level,'pt')) {
             const index=integerAttribute(point,'idx'), text=textValue(point);
-            if (!Number.isInteger(index) || index!<0 || index!>0xffffffff ||
+            if (index === undefined || !Number.isInteger(index) || index<0 || index>0xffffffff ||
                 numeric && (!text?.trim() || !Number.isFinite(Number(text)))) continue;
-            slots.set(index!,numeric ? Number(text) : text);
-            count=Math.max(count,index!+1);
+            slots.set(index,numeric ? Number(text) : text);
+            count=Math.max(count,index+1);
         }
         return [...slots].sort(([a],[b])=>a-b).map(([index,value])=>({index,value}));
     });
@@ -295,8 +297,8 @@ function parseChartExSeries(element: OoxmlXmlElement, index: number, dataById: R
         ...(data?.x?.formula ? { xFormula: data.x.formula } : {}),
         ...(data?.y?.formula ? { yFormula: data.y.formula } : {}),
         ...(data?.size?.formula ? { bubbleSizeFormula: data.size.formula } : {}),
-        categories:categoryIndexes.map(i=>labels.get(i)!.join(' / ')),
-        ...(categories.length ? {categoryLevels:categories,...sparse('category',categoryIndexes,data!.category!.count)} : {}),
+        categories:categoryIndexes.map(i=>(labels.get(i) ?? []).join(' / ')),
+        ...(categories.length && data?.category ? {categoryLevels:categories,...sparse('category',categoryIndexes,data.category.count)} : {}),
         ...numeric('values','value',data?.value),
         ...(data?.x ? numeric('xValues','x',data.x) : {}),
         ...(data?.y ? numeric('yValues','y',data.y) : {}),
@@ -438,7 +440,7 @@ function chartLabels(host: OoxmlXmlElement) {
         const data: {hidden?: boolean; showValue?:boolean; showCategory?:boolean; showSeries?:boolean; position?:string; separator?:string} = {};
         for (const [field, key] of [['hidden','delete'], ['showValue','showVal'], ['showCategory','showCatName'], ['showSeries','showSerName']] as const) {
             const flag = booleanValue(child(node, key));
-            if (flag !== undefined) data[field!] = flag;
+            if (flag !== undefined) data[field] = flag;
         }
         const position = valueOf(child(node, 'dLblPos'));
         if (position) data.position = position;
@@ -447,11 +449,11 @@ function chartLabels(host: OoxmlXmlElement) {
         return data;
     };
     const dataLabels = settings(labels);
-    const points = [];
+    const points: ({ index: number; textSource?: {value: string} } & ReturnType<typeof settings>)[] = [];
     for (const item of childElements(labels, 'dLbl')) {
         if (item.name.namespaceUri !== host.name.namespaceUri) continue;
         const index = numberValue(child(item, 'idx'));
-        if (!Number.isSafeInteger(index) || index! < 0) continue;
+        if (index === undefined || !Number.isSafeInteger(index) || index < 0) continue;
         const source = child(item, 'tx');
         const value = drawingText(child(source, 'rich')) || textValue(child(child(child(source, 'strRef'), 'strCache'), 'pt'));
         points.push({ index, ...settings(item), ...(value ? { textSource: { value } } : {}) });
@@ -488,7 +490,7 @@ function parseChartPlot(element: OoxmlXmlElement, palette: Record<string, string
         ...chartLabels(element),
         axisIds: childElements(element, 'axId').map((axis) => valueOf(axis)).filter(isString),
         series: childElements(element, 'ser').filter(ser=>ser.name.namespaceUri===element.name.namespaceUri).map(ser => parseChartSeries(ser, palette)),
-        ...(filtered.length ? { filteredSeries:filtered.map(({node})=>parseChartSeries(node!, palette)) } : {}),
+        ...(filtered.length ? { filteredSeries:filtered.map(({node})=>parseChartSeries(node, palette)) } : {}),
     };
 }
 function parseChartSeries(element: OoxmlXmlElement, palette: Record<string, string>): OfficeWordChartSeries {
@@ -501,7 +503,7 @@ function parseChartSeries(element: OoxmlXmlElement, palette: Record<string, stri
         if (point.name.namespaceUri !== element.name.namespaceUri) continue;
         const index = integerValue(child(point, 'idx'));
         const color = paint(child(point, 'spPr') as Parameters<typeof paint>[0], palette);
-        if (Number.isSafeInteger(index) && index! >= 0 && color) pointColors[index!] = color;
+        if (index !== undefined && Number.isSafeInteger(index) && index >= 0 && color) pointColors[index] = color;
     }
     const nameSource = firstChild(element, 'tx');
     const categorySource = firstChild(element, 'cat');
@@ -654,7 +656,7 @@ function referenceData(element: OoxmlXmlElement | undefined, kind: 'category' | 
     const values: (number | string)[] = [], positions: number[] = [];
     for (const [i, raw] of rawValues.entries()) {
         if (numeric && (!raw.trim() || !Number.isFinite(Number(raw)))) continue;
-        positions.push(indexes[i]!);
+        positions.push(itemAt(indexes, i));
         values.push(numeric ? Number(raw) : raw);
     }
     const count = Math.max(integerValue(firstChild(cache, 'ptCount')) ?? 0, (positions.at(-1) ?? -1) + 1);

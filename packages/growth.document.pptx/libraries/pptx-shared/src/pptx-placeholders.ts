@@ -1,3 +1,4 @@
+import { object as model } from '@mokrew/contracts/field-values';
 export type PptxPlaceholderContent = 'table' | 'chart' | 'diagram' | 'picture' | 'video' | 'audio';
 
 type Fields = Readonly<Record<string, unknown>>;
@@ -7,9 +8,6 @@ const contentByType = new Map<string, readonly PptxPlaceholderContent[]>([
   ['obj', allContent], ['tbl', ['table']], ['chart', ['chart']], ['dgm', ['diagram']], ['pic', ['picture']], ['clipArt', ['picture']], ['media', media],
 ]);
 
-function model(value: unknown): Fields {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
-}
 function items(value: unknown): readonly unknown[] { return Array.isArray(value) ? value : [] }
 
 export function pptxPlaceholderContent(shape: Fields): readonly PptxPlaceholderContent[] {

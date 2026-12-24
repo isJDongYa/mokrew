@@ -1,5 +1,5 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { slideShapeBounds, suppressSlideGestureClick } from './slide-canvas-controls.js';
@@ -121,7 +121,7 @@ export function mountSlideTableResize(app: Workbench, node: HTMLElement, table: 
   function boundary(axis: Axis, index: number, start: number, end: number): void {
     const column = axis === 'column';
     const tracks = column ? widths : heights;
-    const leading = tracks[index]!, following = tracks[index + 1]!;
+    const leading = itemAt(tracks, index), following = itemAt(tracks, index + 1);
     if (leading <= 0 || following <= 0) return;
     const fixedFrame = column || Boolean(locks.noMove || locks.noChangeAspect);
     const handle = element('button', 'office-slide-table-edge');
@@ -206,7 +206,7 @@ export function mountSlideTableResize(app: Workbench, node: HTMLElement, table: 
         frame(() => {
           const next = draft(move);
           paint(next);
-          const value = points.format(next.changed[index]! / emuPerPoint) + ' pt';
+          const value = points.format(itemAt(next.changed, index) / emuPerPoint) + ' pt';
           const label = officeLabel(app, column
             ? [`第 ${index + 1} 列宽 ${value}`, `Column ${index + 1} width ${value}`]
             : [`第 ${index + 1} 行高 ${value}`, `Row ${index + 1} height ${value}`]);
@@ -251,7 +251,7 @@ export function mountSlideTableResize(app: Workbench, node: HTMLElement, table: 
     const forward = inverse.inverse();
     const cursor = (dx: number, dy: number) => {
       const direction = (Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) + 4) % 4;
-      return ['col-resize', 'nwse-resize', 'row-resize', 'nesw-resize'][direction]!;
+      return itemAt(['col-resize', 'nwse-resize', 'row-resize', 'nesw-resize'], direction);
     };
     const columnCursor = cursor(forward.a, forward.b);
     const rowCursor = cursor(forward.c, forward.d);

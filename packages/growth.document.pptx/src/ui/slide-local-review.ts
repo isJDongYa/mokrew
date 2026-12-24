@@ -1,5 +1,5 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { slideTargets } from './slide-canvas-controls.js';
@@ -17,7 +17,7 @@ function contents(page: Fields | undefined) {
   const objects = new Map<string, { name: string; text: string }>();
   for (const { shape } of slideTargets(records(page?.elements))) {
     const table = records(shape.rows).map(row => records(row.cells).map(cell => stringValue(cell.text)).join(' · ')).join('\n');
-    const series = records(shape.series).map(s => [s.name, ...(Array.isArray(s.values) ? s.values : [])].join(' · ')).join('\n');
+    const series = records(shape.series).map(s => [s.name, ...(isList(s.values) ? s.values : [])].join(' · ')).join('\n');
     const text = [shape.text, shape.title, table, series].map(stringValue).filter(Boolean).join('\n');
     if (text) objects.set(stringValue(shape.id), { name: stringValue(shape.name || shape.id), text });
   }

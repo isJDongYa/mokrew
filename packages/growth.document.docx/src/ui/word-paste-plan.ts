@@ -1,5 +1,5 @@
 import { wordTextControlEdit } from './word-control-design.js';
-import { records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeClipboardData, OfficePasteMode } from '@mokrew/document/ui/office-clipboard';
 import type { SelectedWordRange, WordClipboardStyle } from '@mokrew/docx-shared/clipboard-paste';
 import type { WordPageStory } from './word-page-story.js';
@@ -37,7 +37,7 @@ export function createWordPastePlan(source: OfficeClipboardData, selected: WordP
     if (local) edits = edits.filter(edit => edit.kind === 'word.createStyle' || edit.kind === 'word.editTextSelection');
     if (!edits.length) return;
     const mutation = edits.find(edit => edit.kind === 'word.editTextSelection');
-    const inserted = mutation && (Array.isArray(mutation.runs)
+    const inserted = mutation && (isList(mutation.runs)
       ? list(mutation.runs).map(run => text(run.text)).join('') : text(mutation.text));
     const breaks = edits.filter(edit => edit.kind === 'word.splitAtSelection');
     const tailId = text(breaks.at(-1)?.newParagraphId) || paragraphId;
@@ -53,7 +53,7 @@ export function createWordPastePlan(source: OfficeClipboardData, selected: WordP
       }
     }
     const commands = [...(selected.joins ?? []), ...edits];
-    const native = commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands };
+    const native = commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands };
     return {
       native, caret: mutation && { paragraphId: tailId, offset: end },
       options: Boolean(source.html && inserted && !source.images?.length)

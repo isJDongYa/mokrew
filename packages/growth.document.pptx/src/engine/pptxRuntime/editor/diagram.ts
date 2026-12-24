@@ -90,7 +90,7 @@ export function editPptxDiagramAst(ast: PresentationSnapshot, slide: Presentatio
         if (typeof text !== 'string') throw new TypeError('PPTX diagram text must be a string');
         const blank = command.emptyNode === true && text === '';
         const previous = blank && new Set(modelRecords(data).map(item => item.id));
-        editProcess(() => insertProcessNode(data, drawing!, blank ? '[Text]' : text,
+        editProcess(() => insertProcessNode(data, drawing, blank ? '[Text]' : text,
           { id: nodeId, before: command.position === 'before' }));
         if (previous) {
           const records = modelRecords(data);
@@ -224,7 +224,7 @@ function projectionContext(ast: PresentationSnapshot, slide: PresentationSlide, 
   return {
     entries, relationshipMap: new Map(relationships.map(item => [item.id, item])),
     packageModel: { relationshipSets: ast.source.relationshipSets,
-      contentTypes: { ...ast.source.contentTypes, overrides, overrideKeys: new Map() } },
+      contentTypes: { ...ast.source.contentTypes, overrides, overrideKeys: new Map<string,string>() } },
     addResource: (part: string) => part, theme: slide.theme,
   };
 }

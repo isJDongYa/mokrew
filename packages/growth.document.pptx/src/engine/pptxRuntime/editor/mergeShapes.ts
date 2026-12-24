@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { pictureDevice } from '../pictureDevice.js';
 import type { Path2D as NativePath } from '@napi-rs/canvas';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -69,15 +70,15 @@ function skiaDrawingContours(svg: string): Contour[] {
   let end = [0,0];
   const result: Contour[] = [];
   for (let offset = 0; offset < tokens.length;) {
-    const token = tokens[offset]!;
+    const token = itemAt(tokens, offset);
     if (Object.hasOwn(arity,token)) { step = token as Step; offset++ }
     if (!step || result.length === 0 && step !== 'M') throw new Error('Native combined path has an unsupported command');
     const count = arity[step];
     let values = tokens.slice(offset,offset+count).map(Number);
     if (values.length !== count || values.some(value => !Number.isFinite(value))) throw new Error('Malformed native combined path');
     offset += count;
-    if (step === 'H') values = [values[0]!,end[1]!];
-    if (step === 'V') values = [end[0]!,values[0]!];
+    if (step === 'H') values = [itemAt(values, 0),itemAt(end, 1)];
+    if (step === 'V') values = [itemAt(end, 0),itemAt(values, 0)];
     result.push({ kind:types[step],values });
     end = step === 'Z' ? origin : values.slice(-2);
     if (step === 'M') { origin = end; step = 'L' }
@@ -96,8 +97,8 @@ function geometryDefinition(bounds: PptxShapeMergeBounds, contours: Contour[]): 
         const points: { x: string; y: string }[] = [];
         for (let index = 0; index < values.length; index += 2) {
           points.push(Object.freeze({
-            x: String(Math.round(values[index]! * emuPerPoint) - bounds.x),
-            y: String(Math.round(values[index + 1]! * emuPerPoint) - bounds.y),
+            x: String(Math.round(itemAt(values, index) * emuPerPoint) - bounds.x),
+            y: String(Math.round(itemAt(values, index + 1) * emuPerPoint) - bounds.y),
           }));
         }
         Object.freeze(points);
@@ -107,7 +108,7 @@ function geometryDefinition(bounds: PptxShapeMergeBounds, contours: Contour[]): 
   };
   for (const list of [geometry.adjustments, geometry.guides, geometry.handles, geometry.connections, geometry.paths]) Object.freeze(list);
   Object.freeze(geometry.textRectangle);
-  Object.freeze(geometry.paths[0]!.commands);
+  Object.freeze(itemAt(geometry.paths, 0).commands);
   Object.freeze(geometry.paths[0]);
   return Object.freeze(geometry);
 }
@@ -149,7 +150,7 @@ function replaceShape(elements: readonly Shape[], shapeId: string, changes: Part
 
 function planPptxShapeMerge(ast: Parameters<typeof deletePptxAstShape>[0], command: PptxShapeMergeCommand) {
   const ids = command.shapeIds;
-  if (!Array.isArray(ids) || ids.length < 2 || new Set(ids).size !== ids.length
+  if (!isList(ids) || ids.length < 2 || new Set(ids).size !== ids.length
     || !['union', 'intersect', 'subtract', 'combine', 'fragment'].includes(command.operation)) throw new TypeError('Invalid shape merge operation');
   const slide = ast.presentation.slides.find((item: { id: string }) => item.id === command.slideId);
   if (!slide) throw new Error('PPTX slide was not found');
@@ -158,7 +159,7 @@ function planPptxShapeMerge(ast: Parameters<typeof deletePptxAstShape>[0], comma
     if (!entry) throw new Error('PPTX shape was not found: ' + id);
     return entry;
   });
-  const first = located[0]!;
+  const first = itemAt(located, 0);
   if (located.some(({ shape, parentId }) => shape.type !== 'shape' || parentId !== first.parentId)) {
     throw new Error('Select ordinary shapes in the same slide layer or group');
   }
@@ -218,7 +219,10 @@ export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape
     kind: 'mergeShapeGeometry', slideId: slide.id, shapeId, sourceIds: Object.freeze([...ids]), bounds, geometry: source,
   });
   let next = Object.freeze({ ...ast, shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, writer]) });
-  const changes = [];
+  type Endpoints = Pick<import('../presentationTypes.js').PresentationDrawing,'startConnection' | 'endConnection'>;
+  const changes: (Readonly<{ kind: 'insert'; nodeId: string; parentNodeId: string | undefined; position: number;
+    copiedFromNodeId: string }> | Readonly<{ before: Endpoints; after: Endpoints; kind: string; nodeId: string;
+    property: string }> | Readonly<{ kind: string; nodeId: string; parentNodeId: string; position: number }>)[] = [];
   const changedNodeIds = new Set<string>();
   for (const shapeId of ids.slice(1)) {
     const result = deletePptxAstShape(next, { kind: 'presentation.deleteShape', slideId: slide.id, shapeId });

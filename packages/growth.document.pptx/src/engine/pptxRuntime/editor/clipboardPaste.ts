@@ -1,3 +1,5 @@
+import { itemAt } from '@mokrew/contracts/field-values';
+import type { OoxmlPackageRelationship } from '@mokrew/document/opc/ooxml/index';
 import type {
   PresentationDrawing, PresentationEdit, PresentationNamespaces, PresentationSlide,
   PresentationSnapshot,
@@ -23,7 +25,7 @@ import { copyNamespaces, directShapes, identityNodes, partTypes, partsComparison
 export function pastePptxAstShapes(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries, drawingFragment?: import('../parser/shapeClipboard.js').DrawingFragment) {
   const slideIndex = ast.presentation.slides.findIndex((item: PresentationSlide) => item.id === command.slideId);
   if (slideIndex < 0) throw new Error('PPTX slide was not found: ' + command.slideId);
-  const slide = ast.presentation.slides[slideIndex]!;
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   const data = decodePptxShapeClipboard(command.dataBase64, drawingFragment);
   const { source, manifest } = data;
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
@@ -203,7 +205,7 @@ export function prepareClipboardGraph(ast: PresentationSnapshot, slide: Presenta
     }
     const extension = path.extname(part);
     const stem = path.join(path.dirname(part), path.basename(part, extension)) + '-paste';
-    let target;
+    let target: string;
     do { target = stem + (++nextPart) + extension; }
     while (usedParts.has(partsComparisonKey(target)) || usedParts.has(partsComparisonKey(relationshipPart(target))));
     usedParts.add(partsComparisonKey(target));
@@ -245,10 +247,11 @@ export function prepareClipboardGraph(ast: PresentationSnapshot, slide: Presenta
     for (const relation of edit.pictures?.relationships ?? []) usedIds.add(relation.id);
   }
   const relationIds = new Map<string, string>();
-  const relationships = [];
+  const relationships: Readonly<{ id: string; type: string; target: string; targetMode: 'Internal' | 'External';
+    resolvedTarget: string; diagnostic?: string }>[] = [];
   let nextId = 0;
   for (const relation of incoming) {
-    let mapped;
+    let mapped: OoxmlPackageRelationship;
     if (isSlide(relation)) {
       const previous = relationTarget(relation);
       const target = previous === manifest.slidePart ? slide.partPath : previous;
@@ -256,7 +259,7 @@ export function prepareClipboardGraph(ast: PresentationSnapshot, slide: Presenta
       mapped = { ...relation, target: relativeTarget(slide.partPath, target) + relation.resolvedTarget.slice(previous.length),
         resolvedTarget: target + relation.resolvedTarget.slice(previous.length) };
     } else mapped = dependency(relation, slide.partPath);
-    let id;
+    let id: string;
     do { id = 'rIdMokrewPaste' + rootId + '_' + (++nextId); } while (usedIds.has(id));
     usedIds.add(id);
     relationIds.set(relation.id, id);

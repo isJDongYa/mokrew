@@ -29,7 +29,7 @@ export function inspectPptxDataStores(entries: ReadonlyMap<string,Uint8Array>, m
         emit({part,code:'custom-xml-owner',xpath:'/*',detail:'Expected one data store owner for this properties part'});
       }
       seen.add(part);
-      let data;
+      let data: { itemId: string | undefined; schemas: string[] } | undefined;
       try { data = customXmlPropertyId(entries,part,ns.datastoreItem) }
       catch { /* Malformed XML is diagnosed by the part validator. */ }
       if (!data) {

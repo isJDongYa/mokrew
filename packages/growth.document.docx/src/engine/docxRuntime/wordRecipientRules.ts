@@ -1,3 +1,4 @@
+import type { OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import type { WordRecipientProblem, WordRecipientRule } from './ast/mailMerge.js';
 export type { WordRecipientProblem, WordRecipientRule } from './ast/mailMerge.js';
@@ -73,7 +74,7 @@ export function wordRecipientBinding(pkg: WordMergePartReader, settingsPart: str
           && (!pkg.hasPart || pkg.hasPart(other))) return { problem: 'ambiguous' };
     }
   }
-  let document;
+  let document: OoxmlXmlDocument | undefined;
   if (pkg.readXmlPart && pkg.hasPart) {
     if (!pkg.hasPart(path)) return { problem: 'invalid-target' };
     document = pkg.readXmlPart(path, maxWordRecipientRuleCharacters)?.tree;

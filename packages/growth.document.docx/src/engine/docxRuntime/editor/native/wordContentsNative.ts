@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlQualifiedName, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE, findOoxmlElements, getOoxmlAttribute, ooxmlName } from '@mokrew/document/opc/ooxml/index';
@@ -32,7 +33,7 @@ export function writeWordHeadingContents(context: WordAstContext, command: WordC
         getOoxmlAttribute(node, OOXML_NAMESPACE.word2010, 'paraId')?.toUpperCase()));
     ensureIgnorableNamespace(context.root, 'w14', OOXML_NAMESPACE.word2010);
     const idFor = () => {
-        let id;
+        let id: string;
         do { id = randomWordId(); } while (paragraphUids.has(id));
         paragraphUids.add(id);
         return id;
@@ -41,7 +42,7 @@ export function writeWordHeadingContents(context: WordAstContext, command: WordC
         const attached = source.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && isWord(node, 'bookmarkStart')
             && /^_toc[a-z0-9_]+$/iu.test(getOoxmlAttribute(node, context.wordNamespace, 'name') ?? ''));
         if (attached) return getOoxmlAttribute(attached, context.wordNamespace, 'name');
-        let name;
+        let name: string;
         do { name = '_Toc' + randomWordId(); } while (occupiedNames.has(name.toLowerCase()));
         occupiedNames.add(name.toLowerCase());
         const numericId = nextNumericId(occupiedIds, 0);
@@ -131,7 +132,7 @@ export function writeWordHeadingContents(context: WordAstContext, command: WordC
             nodes.unshift(title);
             const existing=following?.kind==='element' && isWord(following,'p') &&
               directWordChild(directWordChild(following,'pPr')??following,'pageBreakBefore');
-            tail=!!following&&(!existing||['false','off','0'].includes(getOoxmlAttribute(existing,context.wordNamespace,'val')!));
+            tail=!!following&&(!existing||['false','off','0'].includes(getOoxmlAttribute(existing,context.wordNamespace,'val') ?? ''));
             if(tail)nodes.push(createParagraph(context,[],{pageBreakBefore:true}));
         }
         const content = wordElement(context, 'sdt', [], [
@@ -189,7 +190,7 @@ function removeContents(context: WordAstContext,command: WordCommand<'word.write
                 tag=>findOoxmlElements(p,context.wordNamespace,tag).length))
                 throw new Error('目录页另含引用或其他对象，未执行删除');
         }
-        if(owner.tail&&findOoxmlElements(owner.paragraphs.at(-1)!,context.wordNamespace,'r').length)
+        if(owner.tail&&findOoxmlElements(itemAt(owner.paragraphs, owner.paragraphs.length - 1),context.wordNamespace,'r').length)
             throw new Error('目录后方已含正文，未执行删除');
         context.body.children.splice(context.body.children.indexOf(owner.control),1);
     } else {

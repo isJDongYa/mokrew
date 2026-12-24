@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   ResolvedWordCustomXmlBinding, WordCustomXmlSelection, WordCustomXmlStore, WordCustomXmlStoreSummary,
   XPathStep,
@@ -147,7 +148,7 @@ export function selectWordCustomXmlNodes(document: OoxmlXmlDocument, xpath: stri
     const steps = parseLocationPath(expression);
     let current: Array<OoxmlXmlDocument | OoxmlXmlElement> = [document];
     for (let index = 0; index < steps.length; index += 1) {
-        const step = steps[index]!;
+        const step = itemAt(steps, index);
         if (step.test.startsWith('@')) {
             if (index !== steps.length - 1)
                 throw new WordXmlPathError('DOCX custom XML attribute binding must be the final XPath step');
@@ -235,12 +236,12 @@ function parseLocationPath(expression: string): XPathStep[] {
             index += descendant ? 2 : 1;
         }
         const start = index;
-        let test, predicateStart;
-        const predicates = [];
+        let test: string | undefined, predicateStart: number | undefined;
+        const predicates: string[] = [];
         const invalid = () => new WordXmlPathError('Invalid DOCX custom XML XPath step: ' + expression.slice(start));
         let quote = '';
         while (index < expression.length) {
-            const character = expression[index]!;
+            const character = expression.charAt(index);
             if (quote) {
                 if (character === quote)
                     quote = '';

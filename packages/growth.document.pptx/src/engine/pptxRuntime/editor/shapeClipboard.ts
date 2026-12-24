@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement, OoxmlPackageRelationship } from '@mokrew/document/opc/ooxml/index';
 import { writeArchiveText, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
@@ -115,7 +116,7 @@ function trackParts(entries: OoxmlArchiveEntries, model: Parameters<typeof pptxR
 export function capturePptxShapes(entries: OoxmlArchiveEntries, ast: PresentationSnapshot, request: { slideId?: string; shapeIds?: readonly string[]; native?: boolean; purpose?: string; includeTiming?: boolean }, preserveParents = false) {
   const slide = ast.presentation.slides.find((item: PresentationSlide) => item.id === request.slideId);
   const shapeIds = request.shapeIds;
-  if (!slide || !Array.isArray(shapeIds) || !shapeIds.length || shapeIds.length > 500
+  if (!slide || !isList(shapeIds) || !shapeIds.length || shapeIds.length > 500
       || shapeIds.some(id => typeof id !== 'string') || new Set(shapeIds).size !== shapeIds.length) {
     throw new TypeError('PPTX object copy requires a slide and selected identities');
   }
@@ -145,7 +146,7 @@ export function capturePptxShapes(entries: OoxmlArchiveEntries, ast: Presentatio
   if (!tree || !common) throw new Error('PPTX clipboard source has no drawing tree');
   // Inactive AlternateContent branches may repeat the same cNvPr id.
   // Keep the native drawing for the branch that owns the selected AST node.
-  const active = new WeakSet();
+  const active = new WeakSet<OoxmlXmlElement>();
   processMarkupCompatibility({ kind: 'document', children: [slideRoot] }, SUPPORTED_PPTX_NAMESPACES, {
     ignorePreservation: true, onElement(source) { active.add(source); },
   });
@@ -153,11 +154,11 @@ export function capturePptxShapes(entries: OoxmlArchiveEntries, ast: Presentatio
   if (shapeIds.some(id => !available.some(shape => shapeIdentity(shape) === id))) {
     throw new Error('PPTX clipboard selection no longer contains every selected drawing');
   }
-  const copied = [];
+  const copied: OoxmlXmlElement[] = [];
   for (const node of available) {
     const id = shapeIdentity(node);
     if (!id || !requested.has(id)) continue;
-    const ancestors = [];
+    const ancestors: OoxmlXmlElement[] = [];
     let parent = findParent(slideRoot, node);
     while (parent && parent !== slideRoot) {
       ancestors.push(parent);
@@ -175,15 +176,15 @@ export function capturePptxShapes(entries: OoxmlArchiveEntries, ast: Presentatio
   }
   // A brush never needs the source object's text, embedded file or image.
   if (request.native && request.purpose === 'format') {
-    const shape = copied[0]!;
+    const shape = itemAt(copied, 0);
     const style = capturePptxShapeFormat(shape, profile, false, copyNamespaces);
     const properties = pptxDrawingFormatProperties(shape);
     if (!properties) throw new Error('PPTX clipboard source is missing shape properties');
     properties.children = style.properties;
     shape.children = style.style ? [properties, style.style] : [properties];
   } else if (request.native && request.purpose === 'animation') {
-    const shape = copied[0]!;
-    const identity = identityNodes(shape)[0]!;
+    const shape = itemAt(copied, 0);
+    const identity = itemAt(identityNodes(shape), 0);
     identity.children = [];
     identity.attributes = identity.attributes.filter(({ name }) => name.localName === 'id');
     shape.children = [identity];

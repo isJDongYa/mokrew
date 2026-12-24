@@ -64,7 +64,7 @@ export function wordPdfProtection(t:(zh:string,en:string)=>string) {
   quality.add(new Option(t('不限打印','Unrestricted printing'),'all'));
   permissions.append(field(t('打印质量','Print quality'),quality));
   const confirm=element('button','primary-button',t('确定','OK'));
-  confirm.type='submit';confirm.setAttribute('aria-label',confirm.textContent!);
+  confirm.type='submit';confirm.setAttribute('aria-label',confirm.textContent);
   const cancel=textButton(t('取消','Cancel'),()=>dialog.close(),'x');
   cancel.type='button';
   const actions=element('div','actions');actions.append(cancel,confirm);

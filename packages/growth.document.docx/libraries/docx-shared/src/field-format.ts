@@ -9,10 +9,10 @@ export function wordNumberPicture(value:number, mask:string, locale='en-US'):str
   let section:Picture={before:'',pattern:'',after:''}, quoted=false;
   const literal=(value:string)=>{ if(section.pattern) section.after+=value; else section.before+=value };
   for(let i=0;i<mask.length;i++) {
-    const char=mask[i]!;
+    const char=mask.charAt(i);
     if(char==='\\') {
       if(++i===mask.length)return;
-      literal(mask[i]!);
+      literal(mask.charAt(i));
     } else if(char==="'") {
       if(quoted && mask[i+1]==="'") { literal("'"); i++ }
       else quoted=!quoted;
@@ -30,7 +30,8 @@ export function wordNumberPicture(value:number, mask:string, locale='en-US'):str
   if(quoted)return;
   sections.push(section);
   const separateNegative=value<0 && sections.length>1;
-  const selected=sections[separateNegative ? 1 : value===0 && sections.length===3 ? 2 : 0]!;
+  const selected=sections[separateNegative ? 1 : value===0 && sections.length===3 ? 2 : 0];
+  if (!selected) return;
   if (!selected.pattern) return sections.length>1 && selected.before ? selected.before : undefined;
   if (!/^[0#]+(?:,[0#]+)*(?:\.[0#]+)?$/u.test(selected.pattern))return;
   const [integer='',decimals='']=selected.pattern.split('.');
@@ -52,7 +53,7 @@ function chineseCount(value:number):string|undefined {
     if(n) {
       if(zero)result+='零';
       if(!(i===0 && n===1 && place%4===1))result+='零一二三四五六七八九'.charAt(n);
-      result+=['','十','百','千'][place%4]!;
+      result+=['','十','百','千'][place%4] ?? '';
       zero=false;
     } else zero=true;
     if(place && place%4===0 && Number(digits.slice(Math.max(0,i-3),i+1)))result+=place===8?'亿':'万';
@@ -112,7 +113,7 @@ function rmb(amount:number):string | undefined {
     const i = integer.length - n - 1, digit = Number(integer[n]);
     if (digit) {
       if (zero && n) label+='零';
-      label+=digits.charAt(digit) + ['', '拾','佰','仟'][i%4]!;
+      label+=digits.charAt(digit) + (['', '拾','佰','仟'][i%4] ?? '');
       zero=false;
     } else zero=true;
     if (i && i%4===0 && Number(integer.slice(Math.max(0,n-3),n+1))) label+=i===8?'亿':'万';

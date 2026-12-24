@@ -7,7 +7,7 @@ import { flag, openWordSettings, opt, unit, wordLauncher } from './word-settings
 const washed=(style:Fields)=>style.brightness===70&&style.contrast===-70;
 
 function pictureFilter(style:Fields) {
-  const filters=[];
+  const filters: string[]=[];
   if(style.threshold!=null) {
     // Shift the chosen luminance cut-off to .5 before the hard contrast step.
     const threshold=numeric(style.threshold)/100;
@@ -30,7 +30,7 @@ export function paintPictureStyle(surface:HTMLElement,style:Fields) {
   const css=surface.style;
   css.border=width>0?width+'pt solid #'+stringValue(style.borderColor):'';
   css.boxSizing='border-box';
-  const effects=[];
+  const effects: string[]=[];
   if (style.effect==='shadow'||style.effect==='both') {
     const rotation=style.rotateShadow===false?Number(css.transform.match(/rotate\(([-.0-9]+)deg/)?.[1]??0):0;
     const angle=(numeric(style.shadowAngle??45)-rotation)*Math.PI/180;

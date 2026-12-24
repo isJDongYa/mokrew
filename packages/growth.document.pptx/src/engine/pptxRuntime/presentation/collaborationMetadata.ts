@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlXmlElement, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
 import { slideBaseMonikers } from '../parser/slideBaseMonikers.js';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
@@ -109,7 +110,7 @@ export function parsePptxRevisionInfo(entries: OoxmlArchiveEntries, packageModel
 
   const clients = revisionLists.length === 0
     ? []
-    : childOoxmlElements(revisionLists[0]!, OOXML_NAMESPACE.powerpoint2015Revision, 'client')
+    : childOoxmlElements(itemAt(revisionLists, 0), OOXML_NAMESPACE.powerpoint2015Revision, 'client')
       .map(parseClientRevision);
   assertRevisionListChildren(revisionLists[0]);
 
@@ -158,7 +159,7 @@ function resolveCollaborationPart(entries: OoxmlArchiveEntries, packageModel: Oo
     .filter(({ type }) => type === relationshipType);
   if (matches.length > 1) throw new Error(`PPTX has multiple ${label} relationships`);
   if (matches.length === 0) return undefined;
-  const relationship = matches[0]!;
+  const relationship = itemAt(matches, 0);
   if (relationship.targetMode !== 'Internal') {
     throw new Error(`PPTX ${label} relationship must be internal`);
   }
@@ -216,7 +217,7 @@ function parseDocumentChange(element: OoxmlXmlElement) {
   if (metadataNodes.length > 1) throw new Error('PPTX changes information document change has multiple metadata elements');
   if (monikerNodes.length !== 1) throw new Error('PPTX changes information document moniker list is required');
   if (extensionNodes.length > 1) throw new Error('PPTX changes information document change has multiple extension lists');
-  parseDocumentMonikerList(monikerNodes[0]!);
+  parseDocumentMonikerList(itemAt(monikerNodes, 0));
   const metadata = metadataNodes[0] ? parseChangesData(metadataNodes[0]) : undefined;
   return Object.freeze({
     types: Object.freeze(types),
@@ -258,7 +259,7 @@ function parseSlideChange(element: OoxmlXmlElement) {
   assertRequiredSingleton(monikerNodes, 'slide moniker list');
   assertOptionalSingleton(extensionNodes, 'slide change extension list');
   const metadata = metadataNodes[0] ? parseChangesData(metadataNodes[0]) : undefined;
-  const target = parseSlideMonikerList(monikerNodes[0]!);
+  const target = parseSlideMonikerList(itemAt(monikerNodes, 0));
   const modernComments = extensionNodes.flatMap((extensionList: OoxmlXmlParent) => (
     childOoxmlElements(extensionList, OOXML_NAMESPACE.presentationml, 'ext').flatMap(extension => (
       childOoxmlElements(extension, COMMENT_V2_COMMAND, 'cmChg').map(comment => parseCommentV2Change(comment, target))
@@ -299,7 +300,7 @@ function parseMasterChange(element: OoxmlXmlElement) {
   assertRequiredSingleton(monikerNodes, 'master moniker list');
   assertOptionalSingleton(extensionNodes, 'master change extension list');
   const metadata = metadataNodes[0] ? parseChangesData(metadataNodes[0]) : undefined;
-  const target = parseMasterMonikerList(monikerNodes[0]!);
+  const target = parseMasterMonikerList(itemAt(monikerNodes, 0));
   return Object.freeze({
     types: Object.freeze(types),
     ...(metadata ? { metadata } : {}),
@@ -333,7 +334,7 @@ function parseSlideLayoutChange(element: OoxmlXmlElement, masterTarget: MasterMo
   assertRequiredSingleton(monikerNodes, 'slide layout moniker list');
   assertOptionalSingleton(extensionNodes, 'slide layout change extension list');
   const metadata = metadataNodes[0] ? parseChangesData(metadataNodes[0]) : undefined;
-  const target = parseSlideLayoutMonikerList(monikerNodes[0]!, masterTarget);
+  const target = parseSlideLayoutMonikerList(itemAt(monikerNodes, 0), masterTarget);
   return Object.freeze({
     types: Object.freeze(types),
     ...(metadata ? { metadata } : {}),
@@ -360,7 +361,7 @@ function parseCommentAuthorChange(element: OoxmlXmlElement) {
   return Object.freeze({
     types: Object.freeze(types),
     ...(metadata ? { metadata } : {}),
-    target: parseCommentAuthorMonikerList(monikerNodes[0]!),
+    target: parseCommentAuthorMonikerList(itemAt(monikerNodes, 0)),
     hasExtensions: extensionNodes.length === 1,
   });
 }
@@ -379,7 +380,7 @@ function parseCommentChange(element: OoxmlXmlElement, slideTarget: SlideMonikerT
   assertRequiredSingleton(monikerNodes, 'comment moniker list');
   assertOptionalSingleton(extensionNodes, 'comment change extension list');
   const metadata = metadataNodes[0] ? parseChangesData(metadataNodes[0]) : undefined;
-  const target = parseCommentMonikerList(monikerNodes[0]!);
+  const target = parseCommentMonikerList(itemAt(monikerNodes, 0));
   assertParentMoniker(target.slideId, target.slideCreationId, slideTarget.slideId, slideTarget.creationId,
     'comment moniker slide');
   return Object.freeze({
@@ -416,7 +417,7 @@ function parseCommentV2Change(element: OoxmlXmlElement, slideTarget: SlideMonike
   assertRequiredSingleton(monikers, `${label} moniker list`);
   assertOptionalSingleton(metadata, `${label} change metadata`);
   assertOptionalSingleton(extensions, `${label} change extension list`);
-  const target = parseCommentV2Monikers(monikers[0]!, slideTarget, parentCommentId);
+  const target = parseCommentV2Monikers(itemAt(monikers, 0), slideTarget, parentCommentId);
   const replies = matchingChildren(children, COMMENT_V2_COMMAND, 'cmRplyChg');
   return Object.freeze({
     types: Object.freeze(types),
@@ -513,7 +514,7 @@ function parseDrawingObjectChange(element: OoxmlXmlElement, parent: DrawingObjec
     kind: spec.kind,
     types: Object.freeze(types),
     ...(metadata ? { metadata } : {}),
-    target: parseDrawingObjectMonikerList(monikerNodes[0]!, spec, parent),
+    target: parseDrawingObjectMonikerList(itemAt(monikerNodes, 0), spec, parent),
     hasExtensions: extensionNodes.length === 1,
   });
 }
@@ -524,11 +525,11 @@ function parseDrawingObjectMonikerList(element: OoxmlXmlElement, spec: ObjectCha
     : (parent.kind as string) === 'layout' ? ['sldMasterMk', 'sldLayoutMk'] : ['sldMasterMk'];
   const children = element.children.filter((node) => node.kind === 'element');
   const presentationNames = ['docMk', ...baseNames];
-  const object = children[presentationNames.length]!;
+  const object = itemAt(children, presentationNames.length);
   const valid = children.length === presentationNames.length + 1
     && presentationNames.every((localName, index) => (
-      children[index]!.name.namespaceUri === OOXML_NAMESPACE.powerpoint2013Command
-      && children[index]!.name.localName === localName
+      itemAt(children, index).name.namespaceUri === OOXML_NAMESPACE.powerpoint2013Command
+      && itemAt(children, index).name.localName === localName
     ))
     && object.name.namespaceUri === OOXML_NAMESPACE.drawing2013Command
     && object.name.localName === spec.monikerName;
@@ -549,13 +550,13 @@ function parseDrawingObjectMonikerList(element: OoxmlXmlElement, spec: ObjectCha
 
 function drawingObjectParentTarget(children: OoxmlXmlElement[], spec: ObjectChangeSpec, parent: DrawingObjectParent) {
   if (parent.kind === 'slide') {
-    const slide = children[1]!;
+    const slide = itemAt(children, 1);
     const slideId = requiredUnsignedId(slide, 'sldId', `${spec.label} moniker slide id`);
     const slideCreationId = optionalUnsignedNumber(slide, 'cId', `${spec.label} moniker slide creation id`);
     assertParentMoniker(slideId, slideCreationId, parent.target.slideId, parent.target.creationId, `${spec.label} moniker slide`);
     return { slideId, slideCreationId };
   }
-  const master = children[1]!;
+  const master = itemAt(children, 1);
   const masterId = requiredUnsignedId(master, 'sldId', `${spec.label} moniker master id`);
   const masterCreationId = optionalUnsignedNumber(master, 'cId', `${spec.label} moniker master creation id`);
   const expectedMasterCreationId = parent.kind === 'layout'
@@ -564,7 +565,7 @@ function drawingObjectParentTarget(children: OoxmlXmlElement[], spec: ObjectChan
   assertParentMoniker(masterId, masterCreationId, parent.target.masterId, expectedMasterCreationId, `${spec.label} moniker master`);
   if (parent.kind === 'master') return { masterId, masterCreationId };
 
-  const layout = children[2]!;
+  const layout = itemAt(children, 2);
   const slideLayoutId = requiredUnsignedId(layout, 'sldId', `${spec.label} moniker slide layout id`);
   const slideLayoutCreationId = optionalUnsignedNumber(layout, 'cId', `${spec.label} moniker slide layout creation id`);
   assertParentMoniker(

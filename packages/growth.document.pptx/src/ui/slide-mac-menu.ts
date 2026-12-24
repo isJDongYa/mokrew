@@ -26,7 +26,7 @@ export function presentationSystemMenu(app:Workbench,host:HTMLElement,context:Co
   const local=(zh:string,en:string)=>app.language.startsWith('zh')?zh:en;
   const callbacks=new Map<string,()=>void>();
   const checkable=new Set<string>();
-  const publish=(value:string|null)=>{void api.setPresentationMenu!(value).catch(error=>console.error(error))};
+  const publish=(value:string|null)=>{void api.setPresentationMenu!(value).catch((error: unknown)=>console.error(error))};
   function clear(){
     if(live!==owner)return;
     live=last=token='';

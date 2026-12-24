@@ -1,3 +1,4 @@
+import { itemAt, object, isList } from '@mokrew/contracts/field-values';
 import type { BibliographySource, WordBibliography } from '../wordBibliography.js';
 import { fieldDependencies } from './fieldDependencies.js';
 
@@ -23,7 +24,7 @@ type Diagram = {
   nodes: readonly { id: string; type: string }[];
   connections: readonly { type: string; sourceId: string; destinationId: string; sourceOrder?: number }[];
 };
-export type DocxAgentDrawing = { id?: string; drawingId?: string; partPath?: string; chart?: Chart; diagram?: Diagram };
+export type DocxAgentDrawing = { id?: string; resourceId?: string; drawingId?: string; partPath?: string; chart?: Chart; diagram?: Diagram };
 type Block = { id?: string; runs?: readonly { image?: DocxAgentDrawing; text?:string; fieldId?:string }[]; rows?: readonly { cells: readonly { blocks: readonly Block[] }[] }[] };
 type Control = Fields & { contentControlId: string; text: string; dataBinding?: Fields; listItems?: readonly Fields[] };
 type Style = Fields & { id: string; paragraphFormat?: Fields; runFormat?: Fields };
@@ -98,7 +99,7 @@ function summarizeChart({ id, drawingId, paragraphId, partPath, chart }: DocxAge
   return {
     id: drawingId ?? id, drawingId, paragraphId, partPath, title: excerpt(chart.title), format: chart.format,
     plotTypes: [...new Set(chart.plots.map(plot => plot.type))],
-    ...((chart.axes?.length ?? 0) ? {axes:chart.axes!.slice(0, 16).map(axis =>
+    ...(chart.axes?.length ? {axes:chart.axes.slice(0, 16).map(axis =>
       compact(axis,['id','type','position','crossesAxisId','labelOffset']))} : {}),
     seriesCount: chart.plots.reduce((total, plot) => total + plot.series.length, 0),
     workbook: compact(chart.workbook, ['kind', 'partPath', 'relationshipId']),
@@ -199,7 +200,8 @@ function readFields(word: DocxAgentObjectWord, id: string | undefined, offset: n
     const field = requireObject(fields, id, item => item.id, 'fields');
     const nested = page(field.nestedFieldIds ?? [], offset, limit);
     const segments = page(field.instructionSegments ?? [field.rawInstruction ?? field.instruction ?? ''], offset, limit);
-    const node = fieldDependencies(word).nodes.get(id)!;
+    const node = fieldDependencies(word).nodes.get(id);
+    if (!node) throw new Error('Missing DOCX field dependencies for ' + id);
     const reason=node.problem ?? (node.resultMismatch ? (field.instruction?.trimStart().startsWith('=') ? 'formula-result-mismatch' : 'bookmark-result-mismatch')
       : node.dirty ? (field.dirty ? 'field-marked-dirty' : 'upstream-field-dirty') : undefined);
     const dependencies = { sources: node.sources.map(item => ({ ...item })), dirty: node.dirty || !!node.resultMismatch,
@@ -260,7 +262,7 @@ export function readDocxAgentObjects(word: DocxAgentObjectWord, scope: DocxObjec
       // the requested page. Never allocate to a declared c:ptCount.
       function vector<T>(data:readonly T[] | undefined, indexes?:readonly number[]) {
         let slot = 0;
-        while (indexes && slot < indexes.length && indexes[slot]! < offset) slot++;
+        while (indexes && slot < indexes.length && itemAt(indexes, slot) < offset) slot++;
         return (index:number) => !indexes ? data?.[index] : indexes[slot] === index ? data?.[slot++] : undefined;
       }
       const category = vector(categories, series.categoryIndexes), value = vector(values, series.valueIndexes);
@@ -281,7 +283,9 @@ export function readDocxAgentObjects(word: DocxAgentObjectWord, scope: DocxObjec
         };
       });
       const end = Math.min(total, offset + limit);
-      const items = [];
+      const items: { index: number; category: ReturnType<typeof category>; value: ReturnType<typeof value>;
+        categoryLevels?: (string | number | undefined)[]; x: ReturnType<typeof x>; y: ReturnType<typeof y>;
+        bubbleSize: ReturnType<typeof size> }[] = [];
       for (let index = offset; index < end; index++) {
         items.push({ index, category: category(index), value: value(index),
           ...(levels ? { categoryLevels:levels.map(read=>read(index)) } : {}),
@@ -318,12 +322,12 @@ export function readDocxAgentObjects(word: DocxAgentObjectWord, scope: DocxObjec
     }
     const control = requireObject(controls, id, item => item.contentControlId, scope);
     const options = page(control.listItems ?? [], offset, limit);
-    const members = Array.isArray(control.memberIds) ? page(control.memberIds, offset, limit) : undefined;
-    const extension = (control.webExtension as Fields|undefined)?.bindings;
-    const links = Array.isArray(extension) ? page(extension,offset,limit) : undefined;
+    const members = isList(control.memberIds) ? page(control.memberIds, offset, limit) : undefined;
+    const extension = object(control.webExtension).bindings;
+    const links = isList(extension) ? page(extension,offset,limit) : undefined;
     const summary = summarizeControl(control);
     return { control: { ...summary,
-      ...(links ? {webExtension:{...summary.webExtension,bindings:links.items.map(link=>compact(link,['id','type','partPath'])),count:links.total}} : {}),
+      ...(links ? {webExtension:{...summary.webExtension,bindings:links.items.map(link=>compact(object(link),['id','type','partPath'])),count:links.total}} : {}),
       ...(members ? { members } : {}),
       binding: compact(control.dataBinding, ['storeItemId', 'xpath', 'prefixMappings', 'connected', 'matchedNodeCount', 'customXmlPartPath', 'value', 'storeItemChecksum', 'checksumStatus']),
     }, ...options, nextOffset: options.nextOffset ?? members?.nextOffset ?? links?.nextOffset,

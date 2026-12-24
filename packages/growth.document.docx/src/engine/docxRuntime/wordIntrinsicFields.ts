@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { wordEquationField } from './wordEquationField.js';
 import { wordResultSwitch } from '@mokrew/docx-shared/table-formula';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
@@ -72,7 +73,7 @@ function numbering({command,args,switches}:Instruction,level:number,series:Seque
     headings[level-1]=(headings[level-1]??0)+1;
     series.body=0;
   } else series.body++;
-  const number=level?headings[level-1]!:series.body;
+  const number=level?itemAt(headings, level-1):series.body;
   const current=wordResultSwitch(String(number),format);
   if (!current) return;
   const values=prefix?headings.slice(0,level?level-1:headings.length).filter(Boolean).map(String):[];

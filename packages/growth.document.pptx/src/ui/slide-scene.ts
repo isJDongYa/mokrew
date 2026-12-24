@@ -1,6 +1,6 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, officeLinkTarget, type Caption } from '@mokrew/workbench/ui/values';
-import { object as obj, numeric as number, solidColor as color, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object as obj, numeric as number, solidColor as color, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { renderOfficeChart } from '@mokrew/document/ui/office-chart';
 import { pptxPlaceholderContent, type PptxPlaceholderContent } from '@mokrew/pptx-shared/pptx-placeholders';
 import { createSlidePainter } from './slide-painter.js';
@@ -125,7 +125,7 @@ export function mountSlideScene(surface:HTMLElement, size:{width:number;height:n
     if (shape.type === 'diagram') {
       const diagram = obj(shape.diagram);
       const cached = list(diagram.drawing);
-      const labels = Array.isArray(diagram.labels) ? diagram.labels.filter((label): label is string => typeof label === 'string') : [];
+      const labels = isList(diagram.labels) ? diagram.labels.filter((label): label is string => typeof label === 'string') : [];
       const frame = element('div', 'office-slide-diagram');
       frame.style.cssText = 'position:absolute;inset:0;container-type:inline-size;overflow:hidden;';
       frame.dataset.slideDiagram = String(shape.id);
@@ -138,7 +138,7 @@ export function mountSlideScene(surface:HTMLElement, size:{width:number;height:n
       if (cached.length && number(view.width) && number(view.height)) {
         frame.dataset.diagramLayout = text(obj(diagram.layout).name);
         const byDrawing = new Map<string, Fields>();
-        if (interactive) for (const item of slideDiagramNodes(shape)) for (const id of Array.isArray(item.drawingIds) ? item.drawingIds : []) {
+        if (interactive) for (const item of slideDiagramNodes(shape)) for (const id of isList(item.drawingIds) ? item.drawingIds : []) {
           byDrawing.set(text(id), item);
         }
         const controls: HTMLButtonElement[] = [];

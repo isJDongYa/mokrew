@@ -1,5 +1,5 @@
 import { button, element, icon, input, updateIconButton } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -64,7 +64,7 @@ export function mountSlideObjectList(app: Workbench, target: HTMLElement, slide:
     const step = event.key === 'ArrowUp' ? -1 : 1;
     const position = event.key === 'Home' ? 0 : event.key === 'End' ? available.length - 1
       : (index + step + available.length) % available.length;
-    const next = available[position]!;
+    const next = itemAt(available, position);
     event.preventDefault();
     event.stopPropagation();
     options.select(next.id, false);

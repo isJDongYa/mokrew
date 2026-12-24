@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { SlideEditContext } from '../presentation/editorXmlSupport.js';
 import type { PresentationEdit } from '../presentationTypes.js';
 import type { OoxmlRelationshipMutation, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -115,7 +116,7 @@ function addDetachedDiagramParts(model: Parameters<typeof pptxRelationshipsFor>[
       } else if (type.endsWith('/image')) dependencies.add(resolvedTarget);
     }
   }
-  let previous;
+  let previous: number;
   do {
     previous = removed.size;
     for (const target of dependencies) {
@@ -149,7 +150,7 @@ export function applyPptxConnectorConnectionsEdit(entries: Map<string, Uint8Arra
 
 function validatedConnectorConnection(slideRoot: OoxmlXmlElement, connectorId: string, value: PresentationEdit['startConnection'], field: string) {
   if (value === null) return null;
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || typeof value !== 'object' || isList(value)) {
     throw new TypeError(`PPTX ${field} must be a connection object or null`);
   }
   const targetShapeId = validatedId(value.shapeId, `${field}.shapeId`);
@@ -172,7 +173,7 @@ export function applyPptxShapeStructureEdit(entries: Map<string, Uint8Array>, co
     return;
   }
   if (command.kind === 'presentation.groupShapes') {
-    if (!Array.isArray(command.shapeIds) || command.shapeIds.length < 2) throw new TypeError('PPTX grouping requires at least two shape identities');
+    if (!isList(command.shapeIds) || command.shapeIds.length < 2) throw new TypeError('PPTX grouping requires at least two shape identities');
     const selection = command.shapeIds.map((id: string) => requiredShape(context.slideRoot, id));
     const parent = findParent(context.slideRoot, selection[0]);
     if (!parent || !['spTree', 'grpSp'].includes(parent.name.localName) || selection.some(shape => !parent.children.includes(shape))) {
@@ -501,7 +502,7 @@ export function applyPptxMediaPosterEdit(entries: Map<string, Uint8Array>, comma
     removeUnusedPptxResourceRelationship(context, previousRelationshipId);
     return;
   }
-  if (!command.poster || typeof command.poster !== 'object' || Array.isArray(command.poster)) {
+  if (!command.poster || typeof command.poster !== 'object' || isList(command.poster)) {
     throw new TypeError('PPTX media poster must be an image object or null');
   }
   const bytes = imageBytes(command.poster);
@@ -607,7 +608,7 @@ export function applyPptxMediaTrimEdit(entries: Map<string, Uint8Array>, command
     writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
     return;
   }
-  if (!command.trim || typeof command.trim !== 'object' || Array.isArray(command.trim)) {
+  if (!command.trim || typeof command.trim !== 'object' || isList(command.trim)) {
     throw new TypeError('PPTX media trim must be an object or null');
   }
   const startMs = nonnegativeFinite(command.trim.startMs, 'trim.startMs');
@@ -628,10 +629,10 @@ export function applyPptxMediaBookmarksEdit(entries: Map<string, Uint8Array>, co
   const context = slideEditContext(entries, command.slideId);
   const picture = requiredShape(context.slideRoot, command.shapeId);
   mediaShapeKind(context, picture);
-  if (!Array.isArray(command.bookmarks)) throw new TypeError('PPTX media bookmarks must be an array');
+  if (!isList(command.bookmarks)) throw new TypeError('PPTX media bookmarks must be an array');
   if (command.bookmarks.length > 1_000) throw new RangeError('PPTX media cannot have more than 1,000 bookmarks');
   const bookmarks = command.bookmarks.map((bookmark: NonNullable<PresentationEdit['bookmarks']>[number], index: number) => {
-    if (!bookmark || typeof bookmark !== 'object' || Array.isArray(bookmark)) {
+    if (!bookmark || typeof bookmark !== 'object' || isList(bookmark)) {
       throw new TypeError(`PPTX media bookmark ${index + 1} must be an object`);
     }
     return {

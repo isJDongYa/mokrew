@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -55,8 +56,8 @@ function splitRanges(source:WordOutputSource,start:number,end:number,draft:Draft
       ranges.push([a,b]);
     }
     const sorted=[...ranges].sort((a,b)=>a[0]-b[0]);
-    for(let i=1;i<sorted.length;i++)if(sorted[i]![0]<=sorted[i-1]![1])
-      throw new Error(label(['页段重叠','Overlapping ranges'])+' · '+sorted[i]![0]);
+    for(let i=1;i<sorted.length;i++)if(itemAt(sorted, i)[0]<=itemAt(sorted, i-1)[1])
+      throw new Error(label(['页段重叠','Overlapping ranges'])+' · '+itemAt(sorted, i)[0]);
     return ranges.map(([a,b])=>part(a,b));
   }
   if(!positive(count))throw new Error(label(['份数和每份页数须为正整数。','Enter a positive integer.']));
@@ -106,7 +107,7 @@ export function wordDocumentOutput(tools:OfficeTools,anchor:HTMLElement,mode:'sp
   const add=textButton(label(['添加文件','Add files']),()=>actions.files(paths=>void load(paths)),'file-plus');
   const current=button(label(['添加当前稿','Add current document']),()=>void load([undefined]));
   const clear=button(label(['清除选中','Remove selected']),()=>{
-    for(let i=rows.length-1;i>=0;i--)if(rows[i]!.checked.checked)rows.splice(i,1);
+    for(let i=rows.length-1;i>=0;i--)if(itemAt(rows, i).checked.checked)rows.splice(i,1);
     draw();
   });
   const all=toggle(['全选','Select all'],false);
@@ -292,7 +293,7 @@ async function load(paths:(string|undefined)[],retryRow?:Row){
       label(['末份保留余页。重名时自动编号。','Keep the remainder in the last file. Existing names are numbered.']);
     if(outputs.length&&!blocked&&!merge){
       const names=outputs.slice(0,5).map(output=>{
-        const r=output.inputs[0]!;
+        const r=itemAt(output.inputs, 0);
         return byHeading?output.name:r.start===r.end?String(r.start):r.start+'–'+r.end;
       });
       hint.textContent+=' '+label(['预计 '+outputs.length+' 份','Files · '+outputs.length])+' · '+names.join(' / ')+(outputs.length>5?' …':'');

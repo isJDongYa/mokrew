@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { parseWordFieldInstruction, wordFieldSwitchName, wordFieldTokens } from '@mokrew/docx-shared/field-syntax';
 
 type PrintOperand =
@@ -16,7 +17,7 @@ function readWordPrintOperands(instruction: string): PrintOperand[] | undefined 
   if (!tokens) return undefined;
   const operands: PrintOperand[] = [];
   for (let index = 1; index < tokens.length; index++) {
-    const token = tokens[index]!;
+    const token = itemAt(tokens, index);
     const name = wordFieldSwitchName(token);
     if (!name) {
       operands.push({ kind: 'printer-control', value: token.value });

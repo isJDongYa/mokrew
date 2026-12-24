@@ -3,7 +3,7 @@ import type { WordRevisionRange } from '@mokrew/docx-shared/revision-selection';
 import { paragraphStyleCreator, wordStyleSetStorage, type WordStyleSource } from './word-style-controls.js';
 import { wordStyleLabels, wordStylePreview, wordStyleShortcuts, wordStylePriorityOrder } from './word-paragraph-layout.js';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
-import { object, records, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { alignments, fontSizes, typefaces } from '@mokrew/document/ui/office-workbench';
@@ -328,7 +328,7 @@ export function markWordEditableRanges(word: Fields, paragraphs: Map<string, HTM
     const first = indices.get(stringValue(start.paragraphId)), last = indices.get(stringValue(end.paragraphId));
     if (first === undefined || last === undefined) continue;
     for (let i = first; i <= last; i++) {
-      for (const fragment of paragraphs.get(ids[i]!) ?? []) {
+      for (const fragment of paragraphs.get(itemAt(ids, i)) ?? []) {
         const from = Math.max(wordFragmentStart(fragment), i === first ? Number(start.offset) : 0);
         const to = Math.min(wordFragmentEnd(fragment), i === last ? Number(end.offset) : Infinity);
         if (!(from < to)) continue;

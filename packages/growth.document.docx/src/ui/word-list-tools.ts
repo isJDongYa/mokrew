@@ -1,7 +1,7 @@
 import { wordValues } from './word-values.js';
 import { formatListCounter } from '@mokrew/docx-shared/list-numbering';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { wordSymbolGlyph } from './word-typography.js';
 import type { OfficeTools, OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -28,7 +28,7 @@ function preset(name:string,styles:OfficeOption[] = []) {
     let pattern=token+'.',format='decimal',indent=(i+1)*24,hanging=18;
     if(name==='bullet'||bullets[name]){
       format='bullet';
-      pattern=bullets[name]??['•','○','▪'][i%3]!;
+      pattern=bullets[name]??itemAt(['•','○','▪'], i%3);
     }else if(name==='chapter'){
       pattern=i<3?'第'+multi+'章节条'[i]:multi;
       indent=36+i*24;hanging=36+Math.min(i,2)*6;
@@ -70,7 +70,7 @@ export function wordAutomaticList(app:OfficeTools['app'],paragraphId:string,pref
     :prefix==='一、'?'chineseNumber':prefix==='（一）'?'chineseBrackets':prefix==='①'?'circled':undefined;
   if (!name || !autoNumbering(app)) return;
   const levels=preset(name);
-  if(numeric)levels[0]!.start=Number(numeric[1]);
+  if(numeric)itemAt(levels, 0).start=Number(numeric[1]);
   return {kind:'word.editList',action:'set',startParagraphId:paragraphId,endParagraphId:paragraphId,
     listType:'number',scope:'selected',levels};
 }
@@ -79,7 +79,7 @@ function preview(node:HTMLElement,levels:ReturnType<typeof preset>,count:number,
   const sample=levels.map(l=>formatListCounter(l.start,l.format));
   for (const [index,level] of levels.slice(0,count).entries()) {
     const row=element('div','word-numbering-preview');
-    const marker=element('span','',level.pattern.replace(/%([1-9])/gu,(_,n:string)=>sample[series ? index : Number(n)-1]!));
+    const marker=element('span','',level.pattern.replace(/%([1-9])/gu,(_,n:string)=>itemAt(sample, series ? index : Number(n)-1)));
     row.style.paddingInlineStart=Math.max(0,level.indent-level.hanging)*.55+'px';
     if (level.font) marker.style.fontFamily=level.font;
     if (level.suffix==='tab') marker.style.minInlineSize=Math.max(0,level.hanging)*.55+'px';
@@ -105,7 +105,7 @@ function remember(tools:OfficeTools,title:Caption,levels:Levels) {
     ...other.filter(entry=>(entry.levels[0]?.format==='bullet')!==bullet)]);
 }
 function examples(node:HTMLElement,levels:Levels) {
-  const first = levels[0]!;
+  const first = itemAt(levels, 0);
   preview(node,[0,1,2].map(n=>({...first,start:first.start+n})),3,true);
 }
 // The document menu has one entry for both galleries. Its draft is local,
@@ -131,7 +131,7 @@ export function openWordListDialog(tools:OfficeTools, owner:HTMLElement, range:F
     if(d.list==='continue')return {...base,action:'continue'};
     if(d.list==='none')return {...base,action:'set',listType:'none'};
     const levels=preset(d.list!);
-    if(hasStart(d))levels[0]!.start=start;
+    if(hasStart(d))itemAt(levels, 0).start=start;
     return {...base,action:'set',listType:d.list==='bullet'?'bullet':'number',scope:'selected',levels};
   },(node,d)=>{
     if(d.list==='continue'||d.list==='none'||d.list==='restart'){
@@ -140,7 +140,7 @@ export function openWordListDialog(tools:OfficeTools, owner:HTMLElement, range:F
       for(const p of selected.slice(0,3))node.append(element('p','',stringValue(p.text).slice(0,32)));
     }else{
       const levels=preset(d.list!);
-      if(hasStart(d))levels[0]!.start=Number(d.start);
+      if(hasStart(d))itemAt(levels, 0).start=Number(d.start);
       if(d.list==='multi')preview(node,levels,3);
       else examples(node,levels);
     }
@@ -167,8 +167,8 @@ export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOpti
     const {current,same,marker,font,symbol}=selection();
     const counters=wordValues(marker.fieldCounters);
     if (kind==='bullet' && same && current?.listType==='bullet' && symbol && !marker.resourceId) {
-      initial[0]!.pattern=symbol;
-      initial[0]!.font=font;
+      itemAt(initial, 0).pattern=symbol;
+      itemAt(initial, 0).font=font;
     }
     const pages:Page[]=initial.map((l,i)=>{
       const key=String(i+1);
@@ -201,7 +201,7 @@ export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOpti
         {key:'suffix'+key,title:['编号之后','Follow with'],value:l.suffix,options:suffix},
       ]};
     });
-    pages[0]!.fields.unshift({key:'scope',title:['应用范围','Apply to'],value:'selected',options:scope});
+    itemAt(pages, 0).fields.unshift({key:'scope',title:['应用范围','Apply to'],value:'selected',options:scope});
     const read=(v:Values)=>initial.map((l,i)=>{
       const k=String(i+1);
       return {...l,format:v['format'+k]!,pattern:v['pattern'+k]!,start:Number(v['start'+k]),restart:Number(v['restart'+k]),
@@ -279,8 +279,8 @@ export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOpti
       const active=outline?matching && selected.length>0 && selected.every(block=>{
         const level=levels[Number(block.numberingLevel??0)], def=object(block.numberingDefinition);
         return level && block.numberingId===current?.numberingId && level.format===def.format && level.pattern===def.levelText;
-      }):same && current?.listType===kind && definition.format===levels[0]!.format &&
-        definition.levelText===levels[0]!.pattern && (section==='other'||font===levels[0]!.font) &&
+      }):same && current?.listType===kind && definition.format===itemAt(levels, 0).format &&
+        definition.levelText===itemAt(levels, 0).pattern && (section==='other'||font===itemAt(levels, 0).font) &&
         (kind!=='number'||!template.length||template.every(l=>l.levelText===levels[Number(l.index)]?.pattern));
       if (section!=='recent') item.setAttribute('aria-checked',String(active));
       const example=element('span');

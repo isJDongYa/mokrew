@@ -1,3 +1,4 @@
+import { isList as isArrayValue } from '@mokrew/contracts/field-values';
 import type { WordCommand, WordDocumentEditCommand, WordSessionSnapshot } from '../wordTypes.js';
 import { chapterMoves } from '@mokrew/docx-shared/chapter-move';
 type Blocks = WordSessionSnapshot['word']['blocks'];
@@ -5,7 +6,7 @@ type Location = {container:Blocks; index:number};
 export function prepareDocxBlockMove(ast: WordSessionSnapshot, command: WordDocumentEditCommand) {
   if (command.kind === 'word.moveChapter') return prepareChapterMove(ast, command);
   if (command.kind !== 'word.moveParagraphs') return undefined;
-  const isList = Array.isArray(command.paragraphIds);
+  const isList = isArrayValue(command.paragraphIds);
   if (!isList
     || command.paragraphIds.length === 0
     || command.paragraphIds.length > 10_000) {

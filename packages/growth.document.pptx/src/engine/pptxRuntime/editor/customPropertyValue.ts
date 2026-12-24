@@ -1,3 +1,4 @@
+import { isObject, isList } from '@mokrew/contracts/field-values';
 import { normalizeOoxmlCustomPropertyCommand } from '@mokrew/document/opc/ooxml/properties';
 import { pptxScalarPropertyTypes, propertyScalar, type PptxPropertyValue } from '../ast/customPropertyValue.js';
 
@@ -76,9 +77,9 @@ function build(raw: Fields, depth: number): PptxPropertyValue {
   }
   if (type==='vector' || type==='array' || type==='variant') {
     const list = raw.children;
-    if (!Array.isArray(list) || !list.length) invalid();
+    if (!isList(list) || !list.length) invalid();
     const children = Object.freeze(Array.from(list,child=>{
-      if (!child || typeof child!=='object' || Array.isArray(child)) invalid();
+      if (!isObject(child)) invalid();
       return build(child,depth+1);
     }));
     if (type==='variant') {

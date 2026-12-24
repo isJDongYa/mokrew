@@ -1,3 +1,4 @@
+import { finite, isObject } from '@mokrew/contracts/field-values';
 /** Effective duration in milliseconds. Advance delay is a separate slideshow
  * setting. Preserve an authored zero and never write defaults back into OOXML. */
 export function pptxTransitionDuration(transition: Readonly<Record<string, unknown>>): number {
@@ -28,7 +29,9 @@ function matchText(source: Fields, target: Fields, segmenter: Intl.Segmenter, ma
     if (index >= 32768 || matches.length >= 1024) break;
     const group = entries.get(segment);
     if (!group || group.cursor >= group.offsets.length) continue;
-    matches.push({ from:String(source.id), to:String(target.id), sourceStart:group.offsets[group.cursor++]!,
+    const sourceStart = group.offsets[group.cursor++];
+    if (sourceStart === undefined) continue;
+    matches.push({ from:String(source.id), to:String(target.id), sourceStart,
       targetStart:index, length:segment.length });
   }
 }
@@ -43,7 +46,8 @@ export function pptxTransitionPlayback(authored: Fields, fallback: Fields = {},
   const matches: ObjectMatch[] = [];
   if (playable.has(type)) return { type, mode: 'direct' as const, matches, transition: authored };
   if (type === 'prstTrans' && (authored.preset === 'airplane' || authored.preset === 'peelOff')) {
-    return { type: authored.preset, mode: 'direct' as const, matches, transition: { ...authored, type: authored.preset } as Fields };
+    const transition: Fields = { ...authored, type: authored.preset };
+    return { type: authored.preset, mode: 'direct' as const, matches, transition };
   }
   const objectMode = type === 'morph' && (authored.morphOption ?? 'byObject') === 'byObject';
   const textMode = type === 'morph' && (authored.morphOption === 'byWord' || authored.morphOption === 'byChar');
@@ -63,12 +67,14 @@ export function pptxTransitionPlayback(authored: Fields, fallback: Fields = {},
       return map;
     };
     const sources = unique(previous);
-    type Box = { x: number; y: number; width: number; height: number };
+    function isBox(v: unknown): v is { x: number; y: number; width: number; height: number } {
+      return isObject(v) && finite(v.x) && finite(v.y) && finite(v.width) && finite(v.height) && v.width > 0 && v.height > 0;
+    }
     for (const [key, target] of unique(incoming)) {
       const source = sources.get(key);
       if (!target || !source || source.rotation !== target.rotation) continue;
-      const a = source.bounds as Box, b = target.bounds as Box;
-      if (![a,b].every(v => v && [v.x,v.y,v.width,v.height].every(Number.isFinite) && v.width > 0 && v.height > 0)) continue;
+      const a = source.bounds, b = target.bounds;
+      if (!isBox(a) || !isBox(b)) continue;
       if (segmenter) {
         if (source.type === 'shape') matchText(source, target, segmenter, tokens);
         continue;

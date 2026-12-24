@@ -1,5 +1,5 @@
 import { button, element, field } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -97,7 +97,7 @@ function confirmRemoval(app:Workbench,anchor:Anchor,title:string,threads:Review[
     const index=visible.findIndex(item=>item.key===selection.active);
     const next=index>=0 && ids.has(selection.active)
       ? visible.slice(index+1).find(t=>!ids.has(t.key))??visible.slice(0,index).reverse().find(t=>!ids.has(t.key)) : undefined;
-    await dispatch(commands.length===1?commands[0]!:{kind:'document.batch',commands});
+    await dispatch(commands.length===1?itemAt(commands, 0):{kind:'document.batch',commands});
     if(next)locate(next.key,next.page,commentTarget(targetsOf(next.comment)[0]??{}));
     else if(ids.has(selection.active))selection.active='';
   },officeLabel(app,['确认删除','Delete']),undefined,{label:title});

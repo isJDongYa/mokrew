@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { WordSourceAttribute, WordSourceAttributes, WordSourcePart } from '@mokrew/contracts/word-conformance';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { originalDocxXmlPartBytes, type DocxXmlPart } from './ast/xmlPart.js';
@@ -32,7 +33,7 @@ function readSource(part: DocxXmlPart) {
   const source = locations && bytes ? decodeOoxmlXmlSource(bytes) : '';
   const parsed = part.tree as { children: Node[] };
   const lineStarts = [0];
-  for (const match of source.matchAll(/\r\n|[\r\n]/gu)) lineStarts.push(match.index! + match[0].length);
+  for (const match of source.matchAll(/\r\n|[\r\n]/gu)) lineStarts.push(match.index + match[0].length);
   return { source, locations, children: parsed.children, lineStarts };
 }
 
@@ -66,10 +67,10 @@ function positionOf(lineStarts: number[], position: number) {
   let lower = 0, upper = lineStarts.length;
   while (lower + 1 < upper) {
     const middle = lower + Math.floor((upper - lower) / 2);
-    if (lineStarts[middle]! <= position) lower = middle;
+    if (itemAt(lineStarts, middle) <= position) lower = middle;
     else upper = middle;
   }
-  return { line: lower + 1, column: position - lineStarts[lower]! + 1 };
+  return { line: lower + 1, column: position - itemAt(lineStarts, lower) + 1 };
 }
 
 function chunk(text: string, start: number, end: number, size: number) {

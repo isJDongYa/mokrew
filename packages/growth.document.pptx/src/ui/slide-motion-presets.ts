@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 
 type Point=[number,number];
@@ -16,7 +17,7 @@ const all:MotionSample[]=[];
 function add(group:MotionGroup,id:string,label:Caption,points:Point[],closed:boolean) {
   const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
   const span=Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys));
-  const [left,top]=points[0]!;
+  const [left,top]=itemAt(points, 0);
   const normalized=points.map(([x,y]):Point=>[(x-left)/span,(y-top)/span]);
   const [lastX,lastY]=normalized.at(-1)!;
   if(closed&&Math.hypot(lastX,lastY)<1e-6)normalized.pop();

@@ -60,7 +60,10 @@ export function agentPageReview(slide: PresentationSlide, metadata: Metadata) {
   };
   visit(slide.elements, false);
   visit(slide.inheritedElements ?? [], true);
-  const objects = [];
+  const objects: { issue: string; reason: string; selector: {scope:string; slideId?:string; shapeId?:string;
+    cellId?:string; detail?:boolean}; appearance?: NonNullable<typeof metadata.appearanceCrops>[number]; shapeId?:string;
+    inherited?:boolean; model?: ReturnType<typeof staticModelPreview> & {selector:{ scope:string; slideId:string;
+    shapeId?:string }}; media?: ReturnType<typeof staticMediaReview> }[] = [];
   const issues = new Map<string, typeof failures[number][]>();
   for (const failure of failures) {
     const key = failure.reason + ':' + (failure.resourceId ?? failure.shapeId ?? 'background');

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlAttribute, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -64,7 +65,7 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
     if (old) {
       const runs = allDescendants(firstChild(old, 'rich')).filter(node => node.name.localName === 't');
       if (runs.length !== 1) throw new Error('PPTX chart title or label has complex or linked text');
-      setElementText(runs[0]!, text);
+      setElementText(itemAt(runs, 0), text);
       return;
     }
     const dml = context.inspection.profile.drawingml;
@@ -131,7 +132,7 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
       const axes = chartAxes(plotArea, plot);
       const axisIds = elementChildren(plot,'axId');
       const kind = bar ? 'barChart' : target + 'Chart';
-      const children = [];
+      const children: OoxmlXmlElement[] = [];
       if (bar) children.push(val('barDir',target === 'horizontal' ? 'bar' : 'col'));
       if (bar || target === 'line' || target === 'area') children.push(val('grouping',bar ? 'clustered' : 'standard'));
       if (target === 'radar') children.push(val('radarStyle','standard'));
@@ -280,7 +281,7 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
     }
     case 'chartElementPosition': {
       const { element, position } = edit;
-      let target;
+      let target: OoxmlXmlElement | undefined;
       let before = TITLE_LAYOUT_BEFORE;
       switch (element.kind) {
         case 'title': target = firstChild(chart, 'title'); break;
@@ -467,7 +468,7 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
       for (const [key,field] of [['minimum','min'],['maximum','max'],['majorUnit','majorUnit'],['minorUnit','minorUnit']] as const) {
         const value = edit.bounds?.[key];
         if (value === undefined) continue;
-        const owner = key!.endsWith('Unit') ? axis : scaling;
+        const owner = key.endsWith('Unit') ? axis : scaling;
         if (value !== null) upsert(owner,field,value,owner===axis ? GRID_BEFORE : SCALE_ORDER);
         else if (firstChild(owner,field)) removeNode(owner,firstChild(owner,field));
       }

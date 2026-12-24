@@ -1,7 +1,7 @@
 import type { WordWorkbench, WordSelection } from './word-workbench.js';
 import { wordMenuBranch } from './word-native-menu.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import { object, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { wordTableMergeTarget } from './word-table-tools.js';
@@ -54,7 +54,7 @@ export function wordParagraphPaint(view:WordWorkbench,word:Fields,paragraphs:Fie
         }});
     }
     if (table && cells.length) {
-      targets.push({id:'table',name:['表格','Table'],source:cells[0]!,apply:props=>{
+      targets.push({id:'table',name:['表格','Table'],source:itemAt(cells, 0),apply:props=>{
         const commands:Fields[]=[];
         for(const [side,edge] of Object.entries(object(props.borders))) {
           const ink=object(edge);

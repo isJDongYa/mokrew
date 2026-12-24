@@ -1,5 +1,5 @@
 import { button, cursor, element, input } from '@mokrew/workbench/ui/elements';
-import { object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, isList, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -10,7 +10,7 @@ const pendingDiagramText = new WeakMap<Fields,Map<string,string>>();
 export function slideDiagramNodes(shape: Fields): Fields[] {
   const diagram = object(shape.diagram);
   const byId = new Map(records(diagram.nodes).filter(node => node.editable === true).map(node => [node.id, node]));
-  const order: unknown[] = Array.isArray(diagram.semanticOrder) ? diagram.semanticOrder : [];
+  const order: unknown[] = isList(diagram.semanticOrder) ? diagram.semanticOrder : [];
   return order.flatMap(id => {
     const node = byId.get(id);
     return node ? [node] : [];
@@ -75,7 +75,7 @@ export function mountSlideDiagramPane(app: Workbench, host: HTMLElement, shape: 
     const placements = options(current);
     if (!placements.length) return;
     app.form(event.currentTarget as HTMLElement, [
-      { id: 'position', label: local(['位置', 'Position']), value: placements[0]!.value, options: placements },
+      { id: 'position', label: local(['位置', 'Position']), value: itemAt(placements, 0).value, options: placements },
       { id: 'text', label: fieldLabel },
     ], values => write('insertDiagramNode', { nodeId, position: values.position, text: values.text }),
     local(['插入', 'Insert']), undefined, { label: local(['插入图示节点', 'Insert SmartArt node']) });
@@ -207,7 +207,7 @@ export function mountSlideDiagramPane(app: Workbench, host: HTMLElement, shape: 
     const siblings = level ? records(diagram.hierarchy).filter(node => node.parentId === level.parentId) : nodes;
     const at = siblings.findIndex(node => node.id === nodeId);
     const movable = level || diagram.canInsert === true;
-    const drawingIds = Array.isArray(current.drawingIds) ? current.drawingIds : [];
+    const drawingIds = isList(current.drawingIds) ? current.drawingIds : [];
     const card = records(diagram.drawing).find(node=>drawingIds.includes(node.diagramModelId));
     const paragraph = records(object(card?.textBody).paragraphs)[0];
     const run = records(paragraph?.runs)[0];

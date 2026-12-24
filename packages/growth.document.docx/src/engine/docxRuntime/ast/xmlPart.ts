@@ -1,3 +1,4 @@
+import { isList, isObject } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlNode, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
 import type { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
@@ -134,7 +135,8 @@ function snapshot(path: string, tree: XmlTree, modified: boolean): DocxXmlPart {
 
 function freezeXml(value: object) {
   if (Object.isFrozen(value)) return;
-  for (const child of Object.values(value)) {
+  const children = isList(value) ? value : isObject(value) ? Object.values(value) : [];
+  for (const child of children) {
     if (child && typeof child === 'object') freezeXml(child);
   }
   Object.freeze(value);

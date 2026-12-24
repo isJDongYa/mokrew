@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
 import { localFieldSource } from './wordLinkedFields.js';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
@@ -36,7 +37,7 @@ export function scanWordDatabaseFields(body: WordFieldElement): TableGroup[] {
     const end = table ? body.children[index + 2] : next;
     if (!typedElement(end, ['p'])) continue;
     const endNodes = fieldNodes(end);
-    if (endNodes.length !== 1 || wordFieldValue(endNodes[0]!, 'fldCharType') !== 'end') continue;
+    if (endNodes.length !== 1 || wordFieldValue(itemAt(endNodes, 0), 'fldCharType') !== 'end') continue;
     const locked = /^(?:1|on|true)$/iu.test(wordFieldValue(flag, 'fldLock') ?? '');
     found.push({ start, end, table, flag, instruction, locked });
   }
@@ -94,8 +95,8 @@ export function refreshWordDatabaseValues(code: NonNullable<ReturnType<typeof re
   }
   const { table } = readWordMergeInput(name, data);
   const parsed = queryPattern.exec(code.query.trim())?.groups;
-  if (!parsed) throw new Error('Use a read-only SELECT query with optional WHERE and ORDER BY for this DOCX DATABASE field');
-  const source = sqlName(parsed.table!).toLowerCase();
+  if (!parsed?.table || !parsed.projection) throw new Error('Use a read-only SELECT query with optional WHERE and ORDER BY for this DOCX DATABASE field');
+  const source = sqlName(parsed.table).toLowerCase();
   const normalized = code.name.toLowerCase();
   if (source !== normalized && source !== normalized.replace(/\.[^.]+$/u, '')) {
     throw new Error('The DOCX DATABASE SELECT must refer to the chosen file');
@@ -106,9 +107,9 @@ export function refreshWordDatabaseValues(code: NonNullable<ReturnType<typeof re
     if (index === undefined) throw new Error('The DOCX DATABASE query refers to an unknown column');
     return index;
   }
-  const listed = parsed.projection!;
+  const listed = parsed.projection;
   const selected = listed === '*' ? table.columns.map((_, index) => index)
-    : [...listed.matchAll(new RegExp(identifier, 'gu'))].map(match => column(match[0]!));
+    : [...listed.matchAll(new RegExp(identifier, 'gu'))].map(match => column(match[0]));
   if (!selected.length || selected.length > 61 || new Set(selected).size !== selected.length) throw new Error('Choose up to 61 unique Word table columns');
   let rows = table.records;
   if (parsed.condition && parsed.operand && parsed.operator) {
@@ -129,7 +130,7 @@ export function refreshWordDatabaseValues(code: NonNullable<ReturnType<typeof re
     rows = rows.toSorted((a, b) => orderDatabaseCells(a[at] ?? '', b[at] ?? '') * descending);
   }
   const result = rows.slice(code.first - 1, code.last).map(row => selected.map(index => row[index] ?? ''));
-  if (code.header) result.unshift(selected.map(index => table.columns[index]!));
+  if (code.header) result.unshift(selected.map(index => itemAt(table.columns, index)));
   if (!result.length || result.length > 500 || result.length * selected.length > 8000) {
     throw new Error('A DOCX DATABASE result requires between 1 and 500 rows and at most 8,000 cells');
   }

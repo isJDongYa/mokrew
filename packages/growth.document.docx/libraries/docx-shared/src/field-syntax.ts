@@ -8,7 +8,8 @@ export function wordFieldTokens(source: string): FieldToken[] | undefined {
   while (matcher.lastIndex < input.length) {
     const match = matcher.exec(input);
     if (!match) return undefined;
-    const value = match[1]!;
+    const value = match[1];
+    if (value === undefined) return undefined;
     const quoted = value.startsWith('"');
     const start=matcher.lastIndex-value.length+(quoted?1:0), end=matcher.lastIndex-(quoted?1:0);
     tokens.push({ start, end, value: quoted ? value.slice(1, -1).replace(/\\(["\\])/gu, '$1') : value, quoted });
@@ -58,13 +59,14 @@ export function parseWordFieldInstruction(
   source: string, switchesWithValues: readonly string[] = [], switchesWithOptionalValues: readonly string[] = [],
 ) {
   const tokens = wordFieldTokens(source);
-  if (!tokens?.length || tokens[0]?.quoted) return undefined;
-  const command = tokens[0]!.value.toUpperCase();
+  if (!tokens?.[0] || tokens[0].quoted) return undefined;
+  const command = tokens[0].value.toUpperCase();
   const args: string[] = [];
   const switches = new Map<string, Array<string | true>>();
   const orderedSwitches: Array<{ key: string; value: string | true }> = [];
   for (let index = 1; index < tokens.length; index++) {
-    const token = tokens[index]!;
+    const token = tokens[index];
+    if (!token) return undefined;
     const key = wordFieldSwitchName(token);
     if (key) {
       let value: string | true = true;

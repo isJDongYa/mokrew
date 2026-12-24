@@ -7,7 +7,7 @@ import { rasterizeWordSvg, wordVectorColor } from './word-vector-icon.js';
 import { paintPictureStyle, pictureStyleTool, pictureStyleMenus, pictureCamera } from './word-picture-style.js';
 import { cm, pts, flag, unit, wordCentimeters, wordLauncher, openWordSettings, type Values } from './word-settings.js';
 import { element, icon } from '@mokrew/workbench/ui/elements';
-import { numeric, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, numeric, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import type { WordWorkbench } from './word-workbench.js';
 
@@ -61,7 +61,7 @@ export function chooseWordPicture(view: WordWorkbench, anchor: HTMLElement, targ
     const commands=await Promise.all(files.map(prepare));
     if(!commands.length)return;
     // At a shared text offset the editor appends inline drawings in command order.
-    await view.tools.dispatch(commands.length===1?commands[0]!:{kind:'document.batch',commands});
+    await view.tools.dispatch(commands.length===1?itemAt(commands, 0):{kind:'document.batch',commands});
   });
 }
 
@@ -331,7 +331,7 @@ function tightPictureOutline(image:HTMLImageElement|undefined|null,picture:Field
     for(let y=0;y<size;y+=3){
       let min=size,max=-1;
       for(let row=y;row<y+3;row++)for(let x=0;x<size;x++){
-        if(pixels[(row*size+x)*4+3]!<16)continue;
+        if(itemAt(pixels, (row*size+x)*4+3)<16)continue;
         min=Math.min(min,x);max=Math.max(max,x);
       }
       if(max<min)continue;
@@ -339,13 +339,13 @@ function tightPictureOutline(image:HTMLImageElement|undefined|null,picture:Field
       if(prev&&prev.left===min&&prev.right===max+1)prev.bottom=y+3;
       else bands.push({top:y,bottom:y+3,left:min,right:max+1});
     }
-    if(!bands.length||bands.length===1&&bands[0]!.top===0&&bands[0]!.bottom===size&&bands[0]!.left===0&&bands[0]!.right===size)return;
+    if(!bands.length||bands.length===1&&itemAt(bands, 0).top===0&&itemAt(bands, 0).bottom===size&&itemAt(bands, 0).left===0&&itemAt(bands, 0).right===size)return;
     const edge=(side:'left'|'right')=>bands.flatMap(b=>
       [{x:b[side]*unit,y:b.top*unit},{x:b[side]*unit,y:b.bottom*unit}]);
     const points=edge('left').concat(edge('right').reverse());
-    return [...points,points[0]!];
+    return [...points,itemAt(points, 0)];
   };
-  let points;
+  let points: { x: number; y: number }[] | undefined;
   try{points=measure()}catch{ /* Unavailable alpha: keep rectangular wrapping. */ }
   outlineCache.set(image,{src:image.currentSrc,key,points});
   return points;
@@ -355,7 +355,7 @@ export function wordPictureWrapActions(view: WordWorkbench, picture: Fields, rad
   const tools = view.tools;
   const anchor = object(picture.anchor);
   const drawingId = stringValue(picture.drawingId);
-  const authored = Array.isArray(object(anchor.polygon).points) || !!view.canRestoreWordOutline?.(drawingId);
+  const authored = isList(object(anchor.polygon).points) || !!view.canRestoreWordOutline?.(drawingId);
   const sample=()=>authored?undefined:tightPictureOutline(view.wordPictureImage?.(drawingId),picture);
   const outline = authored || !!sample();
   const modes = [
@@ -463,7 +463,7 @@ export function wordPictureCrop(frame: HTMLElement, picture: Fields, local: (cap
     const field = element('input');
     field.type = 'number';
     field.step = '.01';
-    label.append(element('span','',local(([['宽','W'],['高','H'],['水平','X'],['垂直','Y']] as const)[index]!)),field,element('small','','cm'));
+    label.append(element('span','',local(itemAt(([['宽','W'],['高','H'],['水平','X'],['垂直','Y']] as const), index))),field,element('small','','cm'));
     sizes.append(label);
     field.onkeydown = event=>{
       if (event.key === 'Enter' || event.key === 'Escape') {
@@ -512,13 +512,13 @@ export function wordPictureCrop(frame: HTMLElement, picture: Fields, local: (cap
       const upper = crop[near] + crop[far] - Math.min(0, initial[far]);
       const low = i < 2 ? minimum[axis] : isBox ? lower : -upper;
       const high = i < 2 ? 100 - crop[near] - Math.min(0, initial[far]) : isBox ? upper : -lower;
-      field.min = String(i < 2 && !isBox ? cm(fields[i]!) : cm(low * points));
-      field.max = String(i < 2 && !isBox ? cm(fields[i]!) : cm(high * points));
+      field.min = String(i < 2 && !isBox ? cm(itemAt(fields, i)) : cm(low * points));
+      field.max = String(i < 2 && !isBox ? cm(itemAt(fields, i)) : cm(high * points));
       field.disabled = i >= 2 && high - low < .0005;
       const name=local((isBox?boxLabels:imageLabels)[i]!);
       field.setAttribute('aria-label',name);
       field.title=field.readOnly ? name+local(['（只读）',' (read only)']) : name;
-      field.value = String(cm(fields[i]!));
+      field.value = String(cm(itemAt(fields, i)));
     });
     Object.assign(box.style, { left: 100 * (crop.left - origin.x) / bounds.width + '%', top: 100 * (crop.top - origin.y) / bounds.height + '%',
       width: 100 * extent.width / bounds.width + '%', height: 100 * extent.height / bounds.height + '%' });
@@ -884,7 +884,7 @@ export function mountWordDrawingControls(frame: HTMLElement, surface: HTMLElemen
         event.stopPropagation();
         if (moved) preview(event, start, bounds);
         stop();
-        if (moved) void commit().catch(error => { reset(); edit?.failed(error) });
+        if (moved) void commit().catch((error: unknown) => { reset(); edit?.failed(error) });
       }, { signal, capture: true });
       for (const type of ['pointercancel', 'lostpointercapture'] as const) handle.addEventListener(type, abort, { signal });
       window.addEventListener('blur', abort, { signal });
@@ -901,7 +901,7 @@ export function mountWordDrawingControls(frame: HTMLElement, surface: HTMLElemen
   const paintResizeCursors = (degrees: number) => {
     for (const { grip, x, y } of resizeGrips) {
       const direction = Math.round((Math.atan2(y * flipY, x * flipX) + degrees * Math.PI / 180) / (Math.PI / 4));
-      grip.style.cursor = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][(direction % 4 + 4) % 4]!;
+      grip.style.cursor = itemAt(['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'], (direction % 4 + 4) % 4);
     }
   };
   // Drawing shapes retain their own grip limits. Picture dimensions use the

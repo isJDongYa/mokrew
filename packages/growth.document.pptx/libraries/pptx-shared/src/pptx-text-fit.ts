@@ -18,6 +18,11 @@ export function solvePptxTextFit<T>(initial: number, measure: (scale:number) => 
     if (!best && scale === minimum) best = {scale, layout};
     return ok;
   }
+  function solution() {
+    if (!best) probe(minimum);
+    if (!best) throw new Error('Minimum text scale was not measured');
+    return best;
+  }
   if (!probe(1)) {
     let high = 1;
     if (discrete) {
@@ -30,13 +35,13 @@ export function solvePptxTextFit<T>(initial: number, measure: (scale:number) => 
         high = scale;
       }
     } else if (!probe(seed)) high = seed;
-    if (!best) probe(minimum);
-    let low = best!.scale;
+    let low = solution().scale;
     for (let step = 0; step < 10 && high-low > 1e-4; step++) {
       const candidate = (high + low) / 2;
       if (probe(candidate)) low = candidate;
       else high = candidate;
     }
   }
-  return { ...best!, probes, exhausted: !seen.get(best!.scale) };
+  const fitted = solution();
+  return { ...fitted, probes, exhausted: !seen.get(fitted.scale) };
 }

@@ -1,7 +1,7 @@
 import { pictureExportNames } from '@mokrew/document/drawing/picture-export';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
-import { stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { canProcessPictures, type PictureExportSettings } from './pptx-picture-batch.js';
 import { pictureScope } from './pptx-picture-scope.js';
 import { slidePictureResources } from './slide-picture-sources.js';
@@ -82,7 +82,7 @@ export function openPictureExport(app: Workbench, anchor: HTMLElement, mode: Pic
     planned.forEach((name,i) => {
       const row = element('div');
       const label = element('span','',name);
-      label.title = t('第 '+order[i]!.sourcePage+' 页','Slide '+order[i]!.sourcePage)+' · '+items[i]!.name + ' → ' + name;
+      label.title = t('第 '+itemAt(order, i).sourcePage+' 页','Slide '+itemAt(order, i).sourcePage)+' · '+itemAt(items, i).name + ' → ' + name;
       row.append(label);
       if (order.length > 1) for (const direction of [-1,1]) {
         const move = button((direction < 0 ? t('上移','Move up') : t('下移','Move down')) + ' ' + name, () => {
@@ -103,7 +103,7 @@ export function openPictureExport(app: Workbench, anchor: HTMLElement, mode: Pic
     const settings = refresh();
     if (!settings) return;
     submit.disabled = cancel.disabled = local.disabled = true;
-    run([...order],{...settings,local:event.submitter===local}).then(close, failure => {
+    run([...order],{...settings,local:event.submitter===local}).then(close, (failure:unknown) => {
       error.textContent = String(failure);
       error.hidden = false;
       submit.disabled = cancel.disabled = local.disabled = false;

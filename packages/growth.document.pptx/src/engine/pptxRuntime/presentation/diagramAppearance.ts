@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PptxDiagramPartSlot } from '../ast/diagramCreation.js';
 import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlXmlAttribute, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -57,7 +58,7 @@ function processDirection(model: OoxmlXmlElement) {
 // Mirror the card rectangle and the optional text rectangle independently.
 // The glyphs and semantic order themselves must never be reflected.
 export function reflectProcess(drawing: OoxmlXmlElement, viewport: Viewport) {
-  for (const shape of cachedCards(drawing!)) {
+  for (const shape of cachedCards(drawing)) {
     const properties = firstChild(shape, 'spPr');
     for (const frame of [firstChild(properties, 'xfrm'), firstChild(shape, 'txXfrm')]) {
       if (!frame) continue;
@@ -201,11 +202,11 @@ function paintPalette(model: OoxmlXmlElement, drawing: OoxmlXmlElement | undefin
     const view = points.get(attribute(shape,'modelId'));
     const props = firstChild(view,'prSet');
     const index = Number(attribute(props,'presStyleIdx')) || 0;
-    const color = to[index % to.length]!;
+    const color = itemAt(to, index % to.length);
     const source = points.get(attribute(props,'presAssocID')) ?? view;
     const authored = firstChild(source,'spPr');
     const cached = firstChild(shape,'spPr');
-    const direct = new Set();
+    const direct = new Set<OoxmlXmlElement>();
     for (const key of ['solidFill','ln']) {
       if (firstChild(authored,key)) for (const item of allDescendants(firstChild(cached,key))) direct.add(item);
     }
@@ -236,7 +237,7 @@ function changePalette(model: OoxmlXmlElement, drawing: OoxmlXmlElement, colors:
     for (const list of elementChildren(label)) {
       const entries = elementChildren(list);
       if (!entries.length || !entries.every(item => item.name.localName === 'schemeClr' && from.has(attribute(item,'val')!))) continue;
-      const first = entries[0]!;
+      const first = itemAt(entries, 0);
       list.children = to.map(role => {
         const color = cloneOoxmlNode(first);
         put(color,'val',role);

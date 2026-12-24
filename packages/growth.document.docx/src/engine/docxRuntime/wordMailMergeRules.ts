@@ -1,3 +1,4 @@
+import { itemAt, numbers } from '@mokrew/contracts/field-values';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 import type { WordMailMergeSource } from './ast/mailMerge.js';
 
@@ -44,7 +45,7 @@ export function wordMailMergeRows(source: MergeTable, requested: unknown): numbe
   if (source.recipientProblem) throw new Error('Invalid DOCX recipient data relationship: ' + source.recipientProblem);
   const excluded = new Set(source.excludedRecords);
   if (requested === undefined) return source.records.flatMap((_, index) => excluded.has(index) ? [] : [index]);
-  if (!Array.isArray(requested) || requested.length > source.records.length || new Set(requested).size !== requested.length
+  if (!numbers(requested) || requested.length > source.records.length || new Set(requested).size !== requested.length
     || requested.some(index => !Number.isSafeInteger(index) || index < 0 || index >= source.records.length)) {
     throw new Error('Invalid DOCX mail merge recipient selection');
   }
@@ -128,18 +129,21 @@ export function createWordMailMergeCursor(source: WordMailMergeSource | undefine
     evaluate(instruction: Instruction): string | number | undefined {
       const { command, args } = instruction;
       if (command === 'MERGEFIELD' && args.length === 1) {
-        const column = args[0]!;
+        const column = itemAt(args, 0);
         const data = cell(resolveColumn(column,instruction.switches.has('m')));
         if (data === undefined) return undefined;
         if (!data) return '';
         if (instruction.switches.has('v')) return undefined;
         return (switchValue(instruction, 'b') ?? '') + data + (switchValue(instruction, 'f') ?? '');
       }
-      if (command === 'MERGEREC' && !args.length) return row() === undefined ? '' : row()! + 1;
+      if (command === 'MERGEREC' && !args.length) {
+        const current = row();
+        return current === undefined ? '' : current + 1;
+      }
       if (command === 'MERGESEQ' && !args.length) return sequence;
       if (command === 'NEXT' && !args.length) { position++; return ''; }
       if ((command === 'NEXTIF' || command === 'SKIPIF') && args.length === 3) {
-        const matched = compare(args[0]!, args[1]!, args[2]!);
+        const matched = compare(itemAt(args, 0), itemAt(args, 1), itemAt(args, 2));
         if (matched === undefined) return undefined;
         if (matched && command === 'NEXTIF') position++;
         if (matched && command === 'SKIPIF') skip = true;

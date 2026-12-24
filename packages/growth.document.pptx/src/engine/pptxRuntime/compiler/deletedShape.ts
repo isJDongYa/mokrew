@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -67,7 +68,7 @@ function mathDrawingEnvelope(slideRoot: OoxmlXmlElement, shape: OoxmlXmlElement)
   // Remove the envelope only when every branch represents this same single drawing.
   return branches.every(branch => {
     const alternatives = elementChildren(branch);
-    const candidate = alternatives[0]!;
+    const candidate = itemAt(alternatives, 0);
     return branch.name.namespaceUri === mc && ['Choice', 'Fallback'].includes(branch.name.localName)
       && alternatives.length === 1 && candidate.name.namespaceUri === shape.name.namespaceUri
       && candidate.name.localName === 'sp' && shapeIdentity(candidate) === id;

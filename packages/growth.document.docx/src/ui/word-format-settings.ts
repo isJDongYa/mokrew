@@ -4,7 +4,7 @@ import { wordLigatures } from '@mokrew/docx-shared/open-type';
 import { wordTextIndent } from './word/render/word-paragraph-width.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { attachWordFontFields } from './word-font-fields.js';
-import { type Fields, numeric, object, records, stringValue, solidColor } from '@mokrew/contracts/field-values';
+import { itemAt, type Fields, numeric, object, records, stringValue, solidColor } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { type Field, type WordSettingsSwitch, changes, flag, openWordSettings, opt, unit, wordLauncher } from './word-settings.js';
@@ -104,8 +104,9 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
     for (const [key,zh,en] of [['glyphShadow','阴影','Shadow'],['glyphReflection','倒影','Reflection'],['glyphGlow','发光','Glow']] as const) {
       const current=read(key);
       glyphFields.push(flag(key,[zh,en],uniform(key)?!!current:undefined));
-      for (const [prop,defaultValue] of Object.entries(glyphDefaults[key])) {
-        const name=properties[prop]!;
+      for (const [prop,defaultValue] of Object.entries<string | number>(glyphDefaults[key])) {
+        const name=properties[prop];
+        if (!name) continue;
         const title:Caption=[zh+name[0],en+' '+name[1].toLowerCase()];
         const value=object(current)[prop]??defaultValue;
         const percent=prop==='alpha'||prop==='extent';
@@ -204,7 +205,7 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
           updates.glyphOutline=d.outlineMode==='none'?'none':{color:d.outlineColor,width:Number(d.outlineWidth),
             ...(d.outlineMode==='gradient'?{endColor:d.outlineEnd}:{}),...(Number(d.outlineAlpha)?{transparency:Number(d.outlineAlpha)}:{})};
         } else if(key.startsWith('glyph')) {
-          const parent=key.split('.')[0]!;
+          const parent=itemAt(key.split('.'), 0);
           updates[parent]=parent==='glyphDepth'?v==='true':effectDraft(d,parent as keyof typeof glyphDefaults);
         } else if (['snapToGrid','hidden'].includes(key)) updates[key] = v === 'true';
         else if (key === 'characterSpacing' || key === 'spacingMode') updates.characterSpacing = spacing(d);
@@ -674,9 +675,9 @@ function gradientStroke(span:HTMLElement,start:string,end:string,width:number,ho
     if(root.childElementCount>64 && !root.hasAttribute('data-purge')) {
       root.setAttribute('data-purge','');
       queueMicrotask(()=>{
-        root!.removeAttribute('data-purge');
+        root.removeAttribute('data-purge');
         const used=new Set(Array.from(doc.querySelectorAll<HTMLElement>('[data-word-outline-filter]'),el=>el.dataset.wordOutlineFilter));
-        for (const child of Array.from(root!.children)) if(child.id!==id && !used.has(child.id)) child.remove();
+        for (const child of Array.from(root.children)) if(child.id!==id && !used.has(child.id)) child.remove();
       });
     }
   }

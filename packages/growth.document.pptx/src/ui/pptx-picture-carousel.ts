@@ -1,7 +1,7 @@
 import { pictureCarousel, pictureCarouselSpeeds } from '@mokrew/pptx-shared/pptx-picture-effects';
 import type { PictureCarouselOptions } from '@mokrew/pptx-shared/pptx-picture-effects';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
-import { numeric, object } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { playSlideEffect } from './slide-animation-playback.js';
@@ -61,7 +61,7 @@ export function openPictureCarousel(app: Workbench, page: {width:number;height:n
   const gallery=element('div','pptx-carousel-gallery');
   function showGroup(id:string) {
     const items=id==='stack'?styles.slice(0,2):styles.slice(2);
-    settings.style=items[0]![0];
+    settings.style=itemAt(items, 0)[0];
     gallery.replaceChildren(choices(label('样式','Style'),items,settings.style,value=>{
       settings.style=items.find(([id])=>id===value)![0];
     }));
@@ -103,7 +103,7 @@ export function openPictureCarousel(app: Workbench, page: {width:number;height:n
     cards=pictureCarousel(page,pictures,settings);
     reset();
     stage.replaceChildren(...cards.map(({source,bounds})=>{
-      const picture=pictures[source]!;
+      const picture=itemAt(pictures, source);
       const node=element('div','pptx-carousel-card');
       Object.assign(node.style,{left:bounds.x/page.width*100+'%',top:bounds.y/page.height*100+'%',
         width:bounds.width/page.width*100+'%',height:bounds.height/page.height*100+'%',transform:picture.transform});

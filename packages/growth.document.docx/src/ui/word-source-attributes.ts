@@ -198,5 +198,5 @@ export function mountWordSourceAttributes(app: Workbench, scope: Fields, view: H
     part.value = content.mainPart;
     part.disabled = search.disabled = validate.disabled = !part.value;
     if (part.value) void loadPage();
-  }).catch(error => { if (!parent.aborted) displayError(status, error) });
+  }).catch((error: unknown) => { if (!parent.aborted) displayError(status, error) });
 }

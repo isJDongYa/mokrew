@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
 import {getOoxmlAttribute} from '@mokrew/document/opc/ooxml/xmlAst';
 import type {NativeElement as Element} from './ast/wordNodes.js';
@@ -92,7 +93,7 @@ function sketchProperties(root:Element,uri:string):Pick<Member,'value'|'preset'|
     if (is(item,uri,'prstGeom') && rank<0) {
       const preset=value(item,'prst'), list=children(item);
       if (!preset || !drawingKeywords.get('ShapeType')?.has(preset) || !clean(item,['prst']) ||
-         list.length && (list.length!==1 || !is(list[0]!,uri,'avLst') || !clean(list[0]!,[]) || children(list[0]).length)) return;
+         list.length && (list.length!==1 || !is(itemAt(list, 0),uri,'avLst') || !clean(itemAt(list, 0),[]) || children(list[0]).length)) return;
       result.preset=preset;
       rank=0;
     } else if (is(item,sketch,'type') && rank<1) {
@@ -161,7 +162,7 @@ function memberProperties(root:Element,uri:string):Target[] {
     const kinds=new Set(entries.map(t=>t.extension.kind));
     for (const kind of kinds) {
       const matches=entries.filter(t=>t.extension.kind===kind);
-      if (matches.length===1) result.push(matches[0]!);
+      if (matches.length===1) result.push(itemAt(matches, 0));
     }
   }
   return result.filter(t=>'memberId' in t.extension && !repeated.has(Number(t.extension.memberId)));

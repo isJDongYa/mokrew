@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { pptxOwnerRelationships } from '../ast/sourceGraph.js';
 import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import type { PptxPackageInspection } from './package.js';
@@ -107,7 +108,7 @@ export function validatePptxPackageForSave(entries: OoxmlArchiveEntries, slideBi
 function validateRelationshipTargets(entries: OoxmlArchiveEntries, inspection: PptxPackageInspection, opening: boolean) {
   // A single resave can leave many slide-specific relationships dangling.
   // Report a bounded list, preserving the first location used by existing readers.
-  const missing = [];
+  const missing: { sourcePart: string; partPath: string; relationshipId: string; target: string; resolvedTarget: string }[] = [];
   let count = 0;
   for (const set of inspection.packageModel.relationshipSets) {
     for (const relationship of set.relationships) {
@@ -134,7 +135,7 @@ function validateRelationshipTargets(entries: OoxmlArchiveEntries, inspection: P
     }
   }
   if (count) {
-    const { sourcePart, partPath, relationshipId, target, resolvedTarget } = missing[0]!;
+    const { sourcePart, partPath, relationshipId, target, resolvedTarget } = itemAt(missing, 0);
     const summary = count > 1 ? ` (missing targets for ${count} relationships)` : '';
     throw new PptxParseError({
       code: 'broken-relationship',

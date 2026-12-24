@@ -1,5 +1,6 @@
 // Read only bounded container metadata, never codecs, URLs or temporary files.
 // Return milliseconds in the original media timeline (before p14:trim).
+import { itemAt } from '@mokrew/contracts/field-values';
 export function pptxMediaDuration(bytes:Uint8Array):number|undefined {
   const data=Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   if (data.length<12) return;
@@ -58,13 +59,13 @@ function movie(data:Buffer) {
 function webm(data:Buffer) {
   function read(at:number,end:number,id=false) {
     if (at>=end || !data[at]) return;
-    const width=Math.clz32(data[at]!)-23;
+    const width=Math.clz32(data[at])-23;
     if (at+width>end || id && width>4) return;
     const mask=255>>width;
-    let value=id ? data[at]! : data[at]! & mask;
+    let value=id ? data[at] : data[at] & mask;
     let unknown=!id && value===mask;
     for(let i=1;i<width;i++) {
-      value=value*256+data[at+i]!;
+      value=value*256+itemAt(data, at+i);
       if(data[at+i]!==255) unknown=false;
     }
     if (!unknown && !Number.isSafeInteger(value)) return;
@@ -98,9 +99,9 @@ function webm(data:Buffer) {
 function mpeg(data:Buffer) {
   let at=0, end=data.length;
   if(data.toString('latin1',0,3)==='ID3') {
-    for(let i=6;i<10;i++) if (data[i]!>=128) return;
-    at=10+(data[6]!<<21)+(data[7]!<<14)+(data[8]!<<7)+data[9]!;
-    if(data[3]===4 && (data[5]! & 16)) at+=10;
+    for(let i=6;i<10;i++) if (itemAt(data, i)>=128) return;
+    at=10+(itemAt(data, 6)<<21)+(itemAt(data, 7)<<14)+(itemAt(data, 8)<<7)+itemAt(data, 9);
+    if(data[3]===4 && (itemAt(data, 5) & 16)) at+=10;
   }
   if(end>=128 && data.toString('latin1',end-128,end-125)==='TAG') end-=128;
   const rates=[44100,48000,32000];
@@ -145,11 +146,11 @@ function ogg(data:Buffer) {
   let at=0;
   for(let budget=1_000_000;at+27<=data.length && budget--;) {
     if(data.readUInt32BE(at)!==0x4f676753 || data[at+4]!==0) return;
-    const flags=data[at+5]!, id=data.readUInt32LE(at+14), seq=data.readUInt32LE(at+18);
-    const body=at+27+data[at+26]!;
+    const flags=itemAt(data, at+5), id=data.readUInt32LE(at+14), seq=data.readUInt32LE(at+18);
+    const body=at+27+itemAt(data, at+26);
     if(body>data.length) return;
     let end=body;
-    for(let i=at+27;i<body;i++) end+=data[i]!;
+    for(let i=at+27;i<body;i++) end+=itemAt(data, i);
     if(end>data.length) return;
     if(flags&2) {
       if(seq || tracks.size>=32 || tracks.has(id) || [...tracks.values()].some(t=>t.duration!==undefined)) return;

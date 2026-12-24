@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { fitDrawingLine } from '@mokrew/document/drawing/drawing-line';
 import {
   childDrawingFrame, convertDrawingPoint, isInDrawingGroup, pageFrame, pointInParent,
@@ -240,7 +241,7 @@ export function editPptxConnectorAnchors(ast: Ast, command: Command) {
           const sites = connectionSites(own?.shape);
           if (!old || !sites?.length) throw new Error('The selected shape cannot preserve a connector endpoint');
           const distance = (p: DrawingPoint) => Math.hypot(p.x - old.x, p.y - old.y);
-          const index = sites.reduce((best, site, i) => distance(site) < distance(sites[best]!) ? i : best, 0);
+          const index = sites.reduce((best, site, i) => distance(site) < distance(itemAt(sites, best)) ? i : best, 0);
           return { shapeId: reference.shapeId, index };
         };
         for (const connector of moved.values()) {

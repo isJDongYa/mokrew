@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { motionAxes, parseMotionPath } from './slide-motion-coordinates.js';
 import type { MotionAxes, MotionSegment as Segment } from './slide-motion-coordinates.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -77,19 +78,19 @@ export function mountSlideMotionPath(app: Workbench, surface: HTMLElement, targe
     }
   }
 
-  let previous = segments[0]!.points[0]!;
+  let previous = itemAt(itemAt(segments, 0).points, 0);
   let subpath = previous;
   for (const [segmentIndex, segment] of segments.entries()) {
     const points = segment.points;
     if (segment.command === 'C') {
-      for (const [first, last] of [[previous, points[0]!], [points[1]!, points[2]!]] as const) {
+      for (const [first, last] of [[previous, itemAt(points, 0)], [itemAt(points, 1), itemAt(points, 2)]] as const) {
         const line = document.createElementNS(svgNamespace, 'line');
         line.classList.add('office-slide-motion-tangent');
         tangents.push({ first, last, line });
         svg.prepend(line);
       }
     }
-    if (segment.command === 'M') subpath = points[0]!;
+    if (segment.command === 'M') subpath = itemAt(points, 0);
     previous = points.at(-1) ?? subpath;
     for (const [index, point] of points.entries()) {
       const type = segmentIndex === 0 && segment === end ? 'closed' : segmentIndex === 0 ? 'start'
@@ -178,7 +179,7 @@ export type MotionDrawing='line'|'curve'|'polygon'|'freehand'|'outline';
 function smoothThrough(points:Point[]):Segment[] {
   return points.map((end,index)=>{
     if(!index)return {command:'M',points:[end]};
-    const start=points[index-1]!;
+    const start=itemAt(points, index-1);
     const previous=points[index-2]??start;
     const next=points[index+1]??end;
     return {command:'C',points:[
@@ -201,7 +202,7 @@ function motionOutline(surface:HTMLElement,target:HTMLElement) {
     const p=path.getPointAtLength(length*i/64).matrixTransform(tx);
     return {x:coordinate((p.x-start.x)/box.width),y:coordinate((p.y-start.y)/box.height)};
   });
-  const closed=!points[64]!.x&&!points[64]!.y;
+  const closed=!itemAt(points, 64).x&&!itemAt(points, 64).y;
   if(closed)points.pop();
   const parts:Segment[]=points.map((point,index)=>({command:index?'L':'M',points:[point]}));
   if(closed)parts.push({command:'Z',points:[]});
@@ -257,7 +258,7 @@ export function drawSlideMotion(app:Workbench,surface:HTMLElement,target:HTMLEle
   };
   const stop=()=>events.abort();
   const finish=()=>{
-    const closed=type==='polygon'&&points.length>3&&distance(points[0]!,points.at(-1)!)<8;
+    const closed=type==='polygon'&&points.length>3&&distance(itemAt(points, 0),points.at(-1)!)<8;
     if(closed)points.pop();
     const path=segments(points);
     if(closed)path.push({command:'Z',points:[]});

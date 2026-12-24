@@ -26,7 +26,7 @@ export function pptxLayoutMatches(source:Presentation, target:Presentation, posi
         const target = candidate.shape;
         const compatible = target?.placeholder && masterPlaceholderType(target.placeholder.type)===masterPlaceholderType(slot.type);
         return { id:e.id, role:slot.type, index:slot.index ?? 0,
-          ...(compatible ? {targetId:target!.id} : {reason:candidate.ambiguous.length ? 'ambiguous' : target ? 'role-mismatch' : 'missing'}) };
+          ...(compatible ? {targetId:target.id} : {reason:candidate.ambiguous.length ? 'ambiguous' : target ? 'role-mismatch' : 'missing'}) };
       });
       const unmatched = bindings.filter(b=>!('targetId' in b)).length;
       const type = (input.type ?? 'cust')===(layout.type ?? 'cust');

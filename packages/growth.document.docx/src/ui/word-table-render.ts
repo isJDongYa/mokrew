@@ -1,5 +1,5 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { object as obj, records as list, stringValue as text, numeric as number, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object as obj, records as list, stringValue as text, numeric as number, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
 import { officePoints as points } from '@mokrew/workbench/ui/values';
 import { resolveWordTableBorders, type WordTableCellBorderSource } from './word-table-borders.js';
 import { constrainWordTableRows, wordTableCellContent, wordTableGap, wordTableSize } from './word-table-appearance.js';
@@ -44,7 +44,7 @@ export function renderWordTable(block: Fields, options: TableOptions) {
   wordTableAppearance(table, block);
   const borders = obj(block.borders);
   const rows = list(block.rows);
-  const widths = Array.isArray(block.columnWidths) ? block.columnWidths : [];
+  const widths = isList(block.columnWidths) ? block.columnWidths : [];
   wordTableSize(table, block, widths, nested);
   const cellBorders = new Map<HTMLTableCellElement, WordTableCellBorderSource>();
   let previousMerges = new Map<string, HTMLTableCellElement>();

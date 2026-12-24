@@ -1,6 +1,6 @@
 import { wordValues } from './word-values.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { renderOfficeChart as renderSlideChart } from '@mokrew/document/ui/office-chart';
 import { chartDateAxis, paintChartEquationLabels, paintLinearTrendline, paintRadarChart, paintStockChart, readChartTrendlines, type ChartSeries } from '@mokrew/document/ui/office-chart-special';
 import { chartDataLabelOptions, chartValueScales, paintChartDataLabels, paintFixedErrorBars } from '@mokrew/document/ui/office-chart-presentation';
@@ -11,7 +11,7 @@ export type OfficeChartRegion = { id: string; parent?: string; kind: 'title' | '
   sector?: { centerX: number; centerY: number; radius: number; start: number; end: number } };
 export const officeChartSize = { width: 640, height: 320 };
 const dataPoints = (value: unknown): unknown[] => {
-  if (Array.isArray(value)) return value.map(point => typeof point === 'object' ? object(point).value ?? object(point).text : point);
+  if (isList(value)) return value.map(point => typeof point === 'object' ? object(point).value ?? object(point).text : point);
   const data = object(value);
   return dataPoints(data.values ?? data.points ?? []);
 };
@@ -34,8 +34,8 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
   const roles = object(object(chart.stylePart).roles);
   const role = (key: string) => object(roles[key]);
   const cycle = object(chart.colorStyle).cycle;
-  const palette = Array.isArray(cycle) && cycle.length ? cycle.map((color, index) =>
-    stringValue(color) || standardColors[index % standardColors.length]!) : standardColors;
+  const palette = isList(cycle) && cycle.length ? cycle.map((color, index) =>
+    stringValue(color) || itemAt(standardColors, index % standardColors.length)) : standardColors;
   const source: Fields[] = plots.length ? plots.flatMap(plot => records(plot.series).map(series => ({
     ...series, mode: plot.type, axisIds: plot.axisIds, dataLabels: chartDataLabelOptions(series, plot),
   }))) : records(chart.series);
@@ -44,7 +44,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
   const varied = wordValues(chart.pointPalette);
   const series = source.map((item,index) => {
     const points = object(item.pointColors);
-    const raw = dataPoints(Array.isArray(item.yValues) && item.yValues.length ? item.yValues : item.values);
+    const raw = dataPoints(isList(item.yValues) && item.yValues.length ? item.yValues : item.values);
     return {
       index: typeof item.index === 'number' ? item.index : index,
       label: stringValue(item.name ?? item.title),
@@ -53,7 +53,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
       color: stringValue(item.mode === 'line' ? item.line ?? role('dataPointLine').line : item.fill ?? role('dataPoint').fill),
       pointColor: (slot: number) => stringValue(points[slot]) || (varied.length ? stringValue(varied[slot % varied.length]) : ''),
       trendlines: readChartTrendlines(item.trendlines),
-      axisIds: Array.isArray(item.axisIds) ? item.axisIds : [],
+      axisIds: isList(item.axisIds) ? item.axisIds : [],
       errors: records(item.errorBars),
       dataLabels: object(item.dataLabels),
       coordinates: dataPoints(item.xValues ?? item.categories ?? item.categoryValues),
@@ -80,7 +80,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
     return renderSlideChart(chart,theme);
   }
   const kind = stringValue(chart.chartType ?? plots[0]?.type ?? chart.type).toLowerCase();
-  const first = series[0]!;
+  const first = itemAt(series, 0);
   if (kind === 'radar') { paintRadarChart(context, width, height, series, palette); return canvas }
   if (kind === 'stock') { paintStockChart(context, width, height, chart, series); return canvas }
   if (kind.includes('pie') || kind.includes('doughnut')) {
@@ -92,7 +92,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
     let angle = -Math.PI / 2;
     for (const [index, value] of first.values.entries()) {
       const end = angle + Math.max(0, value) / total * Math.PI * 2;
-      context.fillStyle = first.pointColor(index) || first.color || palette[index % palette.length]!;
+      context.fillStyle = first.pointColor(index) || first.color || itemAt(palette, index % palette.length);
       context.beginPath();
       context.moveTo(centerX, centerY);
       context.arc(centerX, centerY, radius, angle, end);
@@ -101,9 +101,9 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
         const corners = [angle, end, 0, Math.PI / 2, Math.PI, Math.PI * 1.5].filter(value => value >= angle && value <= end);
         const points = corners.map(value => [centerX + Math.cos(value) * radius, centerY + Math.sin(value) * radius]);
         points.push([centerX, centerY]);
-        const x = Math.min(...points.map(point => point[0]!)), y = Math.min(...points.map(point => point[1]!));
+        const x = Math.min(...points.map(point => itemAt(point, 0))), y = Math.min(...points.map(point => itemAt(point, 1)));
         regions.push({ id: 'point:0:' + index, parent: 'series:0', kind: 'point', x, y,
-          width: Math.max(...points.map(point => point[0]!)) - x, height: Math.max(...points.map(point => point[1]!)) - y,
+          width: Math.max(...points.map(point => itemAt(point, 0))) - x, height: Math.max(...points.map(point => itemAt(point, 1))) - y,
           name: first.labels[index], sector: { centerX, centerY, radius, start: angle, end } });
       }
       angle = end;
@@ -112,7 +112,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
     context.font = '14px sans-serif';
     first.labels.slice(0, 12).forEach((label, index) => {
       const y = 60 + index * 19;
-      context.fillStyle = first.pointColor(index) || first.color || palette[index % palette.length]!;
+      context.fillStyle = first.pointColor(index) || first.color || itemAt(palette, index % palette.length);
       context.fillRect(width * .65, y - 11, 12, 12);
       context.fillStyle = '#334052';
       context.fillText(label, width * .65 + 18, y, width * .33);
@@ -134,7 +134,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
     if (legend) plainLegend(context, width, height, series, palette);
     return canvas;
   }
-  const inks = series.map((item,index) => item.color || palette[index % palette.length]!);
+  const inks = series.map((item,index) => item.color || itemAt(palette, index % palette.length));
   const legendPosition = stringValue(object(chart.legend).position) || 'bottom';
   const left = legend && legendPosition === 'left' ? 148 : 58;
   const top = legend && legendPosition === 'top' ? 69 : 45;
@@ -177,7 +177,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
   context.beginPath(); context.rect(left - 2, top - 3, right - left + 4, bottom - top + 6); context.clip();
   for (const [line, item] of series.entries()) {
     const scale = scales.forSeries(item), mapY = scale.number, baseline = scale.baseline;
-    const color = inks[line]!;
+    const color = itemAt(inks, line);
     context.fillStyle = context.strokeStyle = color;
     const mode = plots.length > 1 ? item.mode : kind;
     const points: OfficeChartRegion[] | undefined = regions && [];
@@ -196,7 +196,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
         if (points) report(index, x - 6, y - 6, 12, 12);
       }
       for (const points of segments) {
-        const first = points[0]!, last = points.at(-1)!;
+        const first = itemAt(points, 0), last = points.at(-1)!;
         if (mode.includes('area')) {
           context.save();
           context.globalAlpha = .35;
@@ -270,7 +270,7 @@ function plainLegend(context: CanvasRenderingContext2D, width: number, height: n
   for (const [index, item] of items.entries()) {
     const x = position === 'left' ? 14 : position === 'right' ? width - 104 : left + slot * index;
     const y = position === 'top' ? 40 : side ? 50 + index * 18 : height - 21;
-    context.fillStyle = palette[index % palette.length]!;
+    context.fillStyle = itemAt(palette, index % palette.length);
     context.fillRect(x, y, 11, 11);
     context.fillStyle = '#334052';
     context.fillText(item.label, x + 16, y + 9, side ? 84 : slot - 20);
@@ -293,7 +293,7 @@ function horizontalBars(context: CanvasRenderingContext2D, width: number, height
     context.fillText(String(Number(value.toPrecision(3))), x(value), bottom + 16);
   }
   for (const [number, item] of series.entries()) {
-    context.fillStyle = palette[number % palette.length]!;
+    context.fillStyle = itemAt(palette, number % palette.length);
     item.values.forEach((value, index) => context.fillRect(Math.min(x(0), x(value)),
       top + band * (index + .5) + (number - series.length / 2) * bar, Math.abs(x(value) - x(0)), bar));
   }
@@ -338,9 +338,9 @@ function scatterPlot(context: CanvasRenderingContext2D, width: number, height: n
     context.fillText(String(Number(yValue.toPrecision(3))), left - 5, projectY(yValue) + 4);
   }
   for (const [index, item] of points.entries()) {
-    const row=series[index]!,name='series:'+index;
+    const row=itemAt(series, index),name='series:'+index;
     regions?.push({id:name,parent:'plot',kind:'series',name:row.label,...plotting});
-    context.fillStyle=palette[index % palette.length]!;
+    context.fillStyle=itemAt(palette, index % palette.length);
     for (const point of item) {
       const cx=projectX(point.x),cy=projectY(point.y);
       const radius=bubble?Math.max(1.5,18*Math.sqrt(point.size/maximum)):4.5;

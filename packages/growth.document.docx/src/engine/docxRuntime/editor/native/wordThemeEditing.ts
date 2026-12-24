@@ -1,3 +1,4 @@
+import { itemAt, isObject } from '@mokrew/contracts/field-values';
 import type { WordCommand, WordPartChanges } from '../../wordTypes.js';
 import { editThemeDrawingOptions } from '../../wordDrawingOptions.js';
 import { wordNodes } from '../../ast/wordNodes.js';
@@ -57,10 +58,10 @@ function replaceEffects(elements:WordThemeElement, key:EffectStyle) {
     return node;
   }
   for(const [i,width] of preset.width.entries()) {
-    const style=effects[i]!;
+    const style=itemAt(effects, i);
     if(firstOoxmlElement(style,ns,'effectDag'))
       throw new Error('主题含有效果图，无法安全替换阴影。请单独修改配色或字体。');
-    setOoxmlAttribute(lines[i]!,raw('w'),String(width));
+    setOoxmlAttribute(itemAt(lines, i),raw('w'),String(width));
     let list=firstOoxmlElement(style,ns,'effectLst');
     if(!list&&preset.depth){
       list=create(style,'effectLst');
@@ -88,7 +89,7 @@ function replaceEffects(elements:WordThemeElement, key:EffectStyle) {
   setOoxmlAttribute(matrix,raw('name'),preset.name);
 }
 
-const keys = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value) : [];
+const keys = (value: unknown) => isObject(value) ? Object.entries(value) : [];
 const fontFace = (value: unknown) => typeof value === 'string' && value.length <= 64 && !/[\u0000-\u001f\u007f]/u.test(value);
 export function wordThemeRequest(command: WordCommand<'word.setDocumentTheme'>) {
   if (command.removeObsoleteId !== undefined && (typeof command.removeObsoleteId !== 'string' ||

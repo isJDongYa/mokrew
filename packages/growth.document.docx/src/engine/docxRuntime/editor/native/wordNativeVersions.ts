@@ -74,12 +74,13 @@ function stamped(node:Node, visit:(key:string,item:Node)=>void) {
   if(placement(node)){
     const stamp=node.attributes?.find(a=>a.name.namespaceUri===ns.word2010Drawing&&a.name.localName==='editId');
     if(stamp){
-      const properties=node.children?.find(n=>n.name?.namespaceUri===node.name!.namespaceUri&&n.name?.localName==='docPr');
+      const properties=node.children?.find(n=>n.name?.namespaceUri===node.name?.namespaceUri&&n.name?.localName==='docPr');
       const id=properties?.attributes?.find(a=>!a.name.namespaceUri&&a.name.localName==='id')?.value;
       if(id)visit('d/'+id+'/'+stamp.value.toUpperCase(),node);
     }
   }else if(node.name && ['p','tr'].includes(node.name.localName) && word.has(node.name.namespaceUri) && hasTextVersion(node)){
-    visit(node.name.localName+'/'+native(node,'paraId')!.value.toUpperCase()+'/'+native(node,'textId')!.value.toUpperCase(),node);
+    const paraId = native(node,'paraId'), textId = native(node,'textId');
+    if (paraId && textId) visit(node.name.localName+'/'+paraId.value.toUpperCase()+'/'+textId.value.toUpperCase(),node);
   }
   for(const child of node.children??[]) if(child.kind==='element')stamped(child,visit);
 }

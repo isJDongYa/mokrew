@@ -7,7 +7,7 @@ import { chooseWordPicture } from './word-picture.js';
 import type { WordWorkbench } from './word-workbench.js';
 import { wordDate } from './word-insert-tools.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { isList, records, object, strings, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, records, object, strings, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -384,7 +384,7 @@ export function wordStoryTab(view:WordWorkbench, target:WordPageStory, word:Fiel
     const masks=['yyyy-MM-dd','yyyy年M月d日','yyyy/MM/dd','yyyy-MM-dd HH:mm','HH:mm:ss','HH:mm'];
     openWordSettings(tools,anchor,['日期和时间','Date and time'],[{
       name:['日期和时间','Date and time'],fields:[
-        {key:'mask',title:['显示格式','Format'],value:masks[0]!,options:masks.map(mask=>[mask,[wordDate(mask,now),wordDate(mask,now)]] as const)},
+        {key:'mask',title:['显示格式','Format'],value:itemAt(masks, 0),options:masks.map(mask=>[mask,[wordDate(mask,now),wordDate(mask,now)]] as const)},
         flag('update',['自动更新','Update automatically'],true),
       ],
     }],v=>command('decorate',{paragraph,...point,field:'DATE',dateFormat:v.mask,result:wordDate(v.mask!),fixed:v.update!=='true'}),
@@ -608,7 +608,7 @@ function scopedNumbers(word:Fields,index:number,story:string,variant:string,side
   const sections=records(word.sections);
   if(!sections[index]||scope==='following'&&!boundary)return [];
   const split=scope==='following'&&!!boundary?.length;
-  const commands:Fields[]=split?[...boundary!]:[];
+  const commands:Fields[]=split?[...boundary]:[];
   const mirror=side==='inside'||side==='outside';
   const first=scope==='document'?0:index;
   let even=!!word.evenAndOddHeaders;
@@ -616,7 +616,7 @@ function scopedNumbers(word:Fields,index:number,story:string,variant:string,side
   // mirroring is enabled, copy the real later owners using their shifted ids.
   const owners=split?sections.map((s,i)=>i<=index?s:{...s,id:'word:section:'+(i+1)}):sections;
   for(let i=first;i<(scope==='section'?first+1:sections.length);i++){
-    const section=sections[i]!;
+    const section=itemAt(sections, i);
     const layout=object(section.pageLayout);
     const sectionId='word:section:'+(i+Number(split));
     const base={kind:'word.editPageStory',story,sectionId};
@@ -647,7 +647,7 @@ function scopedNumbers(word:Fields,index:number,story:string,variant:string,side
     }
   }
   // Do not split a section for a no-op removal.
-  return split&&commands.length===boundary!.length?[]:commands;
+  return split&&commands.length===boundary.length?[]:commands;
 }
 
 // Keep the paper insertion point visible while the user tries positions.
@@ -668,14 +668,14 @@ export function paperPageNumbers(tools:OfficeTools,word:Fields,surface:WordStory
       ['decimalZero','01, 02, 03…'],['upperRoman','I, II, III…'],['lowerRoman','i, ii, iii…'],
       ['upperLetter','A, B, C…'],['lowerLetter','a, b, c…'],
     ];
-    const current=String(object(sections[index]!.pageLayout).pageNumberFormat??'decimal');
-    let format=formats.find(f=>f[0]===current)??formats[0]!;
-    const menu=button(format[1]!,()=>{
+    const current=String(object(itemAt(sections, index).pageLayout).pageNumberFormat??'decimal');
+    let format=formats.find(f=>f[0]===current)??itemAt(formats, 0);
+    const menu=button(itemAt(format, 1),()=>{
       const list=element('div','menu word-paper-number-styles');
       list.setAttribute('role','menu');
       for(const f of formats){
-        const item=button(f[1]!,()=>{
-          format=f;menu.textContent=f[1]!;
+        const item=button(itemAt(f, 1),()=>{
+          format=f;menu.textContent=itemAt(f, 1);
           tools.app.popups.close(true);
         });
         item.setAttribute('role','menuitemradio');

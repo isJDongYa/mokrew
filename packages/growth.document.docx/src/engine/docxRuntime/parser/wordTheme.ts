@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { resolveWordThemeColor, wordThemeSlotName } from '@mokrew/docx-shared/theme-tone';
 import { readThemeFormats, type ThemeFormats } from './wordThemeFormats.js';
 import { docxSharedValue } from '../ast/sharedValues.js';
@@ -62,18 +63,18 @@ function themeFamily(root: WordThemeElement) {
   const lists = childOoxmlElements(root,ns,'extLst');
   if (lists.length!==1) return;
   const matches: WordThemeElement[] = [];
-  for (const ext of childOoxmlElements(lists[0]!,ns,'ext')) {
+  for (const ext of childOoxmlElements(itemAt(lists, 0),ns,'ext')) {
     const children = childOoxmlElements(ext,undefined,undefined);
     const uri = getOoxmlAttribute(ext,'','uri')?.trim();
     // Office-authored themes also use a GUID for this same extension slot.
     if (children.length!==1 || uri!==themeNamespace && uri?.toUpperCase()!=='{05A4C25C-085E-4340-85A3-A5531E510DB2}') continue;
-    const node = children[0];
-    if (node!.name.namespaceUri===themeNamespace && node!.name.localName==='themeFamily') matches.push(node!);
+    const node = itemAt(children, 0);
+    if (node.name.namespaceUri===themeNamespace && node.name.localName==='themeFamily') matches.push(node);
   }
   if (matches.length!==1) return;
-  const family = matches[0]!;
+  const family = itemAt(matches, 0);
   const children = childOoxmlElements(family,undefined,undefined);
-  if (children.length>1 || children.length && (children[0]!.name.namespaceUri!==themeNamespace || children[0]!.name.localName!=='extLst')) return;
+  if (children.length>1 || children.length && (itemAt(children, 0).name.namespaceUri!==themeNamespace || itemAt(children, 0).name.localName!=='extLst')) return;
   const name = getOoxmlAttribute(family,'','name');
   const id = themeGuid(family,'','id'), variantId = themeGuid(family,'','vid');
   if (typeof name==='string' && id && variantId) return {name,id,variantId};
@@ -97,13 +98,13 @@ function drawingColors(palette:WordThemePalette['palette'], mappings:WordThemePa
 export function parseWordThemePalette(document: WordThemeDocument|undefined, mapping: WordThemeElement | undefined) {
   const palette = { ...wordDefaultPalette };
   const root = wordThemeRoot(document);
-  const ns = root?.name.namespaceUri;
-  const elements = root && firstOoxmlElement(root,ns!,'themeElements');
-  const colors = elements && firstOoxmlElement(elements,ns!,'clrScheme');
-  const fonts = elements && firstOoxmlElement(elements,ns!,'fontScheme');
-  const format = elements && firstOoxmlElement(elements,ns!,'fmtScheme');
+  const ns = root?.name.namespaceUri ?? '';
+  const elements = root && firstOoxmlElement(root,ns,'themeElements');
+  const colors = elements && firstOoxmlElement(elements,ns,'clrScheme');
+  const fonts = elements && firstOoxmlElement(elements,ns,'fontScheme');
+  const format = elements && firstOoxmlElement(elements,ns,'fmtScheme');
   for (const name of wordThemeSlots) {
-    const element = colors && firstOoxmlElement(colors,ns!,name);
+    const element = colors && firstOoxmlElement(colors,ns,name);
     const paint = element && childOoxmlElements(element,ns,undefined)[0];
     const value = getOoxmlAttribute(paint,undefined,paint?.name.localName === 'sysClr' ? 'lastClr' : 'val');
     palette[name] = hex(value) ?? palette[name];

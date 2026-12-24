@@ -1,5 +1,5 @@
 import { readCompression, readPath, readPaths, readTextLines, readWordAsset } from './word-action-results.js';
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { blobBase64, decodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { downloadFile } from '@mokrew/workbench/ui/download';
@@ -71,7 +71,7 @@ export function wordMediaActions(context: WordEditingContext, tools: OfficeTools
           if(single&&result.paths[0]!==path)app.alert(local(['已保存为 ','Saved as '])+result.paths[0]);
         };
         const options={workspace:scope.workspace,title,confirm,accept:local(['导出','Export'])};
-        openPathPicker(app,single?{...options,kind:'save',name:pictures[0]!.name,path:context.document?.path}
+        openPathPicker(app,single?{...options,kind:'save',name:itemAt(pictures, 0).name,path:context.document?.path}
           :{...options,kind:'directory',initialDirectory:context.document?.path?.replace(/[\\/][^\\/]+$/u,'')});
       },
       read:resource=>app.api('document.resource',{...scope,resource,revision},signal).then(readWordAsset)});

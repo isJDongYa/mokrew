@@ -1,5 +1,5 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { suppressSlideGestureClick } from './slide-canvas-controls.js';
@@ -23,10 +23,10 @@ function gridOffsets(tracks: Fields[], property: 'width' | 'height'): number[] {
 }
 
 const nearest = (coordinates: number[], position: number) => coordinates.reduce((index, value, candidate) =>
-  Math.abs(value - position) < Math.abs(coordinates[index]! - position) ? candidate : index, 0);
+  Math.abs(value - position) < Math.abs(itemAt(coordinates, index) - position) ? candidate : index, 0);
 const between = (positions: number[], location: number) => {
-  const index = positions.findIndex((value, index) => index > 0 && location >= Math.min(value, positions[index - 1]!)
-    && location <= Math.max(value, positions[index - 1]!));
+  const index = positions.findIndex((value, index) => index > 0 && location >= Math.min(value, itemAt(positions, index - 1))
+    && location <= Math.max(value, itemAt(positions, index - 1)));
   return index > 0 ? index - 1 : -1;
 };
 
@@ -77,25 +77,25 @@ export function mountSlideTableTool(app: Workbench, node: HTMLElement, surface: 
     const candidates: Edge[] = [];
     if (cellRow >= 0) {
       const segment = tool.kind === 'insert' ? -1 : cellRow;
-      const from = tool.kind === 'insert' ? 0 : ys[cellRow]!;
-      const to = tool.kind === 'insert' ? 100 : ys[cellRow + 1]!;
+      const from = tool.kind === 'insert' ? 0 : itemAt(ys, cellRow);
+      const to = tool.kind === 'insert' ? 100 : itemAt(ys, cellRow + 1);
       candidates.push({ axis: 'column', boundary: col, segment, invalid: crossesMerge('column', col, segment),
-        start: [xs[col]!, from], end: [xs[col]!, to] });
+        start: [itemAt(xs, col), from], end: [itemAt(xs, col), to] });
     }
     if (cellColumn >= 0) {
       const segment = tool.kind === 'insert' ? -1 : cellColumn;
-      const from = tool.kind === 'insert' ? 0 : xs[cellColumn]!;
-      const to = tool.kind === 'insert' ? 100 : xs[cellColumn + 1]!;
+      const from = tool.kind === 'insert' ? 0 : itemAt(xs, cellColumn);
+      const to = tool.kind === 'insert' ? 100 : itemAt(xs, cellColumn + 1);
       candidates.push({ axis: 'row', boundary: row, segment, invalid: crossesMerge('row', row, segment),
-        start: [from, ys[row]!], end: [to, ys[row]!] });
+        start: [from, itemAt(ys, row)], end: [to, itemAt(ys, row)] });
     }
     if (tool.kind !== 'insert' && cellRow >= 0 && cellColumn >= 0) {
       let r = cellRow, c = cellColumn;
       while (r > 0 && grid[r]?.[c]?.verticalMerge) --r;
       while (c > 0 && grid[r]?.[c]?.horizontalMerge) --c;
       const owner = grid[r]?.[c];
-      const x0 = xs[c]!, x1 = xs[c + Math.max(1, numeric(owner?.columnSpan))]!;
-      const top = ys[r]!, bottom = ys[r + Math.max(1, numeric(owner?.rowSpan))]!;
+      const x0 = (xs[c] ?? Number.NaN), x1 = (xs[c + Math.max(1, numeric(owner?.columnSpan))] ?? Number.NaN);
+      const top = (ys[r] ?? Number.NaN), bottom = (ys[r + Math.max(1, numeric(owner?.rowSpan))] ?? Number.NaN);
       const left = Math.min(x0, x1), right = Math.max(x0, x1);
       if (owner && [left, right, top, bottom].every(Number.isFinite)) {
         for (const axis of ['diagonalDown', 'diagonalUp'] as const) {
@@ -154,7 +154,7 @@ export function mountSlideTableTool(app: Workbench, node: HTMLElement, surface: 
   const insert = (edge: Edge): Fields => {
     const row = edge.axis === 'row';
     const tracks = row ? rows : columns;
-    const reference = tracks[Math.min(edge.boundary, tracks.length - 1)]!;
+    const reference = itemAt(tracks, Math.min(edge.boundary, tracks.length - 1));
     return { ...base, kind: row ? 'presentation.insertTableRow' : 'presentation.insertTableColumn',
       [row ? 'referenceRowId' : 'referenceColumnId']: reference.id,
       position: edge.boundary < tracks.length ? 'before' : 'after' };
@@ -183,7 +183,7 @@ export function mountSlideTableTool(app: Workbench, node: HTMLElement, surface: 
     if (!commands.length) return;
     pending = true;
     app.act(async () => {
-      try { await commit(commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands }) }
+      try { await commit(commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands }) }
       finally { pending = false }
     });
   };

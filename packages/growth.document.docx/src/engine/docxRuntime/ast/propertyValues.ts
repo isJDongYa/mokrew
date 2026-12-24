@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
 import {childOoxmlElements, getOoxmlAttribute} from '@mokrew/document/opc/ooxml/xmlAst';
 import {docxXmlPartLocations, type DocxXmlPart} from './xmlPart.js';
@@ -30,7 +31,8 @@ function inRange(type:string,text:string) {
   const digits=text.replace(/^[+-]?0*/u,'');
   if(digits.length>20)return false;
   const value=(text.startsWith('-')?-1n:1n)*BigInt(digits||'0');
-  const bits=sizes[type]!;
+  const bits=sizes[type];
+  if (bits === undefined) return false;
   return (type.startsWith('u')?BigInt.asUintN(bits,value):BigInt.asIntN(bits,value))===value;
 }
 function matches(type:string,raw:string) {
@@ -50,8 +52,8 @@ function matches(type:string,raw:string) {
     case 'r4':case 'r8':return /^(?:-?INF|NaN|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)$/u.test(text);
     case 'date':case 'filetime':{
       const m=/^(-?)(\d{4,})-(\d\d)-(\d\d)T(\d\d):([0-5]\d):([0-5]\d)(?:\.(\d+))?(?:Z|[+-](?:0\d|1[0-3]):[0-5]\d|[+-]14:00)?$/u.exec(text);
-      if(!m||/^0+$/u.test(m[2]!)||m[2]!.length>4 && m[2]!.startsWith('0'))return false;
-      const year=Number(m[2]!.slice(-4)),month=Number(m[3]),day=Number(m[4]),hour=Number(m[5]);
+      if(!m?.[2]||/^0+$/u.test(m[2])||m[2].length>4 && m[2].startsWith('0'))return false;
+      const year=Number(m[2].slice(-4)),month=Number(m[3]),day=Number(m[4]),hour=Number(m[5]);
       const leap=year%4===0&&(year%100!==0||year%400===0);
       const last=[0,31,leap?29:28,31,30,31,30,31,31,30,31,30,31][month]??0;
       return day>=1 && day<=last && (hour<24 || hour===24&&m[6]==='00'&&m[7]==='00'&&!/[1-9]/u.test(m[8]??''));
@@ -138,7 +140,7 @@ export function docxPropertyView(part:DocxXmlPart,family:Family,contentType:stri
       });
     }
     const scalar=(type:string)=>{
-      if(nodes.length)problem('unexpected-child',nodes[0]!.name.localName,childPath(nodes[0]!,0));
+      if(nodes.length)problem('unexpected-child',itemAt(nodes, 0).name.localName,childPath(itemAt(nodes, 0),0));
       if(!matches(type,text))problem('invalid-'+type,text);
       item.length=text.length;
       if(!binary.has(type))item.text=text.slice(0,4096);
@@ -246,7 +248,7 @@ export function checkDocxPropertyTarget(part:DocxXmlPart|undefined,command:{name
   const name=command.name.trim();
   const target=children(root).filter(c=>c.name.localName==='property'&&attr(c,'name')===name);
   if(!target.length)return;
-  const node=target[0]!,values=children(node),value=values[0];
+  const node=itemAt(target, 0),values=children(node),value=values[0];
   const family=root.name.namespaceUri===ns.customProperties?'transitional':'strict';
   const v=vocabulary(family);
   const pid=attr(node,'pid');

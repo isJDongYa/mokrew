@@ -6,8 +6,9 @@ import { sha256Hex } from '@mokrew/document/metadata/sha256';
 // An ordinary non-BMP letter is not a symbol, even when its font is set
 // explicitly. External edits that change the text invalidate the marker.
 export function wordSupplementarySymbolMarker(node: OoxmlXmlElement | undefined, text: string) {
-    if (!node || text.length !== 2 || text.codePointAt(0)! <= 0xffff) return undefined;
-    const code = text.codePointAt(0)!.toString(16).toUpperCase();
+    const point = text.codePointAt(0);
+    if (!node || text.length !== 2 || point === undefined || point <= 0xffff) return undefined;
+    const code = point.toString(16).toUpperCase();
     return node.attributes.find(({ name, value }) =>
         name.namespaceUri === OOXML_NAMESPACE.mokrewWordIdentifiers && name.localName === 'symbol' && value === code);
 }
@@ -16,14 +17,14 @@ export function wordSupplementarySymbolMarker(node: OoxmlXmlElement | undefined,
 // integers. Synthetic paragraph addresses use the private structural
 // namespace, just like table and cell addresses.
 export function nativeWordIdentifier(value: string | undefined) {
-    return /^[0-7][\da-f]{7}$/iu.test(value!) && value !== '00000000';
+    return value !== undefined && /^[0-7][\da-f]{7}$/iu.test(value) && value !== '00000000';
 }
 
 export function storedWordParagraphId(node: OoxmlXmlElement) {
     const id = getOoxmlAttribute(node, OOXML_NAMESPACE.word2010, 'paraId');
     if (id !== undefined) return id;
     const structural = getOoxmlAttribute(node, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id');
-    return /^[\da-f]{8}$/iu.test(structural!) ? structural : undefined;
+    return structural !== undefined && /^[\da-f]{8}$/iu.test(structural) ? structural : undefined;
 }
 
 export function syntheticWordParagraphId(index: number): string {
@@ -59,8 +60,9 @@ export function wordAltChunkTargets(root: OoxmlXmlElement) {
         const id = getOoxmlAttribute(element, OOXML_NAMESPACE.relationshipAttributes, 'id')
             ?? getOoxmlAttribute(element, OOXML_NAMESPACE.strictRelationshipAttributes, 'id');
         if (!id) continue;
-        if (!groups.has(id)) groups.set(id, []);
-        groups.get(id)!.push(element);
+        const group = groups.get(id);
+        if (group) group.push(element);
+        else groups.set(id, [element]);
     }
     for (const [relationshipId, elements] of groups) {
         const shared = elements.length > 1;

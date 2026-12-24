@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { findBackground } from '@mokrew/document/drawing/picture-effects';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
 import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
@@ -19,9 +20,9 @@ function paintMask(image: ImageData, mask: Uint8Array, boundary: boolean): void 
     if (edge) {
       data[i]=230; data[i+1]=25; data[i+2]=127; data[i+3]=255;
     } else {
-      data[i] = Math.round(data[i]!*.54+224*.46);
-      data[i+1] = Math.round(data[i+1]!*.54+58*.46);
-      data[i+2] = Math.round(data[i+2]!*.54+151*.46);
+      data[i] = Math.round(itemAt(data, i)*.54+224*.46);
+      data[i+1] = Math.round(itemAt(data, i+1)*.54+58*.46);
+      data[i+2] = Math.round(itemAt(data, i+2)*.54+151*.46);
     }
   }
 }

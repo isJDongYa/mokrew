@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { ParseContext, InlineContext, ParseLocation, WordRelationships, RunProperties, InlineResult, InlineState, Mark, WordField, WordDrawing, WordControl, WordRun } from './model.js';
 import type { TableLook, TableProperties, TableStyle } from './model.js';
 import type { OfficePackage, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent, Relationship } from '@mokrew/document/opc/ooxml/index';
@@ -202,13 +203,13 @@ function parseRun(run: OoxmlXmlParent, state: InlineState, context: InlineContex
             ...(state.revision ? { revision: state.revision } : {}),
         });
     };
-    let customMarkNode;
+    let customMarkNode: OoxmlXmlElement | undefined;
     // A bracketed automatic mark is one editable object of source length two.
     // Keep its native brackets, without counting either as another note.
     const marked=run.children.length>=3 && run.children.some(child=>child.kind==='element' &&
         ['footnoteReference','endnoteReference','footnoteRef','endnoteRef'].includes(child.name.localName))
         ? childOoxmlElements(run).filter(child=>!isWord(child,'rPr')) : undefined;
-    const brackets=marked?.length===3 && isWord(marked[0]!,'t') && isWord(marked[2]!,'t') &&
+    const brackets=marked?.length===3 && isWord(itemAt(marked, 0),'t') && isWord(itemAt(marked, 2),'t') &&
         elementText(marked[0])==='[' && elementText(marked[2])===']' && !wordAttribute(marked[1],'customMarkFollows');
     for (const child of run.children) {
         if (child.kind !== 'element' || child === customMarkNode || brackets && (child===marked[0] || child===marked[2]))
@@ -333,7 +334,7 @@ function parseRun(run: OoxmlXmlParent, state: InlineState, context: InlineContex
             const noteId = wordAttribute(child, 'id');
             if (noteId) {
                 const following: OoxmlXmlNode | undefined = run.children.slice(run.children.indexOf(child)+1).find(node=>node.kind==='element');
-                customMarkNode = ['1','true','on'].includes(wordAttribute(child,'customMarkFollows')!) && following && isWord(following,'t') ? following : undefined;
+                customMarkNode = ['1','true','on'].includes(wordAttribute(child,'customMarkFollows') ?? '') && following && isWord(following,'t') ? following : undefined;
                 const customMark = customMarkNode ? elementText(customMarkNode) : '';
                 runs.push({
                     text: brackets?'[]':customMark,
@@ -481,7 +482,7 @@ function withoutBoxContents(node: OoxmlXmlElement): OoxmlXmlElement {
 }
 
 function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string, Relationship>, context: ParseContext, sourcePartPath = context.storyOwner ?? context.documentPart): WordDrawing[] {
-    const output = [];
+    const output: (WordDrawing & { ink?: ReturnType<typeof parseWordInkContent> })[] = [];
     const source = run;
     if (isWord(run, 'drawing') && descendantsByLocalName(run, 'txbxContent').length)
         run = withoutBoxContents(run);
@@ -531,10 +532,10 @@ function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string,
     };
     const width = measure('cx');
     const height = measure('cy');
-    const wrap = wordDrawingWrap(placementContainer!);
+    const wrap = wordDrawingWrap(placementContainer);
     const anchor = readWordDrawingAnchor(placementContainer);
-    const horizontalOffset = drawingPositionOffset(placementContainer!, 'positionH');
-    const verticalOffset = drawingPositionOffset(placementContainer!, 'positionV');
+    const horizontalOffset = drawingPositionOffset(placementContainer, 'positionH');
+    const verticalOffset = drawingPositionOffset(placementContainer, 'positionV');
     const rotation = drawingRotation(run);
     const inkTarget=(id: string)=>{
         const rel=relationships.get(id);
@@ -553,7 +554,7 @@ function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string,
         return target && context.pkg.hasPart(target) ? target : undefined;
     };
     const originalNode=(node: OoxmlXmlElement)=>context.sourceNodes?.get(node)?.source??node;
-    const extensions=drawingExtensions(originalNode(groupContainer!),id=>!!gvmlTarget(id));
+    const extensions=drawingExtensions(groupContainer && originalNode(groupContainer),id=>!!gvmlTarget(id));
     const model=readModel(groupContainer,context.pkg,relationships);
     if (model) {
         const preview=model.blip && pictureSources(model.blip,context.pkg,relationships,context.addResource);
@@ -639,11 +640,12 @@ function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string,
         const crop = primary && readWordPictureCrop(primary.fill);
         const pictureProperties = primary && descendantsByLocalName(primary.picture, 'cNvPr')[0];
         const click=primary&&docPr&&childOoxmlElements(docPr,blip.name.namespaceUri,'hlinkClick')[0];
-        const active=click&&relationships.get(relationshipAttribute(click,'id')!);
+        const clickId = click && relationshipAttribute(click,'id');
+        const active = clickId ? relationships.get(clickId) : undefined;
         const pictureLink=active?.type.endsWith('/hyperlink')&&active.targetMode==='External'
           ? {href:active.target,...optional('tip',getOoxmlAttribute(click,'','tooltip')),
              ...optional('history',getOoxmlAttribute(click,'','history')===undefined?undefined:
-               ['true','1'].includes(getOoxmlAttribute(click,'','history')!))} : undefined;
+               ['true','1'].includes(getOoxmlAttribute(click,'','history') ?? ''))} : undefined;
         if (primary && drawingId && savedOutline && !anchor?.polygon &&
             sourcePartPath === context.documentPart && (!context.storyOwner || context.storyOwner === context.documentPart)) {
             context.pkg.restorableBodyOutlines?.add(drawingId);
@@ -666,8 +668,8 @@ function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string,
             ...optional('verticalOffset', verticalOffset),
             ...optional('rotation', rotation),
             ...(primary ? { inParagraph: true } : {}),
-            ...(['1','true'].includes(getOoxmlAttribute(primaryTransform,undefined,'flipH')!) ? { flipH:true } : {}),
-            ...(['1','true'].includes(getOoxmlAttribute(primaryTransform,undefined,'flipV')!) ? { flipV:true } : {}),
+            ...(['1','true'].includes(getOoxmlAttribute(primaryTransform,undefined,'flipH') ?? '') ? { flipH:true } : {}),
+            ...(['1','true'].includes(getOoxmlAttribute(primaryTransform,undefined,'flipV') ?? '') ? { flipV:true } : {}),
             ...optional('anchor', anchor),
             ...optional('crop', crop),
             ...(primary && wordPictureMask(primary)),
@@ -839,7 +841,7 @@ function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string,
             colors: colorsRelationshipId ? internalDocxTarget(relationships.get(colorsRelationshipId)) : undefined,
         });
         for (const definition of diagramContent?.definitions ?? []) {
-            if (definition.issue) context.partDiagnostics?.push({code:definition.issue,part:diagramContent!.parts[definition.part as keyof NonNullable<typeof diagramContent>['parts']],
+            if (definition.issue && diagramContent) context.partDiagnostics?.push({code:definition.issue,part:diagramContent.parts[definition.part as keyof NonNullable<typeof diagramContent>['parts']],
                 drawingId,recovery:'source-retained'});
         }
         output.push({
@@ -888,7 +890,7 @@ function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string,
             return {type:getOoxmlAttribute(end,undefined,'type'),length:getOoxmlAttribute(end,undefined,'len'),
                 width:getOoxmlAttribute(end,undefined,'w')};
         };
-        const label = shapeCaption(story!,labelStyle);
+        const label = shapeCaption(story,labelStyle);
         const box = label ? undefined : story;
         const isBox = Boolean(box || (text && !label));
         const detail = (!isBox || box && box.geometry !== 'rect') &&
@@ -900,10 +902,10 @@ function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string,
             const endpoint = connection && childOoxmlElements(connection, undefined, name)[0];
             const targetId = endpoint && getOoxmlAttribute(endpoint, undefined, 'id');
             const index = endpoint && Number(getOoxmlAttribute(endpoint, undefined, 'idx'));
-            return targetId && Number.isSafeInteger(index) && index! >= 0 ? { targetId, index } : undefined;
+            return targetId && index !== undefined && Number.isSafeInteger(index) && index >= 0 ? { targetId, index } : undefined;
         };
-        const locks = descendantsByLocalName(shape!, 'spLocks');
-        const locked = (name: string) => locks.some((node: OoxmlXmlElement) => ['1', 'true'].includes(getOoxmlAttribute(node, undefined, name)!));
+        const locks = shape ? descendantsByLocalName(shape, 'spLocks') : [];
+        const locked = (name: string) => locks.some((node: OoxmlXmlElement) => ['1', 'true'].includes(getOoxmlAttribute(node, undefined, name) ?? ''));
         output.push({
             type: 'drawing' as const,
             id: `word:drawing:${context.drawingIndex++}`,
@@ -936,8 +938,8 @@ function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string,
                 ...optional('headEnd',marker('headEnd')), ...optional('tailEnd',marker('tailEnd')),
                 fill: paint(properties, theme) ?? refs.fill, stroke: paint(line, theme) ?? refs.stroke,
                 strokeWidth: Number(getOoxmlAttribute(line, undefined, 'w')) || refs.strokeWidth || 0 } : {}),
-            ...(['1','true'].includes(getOoxmlAttribute(transform,undefined,'flipH')!) ? { flipH:true } : {}),
-            ...(['1','true'].includes(getOoxmlAttribute(transform,undefined,'flipV')!) ? { flipV:true } : {}),
+            ...(['1','true'].includes(getOoxmlAttribute(transform,undefined,'flipH') ?? '') ? { flipH:true } : {}),
+            ...(['1','true'].includes(getOoxmlAttribute(transform,undefined,'flipV') ?? '') ? { flipV:true } : {}),
             ...optional('anchor', anchor),
         });
     }
@@ -954,9 +956,13 @@ function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string,
     return output;
 }
 
+function borderDeclarations(node: OoxmlXmlElement | undefined) {
+    return node && wordInfrastructureAst(node);
+}
+
 function parseWordInkContent(pkg: OfficePackage, partPath: string) {
-    if (!pkg.hasPart(partPath)) return;
-    const document = pkg.readXmlPart!(partPath).tree;
+    if (!pkg.hasPart(partPath) || !pkg.readXmlPart) return;
+    const document = pkg.readXmlPart(partPath).tree;
     const model = parseInkMl(document,partPath);
     if (!model) return;
     const root = firstOoxmlElement(document,INKML_NAMESPACE,'ink');
@@ -1003,7 +1009,7 @@ function parseTable(table: OoxmlXmlElement, relationships: WordRelationships, co
     const style = styleId ? context.styles.get(styleId)?.table : undefined;
     const wholeTable = style?.conditions.get('wholeTable');
     const resolvedStyle = mergeTableStyle(style, wholeTable);
-    const directTableProperties = parseTableSurface(properties!);
+    const directTableProperties = parseTableSurface(properties);
     const inheritedTableProperties: TableProperties = { layout: 'autofit', ...resolvedStyle.table };
     const theme = context.themeFonts?.themePalette;
     const tableSurface = themedWordSurface(theme, mergeTableSurface(inheritedTableProperties, directTableProperties));
@@ -1037,7 +1043,7 @@ function parseTable(table: OoxmlXmlElement, relationships: WordRelationships, co
         ...(reviewMarkers.length ? { reviewMarkers } : {}),
         ...tableSurface,
         ...optional('floatingPosition', parseWordTablePosition(properties)),
-        ...optional('borderDeclarations', directWordChild(properties, 'tblBorders') && wordInfrastructureAst(directWordChild(properties, 'tblBorders')!)),
+        ...optional('borderDeclarations', borderDeclarations(directWordChild(properties, 'tblBorders'))),
         directTableProperties,
         inheritedTableProperties,
         columnWidths,
@@ -1050,14 +1056,14 @@ function parseTable(table: OoxmlXmlElement, relationships: WordRelationships, co
             const rowProperties = directWordChild(row, 'trPr');
             const exceptions = directWordChild(row, 'tblPrEx');
             const reviewMarkers = [...wordRevisionMarkers(rowProperties), ...wordRevisionMarkers(exceptions)];
-            const rowExceptionProperties = themedWordSurface(theme, parseTableSurface(exceptions!));
+            const rowExceptionProperties = themedWordSurface(theme, parseTableSurface(exceptions));
             const rowLook = rowExceptionProperties.look ?? look;
             const rowConditions = tableConditionalStyles(resolvedStyle, rowLook, rowIndex, rows.length, styledHeaders, undefined, undefined, tableSurface);
             const rowSurface = rowConditions.reduce((current, condition) => ({ ...current, ...condition.row }), { ...resolvedStyle.row });
-            const shape = rowGrids[rowIndex];
-            const cells = shape!.cells;
+            const shape = itemAt(rowGrids, rowIndex);
+            const cells = shape.cells;
             const directRowProperties = parseTableRowSurface(rowProperties);
-            let logicalColumn = shape!.before;
+            let logicalColumn = shape.before;
             const rowId = stableWordNodeId('row', getOoxmlAttribute(row, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id')
                 ?? syntheticWordStructuralId(sourcePartPath, 'row', rowAnchor?.index ?? stableRowIndex));
             const rowLocation = locate(row, 'row', { ...location, tableId: id, rowId });
@@ -1072,10 +1078,10 @@ function parseTable(table: OoxmlXmlElement, relationships: WordRelationships, co
                 ...directRowProperties,
                 directRowProperties,
                 inheritedRowProperties: rowSurface,
-                ...(shape!.before ? { gridBefore: shape!.before } : {}),
-                ...(shape!.after ? { gridAfter: shape!.after } : {}),
-                ...optional('widthBefore', parseTableWidth(shape!.widthBefore)),
-                ...optional('widthAfter', parseTableWidth(shape!.widthAfter)),
+                ...(shape.before ? { gridBefore: shape.before } : {}),
+                ...(shape.after ? { gridAfter: shape.after } : {}),
+                ...optional('widthBefore', parseTableWidth(shape.widthBefore)),
+                ...optional('widthAfter', parseTableWidth(shape.widthAfter)),
                 ...(Object.keys(rowExceptionProperties).length ? { rowExceptionProperties } : {}),
                 cells: cells.map((cell: OoxmlXmlElement, cellIndex: number) => {
                     const stableCellIndex = context.cellIndex++;
@@ -1113,7 +1119,7 @@ function parseTable(table: OoxmlXmlElement, relationships: WordRelationships, co
                         ...(reviewMarkers.length ? { reviewMarkers } : {}),
                         ...resolvedCell,
                         ...optional('tableStyleBorders', styledCell?.borders && themedWordSurface(theme, styledCell).borders),
-                        ...optional('borderDeclarations', directWordChild(cellProperties, 'tcBorders') && wordInfrastructureAst(directWordChild(cellProperties, 'tcBorders')!)),
+                        ...optional('borderDeclarations', borderDeclarations(directWordChild(cellProperties, 'tcBorders'))),
                         directCellProperties,
                         inheritedCellProperties: styledCell,
                         styleTrace: {
@@ -1156,7 +1162,7 @@ function parseWordTablePosition(properties: OoxmlXmlElement | undefined) {
     };
 }
 
-function parseTableSurface(properties: OoxmlXmlElement) {
+function parseTableSurface(properties: OoxmlXmlElement | undefined) {
     const jc = wordAttribute(directWordChild(properties, 'jc'), 'val');
     const visual = directWordChild(properties, 'bidiVisual');
     const rtl = onOffElement(visual);
@@ -1174,7 +1180,7 @@ function parseTableSurface(properties: OoxmlXmlElement) {
         ...optional('rowBandSize', tableBandSize(properties, 'tblStyleRowBandSize')),
         ...optional('columnBandSize', tableBandSize(properties, 'tblStyleColBandSize')),
         ...tableLookDeclaration(directWordChild(properties, 'tblLook')),
-        ...optional('borderDeclarations', directWordChild(properties, 'tblBorders') && wordInfrastructureAst(directWordChild(properties, 'tblBorders')!)),
+        ...optional('borderDeclarations', borderDeclarations(directWordChild(properties, 'tblBorders'))),
         ...optional('cellMargins', parseCellMargins(directWordChild(properties, 'tblCellMar'))),
     };
 }
@@ -1203,7 +1209,7 @@ function parseTableCellSurface(properties: OoxmlXmlElement | undefined) {
     const verticalAlign = wordAttribute(directWordChild(properties, 'vAlign'), 'val');
     return {
         ...optional('width', parseTableWidth(directWordChild(properties, 'tcW'))),
-        ...(['top', 'center', 'bottom', 'both'].includes(verticalAlign!) ? { verticalAlign } : {}),
+        ...(['top', 'center', 'bottom', 'both'].includes(verticalAlign ?? '') ? { verticalAlign } : {}),
         ...optional('textDirection', wordAttribute(directWordChild(properties, 'textDirection'), 'val')),
         ...optional('shading', parseShading(directWordChild(properties, 'shd'))),
         ...optional('borders', parseTableBorders(directWordChild(properties, 'tcBorders'))),
@@ -1251,7 +1257,7 @@ function parseTableLook(element: OoxmlXmlElement | undefined) {
     return tableLookDeclaration(element)?.look;
 }
 
-export function tableBandSize(properties: OoxmlXmlElement, field: string) {
+export function tableBandSize(properties: OoxmlXmlElement | undefined, field: string) {
     const value = Number(wordAttribute(directWordChild(properties, field), 'val'));
     return Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
@@ -1294,11 +1300,11 @@ export function tableRegionTypes(look: TableLook, rowIndex: number, rowCount: nu
         types.push('lastRow');
     if (look.firstRow && look.firstColumn && cellIndex === 0 && rowIndex === 0)
         types.push('nwCell');
-    if (look.firstRow && look.lastColumn && cellCount !== undefined && cellIndex! + span === cellCount && rowIndex === 0)
+    if (look.firstRow && look.lastColumn && cellIndex !== undefined && cellCount !== undefined && cellIndex + span === cellCount && rowIndex === 0)
         types.push('neCell');
     if (look.lastRow && look.firstColumn && cellIndex === 0 && rowIndex === rowCount - 1)
         types.push('swCell');
-    if (look.lastRow && look.lastColumn && cellCount !== undefined && cellIndex! + span === cellCount && rowIndex === rowCount - 1)
+    if (look.lastRow && look.lastColumn && cellIndex !== undefined && cellCount !== undefined && cellIndex + span === cellCount && rowIndex === rowCount - 1)
         types.push('seCell');
     return types;
 }

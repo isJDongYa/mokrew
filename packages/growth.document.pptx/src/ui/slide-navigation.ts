@@ -1,6 +1,6 @@
 import { mountPaneWidth } from '@mokrew/document/ui/pane-width';
 import { button, cursor, element, field, icon, input, textButton } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, isList, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -27,7 +27,7 @@ export function slideSectionGroups(slideIds: readonly string[], sections: readon
   const empty: SlideSection[] = [];
   for (const [order, source] of sections.entries()) {
     const id = stringValue(source.id);
-    if (!id || !Array.isArray(source.slideIds)) continue;
+    if (!id || !isList(source.slideIds)) continue;
     const section = { id, name: stringValue(source.name), order };
     if (!source.slideIds.length) empty.push(section);
     for (const slide of source.slideIds) if (!membership.has(String(slide))) membership.set(String(slide), section);
@@ -37,7 +37,7 @@ export function slideSectionGroups(slideIds: readonly string[], sections: readon
   for (const [index, id] of slideIds.entries()) {
     const section = membership.get(id);
     if (!current || current.section !== section) {
-      if (section) while (empty.length && empty[0]!.order < section.order) groups.push({ section: empty.shift()!, indexes: [] });
+      if (section) while (empty.length && itemAt(empty, 0).order < section.order) groups.push({ section: empty.shift()!, indexes: [] });
       current = { section, indexes: [] };
       groups.push(current);
     }
@@ -131,7 +131,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
   const collapsed = new Set<string>();
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(collapseKey) ?? '[]');
-    if (Array.isArray(saved)) for (const id of saved) if (typeof id === 'string') collapsed.add(id);
+    if (isList(saved)) for (const id of saved) if (typeof id === 'string') collapsed.add(id);
   } catch { /* Default to expanded sections. */ }
   const local = (zh: string, en: string) => officeLabel(app, [zh, en]);
   const modes = element('div', 'office-slide-nav-modes');
@@ -150,7 +150,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
   const layoutTools = edit && new OfficeTools(app, command => edit.apply([command], { kind: 'insert' }));
   const sections = records(presentation.sections);
   const groups = slideSectionGroups(slideIds, sections);
-  const sectionBySlide = new Map(sections.flatMap(section => Array.isArray(section.slideIds)
+  const sectionBySlide = new Map(sections.flatMap(section => isList(section.slideIds)
     ? section.slideIds.map(id => [String(id), section] as const) : []));
   const dropPoints = new Map<HTMLElement, SlideInsertionPoint>();
   if (selection) {
@@ -171,7 +171,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
   function pick(index: number, event: Pick<MouseEvent, 'shiftKey' | 'metaKey' | 'ctrlKey'>): void {
     if (selection && mode === 'thumbnails') {
       selection.pivot ??= slideIds[options.current()];
-      selectSlidePages(selection, visibleRows().map(row => row.dataset.slideId!), slideIds[index]!, event);
+      selectSlidePages(selection, visibleRows().map(row => row.dataset.slideId!), itemAt(slideIds, index), event);
     }
     selecting = index;
     options.jump(index + 1);
@@ -209,7 +209,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
   if (edit && layouts.length) {
     const add = button(local('新建幻灯片', 'New slide'), () => {
       const index = options.current();
-      insertSlide(add, insertionPoint(index + 1, sectionBySlide.get(slideIds[index]!)), () => edit.importFromFile(add));
+      insertSlide(add, insertionPoint(index + 1, sectionBySlide.get(itemAt(slideIds, index))), () => edit.importFromFile(add));
     }, 'plus', 'office-slide-nav-add');
     add.setAttribute('aria-haspopup', 'menu');
     target.append(add);
@@ -234,7 +234,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
     { current: current.every(path => path === current[0]) ? current[0] : undefined });
   }
   function newSlideAfter(index: number): void {
-    const point = insertionPoint(index + 1, sectionBySlide.get(slideIds[index]!));
+    const point = insertionPoint(index + 1, sectionBySlide.get(itemAt(slideIds, index)));
     const layoutPartPath = stringValue(object(slides[index]?.layout).partPath) || undefined;
     run([{ kind: 'presentation.addSlide', position: point.position, sectionId: point.sectionId, layoutPartPath }],
       { kind: 'insert' });
@@ -243,7 +243,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
     if (!selection || !edit) return;
     event?.preventDefault();
     event?.stopPropagation();
-    const id = slideIds[index]!;
+    const id = itemAt(slideIds, index);
     if (!selection.ids.has(id)) pick(index, { shiftKey: false, metaKey: false, ctrlKey: false });
     row.focus({ preventScroll: true });
     const ids = choosePages(id);
@@ -299,7 +299,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
     if (y >= bounds.bottom && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1) {
       const markers = rows.querySelectorAll<HTMLElement>('[data-slide-insert-position],[data-slide-section]');
       for (let i = markers.length - 1; i >= 0; i--) {
-        const marker = markers[i]!;
+        const marker = itemAt(markers, i);
         const point = dropPoints.get(marker);
         if (point && marker.getClientRects().length) return { ...point, marker, side:'after' };
       }
@@ -400,7 +400,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
   function openSectionMenu(section: SlideSection, header: HTMLButtonElement, event?: MouseEvent): void {
     if (!edit) return;
     const source = sections[section.order];
-    if (!source || source.id !== section.id || !Array.isArray(source.slideIds)) return;
+    if (!source || source.id !== section.id || !isList(source.slideIds)) return;
     event?.preventDefault();
     event?.stopPropagation();
     const active = slideIds[options.current()]!;
@@ -610,8 +610,8 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
       return body;
     }
     function appendSlide(index: number, group: HTMLElement): void {
-      const slide = slides[index]!;
-      const id = slideIds[index]!;
+      const slide = itemAt(slides, index);
+      const id = itemAt(slideIds, index);
       const thumbnail = mode === 'thumbnails' ? options.thumbnail(slide) : undefined;
       const name = slideTitle(slide) || String(index + 1);
       const row = navigationItem(name, String(index + 1), event => pick(index, event), thumbnail?.paper);

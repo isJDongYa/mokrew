@@ -6,7 +6,7 @@ import { wordTableBorderPreview } from './word-table-border-panel.js';
 import { wordCellRange } from './word-table-selection.js';
 import { beginWordPlacement, wordAnchorParagraphAt } from './word-placement.js';
 import type { WordEditingContext, createWordEditing } from './word-editing.js';
-import { stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { createOfficeRibbon } from '@mokrew/document/ui/office-ribbon';
 import type { WordTablePen } from './word-table-border-panel.js';
@@ -28,7 +28,7 @@ export function createWordDrawingTools(context: WordEditingContext, wordEditing:
     syncRibbon();
     if (active) {
       const ids=grouping.ids();
-      officeRibbon.activate(ids.length===1 && wordPictures.has(ids[0]!)?'picture':'word-shapes');
+      officeRibbon.activate(ids.length===1 && wordPictures.has(itemAt(ids, 0))?'picture':'word-shapes');
     }
     ops.updateObjects();
   }, wordEditing.structural, local, command, {

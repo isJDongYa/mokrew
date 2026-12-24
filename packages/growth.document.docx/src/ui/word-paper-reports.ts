@@ -93,7 +93,7 @@ export function createWordPaperReports(source: PageSource) {
       if (!screen) return;
       void send(viewId, revision, serial, {
         primary: true, complete: !pending, ...describe(screen.pages, screen.roots, source.root, true),
-      }).catch(error => {
+      }).catch((error: unknown) => {
         if (current === generation && source.revision() === revision && !/版本/u.test(String(error)))
           console.warn('Word layout unavailable');
       }).finally(() => {

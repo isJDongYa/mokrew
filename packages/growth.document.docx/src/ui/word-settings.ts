@@ -1,7 +1,7 @@
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import { type Fields, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, type Fields, stringValue } from '@mokrew/contracts/field-values';
 
 export type Values = Record<string,string>;
 export type WordSettingsDraft = { page:number; values:Values };
@@ -36,7 +36,7 @@ export type Page = {
 };
 export const pts = (cm:number) => Math.round(cm*72/2.54*20)/20;
 export const cm = (pt:number) => Number((pt*2.54/72).toFixed(2));
-export const changes = (commands:Fields[]):Fields => commands.length === 1 ? commands[0]! : {kind:'document.batch',commands};
+export const changes = (commands:Fields[]):Fields => commands.length === 1 ? itemAt(commands, 0) : {kind:'document.batch',commands};
 export const opt = (...items: [string,string,string][]) => items.map(([value,zh,en]) => [value,[zh,en]] as const);
 export const unit = (key:string, title:Caption, value:unknown, min = 0, max = 1584):Field =>
   ({key,title,value,type:'number',min,max});
@@ -107,7 +107,7 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
     currentPage=index;
     const footerPage=pages[index]?.footer;
     tabs.hidden=!!footerPage;
-    heading.textContent=dialog.ariaLabel=text(footerPage?pages[index]!.name:title);
+    heading.textContent=dialog.ariaLabel=text(footerPage?itemAt(pages, index).name:title);
     for(const button of footer.querySelectorAll<HTMLElement>('[data-word-settings-page]'))button.hidden=!!footerPage;
     Array.from(tabs.children).forEach((tab,i) => {
       tab.setAttribute('aria-selected',String(i === index));
@@ -345,7 +345,7 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
       if (!command) { dialog.close(); return }
       ok.disabled = cancel.disabled = true;
       if(extra)extra.disabled=true;
-      Promise.resolve(command).then(value=>tools.dispatch(value)).then(()=>{dialog.close();committed?.(draft)},error=>{
+      Promise.resolve(command).then(value=>tools.dispatch(value)).then(()=>{dialog.close();committed?.(draft)},(error: unknown)=>{
         cancel.disabled = false;
         refresh();
         feedback.textContent = String(error instanceof Error ? error.message : error);

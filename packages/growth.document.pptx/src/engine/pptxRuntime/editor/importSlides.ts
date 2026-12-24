@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PresentationSnapshot, PresentationEdit, PresentationNamespaces, PresentationSlide } from '../presentationTypes.js';
 import type { OoxmlPackageRelationship, OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { posix as path } from 'node:path';
@@ -96,14 +97,15 @@ export function importPptxAstSlides(entries: OoxmlArchiveEntries, previousAst: P
   const copiedMasters = new Set<string>();
   const masterIds = new Set(live.masters.flatMap((master) =>
     [master.id, ...master.layoutDeclarations.map((layout) => layout.id)].map(Number)));
-  const deferredLayouts = [];
+  const deferredLayouts: { link: { id: string; type: string; target: string; resolvedTarget: string;
+    targetMode: 'Internal' | 'External' }; copied: string; target: string; suffix: string }[] = [];
   const slideIds = new Set([...live.slides.map((slide: PresentationSlide) => slide.id), ...previousAst.retiredIdentities.slides]);
   let nextMasterId = MASTER_ID_START;
-  let importedNotesMaster;
-  let legacyAuthorIds;
+  let importedNotesMaster: string | undefined;
+  let legacyAuthorIds: Map<string | undefined, string>;
   let legacyRoster: OoxmlXmlDocument | undefined;
   let legacyAuthorImport: {partPath:string; authors:readonly OoxmlXmlElement[]} | undefined;
-  let modernAuthorImport;
+  let modernAuthorImport: { partPath: string; authors: OoxmlXmlElement[] } | undefined;
   const threadOwners = new Map<string,{original:string;id:string}>();
 
   function reserve(part: string) {
@@ -113,7 +115,7 @@ export function importPptxAstSlides(entries: OoxmlArchiveEntries, previousAst: P
     const extension = path.extname(part);
     const stem = path.join(path.dirname(part), path.basename(part, extension) + '-import');
     let count = offsets.get(stem) ?? 1;
-    let copied;
+    let copied: string;
     do { copied = stem + count++ + extension } while (usedPaths.has(partKey(copied)) || usedPaths.has(partKey(relationshipPart(copied))));
     offsets.set(stem, count);
     usedPaths.add(partKey(copied));
@@ -162,7 +164,7 @@ export function importPptxAstSlides(entries: OoxmlArchiveEntries, previousAst: P
     if (!copied) throw new Error('Missing PPTX import path');
     const omittedLinks = new Set<string>();
     const omittedSlides = new Set<string>();
-    const relationships = [];
+    const relationships: OoxmlPackageRelationship[] = [];
     for (const relationship of pptxRelationshipsFor(from.packageModel, part)) {
       if (relationship.targetMode === 'External') {
         relationships.push(relationship);
@@ -180,7 +182,7 @@ export function importPptxAstSlides(entries: OoxmlArchiveEntries, previousAst: P
         omittedSlides.add(relationship.id);
         continue;
       }
-      let destination;
+      let destination: string;
       if (kind === 'slideLayout' && useDestination) {
         const link = { ...relationship };
         relationships.push(link);
@@ -239,7 +241,7 @@ export function importPptxAstSlides(entries: OoxmlArchiveEntries, previousAst: P
     // original page also removes the pending change that would write it.
     const staged = new Set(priorImports.flatMap((item) => item.modernCommentAuthors?.authors ?? [])
       .map((author: OoxmlXmlElement) => attribute(author, 'id')?.toUpperCase()));
-    const additions = [];
+    const additions: OoxmlXmlElement[] = [];
     for (const author of elementChildrenInNamespace(list, 'author', PPTX_MODERN_COMMENTS_NAMESPACE)) {
       const id = attribute(author, 'id')?.toUpperCase();
       const prior = id && known.get(id);
@@ -279,7 +281,7 @@ export function importPptxAstSlides(entries: OoxmlArchiveEntries, previousAst: P
     imported.set(sourcePart, authorsPart);
     legacyRoster = authors;
     let next = Math.max(-1, ...live.commentAuthors.map((author) => Number(author.id)).filter(Number.isSafeInteger)) + 1;
-    const additions = [];
+    const additions: OoxmlXmlElement[] = [];
     for (const author of elementChildrenInNamespace(root(authors), 'cmAuthor', presentationml)) {
       const id = String(next++);
       const copy = copyAuthor(root(authors), author);
@@ -292,7 +294,7 @@ export function importPptxAstSlides(entries: OoxmlArchiveEntries, previousAst: P
     return ids;
   }
 
-  const masters = [];
+  const masters: { id: number; relationshipId: string }[] = [];
   for (const master of copiedMasters) {
     while (masterIds.has(nextMasterId)) nextMasterId++;
     if (nextMasterId > 4_294_967_295) throw new Error('PPTX has exhausted its available master IDs');
@@ -349,7 +351,7 @@ export function importPptxAstSlides(entries: OoxmlArchiveEntries, previousAst: P
         // A missing clrMapOvr inherits the destination layout. The native
         // writer only replaces a present override with masterClrMapping.
         useMasterMapping: !!(page.themeSource?.useMasterMapping || page.themeSource?.mapping), mapping: undefined };
-      const sourceSlide = donor.presentation.slides[i]!;
+      const sourceSlide = itemAt(donor.presentation.slides, i);
       const projected = projectPptxSlideDesign({ ...donor, presentation: live },
         { ...sourceSlide, themeSource }, layout, master,
         donor.presentation.layouts.find((item) => item.partPath === previous),
@@ -463,11 +465,11 @@ function partKey(part: string) {
 function selectSlides<T>(slides: readonly T[], numbers?: readonly number[]) {
   if (!slides.length) throw new Error('PPTX source has no slides');
   if (numbers === undefined) return slides;
-  if (!Array.isArray(numbers) || !numbers.length || numbers.some(page => !Number.isSafeInteger(page) || page < 1 || page > slides.length)
+  if (!isList(numbers) || !numbers.length || numbers.some(page => !Number.isSafeInteger(page) || page < 1 || page > slides.length)
       || new Set(numbers).size !== numbers.length) {
     throw new RangeError('PPTX import slide numbers must be unique and within the source presentation');
   }
-  return numbers.map(page => slides[page - 1]!);
+  return numbers.map(page => itemAt(slides, page - 1));
 }
 
 function useDestinationColorMapping(document: OoxmlXmlDocument, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {

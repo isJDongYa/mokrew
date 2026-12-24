@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { assertPptxUnicode, textBoundaries } from './textBoundaries.js';
 import { pptxLiteralPattern } from '../presentation/search.js';
 
@@ -40,16 +41,16 @@ export function replacePptxParagraphText(paragraphs: readonly Paragraph[] | unde
     const isProtected = (run: Run) => run.math || run.break || run.fieldId !== undefined || run.fieldType !== undefined;
     let paragraphOffset = 0;
     for (let start = 0; start < runs.length && count < limit;) {
-      if (isProtected(runs[start]!)) {
-        paragraphOffset += runs[start++]!.text?.length ?? 0;
+      if (isProtected(itemAt(runs, start))) {
+        paragraphOffset += itemAt(runs, start++).text?.length ?? 0;
         continue;
       }
       let end = start;
       let plain = '';
       const offsets: number[] = [];
-      while (end < runs.length && !isProtected(runs[end]!)) {
+      while (end < runs.length && !isProtected(itemAt(runs, end))) {
         offsets.push(plain.length);
-        plain += runs[end++]!.text ?? '';
+        plain += itemAt(runs, end++).text ?? '';
       }
       const hits: { index: number; length: number }[] = [];
       for (const hit of plain.matchAll(pattern)) {
@@ -69,12 +70,12 @@ export function replacePptxParagraphText(paragraphs: readonly Paragraph[] | unde
         // Insertions use the run on the left, except at the very start of
         // the match, where the preceding run is outside the selection.
         const anchor = from === to && !left ? index : to - 1;
-        while (last > 0 && offsets[last]! > anchor) last--;
+        while (last > 0 && itemAt(offsets, last) > anchor) last--;
         let first = last;
-        while (first > 0 && offsets[first]! > from) first--;
+        while (first > 0 && itemAt(offsets, first) > from) first--;
         for (let runIndex = first; runIndex <= last; runIndex++) {
-          const offset = offsets[runIndex]!;
-          const original = updated[start + runIndex]!;
+          const offset = itemAt(offsets, runIndex);
+          const original = itemAt(updated, start + runIndex);
           const prefix = original.text.slice(0, Math.max(0, from - offset));
           const suffix = original.text.slice(to - offset);
           const text = prefix + (runIndex === first ? insert : '') + suffix;

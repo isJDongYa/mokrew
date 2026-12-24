@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -63,7 +64,7 @@ function draw(tools: OfficeTools, afterParagraphId: string): void {
     panel.close();
     tools.app.act(() => tools.dispatch({ kind: 'word.insertInk', ...(afterParagraphId ? { afterParagraphId } : {}),
       name: label('手绘墨迹', 'Freehand ink'), width: right - left + 2 * inset, height: bottom - top + 2 * inset,
-      brush:brush(strokes[0]!), traces }));
+      brush:brush(itemAt(strokes, 0)), traces }));
   });
   const close = button(label('取消', 'Cancel'), () => panel.close());
 

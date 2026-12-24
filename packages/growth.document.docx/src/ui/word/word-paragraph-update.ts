@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 type Fields = Record<string, unknown>;
 type PaperChange = { baseRevision?:number; revision?:number; documentId?:string; paragraphUpdate?:unknown };
 function isArray(value: unknown): value is unknown[] { return Array.isArray(value) }
@@ -25,7 +26,7 @@ export function patchWordProjection(snapshot: Fields, id: string, base: number, 
       if (old.id !== paragraphId || old.type !== 'paragraph') return;
       next[index] = paragraph;
     } else {
-      const key = keys[(at / 2) % 3]!;
+      const key = itemAt(keys, (at / 2) % 3);
       if (path[at+1] !== key) return;
       const children = replace(old[key], at+2);
       if (!children) return;

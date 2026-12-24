@@ -1,6 +1,6 @@
 import { tablePaint, tablePatterns, tableTemplates, type TablePaint } from '@mokrew/docx-shared/table-designs';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { solidColor, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, solidColor, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 const tones=['#000000','#497AB7','#BA4C49','#86AB4B','#78599A','#399FBE','#ED8A42'];
@@ -39,7 +39,7 @@ export function insertTableGallery(tools:OfficeTools,palette:Fields,insert:(rows
   const colors=tones.map((fallback,i)=>solidColor(palette[i?'accent'+i:'dk1'])||fallback);
   const custom=button(tools.label(['自定义颜色','Custom color']),()=>{
     editor.hidden=false;
-    color.value=value.value=selected||colors[1]!;
+    color.value=value.value=selected||itemAt(colors, 1);
     update();
     value.focus();value.select();
   });
@@ -76,8 +76,8 @@ export function insertTableGallery(tools:OfficeTools,palette:Fields,insert:(rows
     choices.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tableAccent===accent)));
     custom.style.borderColor=accent;
     styles.replaceChildren(...tablePatterns.map((pattern,i)=>{
-      const design={pattern,accent:accent||colors[Math.floor(i/4)]!};
-      const label=tools.label([names[i]!,en[i]!]);
+      const design={pattern,accent:accent||itemAt(colors, Math.floor(i/4))};
+      const label=tools.label([itemAt(names, i),itemAt(en, i)]);
       const tile=button(label,()=>insert(5,4,{design}));
       tile.title=label;tile.dataset.tablePattern=pattern;
       tile.replaceChildren(preview(design));
@@ -93,7 +93,7 @@ export function insertTableGallery(tools:OfficeTools,palette:Fields,insert:(rows
     const apply=(i:number)=>{
       [...tabs.children].forEach((b,j)=>b.setAttribute('aria-pressed',String(j===i)));
       gallery.replaceChildren(...tableTemplates.filter(t=>!i||t.category===categories[i]).map(t=>{
-        const tile=button(t.title,()=>insert(t.cells.length,t.cells[0]!.length,{contentTemplate:t.id}));
+        const tile=button(t.title,()=>insert(t.cells.length,itemAt(t.cells, 0).length,{contentTemplate:t.id}));
         tile.dataset.tableTemplate=t.id;
         tile.replaceChildren(preview(t,t.cells),element('span','',t.title));
         return tile;

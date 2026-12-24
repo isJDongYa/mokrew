@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { Buffer } from 'node:buffer';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -89,7 +90,7 @@ function readAnimations({ poster, clip, properties }: ReturnType<typeof modelAni
     const size = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(12,true);
     if (size <= 4 * 1024 * 1024) try {
       const index: unknown = JSON.parse(Buffer.from(bytes.buffer, bytes.byteOffset + 20, size).toString('utf8'));
-      clips = index && typeof index === 'object' && 'animations' in index && Array.isArray(index.animations) ? index.animations : [];
+      clips = index && typeof index === 'object' && 'animations' in index && isList(index.animations) ? index.animations : [];
     } catch { /* The model stays opaque. */ }
   }
   const reference = (entry: Element | undefined) => {

@@ -79,7 +79,7 @@ export function *docxReadingOrder(word: Word, signal?: AbortSignal): Generator<I
       do {
         const end = graphemePageEnd(text,start,start+1600);
         yield {...location, role, id, startOffset:start, endOffset:end, text:text.slice(start,end),
-          ...(role === 'heading' ? {level:heading!+1} : {}),
+          ...(role === 'heading' && heading !== undefined ? {level:heading+1} : {}),
           ...(role === 'listitem' ? {numberingId:numbering,level:(block.paragraphFormat?.numberingLevel ?? 0)+1} : {}),
           ...(start === 0 && anchors.has(id) ? {comments:anchors.get(id)} : {})};
         start=end;

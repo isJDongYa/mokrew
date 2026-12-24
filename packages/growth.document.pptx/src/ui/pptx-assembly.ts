@@ -34,7 +34,7 @@ function pageRange(range: string, count: number) {
 function chunks(pages: number[], count: number, equal: boolean) {
   const length = equal ? Math.floor(pages.length/count) : count;
   let extra = equal ? pages.length % count : 0;
-  const groups = [];
+  const groups: number[][] = [];
   for(let i=0;i<pages.length;) {
     const size=length+(extra > 0 ? 1 : 0);
     if (extra>0) extra--;

@@ -1,5 +1,5 @@
 import { wordMenuBranch } from './word-native-menu.js';
-import { numeric, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 const sectionEdges: OfficeOption[] = [
@@ -77,7 +77,7 @@ export function wordLineNumberTools(tools: OfficeTools, sectionId: string, layou
   ];
   const menu=tools.menu(['行号','Line numbers'],'list-ordered',writable?entries:[]);
   return [
-    wordMenuBranch(menu,(_section,activate)=>[entries[0]!,entries[3]!,entries[1]!,entries[2]!,...entries.slice(4)].map((item,index)=>({
+    wordMenuBranch(menu,(_section,activate)=>[itemAt(entries, 0),itemAt(entries, 3),itemAt(entries, 1),itemAt(entries, 2),...entries.slice(4)].map((item,index)=>({
       ...item,run:item===settingsItem?()=>activate(options):item.run,
       section:tools.label(['视图','View']),group:tools.label(['行号','Line numbers']),separated:index===4||index===6,
     }))),

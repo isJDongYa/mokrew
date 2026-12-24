@@ -1,6 +1,6 @@
 import { wordValues } from './word-values.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, numeric, object, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 const sides = ['top', 'right', 'bottom', 'left'] as const;
 type Side = typeof sides[number];
@@ -55,7 +55,7 @@ function winner(first: Border | undefined, second: Border | undefined): Border |
     return [red + 2 * green + blue, 2 * green + blue, green];
   };
   const a = brightness(first), b = brightness(second);
-  for (const [index, value] of a.entries()) if (value !== b[index]) return value < b[index]! ? first : second;
+  for (const [index, value] of a.entries()) if (value !== b[index]) return value < itemAt(b, index) ? first : second;
   return first;
 }
 
@@ -142,7 +142,7 @@ function edgeFor(owner: Owner, side: Side, source: Fields, edges: Edge[]): Edge 
 
 export function resolveWordTableBorders(table: HTMLTableElement, source: Fields, sources: ReadonlyMap<HTMLTableCellElement, WordTableCellBorderSource>, editing = false): void {
   if (!sources.size) return;
-  const columns = Array.isArray(source.columnWidths) ? source.columnWidths.length : 0;
+  const columns = isList(source.columnWidths) ? source.columnWidths.length : 0;
   if (numeric(source.cellSpacing) > 0) {
     // Resolve both sides independently. There is no collapsed shared edge
     // across the gap, but the same style and row exceptions still apply.
@@ -166,7 +166,7 @@ export function resolveWordTableBorders(table: HTMLTableElement, source: Fields,
     if (!Number.isSafeInteger(column) || column < 0) continue;
     const owner: Owner = { node, row, column, source, edges: {} };
     for (let y = row; y < Math.min(rows.length, row + node.rowSpan); y++) {
-      for (let x = column; x < column + node.colSpan; x++) grid[y]!.set(x,owner);
+      for (let x = column; x < column + node.colSpan; x++) itemAt(grid, y).set(x,owner);
     }
   }
   const edges: Edge[] = [];
@@ -190,10 +190,10 @@ export function resolveWordTableBorders(table: HTMLTableElement, source: Fields,
   }
   for (const edge of edges) {
     if (!edge.segments.length) continue;
-    const { from, border: winning } = edge.segments[0]!;
+    const { from, border: winning } = itemAt(edge.segments, 0);
     edge.uniform = from === edge.first && edge.segments.at(-1)?.to === edge.last
       && edge.segments.every((segment, i) => sameBorder(segment.border, winning) &&
-        (!i || edge.segments[i - 1]!.to === segment.from));
+        (!i || itemAt(edge.segments, i - 1).to === segment.from));
     const node = edge.owner.node;
     node.style.setProperty('border-' + edge.side, edge.uniform && winning ? cssBorder(winning) : '0');
     if (edge.uniform) continue;
@@ -293,7 +293,7 @@ export function resolveWordTableBorders(table: HTMLTableElement, source: Fields,
 }
 
 function remainingEdge(edge: Edge): { from: number; to: number }[] {
-  const gaps = [];
+  const gaps: { from: number; to: number }[] = [];
   let next = edge.first;
   for (const { from, to } of edge.segments) {
     if (from > next) gaps.push({ from: next, to: from });

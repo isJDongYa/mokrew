@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 // Source relationships and XML fragments can refer to displaced assets needed
 // for undo. Only live semantic nodes are authorities for an export selection.
 export function pptxDependencyUsage(deck: unknown) {
@@ -6,7 +7,7 @@ export function pptxDependencyUsage(deck: unknown) {
   const visit = (value: unknown) => {
     if (!value || typeof value !== 'object' || seen.has(value) || ArrayBuffer.isView(value)) return;
     seen.add(value);
-    if (Array.isArray(value)) {
+    if (isList(value)) {
       for (const item of value) visit(item);
       return;
     }

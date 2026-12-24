@@ -1,5 +1,5 @@
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
-import { numeric, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -18,7 +18,7 @@ export function slideGuidePaint(guide: Fields): string {
 
 export function slideGuideActions(app: Workbench, anchor: Anchor, guides: readonly Fields[], index: number,
   limit: number, commit: (guides: Fields[]) => void | Promise<void>): MenuAction[] {
-  const guide = guides[index]!;
+  const guide = itemAt(guides, index);
   const locked = guide.locked === true;
   const label = (zh: string, en: string) => officeLabel(app, [zh, en]);
   const replace = (next: Fields) => commit(guides.map((item, at) => at === index ? next : item));

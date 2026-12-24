@@ -67,7 +67,7 @@ export function editPptxAstModernComment(ast: PresentationSnapshot, command: Pre
   if (!slide) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const threads = slide.modernComments.slice();
   const authors = ast.presentation.modernCommentAuthors;
-  let result;
+  let result: ReturnType<typeof addThread> | ReturnType<typeof editThread>;
   if (command.kind === 'presentation.addModernComment') {
     result = addThread(ast, slide, command, options.clock);
     threads.push(result.change.node);
@@ -160,8 +160,12 @@ function editThread(ast: PresentationSnapshot, slide: PresentationSlide, thread:
   }
 
   const authors = ast.presentation.modernCommentAuthors;
-  let updated;
-  let change;
+  type Comment = Thread | Thread['replies'][number];
+  let updated: { -readonly [K in keyof Comment]: Comment[K] };
+  type CommentEdit = PresentationSnapshot['modernCommentEdits'][number];
+  type Update<T> = T extends {kind: 'insertReaction'} ? Omit<T,'slideId' | 'author'> & {author: Author}
+    : T extends {kind: 'update' | 'deleteReaction'} ? Omit<T,'slideId'> : never;
+  let change: Update<CommentEdit>;
   if (command.kind === 'presentation.updateModernComment') {
     if (replyId !== undefined) assertPptxModernCommentReplyFields(command);
     const fields = normalizePptxModernCommentUpdate(command, slide, authors);

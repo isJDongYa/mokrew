@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlXmlAttribute, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { posix as path } from 'node:path';
@@ -76,7 +77,7 @@ export function writePptxSlideDesign(previous: Map<string, Uint8Array>, ast: Pre
   }
   function allocatePart(folder: string, stem: string) {
     let suffix = 1;
-    let part;
+    let part: string | undefined;
     do { part = path.join(path.dirname(mainPart), folder, stem + suffix++ + '.xml') }
     while (occupiedParts.has(partKey(part)) || occupiedParts.has(partKey(relationshipPart(part))));
     if (plan) {
@@ -106,7 +107,7 @@ export function writePptxSlideDesign(previous: Map<string, Uint8Array>, ast: Pre
     mainChanged = true;
   }
   function allocatedIds() {
-    const used = new Set();
+    const used = new Set<number>();
     for (const node of elements(masterList, 'sldMasterId')) used.add(Number(attributes(node, 'id')));
     for (const master of inspection.parts.slideMasters) {
       const list = child(root(load(master.partPath)), 'sldLayoutIdLst');
@@ -404,7 +405,7 @@ export function writePptxSlideDesign(previous: Map<string, Uint8Array>, ast: Pre
     const master = required(inspection.parts.slideMasters, command.masterPartPath, 'slide master');
     const theme = rels(master.partPath).find(relation => relation.type === type('theme'));
     if (!theme) throw new Error('PPTX master has no theme palette');
-    if (!command.colors || typeof command.colors !== 'object' || Array.isArray(command.colors)) {
+    if (!command.colors || typeof command.colors !== 'object' || isList(command.colors)) {
       throw new TypeError('PPTX theme colors must be an object');
     }
     const document = load(theme.resolvedTarget);
@@ -489,7 +490,7 @@ export function writePptxSlideDesign(previous: Map<string, Uint8Array>, ast: Pre
         const members = new Map(ordered.filter(node => targets.has(key(node))).map(node => [key(node), node]));
         if (members.size !== targets.size) throw new Error('PPTX planned layout order no longer names the same declarations');
         const positions = ordered.filter(node => members.has(key(node))).map(node => list.children.indexOf(node));
-        for (const [index, id] of plan.layoutOrder.entries()) list.children[positions[index]!] = members.get(id)!;
+        for (const [index, id] of plan.layoutOrder.entries()) list.children[itemAt(positions, index)] = members.get(id)!;
         save(master.partPath, masterDocument);
         record('move', part);
       } else if (current !== destination) {

@@ -16,10 +16,10 @@ import { directWordChild, ensureNamespace, ensurePartRelationship, isWord, partR
 const wrapNames = new Set(['sectPr', 'altChunk', 'ins', 'del', 'moveFrom', 'moveTo', 'object', 'subDoc',
   'commentRangeStart', 'commentRangeEnd', 'footnoteReference', 'endnoteReference', 'bookmarkStart', 'bookmarkEnd']);
 
-const wordChild = (node: OoxmlXmlElement, name: string) => node && directWordChild(node, name);
-const children = (node: Pick<OoxmlXmlElement, "children">) => node?.children?.filter(child => child.kind === 'element') ?? [];
-const val = (element: OoxmlXmlElement, name: string) => getOoxmlAttribute(wordChild(element, name), element?.name.namespaceUri, 'val');
-const coverGallery = (name: string) => name === 'coverPg' || name?.trim().toLowerCase() === 'cover pages';
+const wordChild = (node: OoxmlXmlElement | undefined, name: string) => node && directWordChild(node, name);
+const children = (node: Pick<OoxmlXmlElement, "children"> | undefined) => node?.children?.filter(child => child.kind === 'element') ?? [];
+const val = (element: OoxmlXmlElement | undefined, name: string) => getOoxmlAttribute(wordChild(element, name), element?.name.namespaceUri, 'val');
+const coverGallery = (name: string | undefined) => name === 'coverPg' || name?.trim().toLowerCase() === 'cover pages';
 const prefixNamespace = (root: OoxmlXmlElement, name: OoxmlQualifiedName) => {
   if (name?.prefix && name.prefix !== 'xml' && name.prefix !== 'xmlns' && name.namespaceUri) ensureNamespace(root, name.prefix, name.namespaceUri);
 };
@@ -28,8 +28,8 @@ export function writeWordCoverPage(entries: OoxmlDraftEntries, pkg: OfficePackag
   const main = context.partPath;
   const old = children(context.body)[0];
   const oldProperties = old && isWord(old, 'sdt') ? wordChild(old,'sdtPr') : undefined;
-  const existingCover = coverGallery(val(wordChild(oldProperties!,'docPartObj')!,'docPartGallery')!) ? old : undefined;
-  if (existingCover && ['sdtLocked','contentLocked','sdtContentLocked'].includes(val(oldProperties!,'lock')!))
+  const existingCover = coverGallery(val(wordChild(oldProperties,'docPartObj'),'docPartGallery')) ? old : undefined;
+  if (existingCover && ['sdtLocked','contentLocked','sdtContentLocked'].includes(val(oldProperties,'lock') ?? ''))
     throw new Error('请先解除封面内容控件的锁定。');
   const namespace = wordRelationshipNamespace(context);
   const oldImageIDs = new Set<string>();
@@ -47,7 +47,8 @@ export function writeWordCoverPage(entries: OoxmlDraftEntries, pkg: OfficePackag
   const occupiedDrawingIDs = new Set<string>();
   const sdtIDs = new Set<string | undefined>(findOoxmlElements(context.root, context.wordNamespace, 'sdtPr').map(node => val(node, 'id')));
   visitOoxmlElements(context.root, node => {
-    if (node.name.localName === 'docPr') occupiedDrawingIDs.add(getOoxmlAttribute(node, '', 'id')!);
+    const id = node.name.localName === 'docPr' ? getOoxmlAttribute(node, '', 'id') : undefined;
+    if (id !== undefined) occupiedDrawingIDs.add(id);
   });
   if (command.entryName === undefined) throw new Error('Missing DOCX cover entry name');
   const design=coverDesigns.find(item=>item.id===command.template);
@@ -56,7 +57,7 @@ export function writeWordCoverPage(entries: OoxmlDraftEntries, pkg: OfficePackag
     {cover:buildCover(context,design,command.area,occupiedDrawingIDs),entryCategory:design.category} :
     importCover(entries,pkg,context,command,sdtIDs,occupiedDrawingIDs);
   const last = cover.at(-1);
-  const hasBreak = findOoxmlElements(last!, context.wordNamespace, 'br').some(node => getOoxmlAttribute(node, context.wordNamespace, 'type') === 'page');
+  const hasBreak = last && findOoxmlElements(last, context.wordNamespace, 'br').some(node => getOoxmlAttribute(node, context.wordNamespace, 'type') === 'page');
   if (!hasBreak) cover.push(createPageBreak(context));
   const newCover = wordElement(context, 'sdt', [], [
     wordElement(context, 'sdtPr', [], [
@@ -79,14 +80,14 @@ function importCover(entries: OoxmlDraftEntries,pkg: OfficePackage,context: Word
   const location = glossaryRel.target;
   const glossary = context.partChanges.inspect(location);
   const root = children(glossary).find(node => isWord(node, 'glossaryDocument'));
-  const entriesInGallery = children(wordChild(root!, 'docParts')!).filter(node => isWord(node, 'docPart'));
+  const entriesInGallery = children(wordChild(root, 'docParts')).filter(node => isWord(node, 'docPart'));
   const selected = command.ordinal === undefined ? undefined : entriesInGallery[command.ordinal];
   const properties = selected && wordChild(selected, 'docPartPr');
-  const category = wordChild(properties!, 'category');
-  if (!properties || val(properties, 'name') !== command.entryName || !coverGallery(val(category!, 'gallery')!)) {
+  const category = wordChild(properties, 'category');
+  if (!properties || val(properties, 'name') !== command.entryName || !coverGallery(val(category, 'gallery'))) {
     throw new Error('The DOCX cover-page gallery changed before insertion');
   }
-  const blocks = children(wordChild(selected, 'docPartBody')!);
+  const blocks = children(wordChild(selected, 'docPartBody'));
   if (!blocks.length || blocks.length > 100 || blocks.some(item => !isWord(item, 'p') && !isWord(item, 'tbl'))) {
     throw new Error('The selected DOCX cover needs native paragraphs or tables');
   }
@@ -132,7 +133,7 @@ function importCover(entries: OoxmlDraftEntries,pkg: OfficePackage,context: Word
     });
     return copy;
   });
-  return {cover,entryCategory:val(category!,'name')};
+  return {cover,entryCategory:val(category,'name')};
 }
 
 function pruneCoverImages(main: string,context: WordAstContext,namespace: string,oldImageIDs: Set<string>) {

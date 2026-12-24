@@ -1,6 +1,6 @@
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 
 export function presentationAddress(address:string) {
@@ -128,7 +128,7 @@ export function openDrawingActions(tools:OfficeTools,anchor:HTMLElement,shape:Fi
     tools.app.act(async()=>{
       try {
         const commands=events.flatMap(item=>item.command());
-        if(commands.length)await tools.dispatch(commands.length===1?commands[0]!:{kind:'document.batch',commands});
+        if(commands.length)await tools.dispatch(commands.length===1?itemAt(commands, 0):{kind:'document.batch',commands});
         close();
       } catch(error){
         feedback.textContent=error instanceof Error?error.message:String(error);feedback.hidden=false;

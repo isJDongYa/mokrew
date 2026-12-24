@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { StableStructureKind, WordAstContext, WordPartChanges } from '../../wordTypes.js';
 import type {
   OoxmlEntrySource, OoxmlQualifiedName, OoxmlXmlAttribute, OoxmlXmlDocument, OoxmlXmlElement,
@@ -39,8 +40,8 @@ function requireWordDrawing(context: WordAstContext, drawingId: string, required
     const placements = descendantElementsByLocalName(context.root, 'docPr')
         .filter((element) => getOoxmlAttribute(element, undefined, 'id') === drawingId)
         .map((element) => findParent(context.root, element))
-        .filter((element) => Boolean(element))
-        .filter((element) => descendantElementsByLocalName(element!, requiredDescendant).some(node =>
+        .filter((element) => element !== undefined)
+        .filter((element) => descendantElementsByLocalName(element, requiredDescendant).some(node =>
             !selectedRelationship || node.attributes.some(a => a.name.localName==='id' && a.value===selectedRelationship &&
                 ([OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes] as readonly string[]).includes(a.name.namespaceUri))));
     if (placements.length !== 1) {
@@ -48,7 +49,7 @@ function requireWordDrawing(context: WordAstContext, drawingId: string, required
             ? `DOCX drawing was not found: ${drawingId}`
             : `DOCX drawingId is not unique: ${drawingId}`);
     }
-    return placements[0]!;
+    return itemAt(placements, 0);
 }
 
 function patchChartSeriesName(series: OoxmlXmlElement, name: string, prefix: string, namespaceUri: string): void {
@@ -126,7 +127,7 @@ function replaceChartCachePoints(cache: OoxmlXmlElement, values: readonly (numbe
 }
 
 function resizeChartFormula(formula: string, length: number): string {
-    return formula.replace(/(\$?[A-Z]{1,3}\$?)(\d+):(\$?[A-Z]{1,3}\$?)(\d+)$/u, (_match, startColumn, startRow, endColumn) => (`${startColumn}${startRow}:${endColumn}${Number(startRow) + length - 1}`));
+    return formula.replace(/(\$?[A-Z]{1,3}\$?)(\d+):(\$?[A-Z]{1,3}\$?)(\d+)$/u, (_match, startColumn: string, startRow: string, endColumn: string) => (`${startColumn}${startRow}:${endColumn}${Number(startRow) + length - 1}`));
 }
 
 function validateDrawingText(value: string, label: string): void {
@@ -466,7 +467,7 @@ export function reusableWordPicture(entries: OoxmlEntrySource & {matchResource?(
         const content = entries.get(file);
         return content?.byteLength === bytes.byteLength && Buffer.compare(content,bytes) === 0;
     });
-    let types;
+    let types: OoxmlXmlNode | undefined;
     for (const file of entries.keys()) {
         if (path.posix.dirname(file) !== directory || !/^[a-z0-9_][a-z0-9_.-]*[.](png|gif|jpe?g|svg)$/iu.test(path.posix.basename(file))) continue;
         if (!matches(file)) continue;
@@ -572,8 +573,8 @@ function ensureWordChild(context: Pick<WordAstContext, 'wordNamespace' | 'wordPr
     return child;
 }
 
-function directWordChild(parent: OoxmlXmlParent, localName: string): OoxmlXmlElement | undefined {
-    return parent.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && isWord(node, localName));
+function directWordChild(parent: OoxmlXmlParent | undefined, localName: string): OoxmlXmlElement | undefined {
+    return parent?.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && isWord(node, localName));
 }
 
 function removeDirectWordChild(parent: OoxmlXmlElement, localName: string): void {

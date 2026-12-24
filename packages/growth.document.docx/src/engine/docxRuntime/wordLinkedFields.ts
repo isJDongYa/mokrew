@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { extname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
@@ -52,7 +53,7 @@ export function readWordLinkedField(instruction: string): LinkedField | undefine
   }
   if (extension !== '.docx' && extension !== '.txt') return undefined;
   if (command === 'INCLUDETEXT' && args.length <= 2) return { source, name, mode: 'text', bookmark: args[1] };
-  if (command === 'LINK' && extension === '.docx' && args.length <= 3 && allowedTypes.has(args[0]!) && switches.has('t')) {
+  if (command === 'LINK' && extension === '.docx' && args.length <= 3 && allowedTypes.has(itemAt(args, 0)) && switches.has('t')) {
     return { source, name, mode: 'link', bookmark: args[2] };
   }
   if (command === 'RD' && extension === '.docx' && args.length === 1) return { source, name, mode: 'reference' };
@@ -103,7 +104,7 @@ export function wordLinkedPicture(bytes: Buffer): {mimeType:'image/png'|'image/g
   }
   if (bytes.length > 14 && bytes.readUInt16BE(0) === 0xffd8) {
     for (let offset = 2; offset + 9 < bytes.length && bytes[offset] === 0xff;) {
-      const segment = bytes[offset + 1]!;
+      const segment = itemAt(bytes, offset + 1);
       if (segment === 0xff) { offset++; continue; }
       const length = bytes.readUInt16BE(offset + 2);
       if (length < 2 || offset + length + 2 > bytes.length) break;

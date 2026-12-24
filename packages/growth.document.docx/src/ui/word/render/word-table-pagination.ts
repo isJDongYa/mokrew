@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { planWordParagraphSplit } from './word-paragraph-flow.js';
 import { layoutWordTabs } from './word-tabs.js';
 
@@ -11,7 +12,7 @@ export function wordTableGeometry(table: HTMLTableElement): WordTableGeometry {
 export function wordTableStartHeight(rows: HTMLTableRowElement[], heights: number[]): number {
   const firstData = rows.findIndex(row => !row.hasAttribute('data-word-repeat-header'));
   if (firstData < 0) return heights.reduce((sum, height) => sum + height, 0);
-  const row = rows[firstData]!;
+  const row = itemAt(rows, firstData);
   const prefix = heights.slice(0, firstData).reduce((sum, height) => sum + height, 0);
   if (row.dataset.wordCanSplit === 'false' || [...row.cells].some(cell => cell.rowSpan > 1)) return prefix + (heights[firstData] ?? 0);
   const start = Math.max(0, ...[...row.cells].map(cell => {
@@ -58,12 +59,12 @@ export function expandWordTableMerges(rows: HTMLTableRowElement[], headerRows: n
     const column = Number(cell.dataset.wordColumn);
     const parts = [cell];
     for (let offset = 1; offset < span; offset++) {
-      const target = rows[index + offset]!;
+      const target = itemAt(rows, index + offset);
       const continuation = cell.cloneNode(false) as HTMLTableCellElement;
       continuation.dataset.wordMergeContinuation = '';
       // Retain gridBefore and gridAfter placeholders around the real cells.
       const after = [...target.cells].find(other => Number(other.dataset.wordColumn) > column)
-        ?? (target.cells.length && target.cells[target.cells.length - 1]!.hasAttribute('data-word-grid-gap')
+        ?? (target.cells.length && itemAt(target.cells, target.cells.length - 1).hasAttribute('data-word-grid-gap')
           && (target.cells.length > 1 || column === 0) ? target.lastElementChild : null);
       target.insertBefore(continuation, after);
       parts.push(continuation);
@@ -89,7 +90,7 @@ export function expandWordTableMerges(rows: HTMLTableRowElement[], headerRows: n
       const side = edge.dataset.wordTableSharedBorder;
       if (side === 'top') continue;
       if (side === 'bottom') {
-        parts[span - 1]!.append(edge);
+        itemAt(parts, span - 1).append(edge);
         continue;
       }
       const start = parseFloat(edge.style.top) * height / 100;
@@ -102,7 +103,7 @@ export function expandWordTableMerges(rows: HTMLTableRowElement[], headerRows: n
           const segment = edge.cloneNode(false) as HTMLElement;
           segment.style.top = (from - top) / size * 100 + '%';
           segment.style.height = (to - from) / size * 100 + '%';
-          parts[offset]!.append(segment);
+          itemAt(parts, offset).append(segment);
         }
         top += size;
       }
@@ -127,7 +128,7 @@ export function planWordTableRowSplit(table: HTMLTableElement, row: HTMLTableRow
     layoutWordTabs(measurement);
     const top = sampled.getBoundingClientRect().top;
     const pieces = [...row.cells].map((cell, index) => {
-      const test = sampled.cells[index]!;
+      const test = itemAt(sampled.cells, index);
       const metrics = getComputedStyle(test);
       const measure = (name: string) => parseFloat(metrics.getPropertyValue(name)) || 0;
       const stop = top + room - measure('padding-bottom') - measure('border-bottom-width');
@@ -157,7 +158,7 @@ export function planWordTableRowSplit(table: HTMLTableElement, row: HTMLTableRow
     if (!pieces.some(({ parts, cut }) => parts.length > 0 || cut)
         || pieces.every(({ parts, cut, count }) => parts.length === count && !cut)) return;
     for (const [index, cell] of [...sampled.cells].entries()) {
-      const { parts, cut } = pieces[index]!;
+      const { parts, cut } = itemAt(pieces, index);
       cell.replaceChildren(...parts.map(part => part.cloneNode(true)), ...(cut ? [cut.preview.cloneNode(true)] : []));
     }
     const height = sampled.getBoundingClientRect().height;
@@ -171,7 +172,7 @@ export function planWordTableRowSplit(table: HTMLTableElement, row: HTMLTableRow
         head.dataset.wordRowFragment = row.dataset.wordRowFragment ? 'continuation' : 'start';
         row.dataset.wordRowFragment = 'continuation';
         for (const [index, cell] of [...row.cells].entries()) {
-          const { parts, cut } = pieces[index]!;
+          const { parts, cut } = itemAt(pieces, index);
           const leading = cell.cloneNode(false) as HTMLTableCellElement;
           leading.style.verticalAlign = cell.style.verticalAlign = 'top';
           leading.append(...parts, ...(cut ? [cut.take()] : []));

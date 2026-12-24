@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationSnapshot } from '../presentationTypes.js';
 import type { PlanConstraints } from './pageContinuation.js';
 import type { PlanTarget } from './editPlan.js';
@@ -28,7 +29,7 @@ export function checkTemplateBounds(presentation: PresentationSnapshot['presenta
   const { width,height } = presentation.slideSize;
   const frame = rectangle(safeArea ?? { x:0, y:0, width,height });
   if (frame.x < 0 || frame.y < 0 || frame.x + frame.width > width || frame.y + frame.height > height ||
-    !Array.isArray(protectedAreas) || !Array.isArray(fixedShapeIds) || fixedShapeIds.length > slide.elements.length ||
+    !isList(protectedAreas) || !isList(fixedShapeIds) || fixedShapeIds.length > slide.elements.length ||
     protectedAreas.length > 256) throw new RangeError('模板安全区或不可移动区域无效。');
   const { left=0, right=0, top=0, bottom=0 } = margins ?? {};
   if (![left,right,top,bottom].every(v=>Number.isSafeInteger(v) && v>=0)) throw new RangeError('页边距应为非负 EMU 整数。');
@@ -40,7 +41,8 @@ export function checkTemplateBounds(presentation: PresentationSnapshot['presenta
     if (!fixed) throw new Error('找不到固定对象 ' + id);
     obstacles.push(extent(fixed));
   }
-  const conflicts = [];
+  const conflicts: { reason: string; bounds: Rect; safeArea: Rect; alternatives: string[]; slideId: string;
+    shapeId: string; type: string; slotIndex?: number }[] = [];
   for (const target of plan.targets) {
     const shape = nodes.get(target.shapeId);
     if (!shape) throw new Error('找不到模板对象 ' + target.shapeId);

@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { compactPptxFields as compact } from '../ast/dictionary.js';
 import type { PresentationTheme, PresentationDrawing } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -177,7 +178,7 @@ function parseTableStyleRegions(style: OoxmlXmlElement, theme: PresentationTheme
       const direct = parseLine(wrapper, themeWithAliases, 'ln', tableContext);
       const reference = readTableStyleReference(wrapper, 'lnRef', themeWithAliases)!;
       const format = themeFormatNodes.get(themeWithAliases);
-      const indexed = reference?.index! > 0 ? elementChildren(firstChild(format?.node, 'lnStyleLst'))[reference.index - 1] : undefined;
+      const indexed = reference?.index > 0 ? elementChildren(firstChild(format?.node, 'lnStyleLst'))[reference.index - 1] : undefined;
       const resolved = indexed && parseLine({ children:[indexed] },
         { ...themeWithAliases, placeholderColor:reference }, 'ln', withPptxPartRelationships(tableContext, format?.partPath));
       if (direct) return [[side, direct]];
@@ -243,7 +244,7 @@ function parseTableStyleFill(container: OoxmlXmlElement, theme: PresentationThem
 function parseTableStyleEffects(container: OoxmlXmlElement, theme: PresentationTheme) {
   const effectReference = readTableStyleReference(container, 'effectRef', theme)!;
   const format = theme && themeFormatNodes.get(theme);
-  const referenced = effectReference?.index! > 0
+  const referenced = effectReference?.index > 0
     ? elementChildren(firstChild(format?.node, 'effectStyleLst'))[effectReference.index - 1] : undefined;
   const direct = firstChild(container, 'effectLst') || firstChild(container, 'effectDag');
   const effectSource = direct ? container : referenced;
@@ -650,13 +651,13 @@ function parsePicture(node: OoxmlXmlElement, context: DrawingContext) {
   }
   const choices=selected?.name.localName==='contentPart' ? context.inkChoices?.get(identity.id) : undefined;
   if(choices?.length===1){
-    const id = choices[0]!.summary.attributes.relationshipId;
+    const id = itemAt(choices, 0).summary.attributes.relationshipId;
     const relation=id ? context.relationshipMap.get(id) : undefined;
     const part=relation?.targetMode==='Internal' && relation.type.endsWith('/customXml') && relation.resolvedTarget;
     if(part && context.entries.has(part)) {
       try {
         const source=parseOoxmlXml(readArchiveText(context.entries,part),part);
-        const extension=actionSummary(choices[0]!,rootElement(source) as Parameters<typeof actionSummary>[1]);
+        const extension=actionSummary(itemAt(choices, 0),rootElement(source) as Parameters<typeof actionSummary>[1]);
         if(extension)identity.drawingExtensions=Object.freeze([...(identity.drawingExtensions ?? []),extension]);
       } catch { /* An unsupported choice must never prevent use of its static fallback. */ }
     }
@@ -750,7 +751,8 @@ function pictureSettings(blip: OoxmlXmlElement | undefined, properties: OoxmlXml
     .flatMap(node => elementChildren(node, 'picAttrSrcUrl'))
     .find(item => item.name.namespaceUri === 'http://schemas.microsoft.com/office/drawing/2016/11/main');
   const relationshipId = relationshipAttribute(attribution, 'id');
-  let pictureAttribution;
+  let pictureAttribution: Readonly<{ relationshipId: string; targetMode: 'Internal' | 'External' | undefined;
+    partPath: string | undefined; address: string | undefined }> | undefined;
   if (relationshipId) {
     // Resolve only package bytes. A page address is inert attribution data.
     const relation = context.relationshipMap.get(relationshipId);
@@ -773,7 +775,7 @@ function pictureSettings(blip: OoxmlXmlElement | undefined, properties: OoxmlXml
 // Photo-layer corrections are already baked into the display rendition.
 // Keep their source positions separate from the live effects on a:blip.
 function photoCorrections(layer: OoxmlXmlElement) {
-  const effects = [];
+  const effects: Readonly<{ index: number; kind: "brightnessContrast"; brightness: number; contrast: number }>[] = [];
   const ns = OOXML_NAMESPACE.drawing2010;
   for (const [index, step] of elementChildren(layer, 'imgEffect').filter((node: OoxmlXmlElement) => node.name.namespaceUri === ns).entries()) {
     const [op, extra] = elementChildren(step);
@@ -844,22 +846,24 @@ function parsePictureEffects(blip: OoxmlXmlElement | undefined, theme: Presentat
     if (node.name.namespaceUri !== blip!.name.namespaceUri) return [];
     const percent = (key: string, fallback = 0) => percentage(attribute(node, key), fallback);
     const kind = node.name.localName;
-    let parsed;
-    switch (kind) {
-      case 'alphaModFix': parsed = { amount: percent('amt', 100) }; break;
-      case 'lum': parsed = { brightness: percent('bright'), contrast: percent('contrast') }; break;
-      case 'clrChange': parsed = { useAlpha: optionalBoolean(attribute(node, 'useA')) ?? true,
-        from: color(firstChild(node, 'clrFrom')), to: color(firstChild(node, 'clrTo')) }; break;
-      case 'clrRepl': parsed = { to: color(node) }; break;
-      case 'duotone': parsed = { colors: Object.freeze(elementChildren(node).filter(isColorNode)
-        .map(child => Object.freeze(parseColorNode(child, theme)))) }; break;
-      case 'grayscl': parsed = {}; break;
-      case 'biLevel': parsed = { threshold: percent('thresh') }; break;
-      case 'hsl': parsed = { hue: angle(attribute(node, 'hue')) ?? 0, saturation: percent('sat'), luminance: percent('lum') }; break;
-      case 'tint': parsed = { hue: angle(attribute(node, 'hue')) ?? 0, amount: percent('amt') }; break;
-      case 'fillOverlay': parsed = { blend: attribute(node, 'blend'), fill: parseFill(node, theme) }; break;
-      default: return [];
-    }
+    const parsed = (() => {
+      switch (kind) {
+        case 'alphaModFix': return { amount: percent('amt', 100) };
+        case 'lum': return { brightness: percent('bright'), contrast: percent('contrast') };
+        case 'clrChange': return { useAlpha: optionalBoolean(attribute(node, 'useA')) ?? true,
+          from: color(firstChild(node, 'clrFrom')), to: color(firstChild(node, 'clrTo')) };
+        case 'clrRepl': return { to: color(node) };
+        case 'duotone': return { colors: Object.freeze(elementChildren(node).filter(isColorNode)
+          .map(child => Object.freeze(parseColorNode(child, theme)))) };
+        case 'grayscl': return {};
+        case 'biLevel': return { threshold: percent('thresh') };
+        case 'hsl': return { hue: angle(attribute(node, 'hue')) ?? 0, saturation: percent('sat'), luminance: percent('lum') };
+        case 'tint': return { hue: angle(attribute(node, 'hue')) ?? 0, amount: percent('amt') };
+        case 'fillOverlay': return { blend: attribute(node, 'blend'), fill: parseFill(node, theme) };
+        default: return undefined;
+      }
+    })();
+    if (!parsed) return [];
     return [{ node, value: Object.freeze(compact({ kind, ...parsed })) as {kind: string} }];
   });
 }
@@ -904,7 +908,7 @@ function alternateOlePicture(graphicData: OoxmlXmlElement | undefined, ole: Ooxm
   if (!matches(primary) || !matches(backup)) return;
   const pic = unique(backup, 'pic', p);
   if (!pic) return;
-  const blip = unique(unique(pic, 'blipFill', p), 'blip', graphicData!.name.namespaceUri);
+  const blip = unique(unique(pic, 'blipFill', p), 'blip', graphicData.name.namespaceUri);
   if (!blip || relationshipAttribute(blip, 'link')) return;
   const embed = relationshipAttribute(blip, 'embed');
   const relationship = embed && context.relationshipMap.get(embed);
@@ -956,7 +960,7 @@ function parseGraphicFrame(node: OoxmlXmlElement, context: DrawingContext) {
     const nativePicture = firstChild(ole, 'pic');
     const picture = nativePicture ?? alternateOlePicture(graphicData, ole, context);
     const fallback = picture ? parsePicture(picture, context) : undefined;
-    let workbookAst;
+    let workbookAst: ReturnType<typeof parseEmbeddedWorkbook> | undefined;
     if (nativePicture && !linked && partPath && objectSource && bytes && /\.xlsx$/iu.test(partPath) && /\/package$/u.test(objectSource.type)
         && attribute(ole, 'progId') === 'Excel.Sheet.12' && !optionalBoolean(attribute(ole, 'showAsIcon'))
         && ooxmlContentTypeForPart(context.packageModel.contentTypes, partPath) === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -1113,7 +1117,7 @@ function parseContentPart(node: OoxmlXmlElement, context: DrawingContext) {
     id: sourceIdentity.id || relationshipId || '', name: sourceIdentity.name || 'Content part' };
   if (partPath && context.entries.has(partPath)
     && ooxmlContentTypeForPart(context.packageModel.contentTypes, partPath) === 'application/inkml+xml') {
-    let ink;
+    let ink: ReturnType<typeof parseInkMl> | undefined;
     try {
       const document=parseOoxmlXml(readArchiveText(context.entries, partPath),partPath);
       ink=parseInkMl(document,partPath);
@@ -1197,12 +1201,12 @@ function extendedPlaceholderType(placeholder: OoxmlXmlElement) {
   if (!definitions.length) return;
   const types = elementChildren(definitions[0]);
   const choices = elementChildren(types[0]);
-  if (definitions.length !== 1 || types.length !== 1 || types[0]!.name.namespaceUri !== ext
-      || types[0]!.name.localName !== 'type' || choices.length !== 1 || choices[0]!.name.namespaceUri !== ext
-      || !['cameo', 'unknown'].includes(choices[0]!.name.localName) || elementChildren(choices[0]).length) {
+  if (definitions.length !== 1 || types.length !== 1 || itemAt(types, 0).name.namespaceUri !== ext
+      || itemAt(types, 0).name.localName !== 'type' || choices.length !== 1 || itemAt(choices, 0).name.namespaceUri !== ext
+      || !['cameo', 'unknown'].includes(itemAt(choices, 0).name.localName) || elementChildren(choices[0]).length) {
     return { extensionIssue: 'invalid-placeholder-type' };
   }
-  return { extendedType: choices[0]!.name.localName };
+  return { extendedType: itemAt(choices, 0).name.localName };
 }
 
 function parsePlaceholder(node: OoxmlXmlElement, context: DrawingContext) {
@@ -1446,7 +1450,7 @@ function parseColorNode(node: OoxmlXmlElement | undefined, theme: PresentationTh
   schemeTransforms?: readonly { type: string; amount: number }[];
 } {
   if (!node) return {};
-  let raw;
+  let raw: string | undefined;
   switch (node.name.localName) {
     case 'srgbClr': raw = normalizeHex(attribute(node, 'val')); break;
     case 'schemeClr': {
@@ -1496,7 +1500,7 @@ function schemeFields(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && Reflect.getPrototypeOf(value) === Object.prototype;
 }
 function schemeTransforms(value: unknown): readonly ColorTransform[] {
-  if (!Array.isArray(value)) return [];
+  if (!isList(value)) return [];
   return value.filter((transform: unknown): transform is ColorTransform =>
     schemeFields(transform) && typeof transform.type === 'string' && typeof transform.amount === 'number');
 }
@@ -1504,7 +1508,7 @@ function schemeTransforms(value: unknown): readonly ColorTransform[] {
 export function projectPptxSchemeColors<T>(value: T, theme: PresentationTheme | undefined, placeholder?: string): T;
 export function projectPptxSchemeColors(value: unknown, theme: PresentationTheme | undefined, placeholder?: string): unknown {
   if (!value || typeof value !== 'object') return value;
-  if (Array.isArray(value)) {
+  if (isList(value)) {
     const items: readonly unknown[] = value;
     const next = items.map(item => projectPptxSchemeColors(item, theme, placeholder));
     return next.some((item, index) => item !== items[index]) ? Object.freeze(next) : value;
@@ -1534,7 +1538,7 @@ export function projectPptxSchemeColors(value: unknown, theme: PresentationTheme
 
 
 function parseAlpha(node: OoxmlXmlElement) {
-  let alpha;
+  let alpha: number | undefined;
   for (const transform of elementChildren(node)) {
     if (transform.name.namespaceUri !== node.name.namespaceUri) continue;
     const type = transform.name.localName;
@@ -1589,24 +1593,31 @@ function parseParagraph(paragraph: OoxmlXmlElement, theme: PresentationTheme | u
     return [{ style: parseTextCharacterProperties(node, theme!, relationshipMap, sourceContext), source }];
   });
   const defaults = runDefaults.length ? pptxTextCascade(runDefaults.reverse(), theme?.fonts) : undefined;
-  const runs = [];
   let mathOrdinal = 0;
-  for (const child of elementChildren(paragraph)) {
-    if (child.name.localName === 'r' || child.name.localName === 'fld') runs.push(parseRun(child, theme!, runs.length, relationshipMap, sourceContext));
-    else if (child.name.localName === 'br') runs.push(Object.freeze({
-      ...(firstChild(child,'rPr')?parseTextCharacterProperties(firstChild(child,'rPr')!,theme!,relationshipMap,sourceContext):{}),
-      id: `break:${runs.length}`, text: '\n', break: true,
-    }));
-    else {
-      const equation = pptxOfficeMathRoot(child);
-      if (!equation) continue;
-      const ordinal = mathOrdinal++;
-      const id = `paragraph:${index}:math:${ordinal}`;
-      const text = officeMathLinearSource(equation) ?? elementText(equation as OoxmlXmlElement);
-      runs.push(Object.freeze({ id, text, math: Object.freeze({
-        id, ordinal, display: equation.name.localName === 'oMathPara' ? 'block' : 'inline', ast: projectPptxOfficeMath(equation),
-      }) }));
+  function paragraphRun(child: OoxmlXmlElement, runIndex: number) {
+    if (child.name.localName === 'r' || child.name.localName === 'fld') {
+      return parseRun(child, theme!, runIndex, relationshipMap, sourceContext);
     }
+    if (child.name.localName === 'br') {
+      const properties = firstChild(child,'rPr');
+      return Object.freeze({
+        ...(properties ? parseTextCharacterProperties(properties,theme!,relationshipMap,sourceContext) : {}),
+        id: `break:${runIndex}`, text: '\n', break: true,
+      });
+    }
+    const equation = pptxOfficeMathRoot(child);
+    if (!equation) return;
+    const ordinal = mathOrdinal++;
+    const id = `paragraph:${index}:math:${ordinal}`;
+    const text = officeMathLinearSource(equation) ?? elementText(equation as OoxmlXmlElement);
+    return Object.freeze({ id, text, math: Object.freeze({
+      id, ordinal, display: equation.name.localName === 'oMathPara' ? 'block' : 'inline', ast: projectPptxOfficeMath(equation),
+    }) });
+  }
+  const runs: NonNullable<ReturnType<typeof paragraphRun>>[] = [];
+  for (const child of elementChildren(paragraph)) {
+    const item = paragraphRun(child, runs.length);
+    if (item) runs.push(item);
   }
   const text = runs.map(({ text }) => text).join('');
   return Object.freeze(compact({
@@ -1895,7 +1906,7 @@ function parseChart(entries: OoxmlArchiveEntries, partPath: string, packageModel
         const range = sheetRange(formula!);
         return range?.sheet && (range.end.row === range.start.row || range.end.column === range.start.column);
       }));
-  let workbookAst;
+  let workbookAst: ReturnType<typeof parseEmbeddedWorkbook> | undefined;
   if (editableWorkbook) {
     try {
       workbookAst = chartWorkbooks?.get(workbook.partPath);
@@ -2017,7 +2028,7 @@ function emptyTheme() {
 }
 
 function allRelationshipAttributes(node: OoxmlXmlElement | undefined) {
-  const ids = [];
+  const ids: string[] = [];
   for (const element of [node, ...allDescendants(node)]) {
     for (const item of element?.attributes ?? []) {
       if (item.value && item.name.namespaceUri.includes('/relationships')) ids.push(item.value);

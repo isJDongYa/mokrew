@@ -1,5 +1,5 @@
 import { officePropertyRows } from '@mokrew/document/ui/office-properties';
-import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { WordSelection, WordWorkbench } from './word-workbench.js';
@@ -267,7 +267,7 @@ export function renderWordInspector(options: Inspector): void {
     for (const certificate of list(item.certificates))
       property(['证书', 'Certificate'], [certificate.part, certificate.subject, certificate.fingerprint].map(text).filter(Boolean).join(' · '));
   }
-  if (Array.isArray(wordPackage.macros)) {
+  if (isList(wordPackage.macros)) {
     for (const part of wordPackage.macros) property(['VBA 包部件', 'VBA package part'], text(part));
   }
   for (const item of list(wordPackage.contentTypeDiagnostics).slice(0, 5)) {

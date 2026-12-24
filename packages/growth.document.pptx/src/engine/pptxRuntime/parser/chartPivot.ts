@@ -78,7 +78,7 @@ export function bindChartPivotFields(fields:readonly ChartField[],input?:Uint8Ar
   if(!fields.some(field=>field.name==='pivotSource')) return fields;
   return Object.freeze(fields.map(field=>{
     if(field.name!=='pivotSource') return field;
-    let pivot;
+    let pivot: ReturnType<typeof resolvePivot> | undefined;
     if(input && field.reference) {
       try {pivot=resolvePivot(input,field.reference)} catch { /* Keep the original source and old-version cache. */ }
     }

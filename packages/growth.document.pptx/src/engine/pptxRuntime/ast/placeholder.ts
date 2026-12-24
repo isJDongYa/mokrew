@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 export type PptxPlaceholder = {
   type: string;
   index?: number;
@@ -34,7 +35,7 @@ export function matchPptxSlot<T>(slot: PptxPlaceholder, shapes: readonly T[],
       if (compatible.length) matches = compatible;
     }
   }
-  return { shape: matches.length === 1 ? matches[0]!.shape : undefined,
+  return { shape: matches.length === 1 ? itemAt(matches, 0).shape : undefined,
     ambiguous: matches.length > 1 ? matches.map(match => match.shape) : [] };
 }
 

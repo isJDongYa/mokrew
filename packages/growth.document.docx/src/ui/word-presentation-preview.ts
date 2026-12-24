@@ -1,6 +1,6 @@
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 
 type Anchor = { paragraphId: string; offset: number };
@@ -66,7 +66,7 @@ export function showWordSelectionSlides(tools: OfficeTools, anchor: HTMLElement,
         if (position === index) item.setAttribute('aria-current', 'page');
         else item.removeAttribute('aria-current');
       }
-      const slide = slides[index]!;
+      const slide = itemAt(slides, index);
       paper.dataset.wordPresentationPage = String(index + 1);
       paper.replaceChildren(element('h2', '', slide.title ?? untitled), ...slide.body.map(text => element('p', '', text)));
       paper.scrollTop = 0;

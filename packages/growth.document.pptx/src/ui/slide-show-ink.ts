@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { SlideInkBrush, SlideStroke } from './slide-ink.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
 
@@ -57,7 +58,7 @@ export function showPens(stage: HTMLElement, local:(caption: Caption)=>string, s
       for (const [dx,dy] of [[0,0],[3,0],[-3,0],[0,3],[0,-3]] as const) {
         const point=new DOMPoint(event.clientX+dx,event.clientY+dy).matrixTransform(inverse);
         if (mark.isPointInStroke(point) || mark.hasAttribute('data-slide-pressure-ink') && mark.isPointInFill(point)) {
-          apply({index:i,before:[data.strokes[i]!],after:[]});
+          apply({index:i,before:[itemAt(data.strokes, i)],after:[]});
           return;
         }
       }
@@ -138,7 +139,7 @@ export function showPens(stage: HTMLElement, local:(caption: Caption)=>string, s
         const canvas=marker.ownerDocument.createElement('canvas');
         canvas.className=item.className;
         canvas.style.cssText=(item as HTMLElement).style.cssText;
-        const source=originals[i]!;
+        const source=itemAt(originals, i);
         canvas.width='videoWidth' in source?source.videoWidth:source.width;
         canvas.height='videoHeight' in source?source.videoHeight:source.height;
         if(canvas.width && canvas.height) canvas.getContext('2d')?.drawImage(source,0,0);
@@ -176,7 +177,7 @@ export function playSlideLaserRecording(surface:HTMLElement,points:Record<string
     if (signal.aborted) return;
     const elapsed=performance.now()-start;
     while (i<points.length){
-      const point=points[i]!;
+      const point=itemAt(points, i);
       const {timeMs,x,y}=point;
       if (typeof timeMs!=='number' || !Number.isFinite(timeMs)) {dot.remove();return}
       if (timeMs>elapsed) {

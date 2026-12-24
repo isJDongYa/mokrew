@@ -1,10 +1,9 @@
+import { isList, isObject, object } from '@mokrew/contracts/field-values';
 // Assistive reading and copy share this projection. Never sort the drawing
 // tree or expose child text twice when a group has a spoken description.
 type Fields = Readonly<Record<string, unknown>>;
-const records = (v: unknown): Fields[] => Array.isArray(v)
-  ? v.filter(item => item && typeof item === 'object' && !Array.isArray(item)) : [];
+const records = (v: unknown): Fields[] => isList(v) ? v.filter(isObject) : [];
 const value = (v: unknown) => typeof v === 'string' ? v.trim() : '';
-const object = (v: unknown): Fields => v && typeof v === 'object' ? v as Fields : {};
 
 function spokenContent(shape: Fields, alternative: string) {
   const languages = new Set<string>();

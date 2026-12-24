@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationParagraph } from '../presentation/drawingModel.js';
 import { isPresentationTable, type PresentationTable, type PresentationRow, type PresentationCell } from '../presentationTypes.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
@@ -56,7 +57,7 @@ export function editPptxAstTableStructure(ast: PresentationSnapshot, command: Pr
   let columns = command.kind!.endsWith('TableColumn') ? identifyTracks(previousTable.columns) : [...previousTable.columns];
   let ranges: TableRange[] = mergeRanges;
   let structuralChange: TableChange;
-  let mergedText;
+  let mergedText: Readonly<{ row: number; column: number; donors: readonly Readonly<{ row: number; column: number }>[] }> | undefined;
 
   if (command.kind === 'presentation.moveTableRow' || command.kind === 'presentation.duplicateTableRow') {
     const copying = command.kind === 'presentation.duplicateTableRow';
@@ -331,7 +332,7 @@ export function withPptxSlideTable(slide: PresentationSlide, table: Presentation
 function restoreSnapshot(ast: PresentationSnapshot, command: PresentationEdit) {
   const context = tableContext(ast, command.slideId, command.shapeId);
   if (!command.table || command.table.type !== 'table' || command.table.id !== context.table.id
-    || !Array.isArray(command.tableEdits)) {
+    || !isList(command.tableEdits)) {
     throw new TypeError('PPTX table structure snapshot is invalid');
   }
   return tableChange(ast, context, command.table, undefined, {
@@ -428,7 +429,7 @@ function tableMergeRanges(table: PresentationTable) {
     || table.rows.some(row => row.cells.length !== table.columns.length)) {
     throw new Error('PPTX table grid and row cell counts are inconsistent');
   }
-  const ranges = [];
+  const ranges: { top: number; left: number; height: number; width: number; origin: PresentationCell }[] = [];
   for (let row = 0; row < table.rows.length; row += 1) {
     for (let column = 0; column < table.columns.length; column += 1) {
       const cell = tableItem(tableItem(table.rows,row).cells,column);

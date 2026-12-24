@@ -109,7 +109,7 @@ export function openWordConformanceDialog(app: Workbench, scope: Fields, source:
         actions.append(textButton(caption(['保存转换副本', 'Save converted copy']), saveCopy, 'files'));
         body.append(actions);
       }
-    }).catch(error => {
+    }).catch((error: unknown) => {
       if (!active.aborted) status.textContent = error instanceof Error ? error.message : String(error);
     });
 }

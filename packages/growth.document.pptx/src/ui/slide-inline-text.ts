@@ -1,4 +1,4 @@
-import { object, records } from '@mokrew/contracts/field-values';
+import { itemAt, isList, object, records } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { slideClipboardInsertion, slideClipboardTextMarkup } from './slide-clipboard-text.js';
 import type { SlideClipboardText, SlidePasteMode } from './slide-clipboard-text.js';
@@ -38,7 +38,7 @@ function patchRun(run: Fields, style: Fields): Fields {
 export function slideEditableParagraphs(paragraphs: Fields[], value: string): Fields[] {
   if (!paragraphs.length) return [{ runs: [{ text: value }] }];
   return paragraphs.map(paragraph => {
-    if (Array.isArray(paragraph.runs) && paragraph.runs.length) return paragraph;
+    if (isList(paragraph.runs) && paragraph.runs.length) return paragraph;
     return { ...paragraph, runs: [{ ...paragraph.endParagraphRunProperties as Fields, text: runText(paragraph) }] };
   });
 }
@@ -184,7 +184,7 @@ function replaceText(paragraphs: Fields[], range: SlideTextOffsets, value: strin
   const changed = inserted.map((text, index) => {
     const isFirst = index === 0;
     const isLast = index === inserted.length - 1;
-    const additions = soft ? [{...insertionFormat,break:true,text:'\n'}] : pasted ? pasted[index]!.map(run => patchRun(insertionFormat, run)) : text ? [{ ...insertionFormat, text }] : [];
+    const additions = soft ? [{...insertionFormat,break:true,text:'\n'}] : pasted ? itemAt(pasted, index).map(run => patchRun(insertionFormat, run)) : text ? [{ ...insertionFormat, text }] : [];
     const runs = [...(isFirst ? prefix : []), ...additions,
       ...(isLast ? suffix : [])];
     const base = !isFirst && isLast ? last.paragraph : first.paragraph;
@@ -255,7 +255,7 @@ export function sameSlideTextFormatting(original: Fields[], updated: Fields[]): 
   if (original.length !== updated.length || !original.length) return false;
   const withoutText = (run: Fields) => ({ ...run, text: undefined });
   return original.every((paragraph, i) => {
-    const next = updated[i]!;
+    const next = itemAt(updated, i);
     if (paragraph === next) return true;
     const left = paragraphRuns(paragraph), right = paragraphRuns(next);
     if (!left.length || left.length !== right.length ||
@@ -268,12 +268,12 @@ export function sameSlideTextFormatting(original: Fields[], updated: Fields[]): 
 export function slideCharacterEdits(original: Fields[], updated: Fields[]) {
   return original.flatMap((paragraph, paragraphIndex) => {
     let runIndex = -1;
-    const runs = paragraphRuns(paragraph), next = paragraphRuns(updated[paragraphIndex]!);
+    const runs = paragraphRuns(paragraph), next = paragraphRuns(itemAt(updated, paragraphIndex));
     const changes: Fields[] = runs.flatMap((run, index) => {
       if (run.math) return [];
       runIndex++;
       const expected = runText(run);
-      const text = runText(next[index]!);
+      const text = runText(itemAt(next, index));
       return text === expected ? [] : [{ paragraphIndex, runIndex, expected, text }];
     });
     const last = runs.at(-1), appended = next[runs.length];
@@ -573,7 +573,7 @@ export function editSlideInline(options: Options): SlideInlineEditor | undefined
     if (writing) root.dataset.slideTextCommitting = '';
     const write = writing ? options.commit(result)
       .finally(() => root.removeAttribute('data-slide-text-committing')) : undefined;
-    void write?.catch(error => {
+    void write?.catch((error: unknown) => {
       if (root.isConnected) options.render(paragraphs);
       options.onError(error);
     });

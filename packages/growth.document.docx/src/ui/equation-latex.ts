@@ -34,7 +34,7 @@ export function unicodeFromLatex(value:string) {
     if (value.startsWith('\\sqrt',pos)) {pos+=5;return '√('+group(depth+1)+')'}
     if (value[pos]==='{') return '('+group(depth+1)+')';
     if (value[pos]==='}' || value[pos]==='\\') throw new Error();
-    const char=value[pos++]!;
+    const char=value.charAt(pos++);
     return /\s/u.test(char)?'':char;
   }
   let result='';

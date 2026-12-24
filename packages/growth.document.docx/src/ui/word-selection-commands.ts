@@ -9,7 +9,7 @@ import { wordTableSelectionToolbar } from './word-table-tools.js';
 import { wordVmlResize } from './word-vml-shape.js';
 import { defaultWordPaste } from './word-paste-options.js';
 import { wordParagraphSelection } from './word-paragraphs.js';
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { officeLabel, officeLinkTarget, type Caption } from '@mokrew/workbench/ui/values';
 import { cursor, element, type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -100,7 +100,7 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
     if (scope==='all' && wordTarget.table && wordTarget.cell) {
       const cells=wordTableCells(documentRoot,text(wordTarget.table.id));
       if (cells.length && (!wordTarget.cellRange || cells.some(cell=>!cell.hasAttribute('data-word-cell-selected')))) {
-        const first=cells[0]!, range=wordCellRange(first,cells.at(-1),true);
+        const first=itemAt(cells, 0), range=wordCellRange(first,cells.at(-1),true);
         if (range) context.selection.selectWordCells(first,range);
         return;
       }
@@ -148,9 +148,9 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
     if (!wordRangeAllowed(word,parts)) return;
     const collected=parts.map((part,index)=>({
       ...wordParagraphSelection(text(part.paragraph?.id),part.start,part.end),
-      backward:copySelection.backward(ranges[index]!),active:copySelection.active(ranges[index]!),
+      backward:copySelection.backward(itemAt(ranges, index)),active:copySelection.active(itemAt(ranges, index)),
     }));
-    const captured={...(collected.find(item=>item.active)??collected[0]!),collected,additive};
+    const captured={...(collected.find(item=>item.active)??itemAt(collected, 0)),collected,additive};
     return {parts,captured};
   }
   function activeWordRanges() {
@@ -163,11 +163,11 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
     const guarded = protection.enforcement === true;
     if (!ranges.length || !context.document || !wordEditable() || word.trackChanges === true ||
       guarded && (protection.edit !== 'readOnly' || action !== 'delete' && action!=='replace' && protection.formatting)) return;
-    const revision = context.document!.revision;
+    const revision = context.document.revision;
     const target=collectedWordTarget(ranges);
     if (!target) return;
     const {parts,captured}=target;
-    const first=parts[0]!;
+    const first=itemAt(parts, 0);
     const id=text(first.paragraph?.id);
     const replacement=action==='replace'?value??'':'';
     const command: Fields | undefined = action==='font' ? wordRunFormatting(parts).patch({fontFamily:value})

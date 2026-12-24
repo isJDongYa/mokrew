@@ -1,5 +1,5 @@
 import { readView } from '@mokrew/document/ui/document-results';
-import { object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { ChartElement } from '@mokrew/document/drawing/slide-chart-scene';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { rememberSlideDrawingPreset } from './slide-shape-picker.js';
@@ -211,7 +211,7 @@ export function createSlideEditHistory(session: SlideEditorHost, cursor: SlideEd
       }
       // Saving can advance the revision while the focused notes pane keeps
       // its projection. The runtime still checks every source paragraph.
-      if (mutation.kind === 'presentation.setNotesText' && Array.isArray(mutation.expectedParagraphTexts)) {
+      if (mutation.kind === 'presentation.setNotesText' && isList(mutation.expectedParagraphTexts)) {
         return stage(Math.max(source.revision, lastAccepted));
       }
       const usesCommittedRange = ['presentation.formatTextRange', 'presentation.setTextHyperlink', 'presentation.replaceTextRange', 'presentation.setShapeTextCharacters', 'presentation.insertTextToken',
@@ -272,7 +272,7 @@ export function createSlideEditHistory(session: SlideEditorHost, cursor: SlideEd
         }
         if (currentSlideIntent && (pictureBatch || mutation.slideId === currentSlide().id)) {
           const shapes = slideTargets(list(currentSlide().elements));
-          const ids = Array.isArray(mutation.shapeIds) ? new Set(mutation.shapeIds) : undefined;
+          const ids = isList(mutation.shapeIds) ? new Set(mutation.shapeIds) : undefined;
           const grouped = mutation.kind === 'presentation.groupShapes' && ids
             ? shapes.find(({ shape }) => shape.type === 'group' && list(shape.children).length === ids.size
               && list(shape.children).every(child => ids.has(child.id)))?.shape

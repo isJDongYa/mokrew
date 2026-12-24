@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 // A trusted host may narrow a read to specific stories. A selector can
 // further restrict a grant. It cannot supply or expand that grant.
 export type DocxReadAccess=NonNullable<import('@mokrew/document/native').ReviewContext['access']>;
@@ -11,7 +12,7 @@ export function denyDocxRead():never {
 export function docxReadAccess(value:unknown):DocxReadAccess|undefined {
   if (value===undefined)return;
   const item=value as Partial<DocxReadAccess>;
-  if(!item||typeof item.id!=='string'||!item.id.trim()||!Array.isArray(item.scopes)||
+  if(!item||typeof item.id!=='string'||!item.id.trim()||!isList(item.scopes)||
     !item.scopes.every((s:unknown)=>typeof s==='string'))denyDocxRead();
   return {id:item.id,scopes:[...new Set<string>(item.scopes)].sort()};
 }

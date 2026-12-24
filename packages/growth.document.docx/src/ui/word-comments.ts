@@ -1,6 +1,6 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import { stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { wordFragmentEnd, wordFragmentStart, wordSourceOffset, wordTextPoint } from './word/render/word-paragraph-flow.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -208,7 +208,7 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
     if (!items.length) return;
     const current = items.findIndex(thread => thread.id === selected);
     const index = current < 0 ? (direction === 1 ? 0 : items.length - 1) : (current + direction + items.length) % items.length;
-    choose(items[index]!);
+    choose(itemAt(items, index));
     // Move keyboard focus with ribbon/pane navigation after scrolling both surfaces.
     cards.querySelector<HTMLButtonElement>('[data-word-comment-active="true"] [data-word-comment-locate]')
       ?.focus({ preventScroll: true });
@@ -412,7 +412,7 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
       const last = at(endId(comment));
       const anchor = wordCommentAnchor(comment, paragraphs);
       for (let index = first; index <= Math.min(last, sourceIds.length - 1); index++) {
-        for (const fragment of paragraphs.get(sourceIds[index]!) ?? []) {
+        for (const fragment of paragraphs.get(itemAt(sourceIds, index)) ?? []) {
           const start = Math.max(wordFragmentStart(fragment), index === first ? startOffset(comment) : 0);
           const end = Math.min(wordFragmentEnd(fragment), index === last ? endOffset(comment) : Infinity);
           if (start >= end) continue;
@@ -487,7 +487,7 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
       app.popups.menu(anchor,[{label:labelText,icon:'trash-2',run:()=>{
         if (!options.editable() || !ids.every(id=>threads.some(t=>t.id===id))) return;
         const commands=ids.map(commentId=>({kind:'word.deleteComment',commentId}));
-        app.act(()=>options.write(commands.length===1?commands[0]!:{kind:'document.batch',commands}));
+        app.act(()=>options.write(commands.length===1?itemAt(commands, 0):{kind:'document.batch',commands}));
       }}]);
   }
 

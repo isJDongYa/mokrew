@@ -2,7 +2,7 @@ import { reviewBlocks, reviewCommand, reviewEdits } from "./slide-review-text.js
 import { pptxReadingText } from '@mokrew/pptx-shared/pptx-reading-order';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
-import { records } from '@mokrew/contracts/field-values';
+import { itemAt, records } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -95,7 +95,7 @@ export async function slideSpelling(app: Workbench, options: SpellingScope, lang
         if(run!==turn || !dialog.open)return;
         for(const {word,suggestions} of issues){
           pages.forEach(({page,index},i)=>{
-            if(!texts[i]!.has(word))return;
+            if(!itemAt(texts, i).has(word))return;
             if(index===options.current)marked.add(word);
             const row=element('li');
             row.dataset.page=String(index+1);

@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { WordRun, WordDrawing } from '../ast/wordModel.js';
 import type { WordPageLayout, ParagraphProperties } from '../ast/wordFormatting.js';
 import type { WordFieldChange } from '../wordCommandInputs.js';
@@ -364,7 +365,7 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
         throw new Error('DOCX content control content is locked');
     }
     let ancestor=control;
-    const seen=new Set();
+    const seen=new Set<typeof ancestor>();
     while (ancestor.parentContentControlId) {
       if (seen.has(ancestor)) throw new Error('Ambiguous control hierarchy');
       seen.add(ancestor);
@@ -375,11 +376,11 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
     return reparseWordChange(ast, command, `docx:${control.contentControlId}`, 'replace');
   }
   if (command.kind === 'word.applyComparisonEdits') {
-    if (!Array.isArray(command.edits) || !command.edits.length || command.edits.length > 10_000) {
+    if (!isList(command.edits) || !command.edits.length || command.edits.length > 10_000) {
       throw new TypeError('DOCX comparison requires selected edits');
     }
     const changedNodeIds = new Set<string>();
-    const structuralChanges = [];
+    const structuralChanges: { kind: 'insert' | 'replace' | 'remove'; nodeId: string }[] = [];
     for (const edit of command.edits) {
       if (!edit || !['text', 'run-format', 'paragraph-format', 'insert-paragraph', 'delete-paragraph', 'move-paragraph'].includes(edit.kind)) {
         throw new TypeError('Invalid DOCX comparison edit');
@@ -412,7 +413,7 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
     let comment = comments.find(item => item.id === id);
     if (!comment) throw new Error(`DOCX comment was not found: ${id}`);
     if (command.kind === 'word.deleteComment') return reparseWordChange(ast, command, `docx:comment:${id}`, 'remove');
-    const visited = new Set();
+    const visited = new Set<string>();
     while (comment.replyToCommentId) {
       if (visited.has(comment.id)) throw new Error('DOCX comment thread contains a cycle');
       visited.add(comment.id);
@@ -491,9 +492,9 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
     if (!found) throw new Error('Word paragraph was not found');
     const change = reparseWordChange(ast, command, found.paragraph.meta.nodeId, 'replace');
     if (command.kind === 'word.replaceTextAsRevision' && command.endParagraphId !== undefined) {
-      const start = findParagraphLocation(ast.word.blocks, command.paragraphId)!;
+      const start = findParagraphLocation(ast.word.blocks, command.paragraphId);
       const end = findParagraphLocation(ast.word.blocks, command.endParagraphId);
-      if (!end || end.container !== start.container || end.index < start.index) throw new Error('Word revision range no longer matches its paragraphs');
+      if (!start || !end || end.container !== start.container || end.index < start.index) throw new Error('Word revision range no longer matches its paragraphs');
       const blocks = start.container.slice(start.index, end.index + 1);
       if (!blocks.every(block => block.type === 'paragraph') || blocks.some(block=>block.contentControl)) throw new Error('修订选区不能跨表格或控件');
       const ids = blocks.map(block => block.meta.nodeId);
@@ -502,7 +503,7 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
     }
     if (command.kind === 'word.joinParagraphs' && command.deleteTableIds !== undefined) {
       if (ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement
-        || !Array.isArray(command.deleteTableIds) || !command.deleteTableIds.length)
+        || !isList(command.deleteTableIds) || !command.deleteTableIds.length)
         throw new Error('Deleting a DOCX table requires an editable, unprotected range');
       const first = ast.word.blocks.indexOf(found.paragraph);
       const last = ast.word.blocks.findIndex(block =>block.id===command.nextParagraphId);
@@ -905,11 +906,11 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
         if (typeof value !== 'string') throw new TypeError('Invalid DOCX form value');
         if (form.type === 'checkbox') {
           if (value !== '☒' && value !== '☐') throw new Error('Choose a DOCX checkbox state');
-          edits[0]!.formState = { type:'checkBox', key:'checked', value:value === '☒' ? '1' : '0' };
+          itemAt(edits, 0).formState = { type:'checkBox', key:'checked', value:value === '☒' ? '1' : '0' };
         } else if (form.type === 'dropdown') {
           const index = form.options.indexOf(value);
           if (index < 0 || index !== form.options.lastIndexOf(value)) throw new Error('Choose a unique DOCX dropdown value');
-          edits[0]!.formState = { type:'ddList', key:'result', value:String(index) };
+          itemAt(edits, 0).formState = { type:'ddList', key:'result', value:String(index) };
         } else if (!validFormText(form, value)) throw new Error('Invalid DOCX text form type or length');
         if (form.calcOnExit && field.result !== value) {
           const {writes} = evaluateLegacyFormExit(ast,{
@@ -955,8 +956,8 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
       : undefined;
   if (!edits) return undefined;
   const blocks = ast.word.blocks;
-  const inverseCommands = [];
-  const changedNodeIds = [];
+  const inverseCommands: Readonly<{ kind: "word.setParagraph"; paragraphId: string; runs: WordRun[]; paragraphFormat: ParagraphProperties }>[] = [];
+  const changedNodeIds: string[] = [];
   for (const edit of edits) {
     const found = findParagraph(blocks, edit.paragraphId);
     if (!found) throw new Error(`DOCX paragraph was not found: ${edit.paragraphId}`);
@@ -1107,7 +1108,7 @@ function editWordHeadingContents(ast: WordSessionSnapshot, command: WordCommand<
   let instruction = table?.instruction ?? ('TOC \\o "1-' + maxDepth + '" \\h \\z \\u');
   if (optionsDraft) {
     if (!Number.isInteger(maxDepth) || maxDepth<1 || maxDepth>9) throw new RangeError('Invalid DOCX heading level');
-    const mapping = [];
+    const mapping: (string | number)[] = [];
     for (const {styleId,level} of optionsDraft.styles ?? []) {
       const style = ast.word.styles.find(style =>style.type==='paragraph' && style.id===styleId);
       const name = style?.name ?? style?.id;
@@ -1152,13 +1153,15 @@ function editWordHeadingContents(ast: WordSessionSnapshot, command: WordCommand<
   }
   // Refresh only this label's SEQ fields in the same transaction as the table.
   // An ordinary TOC, other labels, and unrelated fields must keep their results.
-  const sequence = options.caption ? ast.word.fields.filter(field =>
+  const caption = options.caption?.toLowerCase();
+  const sequence = caption ? ast.word.fields.filter(field =>
     field.sourcePartPath === ast.container.documentPart && !field.locked && !excluded.has(field.paragraphId)
-    && /^SEQ\s+"?([^\s"]+)/iu.exec(field.instruction)?.[1]!.toLowerCase() === options.caption!.toLowerCase()) : [];
+    && /^SEQ\s+"?([^\s"]+)/iu.exec(field.instruction ?? '')?.[1]?.toLowerCase() === caption) : [];
   const sequenceWrites = sequence.length ? evaluateWordFieldResults(ast, { fieldIds: sequence.map(field => field.id) }).writes : [];
   const refreshed = new Map(sequenceWrites.map(write => [write.paragraphId + ':' + write.ordinal, write.result]));
   const results = new Map(sequence.map(field => [field.id, refreshed.get(field.paragraphId + ':' + field.ordinal)]));
-  const rows = [];
+  const rows: ({ referenced: true; text: string; level: number; page: string | undefined } | { paragraphId: string;
+    level: number; text: string; page: string | undefined })[] = [];
   const entries = new Map<string,Extract<ReturnType<typeof readWordReferenceEntry>,{kind:'contents'}>[]>();
   if(options.entryId)for(const field of ast.word.fields){
     if(field.sourcePartPath!==ast.container.documentPart)continue;
@@ -1207,7 +1210,7 @@ function editWordHeadingContents(ast: WordSessionSnapshot, command: WordCommand<
 // A field result is inline. Project only the source text and explicit run
 // formatting, never relationship IDs, drawing references or nested fields.
 function glossaryFieldRuns(entry: WordSessionSnapshot['word']['glossary'][number]|undefined, result: string) {
-  const runs = [];
+  const runs: { text: string }[] = [];
   const keys = ['fontFamily','fontSize','bold','italic','underline','strike','color','highlight','superscript','subscript'];
   for (const paragraph of entry?.blocks ?? []) {
     if (paragraph.type !== 'paragraph') return;
@@ -1308,7 +1311,7 @@ function setDocumentProtection(ast: WordSessionSnapshot, command: WordCommand<'w
 
 function validatedDocumentProtection(value: WordCommand<'word.setDocumentProtection'>['protection']) {
   if (value === null) return null;
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || typeof value !== 'object' || isList(value)) {
     throw new TypeError('DOCX document protection must be an object or null');
   }
   if (!['comments', 'forms', 'none', 'readOnly', 'trackedChanges'].includes(value.edit)) {
@@ -1471,7 +1474,7 @@ function tablePropertyChange(ast: WordSessionSnapshot, command: TableUpdate,
   target: TableValues & {id:string;meta:{nodeId:string}}, targetKind: 'table'|'row'|'cell',
   allowedFields: readonly TableField[], current:TableValues, inherited:TableValues = {}) {
   const patch:TableValues = command.properties;
-  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+  if (!patch || typeof patch !== 'object' || isList(patch)) {
     throw new TypeError('DOCX table properties must be an object');
   }
   const touched = allowedFields.filter((field) => patch[field] !== undefined);
@@ -1518,14 +1521,14 @@ function mergeTablePropertyLayer(inherited: TableValues, direct: TableValues, ki
 }
 
 function setLastRenderedPageBreaks(ast: WordSessionSnapshot, command: WordCommand<'word.setLastRenderedPageBreaks'>) {
-  const list:boolean = Array.isArray(command.breaks);
+  const list:boolean = isList(command.breaks);
   if (!list || command.breaks.length > 100_000) {
     throw new TypeError('DOCX pagination metadata must be an array of at most 100,000 page breaks');
   }
   const paragraphList = allParagraphs(ast.word.blocks);
   if (paragraphList.some(({ runs }) => runs.some(protectedPaginationRun))) return undefined;
   const requested = new Map<string,number[]>();
-  const seen = new Set();
+  const seen = new Set<string>();
   for (const item of command.breaks) {
     const paragraph = paragraphList.find(({ id }: { id: string }) => sameWordId(id, item?.paragraphId));
     if (!paragraph) throw new Error(`DOCX paragraph was not found: ${item?.paragraphId}`);
@@ -1569,7 +1572,7 @@ function protectedPaginationRun(run: WordRun) {
 }
 
 function collectLastRenderedPageBreaks(blocks: readonly DocxBlock[]) {
-  const output = [];
+  const output: Readonly<{ paragraphId: string; offset: number }>[] = [];
   for (const paragraph of allParagraphs(blocks)) {
     let offset = 0;
     for (const run of paragraph.runs) {
@@ -1583,7 +1586,7 @@ function collectLastRenderedPageBreaks(blocks: readonly DocxBlock[]) {
 function replaceText(ast: WordSessionSnapshot, command: WordCommand<'word.replaceText'>) {
   if (typeof command.search !== 'string' || command.search.length === 0) throw new TypeError('DOCX replacement search must be non-empty text');
   if (typeof command.replacement !== 'string') throw new TypeError('DOCX replacement value must be text');
-  const edits = [];
+  const edits: { paragraphId: string; runs: ReturnType<typeof distributeWordRunText> }[] = [];
   for (const paragraph of allParagraphs(ast.word.blocks)) {
     const editableRuns = paragraph.runs.filter(({ revision }) => !revision);
     const source = editableRuns.map(({ text = '' }) => text).join('');
@@ -1604,7 +1607,7 @@ function replaceText(ast: WordSessionSnapshot, command: WordCommand<'word.replac
 }
 
 function allParagraphs(blocks: readonly DocxBlock[]): DocxParagraph[] {
-  const output = [];
+  const output: DocxParagraph[] = [];
   for (const block of blocks) {
     if (block.type === 'paragraph') output.push(block);
     else if (block.type === 'table') {
@@ -1706,7 +1709,7 @@ function preserveRevisionRuns(existingRuns: readonly WordRun[], editableRuns: re
     buckets.set(editableIndex, bucket);
   }
   if (!buckets.size) return editableRuns;
-  const result = [];
+  const result: (WordTextRunEdit | WordRun | undefined)[] = [];
   for (let index = 0; index <= editableRuns.length; index += 1) {
     result.push(...(buckets.get(Math.min(index, editableRuns.length)) ?? []));
     if (index < editableRuns.length) result.push(editableRuns[index]);

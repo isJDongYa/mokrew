@@ -10,7 +10,7 @@ export function start(_wiring: Wiring, { readResource }: ResourceContext): Image
   const tiles = unzipSync(readResource(archive), { filter: item => tile.test(item.name) });
   return {
     image(name) {
-      return tile.test(name) && Object.hasOwn(tiles, name) ? tiles[name]!.slice() : undefined;
+      return tile.test(name) && Object.hasOwn(tiles, name) ? tiles[name]?.slice() : undefined;
     },
   };
 }

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { modelPerspective } from './model3d.js';
 import { chartTypes } from './chartSpecification.js';
 import { inspectChartAxisIds } from './chartAxisIds.js';
@@ -13,7 +14,7 @@ const known = new Set(['shape', 'image', 'table', 'chart', 'group', 'connector',
 function chartCapabilities(shape: Shape, options: Fields, blocked: string | undefined,
   offer: (name: string, reason?: string, target?: Fields) => void) {
   const appearance = shape.chartAppearance;
-  const multiple = Array.isArray(shape.plots) && shape.plots.length > 1;
+  const multiple = isList(shape.plots) && shape.plots.length > 1;
   const reason = multiple ? 'multiple-plots' : !appearance ? 'unsupported-plot' : undefined;
   const plotIndex = Number(options.plotIndex ?? 0);
   const plot = shape.plots?.[plotIndex];
@@ -135,7 +136,7 @@ export function objectCapabilities(presentation: Presentation, shape: Shape, opt
     const nodes=shape.diagram?.nodes.filter(n=>n.editable && n.picture && (!options.nodeId || n.id===options.nodeId));
     if(nodes?.length) offer('replaceImage',lock('noChangePicture'),{nodeIds:nodes.map(n=>n.id)});
   }
-  let chart;
+  let chart: ReturnType<typeof chartCapabilities> | undefined;
   if (shape.type === 'chart') {
     chart = chartCapabilities(shape, options, blocked, offer);
   } else if (options.seriesIndex !== undefined || options.pointIndex !== undefined) {

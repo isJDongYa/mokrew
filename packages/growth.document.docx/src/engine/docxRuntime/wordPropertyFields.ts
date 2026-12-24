@@ -1,17 +1,18 @@
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 
-export const metadataFields: Record<string, [string, string]> = {
+const builtInMetadata = {
   AUTHOR: ['core', 'creator'], COMMENTS: ['core', 'description'], CREATEDATE: ['core', 'created'],
   EDITTIME: ['extended', 'TotalTime'], KEYWORDS: ['core', 'keywords'], LASTSAVEDBY: ['core', 'lastModifiedBy'],
   PRINTDATE: ['core', 'lastPrinted'], REVNUM: ['core', 'revision'], SAVEDATE: ['core', 'modified'],
   SUBJECT: ['core', 'subject'], TITLE: ['core', 'title'],
-};
+} satisfies Record<string, [string, string]>;
+export const metadataFields: Record<string, [string, string]> = builtInMetadata;
 export const namedProperties: Record<string, [string, string]> = {
-  author: metadataFields.AUTHOR!, comments: metadataFields.COMMENTS!, createtime: metadataFields.CREATEDATE!,
-  category: ['core', 'category'], company: ['extended', 'Company'], edittime: metadataFields.EDITTIME!,
-  keywords: metadataFields.KEYWORDS!, lastauthor: metadataFields.LASTSAVEDBY!, lastsavetime: metadataFields.SAVEDATE!,
-  manager: ['extended', 'Manager'], revisionnumber: metadataFields.REVNUM!, subject: metadataFields.SUBJECT!,
-  title: metadataFields.TITLE!,
+  author: builtInMetadata.AUTHOR, comments: builtInMetadata.COMMENTS, createtime: builtInMetadata.CREATEDATE,
+  category: ['core', 'category'], company: ['extended', 'Company'], edittime: builtInMetadata.EDITTIME,
+  keywords: builtInMetadata.KEYWORDS, lastauthor: builtInMetadata.LASTSAVEDBY, lastsavetime: builtInMetadata.SAVEDATE,
+  manager: ['extended', 'Manager'], revisionnumber: builtInMetadata.REVNUM, subject: builtInMetadata.SUBJECT,
+  title: builtInMetadata.TITLE,
 };
 
 type Properties={
@@ -29,7 +30,7 @@ export function bindWordPropertyFields<T extends {fields:Instruction[]}>(word:T,
   const byName=new Map(properties.custom.map(item=>[item.name.toLowerCase(),item]));
   const fields=word.fields.map(field=>{
     if(!/^\s*DOCPROPERTY\s/iu.test(field.instruction??''))return field;
-    const parsed=parseWordFieldInstruction(field.instruction!);
+    const parsed=parseWordFieldInstruction(field.instruction ?? '');
     const name=parsed?.args[0];
     if(!name)return field;
     const key=name.toLowerCase();

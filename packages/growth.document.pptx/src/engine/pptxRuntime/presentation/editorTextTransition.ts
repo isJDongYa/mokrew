@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { SlideEditContext, boundSlideContext } from '../presentation/editorXmlSupport.js';
 import type { EditParagraph, PresentationDrawing, PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
 import type {
@@ -93,15 +94,15 @@ export function applyPptxShapeActionEdit(entries: Map<string, Uint8Array>, comma
   const event = command.event === 'hover' ? 'hlinkHover' : 'hlinkClick';
   const profile = context.inspection.profile;
   const previous = firstChildInNamespace(identity, event, profile.drawingml);
-  const previousRelationshipIds = previous ? referencedPptxRelationshipIds(previous) : new Set();
-  const upsert = [];
+  const previousRelationshipIds = previous ? referencedPptxRelationshipIds(previous) : new Set<string>();
+  const upsert: OoxmlRelationshipMutation[] = [];
   if (command.action === null) {
     if (previous) removeNode(identity, previous);
   } else {
     const action = command.action;
-    if (!action || typeof action !== 'object' || Array.isArray(action)) throw new TypeError('PPTX shape action must be an object or null');
-    let relationshipId;
-    let actionSetting;
+    if (!action || typeof action !== 'object' || isList(action)) throw new TypeError('PPTX shape action must be an object or null');
+    let relationshipId: string | undefined;
+    let actionSetting: string | undefined;
     const file = action.kind === 'native' && action.actionSetting?.kind === 'file';
     if (action.kind === 'external' || file) {
       const target = file ? localPptxFileAction(action.relationshipTarget) : nonemptyString(action.target, 'shape action target');
@@ -140,7 +141,7 @@ export function applyPptxShapeActionEdit(entries: Map<string, Uint8Array>, comma
       actionSetting = 'ppaction://media';
     }
     else throw new TypeError(`Unsupported PPTX shape action kind: ${action.kind}`);
-    let tooltip;
+    let tooltip: string | undefined;
     if (action.tooltip !== undefined) {
       tooltip = string(action.tooltip, 'shape action tooltip');
       if (tooltip.length > 255) throw new RangeError('PPTX shape action tooltip cannot exceed 255 characters');
@@ -197,7 +198,7 @@ export function preparePptxTextRelationships(context: SlideEditContext, paragrap
         run = { ...source, textPaint: { ...retainedPaint, relationshipId } };
       }
       if (run.hyperlink === undefined || run.hyperlink === null) return run;
-      if (!run.hyperlink || typeof run.hyperlink !== 'object' || Array.isArray(run.hyperlink)
+      if (!run.hyperlink || typeof run.hyperlink !== 'object' || isList(run.hyperlink)
         || !['external', 'internal'].includes(run.hyperlink.kind)) {
         throw new TypeError('PPTX text hyperlink must be an external or internal hyperlink object');
       }
@@ -318,7 +319,7 @@ function pptxPartReferencedAfterRelationshipRemoval(packageModel: OoxmlPackageMo
 
 export function validateSafePptxHyperlinkTarget(target: string) {
   if (target.length > 2_048 || /[\u0000-\u001F\u007F]/u.test(target)) throw new TypeError('PPTX hyperlink target is invalid');
-  let parsed;
+  let parsed: URL;
   try { parsed = new URL(target); } catch { throw new TypeError('PPTX hyperlink target must be an absolute HTTP, HTTPS, or mailto URI'); }
   if (!['http:', 'https:', 'mailto:'].includes(parsed.protocol)) throw new TypeError('PPTX hyperlink target scheme is not safe');
   if (['http:', 'https:'].includes(parsed.protocol) && !parsed.hostname) throw new TypeError('PPTX hyperlink HTTP target must include a host');
@@ -411,9 +412,9 @@ export function applyPptxShapeMetadataEdit(entries: Map<string, Uint8Array>, com
     const identity = directShapeIdentity(shape);
     if (!identity) throw new Error(`PPTX shape has no non-visual identity: ${command.shapeId}`);
     for (const [field, name] of [['title', 'title'], ['description', 'descr']] as const) {
-      if (!(field! in command)) continue;
-      const value = command[field!];
-      setOoxmlAttribute(identity, ooxmlName('', name!, ''), value === null ? undefined : string(value, field));
+      if (!(field in command)) continue;
+      const value = command[field];
+      setOoxmlAttribute(identity, ooxmlName('', name, ''), value === null ? undefined : string(value, field));
     }
   } else if (command.kind === 'presentation.setShapeDecorative') {
     const identity = directShapeIdentity(shape);
@@ -425,7 +426,7 @@ export function applyPptxShapeMetadataEdit(entries: Map<string, Uint8Array>, com
 
 export function applyPptxShapesMetadataEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
   const context = slideEditContext(entries, command.slideId);
-  if (!Array.isArray(command.shapeIds) || command.shapeIds.length === 0 || new Set(command.shapeIds).size !== command.shapeIds.length) {
+  if (!isList(command.shapeIds) || command.shapeIds.length === 0 || new Set(command.shapeIds).size !== command.shapeIds.length) {
     throw new TypeError('PPTX shapeIds must contain unique shape identities');
   }
   const shapes = command.shapeIds.map((shapeId) => requiredShape(context.slideRoot, shapeId));
@@ -580,7 +581,7 @@ export function applyPptxSlideBackgroundEdit(entries: Map<string, Uint8Array>, c
   const commonSlide = firstChild(context.slideRoot, 'cSld');
   if (!commonSlide) throw new Error(`PPTX slide has no common slide data: ${context.slide.partPath}`);
   const existing = firstChild(commonSlide, 'bg');
-  const previousIds = existing ? referencedPptxRelationshipIds(existing) : new Set();
+  const previousIds = existing ? referencedPptxRelationshipIds(existing) : new Set<string>();
   const imageEdit = typeof prepareImage === 'function';
   const oldPicture = firstChild(firstChild(existing, 'bgPr'), 'blipFill');
   const relationships: PictureRelationship[] = [];
@@ -623,7 +624,7 @@ export function applyPptxSlideTransitionEdit(entries: Map<string, Uint8Array>, c
     return;
   }
   const transition = command.transition;
-  if (!transition || typeof transition !== 'object' || Array.isArray(transition)) throw new TypeError('PPTX transition must be an object or null');
+  if (!transition || typeof transition !== 'object' || isList(transition)) throw new TypeError('PPTX transition must be an object or null');
   const compatibleRoot = existingTransitions.length
     ? root(processMarkupCompatibility(context.slideDocument, SUPPORTED_PPTX_NAMESPACES)) : undefined;
   const active = firstChildInNamespace(compatibleRoot, 'transition', profile.presentationml);
@@ -643,7 +644,7 @@ export function applyPptxSlideTransitionEdit(entries: Map<string, Uint8Array>, c
   if (transition.advanceOnClick !== undefined) attributes.push({ name: ooxmlName('', 'advClick', ''), value: requiredBoolean(transition.advanceOnClick, 'transition.advanceOnClick') ? '1' : '0' });
   if (transition.advanceAfterMs !== undefined) attributes.push({ name: ooxmlName('', 'advTm', ''), value: String(nonnegativeInteger(transition.advanceAfterMs, 'transition.advanceAfterMs')) });
   const duration = transition.durationMs === undefined ? undefined : String(nonnegativeInteger(transition.durationMs, 'transition.durationMs'));
-  const effectAttributes = [];
+  const effectAttributes: { name: OoxmlQualifiedName; value: string }[] = [];
   if (transition.direction !== undefined) effectAttributes.push({ name: ooxmlName('', 'dir', ''), value: xmlToken(transition.direction, 'transition.direction') });
   if (transition.orientation !== undefined) effectAttributes.push({ name: ooxmlName('', 'orient', ''), value: xmlToken(transition.orientation, 'transition.orientation') });
   if (transition.throughBlack !== undefined) effectAttributes.push({ name: ooxmlName('', 'thruBlk', ''), value: requiredBoolean(transition.throughBlack, 'transition.throughBlack') ? '1' : '0' });
@@ -665,13 +666,13 @@ export function applyPptxSlideTransitionEdit(entries: Map<string, Uint8Array>, c
       } else if (!preservesExtension && before?.name.localName === type) {
         for (const property of ['dir', 'orient', 'thruBlk', 'spokes']) {
           const attribute = effectAttributes.find(({ name }) => name.localName === property);
-          setOoxmlAttribute(before!, ooxmlName('', property, ''), attribute?.value);
+          setOoxmlAttribute(before, ooxmlName('', property, ''), attribute?.value);
         }
       }
       if (!sameSound) {
         const existingSound = firstChildInNamespace(node, 'sndAc', profile.presentationml);
         if (existingSound) removeNode(node, existingSound);
-        if (sound.length) insertBeforeNamedChildren(node, cloneOoxmlNode(sound[0]!), ['extLst']);
+        if (sound.length) insertBeforeNamedChildren(node, cloneOoxmlNode(itemAt(sound, 0)), ['extLst']);
       }
     }
   } else {
@@ -724,7 +725,7 @@ export function applyPptxApplySlideTransitionEdit(entries: Map<string, Uint8Arra
   const inspection = inspectPptxPackage(entries);
   const sourceSlideId = validatedId(command.sourceSlideId, 'sourceSlideId');
   const sourceSlide = requiredSlide(inspection, sourceSlideId);
-  if (!Array.isArray(command.targetSlideIds) || command.targetSlideIds.length === 0) {
+  if (!isList(command.targetSlideIds) || command.targetSlideIds.length === 0) {
     throw new TypeError('PPTX transition targetSlideIds must be a non-empty array');
   }
   const targetSlideIds = command.targetSlideIds.map((slideId: string, index: number) =>
@@ -808,12 +809,12 @@ export function applyPptxTransitionSoundEdit(entries: Map<string, Uint8Array>, c
   const profile = context.inspection.profile;
   const transitions = pptxSlideTransitionNodes(context.slideRoot, profile.presentationml);
   const action = command.action;
-  if (action !== null && (!action || typeof action !== 'object' || Array.isArray(action))) {
+  if (action !== null && (!action || typeof action !== 'object' || isList(action))) {
     throw new TypeError('PPTX transition sound action must be an object or null');
   }
   const oldSounds = transitions.map(({ node }) => firstChildInNamespace(node, 'sndAc', profile.presentationml));
   if (action === null && !oldSounds.some(Boolean)) return;
-  let replacement;
+  let replacement: OoxmlXmlElement | undefined;
   if (action?.kind === 'start') {
     if (action.mimeType !== 'audio/wav') throw new TypeError('PPTX transition sounds must be WAV files');
     const name = nonemptyString(action.name, 'transition sound name');
@@ -854,7 +855,7 @@ function pptxTransitionSoundAction(context: SlideEditContext, transition: NonNul
   }
   const profile = context.inspection.profile;
   if (transition.sound !== undefined) {
-    if (!transition.sound || typeof transition.sound !== 'object' || Array.isArray(transition.sound)) {
+    if (!transition.sound || typeof transition.sound !== 'object' || isList(transition.sound)) {
       throw new TypeError('PPTX transition sound must be an object');
     }
     const relationshipId = nonemptyString(transition.sound.relationshipId, 'transition.sound.relationshipId');

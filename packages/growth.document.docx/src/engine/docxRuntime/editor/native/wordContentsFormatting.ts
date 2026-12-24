@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { wordFieldText, wordFieldValue, type WordFieldElement as Element } from '../../wordFieldNodes.js';
 import { cloneOoxmlNode } from './wordDocumentEditor.part03.js';
@@ -66,14 +67,14 @@ function titlePieces(prior:Piece[],next:string):Piece[]{
   const old=prior.flatMap(r=>Array.from(r.text,c=>({c,style:r.style})));
   const fresh=Array.from(next),limit=Math.min(old.length,fresh.length);
   let start=0,end=0;
-  while(start<limit&&old[start]!.c===fresh[start])start++;
-  while(end<limit-start&&old.at(-1-end)!.c===fresh.at(-1-end))end++;
+  while(start<limit&&itemAt(old, start).c===fresh[start])start++;
+  while(end<limit-start&&old.at(-1-end)?.c===fresh.at(-1-end))end++;
   const result:Piece[]=[];
   for(let i=0;i<fresh.length;i++){
     const original=i<start?i:i>=fresh.length-end?i+old.length-fresh.length:Math.min(start,old.length-1);
     const style=old[original]?.style,last=result.at(-1);
-    if(last&&last.style===style)last.text+=fresh[i]!;
-    else result.push({text:fresh[i]!,style});
+    if(last&&last.style===style)last.text+=itemAt(fresh, i);
+    else result.push({text:itemAt(fresh, i),style});
   }
   return result;
 }

@@ -174,7 +174,7 @@ export function createSlideResources(host: SlideResources, local: (text: Caption
       const url = URL.createObjectURL(source.blob);
       source.url = url;
       return url;
-    }).catch(error => {
+    }).catch((error: unknown) => {
       if (cache.get(key) === source) cache.delete(key);
       throw error;
     });

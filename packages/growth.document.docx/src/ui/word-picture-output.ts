@@ -1,6 +1,6 @@
 import { pictureExportNames } from '@mokrew/document/drawing/picture-export';
 import { element } from '@mokrew/workbench/ui/elements';
-import { stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 
 export const imageOutputs={
@@ -58,7 +58,7 @@ export function imageOutputOptions(mode:keyof typeof imageOutputs,{label,add,num
     const names=pictureExportNames(items.map(row=>({name:stringValue(row.item.name),part:row.resource})),{
       format:format.value,names:naming.value,prefix:prefix.value,start:start.valueAsNumber,interval:interval.valueAsNumber,
     });
-    return new Map(items.map((row,i)=>[row.id,names[i]!]));
+    return new Map(items.map((row,i)=>[row.id,itemAt(names, i)]));
   };
   const draw=(canvas:HTMLCanvasElement)=>{
     const w=canvas.width,h=canvas.height,g=canvas.getContext('2d')!;

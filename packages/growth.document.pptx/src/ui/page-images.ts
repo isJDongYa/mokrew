@@ -1,5 +1,5 @@
 import type { OfficePageImages, OfficePageSource } from '@mokrew/document/ui/office-workbench';
-import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import { isList, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 
 export async function renderOfficePageImages({ app, projection, read }: OfficePageSource): Promise<OfficePageImages> {
@@ -15,7 +15,7 @@ export async function renderOfficePageImages({ app, projection, read }: OfficePa
     const output=await read({view:'presentation-print-page',snapshot:projection.snapshot,slideId:slide.id});
     if(output.snapshot!==projection.snapshot||output.slideId!==slide.id||!output.base64)throw new Error(t('幻灯片打印快照已变化。','Slide print snapshot changed.'));
     files.push({base64:stringValue(output.base64),width,height});
-    if(Array.isArray(output.limitations))for(const item of output.limitations)limitations.add(String(item));
+    if(isList(output.limitations))for(const item of output.limitations)limitations.add(String(item));
   }
   details.push(t('幻灯片静态打印画面','Static slide print pages'),...limitations);
   return { files, details };

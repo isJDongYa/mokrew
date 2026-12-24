@@ -1,5 +1,5 @@
 import { button, element, field } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import { previewFrame } from '@mokrew/workbench/ui/pointer-gesture';
@@ -25,7 +25,7 @@ function pressureOutline(points: readonly Point[], width: number): string {
   const position = (x: number, y: number) => x.toFixed(4) + ' ' + y.toFixed(4);
   const contours: string[] = [];
   for (const [index, point] of points.entries()) {
-    const radius = radii[index]!;
+    const radius = itemAt(radii, index);
     const a = position(point.x + radius, point.y), b = position(point.x - radius, point.y);
     const side = radius.toFixed(4) + ' ' + radius.toFixed(4);
     contours.push(`M${a} A${side} 0 1 1 ${b} A${side} 0 1 1 ${a} Z`);
@@ -36,7 +36,7 @@ function pressureOutline(points: readonly Point[], width: number): string {
     if (!length) continue;
     const tangent = (sample: Point, radius: number) => position(sample.x - dy / length * radius, sample.y + dx / length * radius);
     contours.push('M' + tangent(point, radius) + ' L' + tangent(point, -radius)
-      + ' L' + tangent(next, -radii[index + 1]!) + ' L' + tangent(next, radii[index + 1]!) + ' Z');
+      + ' L' + tangent(next, -itemAt(radii, index + 1)) + ' L' + tangent(next, itemAt(radii, index + 1)) + ' Z');
   }
   return contours.join(' ');
 }
@@ -261,7 +261,7 @@ export function slideInkCommand(slideId: string, size: Size, stroke: SlideStroke
   const top = Math.max(0, Math.round(Math.min(...scaled.map(point => point.y)) - padding));
   const width = Math.max(1, Math.round(Math.min(size.width, Math.max(...scaled.map(point => point.x)) + padding) - left));
   const height = Math.max(1, Math.round(Math.min(size.height, Math.max(...scaled.map(point => point.y)) + padding) - top));
-  const points = scaled.map((point, index) => ({ ...stroke.points[index]!, x: clamp((point.x - left) / width), y: clamp((point.y - top) / height) }));
+  const points = scaled.map((point, index) => ({ ...itemAt(stroke.points, index), x: clamp((point.x - left) / width), y: clamp((point.y - top) / height) }));
   const canvas = element('canvas');
   const scale = Math.min(1 / 4700, 1600 / Math.max(width, height));
   canvas.width = Math.max(1, Math.ceil(width * scale));
@@ -278,7 +278,7 @@ export function slideInkCommand(slideId: string, size: Size, stroke: SlideStroke
     ctx.fill(new Path2D(pressureOutline(pixelPoints, ctx.lineWidth)));
   } else {
     ctx.beginPath();
-    ctx.moveTo(pixelPoints[0]!.x, pixelPoints[0]!.y);
+    ctx.moveTo(itemAt(pixelPoints, 0).x, itemAt(pixelPoints, 0).y);
     for (const point of pixelPoints.slice(1)) ctx.lineTo(point.x, point.y);
     ctx.stroke();
   }

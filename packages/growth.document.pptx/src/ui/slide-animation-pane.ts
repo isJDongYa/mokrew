@@ -1,6 +1,6 @@
 import { pptxEffectPreset,pptxEffectPresets } from '@mokrew/pptx-shared/pptx-timeline';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -118,7 +118,7 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
     scale = Math.max(1000, Math.ceil(extent * 1.25 / 500) * 500);
     for (const [index, tick] of ticks.entries()) tick.textContent = (index * scale / 2000) + ' s';
     for (const [index, { start, delay, duration }] of plan.entries()) {
-      const view = bars[index]!;
+      const view = itemAt(bars, index);
       view.bar.style.insetInlineStart = (start / scale * 100) + '%';
       view.bar.style.width = (duration / scale * 100) + '%';
       const label = viewLabel({ delayMs: delay, durationMs: duration });
@@ -233,7 +233,7 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
     toolbar.querySelectorAll('button')[1]?.setAttribute('data-animation-options','');
     const rail = element('div', 'office-slide-animation-track');
     const bar = element('div', 'office-slide-animation-bar');
-    const timing = timings[index]!;
+    const timing = itemAt(timings, index);
     const timeLabel = element('span', 'office-slide-animation-time');
     bars.push({ bar, label: timeLabel });
 
@@ -322,7 +322,7 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
         presets.value=stringValue(effect.preset);
       }
       const speed=tools.select(['速度','Speed'],String(effect.durationMs),speeds,value=>update({durationMs:Number(value)}));
-      if(!speeds.some(([key])=>key===speed.value))speed.options[0]!.text=String(numeric(effect.durationMs)/1000)+' s';
+      if(!speeds.some(([key])=>key===speed.value))itemAt(speed.options, 0).text=String(numeric(effect.durationMs)/1000)+' s';
       parameters.append(presets,speed);
       const direction=animationDirection(tools,effect,update);
       if(direction)parameters.append(direction);

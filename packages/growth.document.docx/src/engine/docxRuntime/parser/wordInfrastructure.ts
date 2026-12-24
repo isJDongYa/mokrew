@@ -129,7 +129,7 @@ export function parseWordDocumentSettings(partPath: string, root: OoxmlXmlElemen
     const protection = directChild(root, 'documentProtection');
     const writeProtection = directChild(root, 'writeProtection');
     const mailMerge = directChild(root, 'mailMerge');
-    const diagnostics = [];
+    const diagnostics: { source?: string; part: string; code: string; role?:string; id?:string }[] = [];
     if (zoom && !zoomValid) diagnostics.push({ part: partPath, code: zoomToken === undefined
         ? 'missing-zoom-percent' : 'invalid-zoom-percent', ...optional('source', zoomToken) });
     // These are references, not preview resources. In particular the XSL
@@ -173,7 +173,7 @@ export function parseWordDocumentSettings(partPath: string, root: OoxmlXmlElemen
         partPath,
         ast: wordInfrastructureAst(root),
         view: {
-            ...optional('mode', sourceViews.has(viewMode!) ? viewMode : undefined),
+            ...optional('mode', sourceViews.has(viewMode ?? '') ? viewMode : undefined),
             ...optional('zoomType', valueAttribute(zoom)),
             ...optional('zoomPercent', zoomPercentage(zoom)),
         },
@@ -346,21 +346,21 @@ export function parseWordFontTable(root: OoxmlXmlElement, relationships: Readonl
         const characterSet=child('charset');
         const strict=ns===OOXML_NAMESPACE.strictWordprocessingml;
         if(strict&&attr(characterSet,'val')!==undefined)issue('font-charset-val-in-strict');
-        const slots=new Set();
+        const slots=new Set<string>();
         const embeddings=children.flatMap(element=>{
             const style=fontSlots.get(element.name.localName);
             if(!style)return [];
             const id=attr(element,'id',rel);
-            const link=relationships.get(id!);
+            const link=id ? relationships.get(id) : undefined;
             const path=internalDocxTarget(link);
             const partPath=path && pkg.resolvePartPath?.(path) || path;
-            const contentType=pkg.partTypes?.get(partPath!);
+            const contentType=partPath ? pkg.partTypes?.get(partPath) : undefined;
             const fault=(code: string)=>issue(code,{style,id,target:partPath,contentType});
             if(slots.has(style)){fault('duplicate-font-slot');return []}
             slots.add(style);
             if(!id || !link || link.type!==rel+'/font'){fault('font-relationship');return []}
             if(!partPath||!pkg.hasPart(partPath)){fault(link.targetMode==='External'?'external-font':'missing-font');return []}
-            if(pkg.partTypes&&!fontTypes.has(contentType!)){fault('font-content-type');return []}
+            if(pkg.partTypes&&!fontTypes.has(contentType ?? '')){fault('font-content-type');return []}
             const fontKey=attr(element,'fontKey')?.trim();
             const keyValid=/^\{[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}\}$/u.test(fontKey??'');
             if((fontKey!==undefined||contentType===obfuscatedFont)&&!keyValid){
@@ -435,7 +435,7 @@ function relatedPartPath(element: OoxmlXmlElement | undefined, relationships: Re
     const id = wordMergeReferenceId(element);
     const relationship = id ? relationships.get(id) : undefined;
     const role = element?.name.localName === 'headerSource' ? 'header' : 'data';
-    if (!relationship || wordMergeRelationshipRole(relationship.type, element!.name.namespaceUri) !== role) return;
+    if (!element || !relationship || wordMergeRelationshipRole(relationship.type, element.name.namespaceUri) !== role) return;
     const path = internalDocxTarget(relationship);
     return path && pkg.hasPart(path) ? path : undefined;
 }

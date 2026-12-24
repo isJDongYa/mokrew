@@ -1,7 +1,7 @@
 import { wordDictionary } from './word-values.js';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { openWordSettings } from './word-settings.js';
 import type { WordWorkbench } from './word-workbench.js';
@@ -31,11 +31,11 @@ function readSource(value: Fields): MergeSource {
   const source = object(value.mailMergeSource);
   return {
     kind: stringValue(source.kind), recipientProblem: stringValue(source.recipientProblem), sourceName: stringValue(source.sourceName), partPath: stringValue(source.partPath),
-    columns: Array.isArray(source.columns) ? source.columns.filter(column => typeof column === 'string') : [],
-    rows: Array.isArray(source.records) ? source.records.filter(Array.isArray)
+    columns: isList(source.columns) ? source.columns.filter(column => typeof column === 'string') : [],
+    rows: isList(source.records) ? source.records.filter(isList)
       .map(row => row.map(stringValue)) : [],
     mappings: object(source.mappings),
-    excluded: new Set(Array.isArray(source.excludedRecords) ? source.excludedRecords.filter(Number.isSafeInteger) : []),
+    excluded: new Set(isList(source.excludedRecords) ? source.excludedRecords.filter((index):index is number=>typeof index==='number' && Number.isSafeInteger(index)) : []),
   };
 }
 
@@ -202,7 +202,7 @@ export function createWordMailMerge(view: WordWorkbench, actions: WordMergeActio
     finish: (fillInAnswers?: Record<string,string[]>) => Promise<void>) {
     const prompts = records(word.fields).filter(field => field.sourcePartPath === word.documentPart &&
       object(field.interactive).kind === 'fill' && !field.locked && !field.preserveReason && !field.hiddenByParent &&
-      !(Array.isArray(field.nestedFieldIds) && field.nestedFieldIds.length));
+      !(isList(field.nestedFieldIds) && field.nestedFieldIds.length));
     if (!prompts.length) return tools.app.act(() => finish());
     const repeated = prompts.filter(f => !object(f.interactive).once);
     const total = prompts.length + repeated.length * (rows.length - 1);
@@ -228,7 +228,7 @@ export function createWordMailMerge(view: WordWorkbench, actions: WordMergeActio
     panel.append(form);
     function current() {
       const offset = position - prompts.length;
-      const field = offset < 0 ? prompts[position]! : repeated[offset % repeated.length]!;
+      const field = offset < 0 ? itemAt(prompts, position) : itemAt(repeated, offset % repeated.length);
       const row = offset < 0 ? 0 : 1 + Math.floor(offset / repeated.length);
       return {row, field, data:object(field.interactive), values:answers[stringValue(field.id)]!};
     }
@@ -239,7 +239,7 @@ export function createWordMailMerge(view: WordWorkbench, actions: WordMergeActio
     function show() {
       const {row,field,data,values} = current();
       const scope = data.once ? local(['所有收件人','All recipients'])
-        : local(['收件人 ','Recipient '])+String(rows[row]!+1);
+        : local(['收件人 ','Recipient '])+String(itemAt(rows, row)+1);
       progress.textContent = scope+' · '+(position+1)+' / '+total;
       question.textContent = stringValue(data.prompt) || local(['填写内容','Field value']);
       input.value = values[row] ?? stringValue(data.defaultValue ?? values[row-1] ?? field.result);

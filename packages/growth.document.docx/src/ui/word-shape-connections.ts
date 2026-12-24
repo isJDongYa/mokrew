@@ -1,5 +1,5 @@
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 
 export type WordConnectorEnd = 'start' | 'end';
@@ -19,7 +19,7 @@ export function copyWordShapeGeometry(source: ParentNode, clone: ParentNode): vo
   if (!source.querySelector('[data-word-connector]')) return;
   const originals = [...source.querySelectorAll<HTMLElement>('[data-word-native-shape]')];
   clone.querySelectorAll<HTMLElement>('[data-word-native-shape]').forEach((frame, index) => {
-    const original = shapes.get(originals[index]!);
+    const original = shapes.get(itemAt(originals, index));
     const vector = frame.querySelector<SVGSVGElement>(':scope > svg');
     if (original && vector) rememberWordShape(frame, vector, original.drawing);
   });
@@ -47,7 +47,7 @@ function sitesOn(shape: Shape) {
 export function closestWordConnection(frame: HTMLElement, at: Position) {
   const paper = graphOn(frame);
   if (!paper) return;
-  let closest;
+  let closest: { local: Position | undefined; targetId: string; index: number; x: number; y: number; label: string } | undefined;
   let distance = 12;
   for (const node of paper.querySelectorAll<HTMLElement>('[data-word-native-shape]:not([data-word-connector]):not([hidden])')) {
     const shape = shapes.get(node);

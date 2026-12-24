@@ -9,8 +9,8 @@ export function applyDocxInlineSymbolCommand(ast: WordSessionSnapshot, command: 
   if (!safeSymbolParagraph(found.paragraph)) return undefined;
 
   const paragraph = found.paragraph;
-  let runs;
-  let inverse;
+  let runs: WordRun[];
+  let inverse: { kind: string; paragraphId: string; offset: number; codePoint?: number; fontFamily?: string };
   if (command.kind === 'word.insertSymbol') {
     const symbol = validatedSymbol(command.codePoint, command.fontFamily);
     runs = insertSymbol(paragraph.runs, command.offset, symbol);
@@ -60,7 +60,7 @@ function insertSymbol(runs: readonly WordRun[], offset: number, symbol: ReturnTy
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > length) {
     throw new TypeError(`DOCX symbol offset must be an integer between 0 and ${length}`);
   }
-  const output = [];
+  const output: WordRun[] = [];
   let cursor = 0;
   let inserted = false;
   for (const run of runs) {

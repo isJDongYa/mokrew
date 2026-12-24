@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { pictureExportNames } from '@mokrew/document/drawing/picture-export';
 import { pictureRewrite } from '../presentation/pictureRewrite.js';
 import { writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
@@ -14,7 +15,7 @@ type Request = Parameters<typeof resolvePptxPictureSelection>[1] & {
 
 export function exportPptxPictureSelection(ast: Snapshot, sourceEntries: ReadonlyMap<string, Uint8Array>, request: Request) {
   const positions = request.picturePositions;
-  if (positions !== undefined && (!Array.isArray(request.picturePositions) || !positions.length || positions.length > 1000)) {
+  if (positions !== undefined && (!isList(request.picturePositions) || !positions.length || positions.length > 1000)) {
     throw new RangeError('Select between 1 and 1000 picture positions');
   }
   const seen = new Set<string>();
@@ -36,7 +37,7 @@ export function exportPptxPictureSelection(ast: Snapshot, sourceEntries: Readonl
   const rewrite = request.adjustment === undefined ? undefined : pictureRewrite(request.adjustment);
   if (rewrite && format !== 'image/png') throw new TypeError('Adjusted picture exports require PNG');
   const output = new Map<string, Uint8Array>();
-  const members = [];
+  const members: { correction?: number; filename: string; mime: string; shapeId: string; resourceId: string; slideId?: string }[] = [];
   let budget = PPTX_PICTURE_PAYLOAD_LIMIT;
   for (const [index, picture] of pictures.entries()) {
     const { part, mime: originalMime } = pptxSelectedPictureSource(picture);

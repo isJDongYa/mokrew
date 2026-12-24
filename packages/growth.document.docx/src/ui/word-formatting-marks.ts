@@ -1,6 +1,6 @@
 import { wordFieldTarget } from '@mokrew/docx-shared/bookmark-fields';
 import { element } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { wordPaperPoint, type WordPaperPoint } from './word-paper-input.js';
 import { wordFragmentEnd, wordFragmentStart, wordTextPoint } from './word/render/word-paragraph-flow.js';
@@ -15,14 +15,13 @@ type WordMarkKind = typeof wordMarkKinds[number][0];
 
 export function wordMarkOptions(key:string, visible:()=>boolean, change:(show:boolean)=>void) {
   const all=wordMarkKinds.map(([kind])=>kind);
-  const allowed=new Set<WordMarkKind>(all);
   let chosen=new Set(all);
   const margin={layout:true,grip:true};
   try {
     for (const name of ['layout','grip'] as const) margin[name]=localStorage.getItem(key+':'+name)!=='false';
     const saved:unknown=JSON.parse(localStorage.getItem(key)??'null');
-    if (Array.isArray(saved)) {
-      const valid=saved.filter(kind=>allowed.has(kind));
+    if (isList(saved)) {
+      const valid=saved.filter((kind):kind is WordMarkKind=>all.some(mark=>mark===kind));
       if (valid.length) chosen=new Set(valid);
     }
   } catch { /* Keep all marks when the local view setting cannot be read. */ }
@@ -81,7 +80,7 @@ export function wordMissingReferences(word: Fields) {
   const bibliography=object(word.bibliography);
   const tags=new Set(records(bibliography.sources).map(source=>source.tag));
   for (const field of records(word.fields)) {
-    if (field.locked || !Array.isArray(field.bibliographyTags)) continue;
+    if (field.locked || !isList(field.bibliographyTags)) continue;
     const absent=field.bibliographyTags.filter(tag=>!tags.has(tag));
     if (absent.length) missing.set(stringValue(field.id),absent.join(', '));
   }

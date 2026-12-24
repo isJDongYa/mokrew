@@ -132,7 +132,7 @@ export function writeParagraphClicks(timing: Node, shapes: readonly Shape[], bou
       const from = range?.from ?? 0, count = (range?.to ?? total - 1) - from + 1;
       expanded += count;
       if (expanded > 10_000) throw new RangeError('动画分段超过单页计算上限。');
-      const clicks = [];
+      const clicks: OoxmlXmlElement[] = [];
       if (count > 1) {
         const template = cloneOoxmlNode(group);
         const { phases, effects } = click(template)!;

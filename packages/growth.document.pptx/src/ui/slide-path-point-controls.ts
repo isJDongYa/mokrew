@@ -2,7 +2,7 @@ import { canDeleteDrawingPathPoint, drawingPathControls, drawingPathPointMode, e
   resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry-core';
 import type { DrawingGeometrySource, DrawingPathEdit } from '@mokrew/document/drawing/shape-geometry-core';
 import { element } from '@mokrew/workbench/ui/elements';
-import { object } from '@mokrew/contracts/field-values';
+import { itemAt, object } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -34,11 +34,11 @@ function sampleSegment(points: DOMPoint[], at: number): DOMPoint {
   let row = points;
   for (let length = row.length; length > 1; length--) {
     row = row.slice(1).map((end, index) => new DOMPoint(
-      row[index]!.x * (1 - at) + end.x * at,
-      row[index]!.y * (1 - at) + end.y * at,
+      itemAt(row, index).x * (1 - at) + end.x * at,
+      itemAt(row, index).y * (1 - at) + end.y * at,
     ));
   }
-  return row[0]!;
+  return itemAt(row, 0);
 }
 
 export function mountSlidePathPoints(app: Workbench, node: HTMLElement, vector: SVGSVGElement, shape: Fields,
@@ -85,7 +85,7 @@ export function mountSlidePathPoints(app: Workbench, node: HTMLElement, vector: 
     const screen = (point: Point) => mapping && new DOMPoint(point.x, point.y).matrixTransform(mapping);
     const chosen = vertex && screen(vertex);
     const visible: DOMPoint[] = chosen ? [chosen] : [];
-    const lines = [];
+    const lines: SVGLineElement[] = [];
     const available = new Set<string>();
     if (path && vertex) for (const tangent of linkageFor(path, vertex)) {
       const at = screen(tangent);
@@ -147,7 +147,7 @@ export function mountSlidePathPoints(app: Workbench, node: HTMLElement, vector: 
     const adjacent = path.commands[point.step + 1];
     const modes = splittable.has(point.kind) && adjacent && splittable.has(adjacent.kind);
     const linked = linkageFor(path, point);
-    const mode = linked.length === 2 ? drawingPathPointMode(nativePoint(point), nativePoint(linked[0]!), nativePoint(linked[1]!)) : 'corner';
+    const mode = linked.length === 2 ? drawingPathPointMode(nativePoint(point), nativePoint(itemAt(linked, 0)), nativePoint(itemAt(linked, 1))) : 'corner';
     const location = { x: event.clientX, y: event.clientY, width: 0, height: 0 };
     app.popups.menu(location, [
       ...([
@@ -221,7 +221,7 @@ export function mountSlidePathPoints(app: Workbench, node: HTMLElement, vector: 
       event.preventDefault();
       event.stopPropagation();
       const multiple = event.shiftKey ? 10 : 1;
-      submit(applyLocation({ x: point.x + shift[0]! * width / 100 * multiple, y: point.y + shift[1]! * height / 100 * multiple }),
+      submit(applyLocation({ x: point.x + itemAt(shift, 0) * width / 100 * multiple, y: point.y + itemAt(shift, 1) * height / 100 * multiple }),
         focus());
     }, { signal });
   }

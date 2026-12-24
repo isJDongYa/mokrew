@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 // Keep presenter, local video export and AST queries in the same order.
 // Explicit custom lists retain every declared occurrence, including hidden
 // members. A range or ordinary playback suppresses hidden pages.
@@ -11,7 +12,7 @@ export function pptxShowOrder<T extends ShowSlide>(
 ): T[] {
   const explicit = show === 'beginning' && selection.kind === 'customShow'
     ? shows.find(item => item.id === selection.id)?.slideIds : show;
-  if (Array.isArray(explicit)) {
+  if (isList(explicit)) {
     const index = new Map(slides.map(slide => [slide.id, slide]));
     return explicit.flatMap(id => {
       const item = index.get(id);

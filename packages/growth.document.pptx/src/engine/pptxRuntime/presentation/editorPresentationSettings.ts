@@ -1,3 +1,5 @@
+import type { OoxmlQualifiedName } from '@mokrew/document/opc/ooxml/index';
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
@@ -71,7 +73,7 @@ export function applyPptxShowPropertiesEdit(entries: Map<string, Uint8Array>, co
   show.children = show.children.filter((child) => child.kind !== 'element'
     || child.name.namespaceUri !== profile.presentationml
     || !['present', 'browse', 'kiosk', 'sldAll', 'sldRg', 'custShow'].includes(child.name.localName));
-  const modeAttributes = [];
+  const modeAttributes: { name: OoxmlQualifiedName; value: string }[] = [];
   if (mode === 'browse') modeAttributes.push({
     name: ooxmlName('', 'showScrollbar', ''),
     value: requiredBoolean(command.showScrollbar, 'showScrollbar') ? '1' : '0',
@@ -356,7 +358,7 @@ function presentationSectionSlideIds(value: readonly string[] | undefined, inspe
 
 function presentationSlideIds(value: readonly string[] | undefined, inspection: ReturnType<typeof inspectPptxPackage>, label: string) {
   const slideIds: readonly string[] = value ?? [];
-  if (!Array.isArray(value) || value.length === 0) throw new TypeError(`PPTX ${label} must be a non-empty array`);
+  if (!isList(value) || value.length === 0) throw new TypeError(`PPTX ${label} must be a non-empty array`);
   if (slideIds.some((slideId) => typeof slideId !== 'string' || slideId.length === 0)) {
     throw new TypeError(`PPTX ${label} must contain non-empty slide identities`);
   }
@@ -375,7 +377,7 @@ function presentationCollectionName(value: string | undefined, label: string) {
 }
 
 function validateShowSelection(value: PresentationEdit['selection'], inspection: ReturnType<typeof inspectPptxPackage>, presentation: OoxmlXmlElement) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PPTX show selection must be an object');
+  if (!value || typeof value !== 'object' || isList(value)) throw new TypeError('PPTX show selection must be an object');
   if (value.kind === 'all') return Object.freeze({ kind: 'all' });
   if (value.kind === 'range') {
     const start = positiveSafeInteger(value.start, 'selection.start');

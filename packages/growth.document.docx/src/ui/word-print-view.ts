@@ -1,7 +1,7 @@
 import type { PrintDeviceSettings, PrintedPage } from '@mokrew/contracts/document-engine';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
-import { stringValue, records as items, object } from '@mokrew/contracts/field-values';
+import { itemAt, stringValue, records as items, object } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { printOfficePages, printableClone, type PrintedImage } from '@mokrew/document/ui/office-print';
 import { exportWordPrintImages, exportWordPrintPdf, prepareWordPrintPdf, printWordPagesWithSettings } from './word-print-output.js';
@@ -45,7 +45,7 @@ export function wordPrintSelection(word:Fields,range?:{start:Endpoint;end:Endpoi
   if(from<0||to<from||to===from&&end.offset<=start.offset)return;
   const blocks:Fields[]=[];
   for(let i=from;i<=to;i++){
-    const p=body[i]!;
+    const p=itemAt(body, i);
     if(p.type!=='paragraph'||p.parentContentControlId)return;
     const left=i===from?start.offset:0,right=i===to?end.offset:stringValue(p.text).length;
     const runs:Fields[]=[];
@@ -74,7 +74,7 @@ function sectionRange(input:string,pages:readonly HTMLElement[],sectionIds:reado
     if(sid===undefined)return;
     const matches=pages.flatMap((p,i)=>p.dataset.wordSection===sid && p.dataset.pageLabel===m[2]?[i+1]:[]);
     if(matches.length!==1)return;
-    selected.add(matches[0]!);
+    selected.add(itemAt(matches, 0));
   }
   return [...selected].sort((a,b)=>a-b);
 }
@@ -446,7 +446,7 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
         save:async(indices,name,path,quality,signal)=>{
           await content.prepare?.(indices);
           signal.throwIfAborted();
-          const logical=indices.map(index=>previewPage(content.pages[index-1]!,index,true,false,[],''));
+          const logical=indices.map(index=>previewPage(itemAt(content.pages, index-1),index,true,false,[],''));
           isolatePrintLinks(logical,file.bookmarks??[]);
           const stage=element('div','document-body office-print-measure');
           stage.setAttribute('aria-hidden','true');
@@ -500,7 +500,7 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
     const accepted = await printWordPagesWithSettings(options.name, fronts, signal, job);
     if (!accepted || !backs.length || signal.aborted || !dialog.open) return;
     if (fronts.length > backs.length) {
-      const { width, height } = fronts[fronts.length - 1]!;
+      const { width, height } = itemAt(fronts, fronts.length - 1);
       const node = element('div', 'word-print-paper');
       node.dataset.wordPrintBlank = '';
       node.style.inlineSize = width + 'px';
@@ -662,7 +662,7 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
     let high = papers.length - 1;
     while (low < high) {
       const mid = Math.ceil((low + high) / 2);
-      if (papers[mid]!.node.getBoundingClientRect().top <= top) low = mid;
+      if (itemAt(papers, mid).node.getBoundingClientRect().top <= top) low = mid;
       else high = mid - 1;
     }
     if (low !== active) changeActive(low, true);
@@ -757,7 +757,7 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
       if (controller.signal.aborted || ticket !== generation) return;
       const comments = notes.checked ? commentsByPage(content) : new Map<number, PrintThread[]>();
       const pageOrder = reverse.checked && paperLayout !== 'booklet' ? selected.toReversed() : selected;
-      const logical = pageOrder.map(index => previewPage(content.pages[index - 1]!, index, background.checked, markup,
+      const logical = pageOrder.map(index => previewPage(itemAt(content.pages, index - 1), index, background.checked, markup,
         comments.get(index - 1) ?? [], title('未知作者', 'Unknown author')));
       isolatePrintLinks(logical,options.bookmarks??[]);
       pdf?.decorate(logical);
@@ -807,7 +807,7 @@ export function openWordPrintPreview(app: Workbench, options: WordPrintOptions):
       if (exportPdf) exportPdf.disabled = busy;
       pdf?.ready(!busy);
       if (exportImages) exportImages.disabled = busy;
-    }).catch(error => {
+    }).catch((error: unknown) => {
       if (source.get(key) === pending) source.delete(key);
       if (controller.signal.aborted || ticket !== generation) return;
       papers = [];

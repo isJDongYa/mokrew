@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   PresentationDrawing, PresentationEdit, PresentationNamespaces, PresentationSlide,
   PresentationSnapshot,
@@ -45,7 +46,7 @@ function stagePictureSources(ast: PresentationSnapshot, command: PresentationEdi
   const insertion = command.kind === 'presentation.addImage';
   const slideIndex = ast.presentation.slides.findIndex((slide: PresentationSlide) => slide.id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex]!;
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   const current = insertion ? undefined : findDrawing(slide.elements, command.shapeId);
   if (!insertion && !painted) validateReplacement(current, command, ast, sourceEntries);
   const placement = insertion ? pptxContentPlacement(ast, slide, command, 'picture') : undefined;
@@ -54,14 +55,14 @@ function stagePictureSources(ast: PresentationSnapshot, command: PresentationEdi
   const preserveOriginal = !insertion && command.compressionEditData === 'retain' && !!current?.pictureSources?.original;
   const sources = prepareSources(ast, id, asset, command, sourceEntries);
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
-  let syntax;
+  let syntax: Readonly<OoxmlXmlElement> | undefined;
   let picture: { -readonly [K in keyof PresentationDrawing]: PresentationDrawing[K] };
   if (insertion) {
     const slot = placement!.bounds;
     const bounds = !placement!.placeholder && command.fitImage === true ? fitPptxPicture(slot, asset.dimensions) : slot;
     const crop = placement!.placeholder ? cropPictureToSlot(slot, asset.dimensions) : undefined;
     const blip = ooxmlElement(ooxmlName('a', 'blip', profile.drawingml));
-    writePptxPictureSourceMarkup(blip, profile, sources[0]!.relationshipId, sources[1]?.relationshipId);
+    writePptxPictureSourceMarkup(blip, profile, itemAt(sources, 0).relationshipId, sources[1]?.relationshipId);
     syntax = freezePptxTextMarkup(createPptxPictureMarkup(profile, {
       id, bounds, crop, name: nonemptyString(command.name, 'name'), description: command.alt ? string(command.alt, 'alt') : undefined,
     }, blip));
@@ -192,7 +193,7 @@ function prepareSources(ast: PresentationSnapshot, id: string, asset: PictureInp
       const path = part.partPath;
       if (part.contentType !== mimeType || part.bytes !== byteLength || !path.startsWith(directory+'/')) continue;
       const activeType = ast.resourceMimeTypes[path];
-      let prior;
+      let prior: Uint8Array<ArrayBufferLike> | undefined;
       if (activeType === undefined) {
         // Reimporting actual bytes can reclaim a retired source part. Its old
         // resource ID is not a read capability, and its relationship stays retired.
@@ -274,8 +275,10 @@ export function pictureReplacementEdits(ast: PresentationSnapshot, { slideId, sh
     throw new Error('无法确定替换图像的原始比例。');
   }
   const ref = { slideId, shapeId };
-  const edits = [];
-  if (image!.fillMode !== 'stretch') edits.push({ kind:'presentation.setImageFillMode', ...ref, fillMode:'stretch' });
+  const edits: ({ fillMode: string; slideId: string | undefined; shapeId: string | undefined; kind: string } | { crop: {
+    left: number; top: number; right: number; bottom: number }; slideId: string | undefined; shapeId: string | undefined;
+    kind: string })[] = [];
+  if (image.fillMode !== 'stretch') edits.push({ kind:'presentation.setImageFillMode', ...ref, fillMode:'stretch' });
   const crop = { left:0, top:0, right:0, bottom:0 };
   const aspect = (bounds.width / bounds.height) / (naturalSize.width / naturalSize.height);
   if (replacementMode === 'fit') {

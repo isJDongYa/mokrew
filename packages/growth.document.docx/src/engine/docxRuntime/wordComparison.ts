@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { wordReadOnlyPermission } from '@mokrew/docx-shared/permissions';
 type Field = Record<string, unknown>;
 type Block = Field & { type: string; id?: string; text?: string };
@@ -57,27 +58,27 @@ function matched<T, U>(left: readonly T[], right: readonly U[], equal: (a: T, b:
   if (size > 2_000_000) {
     const pairs: Match[] = [];
     let first = 0;
-    while (first < left.length && first < right.length && equal(left[first]!, right[first]!)) {
+    while (first < left.length && first < right.length && equal(itemAt(left, first), itemAt(right, first))) {
       pairs.push([first, first]);
       first++;
     }
     let a = left.length, b = right.length;
     const trailing: Match[] = [];
-    while (a > first && b > first && equal(left[a - 1]!, right[b - 1]!)) trailing.push([--a, --b]);
+    while (a > first && b > first && equal(itemAt(left, a - 1), itemAt(right, b - 1))) trailing.push([--a, --b]);
     return [...pairs, ...trailing.reverse()];
   }
   const columns = right.length + 1;
   const distance = new Uint32Array(size);
   for (let a = left.length - 1; a >= 0; a--) for (let b = right.length - 1; b >= 0; b--) {
     const index = a * columns + b;
-    distance[index] = equal(left[a]!, right[b]!) ? 1 + distance[index + columns + 1]!
-      : Math.max(distance[index + columns]!, distance[index + 1]!);
+    distance[index] = equal(itemAt(left, a), itemAt(right, b)) ? 1 + itemAt(distance, index + columns + 1)
+      : Math.max(itemAt(distance, index + columns), itemAt(distance, index + 1));
   }
   const result: Match[] = [];
   let a = 0, b = 0;
   while (a < left.length && b < right.length) {
-    if (equal(left[a]!, right[b]!)) result.push([a++, b++]);
-    else if (distance[(a + 1) * columns + b]! >= distance[a * columns + b + 1]!) a++;
+    if (equal(itemAt(left, a), itemAt(right, b))) result.push([a++, b++]);
+    else if (itemAt(distance, (a + 1) * columns + b) >= itemAt(distance, a * columns + b + 1)) a++;
     else b++;
   }
   return result;
@@ -158,7 +159,7 @@ function newRuns(para: Block, start = 0, end = (para.text ?? '').length): RunEdi
 
 function range(tokens: Token[], start: number, end: number, length: number): Span {
   const from = tokens[start]?.start ?? length;
-  return { start: from, end: end > start ? tokens[end - 1]!.end : from };
+  return { start: from, end: end > start ? itemAt(tokens, end - 1).end : from };
 }
 function side(block: Block): Side { return { ...(block.id ? { id: block.id } : {}), text: blockText(block) } }
 
@@ -214,7 +215,7 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
       const aRuns = spans(a), bRuns = spans(b);
       let indexA = 0, indexB = 0;
       while (indexA < aRuns.length && indexB < bRuns.length) {
-        const leftRun = aRuns[indexA]!, rightRun = bRuns[indexB]!;
+        const leftRun = itemAt(aRuns, indexA), rightRun = itemAt(bRuns, indexB);
         const start = Math.max(leftRun.start, rightRun.start), end = Math.min(leftRun.end, rightRun.end);
         const left = leftRun.run, right = rightRun.run;
         const patch = differenceFormat(field(left.directFormat), field(right.directFormat), runFormatKeys,
@@ -249,7 +250,7 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
         if(left?.instruction===right?.instruction)continue;
         add(row,'structure',left?.instruction??'',right?.instruction??'',undefined,
           left&&{start:left.start,end:left.end},right&&{start:right.start,end:right.end});
-        changes.at(-1)!.areas=['fields'];
+        itemAt(changes, changes.length - 1).areas=['fields'];
       }
     }
     const pFormat = differenceFormat(field(a.directParagraphFormat), field(b.directParagraphFormat), paragraphFormatKeys, () => null);
@@ -266,43 +267,43 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
       const startChange=changes.length;
       const originalRows = records(a.rows), revisedRows = records(b.rows);
       for (let y = 0; y < originalRows.length; y++) {
-        const originalCells = records(originalRows[y]!.cells), revisedCells = records(revisedRows[y]!.cells);
-        for (let x = 0; x < originalCells.length; x++) compareBlocks(blocks(originalCells[x]!.blocks), blocks(revisedCells[x]!.blocks), false);
+        const originalCells = records(itemAt(originalRows, y).cells), revisedCells = records(itemAt(revisedRows, y).cells);
+        for (let x = 0; x < originalCells.length; x++) compareBlocks(blocks(itemAt(originalCells, x).blocks), blocks(itemAt(revisedCells, x).blocks), false);
       }
       for(const c of changes.slice(startChange)) if(!c.areas?.includes('tables')) c.areas=[...(c.areas??[]),'tables'];
     } else {
       const row = rows.push({ left: side(a), right: side(b), kind: a.type === 'table' ? 'table' : 'object' }) - 1;
       if (JSON.stringify(objectIdentity(a)) !== JSON.stringify(objectIdentity(b)) || a.type === 'table' && !exact(a, b)) {
         add(row, 'structure', blockText(a), blockText(b));
-        if(a.type==='table'||b.type==='table')changes.at(-1)!.areas=['tables'];
+        if(a.type==='table'||b.type==='table')itemAt(changes, changes.length - 1).areas=['tables'];
       }
     }
   }
 
   function compareBlocks(a: Block[], b: Block[], body: boolean): void {
-    walkGaps(a, b, matched(a, b, exact), (left, right) => matchBlock(a[left]!, b[right]!), (aStart, aEnd, bStart, bEnd) => {
+    walkGaps(a, b, matched(a, b, exact), (left, right) => matchBlock(itemAt(a, left), itemAt(b, right)), (aStart, aEnd, bStart, bEnd) => {
       const left = a.slice(aStart, aEnd), right = b.slice(bStart, bEnd);
       const aligned = matched(left, right, comparable);
       // A single paragraph between two stable neighbours is a replacement even if all of its wording changes.
-      if (!aligned.length && left.length === 1 && right.length === 1 && left[0]!.type === 'paragraph' && right[0]!.type === 'paragraph') aligned.push([0, 0]);
-      walkGaps(left, right, aligned, (x, y) => matchBlock(left[x]!, right[y]!), (x, toX, y, toY) => {
+      if (!aligned.length && left.length === 1 && right.length === 1 && itemAt(left, 0).type === 'paragraph' && itemAt(right, 0).type === 'paragraph') aligned.push([0, 0]);
+      walkGaps(left, right, aligned, (x, y) => matchBlock(itemAt(left, x), itemAt(right, y)), (x, toX, y, toY) => {
         const previous = a.slice(0, aStart + x).findLast(block => block.type === 'paragraph');
         const following = a.slice(aStart + toX).find(block => block.type === 'paragraph');
         for (const old of left.slice(x, toX)) {
           const row = rows.push({ left: side(old), kind: old.type === 'paragraph' ? 'paragraph' : 'object' }) - 1;
           const safe = body && old.type === 'paragraph' && old.id && plain(old) && !protectedIds.has(old.id);
-          add(row, old.type === 'paragraph' ? 'delete-paragraph' : 'structure', blockText(old), '', safe
-            ? { kind: 'delete-paragraph', paragraphId: old.id!, expected: old.text ?? '' } : undefined);
-          if(old.type==='table')changes.at(-1)!.areas=['tables'];
+          add(row, old.type === 'paragraph' ? 'delete-paragraph' : 'structure', blockText(old), '', safe && old.id
+            ? { kind: 'delete-paragraph', paragraphId: old.id, expected: old.text ?? '' } : undefined);
+          if(old.type==='table')itemAt(changes, changes.length - 1).areas=['tables'];
         }
         for (const next of right.slice(y, toY)) {
           const row = rows.push({ right: side(next), kind: next.type === 'paragraph' ? 'paragraph' : 'object' }) - 1;
           const style = string(next.styleId);
           const safe = body && next.type === 'paragraph' && next.id && plain(next) && !style && (previous?.id || following?.id);
-          add(row, next.type === 'paragraph' ? 'insert-paragraph' : 'structure', '', blockText(next), safe
+          add(row, next.type === 'paragraph' ? 'insert-paragraph' : 'structure', '', blockText(next), safe && next.id
             ? { kind: 'insert-paragraph', afterId: previous?.id, beforeId: following?.id, runs: newRuns(next),
-              format: comparableFormat(field(next.directParagraphFormat), paragraphFormatKeys), paragraphId: next.id! } : undefined);
-          if(next.type==='table')changes.at(-1)!.areas=['tables'];
+              format: comparableFormat(field(next.directParagraphFormat), paragraphFormatKeys), paragraphId: next.id } : undefined);
+          if(next.type==='table')itemAt(changes, changes.length - 1).areas=['tables'];
         }
       });
     });
@@ -366,8 +367,8 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
     if (left === right) continue;
     const row = rows.push({ left: { text: left }, right: { text: right }, kind: 'story' }) - 1;
     add(row, 'structure', left, right);
-    const area=key.split(':')[0]!;
-    changes.at(-1)!.areas=[area==='footnotes'||area==='endnotes'?'notes':area==='headers'||area==='footers'?'stories':area];
+    const area=itemAt(key.split(':'), 0);
+    itemAt(changes, changes.length - 1).areas=[area==='footnotes'||area==='endnotes'?'notes':area==='headers'||area==='footers'?'stories':area];
   }
   return { rows, changes:changes.filter(c=>!consumed.has(c.id)), edits };
 }

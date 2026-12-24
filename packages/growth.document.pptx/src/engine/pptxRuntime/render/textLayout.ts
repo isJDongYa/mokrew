@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { fitMeasurement, measuredFit, jointAdvance, jointGrowthHeight, jointLineHeight } from '../compatibility/textFit.js';
 import type { FitProfile } from '../compatibility/profiles.js';
 import { solvePptxTextFit } from '@mokrew/pptx-shared/pptx-text-fit';
@@ -67,7 +68,7 @@ function* layoutTokens(runs: readonly PresentationRun[], limitations: Set<string
   let word = '', type = '', style: PresentationRun | undefined;
   for (const { index, segment } of graphemes.segment(text)) {
     while (index >= end && runIndex + 1 < runs.length) end += runs[++runIndex]?.text?.length ?? 0;
-    const run = runs[runIndex]!;
+    const run = itemAt(runs, runIndex);
     if (run.math) {
       if (word) { yield { run: style!, word }; word = ''; }
       if (index === end - run.text.length) yield { run, word: String(run.text) };
@@ -245,7 +246,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
           : ['Arial','Liberation Sans','DejaVu Sans','Arial Unicode MS','Apple Symbols','Noto Sans Symbols 2'];
         const candidates = [requested,...(/\p{Extended_Pictographic}/u.test(text) ?
           ['Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji'] : []),...common];
-        let unverified;
+        let unverified: string | undefined;
         family = 'sans-serif';
         for (const name of candidates) {
           if (!page.typefaces.has(name)) continue;
@@ -387,7 +388,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
       const language = para.defaultRunProperties?.language ?? para.runs?.find(r => r.language)?.language ?? '';
       const span = new Float64Array(tokens.length);
       for (let i=tokens.length-1; i>=0; --i) {
-        span[i] = tokens[i]!.width + (breakForbidden(tokens,i+1,para,language) ? span[i+1]! : 0);
+        span[i] = itemAt(tokens, i).width + (breakForbidden(tokens,i+1,para,language) ? span[i+1]! : 0);
       }
       for (const [i, part] of tokens.entries()) {
         if (/^[\r\n\v]/u.test(part.text)) { finish(); continue }
@@ -399,7 +400,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
           if (tab && tab.alignment !== 'left') {
             let runWidth = 0;
             for (let j = i + 1; j < tokens.length; j++) {
-              const field = tokens[j]!;
+              const field = itemAt(tokens, j);
               if (/^[\t\r\n\v]/u.test(field.text) || tab.alignment === 'decimal' && /^[.,．]/u.test(field.text)) break;
               runWidth += field.width;
             }
@@ -434,15 +435,15 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
     const extents = Array<number>(columns).fill(0);
     let column = 0, origin = 0;
     for (const line of lines) {
-      if (column + 1 < columns && extents[column]! > 0 && line.y - origin + line.height > height) {
+      if (column + 1 < columns && itemAt(extents, column) > 0 && line.y - origin + line.height > height) {
         column++;
         origin = line.y;
       }
       line.column = column;
       line.y -= origin;
-      extents[column] = Math.max(extents[column]!, line.y + line.height);
+      extents[column] = Math.max(itemAt(extents, column), line.y + line.height);
     }
-    extents[column] = Math.max(extents[column]!, cursor - origin);
+    extents[column] = Math.max(itemAt(extents, column), cursor - origin);
     return { limitations, fonts, lines, extents, scale, reduction, maxWidth, usedHeight: Math.max(...extents) };
   }
 
@@ -470,7 +471,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
   const { lines, fonts, scale, maxWidth, usedHeight } = result;
   const anchor = cell?.anchor ?? p.anchor ?? 'top';
   const requiredHeight = requestedJoint && p.overflow==='shape-autofit' && fonts.length && columns===1
-    ? Math.max(usedHeight,jointGrowthHeight(fonts[0]!.size,lines.length)) : usedHeight;
+    ? Math.max(usedHeight,jointGrowthHeight(itemAt(fonts, 0).size,lines.length)) : usedHeight;
   const grownHeight = p.overflow === 'shape-autofit' && !cell && columns === 1 ? Math.max(height, requiredHeight) : height;
   if (p.overflow === 'shape-autofit' && columns > 1) limitations.add('multicolumn-autogrow');
   const visualHeight = allHeight + grownHeight - height;
@@ -484,14 +485,15 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
     ctx.clip();
   }
   const lineCounts = Array<number>(columns).fill(0), indices = lineCounts.slice();
-  for (const line of lines) lineCounts[line.column]!++;
+  for (const line of lines) lineCounts[line.column] = (lineCounts[line.column] ?? 0) + 1;
   for (const line of lines) {
     const reverse = turned && vertical !== 'vertical-270' ? !p.rightToLeftColumns : !!p.rightToLeftColumns;
     const col = reverse ? columns - 1 - line.column : line.column;
     const x = turned ? 0 : col * (width + gutter);
     const y = turned ? col * (height + gutter) : 0;
-    const extra = Math.max(0, grownHeight - result.extents[line.column]!);
-    const index = indices[line.column]!++, count = lineCounts[line.column]!;
+    const extra = Math.max(0, grownHeight - itemAt(result.extents, line.column));
+    const index = indices[line.column] ?? 0, count = itemAt(lineCounts, line.column);
+    indices[line.column] = index + 1;
     const factor = anchor === 'middle' ? 0.5 : anchor === 'bottom' ? 1 : anchor === 'distributed' ? (index + 1) / (count + 1)
       : anchor === 'justified' && count > 1 ? index / (count - 1) : 0;
     line.x += x;
@@ -522,7 +524,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
     const positions=mixed?visualPositions(ctx,line):undefined;
     if(mixed&&!positions)limitations.add('bidi-selection');
     for (const [pieceIndex,piece] of line.pieces.entries()) {
-      if(positions)x=positions[pieceIndex]!;
+      if(positions)x=itemAt(positions, pieceIndex);
       else if (line.rtl) x -= piece.width + (piece.gap ?? 0);
       const lastRange = fontRanges.at(-1);
       if (lastRange && lastRange.font === piece.index && lastRange.direction === (piece.rtl?'rtl':'ltr') && lastRange.end === piece.start) lastRange.end = piece.end;
@@ -575,7 +577,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
       }
       let last = 0;
       for (let i=0;i<(actual?.length??clusters.length);i++) {
-        const atom=actual?.[i],cluster=clusters[i]!;
+        const atom=actual?.[i],cluster=itemAt(clusters, i);
         const index=atom?.index??cluster.index;
         const end=atom?.end??(index+cluster.segment.length);
         const right=edges[i]??last;

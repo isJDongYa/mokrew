@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 // Search aliases are never emitted as the document's font family. Several
 // platforms enumerate a Chinese typeface by its English family name only.
 const names: [string,string][] = [
@@ -42,7 +43,7 @@ const storage = 'mokrew.docx.fonts.pinned';
 export function readPinnedFonts():string[] {
   try {
     const stored:unknown=JSON.parse(localStorage.getItem(storage) ?? '[]');
-    if(Array.isArray(stored)) return stored.filter((v):v is string=>typeof v==='string' && v.length>0 && v.length<=255);
+    if(isList(stored)) return stored.filter((v):v is string=>typeof v==='string' && v.length>0 && v.length<=255);
   } catch { /* Profile storage is optional. */ }
   return [];
 }

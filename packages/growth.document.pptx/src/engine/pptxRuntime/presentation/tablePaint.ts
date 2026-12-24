@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationEdit } from '../presentationTypes.js';
 import { normalizeSlideBackground } from './slideBackground.js';
 
@@ -30,7 +31,7 @@ export function normalizePptxTablePaint(command: PresentationEdit, colors: Reado
   if (command.border !== undefined) {
     const { target, line, range } = requiredObject(command.border, 'table border');
     if (typeof target !== 'string') throw new TypeError('Invalid PPTX table border target');
-    let region;
+    let region: Readonly<{ firstRow: number; lastRow: number; firstColumn: number; lastColumn: number }> | undefined;
     if (range !== undefined) {
       const {firstRow,lastRow,firstColumn,lastColumn} = requiredObject(range, 'table border range');
       if (typeof firstRow !== 'number' || typeof lastRow !== 'number' || typeof firstColumn !== 'number' || typeof lastColumn !== 'number')
@@ -53,7 +54,7 @@ export function pptxTablePaintRegion(matrix: TableMatrix, row: number, column: n
   if (range) return borderRangeSlots(matrix, row, column, borderTarget!, range, rtl);
   const origin = matrix[row]?.[column];
   if (segment) {
-    if (!origin || !borderTarget || !EDGE_TARGETS.slice(1).includes(borderTarget!)) throw new Error('PPTX table border segment requires one cell side');
+    if (!origin || !borderTarget || !EDGE_TARGETS.slice(1).includes(borderTarget)) throw new Error('PPTX table border segment requires one cell side');
     const before = borderTarget === (rtl ? 'right' : 'left');
     const after = borderTarget === (rtl ? 'left' : 'right');
     const covered = before ? origin.horizontalMerge : after ? matrix[row]?.[column + 1]?.horizontalMerge
@@ -65,7 +66,7 @@ export function pptxTablePaintRegion(matrix: TableMatrix, row: number, column: n
   const height = Math.max(1, origin.rowSpan ?? 1);
   const width = Math.max(1, origin.columnSpan ?? 1);
   if (row + height > matrix.length) throw new Error('PPTX table merge extends beyond available rows');
-  const cells = [];
+  const cells: { row: number; column: number; sides: string[] }[] = [];
   for (let dr = 0; dr < height; dr++) {
     for (let dc = 0; dc < width; dc++) {
       const cell = matrix[row + dr]?.[column + dc];
@@ -90,14 +91,14 @@ export function pptxTablePaintRegion(matrix: TableMatrix, row: number, column: n
 function borderRangeSlots(matrix: TableMatrix, row: number, column: number, target: string, range: BorderRange, rtl: boolean) {
   const { firstRow: top, lastRow: bottom, firstColumn: first, lastColumn: last } = range;
   if (![top, bottom, first, last].every(Number.isInteger) || top < 0 || bottom >= matrix.length
-      || first < 0 || last >= matrix[0]!.length || row < top || row > bottom || column < first || column > last
+      || first < 0 || last >= itemAt(matrix, 0).length || row < top || row > bottom || column < first || column > last
       || !matrix[row]?.[column] || matrix[row]?.[column]?.horizontalMerge || matrix[row]?.[column]?.verticalMerge) {
     throw new RangeError('Invalid PPTX table border bounds');
   }
   const slots = new Map<number,TableSlot>();
   const mark = (r: number, c: number, side: string) => {
     if (!matrix[r]?.[c]) return;
-    const key = r * matrix[0]!.length + c;
+    const key = r * itemAt(matrix, 0).length + c;
     const slot = slots.get(key);
     if (slot) slot.sides.push(side);
     else slots.set(key, {row:r, column:c, sides:[side]});

@@ -67,7 +67,7 @@ function orderSemanticLabels<T extends { type: string; id?: string }>(nodes: T[]
     group.push(edge);
     children.set(edge.sourceId, group);
   }
-  const seen = new Set();
+  const seen = new Set<string | undefined>();
   const output: T[] = [];
   const visit = (id: string | undefined, depth = 0) => {
     if (seen.has(id) || depth > 64) return;

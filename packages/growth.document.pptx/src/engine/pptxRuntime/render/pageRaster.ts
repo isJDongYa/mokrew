@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { finishSteps } from '../workSteps.js';
 import { staticModelPreview } from '../ast/model3d.js';
 import { effectLayer } from './effectLayer.js';
@@ -58,7 +59,7 @@ function pathCommandCount(data: string, remaining: number, signal?: AbortSignal)
   let count = 0;
   for (let i = 0; i < data.length; ++i) {
     const code = data.charCodeAt(i);
-    if (code < 128 ? pathVerbs[code] : pathVerb.test(data[i]!)) {
+    if (code < 128 ? pathVerbs[code] : pathVerb.test(data.charAt(i))) {
       if (++count > remaining) break;
       if ((count & 4095) === 0) signal?.throwIfAborted();
     }
@@ -193,8 +194,8 @@ export function* renderPageSteps(source: Source, slide: PresentationSlide, optio
         offscreen.drawImage(img,0,0);
         const pixels=offscreen.getImageData(0,0,img.width,img.height),data=pixels.data;
         for (let index=0;index<data.length;index+=4) {
-          const gray=(data[index]!*.299+data[index+1]!*.587+data[index+2]!*.114)/255;
-          for (let channel=0;channel<3;channel++) data[index+channel]=rgb[channel]!+(255-rgb[channel]!)*gray;
+          const gray=(itemAt(data, index)*.299+itemAt(data, index+1)*.587+itemAt(data, index+2)*.114)/255;
+          for (let channel=0;channel<3;channel++) data[index+channel]=itemAt(rgb, channel)+(255-itemAt(rgb, channel))*gray;
         }
         offscreen.putImageData(pixels,0,0);
         ctx.drawImage(offscreen.canvas,x,y,sw,sh,0,0,w,h);
@@ -268,8 +269,12 @@ export function* renderPageSteps(source: Source, slide: PresentationSlide, optio
     for (const row of shape.rows) for (const cell of row.cells) {
       if (cell.horizontalMerge || cell.verticalMerge) continue;
       const { column, row: index, rowSpan = 1, columnSpan = 1 } = cell;
-      const x = style.rtl ? w - xs[column + columnSpan]! : xs[column]!, y = ys[index]!;
-      const rect = { x, y, width: xs[column + columnSpan]! - xs[column]!, height: ys[index + rowSpan]! - y };
+      const left = xs[column], right = xs[column + columnSpan], y = ys[index], bottom = ys[index + rowSpan];
+      if (left === undefined || right === undefined || y === undefined || bottom === undefined) {
+        limitations.add('invalid-cell:' + cell.id); manual = true; continue;
+      }
+      const x = style.rtl ? w - right : left;
+      const rect = { x, y, width: right - left, height: bottom - y };
       if (!(rect.width > 0 && rect.height > 0)) { limitations.add('invalid-cell:' + cell.id); manual = true; continue }
       const appearance = style.cellAppearance(index, column);
       ctx.save();
@@ -284,7 +289,10 @@ export function* renderPageSteps(source: Source, slide: PresentationSlide, optio
     }
     for (const c of constraints.sort((a, b) => a.span - b.span)) {
       const sum = next.slice(c.row, c.row + c.span).reduce((a, b) => a + b, 0);
-      if (c.minimum > sum) next[c.row + c.span - 1]! += c.minimum - sum;
+      if (c.minimum > sum) {
+        const row = c.row + c.span - 1;
+        next[row] = itemAt(next, row) + (c.minimum - sum);
+      }
     }
     const bounds = { ...shape.bounds, height: Math.round(next.reduce((a, b) => a + b, 0) * rowScale) };
     const outside = bounds.y + bounds.height > size.height || bounds.y < 0 || bounds.x < 0 || bounds.x + bounds.width > size.width;
@@ -384,7 +392,7 @@ export function* renderPageSteps(source: Source, slide: PresentationSlide, optio
       }
       else if (shape.type === 'chart') {
         const sources = shape.plots?.length ? shape.plots.flatMap(p=>p.series ?? []) : shape.series ?? [];
-        const count = sources.reduce((sum,s)=>sum + Math.max(s.values?.length ?? 0,'yValues' in s && Array.isArray(s.yValues) ? s.yValues.length : 0,s.categories?.length ?? 0),0);
+        const count = sources.reduce((sum,s)=>sum + Math.max(s.values?.length ?? 0,'yValues' in s && isList(s.yValues) ? s.yValues.length : 0,s.categories?.length ?? 0),0);
         if (count > 10000 || sources.length > 256) problem(target,'chart-budget');
         else if (!count || !(w>0 && h>0)) limitations.add('unsupported-chart:' + shape.id);
         else {
@@ -434,7 +442,7 @@ export function* renderPageSteps(source: Source, slide: PresentationSlide, optio
             break;
           }
           commandsRemaining -= commands;
-          let d;
+          let d: InstanceType<typeof Path2D>;
           try { d = new Path2D(data || undefined); }
           catch { problem(target, 'invalid-geometry'); continue }
           if (path === paths[0] && data) clipPath = d;
@@ -513,7 +521,8 @@ export function* renderPageSteps(source: Source, slide: PresentationSlide, optio
   };
   // A flattened preview may omit an authored effect. Bind each such note
   // to a clamped pixel rectangle, including the painted effect footprint.
-  const appearanceCrops = [];
+  const appearanceCrops: { shapeId: string; inherited: boolean; groupPath: string[]; reason: string; coverage: string;
+    pixels: { x: number; y: number; width: number; height: number } | undefined }[] = [];
   const extents = new Map(visualExtents.map(item => [item.layer,item.polygon]));
   for (const drawing of surfaces) {
     for (const reason of ['effects','fill','text-warp','text-3d','drawing-3d','ink','reflection-transform']) {

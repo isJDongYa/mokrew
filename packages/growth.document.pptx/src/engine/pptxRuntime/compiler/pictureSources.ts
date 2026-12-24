@@ -16,7 +16,7 @@ type PictureSourcesEdit = Extract<ShapeStructureEdit, { kind: 'insertPicture' | 
 export function writePptxPictureSources(entries: Map<string, Uint8Array>, edit: PictureSourcesEdit) {
   const context = slideEditContext(entries, edit.slideId);
   const { profile, packageModel } = context.inspection;
-  const retired = [];
+  const retired: (string | undefined)[] = [];
   if (edit.kind === 'insertPicture') {
     const tree = firstDescendant(context.slideRoot, 'spTree');
     if (!tree) throw new Error(`PPTX slide shape tree is missing: ${context.slide.partPath}`);

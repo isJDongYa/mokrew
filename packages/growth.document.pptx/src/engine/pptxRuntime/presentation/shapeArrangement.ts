@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationEdit } from '../presentationTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -172,7 +173,7 @@ function normalizedDegrees(value: number) {
 }
 
 function shapeIds(value: PresentationEdit['shapeIds'], minimum: number): readonly string[] {
-  if (!Array.isArray(value) || value.length < minimum || new Set(value).size !== value.length
+  if (!isList(value) || value.length < minimum || new Set(value).size !== value.length
     || value.some((id) => typeof id !== 'string' || id.length === 0)) {
     throw new TypeError(`PPTX shapeIds must contain at least ${minimum} unique identities`);
   }

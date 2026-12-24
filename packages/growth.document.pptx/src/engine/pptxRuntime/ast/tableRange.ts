@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isPresentationTable, type PresentationCell, type PresentationRow, type PresentationDrawing } from '../presentationTypes.js';
 import type { PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -12,10 +13,10 @@ export function pastePptxAstTableRange(ast: PresentationSnapshot, command: Prese
   const values = validateValues(command.values);
   const start = tableCellPosition(command.startCellId, table.id, table.rows);
   if (start.row + values.length > table.rows.length
-    || start.column + values[0]!.length > table.columns.length) {
+    || start.column + itemAt(values, 0).length > table.columns.length) {
     throw new RangeError('PPTX pasted table range is outside the table');
   }
-  const targets = [];
+  const targets: { cell: PresentationCell; row: number; column: number; value: string }[] = [];
   for (const [rowOffset, rowValues] of values.entries()) {
     for (const [columnOffset, value] of rowValues.entries()) {
       const cell = tableItem(tableItem(table.rows,start.row + rowOffset).cells,start.column + columnOffset);
@@ -38,7 +39,7 @@ export function pastePptxAstTableRange(ast: PresentationSnapshot, command: Prese
   const nodeId = `pptx:shape:${slide.id}:${table.id}`;
   const slides = [...ast.presentation.slides];
   const nextTable = Object.freeze({ ...table, rows, meta: dirtyNodeMeta(table.meta) });
-  slides[slideIndex] = Object.freeze({ ...withPptxSlideTable(slide!, nextTable), meta: dirtyNodeMeta(slide.meta) });
+  slides[slideIndex] = Object.freeze({ ...withPptxSlideTable(slide, nextTable), meta: dirtyNodeMeta(slide.meta) });
   const fields = targets.map(({ cell }) => `tableCell:${cell.id}`);
   const rootMeta = dirtyNodeMeta(ast.meta);
   const previousValues = values.map((row, rowOffset) => row.map((_, columnOffset) =>
@@ -71,13 +72,13 @@ export function pastePptxAstTableRange(ast: PresentationSnapshot, command: Prese
 }
 
 function validateValues(value: PresentationEdit['values']) {
-  if (!Array.isArray(value) || value.length === 0 || value.length > 1_000) {
+  if (!isList(value) || value.length === 0 || value.length > 1_000) {
     throw new TypeError('PPTX pasted table values must be a non-empty matrix with at most 1000 rows');
   }
   let width: number | undefined;
   let characters = 0;
   return value.map((row: readonly string[], rowIndex) => {
-    if (!Array.isArray(row) || row.length === 0 || row.length > 1_000) {
+    if (!isList(row) || row.length === 0 || row.length > 1_000) {
       throw new TypeError(`PPTX pasted table row ${rowIndex} is invalid`);
     }
     if (width === undefined) width = row.length;
@@ -114,7 +115,7 @@ function plainTextParagraphs(paragraphs: readonly import('../presentation/drawin
   if (runCount === 0) {
     const fresh = plainTableParagraphs(value);
     if (!paragraphs.length) return fresh;
-    const first = Object.freeze({ ...paragraphs[0], text: value, runs: fresh[0]!.runs });
+    const first = Object.freeze({ ...paragraphs[0], text: value, runs: itemAt(fresh, 0).runs });
     return Object.freeze([first, ...paragraphs.slice(1)]);
   }
   let runIndex = 0;

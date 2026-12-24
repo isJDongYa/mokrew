@@ -135,7 +135,7 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
           const field = lens?.attributes.find(item => item.name.qualifiedName === 'fov');
           const span = field && attributes.get(field);
           if (field && span && /^\d+$/u.test(field.value)) {
-            const remainder = digest(JSON.stringify(node, (_, item) => item === field ? null : item));
+            const remainder = digest(JSON.stringify(node, (_, item: unknown) => item === field ? null : item));
             camera = Object.freeze({ start: span.valueStart - range.start, end: span.valueEnd - range.start,
               fov: field.value, remainder });
           }

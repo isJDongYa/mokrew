@@ -27,13 +27,13 @@ const unsigned=(s:string)=>{
 };
 export function docxSharedValue(type:string,raw:string,strict:boolean):boolean {
   if(strict&&legacy.has(type)||!noControl.test(raw))return false;
-  if(Object.hasOwn(tokens,type))return tokens[type]!.has(raw);
+  if(Object.hasOwn(tokens,type))return tokens[type]?.has(raw) ?? false;
   switch(type){
     case 'Lang':case 'String':case 'Xstring':case 'ColorType':return true;
     case 'HexColorRGB':return /^[A-Fa-f0-9]{6}$/u.test(trim(raw));
     case 'Panose':return /^[A-Fa-f0-9]{20}$/u.test(trim(raw));
     case 'Guid':return /^\{[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}\}$/u.test(trim(raw));
-    case 'OnOff':return !strict&&tokens.OnOff1!.has(raw)||['1','0','true','false'].includes(trim(raw));
+    case 'OnOff':return !strict&&tokens.OnOff1?.has(raw)||['1','0','true','false'].includes(trim(raw));
     case 'XmlName':return xmlName.test(trim(raw));
     case 'UnsignedDecimalNumber':return unsigned(raw);
     case 'TwipsMeasure':return unsigned(raw)||!raw.startsWith('-')&&length.test(raw);
@@ -73,7 +73,7 @@ function collect(part:DocxXmlPart,family:Family):Field[]{
         unit=unsigned(raw)?'twip':raw.slice(-2);
       }else if(type.endsWith('UniversalMeasure'))unit=raw.slice(-2);
       else if(type.endsWith('Percentage'))unit='%';
-      else if(type==='OnOff')member=tokens.OnOff1!.has(raw)?'ST_OnOff1':'boolean';
+      else if(type==='OnOff')member=tokens.OnOff1?.has(raw)?'ST_OnOff1':'boolean';
       if(type==='Guid'||type==='XmlName')effective=trim(raw);
     }
     if(raw===undefined)effective=fallback;
@@ -86,7 +86,7 @@ function collect(part:DocxXmlPart,family:Family):Field[]{
     if(a||required||fallback!==undefined)value(type,'/@'+(a?.name.qualifiedName??attr),a?.value,fallback);
    }
    if(uri===word){
-    if(Object.hasOwn(controls,name))field('val',controls[name]!,true);
+    if(Object.hasOwn(controls,name) && controls[name] !== undefined)field('val',controls[name],true);
     else if(flags.has(name))field('val','OnOff',false,'true');
     else if(name==='lang'||name==='themeFontLang')for(const k of ['val','eastAsia','bidi'])field(k,'Lang');
     else if(name==='document')field('conformance','ConformanceClass');
@@ -111,11 +111,11 @@ function collect(part:DocxXmlPart,family:Family):Field[]{
     if(name==='srgbClr')field('val','HexColorRGB',true);
     if(name==='sysClr')field('lastClr','HexColorRGB');
     if(['latin','ea','cs','sym'].includes(name))field('panose','Panose');
-    if(parent?.namespaceUri===drawing&&colorNodes.has(parent.localName)&&Object.hasOwn(percents,name)){
+    if(parent?.namespaceUri===drawing&&colorNodes.has(parent.localName)&&Object.hasOwn(percents,name)&&percents[name]!==undefined){
       const a=node.attributes?.find(a=>!a.name.namespaceUri&&a.name.localName==='val');
       // An integer in a Transitional transform belongs to its DrawingML
       // branch. Shared percentages are the explicit percent strings.
-      if(strict||!a||!/^\s*[+-]?\d+\s*$/u.test(a.value))field('val',percents[name]!,true);
+      if(strict||!a||!/^\s*[+-]?\d+\s*$/u.test(a.value))field('val',percents[name],true);
     }
    }else if(uri===chart){
     if(name==='pageSetup'){
@@ -132,7 +132,7 @@ function collect(part:DocxXmlPart,family:Family):Field[]{
    }
   }
   for(const [i,child] of (node.children??[]).entries()){
-    if(child.kind==='element')walk(child,key+'/'+child.name!.qualifiedName+'['+i+']',node.name);
+    if(child.kind==='element' && child.name)walk(child,key+'/'+child.name.qualifiedName+'['+i+']',node.name);
   }
  }
  walk(part.tree,part.path);

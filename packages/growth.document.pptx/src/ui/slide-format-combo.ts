@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type { Popups } from '@mokrew/growth.web/ui/web';
 
@@ -165,7 +166,7 @@ export function slideFormatCombo(options: Options): HTMLElement {
     const currentIndex = active >= 0 ? active : choices.findIndex(choice => choice.dataset.value === current);
     active = currentIndex === -1 && event.key === 'ArrowUp' ? last
       : Math.max(0, Math.min(last, currentIndex + (event.key === 'ArrowDown' ? 1 : -1)));
-    const choice = choices[active]!;
+    const choice = itemAt(choices, active);
     choice.dataset.active = '';
     field.setAttribute('aria-activedescendant', choice.id);
     choice.scrollIntoView({ block: 'nearest' });

@@ -1,6 +1,7 @@
 // A term may span several styled or annotated text nodes. Match on the joined
 // text, then move the node boundaries through each dictionary in turn. Keeping
 // one slice per input node also keeps zero-width comment / bookmark markers.
+import { itemAt } from '@mokrew/contracts/field-values';
 type Dictionary = string | readonly (readonly string[])[];
 
 function compile(group: readonly Dictionary[]) {
@@ -12,7 +13,7 @@ function compile(group: readonly Dictionary[]) {
       const [from,to] = typeof entry === 'string' ? entry.split(' ') : entry;
       if (!from || to === undefined) continue;
       words.set(from,to);
-      const key = from[0]!;
+      const key = from.charAt(0);
       longest.set(key,Math.max(longest.get(key) ?? 0, from.length));
     }
   }
@@ -21,8 +22,8 @@ function compile(group: readonly Dictionary[]) {
     const result = parts.map(()=>'');
     let owner = 0, limit = parts[0]?.length ?? 0;
     for (let start=0; start<source.length;) {
-      const size = source.codePointAt(start)! > 0xffff ? 2 : 1;
-      let end = Math.min(source.length,start+(longest.get(source[start]!) ?? size));
+      const size = (source.codePointAt(start) ?? 0) > 0xffff ? 2 : 1;
+      let end = Math.min(source.length,start+(longest.get(source.charAt(start)) ?? size));
       let text: string | undefined;
       while (end>=start+size) {
         text = words.get(source.slice(start,end));
@@ -33,7 +34,7 @@ function compile(group: readonly Dictionary[]) {
         end = start+size;
         text = source.slice(start,end);
       }
-      while (limit<=start) limit+=parts[++owner]!.length;
+      while (limit<=start) limit+=itemAt(parts, ++owner).length;
       if (end<=limit) result[owner]+=text;
       else {
         // Proportionally allocate a longer or shorter term by Unicode scalar.
@@ -46,7 +47,7 @@ function compile(group: readonly Dictionary[]) {
           const edge=Math.round(after.length*consumed/before);
           result[owner]+=after.slice(offset,edge).join('');
           offset=edge;
-          limit+=parts[++owner]!.length;
+          limit+=itemAt(parts, ++owner).length;
         }
         result[owner]+=after.slice(offset).join('');
       }

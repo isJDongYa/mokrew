@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationSlide, PresentationDrawing, PresentationEdit } from '../presentationTypes.js';
 import type { PlanTarget } from './editPlan.js';
 type Rect = PresentationDrawing['bounds'];
@@ -19,7 +20,7 @@ type Unit = { start: number; end: number; lines: number; top: number; bottom: nu
 export function continuationPolicy(slide: PresentationSlide, shape: PresentationDrawing) {
   const timing = !!(slide.activeTiming || slide.animations?.length);
   const policy = { notes: 'repeat', timing: timing ? 'review' : 'none', section: 'inherit', otherShapes: 'repeat' };
-  const conflicts = [];
+  const conflicts: { reason: string; slideId: string; shapeId: string }[] = [];
   if (timing) conflicts.push({ reason: 'timing-targets', slideId: slide.id, shapeId: shape.id });
   if (slide.comments?.length || slide.modernComments?.length) {
     conflicts.push({ reason: 'review-anchors', slideId: slide.id, shapeId: shape.id });
@@ -47,7 +48,7 @@ export function paragraphPages(slide: PresentationSlide, shape: PresentationDraw
     if (paragraph.runs.some(run => run.math)) return blocked('equation', index);
     const group = lines.filter(line => line.paragraph === index);
     if (!group.length) return blocked('no-measured-line', index);
-    const top = group[0]!.bounds.y, bottom = group.at(-1)!.bounds.y + group.at(-1)!.bounds.height;
+    const top = itemAt(group, 0).bounds.y, bottom = group.at(-1)!.bounds.y + group.at(-1)!.bounds.height;
     if ((paragraph.level ?? 0) > 0 && blocks.length) {
       const block = blocks.at(-1)!;
       block.end = index + 1;
@@ -63,7 +64,7 @@ export function paragraphPages(slide: PresentationSlide, shape: PresentationDraw
     blocks.push({ start: index, end: index + 1, top, bottom, lines: group.length,
       ...(last && bullet && (!('explicitStart' in bullet) || bullet.explicitStart === undefined) ? { number: last.value } : {}) });
   }
-  const insets = Math.max(0, box.requiredHeight - (blocks.at(-1)!.bottom - blocks[0]!.top));
+  const insets = Math.max(0, box.requiredHeight - (blocks.at(-1)!.bottom - itemAt(blocks, 0).top));
   const fits = (unit: Unit) => unit.lines <= maxLines && unit.bottom - unit.top + insets <= maxHeight + 1;
   const pages: Unit[] = [];
   for (const block of blocks) {
@@ -80,7 +81,8 @@ export function checkConstraints(targets: readonly PlanTarget[], constraints: Pl
   const { minFontSize, minScale, maxScale, maxLines, maxHeight } = constraints;
   if ([minFontSize, minScale, maxScale, maxLines, maxHeight].some(n => n !== undefined && (!Number.isFinite(n) || n <= 0))
       || minScale !== undefined && minScale > 1 || maxScale !== undefined && minScale !== undefined && maxScale < minScale || maxLines !== undefined && !Number.isInteger(maxLines)) throw new RangeError('排版约束值无效。');
-  const conflicts = [];
+  const conflicts: { reason: string; measured: LayoutBox | undefined; alternatives: string[]; slideId: string;
+    shapeId: string; type: string; slotIndex?: number }[] = [];
   for (const target of targets) {
     if (target.type !== 'shape') continue;
     const found = layout.changes.find(item => item.slideId === target.slideId &&

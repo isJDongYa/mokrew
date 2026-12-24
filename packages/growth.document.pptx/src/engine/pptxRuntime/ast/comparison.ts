@@ -1,3 +1,4 @@
+import { itemAt, isList, isObject } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { hasPptxStagedResources, readPptxResourceBytes } from './resourceBytes.js';
@@ -52,8 +53,8 @@ const members = (n: Identity) => n.elements ?? n.children ?? [];
 const text = (n: Identity) => n.text ?? n.rows?.flatMap(r => r.cells.map(c => c.text)).join('\n') ?? n.title ?? '';
 const styleKeys = 'fontFamily resolvedFontFamily fontSize fontRoles textPaint color transparency bold italic underline strike baseline spacing language kerning capitalization';
 const semanticPaint = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(semanticPaint);
-  if (!value || typeof value !== 'object') return value;
+  if (isList(value)) return value.map(semanticPaint);
+  if (!isObject(value)) return value;
   const nested = 'textPaint' in value ? value.textPaint : undefined;
   const alias = ('scheme' in value ? value.scheme : undefined) ??
     (nested && typeof nested === 'object' && 'scheme' in nested ? nested.scheme : undefined);
@@ -87,14 +88,14 @@ function moves(matches: Match<Identity>[]) {
     let a = 0, b = tails.length;
     while (a < b) {
       const mid = (a + b) >>> 1;
-      if (matches[tails[mid]!]!.from < match.from) a = mid + 1;
+      if (itemAt(matches, itemAt(tails, mid)).from < match.from) a = mid + 1;
       else b = mid;
     }
     parent[i] = tails[a - 1] ?? -1;
     tails[a] = i;
     match.moved = true;
   }
-  for (let i = tails.at(-1) ?? -1; i >= 0; i = parent[i]!) matches[i]!.moved = false;
+  for (let i = tails.at(-1) ?? -1; i >= 0; i = itemAt(parent, i)) itemAt(matches, i).moved = false;
 }
 
 function align<T extends Identity>(old: readonly T[], next: readonly T[], base: Version, live: Version, lineage: boolean, kind: string, target: Location, emit: Emit, selectedSlide?: string) {
@@ -102,14 +103,14 @@ function align<T extends Identity>(old: readonly T[], next: readonly T[], base: 
   function index(nodes: readonly T[], indices: Set<number>, key: (n: Identity) => string) {
     const map = new Map<string, number[]>();
     for (const i of indices) {
-      const k = key(nodes[i]!);
+      const k = key(itemAt(nodes, i));
       const list = map.get(k) ?? [];
       list.push(i); map.set(k, list);
     }
     return map;
   }
   function pair(from: number, to: number, basis: string) {
-    pairs.push({ previous: old[from]!, current: next[to]!, from, to, basis });
+    pairs.push({ previous: itemAt(old, from), current: itemAt(next, to), from, to, basis });
     a.delete(from); b.delete(to);
   }
   // Empty rectangles often have identical content. Only refine a tied bucket
@@ -120,7 +121,7 @@ function align<T extends Identity>(old: readonly T[], next: readonly T[], base: 
     const positions = new Map<string, number>();
     const identities = new Map<string, number>();
     for (const to of ys) {
-      const n = next[to]!;
+      const n = itemAt(next, to);
       if (!n.bounds) return false;
       const key = anchor(n);
       if (positions.has(key)) return false;
@@ -129,7 +130,7 @@ function align<T extends Identity>(old: readonly T[], next: readonly T[], base: 
     }
     const resolved: [number, number][] = [];
     for (const from of xs) {
-      const n = old[from]!;
+      const n = itemAt(old, from);
       if (!n.bounds) return false;
       const key = anchor(n), to = positions.get(key);
       if (to === undefined) return false;
@@ -148,10 +149,10 @@ function align<T extends Identity>(old: readonly T[], next: readonly T[], base: 
     for (const key of new Set([...leftKeys.keys(), ...rightKeys.keys()])) {
       const xs = leftKeys.get(key) ?? [], ys = rightKeys.get(key) ?? [];
       if (key && xs.length === 1 && ys.length === 1) {
-        pair(xs[0]!, ys[0]!, basis);
+        pair(itemAt(xs, 0), itemAt(ys, 0), basis);
       } else if (ambiguous && (!key || xs.length > 1 || ys.length > 1)) {
         if (kind === 'shape' && basis === 'content-and-resources' && matchPositions(xs, ys)) continue;
-        emit(kind + '-ambiguous', { ...target, basis, requiresConfirmation: true }, xs.map(i => id(old[i]!)), ys.map(i => id(next[i]!)));
+        emit(kind + '-ambiguous', { ...target, basis, requiresConfirmation: true }, xs.map(i => id(itemAt(old, i))), ys.map(i => id(itemAt(next, i))));
         xs.forEach(i => a.delete(i)); ys.forEach(i => b.delete(i));
       }
     }
@@ -187,8 +188,8 @@ function align<T extends Identity>(old: readonly T[], next: readonly T[], base: 
     }
     match('structure', n => JSON.stringify(structure(n)), n => JSON.stringify(structure(n)), true);
   }
-  for (const i of a) emit(kind + '-deleted', { ...target, [kind + 'Id']: id(old[i]!) }, i, null);
-  for (const i of b) emit(kind + '-added', { ...target, [kind + 'Id']: id(next[i]!) }, null, i);
+  for (const i of a) emit(kind + '-deleted', { ...target, [kind + 'Id']: id(itemAt(old, i)) }, i, null);
+  for (const i of b) emit(kind + '-added', { ...target, [kind + 'Id']: id(itemAt(next, i)) }, null, i);
   pairs.sort((x, y) => x.to - y.to);
   moves(pairs);
   return pairs;
@@ -212,9 +213,9 @@ function paragraphDiff(previous: TextOwner, current: TextOwner, oldDirect: TextO
       const range = (s: string[]) => ({ start: begin, end: s.slice(0, s.length - suffix).join('').length });
       const oldRuns = left.runs ?? [], newRuns = right.runs ?? [];
       const simple = allowRestore && oldRuns.length === newRuns.length && oldRuns.every((run, i) =>
-        [run, newRuns[i]!].every(v => typeof v.text === 'string' && !v.math && !v.field && !v.break));
-      const replacements = simple ? oldRuns.flatMap((run, runIndex) => run.text !== newRuns[runIndex]!.text ?
-        [{ paragraphIndex: paragraph, runIndex, expected: newRuns[runIndex]!.text, text: run.text }] : []) : [];
+        [run, itemAt(newRuns, i)].every(v => typeof v.text === 'string' && !v.math && !v.field && !v.break));
+      const replacements = simple ? oldRuns.flatMap((run, runIndex) => run.text !== itemAt(newRuns, runIndex).text ?
+        [{ paragraphIndex: paragraph, runIndex, expected: itemAt(newRuns, runIndex).text, text: run.text }] : []) : [];
       const command = replacements.length && old.length + next.length <= 16384 ? {
         kind: 'presentation.setShapeTextCharacters', slideId: target.slideId, shapeId: target.shapeId, replacements,
       } : undefined;
@@ -251,7 +252,7 @@ function timing(slide: PresentationSlide) {
 type SnapshotValue = null | boolean | number | string | SnapshotValue[] | { [key:string]:SnapshotValue };
 function isSnapshotValue(value:unknown):value is SnapshotValue {
   if (value === null || typeof value === 'boolean' || typeof value === 'string' || typeof value === 'number') return true;
-  return typeof value === 'object' && Object.values(value).every(isSnapshotValue);
+  return isList(value) ? value.every(isSnapshotValue) : isObject(value) && Object.values(value).every(isSnapshotValue);
 }
 type Difference = Location & {
   kind:string; before:SnapshotValue; after:SnapshotValue;
@@ -326,7 +327,7 @@ function selectedParents(previous: Drawings, current: Drawings, requested: strin
   }
   const left = parents(previous), right = parents(current);
   const unique = left.length <= 1 && right.length <= 1 &&
-    (!left.length || !right.length || isDeepStrictEqual(left[0]!.path,right[0]!.path));
+    (!left.length || !right.length || isDeepStrictEqual(itemAt(left, 0).path,itemAt(right, 0).path));
   return {
     left, right,
     resolved: unique && left[0]?.elements === right[0]?.elements,
@@ -364,8 +365,8 @@ export function compareVersions(live: Version, base: Version, selector: Comparis
     if ((scope && kind==='slide-ambiguous') || (selector.shapeId!==undefined && kind==='shape-ambiguous')) {
       // Keep the ambiguity, but do not enumerate candidates outside this query.
       const id = kind==='slide-ambiguous' ? scope : selector.shapeId;
-      const left = Array.isArray(before) ? before.filter(item=>item===id) : [];
-      const right = Array.isArray(after) ? after.filter(item=>item===id) : [];
+      const left = isList(before) ? before.filter(item=>item===id) : [];
+      const right = isList(after) ? after.filter(item=>item===id) : [];
       if (!left.length && !right.length) return;
       before = left;
       after = right;

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { categorySlot, chartDisplayOption, formatExtensions, pointExtensions, type ValueLookup } from './wordChartPointExtensions.js';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { OOXML_NAMESPACE, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -40,7 +41,7 @@ function chartStyle(root:Element):Entry|undefined {
     if (child(root,'style')) return;
     const alternatives=children(root).filter(e=>e.name.namespaceUri===mc && e.name.localName==='AlternateContent');
     if (alternatives.length!==1) return;
-    const list=alternatives[0]!;
+    const list=itemAt(alternatives, 0);
     const [choice,old,...rest]=children(list);
     if (!choice || !old || rest.length || choice.name.namespaceUri!==mc || old.name.namespaceUri!==mc ||
         choice.name.localName!=='Choice' || old.name.localName!=='Fallback') return;
@@ -50,7 +51,7 @@ function chartStyle(root:Element):Entry|undefined {
     if (ns!==c14 || children(choice).length!==1 || children(old).length!==1) return;
     if ([choice,old,list].some(n=>n.attributes.some(a=>a.name.namespaceUri!==OOXML_NAMESPACE.xmlns &&
         !(n===choice && !a.name.namespaceUri && a.name.localName==='Requires')))) return;
-    const ext=children(choice)[0]!, fallback=children(old)[0]!;
+    const ext=itemAt(children(choice), 0), fallback=itemAt(children(old), 0);
     if ([ext,fallback].some(n=>n.attributes.some(a=>a.name.namespaceUri!==OOXML_NAMESPACE.xmlns &&
         (a.name.namespaceUri || a.name.localName!=='val')))) return;
     if (ext.name.namespaceUri!==c14 || fallback.name.namespaceUri!==root.name.namespaceUri ||

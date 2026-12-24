@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -49,7 +50,7 @@ export function writeWordTableContentEdit(context: WordAstContext, command: Word
             const ordered = [...paragraphs.slice(0,skip), ...sortBy(paragraphs.slice(skip), wordVisibleTextValue, command)];
             let next = 0;
             for (let index = start; index <= end; index++) {
-                if (context.body.children[index]!.kind === 'element') context.body.children[index] = ordered[next++]!;
+                if (itemAt(context.body.children, index).kind === 'element') context.body.children[index] = itemAt(ordered, next++);
             }
             return;
         }
@@ -100,10 +101,10 @@ export function writeWordTableContentEdit(context: WordAstContext, command: Word
         // an external end or a detached reference cannot travel with the row.
         assertSortableRows(rows);
         let headers = 0;
-        while (headers < rows.length && on(child(child(rows[headers], 'trPr'), 'tblHeader')!)) headers++;
+        while (headers < rows.length && on(child(child(rows[headers], 'trPr'), 'tblHeader'))) headers++;
         if (command.headers === 'first') headers = 1;
         if (command.headers === 'none') headers = 0;
-        const keys = new Map(rows.map((row, index) => [row, cells[index]![column]!.children.map(wordVisibleTextValue).join('\n')]));
+        const keys = new Map(rows.map((row, index) => [row, itemAt(itemAt(cells, index), column).children.map(wordVisibleTextValue).join('\n')]));
         const ordered = [...rows.slice(0, headers), ...sortBy(rows.slice(headers), node => keys.get(node) ?? '', command)];
         let next = 0;
         table.children = table.children.map(node => isWord(node as OoxmlXmlElement, 'tr') ? ordered[next++] : node) as OoxmlXmlNode[];
@@ -112,7 +113,7 @@ export function writeWordTableContentEdit(context: WordAstContext, command: Word
     const separator = requiredSeparator(command.separator);
     const parent = findParent(context.root, table);
     if (!parent) throw new Error('DOCX table parent was not found');
-    const result = [];
+    const result: OoxmlXmlElement[] = [];
     for (const row of cells) {
         const paragraphs = row.map(cell => childOoxmlElements(cell).filter(node => !isWord(node, 'tcPr')));
         paragraphs.flat().forEach(assertPlainParagraph as (paragraph: OoxmlXmlElement) => void);
@@ -120,7 +121,7 @@ export function writeWordTableContentEdit(context: WordAstContext, command: Word
             result.push(...paragraphs.flat());
             continue;
         }
-        const runs = [];
+        const runs: OoxmlXmlElement['children'][number][] = [];
         for (const [index, group] of paragraphs.entries()) {
             if (index) runs.push(...createParagraph(context, [{ text: separator }]).children);
             for (const [part, block] of group.entries()) {
@@ -191,8 +192,8 @@ function pasteTableIntoCells(context: WordAstContext, command: WordCommand<'word
     }
 }
 
-function on(element: OoxmlXmlElement) {
-    return !!element && !['false', 'off', '0'].includes(element.attributes.find(attribute => attribute.name.localName === 'val')?.value!);
+function on(element: OoxmlXmlElement | undefined) {
+    return !!element && !['false', 'off', '0'].includes(element.attributes.find(attribute => attribute.name.localName === 'val')?.value ?? '');
 }
 
 function requiredSeparator(separator: unknown) {
@@ -231,9 +232,9 @@ function assertSortableRows(rows: OoxmlXmlElement[]) {
 function assertPlainParagraph(paragraph: OoxmlXmlElement, bookmarkNamespace?: string) {
     // Sorting moves whole paragraphs. Only ranges closed within that same
     // paragraph can travel safely, never an endpoint of a spanning bookmark.
-    const bookmarks = new Set();
+    const bookmarks = new Set<OoxmlXmlElement>();
     if (typeof bookmarkNamespace==='string') {
-        const starts = new Set(),seen = new Set();
+        const starts = new Set<string>(),seen = new Set<string>();
         for (const mark of childOoxmlElements(paragraph)) {
             const first=isWord(mark,'bookmarkStart');
             if (!first&&!isWord(mark,'bookmarkEnd')) continue;
@@ -262,7 +263,7 @@ function paragraphRuns(paragraph: OoxmlXmlElement) {
 
 function paragraphWithRuns(context: WordAstContext, original: OoxmlXmlElement | undefined, runs: OoxmlXmlNode[], reuse?: ReturnType<typeof createParagraph>) {
     const paragraph = reuse ?? createParagraph(context, []);
-    const properties = directWordChild(original!, 'pPr');
+    const properties = directWordChild(original, 'pPr');
     paragraph.children = properties ? [structuredClone(properties), ...runs] : runs;
     return paragraph;
 }
@@ -304,9 +305,9 @@ function makeTable(context: WordAstContext, rows: OoxmlXmlElement[][]) {
 function dateKey(text: string) {
     const match = /^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/u.exec(text);
     if (!match) return NaN;
-    const [, year, month, day] = match.map(Number);
+    const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
     const date = new Date(0);
-    date.setUTCFullYear(year!, month! - 1, day);
+    date.setUTCFullYear(year, month - 1, day);
     return date.getUTCFullYear() === year && date.getUTCMonth() + 1 === month && date.getUTCDate() === day
         ? date.getTime() : NaN;
 }
@@ -314,7 +315,7 @@ function dateKey(text: string) {
 function sortBy(values: OoxmlXmlElement[], key: (element:OoxmlXmlElement) => string, command: WordCommand<'word.sortTableRows' | 'word.sortParagraphs'>) {
     // Decorate once. Equal records retain the paragraph's original order, including its pPr.
     const fields = command.keys ?? [{ column: 0, order: command.order, dataType: command.dataType }];
-    if (!Array.isArray(fields) || !fields.length || fields.length > 3) throw new TypeError('Invalid DOCX sort keys');
+    if (!isList(fields) || !fields.length || fields.length > 3) throw new TypeError('Invalid DOCX sort keys');
     const separator = requiredSeparator(command.separator ?? 'tab');
     const keys = fields.map(field => {
         if (!Number.isInteger(field.column) || field.column < 0 || field.column > 256) throw new TypeError('Invalid DOCX sort column');
@@ -327,7 +328,7 @@ function sortBy(values: OoxmlXmlElement[], key: (element:OoxmlXmlElement) => str
     });
     return decorated.sort((a,b) => {
         for (let i=0; i<keys.length; i++) {
-            const order = keys[i]!.compare(a.keys[i]!,b.keys[i]!);
+            const order = itemAt(keys, i).compare(itemAt(a.keys, i),itemAt(b.keys, i));
             if (order) return order;
         }
         return 0;

@@ -32,7 +32,7 @@ function opaque(part:DocxXmlPart) {
     for(const child of node.children??[])visit(child);
   }
   visit(part.tree);
-  const result=items.length?hash(JSON.stringify(items,(key,v)=>key==='sourceSpan'?undefined:v)):'';
+  const result=items.length?hash(JSON.stringify(items,(key,v:unknown)=>key==='sourceSpan'?undefined:v)):'';
   extensions.set(part,result);
   return result;
 }
@@ -61,7 +61,8 @@ export function preservationDigest(ast:DocxPackageView,signal?:AbortSignal) {
 type Relation = {id:string;type:string;target:string;targetMode:string;resolvedTarget:string};
 export function packageDependencies(ast:DocxPackageView,offset:number,limit:number,signal?:AbortSignal) {
   const present=new Set(ast.source.parts.map(p=>p.path));
-  const items=[];
+  const items: { automaticRefresh: boolean; path?: string; part: string; id: string; type: string | undefined;
+    target: string; external: boolean; status: string }[]=[];
   let total=0;
   for(const set of ast.container?.relationshipSets??[]) {
     for(const r of set.relationships as readonly Relation[]) {

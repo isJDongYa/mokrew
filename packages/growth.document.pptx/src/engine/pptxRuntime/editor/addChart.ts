@@ -31,7 +31,7 @@ export function addPptxAstChart(ast: PresentationSnapshot, command: Presentation
   });
   const rootMeta = createNodeMeta({ ...ast.meta, dirtyState: 'modified' });
   const parentNodeId = `pptx:slide:${slide.id}`;
-  const nodeId = shape.meta!.nodeId;
+  const nodeId = shape.meta.nodeId;
   const changedNodeIds = Object.freeze([parentNodeId, nodeId]);
   return Object.freeze({
     ast: Object.freeze({ ...ast, meta: rootMeta, presentation: Object.freeze({ ...ast.presentation, meta: rootMeta,

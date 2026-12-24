@@ -1,3 +1,4 @@
+import { object } from './fields.js';
 // Shared by the paper renderer and native NOTEREF field evaluation.
 type Fields = Record<string, unknown>;
 
@@ -7,7 +8,7 @@ type FootnotePosition = {
 };
 
 function properties(owner: Fields, type='footnote'): Fields {
-  return (owner.noteNumbering as Record<string, Fields> | undefined)?.[type] ?? {};
+  return object(object(owner.noteNumbering)[type]);
 }
 
 export function defaultWordNoteFormat(type: string): string {
@@ -58,17 +59,17 @@ export function cjkListCounter(value: number, format: string): string {
         pendingZero ||= output !== '';
         continue;
       }
-      if (pendingZero && !omitZero) output += digits[0]!;
+      if (pendingZero && !omitZero) output += digits.charAt(0);
       if (!(digit === 1 && (japanese && power > 0 || !output && omitLeadingOne && power === 1))) output += digits[digit];
       output += units[power];
       pendingZero = false;
     }
     return output;
   };
-  if (value < 10_000) return local(value, !legal, japanese) || digits[0]!;
+  if (value < 10_000) return local(value, !legal, japanese) || digits.charAt(0);
   const tail = value % 10_000;
   const group = local(Math.floor(value / 10_000), !legal, japanese) + (format.startsWith('chinese') || japanese ? '万' : '萬');
-  return !tail ? group : group + (tail < 1000 && !japanese ? digits[0]! : '') + local(tail, false, japanese);
+  return !tail ? group : group + (tail < 1000 && !japanese ? digits.charAt(0) : '') + local(tail, false, japanese);
 }
 
 export function pageNumberText(value: number, format: unknown): string {

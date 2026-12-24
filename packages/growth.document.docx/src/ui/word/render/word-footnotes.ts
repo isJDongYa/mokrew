@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { wordFragmentEnd } from './word-paragraph-flow.js';
 
 type Measure = (entry: HTMLElement) => number;
@@ -80,7 +81,7 @@ function splitNoteParagraph(paragraph: HTMLElement, destination: HTMLElement, fi
   prefix.style.marginBottom = '0';
   destination.append(prefix);
   function draw(count: number): void {
-    const { node, offset } = points[count - 1]!;
+    const { node, offset } = itemAt(points, count - 1);
     range.selectNodeContents(paragraph);
     range.setEnd(node, offset);
     prefix.replaceChildren(range.cloneContents());
@@ -95,15 +96,15 @@ function splitNoteParagraph(paragraph: HTMLElement, destination: HTMLElement, fi
   }
   prefix.remove();
   if (!low) return;
-  const offset = points[low - 1]!.offset;
-  const left = points[low - 1]!.node.data[offset - 1];
-  const right = points[low - 1]!.node.data[offset];
+  const offset = itemAt(points, low - 1).offset;
+  const left = itemAt(points, low - 1).node.data[offset - 1];
+  const right = itemAt(points, low - 1).node.data[offset];
   if (left && right && /\S/u.test(left) && /\S/u.test(right)) {
     const boundary = points.slice(Math.max(0, low - 28), low).findLastIndex(({ node, offset }) => /\s/u.test(node.data[offset - 1] ?? ''));
     if (boundary >= 0) low = Math.max(0, low - 28) + boundary + 1;
   }
   draw(low);
-  const { node, offset: start } = points[low - 1]!;
+  const { node, offset: start } = itemAt(points, low - 1);
   range.selectNodeContents(paragraph);
   range.setStart(node, start);
   const tail = paragraph.cloneNode(false) as HTMLElement;

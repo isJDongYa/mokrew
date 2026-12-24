@@ -2,7 +2,7 @@ import { pptxTransitionDuration } from '@mokrew/pptx-shared/pptx-transition';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { slideTargets } from './slide-canvas-controls.js';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools, OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { animationGallery } from './slide-animation-gallery.js';
@@ -115,7 +115,7 @@ export function animationRibbon(tools: OfficeTools, slide: Fields | undefined, s
   const strip = element('div', 'office-slide-effects slide-animation-strip');
   for (const [index, [preset, caption]] of entries.entries()) {
     const pressed = Boolean(shapeId) && (preset ? selected?.preset === preset : !selected);
-    const action = tools.action(caption, icons[index]!, () => {
+    const action = tools.action(caption, itemAt(icons, index), () => {
       if (!preset) {
         if (remove) tools.app.act(() => tools.dispatch(remove));
         return;
@@ -148,7 +148,7 @@ export function animationRibbon(tools: OfficeTools, slide: Fields | undefined, s
   if (trigger === 'mediaBookmark') starts.push([trigger, ['媒体书签', 'Media bookmark']]);
   const start = tools.select(['开始', 'Start'], trigger, starts, selected && animationStarts.some(([key]) => key === trigger)
     ? next => update({ trigger: next }) : undefined);
-  if (!selected) start.options[0]!.text = '—';
+  if (!selected) itemAt(start.options, 0).text = '—';
   const targets = slideTargets(records(slide?.elements));
   const target = targets.find(({ shape }) => shape.id === shapeId)?.shape;
   const hasText = records(target?.paragraphs).length || records(object(target?.textBody).paragraphs).length;

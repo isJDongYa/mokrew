@@ -25,7 +25,7 @@ export function wordShapeTextNode(shape:Shape) {
     const box = prop(properties,'txBox');
     if (box === undefined) {
         const preset = prop(pick(wsp(shape,'spPr'),drawing,'prstGeom'),'prst');
-        if (!hasDrawingShapePreset(preset!) || isDrawingLinePreset(preset)) return;
+        if (!preset || !hasDrawingShapePreset(preset) || isDrawingLinePreset(preset)) return;
     } else if (!['0','false'].includes(box)) return;
     const body = wsp(shape,'bodyPr');
     if (prop(body,'anchor') !== 'ctr' || (prop(body,'vert') ?? 'horz') !== 'horz' || pick(body,drawing,'prstTxWarp')) return;

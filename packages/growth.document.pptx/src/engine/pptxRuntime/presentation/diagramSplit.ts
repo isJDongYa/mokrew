@@ -135,7 +135,7 @@ export function makePptxDiagramSplitGroup(cache: OoxmlXmlElement, shape: Present
 export function rebasePptxDiagramSplitRelationships(group: OoxmlXmlElement, available: readonly OoxmlPackageRelationship[], ownerRelationships: readonly OoxmlPackageRelationship[], ownerPart: string) {
   const current = [...ownerRelationships];
   const map = new Map<string, string>();
-  const added = [];
+  const added: { id: string; target: string; type: string; targetMode: "Internal" | "External"; resolvedTarget: string; diagnostic?: string }[] = [];
   const dependencies = new Map<string, OoxmlPackageRelationship>();
   for (const key of referencedPptxRelationshipIds(group)) {
     const source = available.find(relation => relation.id === key);
