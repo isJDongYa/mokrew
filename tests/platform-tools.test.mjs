@@ -130,29 +130,36 @@ test('Linux file_delete uses the GIO trash and preserves files when GIO cannot s
 
 test('Windows file_delete moves an item into the actual Recycle Bin', { skip: process.platform !== 'win32' }, async t => {
   const { root, project, invoke } = await isolated(t);
+  // Use the unique temporary directory name and contents to identify our item.
+  // Windows may expand an 8.3 TEMP path when reporting the deleted-from folder.
   const path = basename(root);
   const source = join(project, path);
-  writeFileSync(source, 'recoverable');
+  const marker = 'recoverable-' + path;
+  writeFileSync(source, marker);
   await invoke('file_delete', { path });
   assert.equal(existsSync(source), false);
   const powershell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const restore = String.raw`
     $ErrorActionPreference = 'Stop'
     $bin = (New-Object -ComObject Shell.Application).NameSpace(10)
-    $item = $bin.Items() | Where-Object {
-      $_.Name -eq $env:MOKREW_TEST_TRASH_NAME -and
-      $_.ExtendedProperty('System.Recycle.DeletedFrom') -eq $env:MOKREW_TEST_TRASH_PARENT
-    } | Select-Object -First 1
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    do {
+      $item = $bin.Items() | Where-Object { $_.Name -eq $env:MOKREW_TEST_TRASH_NAME } | Select-Object -First 1
+      if ($item) { break }
+      Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $deadline)
     if (!$item) { throw 'Test item is missing from the Recycle Bin' }
-    try { [Console]::Write([IO.File]::ReadAllText($item.Path)) }
-    finally { $item.InvokeVerb('undelete') }
+    $value = [IO.File]::ReadAllText($item.Path)
+    if ($value -cne $env:MOKREW_TEST_TRASH_MARKER) { throw 'Incorrect recycled file' }
+    [Console]::Write($value)
+    $item.InvokeVerb('undelete')
   `;
   const { stdout } = await run(powershell, ['-NoProfile', '-NonInteractive', '-Sta', '-EncodedCommand',
     Buffer.from(restore, 'utf16le').toString('base64')], {
-    env: { ...process.env, MOKREW_TEST_TRASH_NAME: path, MOKREW_TEST_TRASH_PARENT: project }, windowsHide: true,
+    env: { ...process.env, MOKREW_TEST_TRASH_NAME: path, MOKREW_TEST_TRASH_MARKER: marker }, windowsHide: true,
   });
-  assert.equal(stdout, 'recoverable');
-  const deadline = Date.now() + 3000;
+  assert.equal(stdout, marker);
+  const deadline = Date.now() + 5000;
   while (!existsSync(source) && Date.now() < deadline) await delay(25);
-  assert.equal(readFileSync(source, 'utf8'), 'recoverable');
+  assert.equal(readFileSync(source, 'utf8'), marker);
 });

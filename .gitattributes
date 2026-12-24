@@ -2,6 +2,9 @@ LICENSE text eol=lf
 LICENSE.zh-CN text eol=lf
 NOTICE text eol=lf
 LICENSES/** text eol=lf
+# Keep Markdown examples identical to the bundled skill_read content on Windows.
+packages/*/skill/**/*.md text eol=lf
+packages/growth.skills/skills/**/*.md text eol=lf
 # Cross-platform digests for resources recorded in the rights inventory.
 packages/document/assets/ooxml-schemas/*.md text eol=lf
 packages/document/src/drawing/*Presets.ts text eol=lf
