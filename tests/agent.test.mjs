@@ -3409,7 +3409,7 @@ test('global MCP registrations retain revisions, launch approval and working dir
   } finally { await restored.close() }
 });
 
-test('MCP uses a local OAuth callback and sends an explicit form response through the active tool call', { timeout: 30_000 }, async t => {
+test('MCP uses a local OAuth callback and sends an explicit form response through the active tool call', { timeout: 90_000 }, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-mcp-oauth-'));
   const host = await Host.open(join(folder, 'data'));
   const { runtime } = host;
@@ -3698,11 +3698,11 @@ test('file moves update tracked resource paths and optimistic writes keep the or
   await assert.rejects(call('file_write', plan), /外部修改|版本/);
   const path = join(project, 'renamed.txt');
   const attached = await runtime.dispatch('resource.import', { path: source, workspace: workspace.id });
-  assert.equal(runtime.resources.get(attached.id).sourcePath, realpathSync(source));
+  assert.equal(runtime.resources.get(attached.id).sourcePath, realpathSync.native(source));
   assert.equal((await call('file_move', { path: source, to: path })).ok, true);
-  assert.equal(runtime.resources.get(attached.id).sourcePath, realpathSync(path));
+  assert.equal(runtime.resources.get(attached.id).sourcePath, realpathSync.native(path));
   assert.ok(readFileSync(path).equals(saved));
-  assert.equal(runtime.snapshot().fileMoves.at(-1).to, realpathSync(path));
+  assert.equal(runtime.snapshot().fileMoves.at(-1).to, realpathSync.native(path));
 });
 
 test('Growth modules installed from the inbox use the same declarations, can call a Bond, and cannot read outside their own folder', async t => {

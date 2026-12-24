@@ -10,12 +10,15 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import * as fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import iconv from 'iconv-lite';
 import { appearancePatch, defaultAppearance, readAppearance } from '../dist/tree/node_modules/@mokrew/contracts/dist/appearance.js';
 import { fileKind } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-format.js';
 import { itemAt, evictOldest } from '../dist/tree/node_modules/@mokrew/contracts/dist/field-values.js';
 import { byteChunks } from '../dist/tree/node_modules/@mokrew/contracts/dist/streams.js';
-import { decoded, encoded } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-text.js';
+import { decoded, encoded, TextFileReader } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-text.js';
 import { complete, requestBudget, requestFor } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/model-wire.js';
 import { catalogModels, modelRequestPath, providerCatalog } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/catalog.js';
 import { validateSelection } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/providers.js';
@@ -1318,6 +1321,29 @@ test('media job restart polls the same accepted operation without another POST o
   const answer = await complete(config, 'credential', artist, { ...options, mediaJob: saved }, request);
   assert.equal(answer.content[0].type, 'image');
   assert.deepEqual(calls, [['POST', '/v1/images/generations'], ['GET', '/v1/jobs/123']]);
+});
+
+test('text reads release their file handles before returning a partial page or a legacy encoding', async t => {
+  const directory = fs.mkdtempSync(join(tmpdir(), 'mokrew-read-close-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const streams = [];
+  const reader = new TextFileReader({ ...fs, createReadStream(...args) {
+    const stream = fs.createReadStream(...args);
+    streams.push(stream);
+    return stream;
+  } });
+  for (const [name, bytes] of [
+    ['utf-16le', Buffer.from('\ufeffold\r\nline', 'utf16le')],
+    ['utf-8', Buffer.alloc(160000, 65)],
+  ]) {
+    const file = join(directory, name + '.txt');
+    fs.writeFileSync(file, bytes);
+    const result = await reader.read(file, { maxBytes: 4 }, undefined, new AbortController().signal);
+    assert.equal(result.encoding, name);
+    assert.ok(result.page.nextCursor);
+    assert.ok(streams.length);
+    for (const stream of streams.splice(0)) assert.equal(stream.closed, true, name);
+  }
 });
 
 test('file and transport streams accept only bytes and encoded strings, and propagate read failures', async () => {

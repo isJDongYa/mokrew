@@ -10,6 +10,7 @@
  */
 import { tableKeys, evictOldest, itemAt, isList } from './field-values.js';
 import { decodeJson } from './json-values.js';
+import { byteChunks } from './streams.js';
 import { createHash } from 'node:crypto';
 import { analyse } from 'chardet';
 import iconv from 'iconv-lite';
@@ -262,7 +263,7 @@ export class TextFileReader {
     }
     if (info) {
       const bom = info.bom;
-      source = start => this.files.createReadStream(path, { start: start + bom, signal });
+      source = start => this.chunks(path, start + bom, signal);
     } else {
       signal.throwIfAborted();
       const bytes = this.files.readFileSync(path);
@@ -282,6 +283,15 @@ export class TextFileReader {
     return { ...page, version: info.version, lines: info.lines, encoding: info.encoding, bom: info.bom > 0 };
   }
 
+  private async *chunks(path: string, start: number, signal: AbortSignal): AsyncGenerator<Buffer, void, void> {
+    const stream = this.files.createReadStream(path, { start, signal });
+    // Early exits from encoding detection and paged reads destroy the stream
+    // before the OS closes its descriptor. A subsequent Windows replace needs both.
+    const closed = new Promise<void>(resolve => stream.once('close', resolve));
+    try { yield* byteChunks(stream) }
+    finally { await closed }
+  }
+
   private async inspectUtf8(path: string, size: number, signal: AbortSignal): Promise<TextFileInfo | undefined> {
     const hash = createHash('sha256');
     const codec = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -289,9 +299,7 @@ export class TextFileReader {
     let bom = 0;
     let lines = 1;
     let afterCR = false;
-    const stream: AsyncIterable<unknown, void, void> = this.files.createReadStream(path, { signal });
-    for await (const chunk of stream) {
-      if (!Buffer.isBuffer(chunk)) throw new TypeError('文件读取没有返回字节');
+    for await (const chunk of this.chunks(path, 0, signal)) {
       if (first) {
         this.checkSample?.(path, chunk.subarray(0, 8192));
         if (marked(chunk) === 'utf-8') bom = marks['utf-8'].length;
