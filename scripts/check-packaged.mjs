@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -32,7 +33,7 @@ const executable = join(bundle, mac ? 'Contents/MacOS/mokrew' : windows ? 'mokre
 const commands = ['mokrew', 'mk'];
 const bin = join(bundle, mac ? 'Contents/Resources/bin' : 'bin');
 assert.deepEqual(readdirSync(bin).sort(), commands.map(name => name + (windows ? '.cmd' : '')).sort());
-const temp = mkdtempSync(join(tmpdir(), 'mokrew-package-test-'));
+const temp = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-package-test-')));
 const coordination = createServer();
 coordination.listen(0, '127.0.0.1');
 await once(coordination, 'listening');
@@ -383,7 +384,7 @@ async function checkDesktop(expectedMode = 'persistent', dockCheck, { mode = 'au
   rmSync(marker, { force: true });
   const child = spawn(executable, ['--headless', '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile, ...external],
     { env: { ...env, MOKREW_ONBOARDING: mode }, stdio: ['ignore', 'ignore', 'pipe'] });
-  const exited = once(child, 'exit');
+  const closed = once(child, 'close');
   let stderr = '';
   child.stderr.on('data', data => { stderr = (stderr + data).slice(-3000) });
   let socket;
@@ -431,11 +432,14 @@ async function checkDesktop(expectedMode = 'persistent', dockCheck, { mode = 'au
       await waitFor(() => evaluate('!document.querySelector(".onboarding") && !document.querySelector("#workbench").hidden'), '跳过所有设置进入工作台');
       assert.equal(readFileSync(join(profile, 'onboarding'), 'utf8').trim(), 'complete');
     }
-    if (dockCheck) {
-      const geometry = await checkDockLayout(evaluate, waitFor, request, dockCheck.side, dockCheck.previous);
+    async function closeWorkbench() {
       await evaluate('setTimeout(() => window.close(), 50); true');
       await waitFor(() => child.exitCode !== null, '关闭主窗口退出桌面');
       assert.equal(child.exitCode, 0);
+    }
+    if (dockCheck) {
+      const geometry = await checkDockLayout(evaluate, waitFor, request, dockCheck.side, dockCheck.previous);
+      await closeWorkbench();
       return geometry;
     }
     await waitFor(() => evaluate('Boolean(document.querySelector(".composer .configure-model"))'), '桌面工作台加载');
@@ -584,6 +588,7 @@ async function checkDesktop(expectedMode = 'persistent', dockCheck, { mode = 'au
     await checkWorkspaceTypography(evaluate, request);
     await evaluate('document.querySelector(".composer .configure-model").click()');
     await waitFor(() => evaluate('Boolean(document.querySelector("[data-preset-id=deepseek]"))'), '打包的提供商目录');
+    await closeWorkbench();
   } catch (error) {
     if (stderr) process.stderr.write(stderr);
     throw error;
@@ -592,14 +597,21 @@ async function checkDesktop(expectedMode = 'persistent', dockCheck, { mode = 'au
     site.close();
     socket?.close();
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
-    if (!await Promise.race([exited.then(() => true), delay(2500, false)])) {
-      child.kill('SIGKILL');
-      await exited;
+    if (!await Promise.race([closed.then(() => true), delay(2500, false, { ref: false })])) {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      await closed;
     }
   }
 }
 
-try {
+{
+  // Stop the isolated runtime first. Windows may retain Chromium file handles
+  // briefly after exit. Preserve the original failure if cleanup also fails.
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  cleanup.defer(() => {
+    if (existsSync(join(env.MOKREW_DATA_DIR, 'run/runtime.json'))) call('stop', '--json');
+  });
   checkFileAssociations();
   const manifest = JSON.parse(readFileSync(join(program, 'package.json'), 'utf8'));
   const chromeExtension = JSON.parse(readFileSync(join(program, 'node_modules/@mokrew/growth.browser/assets/chrome-extension/manifest.json'), 'utf8'));
@@ -621,9 +633,4 @@ try {
   assert.equal(JSON.parse(call('status', '--json')).runtime.mode, 'persistent', '桌面退出后显式启动的运行端继续在线');
   assert.equal(JSON.parse(call('stop', '--json')).stopped, true);
   console.log(`已验证 ${commands.join(' / ')}、TUI 和桌面启动。`);
-} finally {
-  if (existsSync(join(env.MOKREW_DATA_DIR, 'run/runtime.json'))) {
-    try { call('stop', '--json') } catch { /* The smoke test already reports the lifecycle failure. */ }
-  }
-  rmSync(temp, { recursive: true, force: true, maxRetries: 5 });
 }
