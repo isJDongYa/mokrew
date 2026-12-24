@@ -20,7 +20,7 @@ import { pdfAnnotationTransformHandle, pdfImageContains, pdfImagePlacementMatrix
 import { mountPdfImageTools, pdfImageDimensions } from './pdf-image-tools.js';
 import { mountPdfImageCrop } from './pdf-image-crop.js';
 import { hitPdfVertexPath, pdfAnnotationVertexHandles, pdfAnnotationVertices } from './pdf-polygon-handles.js';
-import { createPdfInlineTextEditor, editablePdfInlineRun, pdfNativeEditNotice,type PdfChooseReplacementFont } from './pdf-inline-text.js';
+import { createPdfInlineTextEditor, editablePdfInlineRun, pdfNativeEditNotice,type PdfChooseReplacementFont, pdfInlinePage, isPdfInlineTarget, type PdfInlinePage } from './pdf-inline-text.js';
 import { createPdfFreeTextEditor } from './pdf-free-text-editor.js';
 import { placePdfTextTools,type PdfContext } from './pdf-context.js';
 import type { PdfInlineTextChange } from './pdf-inline-text.js';
@@ -241,7 +241,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
   const previewText = options.previewText;
   const inlineText = options.editing && options.editText && previewText && snapshot.pdfCertifiedAnnotationsOnly !== true
     ? createPdfInlineTextEditor({
-      signal, viewport, ...(context !== undefined && { context }), local, ...optionalField('draftChanged', options.draftChanged), refresh:refreshContext,...optionalField('chooseReplacementFont', options.chooseReplacementFont),probe:previewText,
+      signal, viewport, ...(context !== undefined && { context }), local, ...optionalField('draftChanged', options.draftChanged), refresh:refreshContext,...optionalField('chooseReplacementFont', options.chooseReplacementFont),probe:async (change,signal)=>{await previewText(change,signal)},
       style:text=>options.picked?.({page:current,text}),
       afterPointer:event=>{
         if(event.button!==0 || !editingText() || !(event.target instanceof Element)
@@ -264,7 +264,8 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         const data = await previewText(change, cancellation);
         const ratio = window.devicePixelRatio;
         const scale = pdfRasterPreviewScale(slot, rasterScale(slot), ratio);
-        return paintPdfPageProjection(app, data, scale, ratio, resource => options.asset(resource, cancellation), cancellation);
+        const {canvas,page}=await paintPdfPageProjection(app, data, scale, ratio, resource => options.asset(resource, cancellation), cancellation);
+        return {canvas,page:pdfInlinePage(page)};
       },
     }) : undefined;
   const writeFreeText=options.writeFreeText;
@@ -2882,15 +2883,15 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       clearImageFrame();
       clearTextBlockFrame();
       const target = run.writingMode===1 ? undefined : textBlockForRun(slot,run);
-      const sourcePage=list(slot.snapshot?.pages)[0];
-      const layoutForRun=(page:Fields,text:string,multiline=false)=>{
-        const items=list(page.textItems);
+      const sourcePage=pdfInlinePage(list(slot.snapshot?.pages)[0]);
+      const layoutForRun=(page:PdfInlinePage,text:string,multiline=false)=>{
+        const items=page.textItems;
         const match=items.find(item=>samePdfEditorNode(item.editTarget,run.editTarget)) ?? (multiline ? items.find(item=>item.textBlockId===target?.block.id) : undefined);
         if (!match) return;
         if (multiline && typeof match.textBlockId==='string') {
           const runs=items.filter(item=>item.textBlockId===match.textBlockId)
             .map(item=>({item,start:value(item.textBlockStart)})).sort((left,right)=>left.start-right.start);
-          if (runs.length && runs.every(({item,start})=>typeof item.text==='string' && text.slice(start,start+item.text.length)===item.text)) {
+          if (runs.length && runs.every(({item,start})=>text.slice(start,start+item.text.length)===item.text)) {
             return {width:slot.width,height:slot.height,runs};
           }
         } else if (match.text===text) {
@@ -2916,21 +2917,21 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         const end=index===runs.length-1 ? blockText.length : value(item.textBlockStart)+item.text.length;
         return {...item,text:blockText.slice(start,end)};
       }) : undefined;
-      if (target && (target.block.canEditText === true || mixed?.length) && typeof target.block.text === 'string') {
+      if (target && isPdfInlineTarget(target.block.target) && (target.block.canEditText === true || mixed?.length) && typeof target.block.text === 'string') {
         const [left,bottom,right,top] = target.bounds;
-        void inlineText?.open({ anchor: span, surface: slot.surface, pageNumber: slot.number, pageWidth:slot.width, run, ...(sourcePage !== undefined && { sourcePage }),
+        void inlineText?.open({ anchor: span, surface: slot.surface, pageNumber: slot.number, pageWidth:slot.width, run, sourcePage,
           layout:(page,value)=>layoutForRun(page,value,true),
           start: offset + start, end: offset + end, block: {
             text: target.block.text,
             start: onPaper(slot,left,top), end: onPaper(slot,right,top), bottom: onPaper(slot,left,bottom),
             lineHeight: value(target.block.lineHeight)*(value(slot.info.userUnit)||1)/slot.width*100,
-            target: object(target.block.target), ...optionalField('runs', mixed), constrainedWidth: target.block.hasExplicitWidth === true,
+            target: target.block.target, ...optionalField('runs', mixed), constrainedWidth: target.block.hasExplicitWidth === true,
             preserveGlyphPositions: target.block.preserveGlyphPositions===true,
           } });
         return;
       }
       void inlineText?.open({ anchor: span, surface: slot.surface, pageNumber: slot.number, run, start, end,
-        ...(sourcePage !== undefined && { sourcePage }), layout:layoutForRun });
+        sourcePage, layout:layoutForRun });
     }
     activateText=activate;
     viewport.addEventListener('focusin', event => {
@@ -4267,9 +4268,9 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         const boxHeight = points.length>1 ? Math.max(fontSize*1.04,Math.abs(last.y-first.y)) : undefined;
         void inlineText.open({ anchor:slot.surface, surface:slot.surface, pageNumber:page,pageWidth:slot.width,start:0,end:0,
           layout:(projected,text)=>{
-            const block=list(projected.textBlocks).findLast(candidate=>candidate.text===text);
+            const block=projected.textBlocks.findLast(candidate=>candidate.text===text);
             if (!block) return;
-            const runs=list(projected.textItems).filter(item=>item.textBlockId===block.id)
+            const runs=projected.textItems.filter(item=>item.textBlockId===block.id)
               .map(item=>({item,start:value(item.textBlockStart)}));
             if (runs.length) return {width:slot.width,height:slot.height,runs};
             return undefined;
