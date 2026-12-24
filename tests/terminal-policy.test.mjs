@@ -70,6 +70,7 @@ test('a delayed shell prompt cannot mark a manually edited command line idle', a
 for (const path of shells) {
   test('interactive ' + path + ' dispatches checked plans without typing the launcher', { timeout: 25_000 }, async t => {
     const cwd = fixture(t);
+    if (basename(path) === 'bash') fs.writeFileSync(join(cwd, '.bashrc'), "PS1='test-shell> '\n");
     if (basename(path) === 'zsh') {
       // After precmd, a prompt may still be doing work while the tty interprets
       // Ctrl-R as reprint. Issue the search as soon as the shell signals ready.
@@ -128,6 +129,8 @@ for (const path of shells) {
     session.write('-edited\r');
     await session.waitUntilReady(signal);
     assert.match(await screen(), /\nagent-two-edited(\n|$)/u);
+    // Bash runs PROMPT_COMMAND before Readline takes control of Ctrl-R.
+    if (basename(path) === 'bash') await expectLine('test-shell>');
     session.write('\x12agent-one\r');
     await session.waitUntilReady(signal);
     assert.match(await screen(), /\nagent-one 中文(\n|$)/u);
