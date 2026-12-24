@@ -1,24 +1,35 @@
-# 架构与项目结构
+# 架构与设计理念
 
-墨伴将 [Seed · Growth · Tree 架构](https://github.com/isJDongYa/seed-growth-tree)用于桌面、Web 和终端共同使用的工作空间。完整定义由架构仓库维护，本页说明如何在墨伴源码中定位对应实现。
+墨伴采用 **Seed · Growth · Tree** 架构。开发者可以独立实现和验证一项功能。使用者决定在哪台主机上启用它、采用哪个版本，以及允许它访问哪些资源。
 
-## 从启动到运行
+## 从一次文本统计看三个角色
 
-**Seed** 负责启动与授权。**Growth** 组件通过 **Trait** 声明自己提供和需要的能力。经过核验与授权，兼容的能力通过 **Bond** 建立联结。**Tree** 管理运行中的组合及其生命周期。
+假设你想让 Agent 统计一段文字的字符数和行数，也希望在系统终端里得到相同的结果。这个功能只需要实现一次。
 
-## 定位源码
+| 角色 | 在墨伴中的职责 | 以文本统计为例 |
+| --- | --- | --- |
+| Seed | 负责本地启动，核验授权并确认哪些变更生效。 | 作者发布更新后，当前运行端要核对扩展内容和授权，才能采用新版。 |
+| Growth | 提供一组功能，声明自己需要什么、能提供什么。 | `text.stats` 实现统计规则，把同一个 `measure` 操作提供给命令行和 Agent。 |
+| Tree | 由选定的组件组成，能独立运行。 | 可以在本机的墨伴中启用统计工具，远程主机上的墨伴仍保留原来的配置。 |
 
-| 关注点 | 阅读入口 |
-| --- | --- |
-| 组合与生命周期 | `tree.json`、`packages/seed`、`packages/tree` |
-| 契约与扩展 | `packages/trait`、`packages/contracts`、`packages/growth` |
-| 桌面与 Web | `packages/growth.desktop`、`packages/growth.web` |
-| 系统终端 | `packages/growth.cli`、`packages/growth.tui` |
-| 办公编辑 | `packages/document` 和 `packages/growth.document.*` 系列包 |
-| 行为验证 | `tests` |
+Growth 也可以由其他 Growth 组成。墨伴的会话、文档引擎和终端都有各自的实现。开发文本统计工具时，你只需要关心输入、输出和调用方式。
 
-追踪现有能力时，先阅读组件声明，再查找它公开的 Trait 和调用方。添加新能力可以从[第三方 Growth](../growth/create.md) 开始。
+## 如何让不同组件协作
 
-## 设计文档
+**Trait** 描述调用双方的约定。文本统计扩展提供 `text.stats.api` 第 1 版，支持 `measure` 操作。另一个扩展要复用统计功能，可以声明它需要这个接口。
 
-详细定义见[架构总览](https://github.com/isJDongYa/seed-growth-tree/blob/main/01-architecture.md)、[Growth、Trait 与 Bond](https://github.com/isJDongYa/seed-growth-tree/blob/main/03-growth-trait-bond.md) 和 [Tree 生命周期](https://github.com/isJDongYa/seed-growth-tree/blob/main/04-tree-lifecycle.md)。
+当双方的接口匹配并通过授权后，实际建立的调用关系称为 **Bond**。例如，简报扩展可以通过这条连接取得统计结果，无需复制统计代码。将来调整算法时，只要调用约定保持一致，简报扩展就能继续按原来的方式使用它。
+
+## 为什么要单独声明资源权限
+
+架构把「谁来提供功能」和「功能可以使用哪些资源」分开处理。前者叫软件虚拟化，后者叫环境虚拟化。两者可以独立调整。
+
+例如，换一种字符统计算法，无需增加文件权限。要让工具记住显示偏好，可以只申请扩展自己的存储空间，工作区里的其他文件仍在授权范围之外。
+
+完整设计见[独立架构仓库](https://github.com/isJDongYa/seed-growth-tree)。其中的[总体架构图](https://github.com/isJDongYa/seed-growth-tree/blob/main/01-architecture.md#总体架构图)介绍各部分的关系，[Growth、Trait 与 Bond](https://github.com/isJDongYa/seed-growth-tree/blob/main/03-growth-trait-bond.md)介绍如何组合与替换实现。
+
+## 从哪里开始实践
+
+- **想自己写扩展**　先看[项目结构与运行环境](structure.md)，然后动手[开发第一个 Growth 扩展](../growth/first.md)。
+- **想通过对话增加功能**　直接[用 Agent 创建扩展](../growth/create.md)。生成的项目也能用来完成后面的练习。
+- **想修改墨伴本身**　先查看[项目结构](structure.md)中的源码目录，再按[源码构建与运行](build.md)启动完整应用。

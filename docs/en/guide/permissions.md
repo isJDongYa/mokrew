@@ -1,29 +1,32 @@
 # Data and permissions
 
-Before you send a message, check the selected host, the model provider and the access granted to the agent. Each controls a different part of the work.
+Before sending, check the connected machine in the lower left, then the model and permissions under the message box. They determine where your files are processed, who may receive content and which actions the agent can take.
 
-## Files and model requests
+## Choose session permissions
 
-Opening a local preview does not itself send that file to a model. Messages, referenced content and tool results used in a model request can be sent to the configured provider. Check attachments and selections before sending. Read-only mode limits changes but can still involve model requests.
+Click the permission name under the message box. Start with **Read only** when exploring an unfamiliar file.
 
-Workspace files live at the chosen path. Mokrew normally keeps runtime state in `~/.mokrew`. With [SSH](remote.md), file access and tool execution take place on the selected host. Review [Growth permissions](../growth/permissions.md) separately.
-
-## Choose a session mode
-
-Run `mk ss perm` to check the mode. In the TUI press F5. Choose the narrowest access that lets you complete the work.
-
-| Mode | CLI | When to use it |
+| Mode | When to use it | What to check |
 | --- | --- | --- |
-| Read-only | `mk ss perm ro` | Start by inspecting files. |
-| Approval | `mk ss perm ask` | Review requests for operations that require permission. |
-| Full | `mk ss perm full` | Allow broader operations only in a workspace you trust. |
+| Read only | Reading, checking facts or asking for suggested edits | Changes are restricted. Messages and material can still reach the model. |
+| Approval | Asking the agent to edit a copy once you agree on a plan | Inspect the target and scope of actions that require approval. |
+| Full access | Working in an environment where you understand the scope of permitted actions | The agent can take a wider range of actions. Back up important material first. |
 
-## Handle an approval
+Session permissions control the agent. Clicking **Edit** in a document changes your editor mode. To have the agent write to a copy, give clear instructions and choose appropriate session permissions.
 
-Only the requesting session pauses. Review the target and scope on desktop or web. In the TUI press Esc to return to the tree and return to the session to resume. In an interactive CLI use Y or N, T to change the target and S to change scope when offered. `mk ss wait` resumes the prompt.
+## Review an approval request
 
-For pipes or JSON output, list requests with `mk ap pend`. After checking the current item, use `mk ap allow 1` or `mk ap deny 1`. Remembered rules default to the session. Inspect workspace rules with `mk ap ls --scope workspace` and revoke them with `mk ap revoke` using the same scope. External terminal connection confirmations do not create a remembered rule.
+1. Identify the requesting session. Check whether the target is a single file, a directory or an operation.
+2. Compare the path with your instructions. If you asked for changes to a copy and the request names the original, decline and give the correct path.
+3. Choose **Allow once** for one action. For a remembered rule, check its scope. A workspace rule may apply to other sessions in that workspace.
+4. To remove a remembered rule, open **Approvals** on the left and revoke it. This affects future actions. Changes already made remain in place.
 
-## Required input and optional questions
+[Installing or updating an extension](../growth/create.md) always needs separate confirmation, even with **Full access**. Check the folder, extension name and permissions. If the project changes, the next update needs fresh approval.
 
-Use `mk ss in ls` for required tool input. Submit with `mk ss in accept 1 --from form.json`, confirm an already completed web step with `mk ss in accept 1` or decline with `mk ss in decline 1`. Continue with `mk ss wait`. Optional [agent questions](reference.md) can be answered while the session runs.
+Only the session waiting for approval pauses. You can read earlier messages, open files or switch sessions. After responding, repeat any draft or settings change that did not take effect while the request was pending.
+
+## Understand what can leave your computer
+
+Previewing a local file alone does not send it to a model. Once you send a message, the text, referenced content and tool results may go to the configured model service. Prepare a copy with sensitive details removed before sharing client material.
+
+Over [SSH](remote.md), files and tools are on the selected host. Third-party extensions have their own [installation permissions](../growth/install.md). For approvals in a terminal, see [CLI tasks](cli-tasks.md) and [TUI tasks](tui-tasks.md).

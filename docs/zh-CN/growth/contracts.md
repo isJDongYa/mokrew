@@ -1,32 +1,60 @@
 # Trait、工具与视图
 
-先在 `growth.json` 声明公开接口。`package.json` 的版本和公开入口必须与声明一致。ID 以小写字母开头，后续可用小写字母、数字、点和短横线。
+[文本统计扩展](first.md)已经能从命令行和会话里调用。这一篇沿着同一个 `measure` 操作，看看两种入口怎样找到它，再给工作台加一个「使用说明」视图。
 
-## 定义契约
+## 从调用找到实现
 
-Trait 通过 ID、版本、交互方式和操作描述能力。声明 Growth 提供和依赖的契约。TypeScript 项目可以从 `@mokrew/growth/sdk` 使用 `import type` 导入类型。
+打开 `text.stats/growth.json`。先看 `provides`，其中的 `text.stats.api` 是扩展提供的 Trait。它声明接口版本为 1，交互方式为 `call`，可调用的操作包括 `measure`。实现位于 `entry.mjs` 的 `start` 返回值中。
 
-| 字段 | 用途 |
-| --- | --- |
-| `activation` | `["startup"]` 在完整启动时装配，`["dynamic"]` 支持动态装配，两者都支持时可同时声明。文档引擎、宿主上下文、同进程开发目录和某些已有依赖需要重启 |
-| `isolation` | 新安装的包省略此字段时采用 `process`。受信任的同进程包必须显式声明 `local` |
-| `provides`、`needs` | 包含 Trait ID、版本、交互方式和操作。使用 `wiring.use(trait, provider?)` 取得声明的能力，按需使用 `wiring.optional` |
-| `environment`、`permissions` | 声明需要的环境操作及进程可以使用的具体范围 |
-| `actions` | 允许工作台或命令行通过 `growth.invoke` 调用的公开操作 |
-| `tools`、`toolDefinitions` | 注册智能体工具。示例的 `calendar_greet` 由 ID 与 `greet` 组成，点和短横线会转成下划线 |
-| `views`、`viewDefinitions` | 视图 ID、标签和操作。可加入 `placement`、`shortcut`、`extensions` 和 `module` |
-| `children`、`resources` | 同进程包可组合私有子项并通过 `expose` 开放指定 Trait，资源通过 `readResource` 按声明读取 |
+| 调用方 | 使用的名称 | 在哪里声明 |
+| --- | --- | --- |
+| 另一个 Growth | `text.stats.api` 的 `measure` 操作 | 提供方在 `provides` 声明，使用方在 `needs` 中列出需要的接口和操作。 |
+| 系统终端 | `mk growth invoke text.stats measure` | `actions` 列出允许直接调用的操作。 |
+| Agent | `text_stats_measure` | `toolDefinitions` 的 `operation` 指向 `measure`，`tools` 列出完整工具名。 |
 
-## 实现操作
+完整工具名由扩展 ID 和工具短名组成，点号与短横线会转为下划线。`text.stats` 加上 `measure` 就得到 `text_stats_measure`。工具的输入格式和用途写在 `toolDefinitions` 中。只有确认调用不会产生写入等副作用时，才标记 `readOnly: true`。
 
-入口导出 `start(wiring, context)`，返回实现已声明操作的对象。按需导出 `healthy(owner)` 和 `release(owner)`。跨进程参数与结果应能通过 JSON 序列化。标准输出保留给 IPC。普通进程依赖使用其他进程提供的 `call` 契约。
+## 让 Agent 帮你添加视图
 
-## 添加视图或模型适配器
+使用说明打开时没有文字输入，原来的 `measure` 需要 `text`，因此给视图单独提供一个 `help` 操作。
 
-简单视图显示公开操作的结果。完整界面由浏览器子项以带有唯一键的 `mokrew.web.module` Trait 暴露 `script` 操作。将 `viewDefinitions[].module` 指向这个键，在客户端导出 `mount(host, context)`。按需返回清理函数。使用 `context.invoke(input, operation?)` 调用公开操作，监听 `context.signal` 释放资源。
+在会话中输入 `/growth` 选择内置技能，再用 `@@` 选中项目目录，发送下面的要求。也可以直接按下一节手动实现。
 
-模型适配器实现 `packages/contracts/src/model-providers.ts` 中 `ModelProviders` 的六个操作，以 `mixed` 交互和唯一的协议键提供 `mokrew.model.adapter`。`catalog()` 返回协议和预设。完整集成见 `tests/growth-installation.test.mjs`。
+```text
+给 text.stats 增加一个名为「使用说明」的视图，打开时调用 help，显示两行输入示例和换行计数规则。
+保留现有统计工具，不增加文件或网络权限。请核对改动，申请更新，生效后验证原工具及新视图。
+```
 
-## 跨 Tree 调用
+## 手动声明并实现视图
 
-在 `peerExports` 中列出明确声明为只读工具的操作。通过 `growth.list` 取得能力标识，使用 `peer.invite` 邀请，另一端通过 `peer.connect` 建立关系，再由 `peer.call` 调用。请核实标为只读的实现。授权绑定到具体制品，停用后不再生效。
+在 `growth.json` 中，把 `text.stats.api` 的 `operations` 改为 `["measure", "help"]`。再把下面两个字段合入文件的最外层，保留原有的 `actions`、`tools` 和 `toolDefinitions`。
+
+```json
+{
+  "views": ["help"],
+  "viewDefinitions": [
+    { "id": "help", "label": "使用说明", "operation": "help" }
+  ]
+}
+```
+
+在 `entry.mjs` 的 `start` 所返回的对象里，把下面的方法放在 `measure` 前面。末尾的逗号用来分隔两个方法。
+
+```js
+help() {
+  return '墨伴\nA\n\n以上两行之间的换行符也计入字符数，共 4 个码点、2 行。'
+},
+```
+
+`views` 列出的 ID 与 `viewDefinitions` 的 `id` 一一对应。打开视图时，墨伴调用 `operation` 指定的方法，直接显示返回的文本。
+
+## 验证新视图和原工具
+
+[核对并启用更新](install.md)后，在「管理中心 → Growth 管理」找到「文本统计」，点击「使用说明」。也可以在系统终端分别调用视图和统计操作。
+
+```sh
+mk growth invoke text.stats help
+mk growth invoke text.stats measure '{"text":"墨伴\nA"}'
+```
+
+第一条应显示说明文字，第二条仍应返回 4 个码点、2 行。两个入口都不需要读写文件。若要让工具记住显示偏好，下一步再考虑[隔离与权限](permissions.md)。

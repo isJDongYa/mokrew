@@ -1,12 +1,16 @@
-# Build and run
+# Build and run from source
 
-Build the complete desktop app and terminal commands from one checkout. Work in the repository root so the workspace dependencies resolve together.
+Build the complete desktop application and terminal clients when working on Mokrew itself. For a third-party extension, you can create and test the project with [an installed copy of Mokrew](../growth/first.md).
 
 ## Prepare the toolchain
 
-Use the Node.js version in `.node-version` and its npm. The project targets Apple silicon on macOS, x64 Windows and x64 Linux. On macOS install Xcode Command Line Tools. Native dependencies may require a compiler for your platform.
+Open a system terminal in the Mokrew repository root. Look for `tree.json`, `package.json`, `package-lock.json` and `packages/` together. If you are in the `text.stats` project, change to the Mokrew repository first.
 
-## Run the application
+Use the Node.js version specified in `.node-version` and its npm. Build targets include macOS on Apple silicon, Windows x64 and Linux x64. On macOS, install Xcode Command Line Tools. Native dependencies may require platform-specific compilers.
+
+## Build and launch the desktop app
+
+For the first build, run these commands in order. `npm ci` reinstalls dependencies from the lockfile. Let any other development tasks using those dependencies finish first.
 
 ```sh
 npm ci
@@ -14,12 +18,28 @@ npm run build
 npm run desktop
 ```
 
-`npm ci` installs the locked dependencies into a clean dependency tree. The build creates the runtime in `dist/tree`. Launch the desktop and check that the session tree and workspace open.
+The built runtime is in `dist/tree`. In the desktop window, expand the session tree, open a workspace and check the loaded extensions in **Management center → Growth manager**.
 
-## Check the terminal entry points
+## Check the terminal clients
 
-From the same checkout, run `node dist/cli.js ver` and `node dist/cli.js --help`. Run `node dist/cli.js tui` to open the terminal UI. Replace `mk` in the [command reference](../guide/reference.md) with `node dist/cli.js` when the global command is unavailable.
+Open a second terminal at the same repository root. Invoke the freshly built CLI directly so you know which version you are testing.
 
-## Work on a change
+```sh
+node dist/cli.js ver
+node dist/cli.js --help
+node dist/cli.js tui
+```
 
-Read the [source map](architecture.md), edit the owning package and rebuild. Run `npm run typecheck` and the tests for that package. If an older runtime is active, finish its work and close it before switching builds.
+The first two commands show the version and help. The third opens the terminal workbench. Substitute `node dist/cli.js` for `mk` in the [command reference](../guide/reference.md).
+
+## Make and verify a change
+
+Locate the module with the [source map](structure.md). After editing it, check types, rebuild and run the relevant tests. For a change to extension installation, for example, run the following.
+
+```sh
+npm run typecheck
+npm run build
+node --test tests/growth-installation.test.mjs
+```
+
+Save your work and finish running tasks before switching builds. Reopen the app and check the affected clients. See [Contributing and versioning](contribute.md) before submitting a change.

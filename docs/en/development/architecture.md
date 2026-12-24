@@ -1,24 +1,35 @@
-# Architecture and source tree
+# Architecture and design
 
-Mokrew applies the [Seed · Growth · Tree architecture](https://github.com/isJDongYa/seed-growth-tree) to a workspace shared by desktop, web and terminal clients. The architecture repository defines the model. This page maps it to Mokrew.
+Mokrew uses the **Seed · Growth · Tree** architecture. Developers can build and test one capability independently. The person using it decides which host runs it, which version to enable and what resources it can access.
 
-## From startup to a running workspace
+## Three roles in a text statistics tool
 
-**Seed** handles startup and authorization. **Growth** components declare what they offer and need through **Traits**. A **Bond** connects compatible capabilities after checks and authorization. **Tree** manages the running composition and its lifecycle.
+Suppose an agent needs to count characters and lines, and you want the same calculation in a system terminal. You only need to implement the counting rule once.
 
-## Find the code
+| Role | Responsibility in Mokrew | In this example |
+| --- | --- | --- |
+| Seed | Starts the application locally, verifies authorization and confirms which changes take effect. | Before adopting an update, the runtime checks the extension contents and approval. |
+| Growth | Provides a capability and declares what it offers and what it needs. | `text.stats` implements the counting rule and exposes the same `measure` operation to the CLI and agents. |
+| Tree | Assembles the selected components into an independently runnable application. | You can enable the tool in your local Mokrew installation and keep the remote host’s configuration unchanged. |
 
-| Area | Start here |
-| --- | --- |
-| Composition and lifecycle | `tree.json`, `packages/seed`, `packages/tree` |
-| Contracts and extensions | `packages/trait`, `packages/contracts`, `packages/growth` |
-| Desktop and web | `packages/growth.desktop`, `packages/growth.web` |
-| System terminals | `packages/growth.cli`, `packages/growth.tui` |
-| Office editing | `packages/document` and the `packages/growth.document.*` packages |
-| Behavioral checks | `tests` |
+A Growth can itself consist of other Growths. Sessions, office engines and terminals have separate implementations in Mokrew. For the statistics tool, focus on the input, output and ways to call it.
 
-To trace a capability, read its declaration, find the Trait it exposes and follow the consumer. To add a new capability, start with a [third-party Growth](../growth/create.md).
+## How components collaborate
 
-## Design references
+A **Trait** defines a contract between caller and provider. The statistics extension provides version 1 of `text.stats.api` with the operation `measure`. Another extension can declare that it needs this interface.
 
-Read [the architecture overview](https://github.com/isJDongYa/seed-growth-tree/blob/main/01-architecture.md), [Growth, Trait and Bond](https://github.com/isJDongYa/seed-growth-tree/blob/main/03-growth-trait-bond.md) and [Tree lifecycle](https://github.com/isJDongYa/seed-growth-tree/blob/main/04-tree-lifecycle.md) for the full definitions.
+When both sides match and access is authorized, the actual connection between them is a **Bond**. A briefing extension could use that connection to get the counts without copying the implementation. You can change the algorithm later and keep existing callers working by preserving the contract.
+
+## Why resource access is separate
+
+The architecture distinguishes who provides a capability from which resources it can use. These are called software virtualization and environment virtualization. You can change either independently.
+
+A new counting algorithm needs no extra file access. To remember a display preference, request only the extension’s own storage. Other files in the workspace stay outside that grant.
+
+See the [Seed · Growth · Tree repository](https://github.com/isJDongYa/seed-growth-tree) for the full design. The [architecture overview](https://github.com/isJDongYa/seed-growth-tree/blob/main/01-architecture.md) diagrams the relationships. [Growth, Trait and Bond](https://github.com/isJDongYa/seed-growth-tree/blob/main/03-growth-trait-bond.md) explains how to compose and replace implementations.
+
+## Choose a path to practice
+
+- **Write an extension yourself.** Check the [project structure and runtime](structure.md), then [build your first Growth](../growth/first.md).
+- **Add a capability through chat.** [Create an extension with an agent](../growth/create.md). The generated project works for the later exercises too.
+- **Change Mokrew itself.** Find the source directories in [Project structure](structure.md) and [build the full app](build.md).

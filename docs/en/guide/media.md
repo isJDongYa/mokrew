@@ -1,30 +1,29 @@
 # Images, audio and video
 
-Choose a model that can read the media you attach. In **Settings → Model providers**, open the provider and configure multimodal inputs, outputs and tool calls for each model.
+Ask an agent to read an image, summarize a recording or find a scene using both picture and sound. Support depends on the model, provider and media tools on the active host.
 
-## Read media
+## Check model support
 
-Previewing a local file does not send it to a model. When an agent needs a reference, it can call `image_view`, `audio_listen` or `video_watch`. Use `media_inspect` for tracks, time bases and frame indices.
+Under **Settings → Model providers**, find the active model and check its multimodal options. Match image, audio and video input and image or audio generation to what the provider supports. Test with a short, non-sensitive sample first.
 
-Frame, track, channel and sample indices start at zero. Ranges include the start and exclude the end. Video uses presentation order. Audio uses the original sample rate. Narrow the range if a request exceeds the default 14 MiB batch limit.
+Previewing a local file in the workbench alone keeps it local. Sending a reference may share images, audio or other content with the model provider for analysis.
 
-## Generate images or speech
+## Choose a file and ask a specific question
 
-The session uses its current model unless you select a dedicated image or audio generator. A dedicated model receives the generation instructions and explicitly selected reference images. A speech synthesis endpoint reads the supplied text. Video supports reading and analysis.
+Use `@` to select the material in your workspace and check the name. For longer recordings or videos, start with a short time range.
 
-Results stay on the runtime host. Open an image to enlarge it or press play for audio. Download the result, save it to the workspace or attach it to another message.
-
-## Check the provider
-
-| Protocol | Audio and video input | Generation |
+| Medium | What to ask | How to check |
 | --- | --- | --- |
-| Gemini GenerateContent | Inline audio, video and soundtracks | Model-native images or audio |
-| OpenAI Chat Completions | `input_audio` and, where supported, `video_url` | Audio, compatible image replies or dedicated endpoints |
-| OpenAI Responses | Individual frames or local analysis | Built-in image generation or dedicated endpoints |
-| Anthropic Messages | Individual frames or local analysis | Another configured generator |
+| Image | Read the time and place on this poster and flag anything unclear. | Zoom in on the original to verify dates, numbers and names. |
+| Recording | List action items from the first two minutes, with owners and due dates. | Replay the parts that mention commitments or deadlines. |
+| Video | Find where the product demo switches to a spreadsheet. Give the time and describe what is visible. | Jump to that time and check the picture against the audio. |
 
-Support varies by provider and model. Dedicated image and speech endpoints use `/images/generations` and `/audio/speech`. If the service responds with HTTP 202 and a same-origin status URL, Mokrew checks the original job. It does not resubmit an uncertain generation request automatically.
+## Generate an image or speech
 
-## Prepare the host
+With a connection that supports generation, describe the picture or provide the exact words to read aloud. To use a dedicated generation model, choose image or audio generation in that model’s settings. Select any reference image explicitly and explain how to use it.
 
-Install `ffmpeg` and `ffprobe` on the runtime host for audio, video or image resizing. Video clips require `libx264`. Use `PATH` or set `MOKREW_FFMPEG` and `MOKREW_FFPROBE`. With SSH, configure the remote machine. Original-size images and direct model output do not require FFmpeg.
+Click the returned image to inspect it or press play to listen. Download the result, save it to your workspace or reference it in a follow-up. Video features focus on reading and analysis.
+
+## Troubleshoot unreadable media
+
+Check support for that input type. Try a shorter clip or a smaller image. If the error names missing media tools, make `ffmpeg` and `ffprobe` available on the computer running the task. Over SSH, check the remote host.

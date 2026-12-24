@@ -1,30 +1,31 @@
-# Workspaces and sessions
+# Workspaces, files and sessions
 
-A workspace is a folder on the active host. Sessions keep the conversation, its references and the steps behind each reply together.
+A project folder can hold several conversations. In Office Practice, for example, use one session to check the figures and another to prepare a talk. Reopen either session to pick up where you left off.
 
-## Choose a folder and a layout
+## Add a folder
 
-Start a session inside a workspace to attach it to that folder. The default applies when you haven't chosen one. Changing it leaves existing directories, sessions and drafts in place.
+1. Open **Session tree** on the left and choose **Add workspace** at the top.
+2. Open the folder containing your materials, check the path and select **Choose folder**. When connected to a [remote host](remote.md), you are browsing its files.
+3. Find the workspace in the tree and choose **New chat** beside it. Check the workspace above the message box.
 
-The session tree starts on the left and session details on the right. Drag the divider to resize. Press Esc to cancel. Reopening the window restores the split. To start over, open the avatar menu and restore the default layout under docking and layout.
+Changing the default affects future work where you leave the workspace unspecified. To continue an existing task, expand its original workspace.
 
-## Prepare the first message
+## Put the file beside the conversation
 
-Add a file, folder, selection or skill to the draft. Select a provider, model, permission mode and, if appropriate, a system prompt. The system prompt binds to the session when the first message succeeds. A new session lets you choose a different one.
+Open **Files** and select the workspace at the top. Double-click a filename to open the editor. Switch between open files using the tabs at the top. Use **Search** on the left to find text across the project.
 
-On desktop and web, press Enter to send or Shift+Enter for a new line. Expand the activity row to review steps and tool results. An approval or question stays visible even when the activity row is collapsed.
+To give the agent a file, right-click it and select **Add to conversation**, or type `@` in the message box to search. Check the filename in your draft before sending, especially if a copy and its original have similar names.
 
-## Queue or steer
+![A conversation, a route map and the terminal arranged side by side in the workbench](../../assets/screenshots/en/workspace.png)
 
-| Intent | While a turn is running |
-| --- | --- |
-| Follow up after it finishes | Type the follow-up and press Enter to queue it. |
-| Change direction now | Use ⌘+Enter or Ctrl+Enter to steer. The next model request receives it after the current operation. |
-| Choose how to send | Open the arrow beside the send button or use Alt+↓. |
-| Stop this turn | Use the stop button with an empty composer, or choose stop in the menu to keep your draft. |
+## Make room for reading
 
-Open the queue summary to edit, reorder or withdraw a message. You can withdraw a steering message until it merges. Stopping pauses queued follow-ups. Resume them explicitly or recover undelivered instructions into a draft.
+- Drag the divider between panels to adjust their widths. Press Esc during the drag to cancel.
+- Click the active panel icon on the left to hide the file list or session tree while reading a wide sheet or a full page. Click again to reopen it.
+- If a panel is missing, open **Docks and layouts** from the profile menu and choose **Restore default layout**.
 
-## Find an older session
+## Return to earlier work
 
-Open **More (···) → Archive** below the avatar to restore a session. Press → on More to enter the toolbar and Esc to close it. In a terminal, use [the archive commands](reference.md).
+Expand the workspace in the session tree and click the chat title. Give longer tasks distinctive names so you can search for them. Expand the activity in a reply to see the files the agent read, the steps it took and any original error messages.
+
+Archive inactive sessions to tidy up the tree. To bring one back, open **More (···) → Archive** at the lower left, select the session and choose **Restore**. Keep [separate backups](saving.md) of important files.

@@ -1,19 +1,31 @@
-# Contributions and versions
+# Contributing and versioning
 
-Match the source, guide and running version before reporting a problem or preparing a change.
+When reporting a problem, prepare a small example without private information so someone else can reproduce it on the same version.
 
-## Check your version
+## Distinguish app, extension and interface versions
 
-Use `mk ver` on the host that runs the task. Compare it with the package version in your checkout and the guide version on the website. For an SSH session, check both machines. Download availability is listed separately on the [website](https://mokrew.com/?lang=en#download).
+| Version | Where to check |
+| --- | --- |
+| Mokrew application | Run `mk ver` on the machine doing the work. For a source build, use `node dist/cli.js ver`. |
+| Growth extension | Use `mk growth list` to check the active version and content digest. Update both `package.json` and `growth.json` for a new release. |
+| Trait interface | Compare the ID, version and operations in `provides` and `needs`. Consider contract changes separately from implementation updates. |
+
+For example, the [text statistics extension](../growth/first.md) has package version `1.0.0` and interface version `1` for `text.stats.api`. A wording change can ship in a new package with the same interface. A change to inputs or return values calls for checking the tools and extensions that use it.
+
+For problems over SSH, record both local and remote application versions. See the [website](https://mokrew.com/?lang=en#download) for available downloads.
 
 ## Report a problem
 
-Include the platform, entry point, version, a small reproducible case, the expected result and what happened. Redact keys, private paths, session contents and customer files. Only share material you are entitled to disclose.
+Include the operating system, software version and client. Give the steps in order, the expected result and what happened. For a problem specific to a file, try to reproduce it with the [office practice files](../guide/office.md).
+
+Remove credentials, private paths, conversation content and customer files before sharing screenshots or logs.
 
 ## Contribute a change
 
-Read `CONTRIBUTING.md`, `LICENSE` and the contributor materials in `LICENSES/contributor` before submitting. State the origin of the change, relevant rights and required approvals. Run `npm run license:check` and the affected tests. Keep behavior changes and documentation in sync.
+Before submitting to the Mokrew repository, read `CONTRIBUTING.md`, `LICENSE` and the contributor documents in `LICENSES/contributor`. Explain the origin of the change, rights ownership and any required consent. Follow [Build and run from source](build.md), run `npm run license:check` and the relevant tests, and update the documentation for behavior changes.
 
-## Maintain the guides
+For an independently published extension, follow the [distribution checklist](../growth/publish.md).
 
-The two indexes at `docs/en/README.md` and `docs/zh-CN/README.md` define chapter order. Keep matching files in both languages. Use relative Markdown links. Store English captures in `docs/assets/screenshots/en/` and Chinese captures in `docs/assets/screenshots/zh-CN/`. Check the interface, conversation and file content in each language. The website generates its navigation and articles from these indexes.
+## Maintain the bilingual guide
+
+`docs/en/README.md` and `docs/zh-CN/README.md` set the chapter order. Keep paths and the order of sections within each chapter aligned across languages. Use relative Markdown links between chapters. Place English screenshots in `docs/assets/screenshots/en/` and Chinese screenshots in `docs/assets/screenshots/zh-CN/`. Check the language of the interface, conversation and file contents in each image. The website builds its navigation and articles from these two indexes and their chapters.

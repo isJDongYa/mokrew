@@ -1,27 +1,50 @@
-# Native office editors
+# Edit office files with an agent
 
-Open a file in its native editor and keep the conversation alongside it. Add the file or a supported selection to your draft so the agent can identify what to change.
+Start with one practice file. Ask the agent to find the evidence for a change, then decide what to have it write and which details to adjust yourself.
 
-## Documents
+> [!WARNING]
+> **Back up your original files and related data before using Mokrew to prevent data loss.**
+>
+> Compatibility testing between Mokrew’s own DOCX, XLSX, PPTX and PDF engines and other office software is still incomplete. Opening, editing or saving a file may change or remove content, formatting, formulas or charts.
+>
+> Work on a copy. Before sharing it or replacing the original, reopen the copy in the original application and check that everything is intact.
 
-Open a DOCX file and locate the section you want to revise. Describe which headings, paragraphs or tables should change and which formatting should remain. Review the result in the document, adjust the text directly and save.
+## Choose a practice file
 
-![Document editing with the corresponding conversation](../../assets/screenshots/en/word.png)
+Click a filename to download it. Each exercise uses illustrative data and works on its own.
 
-## Spreadsheets
+| Practice file | What you will learn |
+| --- | --- |
+| [Operations Review.docx](../../assets/examples/en/quarterly-operations-review.docx) | [Rewrite the opening, match headings and check page breaks around tables](docx.md) |
+| [Retail Sales.xlsx](../../assets/examples/en/retail-sales-performance.xlsx) | [Trace a formula, verify quarterly growth and check a line chart](xlsx.md) |
+| [Expansion Plan.pptx](../../assets/examples/en/store-expansion-plan.pptx) | [Emphasize a date on slide 2, add speaker notes and rehearse](pptx.md) |
+| [Retail Outlook.pdf](../../assets/examples/en/retail-demand-research.pdf) | [Find a source, highlight a passage and add a sticky note](pdf.md) |
 
-Identify the sheet and range before asking for a change. Inspect the formulas behind the results, check references when copying across cells and confirm that chart ranges still cover the intended data.
+## Open a file for the first time
 
-![Formulas and a chart in the open workbook](../../assets/screenshots/en/excel.png)
+1. Keep the download as your original and put a copy in **Office Practice**. If your browser gave it a different name, use the name in the table for the copy. Keep the extension at the end.
+2. In **Session tree** on the left, choose **Add workspace**, select **Office Practice** and start a new chat in that workspace.
+3. Open **Files** and double-click the copy. Check the filename at the top and look for the document, sheet or page on the right. To make a change yourself, click the **Edit** pencil at the bottom right.
+4. If a tool is missing, widen the editor or collapse a panel on the left. Some actions move into **More** in narrow windows.
 
-## Presentations
+## Ask for a suggestion first
 
-Open the target slide in the presentation. Specify whether the change applies to text, an object or the whole layout. Check line breaks and alignment at presentation size. Text, shapes and charts remain available for direct editing.
+Right-click the file and select **Add to conversation**, or type `@` and choose the copy. Set permissions to **Read only** and ask for a specific change. With the operations review open, try this request.
 
-![A slide and its editing conversation](../../assets/screenshots/en/powerpoint.png)
+> I want to improve just the executive summary on page 1. Find the supporting numbers in the table and suggest a two-sentence opening. Leave the document as it is.
 
-## PDFs
+![The agent suggests an opening while the original summary and sales table remain visible on the right](../../assets/screenshots/en/office-word.png)
 
-Locate the page before you ask for an edit. Distinguish an annotation from a change to the page itself. Review the affected pages and form fields before saving. Keep an original copy of important files.
+The reply on the left is a draft. Compare it with the original sentences on the right before deciding what to keep.
 
-![A PDF under review with the related conversation](../../assets/screenshots/en/pdf.png)
+## Choose who makes the edit
+
+**Make the change yourself.** Click **Edit** in the editor, select the exact passage to replace and paste or type the new wording. Check the formatting and click **Save** in the file toolbar.
+
+**Ask the agent to write it.** Save your own work first and switch the session to **Approval**. Try “Put the second opening into the practice copy. Keep the heading and the table below it. Save the document.” Check the actual filename in any approval request.
+
+Take turns editing the same passage. Wait for the agent to finish writing before making your own changes. If Mokrew reports an external change, preserve any unsaved work before choosing a version.
+
+## Check the file before sharing
+
+Reopen the copy and confirm the edits are in the file. For important work, also check the layout, figures, charts and comments in the application the recipient will use. See [Save, verify and recover files](saving.md).

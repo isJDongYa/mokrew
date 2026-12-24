@@ -1,21 +1,21 @@
-# Code and terminal
+# Coding and terminals
 
-Open the project root as your workspace. Keep a conversation, the files being changed and the command output in the same window.
+Use the project root as your workspace. Keep the chat, editor and terminal together as you locate an issue, make changes and run the checks.
 
-## Set the scope
+## Define the scope
 
-Reference the relevant directories or select a block of code in the editor. Describe the behavior to preserve and the checks you want to run. Choose read-only mode to investigate, then switch to approval mode when you are ready to edit.
+Reference a directory with `@@` or a file with `@`. To discuss a function, select it in the editor, right-click and choose **Add to conversation**. Specify the behavior to preserve, the files the agent may change and the commands that will verify the result.
 
-![A project, its conversation and TypeScript editor in Mokrew](../../assets/screenshots/en/code.png)
+![The file tree, a coding request and the source file open together](../../assets/screenshots/en/code.png)
 
-## Review the change
+## Divide the work
 
-Read the diff for each file. Compare it with the original request and inspect the affected callers. Expand the activity row to see which tools ran. Edit the code directly or send a follow-up with the relevant selection.
+Start with **Read only** to trace callers. Once the plan is clear, switch to **Approval** for edits to the specified files. Expand the activity in the conversation and open the files to continue editing. Use [separate sessions](agents.md) for parallel tasks and assign one writer per file.
 
-## Verify in the integrated terminal
+## Test in the terminal
 
-Open the terminal in the workspace and confirm the working directory and host before running the project's checks. Compare the output with what you expected. Reference the failing lines when you continue the conversation.
+Open **Terminal** on the left, check the host and current directory and run the project’s usual checks. Bring failing output and the relevant file back to the chat. To attach a supported external terminal, open **Management center → External terminals**, choose a target and confirm. Disconnect there when finished.
 
-![Checks running beside the editor in the integrated terminal](../../assets/screenshots/en/terminal.png)
+![Project test output in the integrated terminal](../../assets/screenshots/en/terminal.png)
 
-This terminal runs inside the desktop workspace. On a machine without a graphical session, use [CLI](cli.md) or [TUI](tui.md) from a system shell. For execution on a different computer, see [SSH](remote.md).
+Without a graphical desktop, use the [CLI](cli.md) or [TUI](tui.md) in a system terminal. To work on another host, see [SSH connections](remote.md).
