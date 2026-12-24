@@ -21,6 +21,7 @@ import { metadata } from './license-policy.mjs';
 import { stagePackage, stageLicenses, bundleVendors } from './stage-licenses.mjs';
 import { synchronize } from './sync-licenses.mjs';
 import { workspacePackages } from './workspace-packages.mjs';
+import { copyVendorFiles, writeRuntimeManifest } from './runtime-vendors.mjs';
 import { bundleDocumentSkill } from './bundle-document-skill.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -80,7 +81,13 @@ function copyServerGraph(entry, owner, target, packages) {
     const vendor = /^(.*?node_modules\/((?:@[\w-]+\/)?[\w.-]+))\//u.exec(file);
     if (vendor) {
       const dest = join(target, 'node_modules', vendor[2]);
-      if (!existsSync(dest)) cpSync(join(root, vendor[1]), dest, {recursive:true, filter: path => !/[/\\](?:tests?|\.git|node_modules)$/u.test(path)});
+      if (!existsSync(dest)) {
+        const directory = join(root, vendor[1]);
+        const installed = read(join(directory, 'package.json'));
+        copyVendorFiles(directory, dest, installed);
+        writeRuntimeManifest(dest, installed);
+      }
+      if (!existsSync(join(dest, file.slice(vendor[0].length)))) throw new Error('扩展缺少运行依赖 ' + file);
       continue;
     }
     const pkg = workspaces.find(item => source.startsWith(item.directory + sep));

@@ -438,6 +438,16 @@ async function checkDesktop(expectedMode = 'persistent', dockCheck, { mode = 'au
       assert.equal(icon.status, 200);
       assert.equal(icon.headers.get('content-type'), 'image/svg+xml');
       assert.equal(await icon.text(), readFileSync(join(program, 'node_modules/@mokrew/growth.web/assets/mokrew.svg'), 'utf8'));
+      // Workers, language packs and math fonts are fetched lazily, after the shell opens.
+      for (const path of [
+        'monaco/vs/loader.js', 'monaco/vs/base/worker/workerMain.js', 'monaco/vs/language/json/jsonWorker.js',
+        'icons/search.svg', 'katex/katex.min.js', 'katex/fonts/KaTeX_Main-Regular.woff2',
+        'purify.js', 'xterm.js', 'xterm.css', 'fit.js',
+      ]) {
+        const response = await fetch(new URL('/vendor/' + path, runtime.url));
+        assert.equal(response.status, 200, path);
+        assert.ok((await response.arrayBuffer()).byteLength, path);
+      }
       const tabs = () => evaluate(`[...document.querySelectorAll('[data-file-tab=true]')].map(tab => ({
         name: tab.querySelector('.tab-name')?.textContent, active: tab.dataset.active === 'true',
       }))`);

@@ -332,6 +332,32 @@
       "sourceRequired": true
     },
     {
+      "id": "cfb-crc32",
+      "name": "SheetJS CRC32 embedded in CFB",
+      "version": "1.2.1",
+      "license": "Apache-2.0",
+      "category": "software",
+      "usedBy": [
+        "cfb@1.2.2"
+      ],
+      "source": "https://github.com/SheetJS/js-cfb",
+      "notice": "software/cfb-crc32.txt",
+      "sha256": "c542ba7851b5d39a5face477e47a27cb7c00a9759e321b66824e79718bffe1ac"
+    },
+    {
+      "id": "node-addon-api",
+      "name": "Node-API C++ headers used by node-pty",
+      "version": "7.1.1",
+      "license": "MIT",
+      "category": "native",
+      "usedBy": [
+        "node-pty@1.1.0"
+      ],
+      "source": "https://github.com/nodejs/node-addon-api",
+      "notice": "native/node-addon-api.txt",
+      "sha256": "89024017b88a9f2b763f79b941a4f2db3b4428edfcacdc0b23866b2da633ad0c"
+    },
+    {
       "id": "winpty",
       "name": "winpty",
       "version": "node-pty 1.1.0",
