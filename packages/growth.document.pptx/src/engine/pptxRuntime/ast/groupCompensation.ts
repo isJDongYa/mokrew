@@ -26,4 +26,5 @@ export function pptxGroupCompensationReason(group: { readonly bounds?: Extent; r
     && child.line.kind !== 'none' && child.line.fill?.kind !== 'none') return 'scaled-content';
   if (child.fill?.kind && !['none', 'solid'].includes(child.fill.kind)) return 'scaled-content';
   if (child.type !== 'shape' && child.type !== 'image') return 'scaled-content';
+  return undefined;
 }

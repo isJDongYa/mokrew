@@ -1536,6 +1536,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     const location = anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : anchor;
     tools.app.popups.open(location, panel, true, false, 'bottom', stop);
     scope.focus({ preventScroll: true });
+    return undefined;
   };
   const backgroundPicker = tools.action(['设置背景格式', 'Format background'], 'palette', anchor => openBackground(anchor), { disabled: !slideId });
   backgroundPicker.setAttribute('aria-haspopup', 'dialog');

@@ -52,6 +52,7 @@ function findMediaShape(elements: readonly PresentationDrawing[], id: string): P
     const nested = element.children && findMediaShape(element.children, id);
     if (nested) return nested;
   }
+  return undefined;
 }
 
 function collectMedia(elements: readonly PresentationDrawing[], media: Map<string, PresentationDrawing>) {

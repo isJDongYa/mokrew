@@ -43,6 +43,7 @@ function roleOf(shape: PresentationDrawing) {
   if (type === 'subTitle') return 'subtitle';
   if (type === 'body' || type === 'obj') return 'body';
   if (!shape.placeholder && shape.type === 'shape') return 'text-box';
+  return undefined;
 }
 
 // Return only ordinary editor commands. Suggestions based on the majority are

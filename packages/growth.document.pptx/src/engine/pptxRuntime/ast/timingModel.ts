@@ -184,6 +184,7 @@ function firstDescendant(node: OoxmlXmlElement | undefined, name: string): Ooxml
     const result = firstDescendant(child, name);
     if (result) return result;
   }
+  return undefined;
 }
 
 export type ProjectedAnimation = ReturnType<typeof projectPptxAnimations>[number];

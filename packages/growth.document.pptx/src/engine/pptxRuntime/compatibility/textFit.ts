@@ -33,6 +33,7 @@ export function fitMeasurement(page: { fitProfile?:FitProfile; theme:Presentatio
     if (shrink && columns === 1 && ((properties.fontScale ?? 100) < 100 || (properties.lineSpaceReduction ?? 0) > 0) &&
         measuredRuns(body,theme,typefaces)) return 'authored';
   } else if ((shrink || fitProfile === 'joint-reflow') && measuredRuns(body,theme,typefaces)) return fitProfile;
+  return undefined;
 }
 
 // Both measured families use the engine's ordinary full line reflow at
@@ -56,6 +57,7 @@ export function measuredFit<T extends Measurement>(method: Method, properties: P
         layout.reduction !== (properties.lineSpaceReduction ?? 0))) return;
     return {layout,scale,probes,exhausted:!ok,method:joint ? 'joint-reflow' : 'measured-steps'};
   }
+  return undefined;
 }
 
 // This profile snaps the measured monospaced advance to eighths of a point.

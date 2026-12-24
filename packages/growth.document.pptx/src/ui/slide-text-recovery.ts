@@ -41,6 +41,7 @@ export function createSlideTextRecovery(cursor: SlideEditorCursor, host: Recover
     if (locks.noSelect === true || locks.noTextEdit === true) return;
     const target = cellId ? list(shape?.rows).flatMap(row => list(row.cells)).find(cell => cell.id === cellId) : shape;
     if (target) return slideEditableParagraphs(list(obj(target.textBody).paragraphs), text(target.text));
+    return undefined;
   }
 
   function forgetSlideTextDraft(entry: FailedSlideText): void {

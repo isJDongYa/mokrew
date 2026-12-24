@@ -292,6 +292,7 @@ function pasteTiming(slide: PresentationSlide, timing: OoxmlXmlElement, source: 
 export function duplicatePptxDrawingTiming(slide: PresentationSlide, ids: ReadonlyMap<string, string>, conformance: PresentationSnapshot['source']['conformance']) {
   const timing = captureSelectedTiming(slide.timing, ids);
   if (timing) return mergeDrawingTiming(slide, timing, ids, pptxDrawingMarkupProfile(conformance));
+  return undefined;
 }
 
 function mergeDrawingTiming(slide: PresentationSlide, timing: OoxmlXmlElement, ids: ReadonlyMap<string, string>, profile: Pick<PresentationNamespaces, 'presentationml'>, brushTarget?: string) {

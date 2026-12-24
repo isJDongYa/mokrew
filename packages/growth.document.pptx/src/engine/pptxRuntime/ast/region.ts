@@ -37,6 +37,7 @@ function stops(extents: readonly (number | undefined)[], extent: number) {
     offsets.push(total);
   }
   if (total > 0) return offsets.map(value => value * extent / total);
+  return undefined;
 }
 
 export function inspectPptxRegion(slide: Slide, size: Size, value: unknown, offset: number, limit: number) {

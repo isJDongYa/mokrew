@@ -49,6 +49,7 @@ function correction(page:Fields,word:string,change:string) {
     }));
     if(edits.length)return reviewCommand(block,edits);
   }
+  return undefined;
 }
 
 export async function slideSpelling(app: Workbench, options: SpellingScope, language: string, signal: AbortSignal): Promise<void> {

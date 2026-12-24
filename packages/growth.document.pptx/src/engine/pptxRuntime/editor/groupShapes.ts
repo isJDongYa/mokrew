@@ -239,6 +239,7 @@ function locate(items: readonly PresentationDrawing[], id: string | undefined, p
     const child = shape.children && locate(shape.children, id, shape.id);
     if (child) return child;
   }
+  return undefined;
 }
 
 function updateSiblings(elements: readonly PresentationDrawing[], parentId: string | undefined, remap: (siblings: readonly PresentationDrawing[], withMeta: boolean) => readonly PresentationDrawing[], withMeta = true): readonly PresentationDrawing[] {

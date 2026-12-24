@@ -7,6 +7,7 @@ import type { PresentationDrawing, PresentationSlide } from '../presentationType
 function narration(playback: Shape['playback']) {
   if (playback && typeof playback === 'object' && 'narration' in playback && typeof playback.narration === 'boolean')
     return playback.narration;
+  return undefined;
 }
 
 export function staticMediaReview(shape: Shape | PresentationDrawing) {

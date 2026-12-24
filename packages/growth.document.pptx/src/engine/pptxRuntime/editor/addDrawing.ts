@@ -144,4 +144,5 @@ function findDrawing(elements: readonly PresentationDrawing[], id: string): Pres
     const descendant = element.children && findDrawing(element.children, id);
     if (descendant) return descendant;
   }
+  return undefined;
 }

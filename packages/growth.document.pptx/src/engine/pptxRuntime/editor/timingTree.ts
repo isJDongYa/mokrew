@@ -796,6 +796,7 @@ function interactiveAnimationGate(timing: OoxmlXmlElement | undefined,animation:
   for (let ancestor = findParent(timing,animation); ancestor; ancestor=findParent(timing,ancestor)) {
     if (ancestor.name.localName === 'cTn' && attribute(ancestor,'nodeType') === kind) return ancestor;
   }
+  return undefined;
 }
 
 function removeEmptyInteractiveGate(timing: OoxmlXmlElement | undefined,gate: OoxmlXmlElement | undefined) {

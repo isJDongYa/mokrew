@@ -16,6 +16,7 @@ function storedSlideViewport(key: string | undefined): SlideViewport | undefined
     if (typeof slideId === 'string' && typeof x === 'number' && Number.isFinite(x)
       && typeof y === 'number' && Number.isFinite(y)) return { slideId, x, y };
   } catch { /* Use the initial page for a damaged view preference. */ }
+  return undefined;
 }
 
 type SlidePages = PageStackOptions & {

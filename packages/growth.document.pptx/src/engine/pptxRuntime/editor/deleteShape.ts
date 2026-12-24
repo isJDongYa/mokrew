@@ -104,6 +104,7 @@ function locate(elements: readonly PresentationDrawing[], id: string | undefined
       if (nested) return nested;
     }
   }
+  return undefined;
 }
 
 type Endpoints = Pick<PresentationDrawing, 'startConnection' | 'endConnection'>;

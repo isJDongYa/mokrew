@@ -27,6 +27,7 @@ function access(bytes: Buffer) {
     return { fsType, preview, editable, noSubsetting, bitmapOnly,
       embedding: !preview ? 'restricted' : !editable ? 'preview-print' : fsType & 8 ? 'editable' : 'installable' };
   }
+  return undefined;
 }
 
 // Canvas font registration is process-wide. Scope aliases to the exact bytes,

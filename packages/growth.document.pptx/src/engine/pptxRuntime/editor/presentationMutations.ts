@@ -404,6 +404,7 @@ function replaceText(ast: PresentationSnapshot, command: PresentationEdit) {
       offset -= item.text.length + 1;
       if (offset < 0) break;
     }
+    return undefined;
   }
   const { paragraph, offset, length } = command;
   const shapeMatch = paragraph !== undefined && offset !== undefined && length !== undefined

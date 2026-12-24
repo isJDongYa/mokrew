@@ -37,6 +37,7 @@ export function revealEffect(key:string) {
     return transitionStart(itemAt(choices, Math.floor(Math.random()*choices.length)),'out',0,0,{orientation:'vert'});
   }
   if(name==='peek')return [{translate:'0 100%',clipPath:'inset(0 0 100% 0)'},{translate:'0 0',clipPath:'inset(0)'}];
+  return undefined;
 }
 
 function animatedText(node:HTMLElement) {

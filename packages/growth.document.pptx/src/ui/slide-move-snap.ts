@@ -43,6 +43,7 @@ function nearestAlignment(delta: number, sets: readonly Anchors[], targets: read
     }
     if (best) return best;
   }
+  return undefined;
 }
 
 function spacingSnap(axis: MoveAxis, delta: number, crossDelta: number, moving: MoveEdges,

@@ -461,6 +461,7 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
         { ...others, dataTable: Object.freeze(values) }) : undefined;
     }
   }
+  return undefined;
 }
 
 function validateChartText(value: string): string {

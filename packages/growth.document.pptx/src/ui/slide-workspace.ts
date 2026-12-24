@@ -143,6 +143,7 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
         return { ids, cell: text(selected.cell) || undefined, cellEnd: text(selected.cellEnd) || undefined };
       }
     } catch { /* Ignore a damaged selection record. */ }
+    return undefined;
   }
 
   function assignSelection(selected?: ReturnType<typeof slideFocus.available>) {
@@ -200,6 +201,7 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
         if (await operations.edit(commands, roster, intent) && intent) {
           return { ids: [...thumbnails.ids], active: text(currentSlide().id) };
         }
+        return undefined;
       },
     });
   }

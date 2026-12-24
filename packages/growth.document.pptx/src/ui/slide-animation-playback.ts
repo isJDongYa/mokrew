@@ -48,6 +48,7 @@ function entranceClip(preset: string): Keyframe[] | undefined {
     }
     return { clipPath: 'polygon(' + points.join(', ') + ')' };
   });
+  return undefined;
 }
 
 export const slideEffectDuration = pptxEffectDuration;

@@ -252,6 +252,7 @@ export function slideInkHit(surface: HTMLElement, event: PointerEvent): string |
     });
     if (hit) return mark.closest<HTMLElement>('[data-slide-shape]')?.dataset.slideShape;
   }
+  return undefined;
 }
 
 export function slideInkCommand(slideId: string, size: Size, stroke: SlideStroke): Fields {

@@ -145,6 +145,7 @@ function findShape(elements: readonly Shape[], id: string): Shape | undefined {
     const nested = element.children && findShape(element.children, id);
     if (nested) return nested;
   }
+  return undefined;
 }
 
 function setShapeFill(elements: readonly Shape[], id: string, fill: PictureFillProjection, meta?: NodeMeta): readonly Shape[] {

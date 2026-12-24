@@ -33,6 +33,7 @@ export function pairedModelBranch(wrapper: Node) {
   const data = one(one(frame,a,'graphic'),a,'graphicData');
   const model = one(data,'http://schemas.microsoft.com/office/drawing/2017/model3d','model3d');
   if (model && attr(data,'uri') === model.name.namespaceUri) return { wrapper, choice, picture, frame, model };
+  return undefined;
 }
 
 export function modelPerspectiveLens(model: Node) {

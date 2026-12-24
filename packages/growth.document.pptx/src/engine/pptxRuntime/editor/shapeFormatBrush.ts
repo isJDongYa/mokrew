@@ -102,6 +102,7 @@ function findDrawing(elements: readonly PresentationDrawing[], id: string | unde
     const child = item.children && findDrawing(item.children, id);
     if (child) return child;
   }
+  return undefined;
 }
 
 function replaceDrawing(elements: readonly PresentationDrawing[], id: string, appearance: Record<string, unknown>, metadata = false): readonly PresentationDrawing[] {

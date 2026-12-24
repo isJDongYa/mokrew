@@ -153,6 +153,7 @@ export function createSlideDrawingTools(canvas: SlideEditorCursor, bridge: Drawi
         if (item.id !== currentSlide().id) return;
         if (drawingTool?.kind === 'ink' || drawingTool?.kind === 'inkHighlighter') return 'pen';
         if (drawingTool?.kind === 'inkEraser') return 'eraser';
+        return undefined;
       },
       brush: () => drawingTool?.kind === 'inkHighlighter' ? slideInkHighlighter : slideInkPen,
       commit: stroke => bridge.dispatch({ command: slideInkCommand(text(item.id), size, stroke) }),

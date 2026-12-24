@@ -787,6 +787,7 @@ function photoCorrections(layer: OoxmlXmlElement) {
       const value = op.attributes.find(attr => !attr.name.namespaceUri && attr.name.localName === key)?.value;
       if (value === undefined) return 0;
       if (/^[+-]?\d+$/u.test(value) && Math.abs(Number(value)) <= 100000) return Number(value) / 1000;
+      return undefined;
     };
     const brightness = percent('bright'), contrast = percent('contrast');
     if (brightness !== undefined && contrast !== undefined) {

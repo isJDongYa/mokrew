@@ -516,6 +516,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
         const revision = session.document?.revision;
         const plan = await get({ view: 'presentation-frame-text', revision, command }, signal);
         if (!signal.aborted && session.document?.revision === revision && plan.document.revision === revision) return plan.content.frame;
+        return undefined;
       } : undefined,
       master: Boolean(panes.master), media: presentationMedia, mediaLifetime, showAudio,
       get disposed() { return lifetime.aborted },
@@ -970,6 +971,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
   function holdRibbonPress() {
     const target = slideFormattingTargetKey();
     if (target) return () => target === slideFormattingTargetKey() && Boolean(ribbon.querySelector('button:active'));
+    return undefined;
   }
 
   function refreshRibbon() {
@@ -1217,6 +1219,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
               const paint = await pickSlidePixel(app, surface, () => slideOutput.raster(cursor.presentation,page), session.signal);
               if (currentSlideSurface() === surface && currentSlide().id === page.id && session.document?.revision === revision
                 && ids.length === cursor.shapes.length && ids.every((id,index) => id===cursor.shapes[index])) return paint;
+              return undefined;
             },
             inheritanceVisible: documentRoot.hasAttribute('data-slide-inheritance-open'),
             toggleInheritance: () => {
@@ -1443,6 +1446,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
       const revision = session.document?.revision;
       const plan = await get({ view: 'presentation-frame-resize', revision, command }, signal);
       if (!signal.aborted && session.document?.revision === revision && plan.document.revision === revision) return plan.content.frame;
+      return undefined;
     },
   });
   const slideOperations = createSlideOperations(cursor, {
@@ -1534,6 +1538,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
     const page = currentSlide();
     const matches = slideTargets(list(page.elements)).filter(({shape}) => shape.id === cursor.shapes[0]);
     if (page.id && matches.length === 1) return text(obj(itemAt(matches, 0).shape.meta).nodeId) || 'pptx:shape:' + page.id + ':' + cursor.shapes[0];
+    return undefined;
   }
   function revealShape(page: number, revision: number, shapeId?: string) {
     view.navigate(page);

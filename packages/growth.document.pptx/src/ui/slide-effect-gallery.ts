@@ -127,6 +127,7 @@ export function effectGallery(tools:OfficeTools,shape:Fields, text:boolean, rang
     }
     if(type==='rotation') return edit('setObject3d',{aspect:'rotation',settings:rotation(settings)});
     if(shape.canEditShapeEffects===true) return edit('setShapeEffect',{effect:type,settings});
+    return undefined;
   };
   const trigger=tools.action(title,'sparkles',anchor=>{
     const panel=element('div','menu pptx-effect-presets');

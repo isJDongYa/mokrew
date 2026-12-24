@@ -35,6 +35,7 @@ function sameReceiver(a: DocumentTarget, b: DocumentTarget) {
 
 function override(target: DocumentTarget, rules?: SlideRules) {
   if (rules && target.purpose === rules.target.purpose && sameReceiver(target,rules.target)) return rules;
+  return undefined;
 }
 
 function fitRules(target: DocumentTarget, local?: SlideRules): TargetDecision[] {

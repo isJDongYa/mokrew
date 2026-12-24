@@ -897,6 +897,7 @@ function findTextShape(elements: readonly PresentationDrawing[], id: string | un
     const nested = element.children && findTextShape(element.children, id);
     if (nested) return nested;
   }
+  return undefined;
 }
 
 function updateTextShape(elements: readonly PresentationDrawing[], id: string, update: (element:PresentationDrawing) => PresentationDrawing): readonly PresentationDrawing[] {

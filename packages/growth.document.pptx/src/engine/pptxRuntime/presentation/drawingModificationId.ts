@@ -25,6 +25,7 @@ export function drawingModificationMarker(node: Element, source?: Source) {
   if (raw && /^(?:\+?\d+|-0+)$/u.test(raw) && Number(raw) <= 0xffffffff) {
     return { node: markers[0], value: Math.abs(Number(raw)) };
   }
+  return undefined;
 }
 
 export function readPptxDrawingModificationId(node: Element, source?: Source): number | undefined {

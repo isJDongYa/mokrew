@@ -22,6 +22,7 @@ function findDrawing(elements: readonly Model[], id: string): Model | undefined 
     const nested = shape.children && findDrawing(shape.children, id);
     if (nested) return nested;
   }
+  return undefined;
 }
 
 function drawingLocations(elements: readonly Model[], frame = pageFrame, locations = new Map<string, Location>()): Map<string, Location> {

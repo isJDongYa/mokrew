@@ -20,6 +20,7 @@ const pmlRoots = new Set(['presentation','presentationPr','cmAuthorLst','cmLst',
 function presentationNamespace(type:string) {
   if (type.startsWith(OOXML_NAMESPACE.relationshipAttributes+'/')) return OOXML_NAMESPACE.presentationml;
   if (type.startsWith(OOXML_NAMESPACE.strictRelationshipAttributes+'/')) return OOXML_NAMESPACE.strictPresentationml;
+  return undefined;
 }
 // The same master can be used from many slides. Count distinct package targets,
 // then check the required owner as well as the individual relationship sets.

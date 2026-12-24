@@ -209,6 +209,7 @@ function prepareSources(ast: PresentationSnapshot, id: string, asset: PictureInp
       }
       if (prior && Buffer.from(prior).toString('base64') === dataBase64) return path;
     }
+    return undefined;
   };
   const store = (dataBase64: string, byteLength: number, mimeType: string, extension: string, suffix: string) => {
     const partPath = identical(dataBase64,byteLength,mimeType) ?? allocatePart(usedParts, directory, 'image', '.' + extension);
@@ -248,6 +249,7 @@ function findDrawing(elements: readonly PresentationDrawing[], id: string | unde
     const child = item.children && findDrawing(item.children, id);
     if (child) return child;
   }
+  return undefined;
 }
 
 function replacePicture(elements: readonly PresentationDrawing[], picture: PresentationDrawing): readonly PresentationDrawing[] {

@@ -344,6 +344,7 @@ function extensionShape(node: NonNullable<PresentationSnapshot['source']['opaque
   // Do not assign an opaque multi-object wrapper to the last ID it references.
   const owners = Array.from(String(node.parent).matchAll(/#([0-9]+)(?=\/|$)/gu), match => match[1]);
   if (owners.length===node.shapeIds.length && owners.every((id,index)=>id===node.shapeIds[index])) return owners.at(-1);
+  return undefined;
 }
 
 export function compareVersions(live: Version, base: Version, selector: ComparisonOptions, sameSession: boolean, signal?: AbortSignal,

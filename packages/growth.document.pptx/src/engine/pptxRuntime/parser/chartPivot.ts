@@ -30,6 +30,7 @@ function resolvePivot(input:Uint8Array,reference:string) {
     const link=rows[0];
     if(rows.length===1 && link?.targetMode==='Internal' && link.resolvedTarget && archive.has(link.resolvedTarget))
       return link.resolvedTarget;
+    return undefined;
   }
   function xml(path:string|undefined,key:string) {
     if(!path) return;

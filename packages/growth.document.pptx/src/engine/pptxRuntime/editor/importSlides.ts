@@ -254,6 +254,7 @@ export function importPptxAstSlides(entries: OoxmlArchiveEntries, previousAst: P
       additions.push(copyAuthor(list, author));
     }
     if (additions.length) return { partPath: existing, authors: additions };
+    return undefined;
   }
 
   function copyAuthor(list: OoxmlXmlElement, author: OoxmlXmlElement) {

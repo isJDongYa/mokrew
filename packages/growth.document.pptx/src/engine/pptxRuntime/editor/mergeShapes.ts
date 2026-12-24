@@ -34,6 +34,7 @@ function locateShape(elements: readonly Shape[], id: string, parentId?: string):
     const nested = shape.children && locateShape(shape.children, id, shape.id);
     if (nested) return nested;
   }
+  return undefined;
 }
 
 /** Shape outlines and the merge result occupy the shared parent's native coordinate system. */

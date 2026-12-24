@@ -205,6 +205,7 @@ function findShape(elements: readonly PresentationDrawing[], id: string | undefi
     const child = findShape(element.children ?? [], id);
     if (child) return child;
   }
+  return undefined;
 }
 
 function changeDetails(action: string, nodeId: string, slideNodeId: string, beforeIndex: number, afterIndex: number, before: unknown, after: unknown) {

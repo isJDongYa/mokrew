@@ -56,6 +56,7 @@ export function createSlideOperations(context: SlideEditorCursor, deck: Deck) {
       if (token && content.count === slideIds.length) {
         return { kind: 'slides', origin: id, token, slideIds, active: slideIds.includes(active) ? active : itemAt(slideIds, 0) };
       }
+      return undefined;
     }, singlePage ? () => deck.raster(sourceDeck, singlePage, 1) : undefined);
     if (!native) app.alert(local(['已复制标题文字，可在画布粘贴', 'Slide titles copied. Paste them onto the canvas.']));
     return native;

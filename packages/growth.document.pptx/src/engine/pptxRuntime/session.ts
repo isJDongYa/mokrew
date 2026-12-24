@@ -234,6 +234,7 @@ function embeddedSlideObject(shapes: readonly PresentationDrawing[] | undefined,
     const nested = shape.children && embeddedSlideObject(shape.children, id);
     if (nested) return nested;
   }
+  return undefined;
 }
 
 function sessionInput(filePath: string, input: Uint8Array, signal?: AbortSignal) {

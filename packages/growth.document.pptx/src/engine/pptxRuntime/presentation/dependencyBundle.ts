@@ -101,6 +101,7 @@ function mediaCategory(mimeType: string): Dependency['category'] | undefined {
   if (mimeType.startsWith('audio/')) return 'audio';
   if (mimeType.startsWith('video/')) return 'video';
   if (mimeType === 'text/vtt') return 'caption';
+  return undefined;
 }
 
 const fileName = (name: string, fallback: string) => name.normalize('NFC').replace(/[\\/:*?"<>|\x00-\x1F\x7F]/gu,'_')

@@ -319,6 +319,7 @@ function findShape(elements: readonly PresentationDrawing[], id: string | undefi
     const found = shape.children && findShape(shape.children, id);
     if (found) return found;
   }
+  return undefined;
 }
 
 function editElementList(elements: readonly PresentationDrawing[], id: string, properties: Record<string, unknown>, meta?: ReturnType<typeof createNodeMeta>): readonly PresentationDrawing[] {

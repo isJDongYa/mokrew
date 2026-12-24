@@ -54,6 +54,7 @@ export function modelPerspective(model?: PptxModel3d) {
   if (!value || !/^\d+$/u.test(value)) return;
   const angle = Number(value) / 60_000;
   if (angle > 0 && angle < 180) return angle;
+  return undefined;
 }
 
 export function withModelFieldOfView(model: PptxModel3d, settings: {fieldOfView?:number}) {

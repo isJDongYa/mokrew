@@ -16,6 +16,7 @@ function integer(node: Element, key: string, signed = false) {
   if (!value || !/^[+-]?\d+$/u.test(value)) return;
   const number = Number(value);
   if (signed ? number >= -2147483648 && number <= 2147483647 : number >= 0 && number <= 4294967295) return number;
+  return undefined;
 }
 
 // Keep the original extension as authored. The parent is an (author, idx)

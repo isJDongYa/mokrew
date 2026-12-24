@@ -290,6 +290,7 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
     case 'presentation.resetSlidePlaceholders':
       return resetSlidePlaceholders(ast, command);
   }
+  return undefined;
 }
 
 export function newPptxDesignPlan(ast: PresentationSnapshot) {

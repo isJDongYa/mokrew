@@ -45,6 +45,7 @@ export function drawingExtensionRule(host: string, uri: string, name: { localNam
   const rule = rules[name.localName];
   if (rule && rule.ns === name.namespaceUri && rule.hosts.some(candidate => candidate === host)
     && (!rule.uri || rule.uri === uri.replace(/^\{|\}$/gu, '').toUpperCase())) return rule;
+  return undefined;
 }
 
 export function extensionSites(shape: DrawingNode, source: typeof plain = plain) {

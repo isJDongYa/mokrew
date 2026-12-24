@@ -272,6 +272,7 @@ export function createSlidePlayer(deck: SlideEditorHost, cursor: SlideEditorCurs
       if(!visit)return;
       const index=visit.path.indexOf(current);
       if(index>=0)return visit.path[index+direction]??visit.parent;
+      return undefined;
     };
     function back(): void {
       if (preparing) return;
