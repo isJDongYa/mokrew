@@ -1,3 +1,4 @@
+import {isList} from './array.js';
 import type {
   WorksheetReviewEditContext, XlsxSetCellWatchesEdit, XlsxSetIgnoredErrorsEdit,
   XlsxSetProtectedRangesEdit, XlsxSetScenariosEdit, XlsxSetWorksheetProtectionEdit,
@@ -172,17 +173,18 @@ export function applyXlsxSetIgnoredErrorsEdit(entries: Map<string, Uint8Array>, 
         // Keep local namespace bindings and foreign attributes attached to
         // the same range. A changed range must not inherit another rule's flag.
         if (existing) container.attributes = existing.attributes;
-        const previous = new Map();
+        const previous = new Map<string, OoxmlXmlElement[]>();
         for (const rule of existing ? childOoxmlElements(existing, context.namespaceUri, 'ignoredError') : []) {
             const ranges = parseXlsxSequenceOfReferences(getOoxmlAttribute(rule, '', 'sqref')!).join(' ');
-            if (!previous.has(ranges)) previous.set(ranges, []);
-            previous.get(ranges).push(rule);
+            const rules = previous.get(ranges);
+            if (rules) rules.push(rule);
+            else previous.set(ranges, [rule]);
         }
         container.children = errors.map((error) => {
             const ranges = parseXlsxSequenceOfReferences(error.ranges.join(' ')).join(' ');
             const source = previous.get(ranges)?.shift();
             const element = ooxmlElement(ooxmlName(container.name.prefix, 'ignoredError', context.namespaceUri),
-                source?.attributes.filter(({ name }: Record<string, any>) => name.namespaceUri) ?? []);
+                source?.attributes.filter(({ name }) => name.namespaceUri) ?? []);
             setOoxmlAttribute(element, ooxmlName('', 'sqref', ''), ranges);
             if (error.misleadingFormat !== undefined) {
                 const uri = OOXML_NAMESPACE.spreadsheetMisleadingFormat;
@@ -255,7 +257,7 @@ function validateProtectedRangesEdit(edit: XlsxSetProtectedRangesEdit): void {
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     if (edit.ranges === null)
         return;
-    if (!Array.isArray(edit.ranges) || edit.ranges.length === 0) {
+    if (!isList(edit.ranges) || edit.ranges.length === 0) {
         throw new TypeError('XLSX protected ranges must be a non-empty array or null');
     }
     const names = new Set<string>();
@@ -266,19 +268,19 @@ function validateProtectedRangesEdit(edit: XlsxSetProtectedRangesEdit): void {
         if (names.has(normalizedName))
             throw new TypeError(`Duplicate XLSX protected range name: ${range.name}`);
         names.add(normalizedName);
-        if (!Array.isArray(range.ranges) || range.ranges.length === 0) {
+        if (!isList(range.ranges) || range.ranges.length === 0) {
             throw new TypeError(`XLSX protected range ${range.name} must contain at least one cell range`);
         }
         parseXlsxSequenceOfReferences(range.ranges.join(' '));
         if (range.verifier) {
             validateXlsxPasswordVerifier(range.verifier, `protected range ${range.name} password verifier`);
-            if (range.verifier.kind !== 'modern' && range.source!=='x14') {
+            if (range.verifier.kind !== 'modern' && !('source' in range && range.source==='x14')) {
                 throw new TypeError('XLSX protected ranges only support the standard modern password verifier');
             }
         }
         if (range.securityDescriptors !== undefined
-            && (!Array.isArray(range.securityDescriptors)
-                || range.securityDescriptors.some((descriptor: any) => typeof descriptor !== 'string'))) {
+            && (!isList(range.securityDescriptors)
+                || range.securityDescriptors.some((descriptor) => typeof descriptor !== 'string'))) {
             throw new TypeError(`XLSX protected range ${range.name} security descriptors must be strings`);
         }
     }
@@ -292,13 +294,13 @@ function validateScenariosEdit(edit: XlsxSetScenariosEdit): void {
         throw new TypeError('XLSX scenarios edit must be an object or null');
     }
     const { current, show, summaryRanges, items } = edit.scenarios;
-    if (!Array.isArray(items) || items.length === 0) {
+    if (!isList(items) || items.length === 0) {
         throw new TypeError('XLSX scenarios must contain at least one scenario');
     }
     validateScenarioIndex(current, items.length, 'current');
     validateScenarioIndex(show, items.length, 'show');
     if (summaryRanges !== undefined) {
-        if (!Array.isArray(summaryRanges))
+        if (!isList(summaryRanges))
             throw new TypeError('XLSX scenario summaryRanges must be an array');
         if (summaryRanges.length)
             parseXlsxSequenceOfReferences(summaryRanges.join(' '));
@@ -319,7 +321,7 @@ function validateScenariosEdit(edit: XlsxSetScenariosEdit): void {
             throw new TypeError(`XLSX scenario ${item.name} user must be a string`);
         if (item.comment !== undefined && typeof item.comment !== 'string')
             throw new TypeError(`XLSX scenario ${item.name} comment must be a string`);
-        if (!Array.isArray(item.inputs) || item.inputs.length === 0) {
+        if (!isList(item.inputs) || item.inputs.length === 0) {
             throw new TypeError(`XLSX scenario ${item.name} must contain at least one input cell`);
         }
         const references = new Set<string>();
@@ -360,7 +362,7 @@ function validateCellWatchesEdit(edit: XlsxSetCellWatchesEdit): void {
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     if (edit.watches === null)
         return;
-    if (!Array.isArray(edit.watches) || edit.watches.length === 0) {
+    if (!isList(edit.watches) || edit.watches.length === 0) {
         throw new TypeError('XLSX cell watches must be a non-empty array or null');
     }
     const references = new Set<string>();
@@ -379,16 +381,19 @@ function validateIgnoredErrorsEdit(edit: XlsxSetIgnoredErrorsEdit): void {
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     if (edit.errors === null)
         return;
-    if (!Array.isArray(edit.errors) || edit.errors.length === 0) {
+    if (!isList(edit.errors) || edit.errors.length === 0) {
         throw new TypeError('XLSX ignored errors must be a non-empty array or null');
     }
     for (const error of edit.errors) {
-        if (!error || typeof error !== 'object' || !Array.isArray(error.ranges) || error.ranges.length === 0) {
+        if (!error || typeof error !== 'object' || !isList(error.ranges) || error.ranges.length === 0) {
             throw new TypeError('XLSX ignored error must contain at least one cell range');
         }
         parseXlsxSequenceOfReferences(error.ranges.join(' '));
-        for (const field of [...XLSX_IGNORED_ERROR_BOOLEAN_FIELDS, 'misleadingFormat']) {
-            if (error[field] !== undefined && typeof error[field] !== 'boolean') {
+        for (const field of [...XLSX_IGNORED_ERROR_BOOLEAN_FIELDS, 'misleadingFormat'] as const) {
+            const value = field === 'misleadingFormat'
+                ? ('misleadingFormat' in error ? error.misleadingFormat : undefined)
+                : error[field];
+            if (value !== undefined && typeof value !== 'boolean') {
                 throw new TypeError(`XLSX ignored error ${field} must be a boolean`);
             }
         }

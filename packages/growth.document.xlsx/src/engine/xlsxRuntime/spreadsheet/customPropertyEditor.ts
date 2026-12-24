@@ -28,7 +28,7 @@ export function applyXlsxSetWorksheetCustomPropertiesEdit(entries: Map<string, U
     const packageModel = readXlsxPackageGraph(entries);
     const worksheetRelationships = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === sheet.partPath)?.relationships ?? [];
     const normalized = normalizeEdit(edit, worksheet.customProperties);
-    const incoming = new Map();
+    const incoming = new Map<string,number>();
     for (const { relationships } of packageModel.relationshipSets) {
         for (const relationship of relationships) {
             if (relationship.targetMode !== 'Internal') continue;
@@ -96,7 +96,7 @@ export function applyXlsxSetWorksheetCustomPropertiesEdit(entries: Map<string, U
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-function normalizeEdit(edit: XlsxSetWorksheetCustomPropertiesEdit, existing: readonly any[]): readonly NormalizedCustomPropertyEdit[] {
+function normalizeEdit(edit: XlsxSetWorksheetCustomPropertiesEdit, existing: ReturnType<typeof parseXlsxWorksheetModel>['customProperties']): readonly NormalizedCustomPropertyEdit[] {
     if (typeof edit.sheetId !== 'string' || !edit.sheetId.trim()) {
         throw new TypeError('XLSX worksheet custom property sheetId must not be empty');
     }
@@ -133,7 +133,7 @@ function normalizeEdit(edit: XlsxSetWorksheetCustomPropertiesEdit, existing: rea
     const byName = new Map(updates.map(property => [property.name, property]));
     return existing.map(({name}) => byName.get(name) ?? {name, unchanged: true as const});
 }
-function planProperties(entries: ReadonlyMap<string, Uint8Array>, edits: readonly NormalizedCustomPropertyEdit[], existing: ReturnType<typeof parseXlsxWorksheetModel>['customProperties'], relationships: readonly OoxmlPackageRelationship[], worksheetPart: string, incoming: Map<string, any>): readonly PlannedCustomProperty[] {
+function planProperties(entries: ReadonlyMap<string, Uint8Array>, edits: readonly NormalizedCustomPropertyEdit[], existing: ReturnType<typeof parseXlsxWorksheetModel>['customProperties'], relationships: readonly OoxmlPackageRelationship[], worksheetPart: string, incoming: ReadonlyMap<string, number>): readonly PlannedCustomProperty[] {
     const existingByName = new Map(existing.map((property) => [property.name, property]));
     const usedRelationshipIds = new Set(relationships.map(({ id }) => id));
     const usedPartPaths = new Set(entries.keys());
@@ -147,14 +147,14 @@ function planProperties(entries: ReadonlyMap<string, Uint8Array>, edits: readonl
         const relationshipId = previous?.relationshipId ?? allocateRelationshipId(usedRelationshipIds);
         usedRelationshipIds.add(relationshipId);
         const incomingCount = previous ? incoming.get(previous.partPath) : 0;
-        const partPath = previous && incomingCount <= 1
+        const partPath = previous && incomingCount !== undefined && incomingCount <= 1
             ? previous.partPath
             : allocatePartPath(usedPartPaths, worksheetPart);
         usedPartPaths.add(partPath);
         return Object.freeze({ ...edit, relationshipId, partPath });
     }));
 }
-function validatedContentType(contentType: string): string {
+function validatedContentType(contentType: string | undefined): string {
     if (typeof contentType !== 'string')
         throw new TypeError('XLSX custom property content type is invalid');
     const value = contentType.trim();

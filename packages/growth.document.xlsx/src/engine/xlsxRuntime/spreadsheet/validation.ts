@@ -1,4 +1,4 @@
-import type { XlsxExtensionCatalogModel, XlsxWorkbookSheetModel } from './spreadsheetTypes.js';
+import type { XlsxPackageInspection } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlContentTypesModel, OoxmlPackageModel } from '@mokrew/document/opc/ooxml/index';
 import { retainedAttachmentCycles } from '../opc/attachmentCycles.js';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
@@ -52,16 +52,16 @@ export function validateXlsxPackageForSave(entries: Map<string, Uint8Array>, sou
         const drawingOwners = collectXlsxDrawingOwners(model, inspection, entries);
         const metadata = parseXlsxMetadataModel(entries);
         validateXlsxRichParts(entries, model, inspection, metadata);
-        const boundTables = new Map();
+        const boundTables = new Map<string, {owner:string; id:string}>();
         for (const sheet of workbook.sheets) {
             if (sheet.kind === 'worksheet') {
                 const grid = indexedWorksheet(entries, sheet.partPath);
                 // Check grid order and cardinality on the selected MCE branch in the worksheet parser.
-                const worksheet: Record<string, any> = parseXlsxWorksheetModel(entries, sheet.id, metadata, {workbook,validateLayout:true,...(grid && {
+                const worksheet = parseXlsxWorksheetModel(entries, sheet.id, metadata, {workbook,validateLayout:true,...(grid && {
                     readXmlPart: (path: string) => path===sheet.partPath ? grid.header() : inspectXlsxPartTree(entries,path),
                 })});
                 validatePivotDynamicAnchors(workbook.advancedData,sheet.name,worksheet.cells);
-                validateXlsxDrawingOwners(drawingOwners, sheet.partPath, worksheet.drawingReferences ?? []);
+                validateXlsxDrawingOwners(drawingOwners, sheet.partPath, [...(worksheet.drawingReferences ?? [])]);
                 for (const table of worksheet.tables) {
                     if (boundTables.has(table.partPath))
                         throw new Error('Duplicate XLSX table binding: ' + table.partPath);
@@ -71,16 +71,16 @@ export function validateXlsxPackageForSave(entries: Map<string, Uint8Array>, sou
         }
         validateXlsxLegacyDrawingParts(entries, model, inspection);
         validateXlsxDataSources(entries, model, inspection, workbook, boundTables);
-        validateXlsxXmlStores(entries,(workbook.extensions as XlsxExtensionCatalogModel & Record<string, any>).xmlStorage,inspection.profile);
-        validateXlsxThumbnailRelationships((workbook.extensions as XlsxExtensionCatalogModel & Record<string, any>).media);
-        validateXlsxCustomData((workbook.extensions as XlsxExtensionCatalogModel & Record<string, any>).customData);
-        validateSurveyBindings((workbook.extensions as XlsxExtensionCatalogModel & Record<string, any>).surveys);
-        validateLinkedParts((workbook.extensions as XlsxExtensionCatalogModel & Record<string, any>).sources,'source extension');
-        validateLinkedParts((workbook.extensions as XlsxExtensionCatalogModel & Record<string, any>).filterBranches,'filter branches');
-        validateLinkedParts((workbook.extensions as XlsxExtensionCatalogModel & Record<string, any>).richRefresh,'rich value refresh');
-        validateLinkedParts((workbook.extensions as XlsxExtensionCatalogModel & Record<string, any>).pivotRich,'pivot rich data');
-        validateLinkedParts((workbook.extensions as XlsxExtensionCatalogModel & Record<string, any>).namedViews,'namedSheetViews');
-        validateLinkedParts((workbook.extensions as XlsxExtensionCatalogModel & Record<string, any>).python,'Python');
+        validateXlsxXmlStores(entries,workbook.extensions.xmlStorage,inspection.profile);
+        validateXlsxThumbnailRelationships(workbook.extensions.media);
+        validateXlsxCustomData(workbook.extensions.customData);
+        validateSurveyBindings(workbook.extensions.surveys);
+        validateLinkedParts(workbook.extensions.sources,'source extension');
+        if (workbook.extensions.filterBranches) validateLinkedParts({issues:[...workbook.extensions.filterBranches.issues]},'filter branches');
+        validateLinkedParts(workbook.extensions.richRefresh,'rich value refresh');
+        validateLinkedParts(workbook.extensions.pivotRich,'pivot rich data');
+        validateLinkedParts(workbook.extensions.namedViews,'namedSheetViews');
+        validateLinkedParts(workbook.extensions.python,'Python');
         validateFeaturePropertyBags(workbook.extensions.featureBags);
         validateXlsxPivotBindings(entries, model, inspection, workbook as Parameters<typeof validateXlsxPivotBindings>[3], boundTables);
         const relationshipGraph = inspectOoxmlRelationshipGraph(entries, model);
@@ -155,20 +155,20 @@ function assertPartContentType(contentTypes: OoxmlContentTypesModel, partPath: s
 
 // ECMA-376 §12.3.1, .2, .7, .20, .23, .24. Resolving a named target alone
 // does not detect a second workbook, an orphan sheet or a misplaced chain.
-function validateWorkbookParts(model: OoxmlPackageModel, {parts, profile, contentType}: Record<string, any>, entries: OoxmlArchiveEntries) {
+function validateWorkbookParts(model: OoxmlPackageModel, {parts, profile, contentType}: XlsxPackageInspection, entries: OoxmlArchiveEntries) {
     const expected = new Map([[contentType, new Set([parts.workbook])],
         [STYLES_CONTENT_TYPE, new Set(parts.styles ? [parts.styles] : [])],
         [SHARED_STRINGS_CONTENT_TYPE, new Set(parts.sharedStrings ? [parts.sharedStrings] : [])],
         [CALC_CHAIN_CONTENT_TYPE, new Set(parts.calcChain ? [parts.calcChain] : [])]]);
     const sheetRoles = new Map([['worksheet', WORKSHEET_CONTENT_TYPE],
         ['chartsheet', CHARTSHEET_CONTENT_TYPE], ['dialogsheet', DIALOGSHEET_CONTENT_TYPE]]);
-    const sheets = new Map(parts.sheets.map((sheet: XlsxWorkbookSheetModel) => [sheet.relationshipId, sheet]));
+    const sheets = new Map(parts.sheets.map((sheet) => [sheet.relationshipId, sheet]));
     for (const [role, mime] of sheetRoles)
-        expected.set(mime, new Set(parts.sheets.filter((sheet: XlsxWorkbookSheetModel) => sheet.kind.toLowerCase() === role).map((sheet: Record<string, unknown>) => sheet.partPath)));
+        expected.set(mime, new Set(parts.sheets.filter((sheet) => sheet.kind.toLowerCase() === role).map((sheet) => sheet.partPath)));
     for (const path of entries.keys()) {
         if (path === '[Content_Types].xml') continue;
         const type = ooxmlContentTypeForPart(model.contentTypes, path);
-        if (expected.has(type) && !expected.get(type)!.has(path))
+        if (type && expected.get(type)?.has(path) === false)
             throw new Error(`XLSX unreferenced or duplicate part with content type ${type}: ${path}`);
     }
     for (const {sourcePart, relationships} of model.relationshipSets) {
@@ -190,7 +190,7 @@ function validateWorkbookParts(model: OoxmlPackageModel, {parts, profile, conten
                 throw new Error(`XLSX officeDocument relationship must originate at package root: ${id}`);
             if (role === 'calcChain' && sourcePart !== parts.workbook)
                 throw new Error(`XLSX calcChain relationship must originate at workbook: ${id}`);
-            if (sheetRoles.has(role) && (sourcePart !== parts.workbook || (sheets.get(id) as Record<string, any>)?.partPath !== resolvedTarget))
+            if (sheetRoles.has(role) && (sourcePart !== parts.workbook || sheets.get(id)?.partPath !== resolvedTarget))
                 throw new Error(`XLSX ${role} relationship is not bound to a workbook sheet: ${sourcePart}#${id}`);
         }
     }

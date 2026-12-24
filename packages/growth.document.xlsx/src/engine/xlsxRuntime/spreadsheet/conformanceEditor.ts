@@ -1,4 +1,4 @@
-import type { SpreadsheetSnapshot } from './spreadsheetTypes.js';
+import type { XlsxMetadataModel, XlsxPackageInspection, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlXmlElement, XlsxConformance, XlsxNamespaceProfile } from '@mokrew/document/opc/ooxml/index';
 import { inspectXlsxPartTree, readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlName, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -52,12 +52,28 @@ function relationshipType(type: string, source: string, target: string) {
 
 // Follow actual relationships, including cycles and non-.xml part names.
 // Do not convert orphaned parts, foreign business XML or external targets.
-function reachableParts(entries: OoxmlArchiveEntries, model: OoxmlPackageModel | undefined, profile: XlsxNamespaceProfile, issues: any[]) {
-    const sets = new Map(model!.relationshipSets.map(set=>[set.sourcePart,set]));
+type ConversionView = {
+    readonly metadataCatalog?: XlsxMetadataModel;
+    readonly workbook: {properties:{dateSystem:'1900'|'1904'|'strict1900'}};
+    readonly worksheets: ReadonlyMap<string,
+        | (Pick<XlsxWorksheetModel, 'cells' | 'cellPresentations'> & {opaqueSource?:false; pages?:never})
+        | {opaqueSource:true; pages?:never}
+        | {opaqueSource?:false; pages:import('../ast/rowPages.js').XlsxRowPages}>;
+};
+type MigrationIssue = {part:string; detail:string};
+type MigrationPart = {
+    path: string;
+    contentType?: string;
+    relationships?: boolean;
+    custom?: boolean;
+    schema?: string;
+};
+function reachableParts(entries: OoxmlArchiveEntries, model: OoxmlPackageModel, profile: XlsxNamespaceProfile, issues: MigrationIssue[]) {
+    const sets = new Map(model.relationshipSets.map(set=>[set.sourcePart,set]));
     const pending = new Set(['']);
-    const custom = new Set();
-    const schemas = new Map();
-    const parts = new Map();
+    const custom = new Set<string>();
+    const schemas = new Map<string,string>();
+    const parts = new Map<string,MigrationPart>();
     const opposite = profile.conformance === 'strict' ? ns.relationshipAttributes : ns.strictRelationshipAttributes;
     for (const source of pending) {
         const set = sets.get(source);
@@ -74,7 +90,7 @@ function reachableParts(entries: OoxmlArchiveEntries, model: OoxmlPackageModel |
                 fail('missing target '+path);
                 continue;
             }
-            const contentType = ooxmlContentTypeForPart(model!.contentTypes,path);
+            const contentType = ooxmlContentTypeForPart(model.contentTypes,path);
             if (!contentType) fail('missing content type for '+path);
             const role = type.startsWith(profile.documentRelationships+'/') ? type.slice(profile.documentRelationships.length+1) : '';
             if (role==='customXml') custom.add(path);
@@ -102,14 +118,19 @@ function reachableParts(entries: OoxmlArchiveEntries, model: OoxmlPackageModel |
             }
         }
     }
-    for (const [path,schema] of schemas) parts.get(path).schema = schema;
+    function partAt(path: string) {
+        const part = parts.get(path);
+        if (!part) throw new Error('Unreachable XLSX package part: '+path);
+        return part;
+    }
+    for (const [path,schema] of schemas) partAt(path).schema = schema;
     for (const path of custom) {
         if (schemas.has(path)) issues.push({part:path,detail:'customXml also used as a standard Office part'});
         else {
-            const root = childOoxmlElements(inspectXlsxPartTree(entries,path as string))[0];
+            const root = childOoxmlElements(inspectXlsxPartTree(entries,path))[0];
             const shared = sharedXmlSchema(root?.name.namespaceUri ?? '');
-            if (shared) parts.get(path).schema = shared;
-            else parts.get(path).custom = true;
+            if (shared) partAt(path).schema = shared;
+            else partAt(path).custom = true;
         }
     }
     return parts;
@@ -117,9 +138,9 @@ function reachableParts(entries: OoxmlArchiveEntries, model: OoxmlPackageModel |
 
 // XSD validates r:id as a string. It cannot check what the relationship
 // points at, or whether a header/footer slot still identifies a shape.
-function checkDrawingReferences(entries: OoxmlArchiveEntries, graph: OoxmlPackageModel | undefined, {profile,parts}: Record<string, any>, issues: any[]) {
+function checkDrawingReferences(entries: OoxmlArchiveEntries, graph: OoxmlPackageModel, {profile,parts}: XlsxPackageInspection, issues: MigrationIssue[]) {
     const drawingNamespace = profile.conformance==='strict' ? ns.strictSpreadsheetDrawing : ns.spreadsheetDrawing;
-    const sets = new Map(graph!.relationshipSets.map(set=>[set.sourcePart,set.relationships]));
+    const sets = new Map(graph.relationshipSets.map(set=>[set.sourcePart,set.relationships]));
     for (const {partPath} of parts.sheets) {
         const links = sets.get(partPath) ?? [];
         const tree = processMarkupCompatibility(inspectXlsxPartTree(entries,partPath),SUPPORTED_XLSX_NAMESPACES);
@@ -151,7 +172,7 @@ function checkDrawingReferences(entries: OoxmlArchiveEntries, graph: OoxmlPackag
     }
 }
 
-function rejectMigration(target: string, issues: any[]) {
+function rejectMigration(target: string, issues: MigrationIssue[]) {
     if (!issues.length) return;
     const summary = [...new Set(issues.map(({part,detail})=>part+': '+detail))];
     throw Object.assign(new Error('Cannot convert XLSX to '+target+'\n'+summary.join('\n')),
@@ -192,7 +213,7 @@ function convertConsolidation(element: OoxmlXmlElement, strict: boolean) {
     }
 }
 
-export function convertXlsxConformance(entries: Map<string, Uint8Array>, target: 'strict' | 'transitional', ast: SpreadsheetSnapshot) {
+export function convertXlsxConformance(entries: Map<string, Uint8Array>, target: 'strict' | 'transitional', ast: ConversionView) {
     if (target !== 'strict' && target !== 'transitional') {
         throw new TypeError('XLSX conformance must be strict or transitional: '+target);
     }
@@ -206,11 +227,12 @@ export function convertXlsxConformance(entries: Map<string, Uint8Array>, target:
     const destination = schemaNames(target);
     const rename = new Map([...schemas].map(([file,uri])=>[uri,destination.get(file)] as const).filter(([,uri])=>uri));
     const toRelationships = rename.get(profile.documentRelationships);
-    const issues: any[] = [];
+    const issues: MigrationIssue[] = [];
     const parts = reachableParts(entries, model, profile, issues);
     const dateParts = new Set(layout.sheets.map(sheet=>sheet.partPath));
-    const changedParts = new Set();
-    const metadataDelta = ast.metadataCatalog ? (strict ? 0 : 1) - ast.metadataCatalog.indexBase : 0;
+    const changedParts = new Set<string>();
+    const metadataBase = ast.metadataCatalog?.indexBase;
+    const metadataDelta = metadataBase === undefined ? 0 : (strict ? 0 : 1) - metadataBase;
     for (const part of parts.values()) {
         const {path,contentType,schema,relationships} = part;
 
@@ -276,7 +298,7 @@ export function convertXlsxConformance(entries: Map<string, Uint8Array>, target:
             if (dateParts.has(path)) visitOoxmlElements(tree, cell=>convertXlsxIsoCell(cell,ast.workbook.properties.dateSystem));
             if (writeXlsxPartTree(entries,path,tree)) changedParts.add(path);
         } catch (error) {
-            issues.push({part:path,detail:(error as Error).message});
+            issues.push({part:path,detail:error instanceof Error ? error.message : String(error)});
         }
     }
     rejectMigration(target,issues);
@@ -290,11 +312,12 @@ export function convertXlsxConformance(entries: Map<string, Uint8Array>, target:
         converted = readXlsxPackageGraph(entries);
         result = inspectXlsxPackage(entries,converted);
     } catch (error) {
-        issues.push({part:layout.workbook,detail:(error as Error).message});
+        issues.push({part:layout.workbook,detail:error instanceof Error ? error.message : String(error)});
         rejectMigration(target,issues);
+        throw error;
     }
-    if (result!.profile.conformance!==target) throw new Error('XLSX conversion did not produce '+target);
-    const outputs = reachableParts(entries,converted,result!.profile,issues);
+    if (result.profile.conformance!==target) throw new Error('XLSX conversion did not produce '+target);
+    const outputs = reachableParts(entries,converted,result.profile,issues);
     const readDraft = (path: string) => inspectXlsxPartTree(entries, path);
     for (const part of outputs.values()) {
         if (part.relationships || part.custom) continue;
@@ -304,27 +327,28 @@ export function convertXlsxConformance(entries: Map<string, Uint8Array>, target:
     }
     if (!issues.length) {
         try {
-            checkDrawingReferences(entries,converted,result!,issues);
+            checkDrawingReferences(entries,converted,result,issues);
             validateXlsxPackageForSave(entries);
         } catch (error) {
-            issues.push({part:layout.workbook,detail:(error as Error).message});
+            issues.push({part:layout.workbook,detail:error instanceof Error ? error.message : String(error)});
         }
     }
     rejectMigration(target,issues);
     return Object.freeze({changed:changedParts.size>0,changedParts:Object.freeze([...changedParts].sort())});
 }
 
-function addMissingDateFormats(entries: Map<string, Uint8Array>,ast: SpreadsheetSnapshot,changedParts: Set<unknown>) {
+function addMissingDateFormats(entries: Map<string, Uint8Array>,ast: ConversionView,changedParts: Set<string>) {
     for (const [sheetId, sheet] of ast.worksheets) {
         if (sheet.pages || sheet.opaqueSource) continue;
-        const groups = new Map();
+        const groups = new Map<string,[string,...string[]]>();
         for (const cell of sheet.cells) {
             if (cell.content?.kind !== 'date' || cell.storageType !== 'd') continue;
             const style = sheet.cellPresentations.get(cell.reference)?.resolvedStyle?.numberFormat?.code;
             if (style && style !== 'General') continue;
             const format = cell.content.iso.includes('T') ? 'yyyy-mm-dd hh:mm:ss' : 'yyyy-mm-dd';
-            if (!groups.has(format)) groups.set(format, []);
-            groups.get(format).push(cell.reference);
+            const existing = groups.get(format);
+            if (existing) existing.push(cell.reference);
+            else groups.set(format,[cell.reference]);
         }
         for (const [numberFormat,[range,...additionalRanges]] of groups) {
             const result = applyXlsxRangeStyleEdit(entries, {sheetId,range,additionalRanges,style:{numberFormat}});

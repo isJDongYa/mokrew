@@ -1,6 +1,6 @@
 import { isList } from './array.js';
 import type {
-  SpreadsheetEdit, SupportingPropertyBagParts, WorksheetCellTarget, XlsxMetadataModel,
+  SupportingPropertyBagParts, WorksheetCellTarget, XlsxMetadataModel,
   XlsxPackageInspection, XlsxRichArrayResourceEdit, XlsxRichArrayValueType, XlsxRichEditValue,
   XlsxRichValueCatalogModel, XlsxRichValueEdit, XlsxRichValueEntryEdit, XlsxRichValueFallbackEdit,
   XlsxRichValueResourceEdit, XlsxRichValueResourcesEdit, XlsxRichValueValueType,
@@ -30,7 +30,7 @@ import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, updateXlsxWorksheetDimension, } from './worksheetGridXml.js';
 import { clearDisplayImage, writeDisplayImage } from './displayImageEditor.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
-function ensureRichPartLinks(entries: Map<string, Uint8Array>, source: string, {data, structure, relations}: Record<string, any>) {
+function ensureRichPartLinks(entries: Map<string, Uint8Array>, source: string, {data, structure, relations}: Partial<XlsxRichValueCatalogModel['parts']>) {
     const existing = readXlsxPackageGraph(entries).relationshipSets.find(item => item.sourcePart === source)?.relationships ?? [];
     const ids = existing.map(item => item.id);
     const upsert = [];
@@ -38,7 +38,7 @@ function ensureRichPartLinks(entries: Map<string, Uint8Array>, source: string, {
         [data, XLSX_RICH_VALUE_RELATIONSHIP, 'rRichValues'],
         [structure, XLSX_RICH_VALUE_STRUCTURE_RELATIONSHIP, 'rRichValueStructures'],
         [relations, RICH_RELATIONS_TYPE, 'rRichValueRel'],
-    ]) {
+    ] as const) {
         if (!part || existing.some(item => item.type === type)) continue;
         const id = allocateXlsxRelationshipId(ids, base);
         ids.push(id);
@@ -46,7 +46,7 @@ function ensureRichPartLinks(entries: Map<string, Uint8Array>, source: string, {
     }
     if (upsert.length) updateOoxmlRelationships(entries, source, {upsert: upsert as OoxmlRelationshipMutation[]}, xlsxPartDrafts(entries));
 }
-export function applyXlsxInsertCellImageEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxInsertCellImageEdit(entries: Map<string, Uint8Array>, edit: Parameters<typeof writeDisplayImage>[1] & {storage?: 'richValue'|'displayImage'}) {
     const inspection = inspectXlsxPackage(entries);
     const cell = edit.cell;
     parseXlsxCellReference(cell);
@@ -62,7 +62,7 @@ export function applyXlsxInsertCellImageEdit(entries: Map<string, Uint8Array>, e
         const prior = parseXlsxWorksheetModel(entries,edit.sheetId,undefined,{workbook}).cells.find(item=>item.reference===cell);
         if (edit.storage==='displayImage' || (edit.storage===undefined && !prior?.metadata?.richValue)) {
             if (prior?.metadata?.richValue) applyXlsxWorksheetRichValueEdit(entries,{sheetId:edit.sheetId,cell,richValue:null});
-            return writeDisplayImage(entries,edit as Parameters<typeof writeDisplayImage>[1],inspection,workbook.sheets,prior?.displayImage);
+            return writeDisplayImage(entries,edit,inspection,workbook.sheets,prior?.displayImage);
         }
         if (edit.storage==='richValue' && prior?.displayImage?.picture && !prior.displayImage.derived)
             clearDisplayImage(entries,edit.sheetId,cell,inspection,workbook.sheets,prior.displayImage);
@@ -71,17 +71,20 @@ export function applyXlsxInsertCellImageEdit(entries: Map<string, Uint8Array>, e
     applyXlsxWorksheetTypedCellEdit(entries, { sheetId:edit.sheetId, cell,
         content:{kind:'error',code:'#VALUE!'} });
     const type = '_localImage';
-    const picture = { type, entries:[
-        { key:'_rvRel:LocalImageIdentifier', valueType:'integer', value:0 },
+    const imageId = { key:'_rvRel:LocalImageIdentifier', valueType:'integer' as const, value:0 };
+    const picture: XlsxRichValueEdit = { type, entries:[
+        imageId,
         { key:'CalcOrigin', valueType:'integer', value:5 },
         { key:'Text', valueType:'string', value:alt },
     ] };
-    const metadata = ensureRichValueCatalog(entries, inspection, picture as XlsxRichValueEdit);
-    const data = metadata.richValues!.parts.data;
-    const part = (metadata.richValues!.parts as { relations?: string }).relations ?? allocateXlsxPartPath(entries, path.posix.dirname(data), 'richValueRel');
+    const metadata = ensureRichValueCatalog(entries, inspection, picture);
+    const parts = metadata.richValues?.parts;
+    if (!parts) throw new Error('XLSX rich image catalog is missing');
+    const data = parts.data;
+    const part = parts.relations ?? allocateXlsxPartPath(entries, path.posix.dirname(data), 'richValueRel');
     const r = OOXML_NAMESPACE.relationshipAttributes;
     let document;
-    if ((metadata.richValues!.parts as { relations?: any }).relations) document = readXlsxPartTree(entries, part);
+    if (parts.relations) document = readXlsxPartTree(entries, part);
     else {
         const xml = `<richValueRels xmlns="${RICH_RELATIONS_NAMESPACE}" xmlns:r="${r}"/>`;
         document = parseOoxmlXml(xml, part);
@@ -90,11 +93,11 @@ export function applyXlsxInsertCellImageEdit(entries: Map<string, Uint8Array>, e
         ensureRichPartLinks(entries, data, {relations:part});
     }
     // Some readers discover local pictures directly from the workbook. Both paths must name the same parts.
-    ensureRichPartLinks(entries, inspection.parts.workbook, {data, structure:metadata.richValues!.parts.structure, relations:part});
+    ensureRichPartLinks(entries, inspection.parts.workbook, {data, structure:parts.structure, relations:part});
     const root = rootElement(document, RICH_RELATIONS_NAMESPACE, 'richValueRels', part);
-    const media = storeWorksheetImage(entries, inspection.parts.workbook, edit as Parameters<typeof storeWorksheetImage>[2]);
+    const media = storeWorksheetImage(entries, inspection.parts.workbook, edit);
     const id = linkWorksheetImage(entries, part, media, inspection.profile);
-    picture.entries[0]!.value = childOoxmlElements(root, RICH_RELATIONS_NAMESPACE, 'rel').length;
+    imageId.value = childOoxmlElements(root, RICH_RELATIONS_NAMESPACE, 'rel').length;
     const bindings = root.attributes.filter(attr => attr.name.namespaceUri === OOXML_NAMESPACE.xmlns);
     let prefix = bindings.find(attr => attr.name.prefix === 'xmlns' && attr.value === r)?.name.localName ?? 'r';
     if (!bindings.some(attr => attr.name.prefix === 'xmlns' && attr.name.localName === prefix && attr.value === r)) {
@@ -104,7 +107,7 @@ export function applyXlsxInsertCellImageEdit(entries: Map<string, Uint8Array>, e
     root.children.splice(extensionInsertionIndex(root), 0,
         ooxmlElement(ooxmlName(root.name.prefix,'rel',RICH_RELATIONS_NAMESPACE), [{name:ooxmlName(prefix,'id',r),value:id}]));
     writeXlsxPartTree(entries, part, document);
-    applyXlsxWorksheetRichValueEdit(entries, {sheetId:edit.sheetId,cell,richValue:picture as XlsxRichValueEdit});
+    applyXlsxWorksheetRichValueEdit(entries, {sheetId:edit.sheetId,cell,richValue:picture});
     invalidateXlsxCalculationChain(entries);
 }
 
@@ -441,16 +444,16 @@ function topologicalRichValueResources(resources: XlsxRichValueResourcesEdit): r
     const arrays = new Map((resources.arrays ?? []).map((value) => [value.id, value]));
     const ordered: XlsxRichValueResourceEdit[] = [];
     const state = new Map<string, 'visiting' | 'done'>();
-    const richDependenciesInArray = (id: string, seen = new Set()): any => {
+    const richDependenciesInArray = (id: string, seen = new Set<string>()): string[] => {
         if (seen.has(id))
             return [];
         seen.add(id);
         const array = arrays.get(id);
         if (!array)
             throw new Error(`XLSX local rich array resource was not found: ${id}`);
-        return array.values.flatMap((entry): any => {
+        return array.values.flatMap((entry): string[] => {
             if (entry.valueType === 'richValueReference')
-                return [localReferenceId(entry.value)].filter(Boolean);
+                return [localReferenceId(entry.value)].filter((id): id is string => !!id);
             if (entry.valueType === 'richArrayReference') {
                 const nested = localReferenceId(entry.value);
                 return nested ? richDependenciesInArray(nested, seen) : [];
@@ -970,7 +973,7 @@ export function compactXlsxValueMetadata(entries: Map<string, Uint8Array>, befor
 // Rich pictures are indexed by the position of <rel>, not by the relationship
 // ID. Renumber retained slots and preserve media referenced by any other part.
 function compactPictureRelations(entries: Map<string, Uint8Array>, catalog: XlsxRichValueCatalogModel, valueMap: ReadonlyMap<number, number>) {
-    const part = (catalog.parts as { relations?: any }).relations;
+    const part = catalog.parts.relations;
     if (!part) return;
     const discarded = new Set(), retained = new Set();
     for (const [index, value] of catalog.values.entries()) {
@@ -985,7 +988,7 @@ function compactPictureRelations(entries: Map<string, Uint8Array>, catalog: Xlsx
     const document = readXlsxPartTree(entries, part);
     const root = rootElement(document, RICH_RELATIONS_NAMESPACE, 'richValueRels', part);
     const slots = childOoxmlElements(root, RICH_RELATIONS_NAMESPACE, 'rel');
-    const mapping = new Map(), removeIds = new Set(), keep = new Set();
+    const mapping = new Map<number,number>(), removeIds = new Set(), keep = new Set();
     for (const [index, slot] of slots.entries()) {
         const id = getOoxmlAttribute(slot,OOXML_NAMESPACE.relationshipAttributes,'id')
             ?? getOoxmlAttribute(slot,OOXML_NAMESPACE.strictRelationshipAttributes,'id');
@@ -1107,7 +1110,7 @@ function compactRichValueCatalog(entries: Map<string, Uint8Array>, metadata: Xls
         setOoxmlAttribute(element, ooxmlName('', 's', ''), String(requiredMappedIndex(structureMap, model.structureIndex, 'rich value structure')));
         const valueElements = childOoxmlElements(element, XLSX_RICH_VALUE_NAMESPACE, 'v');
         for (const entry of model.entries) {
-            if (imageMap && entry.key.startsWith('_rvRel:') && entry.valueType === 'integer' && imageMap.has(entry.value))
+            if (imageMap && entry.key.startsWith('_rvRel:') && entry.valueType === 'integer' && typeof entry.value === 'number' && imageMap.has(entry.value))
                 setElementText(valueElements[entry.index]!, String(imageMap.get(entry.value)));
             if (typeof entry.value !== 'object')
                 continue;

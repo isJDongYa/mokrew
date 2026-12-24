@@ -73,7 +73,7 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
     if (roots.has(path)) return roots.get(path);
     signal?.throwIfAborted();
     const bytes = entries.get(path);
-    const parsed = bytes ? parseOoxmlXml(decodeOoxmlXmlSource(bytes), path).children.find(xmlElement) : undefined;
+    const parsed = bytes ? parseOoxmlXml(decodeOoxmlXmlSource(bytes), path).children.find(node => node.kind==='element') : undefined;
     roots.set(path, parsed as XmlElement);
     return parsed;
   };
@@ -136,9 +136,9 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
     const part = internal(relationship);
     const drawing = part ? root(part) : undefined;
     if (!part || !drawing) return;
-    for (const anchor of (drawing as typeof drawing & { children: any[] }).children.filter(xmlElement)) {
+    for (const anchor of drawing.children.filter(xmlElement)) {
       const imageRelationships = relationshipsOf(anchor, part).filter(item => type(item, 'image'));
-      const xdr = (drawing as typeof drawing & { name: Record<string, any> }).name.namespaceUri;
+      const xdr = drawing.name.namespaceUri;
       const picture = child(anchor, 'pic', xdr);
       const nonVisual = picture && child(picture, 'nvPicPr', xdr);
       const info = nonVisual && child(nonVisual, 'cNvPr', xdr);

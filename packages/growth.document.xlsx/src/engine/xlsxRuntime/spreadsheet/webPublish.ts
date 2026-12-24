@@ -1,3 +1,4 @@
+import {isList} from './array.js';
 import type { XlsxWebPublishItemModel } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -116,8 +117,9 @@ function assertEmpty(element: OoxmlXmlElement, label: string): void {
 
 // Update existing records by numeric id. Only the selected attributes change,
 // so extension attributes, lexical ids, siblings and relationships survive.
-export function patchWebPublishRecords(container: OoxmlXmlElement | undefined, patches: readonly any[] | null, namespace: string, sheetId?: string) {
-    if (!container || !Array.isArray(patches) || !patches.length)
+type PublishPatch = {id:number} & Partial<Record<'divId'|'destinationFile'|'sourceObject'|'title'|'sourceType'|'sourceReference',string | null>> & {autoRepublish?:boolean | null};
+export function patchWebPublishRecords(container: OoxmlXmlElement | undefined, patches: readonly PublishPatch[] | null, namespace: string, sheetId?: string) {
+    if (!container || !isList(patches) || !patches.length)
         throw new TypeError('XLSX publishing changes require existing records');
     const records = new Map(childOoxmlElements(container, namespace, sheetId ? 'webPublishItem' : 'webPublishObject')
         .map(element => [requiredUnsignedAttribute(element, 'id'), element]));
@@ -137,8 +139,8 @@ export function patchWebPublishRecords(container: OoxmlXmlElement | undefined, p
                 : typeof value !== 'string' || /[\x00-\x08\x0b\x0c\x0e-\x1f]/u.test(value)))
                 throw new TypeError('Invalid XLSX publishing value: ' + key);
             const field = key === 'sourceReference' ? 'sourceRef' : key;
-            setOoxmlAttribute(element, ooxmlName('', field, ''), (value === null ? undefined
-                : typeof value === 'boolean' ? (value ? '1' : '0') : value) as string);
+            setOoxmlAttribute(element, ooxmlName('', field, ''), value === null ? undefined
+                : typeof value === 'boolean' ? (value ? '1' : '0') : String(value));
         }
     }
     parseXlsxWebPublishItems(container, namespace, sheetId);

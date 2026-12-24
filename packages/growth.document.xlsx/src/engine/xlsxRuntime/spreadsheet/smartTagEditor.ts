@@ -22,7 +22,7 @@ export function applyXlsxSetSmartTagRegistryEdit(entries: Map<string, Uint8Array
             typeIndex,
         })))
         : []);
-    const dangling = usedTypeIndexes.find(({ typeIndex }: Record<string, any>) => typeIndex >= registry.types.length);
+    const dangling = usedTypeIndexes.find(({ typeIndex }) => typeIndex >= registry.types.length);
     if (dangling) {
         throw new Error(`XLSX smart tag type index ${dangling.typeIndex} is still referenced by worksheet ${dangling.sheet}`);
     }

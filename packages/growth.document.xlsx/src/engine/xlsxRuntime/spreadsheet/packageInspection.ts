@@ -18,7 +18,7 @@ const pageSize = 40;
 type Entries = ReadonlyMap<string, Uint8Array>;
 type ProtectionAst = Pick<WorkbookExtensionAst,'metadataCatalog'> & { workbook: import('./calculationTypes.js').CalendarWorkbook & { volatileDependencies?: VolatileDependencies; localCubes?: readonly LocalCubeDefinition[]; extensions?: { activeContent: WorkbookCompatibilityResource[]; media?: XlsxMedia }; security: { protection: { lockStructure: boolean; lockWindows: boolean; lockRevision: boolean; workbookVerifier?: { kind: WorkbookPasswordVerifier } } } };
   worksheets: ReadonlyMap<string, WorkbookExtensionWorksheet & import('./calculationTypes.js').CalculationSheet & { protection?: { sheet: boolean; objects: boolean; scenarios: boolean; verifier?: { kind: WorkbookPasswordVerifier } };
-    protectedRanges?: readonly { name: string; ranges: string[]; verifier?: { kind: WorkbookPasswordVerifier }; securityDescriptors: string[] }[] }> };
+    protectedRanges?: readonly { name: string; ranges: string[]; verifier?: { kind: WorkbookPasswordVerifier }; securityDescriptors: string[] }[] }> } & WorkbookCompatibilityAst;
 
 type OpcRelationship = { id: string; type: string; target: string; resolvedTarget: string;
   targetMode: 'Internal' | 'External'; diagnostic?: string };
@@ -116,7 +116,7 @@ export function workbookPackageInspection(physical: readonly WorkbookZipEntry[])
     }
     if (section === 'compatibility-lexicals') {
       const rows = report.lexicals ??= inspectWorkbookCompatibilityLexicals(entries,report.relationships,report.layout,report.profile,
-        ast as unknown as WorkbookCompatibilityAst,signal);
+        ast,signal);
       return {section,...page(rows,item=>JSON.stringify(item).toLowerCase().includes(term))};
     }
     if (section === 'extensions') {

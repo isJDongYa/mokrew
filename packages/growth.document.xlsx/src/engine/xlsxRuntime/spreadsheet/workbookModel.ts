@@ -1,5 +1,5 @@
 import { isList } from './array.js';
-import type { XlsxWorkbookSheetModel, SpreadsheetEdit, XlsxPackageInspection, XlsxPasswordVerifier, XlsxSheetKind } from './spreadsheetTypes.js';
+import type { XlsxWorkbookSheetModel, XlsxPackageInspection, XlsxPasswordVerifier, XlsxSheetKind } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
 import { fixedArrayChains, isArrayChainChild } from '../compatibility/arrayChain.js';
@@ -158,7 +158,56 @@ function parsePasswordVerifier(element: OoxmlXmlElement | undefined, prefix: '' 
     validateXlsxPasswordVerifier(verifier as XlsxPasswordVerifier | undefined, `${prefix || 'sharing'} password verifier`);
     return Object.freeze(verifier);
 }
-export function applyXlsxWorkbookSecurityEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export type WorkbookSecurityEdit = {
+    readOnlyRecommended?: boolean;
+    userName?: string | null;
+    removePersonalInformationOnSave?: boolean;
+    lockStructure?: boolean;
+    lockWindows?: boolean;
+    lockRevision?: boolean;
+    sharingVerifier?: XlsxPasswordVerifier | null;
+    workbookVerifier?: XlsxPasswordVerifier | null;
+    revisionsVerifier?: XlsxPasswordVerifier | null;
+};
+export type CalculationPropertiesEdit = {
+    kind?: string;
+    calculationId?: number | null;
+    mode?: 'auto' | 'autoNoTable' | 'manual';
+    referenceMode?: 'A1' | 'R1C1';
+    fullCalculationOnLoad?: boolean;
+    iterate?: boolean;
+    iterationCount?: number;
+    iterationDelta?: number;
+    fullPrecision?: boolean;
+    calculationCompleted?: boolean;
+    calculateOnSave?: boolean;
+    concurrentCalculation?: boolean;
+    concurrentManualCount?: number | null;
+    forceFullCalculation?: boolean;
+};
+type FunctionGroupsEdit = {
+    builtInGroupCount?: number | null;
+    names?: readonly (string | null)[];
+};
+export type WorkbookPropertiesEdit = {
+    dateSystem?: '1900' | '1904';
+    codeName?: string | null;
+    defaultThemeVersion?: number | null;
+    fileRecoveryChanges?: Parameters<typeof applyRecoveryChanges>[2];
+    functionGroups?: FunctionGroupsEdit | null;
+    fileVersion?: {
+        applicationName?: string | null;
+        lastEdited?: string | number | null;
+        lowestEdited?: string | number | null;
+        build?: string | null;
+        codeName?: string | null;
+    } | null;
+};
+export type WorkbookViewEdit = {viewId: string} &
+    Partial<Omit<ReturnType<typeof parseWorkbookView>, 'id'|'x'|'y'|'width'|'height'>> &
+    Partial<Record<'x'|'y'|'width'|'height', number | null>>;
+
+export function applyXlsxWorkbookSecurityEdit(entries: Map<string, Uint8Array>, edit: WorkbookSecurityEdit) {
     validateWorkbookSecurityEdit(edit);
     const inspection = inspectXlsxPackage(entries);
     if (inspection.profile.conformance !== 'transitional' &&
@@ -199,7 +248,7 @@ export function applyXlsxWorkbookSecurityEdit(entries: Map<string, Uint8Array>, 
     parseXlsxWorkbookModel(entries);
     return Object.freeze([partPath]);
 }
-function validateWorkbookSecurityEdit(edit: SpreadsheetEdit) {
+function validateWorkbookSecurityEdit(edit: WorkbookSecurityEdit) {
     for (const [name, value] of Object.entries({
         readOnlyRecommended: edit.readOnlyRecommended,
         removePersonalInformationOnSave: edit.removePersonalInformationOnSave,
@@ -419,7 +468,7 @@ function parseCalculationProperties(element: OoxmlXmlElement | undefined) {
         forceFullCalculation: element ? calculationFlag(element, 'forceFullCalc', false) : false,
     });
 }
-export function applyXlsxCalculationPropertiesEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxCalculationPropertiesEdit(entries: Map<string, Uint8Array>, edit: CalculationPropertiesEdit) {
     validateCalculationPropertiesEdit(edit);
     const inspection = inspectXlsxPackage(entries);
     const partPath = inspection.parts.workbook;
@@ -443,7 +492,7 @@ export function applyXlsxCalculationPropertiesEdit(entries: Map<string, Uint8Arr
         return Object.freeze([]);
     return Object.freeze([partPath]);
 }
-export function validateCalculationPropertiesEdit(edit: SpreadsheetEdit) {
+export function validateCalculationPropertiesEdit(edit: CalculationPropertiesEdit) {
     if (edit.iterationCount === null) throw new TypeError('XLSX calculation iteration count cannot be null');
     validateOptionalUnsignedInteger('calculation id', edit.calculationId, 0xFFFF_FFFF);
     if (edit.mode !== undefined && edit.mode !== 'auto' && edit.mode !== 'autoNoTable' && edit.mode !== 'manual') {
@@ -622,7 +671,7 @@ export function validateXlsxSheetName(name: string) {
         throw new Error(`XLSX sheet name is invalid: ${name || '<empty>'}`);
     }
 }
-export function applyXlsxWorkbookPropertiesEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxWorkbookPropertiesEdit(entries: Map<string, Uint8Array>, edit: WorkbookPropertiesEdit) {
     validateWorkbookPropertiesEdit(edit);
     const inspection = inspectXlsxPackage(entries);
     const partPath = inspection.parts.workbook;
@@ -653,7 +702,7 @@ export function applyXlsxWorkbookPropertiesEdit(entries: Map<string, Uint8Array>
         return Object.freeze([]);
     return Object.freeze([partPath]);
 }
-export function applyXlsxWorkbookViewEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function applyXlsxWorkbookViewEdit(entries: Map<string, Uint8Array>, edit: WorkbookViewEdit) {
     validateWorkbookViewEdit(edit);
     const inspection = inspectXlsxPackage(entries);
     const partPath = inspection.parts.workbook;
@@ -722,7 +771,7 @@ function parseWorkbookView(element: OoxmlXmlElement, index: number) {
         autoFilterDateGrouping: parseBooleanAttribute(element, 'autoFilterDateGrouping', true),
     });
 }
-function validateWorkbookViewEdit(edit: SpreadsheetEdit) {
+function validateWorkbookViewEdit(edit: WorkbookViewEdit) {
     workbookViewIndex(edit.viewId);
     if (edit.visibility !== undefined
         && edit.visibility !== 'visible'
@@ -760,7 +809,7 @@ function workbookViewIndex(viewId: string) {
 const workbookStateSingletons = ['fileVersion','fileSharing','workbookPr','workbookProtection','bookViews',
     'sheets','oleSize','customWorkbookViews',
     'functionGroups','smartTagPr','smartTagTypes','webPublishing','webPublishObjects'];
-const recoveryFields = ['autoRecover','crashSave','dataExtractLoad','repairLoad'];
+const recoveryFields = ['autoRecover','crashSave','dataExtractLoad','repairLoad'] as const;
 const fileVersionGuid = /^\{[A-F\d]{8}-(?:[A-F\d]{4}-){3}[A-F\d]{12}\}$/iu;
 function workbookState(root: OoxmlXmlElement, namespace: string) {
     for (const name of workbookStateSingletons) {
@@ -817,7 +866,7 @@ function applyRecoveryChanges(root: OoxmlXmlElement, namespace: string, changes:
         }
         for (const [name, value] of Object.entries(change)) {
             if (name === 'index') continue;
-            if (!recoveryFields.includes(name) || (value !== null && typeof value !== 'boolean'))
+            if (!recoveryFields.some(field=>field===name) || (value !== null && typeof value !== 'boolean'))
                 throw new TypeError('Invalid XLSX fileRecoveryPr field: ' + name);
             setOptionalAttribute(element, name, value === null ? null : value ? '1' : '0');
         }
@@ -828,7 +877,7 @@ function validStateText(value: string) {
     return typeof value === 'string' && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/u.test(value);
 }
 
-function applyFunctionGroups(root: OoxmlXmlElement, namespace: string, edit: SpreadsheetEdit) {
+function applyFunctionGroups(root: OoxmlXmlElement, namespace: string, edit: FunctionGroupsEdit | null) {
     if (edit === null) {
         const existing = firstOoxmlElement(root, namespace, 'functionGroups');
         if (existing) root.children.splice(root.children.indexOf(existing), 1);
@@ -839,7 +888,7 @@ function applyFunctionGroups(root: OoxmlXmlElement, namespace: string, edit: Spr
     const groups = ensureWorkbookChild(root, namespace, 'functionGroups');
     setOptionalAttribute(groups, 'builtInGroupCount', edit.builtInGroupCount);
     if (edit.names === undefined) return;
-    if (!Array.isArray(edit.names) || edit.names.some(name => name !== null && !validStateText(name)))
+    if (!isList(edit.names) || edit.names.some(name => name !== null && !validStateText(name)))
         throw new TypeError('Invalid XLSX functionGroup name');
     const existing = childOoxmlElements(groups, namespace, 'functionGroup');
     edit.names.forEach((name, index) => {
@@ -864,7 +913,7 @@ function parseFileVersion(element: OoxmlXmlElement) {
     }
     return Object.freeze(values);
 }
-function validateWorkbookPropertiesEdit(edit: SpreadsheetEdit) {
+function validateWorkbookPropertiesEdit(edit: WorkbookPropertiesEdit) {
     if (edit.dateSystem !== undefined && edit.dateSystem !== '1900' && edit.dateSystem !== '1904') {
         throw new TypeError(`XLSX date system is invalid: ${edit.dateSystem}`);
     }
@@ -879,7 +928,7 @@ function validateWorkbookPropertiesEdit(edit: SpreadsheetEdit) {
         if (value == null) continue;
         if ((field === 'lastEdited' || field === 'lowestEdited') && typeof value === 'number')
             validateOptionalUnsignedInteger('fileVersion ' + field, value, 0xFFFF_FFFF);
-        else if (!validStateText(value as string) || (field === 'codeName' && !fileVersionGuid.test(value as string)))
+        else if (typeof value !== 'string' || !validStateText(value) || (field === 'codeName' && !fileVersionGuid.test(value)))
             throw new TypeError('Invalid XLSX fileVersion ' + field);
     }
 }

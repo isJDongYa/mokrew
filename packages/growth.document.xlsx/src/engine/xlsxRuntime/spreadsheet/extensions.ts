@@ -1,8 +1,8 @@
 import type {
-  XlsxActiveContentModel, XlsxExtensionCatalogModel, XlsxExtensionNamespaceDefinition,
+  XlsxActiveContentModel, XlsxWorkbookSheetModel, XlsxExtensionNamespaceDefinition,
   XlsxExtensionPolicy, XlsxPackageInspection,
 } from './spreadsheetTypes.js';
-import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { inspectFilterAlternates, isExtendedFilterNode } from './filterAlternates.js';
 import { revisionIdentifier, xr9 } from './revisionIdentifiers.js';
 import { inspectPivotRichInfo, pivotRichNamespace } from './pivotRichInfo.js';
@@ -67,9 +67,18 @@ export const XLSX_EXTENSION_NAMESPACE_REGISTRY: readonly XlsxExtensionNamespaceD
 ]);
 // Source node snapshots are immutable. Avoid walking unmodified sheets on
 // every unrelated note, chart or workbook metadata change.
-const usedNamespaces = new WeakMap();
+type Revision = NonNullable<ReturnType<typeof revisionIdentifier>>;
+type FilterBranches = ReturnType<typeof inspectFilterAlternates>;
+type NamespaceScan = {
+    names: Set<string>;
+    ids: Revision[];
+    hasFilters?: boolean;
+    filterBranches?: FilterBranches;
+};
+const usedNamespaces = new WeakMap<object, NamespaceScan>();
 const pythonSources = new WeakSet();
-export function inspectXlsxExtensions(entries: OoxmlArchiveEntries, inspection: XlsxPackageInspection, sheets: any[], advancedData: Record<string, any>, workbookRoot: any): XlsxExtensionCatalogModel {
+export function inspectXlsxExtensions(entries: OoxmlArchiveEntries, inspection: XlsxPackageInspection, sheets: readonly XlsxWorkbookSheetModel[],
+    advancedData: import('./advancedData.js').PivotCatalog, workbookRoot: OoxmlXmlElement) {
     const packageModel = readXlsxPackageGraph(entries);
     const media = inspectXlsxMedia(entries,packageModel,inspection.profile);
     const namedViews = inspectNamedSheetViews(entries,packageModel,inspection.profile,sheets);
@@ -79,12 +88,12 @@ export function inspectXlsxExtensions(entries: OoxmlArchiveEntries, inspection: 
     const customData = inspectXlsxCustomData(entries,packageModel,inspection.parts.workbook,inspection.profile);
     const xmlBindings = inspectXmlMapBindings(entries,packageModel,inspection,sheets);
     const namespaces = new Set<string>();
-    const revisionIdentifiers: Record<string, any>[] = [];
-    const branches: {items: Record<string, any>[]; issues: Record<string, any>[]} = {items:[],issues:[]};
-    const collect = (partPath: string, {names, ids,filterBranches}: Record<string, any>) => {
+    const revisionIdentifiers: (Revision & { partPath: string })[] = [];
+    const branches: {items: FilterBranches['items'][number][]; issues: FilterBranches['issues'][number][]} = {items:[],issues:[]};
+    const collect = (partPath: string, {names, ids,filterBranches}: NamespaceScan) => {
         if(filterBranches){
-            for(const kind of ['items','issues'])for(const item of filterBranches[kind])
-                branches[kind as keyof typeof branches].push(Object.freeze({...item,partPath}));
+            for(const item of filterBranches.items) branches.items.push(Object.freeze({...item,partPath}));
+            for(const issue of filterBranches.issues) branches.issues.push(Object.freeze({...issue,partPath}));
         }
         for (const namespace of names) namespaces.add(namespace);
         for (const item of ids) revisionIdentifiers.push(Object.freeze({...item, partPath}));
@@ -105,11 +114,11 @@ export function inspectXlsxExtensions(entries: OoxmlArchiveEntries, inspection: 
             collect(partPath, prior);
             continue;
         }
-        const local: Record<string, any> = {names:new Set(),ids:[]};
+        const local: NamespaceScan = {names:new Set(),ids:[]};
         const document = tree ?? parseOoxmlXml(decodeOoxmlXmlSource(source as Uint8Array), partPath);
         visitOoxmlElements(document, (element) => {
-            if(isExtendedFilterNode(element as Parameters<typeof isExtendedFilterNode>[0])) local.hasFilters=true;
-            if (element.name.localName==='f' && pythonCandidate(element as Parameters<typeof pythonCandidate>[0])) {
+            if(isExtendedFilterNode(element)) local.hasFilters=true;
+            if (element.name.localName==='f' && pythonCandidate(element)) {
                 candidates.add(partPath);
                 pythonSources.add(source);
             }
@@ -119,7 +128,7 @@ export function inspectXlsxExtensions(entries: OoxmlArchiveEntries, inspection: 
                 if (attribute.name.namespaceUri && attribute.name.namespaceUri !== 'http://www.w3.org/2000/xmlns/') {
                     local.names.add(attribute.name.namespaceUri);
                     if (attribute.name.localName === 'uid') {
-                        const id = revisionIdentifier(element as Parameters<typeof revisionIdentifier>[0], attribute.name.namespaceUri, attribute.value);
+                        const id = revisionIdentifier(element, attribute.name.namespaceUri, attribute.value);
                         if (id) local.ids.push(id);
                     }
                 }
@@ -133,7 +142,7 @@ export function inspectXlsxExtensions(entries: OoxmlArchiveEntries, inspection: 
     const xmlStorage = inspectXlsxXmlStores(entries,packageModel,inspection.parts.workbook,inspection.profile,
         namespaces.has(contentDrawingNamespace));
     const featureBags=inspectFeaturePropertyBags(entries,packageModel,inspection,namespaces);
-    const sources = inspectSourceExtensions(entries,packageModel,inspection.profile,inspection.parts.workbook,advancedData as Parameters<typeof inspectSourceExtensions>[4],namespaces,workbookRoot);
+    const sources = inspectSourceExtensions(entries,packageModel,inspection.profile,inspection.parts.workbook,advancedData,namespaces,workbookRoot);
     const python = inspectPythonBindings(entries,packageModel,inspection.parts.workbook,inspection.profile.spreadsheetml,sheets,candidates);
     const pivotRich = inspectPivotRichInfo(entries, packageModel, inspection.profile, advancedData.pivotCacheDefinitions, namespaces);
     const knownUris = new Set(XLSX_EXTENSION_NAMESPACE_REGISTRY.map(({ namespaceUri }) => namespaceUri));
