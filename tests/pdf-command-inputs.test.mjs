@@ -46,3 +46,16 @@ test('PDF OCR commands validate every page, rectangle and optional color before 
     assert.equal(isPdfCommand({ ...input, pages: [page, bad] }), false)
   }
 })
+
+test('PDF decoration selection requires a role and watermark commands cannot target another role', () => {
+  const target = { pageNumber: 1, nodeId: 'mark', groupId: 'edition' }
+  const decoration = { ...target, kind: 'pdf.removePageDecoration' }
+  const watermark = { ...target, kind: 'pdf.removePageWatermark' }
+  assert.equal(isPdfCommand(decoration), false)
+  assert.equal(isPdfCommand({ ...decoration, role: 'body' }), false)
+  assert.ok(isPdfCommand({ ...decoration, role: 'header' }))
+  assert.ok(isPdfCommand(watermark))
+  assert.ok(isPdfCommand({ ...watermark, role: 'watermark' }))
+  assert.equal(isPdfCommand({ ...watermark, role: 'footer' }), false)
+  assert.throws(() => projectedPdfEdit({ ...target, operation: 'removePageDecoration' }), TypeError)
+})

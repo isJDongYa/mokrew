@@ -2213,8 +2213,8 @@ interface PdfEditorInputs extends PdfAnnotationInputs {
   'pdf.updateAttachment': import('./editing/pdfAttachmentEditing.js').AttachmentChanges & {attachmentId:string};
   'pdf.deleteAttachment': {attachmentId:string};
   'pdf.importAnnotations': import('./editing/pdfAnnotationInterchange.js').AnnotationImport;
-  'pdf.removePageWatermark': Parameters<typeof import('./editing/pdfPageDecorations.js').selectedPdfDecoration>[2] & {pageNumber: number};
-  'pdf.removePageDecoration': Parameters<typeof import('./editing/pdfPageDecorations.js').selectedPdfDecoration>[2] & {pageNumber: number};
+  'pdf.removePageWatermark': import('./editing/pdfPageDecorations.js').WatermarkTarget;
+  'pdf.removePageDecoration': import('./editing/pdfPageDecorations.js').DecorationTarget;
   'pdf.duplicatePage': {pageNumber: number; position: number; preserveSourceLabel?: boolean};
   'pdf.keepPages': {pageNumbers: number[]};
   'pdf.movePage': {pageNumber: number; position: number};
