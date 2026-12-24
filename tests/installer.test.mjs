@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { NtExecutable, NtExecutableResource, Resource } from 'resedit';
 import { iconPng, macIcon, setWindowsIcon, windowsIcon } from '../scripts/app-icons.mjs';
+import { nativeTarget, validateTarget } from '../scripts/native-target.mjs';
 import { createInstaller } from '../scripts/release-installers.mjs';
 import { fileAssociations } from '../scripts/file-associations.mjs';
 import { checkHeader, nativeNotice, stripHeader } from '../scripts/license-headers.mjs';
@@ -27,7 +28,7 @@ const hasTool = (file, arg) => spawnSync(file, [arg]).status === 0;
 
 // Build real containers with inert files. Native install/upgrade tests run
 // separately and must use a release signed for the target, never these fixtures.
-function sample(t, platform, formats) {
+function sample(t, platform, formats, arch = 'x64') {
   const stage = mkdtempSync(join(tmpdir(), 'mokrew package $-'));
   t.after(() => rmSync(stage, { recursive: true, force: true }));
   const app = join(stage, 'program');
@@ -38,8 +39,20 @@ function sample(t, platform, formats) {
   }
   mkdirSync(join(app, 'resources/app'), { recursive: true });
   for (const file of ['NOTICE', 'LICENSE']) writeFileSync(join(app, 'resources/app', file), file + '\n');
-  return { app, stage, version, target: { platform, arch: 'x64' }, associations: fileAssociations({ browser: true, formats }) };
+  return { app, stage, version, target: { platform, arch }, associations: fileAssociations({ browser: true, formats }) };
 }
+
+test('only the four shipped platform pairs are accepted and local builds follow the host', () => {
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    for (const arch of ['arm', 'ia32', 'arm64', 'x64']) {
+      const target = { platform, arch };
+      if (['darwin-arm64', 'win32-x64', 'linux-x64', 'linux-arm64'].includes(platform + '-' + arch)) {
+        assert.deepEqual(validateTarget(target), target);
+      } else assert.throws(() => validateTarget(target), /Mokrew/);
+    }
+  }
+  assert.deepEqual(nativeTarget(), { platform: process.platform, arch: process.arch });
+});
 
 test('installer rejects unsupported targets and missing sandbox before consuming input', t => {
   const source = sample(t, 'linux', []);
@@ -109,11 +122,12 @@ test('NSIS compiles per-installation associations, update and removal with a spa
 test('Debian archive carries executable launchers, owned sandbox and only selected associations', {
   skip: !hasTool('dpkg-deb', '--version'),
 }, t => {
-  for (const formats of selections) {
-    const source = sample(t, 'linux', formats);
+  for (const [arch, debArch] of [['x64', 'amd64'], ['arm64', 'arm64']]) for (const formats of selections) {
+    const source = sample(t, 'linux', formats, arch);
     const file = createInstaller(source);
     const read = (...args) => execFileSync('dpkg-deb', args, { encoding: 'utf8' });
-    assert.equal(read('--field', file, 'Architecture').trim(), 'amd64');
+    assert.equal(file, join(source.stage, 'mokrew-' + version + '-linux-' + arch + '.deb'));
+    assert.equal(read('--field', file, 'Architecture').trim(), debArch);
     assert.equal(read('--field', file, 'Version').trim(), version);
     assert.match(read('--contents', file), /^-rwsr-xr-x root\/root\s+.*\.\/opt\/mokrew\/chrome-sandbox$/mu);
     const root = join(source.stage, 'inspect');

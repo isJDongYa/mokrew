@@ -25,7 +25,7 @@ const workspaces = ['growth.web', 'growth.mcp', 'document', 'growth.document.pdf
   .map(name => lock['packages/' + name]);
 
 test('the release omits only the audited dependency edges, across platforms', () => {
-  for (const [platform, arch] of [['darwin', 'arm64'], ['linux', 'x64'], ['win32', 'x64']]) {
+  for (const [platform, arch] of [['darwin', 'arm64'], ['linux', 'x64'], ['linux', 'arm64'], ['win32', 'x64']]) {
     const names = new Set(runtimeDependencies(lock, workspaces, { platform, arch }).map(item => item.name));
     for (const name of ['commander', 'node-addon-api', 'adler-32', 'crc-32', 'require-from-string', '@types/trusted-types']) {
       assert.ok(!names.has(name), platform + ' ' + name);

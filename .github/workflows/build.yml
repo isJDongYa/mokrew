@@ -35,6 +35,11 @@ jobs:
           - target: linux-x64
             runner: ubuntu-24.04
             extension: deb
+            deb_arch: amd64
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+            extension: deb
+            deb_arch: arm64
     env:
       MOKREW_CI_TARGET: ${{ matrix.target }}
     steps:
@@ -74,7 +79,7 @@ jobs:
         run: |
           npm run license:check -- --tree dist/tree --release
           npm run license:release
-          if [[ "$RUNNER_OS" == Linux ]]; then
+          if [[ "$MOKREW_CI_TARGET" == linux-x64 ]]; then
             git archive --format=zip --prefix=mokrew-"$GITHUB_REF_NAME"/ -o dist/mokrew-"$GITHUB_REF_NAME"-source.zip HEAD
           fi
       - name: Prepare Linux native tool tests
@@ -108,13 +113,25 @@ jobs:
         run: |
           case "$RUNNER_OS" in
             macOS) browser="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ;;
-            Linux) browser="$(command -v google-chrome)" ;;
+            Linux)
+              if [[ "$MOKREW_CI_TARGET" == linux-arm64 ]]; then
+                # Install native Chromium outside the product dependency tree.
+                tools="$RUNNER_TEMP/browser-test"
+                npm install --prefix "$tools" --no-save --ignore-scripts playwright@1.66.1
+                "$tools/node_modules/.bin/playwright" install --with-deps --no-shell chromium
+                browser="$(node -p "require('$tools/node_modules/playwright').chromium.executablePath()")"
+              else
+                browser="$(command -v google-chrome)"
+              fi
+              ;;
             Windows) browser="C:/Program Files/Google/Chrome/Application/chrome.exe" ;;
           esac
           test -f "$browser"
           MOKREW_TEST_CHROME_EXTENSION="$browser" node --test tests/browser-tools.test.mjs
+      # An ad hoc build is opt-in for one exact tag. Missing or invalid Apple
+      # credentials never select it automatically.
       - name: Prepare macOS distribution signing
-        if: github.ref_type == 'tag' && runner.os == 'macOS'
+        if: github.ref_type == 'tag' && runner.os == 'macOS' && vars.MOKREW_MAC_ADHOC_TAG != github.ref_name
         shell: bash
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_P12 }}
@@ -162,7 +179,12 @@ jobs:
           hdiutil attach -nobrowse -readonly -mountpoint "$mount" "${image[0]}"
           trap 'hdiutil detach "$mount"' EXIT
           ditto "$mount/mokrew.app" "$application"
-          xcrun stapler validate "${image[0]}"
+          codesign --verify --deep --strict "$application"
+          if [[ -n "${MOKREW_MAC_NOTARY_PROFILE:-}" ]]; then
+            xcrun stapler validate "${image[0]}"
+          else
+            codesign --display --verbose=2 "$application" 2>&1 | grep -F 'Signature=adhoc'
+          fi
           ELECTRON_RUN_AS_NODE=1 "$application/Contents/MacOS/mokrew" "$application/Contents/Resources/app/cli-registration.mjs" install "$application/Contents/Resources/bin"
           export PATH="$HOME/.local/bin:$PATH"
           mokrew version --json
@@ -188,7 +210,10 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth ./dist/installers/*.deb
+          deb=dist/installers/mokrew-${GITHUB_REF_NAME#v}-$MOKREW_CI_TARGET.deb
+          test "$(dpkg --print-architecture)" = "${{ matrix.deb_arch }}"
+          test "$(dpkg-deb --field "$deb" Architecture)" = "$(dpkg --print-architecture)"
+          sudo apt-get install -y xvfb xauth "./$deb"
           mokrew version --json
           mk tui --help
           xvfb-run -a node scripts/check-packaged.mjs /opt/mokrew
@@ -204,7 +229,7 @@ jobs:
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v6
-        if: github.ref_type == 'tag' && runner.os == 'Linux'
+        if: github.ref_type == 'tag' && matrix.target == 'linux-x64'
         with:
           name: mokrew-source
           path: dist/mokrew-*-source.zip
@@ -225,15 +250,21 @@ jobs:
       - name: Publish verified installers and corresponding source
         env:
           GH_TOKEN: ${{ github.token }}
+          ADHOC_MAC: ${{ vars.MOKREW_MAC_ADHOC_TAG == github.ref_name }}
         working-directory: assets
         shell: bash
         run: |
           version="${GITHUB_REF_NAME#v}"
-          packages=("mokrew-$version-macos-arm64.dmg" "mokrew-$version-windows-x64-setup.exe" "mokrew-$version-linux-x64.deb" "mokrew-$GITHUB_REF_NAME-source.zip")
+          packages=("mokrew-$version-macos-arm64.dmg" "mokrew-$version-windows-x64-setup.exe" "mokrew-$version-linux-x64.deb" "mokrew-$version-linux-arm64.deb" "mokrew-$GITHUB_REF_NAME-source.zip")
           mv installers/* compliance/* .
-          for target in darwin-arm64 win32-x64 linux-x64; do
+          for target in darwin-arm64 win32-x64 linux-x64 linux-arm64; do
             stem="mokrew-$version-$target-full"
             packages+=("$stem-third-party-notices.zip" "$stem-sbom.cdx.json" "$stem-audit.txt")
           done
+          for asset in "${packages[@]}"; do test -s "$asset"; done
           sha256sum -- "${packages[@]}" > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${packages[@]}" SHA256SUMS
+          notes=()
+          if [[ "$ADHOC_MAC" == true ]]; then
+            notes+=(--notes 'macOS 版仅有本地签名，未经 Apple 公证。The macOS build is ad hoc signed and has not been notarized by Apple.')
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${notes[@]}" "${packages[@]}" SHA256SUMS

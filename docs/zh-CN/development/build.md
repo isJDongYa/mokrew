@@ -6,7 +6,7 @@
 
 打开系统终端，进入墨伴源码根目录。这个目录里应能同时看到 `tree.json`、`package.json`、`package-lock.json` 和 `packages/`。如果你当前在 `text.stats` 目录，请先切到墨伴仓库。
 
-使用 `.node-version` 指定的 Node.js 版本及其 npm。构建目标为 Apple 芯片的 macOS、Windows x64 和 Linux x64。macOS 还需安装 Xcode Command Line Tools。原生依赖可能需要对应平台的编译工具。
+使用 `.node-version` 指定的 Node.js 版本及其 npm。本地按当前机器的架构构建。支持 Apple 芯片的 macOS（ARM64）、Windows x64、Linux x64（amd64）和 Linux ARM64（arm64）。macOS 还需安装 Xcode Command Line Tools。原生依赖可能需要对应平台的编译工具。
 
 ## 构建并启动桌面应用
 

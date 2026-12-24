@@ -8,11 +8,11 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-const targets = { darwin: 'arm64', win32: 'x64', linux: 'x64' };
+const targets = { darwin: ['arm64'], win32: ['x64'], linux: ['x64', 'arm64'] };
 
 export function validateTarget({ platform, arch }) {
-  if (!Object.hasOwn(targets, platform) || targets[platform] !== arch) {
-    throw new Error(`当前构建环境为 ${platform}-${arch}。Mokrew 支持 darwin-arm64、win32-x64 和 linux-x64。`);
+  if (!Object.hasOwn(targets, platform) || !targets[platform].includes(arch)) {
+    throw new Error(`当前构建环境为 ${platform}-${arch}。Mokrew 支持 darwin-arm64、win32-x64、linux-x64 和 linux-arm64。`);
   }
   return { platform, arch };
 }

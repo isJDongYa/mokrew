@@ -74,7 +74,7 @@ export function createInstaller({ app, stage, target, version, identity, notaryP
   ].join('\n'));
   mkdirSync(join(payload, 'DEBIAN'));
   writeFileSync(join(payload, 'DEBIAN/control'), [
-    'Package: mokrew', `Version: ${version}`, 'Architecture: amd64', 'Maintainer: Mokrew',
+    'Package: mokrew', `Version: ${version}`, `Architecture: ${target.arch === 'arm64' ? 'arm64' : 'amd64'}`, 'Maintainer: Mokrew',
     'Depends: libgtk-3-0t64 | libgtk-3-0, libglib2.0-bin, libnss3, libasound2t64 | libasound2, libgbm1, libxss1, libx11-xcb1, libxshmfence1, libxtst6, libnotify4, xdg-utils, libgnutls30t64 | libgnutls30, zlib1g, fonts-liberation | fonts-liberation2, python3',
     'Recommends: desktop-file-utils, fonts-noto-cjk, python3-gi, gir1.2-atspi-2.0, xdg-desktop-portal, gstreamer1.0-tools, gstreamer1.0-pipewire, gstreamer1.0-plugins-good',
     'Description: Mokrew desktop and command-line workbench', '',
