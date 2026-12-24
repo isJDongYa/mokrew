@@ -7,7 +7,7 @@ import { firstChild } from '../presentation/editorXmlSupport.js';
 import { freezePptxTextMarkup } from './textBody.js';
 
 export const PPTX_INK_MIME = 'application/inkml+xml';
-const ns = (prefix: string, value: any) => ({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value });
+const ns = (prefix: string, value: string) => ({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value });
 const attr = (localName: string, value: string | number) => ({ name: ooxmlName('', localName, ''), value: String(value) });
 const xmlId = (value: string) => ({ name: ooxmlName('xml', 'id', OOXML_NAMESPACE.xml), value });
 

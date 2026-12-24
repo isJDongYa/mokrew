@@ -1,11 +1,11 @@
-import type { PresentationNamespaces } from '../presentationTypes.js';
+import type { PresentationDrawing, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 import { MEDIA_EXTENSION_URI, PPTX_MEDIA_TRACK_EXTENSION } from './editorConstants.js';
 import { attribute, elementChildrenInNamespace, ensureChild, firstChild, firstChildInNamespace, transformElement } from './editorXmlSupport.js';
 
-export function createPptxMediaPicture(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, shape: Record<string, any>) {
+export function createPptxMediaPicture(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, shape: Pick<PresentationDrawing, 'id' | 'bounds' | 'name' | 'description' | 'type' | 'relationshipId'>) {
   const p = profile.presentationml;
   const a = profile.drawingml;
   return ooxmlElement(ooxmlName('p', 'pic', p), [
@@ -16,7 +16,7 @@ export function createPptxMediaPicture(profile: Pick<PresentationNamespaces, 'dr
     ooxmlElement(ooxmlName('p', 'nvPicPr', p), [], [
       ooxmlElement(ooxmlName('p', 'cNvPr', p), [
         { name: ooxmlName('', 'id', ''), value: shape.id },
-        { name: ooxmlName('', 'name', ''), value: shape.name },
+        { name: ooxmlName('', 'name', ''), value: shape.name! },
         ...(shape.description ? [{ name: ooxmlName('', 'descr', ''), value: shape.description }] : []),
       ]),
       ooxmlElement(ooxmlName('p', 'cNvPicPr', p), [], [
@@ -24,7 +24,7 @@ export function createPptxMediaPicture(profile: Pick<PresentationNamespaces, 'dr
       ]),
       ooxmlElement(ooxmlName('p', 'nvPr', p), [], [
         ooxmlElement(ooxmlName('a', shape.type === 'audio' ? 'audioFile' : 'videoFile', a), [
-          { name: ooxmlName('r', 'link', profile.relationshipAttributes), value: shape.relationshipId },
+          { name: ooxmlName('r', 'link', profile.relationshipAttributes), value: shape.relationshipId! },
         ]),
       ]),
     ]),
@@ -55,7 +55,7 @@ export function createPptxMediaExtension(profile: Pick<PresentationNamespaces, '
   return media;
 }
 
-export function appendPptxCaptionMarkup(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, picture: OoxmlXmlElement, media: OoxmlXmlElement, caption: Record<string, any>) {
+export function appendPptxCaptionMarkup(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, picture: OoxmlXmlElement, media: OoxmlXmlElement, caption: { id: string; label: string; language?: string; relationshipId: string }) {
   const ns = OOXML_NAMESPACE.powerpoint2017MediaTracks;
   const extList = ensureChild(media, 'extLst', media.name.prefix, OOXML_NAMESPACE.powerpoint2010);
   const ext = elementChildrenInNamespace(extList, 'ext', profile.presentationml)

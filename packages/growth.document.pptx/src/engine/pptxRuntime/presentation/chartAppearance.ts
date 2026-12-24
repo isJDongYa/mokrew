@@ -20,18 +20,24 @@ const valueOf = (node: OoxmlXmlElement | undefined, child: string) => attribute(
 function fillColor(node: OoxmlXmlElement) {
   const rgb = firstChild(firstChild(firstChild(node, 'spPr'), 'solidFill'), 'srgbClr');
   const color = attribute(rgb, 'val');
-  return /^[0-9a-f]{6}$/iu.test(color!) ? '#' + color!.toUpperCase() : undefined;
+  return color && /^[0-9a-f]{6}$/iu.test(color) ? '#' + color.toUpperCase() : undefined;
 }
 const boolean = (value: string | undefined) => value == null ? undefined : value === '1' || value === 'true';
 const number = (value: string | undefined) => value != null && Number.isFinite(Number(value)) ? Number(value) : undefined;
-const compact = (object: any) => Object.fromEntries(Object.entries(object).filter(([,value]) => value !== undefined));
+function compact<T extends object>(input: T): T {
+  const output = { ...input };
+  for (const key in output) if (output[key] === undefined) delete output[key];
+  return output;
+}
 const plots = (plotArea: OoxmlXmlElement) => elementChildren(plotArea).filter(({ name }) => /Chart$/u.test(name.localName));
 
 export function supportedPlot(area: OoxmlXmlElement | undefined) {
-  const match = plots(area!);
+  if (!area) return undefined;
+  const match = plots(area);
   if (match.length !== 1) return undefined;
   const [plot] = match;
-  return plot!.name.localName === 'lineChart' || (plot!.name.localName === 'barChart' && valueOf(plot,'barDir') === 'col') ? plot : undefined;
+  if (!plot) return undefined;
+  return plot.name.localName === 'lineChart' || (plot.name.localName === 'barChart' && valueOf(plot,'barDir') === 'col') ? plot : undefined;
 }
 
 export function chartAxes(area: OoxmlXmlElement | undefined, plot: OoxmlXmlElement | undefined) {
@@ -103,13 +109,24 @@ function supportsLogScale(axis: OoxmlXmlElement | undefined, plot: OoxmlXmlEleme
     && points.every(series => series.length > 0 && series.every(point => positive(elementText(firstChild(point,'v')))));
 }
 
-export function readPptxChartAppearance(root: OoxmlXmlElement, area: OoxmlXmlElement | undefined, parsePaint: (...args: any[]) => any) {
+type ChartPaintInput = {
+  color?: string; scheme?: string; transparency?: number;
+  schemeTransforms?: readonly { type: string; amount: number }[];
+};
+type ChartSeriesAnnotations = {
+  complexTrend?: boolean;
+  trend?: Readonly<{ type: string; forward: number; period: number; equation: boolean }>;
+  complexErrors?: boolean;
+  errors?: Readonly<{ type: string; direction: string; value: number }>;
+};
+
+export function readPptxChartAppearance(root: OoxmlXmlElement, area: OoxmlXmlElement | undefined, parsePaint: (node: OoxmlXmlElement) => ChartPaintInput) {
   const schemePaint = (item: OoxmlXmlElement) => {
     const scheme = firstChild(firstChild(firstChild(item,'spPr'),'solidFill'),'schemeClr');
     return scheme && parsePaint ? Object.freeze(parsePaint(scheme)) : undefined;
   };
   const plot = supportedPlot(area), chart = firstChild(root,'chart');
-  if (!plot || !chart) return undefined;
+  if (!area || !plot || !chart) return undefined;
   const styleChoice = pptxChartStyleChoice(root);
   const filterIssue = pptxChartFilterIssue(plot);
   const layout = readManualLayout(area), axes = chartAxes(area,plot);
@@ -124,21 +141,24 @@ export function readPptxChartAppearance(root: OoxmlXmlElement, area: OoxmlXmlEle
   };
   const series = pptxChartSeriesNodes(plot).map((element,index) => {
     const labels = firstChild(element,'dLbls');
-    const negative = readPptxNegativeFill(element as Parameters<typeof readPptxNegativeFill>[0],plot as Parameters<typeof readPptxNegativeFill>[1]);
+    const negative = readPptxNegativeFill(element, plot);
     const negativePaint = negative && parsePaint?.(negative);
     const trends = elementChildren(element,'trendline');
     const trend = trends[0], type = valueOf(trend,'trendlineType');
     const errors = firstChild(element,'errBars'), errorType = valueOf(errors,'errValType');
-    const annotations: Record<string, any> = {};
+    const annotations: ChartSeriesAnnotations = {};
     if (trend) {
-      if (trends.length > 1 || !['linear','exp','movingAvg'].includes(type!) || firstChild(trend,'intercept')
+      const trendType = type === 'linear' || type === 'exp' || type === 'movingAvg' ? type : undefined;
+      if (trends.length > 1 || !trendType || firstChild(trend,'intercept')
         || number(valueOf(trend,'backward'))) annotations.complexTrend = true;
-      else annotations.trend = Object.freeze({ type, forward:number(valueOf(trend,'forward')) ?? 0,
+      else annotations.trend = Object.freeze({ type: trendType, forward:number(valueOf(trend,'forward')) ?? 0,
         period:number(valueOf(trend,'period')) ?? 2, equation:!!boolean(valueOf(trend,'dispEq')) });
     }
     if (errors) {
-      if (!['stdErr','stdDev','percentage','fixedVal'].includes(errorType!) || valueOf(errors,'errDir') === 'x') annotations.complexErrors = true;
-      else annotations.errors = Object.freeze({type:errorType, direction:valueOf(errors,'errBarType') ?? 'both',
+      const errorKind = errorType === 'stdErr' || errorType === 'stdDev' || errorType === 'percentage' || errorType === 'fixedVal'
+        ? errorType : undefined;
+      if (!errorKind || valueOf(errors,'errDir') === 'x') annotations.complexErrors = true;
+      else annotations.errors = Object.freeze({type:errorKind, direction:valueOf(errors,'errBarType') ?? 'both',
         value:number(valueOf(errors,'val')) ?? 1 });
     }
     const marker = firstChild(element,'marker');
@@ -163,7 +183,7 @@ export function readPptxChartAppearance(root: OoxmlXmlElement, area: OoxmlXmlEle
       fillColor: fillColor(element), pointColors: overrides.length ? Object.fromEntries(overrides) : undefined,
       index: number(valueOf(element,'idx')) ?? index,
       indices: elementChildren(pointCache(element),'pt').map(node => number(attribute(node,'idx')))
-        .filter(value => Number.isSafeInteger(value) && value! >= 0).sort((a,b) => a!-b!),
+        .filter(value => value !== undefined && Number.isSafeInteger(value) && value >= 0).sort((a,b) => (a ?? 0) - (b ?? 0)),
       labels: readLabels(labels),
       pointMarkers: markers.length ? Object.fromEntries(markers) : undefined,
       marker: marker && compact({ symbol:valueOf(marker,'symbol'), size:number(valueOf(marker,'size')) }),
@@ -191,7 +211,7 @@ export function readPptxChartAppearance(root: OoxmlXmlElement, area: OoxmlXmlEle
     plot:plot.name.localName === 'barChart' ? 'column' : 'line', smooth:smooth(plot),
     valueAxisId: valueOf(axes.value,'axId'),
     ...(axes.value ? { valueAxisHasScaling: Boolean(scaling) } : {}),
-    areaColor:fillColor(root),plotColor:fillColor(area!),areaPaint:schemePaint(root),plotPaint:schemePaint(area!),
+    areaColor:fillColor(root),plotColor:fillColor(area),areaPaint:schemePaint(root),plotPaint:schemePaint(area),
     titleOverlay: boolean(valueOf(title,'overlay')) || undefined,
     hideCategory: boolean(valueOf(axes.category,'delete')) || undefined,
     hideValue: boolean(valueOf(axes.value,'delete')) || undefined,

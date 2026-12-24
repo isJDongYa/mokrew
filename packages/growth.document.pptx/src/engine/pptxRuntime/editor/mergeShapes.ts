@@ -19,7 +19,7 @@ type Shape = Readonly<{
   flipHorizontal?: boolean; flipVertical?: boolean; transformExplicit?: boolean;
   geometry?: ReturnType<typeof resolveDrawingShapeGeometry>;
   children?: readonly Shape[]; locks?: Readonly<Record<string, boolean | undefined>>;
-  startConnection?: { shapeId: string }; endConnection?: { shapeId: string };
+  startConnection?: { shapeId: string; index: number }; endConnection?: { shapeId: string; index: number };
   meta?: ReturnType<typeof createNodeMeta>;
 }>;
 type Contour = { kind: 'moveTo' | 'lnTo' | 'quadBezTo' | 'cubicBezTo' | 'close'; values: number[] };

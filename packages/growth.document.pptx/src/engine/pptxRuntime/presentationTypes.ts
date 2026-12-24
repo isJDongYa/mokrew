@@ -82,7 +82,7 @@ export type EditParagraph = Partial<Omit<import('./presentation/drawingModel.js'
 };
 type WorkbookCellChange = {sheet:string; cell:string; value:string|number; expected?:string|number|null};
 type ChartSeriesInput = {
-  index:number; name?:string | number; categories?:readonly (string|number)[]; values:readonly (string|number)[];
+  index:number; name?:string | number; categories?:readonly (string|number)[]; values?:readonly (string|number)[];
   xValues?:readonly (string|number)[]; yValues?:readonly (string|number)[]; bubbleSizes?:readonly (string|number)[];
 };
 
@@ -286,7 +286,7 @@ export type PresentationEdit = import('./ast/tableStructure.js').TableGridMarkup
   autoReverse?: boolean;
   bounceEnd?: number;
   trigger?: string;
-  triggerShapeId?: string;
+  triggerShapeId?: string | null;
   paragraphBuild?: string;
   motionPath?: string;
   repeatTimes?: number;
@@ -459,6 +459,7 @@ type DiagramAppearance = Readonly<{
   layout?: string; palette?: string; reset?: boolean; direction?: string;
 }>;
 export type PresentationDrawing = DrawingTransform & NativeDrawingProperties & {
+  readonly chartAppearance?: DrawingParts['chartAppearance'] | ReturnType<typeof import('./ast/chartInsertion.js').createPptxChartDrawing>['chartAppearance'];
   readonly childBounds?: DrawingTransform['bounds'];
   readonly mediaCaptions?: readonly Partial<NonNullable<DrawingParts['mediaCaptions']>[number]>[];
   readonly pictureSources?: Partial<NonNullable<DrawingParts['pictureSources']>>;
@@ -487,7 +488,7 @@ export type PresentationDrawing = DrawingTransform & NativeDrawingProperties & {
   };
   readonly diagramChangedSlots?: readonly import('./ast/diagramCreation.js').PptxDiagramPartSlot[];
   readonly playback?: import('./ast/mediaPlayback.js').MediaPlayback;
-  readonly textBody?: { properties?: { anchor?: string; overflow?: string; fontScale?: number; lineSpaceReduction?: number }; text?: string; paragraphs: readonly import("./presentation/drawingModel.js").PresentationParagraph[] };
+  readonly textBody?: { properties?: { anchor?: string; vertical?: string; overflow?: string; fontScale?: number; lineSpaceReduction?: number }; text?: string; paragraphs: readonly import("./presentation/drawingModel.js").PresentationParagraph[] };
   readonly meta?: ReturnType<typeof import('@mokrew/document/metadata/metadata').createNodeMeta>;
 
 }
@@ -546,7 +547,7 @@ export interface ClipboardDependencies {
   }[];
   relationships: readonly import('@mokrew/document/opc/ooxml/index').OoxmlPackageRelationship[];
 }
-export type ShapeStructureEdit = Omit<PresentationEdit, 'placeholder'> & {placeholder?:import('./ast/chartInsertion.js').PptxChartInsertion['placeholder']} & (
+export type ShapeStructureEdit = Omit<PresentationEdit, 'placeholder' | 'source'> & {placeholder?:import('./ast/chartInsertion.js').PptxChartInsertion['placeholder']} & (
   {kind:'insertDrawing'; slideId:string; shapeId:string; syntax:import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement} |
   {kind:'insertTable'; slideId:string; shapeId:string; table:ReturnType<typeof import('./ast/tableCreation.js').createPptxTableShape>} |
   (ClipboardDependencies & {kind: 'insertClipboardShapes'; slideId: string;
@@ -560,7 +561,7 @@ export type ShapeStructureEdit = Omit<PresentationEdit, 'placeholder'> & {placeh
     identities: Readonly<Record<string, string>>; drawingCreationIds: Readonly<Record<string,string>>;
     pairedModel?: boolean; append: boolean; pictures?: NonNullable<ReturnType<typeof import('./editor/duplicatePictures.js').copyPptxDrawingPictures>>['dependencies'];
     bounds?: PresentationDrawing['bounds']; name: string; availableShapeIds: readonly string[]; activeShapeIds: readonly string[] } |
-  { kind: 'insertPicture' | 'replacePicture' | 'paintPicture'; slideId: string; shapeId: string;
+  { kind: 'insertPicture' | 'replacePicture' | 'paintPicture'; syntax?: import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement; slideId: string; shapeId: string;
     sources: readonly NonNullable<PresentationSnapshot['pictureAssets']>[string][] } |
   { kind: 'splitDiagram'; slideId: string; shapeId: string; syntax: import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
     relationships: readonly import('@mokrew/document/opc/ooxml/index').OoxmlPackageRelationship[] } |
@@ -577,6 +578,32 @@ type SourceSnapshot = Pick<ParsedSnapshot,
   'textBodiesBySlide' | 'textInheritance' | 'mediaSourcesBySlide' | 'authoredTypefaces' | 'typefacesByPart' |
   'resourceMimeTypes' | 'modifyVerifier'>;
 type DocumentState = Pick<import('./ast/model.js').PptxPresentationSnapshot, 'deliveryCopy' | 'signatureRemoval' | 'identityConflicts'>;
+
+// Newly created design parts have no source markup until the package is serialized.
+type EditableDesign<T> = Omit<T, 'background' | 'themeSource' | 'type'> & {
+  readonly themeSource?: import('./presentation/presentationModel.js').DesignPart['themeSource'];
+  readonly type?: string;
+  readonly background?: Background;
+};
+export type DrawingEffectEdit = Pick<PresentationEdit, 'slideId' | 'shapeId' | 'kind' | 'effect'> & {
+  table?: boolean;
+  source?: Readonly<{ attrs: Readonly<Record<string, string | number | undefined>>; color?: Readonly<{ rgb: string; opacity: number }> }> | null;
+};
+export type ChartDataEdit =
+  | import('./ast/chartSources.js').PptxChartSourceEdit
+  | import('./ast/chartAppearance.js').PptxChartAppearanceEdit
+  | (PresentationEdit & { kind: 'presentation.setChartData' })
+  | { kind: 'chartExtension'; slideId: string; shapeId: string; fieldId: string; action: string; formatCode?: string };
+
+// Duplicating a slide stores only its outstanding edits, not the entire document.
+export type SlideChangeSnapshot = Pick<PresentationSnapshot,
+  'dirtyFields' | 'dirtyNodeIds' | 'shapeStructureEdits' | 'tableEdits' | 'commentEdits' |
+  'modernCommentEdits' | 'chartDataEdits' | 'drawingEffectEdits' | 'mediaAssets' |
+  'transitionSoundAssets' | 'pictureFillAssets' | 'textPictureAssets' | 'textBodiesBySlide' |
+  'textLinks' | 'mediaResourceChanges' | 'embeddedWorkbookEdits'> & {
+  readonly presentation: { readonly slides: readonly PresentationSlide[] };
+  readonly resourcePaths?: readonly string[];
+};
 
 export interface PresentationSnapshot extends ResourceSnapshot, SourceSnapshot, DocumentState {
   readonly kind: 'pptx.presentation-ast';
@@ -595,7 +622,10 @@ export interface PresentationSnapshot extends ResourceSnapshot, SourceSnapshot, 
   readonly source: import('./parser/presentation.js').PptxSource;
   readonly meta: ReturnType<typeof import('@mokrew/document/metadata/metadata').createNodeMeta>;
   readonly resourcePaths: readonly string[];
-  readonly presentation: Omit<ParsedPresentation, 'slides' | 'commentAuthors'> & {
+  readonly presentation: Omit<ParsedPresentation, 'slides' | 'commentAuthors' | 'masters' | 'layouts' | 'modernCommentAuthors'> & {
+    readonly modernCommentAuthors: readonly (Omit<ParsedPresentation['modernCommentAuthors'][number], 'partPath'> & { partPath?: string })[];
+    readonly masters: readonly EditableDesign<ParsedPresentation['masters'][number]>[];
+    readonly layouts: readonly EditableDesign<ParsedPresentation['layouts'][number]>[];
     readonly commentAuthors: readonly LegacyAuthor[];
     readonly slides: readonly PresentationSlide[];
   };
@@ -608,13 +638,14 @@ export interface PresentationSnapshot extends ResourceSnapshot, SourceSnapshot, 
   readonly customXmlEdits?: readonly import('./ast/customXml.js').CustomXmlEdit[];
   readonly auxiliaryPaperEdits: readonly import('./ast/auxiliaryPaper.js').PptxAuxiliaryPaperEdit[];
   readonly shapeStructureEdits: readonly ShapeStructureEdit[];
-  readonly structuralEdits: readonly (PresentationEdit & { kind: string; snapshot?: PresentationSnapshot;
+  readonly structuralEdits: readonly (Omit<PresentationEdit, 'placeholder'> & { kind: string;
+    placeholder?: { shapeId: number; index: number }; snapshot?: SlideChangeSnapshot;
     parts?: readonly (string | import('./editor/importSlides.js').ImportPart)[]; modernCommentAuthors?: ImportRoster;
     masters?:readonly {id:number;relationshipId:string}[]; slides?:readonly {id:string;relationshipId:string}[];
     notesMaster?:{relationshipId:string}; relationshipAttributes?:string; presentationPart?:string; })[];
   readonly commentEdits: readonly PresentationEdit[];
   readonly modernCommentEdits: readonly PresentationEdit[];
   readonly tableEdits: readonly PresentationEdit[];
-  readonly chartDataEdits: readonly PresentationEdit[];
-  readonly drawingEffectEdits?: readonly PresentationEdit[];
+  readonly chartDataEdits: readonly ChartDataEdit[];
+  readonly drawingEffectEdits?: readonly DrawingEffectEdit[];
 }

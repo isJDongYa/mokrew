@@ -32,7 +32,7 @@ export function previewPptxSvgPaint(ast: IconSnapshot, sourceEntries: SourceEntr
   return { svgBase64: bytes.toString('base64'), hash };
 }
 
-export function editPptxAstIconPaint(ast: IconSnapshot, command: IconPaintCommand, sourceEntries: SourceEntries) {
+export function editPptxAstIconPaint(ast: import('../presentationTypes.js').PresentationSnapshot, command: IconPaintCommand, sourceEntries: SourceEntries) {
   const { original, bytes, hash } = preparePptxSvgPaint(ast, sourceEntries, command);
   if (hash !== command.paintedHash) throw new Error('PPTX fallback does not match the prepared SVG paint');
   if (Buffer.from(original).equals(bytes)) return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
@@ -50,7 +50,7 @@ export function editPptxAstIconPaint(ast: IconSnapshot, command: IconPaintComman
   if (typeof command.sourceHash !== 'string' || !command.paint || typeof command.paint !== 'object'
       || !('channel' in command.paint) || typeof command.paint.channel !== 'string') throw new TypeError('Invalid PPTX SVG paint channel');
   const {slideId, shapeId, kind, sourceHash, dataBase64, mimeType} = command;
-  return stagePptxAstPaintedPicture(ast as Parameters<typeof stagePptxAstPaintedPicture>[0], {
+  return stagePptxAstPaintedPicture(ast, {
     slideId, shapeId, kind, sourceHash, dataBase64, mimeType, svgBase64, paint: {channel:command.paint.channel},
   }, sourceEntries, asset);
 }

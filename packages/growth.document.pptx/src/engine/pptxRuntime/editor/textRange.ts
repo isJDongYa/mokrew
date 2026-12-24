@@ -825,21 +825,21 @@ export function replaceEditableCharacters(body: OoxmlXmlElement, nativeSlide: Pa
       throw new TypeError('Invalid PPTX character replacement');
     }
     assertPptxUnicode(text);
-    const segment = map.paragraphs[paragraphIndex]?.runs[runIndex];
+    const row = map.paragraphs[paragraphIndex];
+    const segment = row?.runs[runIndex];
     if (segment && text !== expected && !textBoundaries(map.text).valid(segment.start, segment.end)) {
       throw new RangeError('PPTX text replacement splits a displayed character');
     }
     const projected = segment?.node;
-    const run = effective === body ? projected : sourceNodes.get(projected!);
+    const run = effective === body || !projected ? projected : sourceNodes.get(projected);
     const properties = firstChild(run, 'rPr');
     const value = firstChild(run, 't');
     if (replacement.afterField !== undefined) {
-      const row = map.paragraphs[paragraphIndex]!;
-      const paragraph = effective === body ? row?.paragraph : sourceNodes.get(row?.paragraph!);
+      const paragraph = effective === body || !row ? row?.paragraph : sourceNodes.get(row.paragraph);
       if (!shapeText || !run || run.name.localName !== 'fld' || !value || updated.has(run) || !text || !replacement.afterField
-          || !['slidenum','datetime1'].includes(attribute(run,'type')!) || attribute(run,'id') !== replacement.afterField
+          || !['slidenum','datetime1'].includes(attribute(run,'type') ?? '') || attribute(run,'id') !== replacement.afterField
           || elementText(value) !== expected || replacement.paragraphProperties !== undefined || /[\p{Cc}]/u.test(text)
-          || row.runs.at(-1) !== segment || !paragraph || !paragraph.children.includes(run)
+          || row?.runs.at(-1) !== segment || !paragraph || !paragraph.children.includes(run)
           || elementChildren(paragraph).filter(node => node.name.namespaceUri !== profile.drawingml || node.name.localName !== 'endParaRPr').at(-1) !== run
           || elementChildren(run).some(node => node.name.namespaceUri !== profile.drawingml || !['rPr','pPr','t'].includes(node.name.localName))
           || properties && elementChildren(properties).some(node => node.name.namespaceUri !== profile.drawingml || !characterStyleChildren.has(node.name.localName))
@@ -860,7 +860,8 @@ export function replaceEditableCharacters(body: OoxmlXmlElement, nativeSlide: Pa
     // Use the same pre-edit paragraph identity as the protected run. A range
     // computed after a preceding text change could select the wrong paragraph.
     if (shapeText && replacement.paragraphProperties !== undefined) {
-      const visible = map.paragraphs[paragraphIndex]!.paragraph;
+      if (!row) throw new Error('Ambiguous PPTX paragraph replacement');
+      const visible = row.paragraph;
       const paragraph = effective === body ? visible : sourceNodes.get(visible);
       if (!paragraph || paragraphEdits.has(paragraph)) throw new Error('Ambiguous PPTX paragraph replacement');
       const properties = firstOoxmlElement(visible, profile.drawingml, 'pPr');
@@ -868,7 +869,7 @@ export function replaceEditableCharacters(body: OoxmlXmlElement, nativeSlide: Pa
         && sourceNodes.get(properties) !== firstOoxmlElement(paragraph, profile.drawingml, 'pPr')) {
         throw new Error('PPTX paragraph properties belong to a compatibility branch');
       }
-      paragraphEdits.set(paragraph, {row:{...map.paragraphs[paragraphIndex]!,paragraph},properties:replacement.paragraphProperties});
+      paragraphEdits.set(paragraph, {row:{...row,paragraph},properties:replacement.paragraphProperties});
     }
   }
   for (const {row,properties} of paragraphEdits.values()) {

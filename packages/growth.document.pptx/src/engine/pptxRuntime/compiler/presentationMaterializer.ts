@@ -1,3 +1,4 @@
+import type { SlideChangeSnapshot } from '../presentationTypes.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { writeChartExtension } from './chartExtensions.js';
@@ -7,7 +8,6 @@ import { publishWorkbook } from './embeddedWorkbook.js';
 import { writePptxChartSeries } from './chartSeries.js';
 import { writePptxChartInsertion } from './chartInsertion.js';
 import { writePptxChartAppearance } from './chartAppearance.js';
-import { isPptxChartAppearanceEdit } from '../ast/chartAppearance.js';
 import {
   applyPptxAddCommentEdit,
   applyPptxChartDataEdit,
@@ -96,9 +96,9 @@ function materializeStructure(ast: PresentationSnapshot, sourceEntries: OoxmlArc
       writePptxImportedSlides(entries, edit);
     } else if (edit.kind.startsWith('presentation.')
       && (edit.kind.endsWith('CustomShow') || edit.kind.endsWith('Section'))) {
-      applyPptxShowOrganizationEdit(entries, edit);
+      applyPptxShowOrganizationEdit(entries, { ...edit, placeholder: undefined });
     } else {
-      applyPptxSlideStructureEdit(entries, edit);
+      applyPptxSlideStructureEdit(entries, { ...edit, placeholder: undefined });
       if (edit.kind === 'presentation.duplicateSlide' && edit.snapshot) {
         const { snapshot } = edit;
         materializeSlideChanges(entries, snapshot, new Set<string>(snapshot.dirtyNodeIds), retiredTransitionParts, true);
@@ -133,7 +133,7 @@ export function pptxClipboardParts(ast: PresentationSnapshot, sourceEntries: Map
   const slides = ast.presentation.slides.filter(slide => selected.has(slide.id));
   if (!slides.length || slides.length !== selected.size) throw new Error('复制的页面已失效。');
   const { entries, dirtyNodeIds, retiredTransitionParts } = materializeStructure(ast, sourceEntries, new Map(sourceEntries));
-  const subset = <T extends PresentationEdit>(edits: readonly T[] | undefined) => (edits ?? []).filter(edit => !edit.slideId || selected.has(edit.slideId));
+  const subset = <T extends { slideId?: string }>(edits: readonly T[] | undefined) => (edits ?? []).filter(edit => !edit.slideId || selected.has(edit.slideId));
   const pageAst = {
     ...ast, presentation: { ...ast.presentation, slides },
     shapeStructureEdits: subset(ast.shapeStructureEdits), tableEdits: subset(ast.tableEdits),
@@ -175,7 +175,7 @@ export function materializePptxPresentationAst(ast: PresentationSnapshot, source
   return entries;
 }
 
-function materializeSlideChanges(entries: Map<string, Uint8Array>, ast: PresentationSnapshot, dirtyNodeIds: Set<string>, retiredTransitionParts: Set<string>, copied = false, bindings?: SlideBindings) {
+function materializeSlideChanges(entries: Map<string, Uint8Array>, ast: SlideChangeSnapshot, dirtyNodeIds: Set<string>, retiredTransitionParts: Set<string>, copied = false, bindings?: SlideBindings) {
   const overrides: Record<string, string> = {};
   for (const asset of Object.values(ast.transitionSoundAssets ?? {})) {
     if (entries.has(asset.partPath)) continue;
@@ -198,7 +198,7 @@ function materializeSlideChanges(entries: Map<string, Uint8Array>, ast: Presenta
       }
     }
     else if (edit.kind === 'insertChart') writePptxChartInsertion(entries, edit);
-    else if (['insertPicture', 'replacePicture', 'paintPicture'].includes(edit.kind)) {
+    else if (edit.kind === 'insertPicture' || edit.kind === 'replacePicture' || edit.kind === 'paintPicture') {
       const ids = deletionResources.get(edit.slideId) ?? new Set();
       for (const id of writePptxPictureSources(entries, edit)) ids.add(id);
       if (ids.size) deletionResources.set(edit.slideId, ids);
@@ -269,14 +269,14 @@ function materializeGroupCopy(entries: Map<string, Uint8Array>, edit: Extract<im
   for (const change of snapshot.drawingEffectEdits) writePptxDrawingObjectEffect(entries, { ...change, slideId });
 }
 
-function materializeChartEdit(entries: Map<string, Uint8Array>, edit: Record<string, any>, publications: any, copied: boolean) {
-  if (edit.kind === 'chartExtension') return writeChartExtension(entries,edit as Parameters<typeof writeChartExtension>[1]);
+function materializeChartEdit(entries: Map<string, Uint8Array>, edit: import('../presentationTypes.js').ChartDataEdit, publications: Parameters<typeof applyPptxChartDataEdit>[2], copied: boolean) {
+  if (edit.kind === 'chartExtension') return writeChartExtension(entries, edit);
   if (edit.kind === 'presentation.setChartData') applyPptxChartDataEdit(entries, edit, publications, copied);
-  else if (isPptxChartAppearanceEdit(edit.kind)) writePptxChartAppearance(entries, edit as Parameters<typeof writePptxChartAppearance>[1]);
-  else writePptxChartSeries(entries, edit as Parameters<typeof writePptxChartSeries>[1]);
+  else if (edit.kind === 'chartSeriesOrder' || edit.kind === 'chartSeriesSource' || edit.kind === 'insertChartSeries') writePptxChartSeries(entries, edit);
+  else writePptxChartAppearance(entries, edit);
 }
 
-function materializeSlide(entries: Map<string, Uint8Array>, ast: PresentationSnapshot, slide: PresentationSlide, dirtyNodeIds: Set<string>, retiredTransitionParts: Set<string>, bindings?: SlideBindings) {
+function materializeSlide(entries: Map<string, Uint8Array>, ast: SlideChangeSnapshot, slide: PresentationSlide, dirtyNodeIds: Set<string>, retiredTransitionParts: Set<string>, bindings?: SlideBindings) {
   const slideNodeId = `pptx:slide:${slide.id}`;
   const fields = new Set(ast.dirtyFields?.[slideNodeId] ?? []);
   if (dirtyNodeIds.has(slideNodeId) && fields.has('hidden')) applyPptxSlideStructureEdit(entries, {

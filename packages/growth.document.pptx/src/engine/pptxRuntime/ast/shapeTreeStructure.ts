@@ -82,7 +82,7 @@ function setConnectorConnections(ast: PresentationSnapshot, command: Presentatio
     ...element,
     startConnection,
     endConnection,
-    meta: dirtyNodeMeta(element.meta!),
+    meta: dirtyNodeMeta(element.meta),
   }));
   const slides = [...ast.presentation.slides];
   slides[slideIndex] = Object.freeze({ ...slide, elements, meta: dirtyNodeMeta(slide.meta) });
@@ -94,7 +94,10 @@ function setConnectorConnections(ast: PresentationSnapshot, command: Presentatio
       presentation: Object.freeze({ ...ast.presentation, meta: rootMeta, slides: Object.freeze(slides) }),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, nodeId])]),
       dirtyFields: addDirtyFields(ast.dirtyFields, nodeId, ['connections']),
-      shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, Object.freeze({ ...command })]),
+      shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, Object.freeze({
+        kind: 'presentation.setConnectorConnections', slideId: slide.id, shapeId: connector.id,
+        startConnection: command.startConnection, endConnection: command.endConnection,
+      })]),
     }),
     changed: true,
     changedNodeIds: Object.freeze([nodeId]),
@@ -127,7 +130,9 @@ function validatedConnection(elements: readonly PresentationDrawing[], connector
   return Object.freeze({ shapeId: value.shapeId, index: value.index });
 }
 
-function reorderShape(elements: readonly any[], command: PresentationEdit): any {
+type ShapeReorder = { found: false } | { found: true; previousPosition: number; position: number; elements: readonly PresentationDrawing[]; siblingOrder?: readonly string[] };
+
+function reorderShape(elements: readonly PresentationDrawing[], command: PresentationEdit): ShapeReorder {
   const current = elements.findIndex(({ id }) => id === command.shapeId);
   if (current >= 0) {
     let { position } = command;
@@ -141,12 +146,12 @@ function reorderShape(elements: readonly any[], command: PresentationEdit): any 
     if (current === position) return { found: true, previousPosition: current, position, elements };
     const output = [...elements];
     const [target] = output.splice(current, 1);
+    if (!target) throw new Error('PPTX shape not found: ' + command.shapeId);
     output.splice(position, 0, target);
     return { found: true, previousPosition: current, position, elements: Object.freeze(output),
       siblingOrder: Object.freeze(output.map(({ id }) => id)) };
   }
-  for (let index = 0; index < elements.length; index += 1) {
-    const element = elements[index];
+  for (const [index, element] of elements.entries()) {
     if (!element.children) continue;
     const nested = reorderShape(element.children, command);
     if (!nested.found) continue;
@@ -188,14 +193,15 @@ function updateElement(elements: readonly PresentationDrawing[], shapeId: string
   }));
 }
 
-function addDirtyFields(current: any, nodeId: string, fields: string[]) {
+function addDirtyFields(current: PresentationSnapshot['dirtyFields'], nodeId: string, fields: string[]) {
   return Object.freeze({
     ...current,
     [nodeId]: Object.freeze([...new Set([...(current[nodeId] ?? []), ...fields])]),
   });
 }
 
-function dirtyNodeMeta(meta: ReturnType<typeof createNodeMeta>) {
+function dirtyNodeMeta(meta: PresentationDrawing['meta']) {
+  if (!meta) throw new Error('PPTX shape metadata is missing');
   if (meta.dirtyState === 'modified') return meta;
   return createNodeMeta({ ...meta, dirtyState: 'modified' });
 }

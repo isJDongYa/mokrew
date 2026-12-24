@@ -77,6 +77,7 @@ export function replaceDrawingText(ast: PresentationSnapshot, slide: Presentatio
   const { pending, paragraphs } = planWholeText(ast, slide, command.paragraphs, entries!);
   const edit = editPptxAstTextRange(pending, command, entries, (body, profile) =>
     replaceTextBodyParagraphs(body, paragraphs, profile));
-  if (!edit!.changed) return { ...edit, ast };
+  if (!edit) return;
+  if (!edit.changed) return { ...edit, ast };
   return { ...edit, textRelationshipsAdded: pending.textLinks !== ast.textLinks || pending.textPictureAssets !== ast.textPictureAssets };
 }

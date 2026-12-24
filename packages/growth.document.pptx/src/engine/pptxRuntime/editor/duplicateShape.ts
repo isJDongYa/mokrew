@@ -202,7 +202,7 @@ function captureShapeCopy(ast: PresentationSnapshot, slide: PresentationSlide, c
     const fields = ast.dirtyFields[nodeKey(previous)];
     return fields?.length ? [[next, fields] as const] : [];
   })));
-  const retarget = (edits: readonly PresentationEdit[] | undefined) => Object.freeze((edits ?? []).flatMap(edit => {
+  const retarget = <T extends Pick<PresentationEdit, 'slideId' | 'shapeId' | 'cellId' | 'startCellId' | 'table'>>(edits: readonly T[] | undefined) => Object.freeze((edits ?? []).flatMap(edit => {
     if (!edit.shapeId || edit.slideId !== slide.id) return [];
     const sourceId = edit.shapeId;
     const shapeId = ids.get(sourceId);
@@ -222,7 +222,10 @@ function captureShapeCopy(ast: PresentationSnapshot, slide: PresentationSlide, c
     pictureFillAssets: Object.freeze(Object.fromEntries(Object.entries(ast.pictureFillAssets ?? {}).filter(([part]) => fills.has(part)))),
     tableEdits: retarget(ast.tableEdits),
     chartDataEdits: retarget(ast.chartDataEdits),
-    drawingEffectEdits: retarget(ast.drawingEffectEdits),
+    drawingEffectEdits: Object.freeze((ast.drawingEffectEdits ?? []).flatMap(edit => {
+      const shapeId = edit.slideId === slide.id && edit.shapeId ? ids.get(edit.shapeId) : undefined;
+      return shapeId ? [Object.freeze({ ...edit, shapeId })] : [];
+    })),
   });
 }
 

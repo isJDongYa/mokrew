@@ -26,10 +26,10 @@ function drawingEffectElement(effect: any, { attrs, color }: Record<string, any>
 export function applyPptxDrawingObjectEffectEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
   if (!command.effect || command.settings === undefined) throw new TypeError('Missing PPTX drawing effect');
   const source = command.settings === null ? null : normalizePptxDrawingEffect(command.effect, command.settings);
-  return writePptxDrawingObjectEffect(entries, { ...command, source }, { validateLocks: true });
+  return writePptxDrawingObjectEffect(entries, { ...command, table: Boolean(command.table), source }, { validateLocks: true });
 }
 
-export function writePptxDrawingObjectEffect(entries: Map<string, Uint8Array>, command: PresentationEdit, { validateLocks = false }: Record<string, any> = {}) {
+export function writePptxDrawingObjectEffect(entries: Map<string, Uint8Array>, command: import('../presentationTypes.js').DrawingEffectEdit, { validateLocks = false }: {validateLocks?: boolean} = {}) {
   const context = slideEditContext(entries,command.slideId);
   const shape = requiredShape(context.slideRoot,command.shapeId);
   const profile = context.inspection.profile;

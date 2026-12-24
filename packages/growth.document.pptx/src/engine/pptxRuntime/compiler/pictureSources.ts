@@ -1,4 +1,5 @@
-import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlRelationshipMutation } from '@mokrew/document/opc/ooxml/index';
+import type { ShapeStructureEdit } from '../presentationTypes.js';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -10,22 +11,25 @@ import { firstDescendant,
 import { activePptxPictureBlip } from './pictureMarkup.js';
 import { writePptxContentDrawing } from './placeholderContent.js';
 
-export function writePptxPictureSources(entries: Map<string, Uint8Array>, edit: Record<string, any>) {
+type PictureSourcesEdit = Extract<ShapeStructureEdit, { kind: 'insertPicture' | 'replacePicture' | 'paintPicture' }>;
+
+export function writePptxPictureSources(entries: Map<string, Uint8Array>, edit: PictureSourcesEdit) {
   const context = slideEditContext(entries, edit.slideId);
   const { profile, packageModel } = context.inspection;
   const retired = [];
   if (edit.kind === 'insertPicture') {
     const tree = firstDescendant(context.slideRoot, 'spTree');
     if (!tree) throw new Error(`PPTX slide shape tree is missing: ${context.slide.partPath}`);
+    if (!edit.syntax) throw new Error('PPTX picture markup is missing: ' + edit.shapeId);
     writePptxContentDrawing(tree, cloneOoxmlNode(edit.syntax), edit.placeholder);
   } else {
     const picture = requiredShape(context.slideRoot, edit.shapeId);
     const blip = activePptxPictureBlip(context.slideRoot, picture, profile.presentationml, profile.drawingml);
     if (picture.name.localName !== 'pic' || !blip) throw new Error(`PPTX shape is not a still image: ${edit.shapeId}`);
-    retired.push(...replacePptxPictureBlip(blip as OoxmlXmlElement, profile, edit));
+    retired.push(...replacePptxPictureBlip(blip, profile, edit));
   }
 
-  const upsert = edit.sources.map((source: Record<string, any>) => {
+  const upsert = edit.sources.map<OoxmlRelationshipMutation>((source) => {
     const bytes = Buffer.from(source.dataBase64, 'base64');
     const existing = entries.get(source.partPath);
     if (existing && !bytes.equals(Buffer.from(existing))) throw new Error(`PPTX picture part conflicts with another asset: ${source.partPath}`);

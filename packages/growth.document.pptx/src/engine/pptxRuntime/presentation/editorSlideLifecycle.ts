@@ -376,7 +376,7 @@ function addSlide(entries: Map<string, Uint8Array>, command: PresentationEdit) {
   writeArchiveText(entries, inspection.parts.presentation, serializeOoxmlXml(main));
 }
 
-function setSlideHidden(entries: Map<string, Uint8Array>, command: PresentationEdit, bound: any) {
+function setSlideHidden(entries: Map<string, Uint8Array>, command: PresentationEdit, bound: ReturnType<typeof import('./editorXmlSupport.js').boundSlideContext>) {
   const context = bound ?? slideEditContext(entries, command.slideId);
   if (command.kind === 'presentation.setSlideMasterShapes') {
     const visible = requiredBoolean(command.showMasterShapes, 'showMasterShapes');

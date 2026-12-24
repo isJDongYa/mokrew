@@ -71,7 +71,7 @@ export type DesignPart = PartReference & {
   theme?: PresentationTheme;
   elements: readonly PresentationDrawing[];
   showMasterShapes?: boolean;
-  background?: ReturnType<typeof parsePptxBackground>;
+  background?: ReturnType<typeof parsePptxBackground> | Readonly<{ kind: 'properties'; fill: ReturnType<typeof import('./slideBackground.js').normalizeSlideBackground> | import('../ast/pictureFills.js').ShapePictureFill }>;
 };
 export type PartReference = { partPath: string; relationshipId?: string; name?: string; id?: string; type?: string };
 type ParseContext = {

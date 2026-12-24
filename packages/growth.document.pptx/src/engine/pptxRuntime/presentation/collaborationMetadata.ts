@@ -62,6 +62,28 @@ const OBJECT_CHANGE_SPECS = Object.freeze({
   cxnChg: objectChangeSpec('connector', 'cxnSpMkLst', 'cxnSpMk'),
 });
 
+type CollaborationPartRequest = Readonly<{
+  contentType: string;
+  label: string;
+  relationshipType: string;
+}>;
+type SlideMonikerTarget = Readonly<{ slideId: string; creationId?: number }>;
+type MasterMonikerTarget = Readonly<{ masterId: string; creationId?: number }>;
+type SlideLayoutMonikerTarget = Readonly<{ masterId: string; masterCreationId?: number;
+  slideLayoutId: string; creationId?: number }>;
+type DrawingObjectParent =
+  | Readonly<{ kind: 'slide'; target: SlideMonikerTarget }>
+  | Readonly<{ kind: 'master'; target: MasterMonikerTarget }>
+  | Readonly<{ kind: 'layout'; target: SlideLayoutMonikerTarget }>;
+type ObjectChangeSpec = Readonly<{
+  kind: string;
+  label: string;
+  monikerListName: string;
+  monikerName: string;
+  types: ReadonlySet<string>;
+}>;
+type OrderedChildDescriptor = readonly [namespaceUri: string, localName: string, order: number];
+
 export function parsePptxRevisionInfo(entries: OoxmlArchiveEntries, packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, presentationPart: string) {
   const partPath = resolveCollaborationPart(entries, packageModel as OoxmlPackageModel, presentationPart, {
     contentType: PPTX_REVISION_INFO_CONTENT_TYPE,
@@ -131,7 +153,7 @@ function resolveCollaborationPart(entries: OoxmlArchiveEntries, packageModel: Oo
   contentType,
   label,
   relationshipType,
-}: Record<string, any>) {
+}: CollaborationPartRequest) {
   const matches = pptxRelationshipsFor(packageModel, presentationPart)
     .filter(({ type }) => type === relationshipType);
   if (matches.length > 1) throw new Error(`PPTX has multiple ${label} relationships`);
@@ -291,7 +313,7 @@ function parseMasterChange(element: OoxmlXmlElement) {
   });
 }
 
-function parseSlideLayoutChange(element: OoxmlXmlElement, masterTarget: any) {
+function parseSlideLayoutChange(element: OoxmlXmlElement, masterTarget: MasterMonikerTarget) {
   const types = requiredChangeTypes(element, SLIDE_LAYOUT_CHANGE_TYPES, 'slide layout');
   const children = orderedChildren(element, [
     [OOXML_NAMESPACE.drawing2013Command, 'chgData', 0],
@@ -343,7 +365,7 @@ function parseCommentAuthorChange(element: OoxmlXmlElement) {
   });
 }
 
-function parseCommentChange(element: OoxmlXmlElement, slideTarget: Record<string, any>) {
+function parseCommentChange(element: OoxmlXmlElement, slideTarget: SlideMonikerTarget) {
   const types = requiredChangeTypes(element, COMMENT_CHANGE_TYPES, 'comment');
   const children = orderedChildren(element, [
     [OOXML_NAMESPACE.drawing2013Command, 'chgData', 0],
@@ -358,7 +380,7 @@ function parseCommentChange(element: OoxmlXmlElement, slideTarget: Record<string
   assertOptionalSingleton(extensionNodes, 'comment change extension list');
   const metadata = metadataNodes[0] ? parseChangesData(metadataNodes[0]) : undefined;
   const target = parseCommentMonikerList(monikerNodes[0]!);
-  assertParentMoniker(target.slideId as string, target.slideCreationId as number, slideTarget.slideId, slideTarget.creationId,
+  assertParentMoniker(target.slideId, target.slideCreationId, slideTarget.slideId, slideTarget.creationId,
     'comment moniker slide');
   return Object.freeze({
     types: Object.freeze(types),
@@ -368,12 +390,20 @@ function parseCommentChange(element: OoxmlXmlElement, slideTarget: Record<string
   });
 }
 
-function parseCommentV2Change(element: OoxmlXmlElement, slideTarget: Record<string, any>, parentCommentId?: string): any {
+type CommentV2Change = Readonly<{
+  types: readonly string[];
+  target: ReturnType<typeof parseCommentV2Monikers>;
+  metadata?: ReturnType<typeof parseChangesData>;
+  replies?: readonly CommentV2Change[];
+  hasExtensions: boolean;
+}>;
+
+function parseCommentV2Change(element: OoxmlXmlElement, slideTarget: SlideMonikerTarget, parentCommentId?: string): CommentV2Change {
   const isReply = parentCommentId !== undefined;
   const label = isReply ? 'modern comment reply' : 'modern comment';
   const monikerName = isReply ? 'cmRplyMkLst' : 'cmMkLst';
   const types = requiredChangeTypes(element, isReply ? COMMENT_REPLY_V2_CHANGE_TYPES : COMMENT_V2_CHANGE_TYPES, label);
-  const layout = [
+  const layout: OrderedChildDescriptor[] = [
     [OOXML_NAMESPACE.drawing2013Command, 'chgData', 0],
     [COMMENT_V2_MONIKER, monikerName, 1],
     [OOXML_NAMESPACE.presentationml, 'extLst', 3],
@@ -386,18 +416,18 @@ function parseCommentV2Change(element: OoxmlXmlElement, slideTarget: Record<stri
   assertRequiredSingleton(monikers, `${label} moniker list`);
   assertOptionalSingleton(metadata, `${label} change metadata`);
   assertOptionalSingleton(extensions, `${label} change extension list`);
-  const target = parseCommentV2Monikers(monikers[0]!, slideTarget, parentCommentId!);
+  const target = parseCommentV2Monikers(monikers[0]!, slideTarget, parentCommentId);
   const replies = matchingChildren(children, COMMENT_V2_COMMAND, 'cmRplyChg');
   return Object.freeze({
     types: Object.freeze(types),
     target,
     ...(metadata[0] ? { metadata: parseChangesData(metadata[0]) } : {}),
-    ...(!isReply ? { replies: Object.freeze(replies.map(reply => parseCommentV2Change(reply, slideTarget, target.commentId as string))) } : {}),
+    ...(!isReply ? { replies: Object.freeze(replies.map(reply => parseCommentV2Change(reply, slideTarget, target.commentId))) } : {}),
     hasExtensions: extensions.length === 1,
   });
 }
 
-function parseCommentV2Monikers(element: OoxmlXmlElement, slideTarget: Record<string, any>, parentCommentId: string) {
+function parseCommentV2Monikers(element: OoxmlXmlElement, slideTarget: SlideMonikerTarget, parentCommentId?: string) {
   const isReply = parentCommentId !== undefined;
   const monikers = element.children.filter(node => node.kind === 'element');
   const [document, slide, comment, reply] = monikers;
@@ -445,7 +475,7 @@ function requiredChangeTypes(element: OoxmlXmlElement, allowed: Set<string>, lab
   return types;
 }
 
-function objectChangeSpec(kind: string, monikerListName: string, monikerName: string, extraTypes: any[] = []) {
+function objectChangeSpec(kind: string, monikerListName: string, monikerName: string, extraTypes: readonly string[] = []) {
   return Object.freeze({
     kind,
     label: kind === 'graphicFrame' ? 'graphic frame' : kind,
@@ -455,7 +485,7 @@ function objectChangeSpec(kind: string, monikerListName: string, monikerName: st
   });
 }
 
-function parseDrawingObjectChanges(children: OoxmlXmlElement[], parent: Record<string, any>) {
+function parseDrawingObjectChanges(children: OoxmlXmlElement[], parent: DrawingObjectParent) {
   return children
     // MS-PPTX §5.3 declares the change element in pc, with its type
     // and moniker list in ac. Also retain older producers' ac elements.
@@ -464,7 +494,7 @@ function parseDrawingObjectChanges(children: OoxmlXmlElement[], parent: Record<s
     .map((element) => parseDrawingObjectChange(element, parent));
 }
 
-function parseDrawingObjectChange(element: OoxmlXmlElement, parent: Record<string, any>) {
+function parseDrawingObjectChange(element: OoxmlXmlElement, parent: DrawingObjectParent) {
   const spec = OBJECT_CHANGE_SPECS[element.name.localName as keyof typeof OBJECT_CHANGE_SPECS];
   const types = requiredChangeTypes(element, spec.types, spec.label);
   const children = orderedChildren(element, [
@@ -488,7 +518,7 @@ function parseDrawingObjectChange(element: OoxmlXmlElement, parent: Record<strin
   });
 }
 
-function parseDrawingObjectMonikerList(element: OoxmlXmlElement, spec: Record<string, any>, parent: Record<string, any>) {
+function parseDrawingObjectMonikerList(element: OoxmlXmlElement, spec: ObjectChangeSpec, parent: DrawingObjectParent) {
   const baseNames = (parent.kind as string) === 'slide'
     ? ['sldMk']
     : (parent.kind as string) === 'layout' ? ['sldMasterMk', 'sldLayoutMk'] : ['sldMasterMk'];
@@ -517,7 +547,7 @@ function parseDrawingObjectMonikerList(element: OoxmlXmlElement, spec: Record<st
   }));
 }
 
-function drawingObjectParentTarget(children: OoxmlXmlElement[], spec: Record<string, any>, parent: Record<string, any>) {
+function drawingObjectParentTarget(children: OoxmlXmlElement[], spec: ObjectChangeSpec, parent: DrawingObjectParent) {
   if (parent.kind === 'slide') {
     const slide = children[1]!;
     const slideId = requiredUnsignedId(slide, 'sldId', `${spec.label} moniker slide id`);
@@ -547,7 +577,8 @@ function drawingObjectParentTarget(children: OoxmlXmlElement[], spec: Record<str
   return { masterId, masterCreationId, slideLayoutId, slideLayoutCreationId };
 }
 
-function assertParentMoniker(id: string, creationId: number | undefined, expectedId: unknown, expectedCreationId: number, label: string) {
+function assertParentMoniker(id: string, creationId: number | undefined, expectedId: string,
+  expectedCreationId: number | undefined, label: string) {
   if (id !== expectedId || (
     creationId !== undefined
     && expectedCreationId !== undefined
@@ -577,7 +608,7 @@ function parseMasterMonikerList(element: OoxmlXmlElement) {
   }));
 }
 
-function parseSlideLayoutMonikerList(element: OoxmlXmlElement, masterTarget: Record<string, any>) {
+function parseSlideLayoutMonikerList(element: OoxmlXmlElement, masterTarget: MasterMonikerTarget) {
   const [, master, slideLayout] = parseMonikerSequence(
     element,
     ['docMk', 'sldMasterMk', 'sldLayoutMk'],
@@ -666,11 +697,11 @@ function unsignedIntValue(value: string, label: string) {
   return parsed;
 }
 
-function assertOptionalSingleton(nodes: any[], label: string) {
+function assertOptionalSingleton(nodes: readonly OoxmlXmlElement[], label: string) {
   if (nodes.length > 1) throw new Error(`PPTX changes information ${label} has multiple elements`);
 }
 
-function assertRequiredSingleton(nodes: any[], label: string) {
+function assertRequiredSingleton(nodes: readonly OoxmlXmlElement[], label: string) {
   if (nodes.length !== 1) throw new Error(`PPTX changes information ${label} is required`);
 }
 
@@ -704,7 +735,7 @@ function parseChangesData(element: OoxmlXmlElement) {
   }));
 }
 
-function orderedChildren(parent: OoxmlXmlElement, descriptors: any[], label: string) {
+function orderedChildren(parent: OoxmlXmlElement, descriptors: readonly OrderedChildDescriptor[], label: string) {
   const elements = parent.children.filter((node) => node.kind === 'element');
   let previous = -1;
   for (const element of elements) {
@@ -756,8 +787,10 @@ function signedInt(value: string) {
   return parsed;
 }
 
-function compact(value: any) {
-  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined));
+function compact<T extends object>(value: T): T {
+  const fields = { ...value };
+  for (const key in fields) if (fields[key] === undefined) delete fields[key];
+  return fields;
 }
 
 function parseClientRevision(element: OoxmlXmlElement) {

@@ -48,7 +48,7 @@ export function applyPptxTimingTreeEdit(context: AnimationContext, command: Pres
     const durationMs = command.durationMs === undefined ? (['crawl-in','crawl-out'].includes(preset) ? 2500 : 500) : nonnegativeInteger(command.durationMs, 'durationMs');
     const trigger = animationTrigger(command.trigger);
     const mediaBookmarkTrigger = validateAnimationMediaBookmarkTrigger(context, command, trigger);
-    const triggerShapeId = animationTriggerShape(context, trigger, command.triggerShapeId);
+    const triggerShapeId = animationTriggerShape(context, trigger, command.triggerShapeId ?? undefined);
     const effectSettings = validatePptxAnimationSettings({
       ...(definition.effect === 'color' ? { color: '#D97634' } : {}),
       ...(definition.effect === 'path' ? { motionPath: 'M 0 0 L 0.25 0 E' } : {}),

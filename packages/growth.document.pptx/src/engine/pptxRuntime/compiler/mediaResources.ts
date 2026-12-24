@@ -1,5 +1,6 @@
+import type { SlideChangeSnapshot } from '../presentationTypes.js';
 import type { SlideEditContext } from '../presentation/editorXmlSupport.js';
-import type { PresentationDrawing, PresentationNamespaces, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
+import type { PresentationDrawing, PresentationNamespaces, PresentationSlide } from '../presentationTypes.js';
 import type { OoxmlPackageRelationship, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
@@ -17,7 +18,7 @@ import {
 import { appendPptxCaptionMarkup, createPptxMediaExtension, createPptxMediaPicture } from '../presentation/mediaMarkup.js';
 import { writePptxContentDrawing } from './placeholderContent.js';
 
-export function writePptxMediaInsertion(entries: Map<string, Uint8Array>, ast: PresentationSnapshot, { slideId, shapeId }: Record<string, any>, transient: Record<string, any>) {
+export function writePptxMediaInsertion(entries: Map<string, Uint8Array>, ast: SlideChangeSnapshot, { slideId, shapeId }: Record<string, any>, transient: Record<string, any>) {
   const changes = ast.mediaResourceChanges?.[slideId]?.[shapeId];
   const slide = ast.presentation.slides.find((candidate: PresentationSlide) => candidate.id === slideId);
   const shape = slide && findMediaShape(slide.elements, shapeId);

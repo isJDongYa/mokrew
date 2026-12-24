@@ -26,6 +26,9 @@ const DEFAULT_BACKGROUND = Object.freeze({
 const slideOrderNode = 'pptx:presentation:slides';
 type Sections = PresentationSnapshot['presentation']['sections'];
 const sectionRosterNode = 'pptx:presentation:sections';
+type SlideCollection = Pick<PresentationSnapshot['presentation'], 'slides' | 'sections'>;
+type RebaseableDrawing = PresentationDrawing & { readonly detachedData?: boolean };
+type ModernCommentReply = PresentationSlide['modernComments'][number]['replies'][number];
 
 function destinationSection(sections: Sections, sectionId: string | undefined, neighboringSlideId: string | undefined) {
   if (sectionId === undefined) return sections.find(section => section.slideIds.includes(neighboringSlideId ?? ''));
@@ -152,7 +155,7 @@ function nextSlidePart(ast: PresentationSnapshot, source: string | undefined = u
   }
 }
 
-function insertSlide(presentation: Record<string, any>, slide: PresentationSlide, position: number, sectionId: string | undefined) {
+function insertSlide(presentation: SlideCollection, slide: PresentationSlide, position: number, sectionId: string | undefined) {
   const slides = [...presentation.slides];
   const neighbor = slides[position - 1] ?? slides[position];
   const destination = destinationSection(presentation.sections, sectionId, neighbor?.id);
@@ -262,7 +265,8 @@ export function addPptxAstSlide(ast: PresentationSnapshot, command: Presentation
   });
 }
 
-export function duplicatePptxAstSlide(ast: PresentationSnapshot, command: PresentationEdit, copyTextBodies: (...args: any[]) => any) {
+export function duplicatePptxAstSlide(ast: PresentationSnapshot, command: PresentationEdit,
+  copyTextBodies: (ast: PresentationSnapshot, slide: PresentationSlide) => PresentationSnapshot['textBodiesBySlide'][string] | undefined) {
   if (typeof command.slideId !== 'string' || command.slideId.length === 0) {
     throw new TypeError('slideId must be non-empty text');
   }
@@ -292,7 +296,7 @@ export function duplicatePptxAstSlide(ast: PresentationSnapshot, command: Presen
   const diagramParts = new Map(ast.shapeStructureEdits.flatMap(edit => edit.kind === 'insertDiagram' && edit.slideId === source.id
     ? [[edit.shapeId, allocatePptxDiagramParts(ast.source, slideId, edit.shapeId)] as const] : []));
   const drawingCreationIds = pptxDictionary<string>();
-  const rebaseDrawings = (drawings: readonly any[]): any => drawings.map(drawing => {
+  const rebaseDrawings = (drawings: readonly RebaseableDrawing[]): readonly RebaseableDrawing[] => drawings.map(drawing => {
     if (drawing.drawingCreationId) {
       const drawingCreationId = drawingCreationIds[drawing.id] ??= newPptxDrawingId();
       drawing = { ...drawing, drawingCreationId };
@@ -302,13 +306,13 @@ export function duplicatePptxAstSlide(ast: PresentationSnapshot, command: Presen
     if (drawing.type === 'chart' && drawing.sourceWorkbook?.kind === 'embedded') {
       drawing = { ...drawing, detachedData: true };
     }
-    const parts: Record<string, any> | undefined = chartParts.get(drawing.id);
+    const parts = chartParts.get(drawing.id);
     const diagram = diagramParts.get(drawing.id);
     const children = drawing.children ? rebaseDrawings(drawing.children) : undefined;
     return parts ? { ...drawing, partPath: parts.chartPart,
-      sourceWorkbook: { ...drawing.sourceWorkbook, partPath: parts.workbookPart } }
-      : diagram && drawing.diagramMarkup ? { ...drawing, diagram: { ...drawing.diagram, parts: diagram },
-        diagramMarkup: rebasePptxCreatedDiagramMarkup(drawing.diagramMarkup,diagram as Parameters<typeof rebasePptxCreatedDiagramMarkup>[1]) }
+      sourceWorkbook: { kind: 'embedded' as const, relationshipId: drawing.sourceWorkbook?.relationshipId, partPath: parts.workbookPart } }
+      : diagram && drawing.diagram && drawing.diagramMarkup ? { ...drawing, diagram: { ...drawing.diagram, parts: diagram },
+        diagramMarkup: rebasePptxCreatedDiagramMarkup(drawing.diagramMarkup,diagram) }
       : children ? { ...drawing, children } : drawing;
   });
   const { inferredName: _inferredName, ...sourceFields } = source;
@@ -341,7 +345,7 @@ export function duplicatePptxAstSlide(ast: PresentationSnapshot, command: Presen
         anchor: copyPptxModernCommentAnchor(copy.anchor, source.id, slideId, creationId),
         partPath: undefined,
         meta: createNodeMeta({ nodeId: `pptx:modern-comment:${slideId}:${commentId}`, dirtyState: 'created', extensionSlots: [] }),
-        replies: Object.freeze(copy.replies.map((reply: Record<string, any>) => {
+        replies: Object.freeze(copy.replies.map((reply: ModernCommentReply) => {
           const replyId = copiedPptxCommentId(reply.id, slideId);
           return Object.freeze({ ...reply, id: replyId,
             meta: createNodeMeta({ nodeId: `pptx:modern-reply:${slideId}:${replyId}`, dirtyState: 'created', extensionSlots: [] }) });
@@ -361,16 +365,18 @@ export function duplicatePptxAstSlide(ast: PresentationSnapshot, command: Presen
   const { slides, sections, sectionNodes } = insertSlide(ast.presentation, copy, position, command.sectionId);
   const nodeId = `pptx:slide:${slideId}`;
   const rootMeta = dirtyNodeMeta(ast.meta);
-  const snapshot = captureCopiedSlideChanges(ast, source, copy, chartParts, diagramParts as Parameters<typeof captureCopiedSlideChanges>[4]);
-  const mediaSources = copyPptxMediaSources(ast as Parameters<typeof copyPptxMediaSources>[0], source);
+  const snapshot = captureCopiedSlideChanges(ast, source, copy, chartParts, diagramParts);
+  const mediaSources = copyPptxMediaSources(ast, source);
   const textBodies = copyTextBodies(ast, source);
   const textPictures = snapshot?.textPictureAssets;
+  const textLinks = ast.textLinks?.[source.id];
+  const retired = ast.retiredIdentities.shapes[source.id];
   const authoredShapeIds = ast.authoredShapeIdsBySlide?.[source.id];
   const authoredGroupShapeIds = ast.authoredGroupShapeIdsBySlide?.[source.id];
   return Object.freeze({
     ast: Object.freeze({
       ...ast,
-      ...(ast.textLinks?.[source.id] ? { textLinks: { ...ast.textLinks, [slideId]: ast.textLinks[source.id] } } : {}),
+      ...(textLinks ? { textLinks: { ...ast.textLinks, [slideId]: textLinks } } : {}),
       ...(textPictures && Object.keys(textPictures).length ? {
         textPictureAssets: Object.freeze({ ...ast.textPictureAssets, ...textPictures }),
       } : {}),
@@ -383,10 +389,10 @@ export function duplicatePptxAstSlide(ast: PresentationSnapshot, command: Presen
       ...(authoredGroupShapeIds ? {
         authoredGroupShapeIdsBySlide: Object.freeze({ ...ast.authoredGroupShapeIdsBySlide, [slideId]: authoredGroupShapeIds }),
       } : {}),
-      ...(ast.retiredIdentities.shapes[source.id]?.length ? {
+      ...(retired?.length ? {
         retiredIdentities: Object.freeze({
           ...ast.retiredIdentities,
-          shapes: Object.freeze({ ...ast.retiredIdentities.shapes, [slideId]: ast.retiredIdentities.shapes[source.id] }),
+          shapes: Object.freeze({ ...ast.retiredIdentities.shapes, [slideId]: retired }),
         }),
       } : {}),
       ...(mediaSources ? {
@@ -432,7 +438,8 @@ export function duplicatePptxAstSlide(ast: PresentationSnapshot, command: Presen
 
 // Capture only the source's changes relative to its structural base. The compiler
 // applies these to the new slide before compiling any subsequent edits.
-function captureCopiedSlideChanges(ast: PresentationSnapshot, source: Record<string, any>, copy: Record<string, any>, chartParts: Map<any, any>, diagramParts: Map<string, any>) {
+function captureCopiedSlideChanges(ast: PresentationSnapshot, source: PresentationSlide, copy: PresentationSlide,
+  chartParts: Map<string, ReturnType<typeof allocatePptxChartParts>>, diagramParts: Map<string, ReturnType<typeof allocatePptxDiagramParts>>) {
   const shapePrefix = `pptx:shape:${source.id}:`;
   const slideNodeId = `pptx:slide:${source.id}`;
   const dirtyFields = Object.freeze(Object.fromEntries(Object.entries(ast.dirtyFields).flatMap(([nodeId, fields]) => {
@@ -440,12 +447,12 @@ function captureCopiedSlideChanges(ast: PresentationSnapshot, source: Record<str
     if (nodeId.startsWith(shapePrefix)) return [[`pptx:shape:${copy.id}:${nodeId.slice(shapePrefix.length)}`, fields]];
     return [];
   })));
-  const editsOnCopy = <T extends PresentationEdit>(edits: readonly T[] | undefined) => Object.freeze((edits ?? []).filter(edit => edit.slideId === source.id)
+  const editsOnCopy = <T extends {slideId?: string}>(edits: readonly T[] | undefined) => Object.freeze((edits ?? []).filter(edit => edit.slideId === source.id)
     .map(edit => Object.freeze({ ...edit, slideId: copy.id })));
   const shapeStructureEdits = Object.freeze(editsOnCopy(ast.shapeStructureEdits).map(edit => edit.kind === 'insertChart'
     ? Object.freeze({ ...edit, ...(chartParts.get(edit.shapeId) ?? allocatePptxChartParts(ast.source, copy.id, edit.shapeId)) })
     : edit.kind === 'insertDiagram' ? Object.freeze({ ...edit,
-      markup: rebasePptxCreatedDiagramMarkup(edit.markup,diagramParts.get(edit.shapeId)) })
+      markup: rebasePptxCreatedDiagramMarkup(edit.markup,diagramParts.get(edit.shapeId) ?? allocatePptxDiagramParts(ast.source, copy.id, edit.shapeId)) })
     : edit));
   const tableEdits = editsOnCopy(ast.tableEdits);
   const commentEdits = editsOnCopy(ast.commentEdits);
@@ -465,25 +472,33 @@ function captureCopiedSlideChanges(ast: PresentationSnapshot, source: Record<str
   const mediaPaths = new Set(Object.values(mediaChanges ?? {}).flatMap(change =>
     [change.source, change.poster, ...(change.captions ?? [])].flatMap(link => link?.resourceId ? [link.resourceId] : [])));
   const picturePaths = new Set<string>();
-  const addPictures = (shapes: any[]) => {
+  const addPictures = (shapes: readonly PresentationDrawing[]) => {
     for (const shape of shapes) {
-      if (shape.fill?.kind === 'image') picturePaths.add(shape.fill.partPath);
+      if (shape.fill?.kind === 'image' && shape.fill.partPath) picturePaths.add(shape.fill.partPath);
       if (shape.children) addPictures(shape.children);
     }
   };
   addPictures(copy.elements);
-  if (copy.directBackground?.fill?.kind === 'image') picturePaths.add(copy.directBackground.fill.partPath);
-  const pick = (assets: any, paths: Set<string>) => Object.freeze(Object.fromEntries(Object.entries(assets ?? {})
-    .filter(([path]) => paths.has(path))));
+  if (copy.directBackground?.fill?.kind === 'image' && copy.directBackground.fill.partPath) picturePaths.add(copy.directBackground.fill.partPath);
+  const pick = <T>(assets: Readonly<Record<string, T>> | undefined, paths: Set<string>): Readonly<Record<string, T>> => {
+    const record: Readonly<Record<string, T>> = assets ?? {};
+    const selected: [string, T][] = [];
+    for (const [path, asset] of Object.entries(record)) {
+      if (paths.has(path)) selected.push([path, asset]);
+    }
+    return Object.freeze(Object.fromEntries(selected));
+  };
+  const bodies = ast.textBodiesBySlide[source.id];
+  const links = ast.textLinks?.[source.id];
   return Object.freeze({
     presentation: Object.freeze({ slides: Object.freeze([copy]) }),
     dirtyFields, dirtyNodeIds,
     shapeStructureEdits, tableEdits, commentEdits, modernCommentEdits, chartDataEdits, drawingEffectEdits,
-    textBodiesBySlide: Object.freeze({ [copy.id]: ast.textBodiesBySlide?.[source.id] }),
-    textLinks: { [copy.id]: ast.textLinks?.[source.id] },
+    textBodiesBySlide: Object.freeze(bodies ? { [copy.id]: bodies } : {}),
+    textLinks: links ? { [copy.id]: links } : {},
     textPictureAssets,
     pictureFillAssets: pick(ast.pictureFillAssets, picturePaths),
-    mediaResourceChanges: Object.freeze({ [copy.id]: mediaChanges }),
+    mediaResourceChanges: Object.freeze(mediaChanges ? { [copy.id]: mediaChanges } : {}),
     mediaAssets: pick(ast.mediaAssets, mediaPaths),
     transitionSoundAssets: pick(ast.transitionSoundAssets,
       new Set(copy.transitionMarkup?.relationships.map(({ resolvedTarget }: { resolvedTarget: string }) => resolvedTarget))),
@@ -612,17 +627,17 @@ function decorateElements(elements: readonly PresentationDrawing[], slideId: str
   })));
 }
 
-function filterSlideEdits<T extends PresentationEdit>(edits: readonly T[], slideId: string) {
+function filterSlideEdits<T extends {slideId?: string}>(edits: readonly T[], slideId: string) {
   return Object.freeze(edits.filter((edit) => edit.slideId !== slideId));
 }
 
-function deepFreeze(value: any) {
+function deepFreeze<T>(value: T): T {
   if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
-  for (const nested of Object.values(value)) deepFreeze(nested);
+  for (const key in value) if (Object.hasOwn(value, key)) deepFreeze(value[key]);
   return Object.freeze(value);
 }
 
-function addDirtyField(current: Record<string, any> = {}, nodeId: string, field: string) {
+function addDirtyField(current: PresentationSnapshot['dirtyFields'] = {}, nodeId: string, field: string) {
   return Object.freeze({
     ...current,
     [nodeId]: Object.freeze([...new Set([...(current[nodeId] ?? []), field])]),

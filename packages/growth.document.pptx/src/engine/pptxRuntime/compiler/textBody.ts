@@ -88,7 +88,7 @@ export function writeTextRelationships(context: SlideEditContext, written: Ooxml
     if (ooxmlContentTypeForPart(context.inspection.packageModel.contentTypes, part) !== asset.mimeType) {
       overrides[part] = asset.mimeType;
     }
-    if (!previous) additions.push({ id, type, target: relativeTarget(context.slide.partPath, part), targetMode: 'Internal' });
+    if (!previous) additions.push({ id, type, target: relativeTarget(context.slide.partPath, part), targetMode: 'Internal' as const });
   }
   if (Object.keys(overrides).length) updateOoxmlContentTypes(entries, { overrides });
   if (additions.length || [...oldRelationships].some(id => !nextRelationships.has(id))) {

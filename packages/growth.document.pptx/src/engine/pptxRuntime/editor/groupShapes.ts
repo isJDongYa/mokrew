@@ -110,8 +110,8 @@ function groupDrawings(ast: PresentationSnapshot, slide: PresentationSlide, comm
 function ungroupDrawings(ast: PresentationSnapshot, slide: PresentationSlide, command: PresentationEdit) {
   const id = drawingId(command.shapeId);
   const source = locate(slide.elements, id);
-  const group = source?.shape;
-  if (group?.type !== 'group') throw new Error('PPTX object is not a group: ' + id);
+  if (!source || source.shape.type !== 'group') throw new Error('PPTX object is not a group: ' + id);
+  const group = source.shape;
   if (group.locks?.noUngrp) throw new Error('PPTX ungrouping is locked for shape ' + id + ' (noUngrp)');
   if (group.fill || group.line || group.effects?.length || group.appearance3d || group.clickAction || group.hoverAction) {
     throw new Error('PPTX group cannot be ungrouped while it has collective styling or actions');
@@ -164,11 +164,11 @@ function ungroupDrawings(ast: PresentationSnapshot, slide: PresentationSlide, co
         ...(withMeta ? { meta: createNodeMeta({ nodeId: 'pptx:shape:' + slide.id + ':' + wrapper.id, dirtyState: 'created' }) } : {}) });
     })));
   const edit = {
-    kind: 'ungroupDrawing' as const, slideId: slide.id, parentId: source!.parentId, shapeId: id,
+    kind: 'ungroupDrawing' as const, slideId: slide.id, parentId: source.parentId, shapeId: id,
     transforms: Object.freeze([...transforms].map(([shapeId, target]) => Object.freeze({ shapeId, ...target }))),
     wrappers: Object.freeze([...wrappers].map(([memberId, wrapper]) => Object.freeze({ memberId, ...wrapper }))),
   };
-  return { id, children: group.children, parentId: source!.parentId, position: source!.index, remap, edit, wrappers };
+  return { id, children: group.children, parentId: source.parentId, position: source.index, remap, edit, wrappers };
 }
 
 function ungroupedTransform(group: PresentationDrawing, child: PresentationDrawing, frame: ReturnType<typeof childDrawingFrame>) {

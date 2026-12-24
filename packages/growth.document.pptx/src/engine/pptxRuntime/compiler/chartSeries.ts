@@ -75,7 +75,7 @@ function insertSeries(plot: OoxmlXmlElement | undefined, edit: Extract<PptxChart
   const { prefix, namespaceUri } = plot!.name;
   const node = (local: string, children: OoxmlXmlNode[] = [], attrs: OoxmlXmlAttribute[] = []) => ooxmlElement(ooxmlName(prefix, local, namespaceUri), attrs, children);
   const identity = (field: string, value: number) => node(field, [], [{ name: ooxmlName('', 'val', ''), value: String(value) }]);
-  const link = (owner: string, ref: string, formula: string, cache: string, values: readonly any[], type: string) => node(owner, [node(ref, [
+  const link = (owner: string, ref: string, formula: string, cache: string, values: readonly (string | number)[], type: string) => node(owner, [node(ref, [
     node('f', [{ kind: 'text', value: formula }]), chartCacheElement(cache, values, type, prefix, namespaceUri),
   ])]);
   const series = node('ser', [
@@ -91,7 +91,7 @@ function arrangeSeries(plot: OoxmlXmlElement | undefined, edit:Extract<PptxChart
   const start=plot!.children.indexOf(members[0]!);
   const {prefix,namespaceUri}=plot!.name;
   const c=(name: string,children: OoxmlXmlNode[]=[])=>ooxmlElement(ooxmlName(prefix,name,namespaceUri),[],children);
-  const reference=(owner: string,formula: string,values: readonly any[],numeric=false)=>c(owner,[c(numeric?'numRef':'strRef',[
+  const reference=(owner: string,formula: string,values: readonly (string | number)[],numeric=false)=>c(owner,[c(numeric?'numRef':'strRef',[
     c('f',[{kind:'text',value:formula}]),chartCacheElement(numeric?'numCache':'strCache',values,numeric?'number':'string',prefix,namespaceUri),
   ])]);
   const replacements=edit.indices.map((index,order)=>{

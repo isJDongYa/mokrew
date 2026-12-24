@@ -112,7 +112,14 @@ export function applyPptxAstCommand(ast: PresentationSnapshot, command: Record<s
   }
 }
 
-function applyPresentationEdit(ast: PresentationSnapshot, command: PresentationEdit, options: Record<string, any>) {
+type MutationResult = import('./changePlan.js').EditChange & {
+  ast: PresentationSnapshot;
+  changed: boolean;
+  inverse?: PresentationEdit;
+  reportChangedParts?: boolean;
+};
+
+function applyPresentationEdit(ast: PresentationSnapshot, command: PresentationEdit, options: Record<string, any>): MutationResult | undefined {
   if (command.kind === 'presentation.moveSlide' || command.kind === 'presentation.moveSlides') return movePptxAstSlides(ast, command);
   if (command.kind === 'presentation.addSlide') return addPptxAstLayoutSlide(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.importPictureSlides') return importPptxPictureSlides(ast as Parameters<typeof importPptxPictureSlides>[0], command as Parameters<typeof importPptxPictureSlides>[1], options.sourceEntries);
@@ -491,7 +498,7 @@ function setShapeText(ast: PresentationSnapshot, command: PresentationEdit, entr
   if (existing.locks?.noTextEdit === true) {
     throw new Error(`PPTX text editing is locked for shape ${existing.id} (noTextEdit)`);
   }
-  if (existing.textBody!?.paragraphs!.some((paragraph) => paragraph.runs.some((run: Record<string, any>) => run.math))) {
+  if (existing.textBody?.paragraphs.some((paragraph) => paragraph.runs.some((run) => run.math))) {
     throw new Error('Use the native equation editor to change formulas in a text box');
   }
   if (!['shape', 'connector'].includes(existing.type) && !existing.textBody) {
@@ -1300,7 +1307,7 @@ function setLiteralPlotValues(ast: PresentationSnapshot, target: Record<string, 
   const published = Object.freeze(series);
   const plots = chart.plots.map((p: any,i: number)=>i===plotIndex ? Object.freeze({...p,series:published}) : p);
   const drawing = {plots:Object.freeze(plots),...(plotIndex===0?{series:published}:{})};
-  const identity = {kind:command.kind,slideId:target.slide.id,shapeId:chart.id,plotIndex};
+  const identity = {kind:'presentation.setChartData' as const,slideId:target.slide.id,shapeId:chart.id,plotIndex};
   return updateChartDrawing(ast,target,drawing,Object.freeze({...identity,literalEdits:Object.freeze(edits)}),
     'chartData',Object.freeze({...identity,series:Object.freeze(inverse)}));
 }
@@ -1343,7 +1350,9 @@ function editSharedChartOwners(ast: PresentationSnapshot, target: Record<string,
   const first = editChartOwner(ast, target, command, { workbookPart });
   if (!first.changed) return first;
   const primary = shapeContext(first.ast, command.slideId, command.shapeId).element;
-  const publication = first.ast.chartDataEdits.at(-1)?.sharedBinding.publication;
+  const primaryEdit = first.ast.chartDataEdits.at(-1);
+  if (primaryEdit?.kind !== 'presentation.setChartData' || !primaryEdit.sharedBinding) throw new Error('Missing PPTX chart workbook publication');
+  const publication = primaryEdit.sharedBinding.publication;
   const changes = publication.changes;
   const values = Object.fromEntries(changes.map(({ sheet, cell, value }: Record<string, any>) => [sheet.toLowerCase() + '!' + cell, value]));
   let next = first.ast;
@@ -1454,7 +1463,7 @@ function editChartOwner(ast: PresentationSnapshot, target: Record<string, any>, 
     // Its chart does not read the changed cells. Publish just the new child
     // workbook snapshot, without rewriting the chart's unrelated caches.
     const edit = Object.freeze({
-      kind: command.kind, slideId: command.slideId, shapeId: command.shapeId,
+      kind: 'presentation.setChartData', slideId: command.slideId, shapeId: command.shapeId,
       sharedBinding: Object.freeze({ chartPart: target.element.partPath, workbookPart, publication, workbookOnly: true }),
     });
     return updateChartDrawing(ast, target, { workbookAst: syncedBook }, edit, 'chartSource',
@@ -1481,7 +1490,7 @@ function editChartOwner(ast: PresentationSnapshot, target: Record<string, any>, 
     } : {}),
   };
   const edit = Object.freeze({
-    ...command,
+    ...command, kind: 'presentation.setChartData',
     // Every owner carries the same child AST change. A subset (clipboard,
     // duplication or deletion) may no longer contain the originating frame.
     sharedBinding: workbookPart ? Object.freeze({ chartPart: target.element.partPath, workbookPart,
@@ -1497,7 +1506,7 @@ function editChartOwner(ast: PresentationSnapshot, target: Record<string, any>, 
   });
 }
 
-function updateChartDrawing(ast: PresentationSnapshot, target: Record<string, any>, drawing: Record<string, any>, edit: Record<string, any>, field: string, inverse: any) {
+function updateChartDrawing(ast: PresentationSnapshot, target: Record<string, any>, drawing: Record<string, any>, edit: import('../presentationTypes.js').ChartDataEdit, field: string, inverse: PresentationEdit) {
   const authored = (element: PresentationDrawing) => {
     const updated={ ...element, ...drawing, meta: dirtyNodeMeta(target.element.meta!) };
     if (field==='chartFields' && !drawing.chartFields) delete updated.chartFields;
@@ -2233,7 +2242,7 @@ function addDirtyFields(current: Record<string, any> = {}, nodeId: string, field
   return Object.freeze({ ...current, [nodeId]: Object.freeze([...values]) });
 }
 
-function appendTableEdit(result: Record<string, any>, command: PresentationEdit) {
+function appendTableEdit(result: MutationResult, command: PresentationEdit) {
   return Object.freeze({
     ...result,
     ast: Object.freeze({

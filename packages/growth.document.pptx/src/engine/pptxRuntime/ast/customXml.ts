@@ -31,14 +31,14 @@ export function withPptxCustomXml<T extends Package>(pkg: T, customXml: readonly
     specialParts: { ...pkg.specialParts, customXml: customXml.map(item => item.partPath).sort() } };
 }
 
-export function copyCustomXmlOwner(pkg: Package, source: string, destination: string, notes?: string) {
+export function copyCustomXmlOwner<T extends Package>(pkg: T, source: string, destination: string, notes?: string) {
   const match = (item: CustomXmlItem) => item.owners.some(part => part === source || part === notes);
   if (!pkg.customXml?.some(match)) return pkg;
   return withPptxCustomXml(pkg, pkg.customXml.map(item => match(item)
     ? { ...item, owners: [...item.owners,destination].sort() } : item));
 }
 
-export function removeCustomXmlOwner(pkg: Package, owner: string, notes?: string) {
+export function removeCustomXmlOwner<T extends Package>(pkg: T, owner: string, notes?: string) {
   const retired: CustomXmlItem[] = [];
   const match = (item: CustomXmlItem) => item.owners.some(part => part === owner || part === notes);
   if (!pkg.customXml?.some(match)) return { pkg, retired };

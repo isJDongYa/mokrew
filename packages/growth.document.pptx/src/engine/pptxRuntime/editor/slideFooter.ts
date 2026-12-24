@@ -17,8 +17,8 @@ export function editPptxSlideFooter(ast: PresentationSnapshot, command: Presenta
   if (dateAutomatic !== undefined && (typeof dateAutomatic !== 'boolean' || typeof date !== 'string'))
     throw new TypeError('PPTX automatic date requires a cached date value');
   const slide = ast.presentation.slides[index]!;
-  const layout = ast.presentation.layouts.find((item: Record<string, unknown>) => item.partPath === slide.layout?.partPath);
-  const master = ast.presentation.masters.find((item: Record<string, unknown>) => item.partPath === slide.master?.partPath);
+  const layout = ast.presentation.layouts.find((item) => item.partPath === slide.layout?.partPath);
+  const master = ast.presentation.masters.find((item) => item.partPath === slide.master?.partPath);
   const { width, height } = ast.presentation.slideSize;
   const changed = [];
   let current = ast;
@@ -30,7 +30,7 @@ export function editPptxSlideFooter(ast: PresentationSnapshot, command: Presenta
     if (value === null) {
       if (existing) result = deletePptxAstShape(current, { kind: 'presentation.deleteShape', slideId, shapeId: existing.id });
     } else if (existing) {
-      const runs = existing.textBody?.paragraphs!.flatMap((paragraph: { runs?: readonly { fieldType?: string }[] }) => paragraph.runs!) ?? [];
+      const runs = existing.textBody?.paragraphs.flatMap(paragraph => paragraph.runs) ?? [];
       if (field === 'sldNum' ? runs.some(run => run.fieldType === 'slidenum')
         : existing.text === value && (field !== 'dt' || runs.some(run => run.fieldType?.startsWith('datetime')) === Boolean(dateAutomatic))) continue;
       result = editPptxAstTextRange(current, { kind: command.kind, slideId, shapeId: existing.id }, sourceEntries,
@@ -53,7 +53,7 @@ export function editPptxSlideFooter(ast: PresentationSnapshot, command: Presenta
   }
   return Object.freeze({ ast: current, changed: Boolean(changed.length), reportChangedParts: Boolean(changed.length),
     changedNodeIds: Object.freeze([...new Set(changed.flatMap(item => item.changedNodeIds))]),
-    structuralChanges: Object.freeze(changed.flatMap(item => item.structuralChanges)),
+    structuralChanges: Object.freeze(changed.flatMap<{kind:string; nodeId?:string; property?:string}>(item => item.structuralChanges)),
     ...(changed.some(item => 'textRelationshipsRemoved' in item && item.textRelationshipsRemoved) ? { textRelationshipsRemoved: true } : {}),
     inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
   });

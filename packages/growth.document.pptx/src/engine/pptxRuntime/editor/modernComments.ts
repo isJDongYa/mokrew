@@ -39,7 +39,7 @@ function planModernCommentParts(ast: PresentationSnapshot, slide: PresentationSl
   }
   const paths = { has: (path: string) => occupied.get(path) ?? Boolean(graph.part(path)) };
   const removed = !threads.length, pruned = !nextAuthors.length;
-  const parts = new Set();
+  const parts = new Set<string>();
   const binding = (owner: string) => {
     parts.add('[Content_Types].xml');
     parts.add(relationshipPart(owner));

@@ -19,16 +19,26 @@ const templateOnlyPlaceholders = new Set(['dt', 'ftr', 'hdr', 'sldNum']);
 
 export function addPptxAstLayoutSlide(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries) {
   const added = addPptxAstSlide(ast, command);
-  const layout = ast.presentation.layouts.find((item: Record<string, unknown>) => item.partPath === command.layoutPartPath);
+  const layout = ast.presentation.layouts.find((item) => item.partPath === command.layoutPartPath);
   return addMissingLayoutPlaceholders(added, added.inverse.slideId, layout, sourceEntries);
 }
 
-function addMissingLayoutPlaceholders(result: Record<string, any>, slideId: string, layout: DesignPart | undefined, sourceEntries: OoxmlArchiveEntries) {
+type SlideLayoutChange = {
+  ast: PresentationSnapshot;
+  changed: boolean;
+  changedNodeIds: readonly string[];
+  structuralChanges: NonNullable<import('./changePlan.js').EditChange['structuralChanges']>;
+  inverse: PresentationEdit;
+};
+
+function addMissingLayoutPlaceholders(result: SlideLayoutChange, slideId: string, layout: DesignPart | undefined, sourceEntries: OoxmlArchiveEntries) {
   const slide = result.ast.presentation.slides.find((item: PresentationSlide) => item.id === slideId);
-  const assigned = new Set();
-  const match = (placeholder: any) => {
+  if (!slide) throw new Error('PPTX slide was not found: ' + slideId);
+  const assigned = new Set<PresentationDrawing | undefined>();
+  const match = (placeholder: PresentationDrawing['placeholder']) => {
+    if (!placeholder) return undefined;
     const found = matchPptxSlot(placeholder, layout?.elements ?? [], (shape) => shape.placeholder, 'layout');
-    if (found.ambiguous.length) throw new Error('Ambiguous PPTX layout placeholder: ' + found.ambiguous.map((shape: Record<string, unknown>) => shape.id).join(', '));
+    if (found.ambiguous.length) throw new Error('Ambiguous PPTX layout placeholder: ' + found.ambiguous.map((shape) => shape.id).join(', '));
     return found.shape;
   };
   for (const shape of slide.directElements ?? slide.elements) {
@@ -45,9 +55,10 @@ function addMissingLayoutPlaceholders(result: Record<string, any>, slideId: stri
     match(slot.placeholder);
     const created = addPptxAstDrawing(next, { slideId, name: slot.name, placeholder: slot.placeholder },
       sourceEntries, createPptxSlidePlaceholderMarkup);
-    next = created!.ast;
-    changedNodeIds.push(...created!.changedNodeIds);
-    structuralChanges.push(...created!.structuralChanges);
+    if (!created) throw new Error('PPTX could not add placeholder: ' + slot.id);
+    next = created.ast;
+    changedNodeIds.push(...created.changedNodeIds);
+    structuralChanges.push(...created.structuralChanges);
   }
   return Object.freeze({ ...result, ast: next, changedNodeIds: Object.freeze([...new Set(changedNodeIds)]),
     structuralChanges: Object.freeze(structuralChanges) });
@@ -60,8 +71,8 @@ export function setPptxAstSlideLayout(ast: PresentationSnapshot, command: Presen
   }
   const { slides, layouts, masters } = ast.presentation;
   const index = slides.findIndex(({ id }: { id: string }) => id === command.slideId);
-  if (index < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = slides[index]!;
+  const slide = slides[index];
+  if (!slide) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const layout = layouts.find(({ partPath }) => partPath === command.layoutPartPath);
   if (!layout) throw new Error(`PPTX slide layout was not found: ${command.layoutPartPath}`);
   if (command.resetColorMap !== undefined && typeof command.resetColorMap !== 'boolean') throw new TypeError('Expected a boolean for resetColorMap');
@@ -92,7 +103,7 @@ export function setPptxAstSlideLayout(ast: PresentationSnapshot, command: Presen
       ...(resources.size ? {
         resourcePaths: Object.freeze([...new Set([...ast.resourcePaths, ...resources.keys()])].sort()),
         resourceMimeTypes: Object.freeze({ ...ast.resourceMimeTypes,
-          ...Object.fromEntries([...resources].filter(([, mime]) => mime)) }),
+          ...Object.fromEntries([...resources].filter((entry): entry is [string, string] => Boolean(entry[1]))) }),
       } : {}),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, nodeId])]),
       dirtyFields: Object.freeze({
@@ -115,7 +126,7 @@ export function setPptxAstSlideLayout(ast: PresentationSnapshot, command: Presen
     inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }) });
 }
 
-export function projectPptxSlideDesign(ast: PresentationSnapshot, slide: PresentationSlide, layout: DesignPart | undefined, master: DesignPart | undefined, previousLayout: any, previousMaster: any, sourceEntries: OoxmlArchiveEntries) {
+export function projectPptxSlideDesign(ast: PresentationSnapshot, slide: PresentationSlide, layout: DesignPart | undefined, master: DesignPart | undefined, previousLayout: DesignPart | undefined, previousMaster: DesignPart | undefined, sourceEntries: OoxmlArchiveEntries) {
   const { themes } = ast.presentation;
   const fallbackPart = slide.themeSource?.fallbackPart;
   const fallbackTheme = fallbackPart ? themes.find(({ partPath }) => partPath === fallbackPart) : undefined;
@@ -166,7 +177,7 @@ function projectSlidePaint(shapes: readonly PresentationDrawing[], slideId: stri
   }));
 }
 
-export function refreshPptxLayoutText(ast: PresentationSnapshot, slide: PresentationSlide, native: import('../presentation/presentationModel.js').SlideTextSource | undefined, elements: readonly PresentationDrawing[], layout: DesignPart | undefined, master: DesignPart | undefined, projectText: (...args: any[]) => any) {
+export function refreshPptxLayoutText(ast: PresentationSnapshot, slide: PresentationSlide, native: import('../presentation/presentationModel.js').SlideTextSource | undefined, elements: readonly PresentationDrawing[], layout: DesignPart | undefined, master: DesignPart | undefined, projectText: ReturnType<typeof projectPptxLayoutMarkup>['text']) {
   if (!native) return { elements, dirtyFields: ast.dirtyFields };
   const boxes = { ...native.boxes };
   const dirtyFields = { ...ast.dirtyFields };

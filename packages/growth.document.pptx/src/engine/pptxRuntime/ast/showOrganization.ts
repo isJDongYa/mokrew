@@ -77,7 +77,7 @@ function editCustomShows(ast: PresentationSnapshot, command: PresentationEdit) {
     collection: 'customShows',
     after: Object.freeze(after),
     command: Object.freeze({
-      kind: command.kind,
+      kind: 'presentation.updateCustomShow',
       customShowId: previous.id,
       ...(command.name === undefined ? {} : { name }),
       ...(command.slideIds === undefined ? {} : { slideIds: Object.freeze([...slideIds]) }),
@@ -208,7 +208,7 @@ function collectionChange(ast: PresentationSnapshot, options: {
   collection: 'sections' | 'customShows';
   after: PresentationSnapshot['presentation']['sections' | 'customShows'];
   presentationPatch?: Partial<PresentationSnapshot['presentation']>;
-  command?: PresentationEdit;
+  command?: PresentationSnapshot['structuralEdits'][number];
   inverse: PresentationEdit;
   structuralChange: { kind: string; nodeId: string; parentNodeId?: string; before?: number; after?: number };
   itemNodeId: string;

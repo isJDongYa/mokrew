@@ -105,8 +105,8 @@ export function editPptxAstThemeDesign(ast: PresentationSnapshot, command: Prese
 
 function reprojectDesign(ast: PresentationSnapshot, replacements: Map<string, any>, themes: readonly any[], sourceEntries: OoxmlArchiveEntries) {
   const { presentation } = ast;
-  const oldMasters = new Map(presentation.masters.map((master: Record<string, unknown>) => [master.partPath, master]));
-  const oldLayouts = new Map(presentation.layouts.map((layout: Record<string, unknown>) => [layout.partPath, layout]));
+  const oldMasters = new Map(presentation.masters.map((master) => [master.partPath, master]));
+  const oldLayouts = new Map(presentation.layouts.map((layout) => [layout.partPath, layout]));
   const textBodies = { ...ast.textBodiesBySlide };
   const resources = new Map();
   const addResource = (part: string, mime: unknown) => { resources.set(part, mime); return part; };
@@ -154,7 +154,7 @@ function reprojectDesign(ast: PresentationSnapshot, replacements: Map<string, an
     }
     if (!masterPath || !replacements.has(masterPath)) return slide;
     const { nextSlide, text, resources: slideResources } = projectPptxSlideDesign({ ...design, dirtyFields }, slide,
-      layoutPath ? layouts.get(layoutPath) : undefined, masters.get(masterPath), oldLayouts.get(layoutPath), oldMasters.get(masterPath), sourceEntries);
+      layoutPath ? layouts.get(layoutPath) : undefined, masters.get(masterPath), layoutPath ? oldLayouts.get(layoutPath) : undefined, oldMasters.get(masterPath), sourceEntries);
     if (text.native) textBodies[slide.id] = text.native;
     dirtyFields = text.dirtyFields;
     for (const [part, mime] of slideResources) addResource(part, mime);

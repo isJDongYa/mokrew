@@ -1,4 +1,4 @@
-import type { PresentationNamespaces } from '../presentationTypes.js';
+import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { randomUUID } from 'node:crypto';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -7,13 +7,18 @@ import { insertBeforeNamedChildren, textElement, transformElement } from '../pre
 import { drawingNamespaces } from './drawingCreation.js';
 
 const tokens = new Set(['r', 'br', 'fld']);
-const attrs = (values: Record<string, any>) => Object.entries(values).map(([key, value]) => ({ name: ooxmlName('', key, ''), value: String(value) }));
-const shapeElement = (profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, name: string, values: Record<string, any> = {}, children: OoxmlXmlElement[] = []) =>
+type AttributeValue = string | number | boolean | undefined;
+const attrs = (values: Record<string, AttributeValue>) => Object.entries(values).map(([key, value]) => ({ name: ooxmlName('', key, ''), value: String(value) }));
+const shapeElement = (profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, name: string, values: Record<string, AttributeValue> = {}, children: OoxmlXmlElement[] = []) =>
   ooxmlElement(ooxmlName('p', name, profile.presentationml), attrs(values), children);
-const textNode = (profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, name: string, values: Record<string, any> = {}, children: OoxmlXmlElement[] = []) =>
+const textNode = (profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, name: string, values: Record<string, AttributeValue> = {}, children: OoxmlXmlElement[] = []) =>
   ooxmlElement(ooxmlName('a', name, profile.drawingml), attrs(values), children);
 
-export function createPptxSlideFooterMarkup(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, id: string, { field, value, bounds, placeholderIndex, dateAutomatic }: Record<string, any>) {
+export function createPptxSlideFooterMarkup(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, id: string, command: PresentationEdit) {
+  const { field, value, bounds, placeholderIndex, dateAutomatic } = command;
+  if (typeof field !== 'string') throw new TypeError('PPTX slide footer field is required');
+  if (typeof value !== 'string') throw new TypeError('PPTX slide footer value must be a string');
+  if (!bounds) throw new TypeError('PPTX slide footer bounds are required');
   const numbered = field === 'sldNum';
   const placeholder = { type: field, ...(placeholderIndex === undefined ? {} : { idx: placeholderIndex }) };
   const properties = textNode(profile, 'pPr', { algn: numbered ? 'r' : 'l' }, [textNode(profile, 'defRPr', { sz: 1200 })]);
@@ -28,7 +33,7 @@ export function createPptxSlideFooterMarkup(profile: Pick<PresentationNamespaces
   return shape;
 }
 
-export function setPptxSlideFooterText(body: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, field: string, value: string, dateAutomatic: unknown) {
+export function setPptxSlideFooterText(body: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, field: string, value: string, dateAutomatic: boolean | undefined) {
   const drawing = profile.drawingml;
   let paragraph = firstOoxmlElement(body, drawing, 'p');
   if (!paragraph) {
@@ -36,11 +41,11 @@ export function setPptxSlideFooterText(body: OoxmlXmlElement, profile: Pick<Pres
     body.children.push(paragraph);
   }
   setOoxmlAttribute(paragraph, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), drawing);
-  body.children = body.children.filter(node => node === paragraph || (node as OoxmlXmlElement).name?.namespaceUri !== drawing || (node as OoxmlXmlElement).name.localName !== 'p');
+  body.children = body.children.filter(node => node === paragraph || node.kind !== 'element' || node.name.namespaceUri !== drawing || node.name.localName !== 'p');
   const oldField = firstOoxmlElement(paragraph, drawing, 'fld');
   const oldRun = firstOoxmlElement(paragraph, drawing, 'r') ?? oldField;
   const style = (oldRun && firstOoxmlElement(oldRun, drawing, 'rPr')) ?? textNode(profile, 'rPr', { sz: 1_200 });
-  paragraph.children = paragraph.children.filter(node => (node as OoxmlXmlElement).name?.namespaceUri !== drawing || !tokens.has((node as OoxmlXmlElement).name.localName));
+  paragraph.children = paragraph.children.filter(node => node.kind !== 'element' || node.name.namespaceUri !== drawing || !tokens.has(node.name.localName));
   const text = textElement(value, profile);
   const type = field === 'sldNum' ? 'slidenum' : field === 'dt' && dateAutomatic ? 'datetime1' : undefined;
   const previousId = oldField?.attributes.find(attr => attr.name.qualifiedName === 'id')?.value;

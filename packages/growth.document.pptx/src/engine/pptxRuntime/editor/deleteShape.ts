@@ -33,12 +33,12 @@ export function deletePptxAstShape(ast: PresentationSnapshot, command: Presentat
   const authoredGroups = ast.authoredGroupShapeIdsBySlide?.[slide.id];
   const remainingGroups = authoredGroups && Object.freeze(Object.fromEntries(Object.entries(authoredGroups)
     .filter(([id]) => !removed.has(id))
-    .map(([id, members]) => [id, Object.freeze(members.filter((member: any) => !removed.has(member)))])));
+    .map(([id, members]) => [id, Object.freeze(members.filter((member) => !removed.has(member)))])));
   dirtyFields[slideKey] = Object.freeze([...new Set([
     ...(dirtyFields[slideKey] ?? []), 'shapeTree', ...(timing ? ['animations'] : []),
   ])]);
   const boxes = ast.textBodiesBySlide[slide.id];
-  const filterEdits = (edits: readonly PresentationEdit[]) => Object.freeze(edits.filter(edit =>
+  const filterEdits = <T extends { slideId?: string; shapeId?: string }>(edits: readonly T[]) => Object.freeze(edits.filter(edit =>
     edit.slideId !== slide.id || !edit.shapeId || !removed.has(edit.shapeId)));
   const root = modified(ast.meta);
   const survivors = [...connectorChanges.keys()].map(shapeKey);
@@ -79,7 +79,7 @@ export function deletePptxAstShape(ast: PresentationSnapshot, command: Presentat
       drawingEffectEdits:filterEdits(ast.drawingEffectEdits ?? []),
       shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, Object.freeze({
         kind:'presentation.deleteShape', slideId:slide.id, shapeId:located.shape.id, ink:located.shape.type === 'ink',
-        ...(located.shape.textBody!?.paragraphs!.some((paragraph) => paragraph.runs.some((run: Record<string, any>) => run.math)) ? { math: true } : {}),
+        ...(located.shape.textBody?.paragraphs?.some((paragraph) => paragraph.runs.some((run) => run.math)) ? { math: true } : {}),
         ...(located.shape.zoom && !located.shape.zoom.summaryItem ?
           {alternate:located.shape.zoom.kind==='slide'?'sldZm':located.shape.zoom.kind+'Zm'} : {}),
         ...(located.shape.officeAddIn ? { alternate:'webextensionref' } : {}),
@@ -91,7 +91,7 @@ export function deletePptxAstShape(ast: PresentationSnapshot, command: Presentat
     changed:true,
     changedNodeIds,
     reportChangedParts:true,
-    structuralChanges:Object.freeze(structuralChanges.map(Object.freeze)),
+    structuralChanges:Object.freeze(structuralChanges.map(change => Object.freeze(change))),
     inverse:Object.freeze({ kind:'pptx.internal.restore', commandKind:command.kind }),
   });
 }
