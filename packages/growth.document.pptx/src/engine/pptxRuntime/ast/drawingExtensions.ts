@@ -122,7 +122,8 @@ export function readDrawingExtensions<Fill, Line, Effects, Scene, Format>(
     if (field === 'fill') return Object.freeze({ ...overlay, field, value: projection.fill });
     if (field === 'line') return Object.freeze({ ...overlay, field, value: projection.line });
     if (field === 'effects') return Object.freeze({ ...overlay, field, value: projection.effects });
-    if (field === 'format' || field === 'scene') return Object.freeze({ ...overlay, field, value: projection.appearance3d?.[field] });
+    if (field === 'format') return Object.freeze({ ...overlay, field, value: projection.appearance3d?.format });
+    if (field === 'scene') return Object.freeze({ ...overlay, field, value: projection.appearance3d?.scene });
     throw new Error('Missing PPTX drawing extension rule');
   });
   return result.length ? Object.freeze(result) : undefined;
@@ -144,5 +145,6 @@ type ProjectedExtension<Fill, Line, Effects, Scene, Format> = DrawingExtension &
   | {field:'fill'; value:Fill | undefined}
   | {field:'line'; value:Line | undefined}
   | {field:'effects'; value:Effects}
-  | {field:'scene' | 'format'; value:Scene | Format | undefined}
+  | {field:'scene'; value:Scene | undefined}
+  | {field:'format'; value:Format | undefined}
 );

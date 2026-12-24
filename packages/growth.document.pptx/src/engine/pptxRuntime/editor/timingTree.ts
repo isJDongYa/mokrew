@@ -631,11 +631,11 @@ function updateAnimation(context: AnimationContext, command: PresentationEdit, p
     replaceEffect(context,timing,animation,previous,command);
   }
   if (previous && (command.accelerate !== undefined || command.decelerate !== undefined)) {
-    validatePptxAnimationSettings({
+    validatePptxAnimationSettings(omitUndefined({
       accelerate: previous.accelerate,
       decelerate: previous.decelerate,
       ...command,
-    }, previous.preset);
+    }), previous.preset);
   }
   if (command.trigger !== undefined || command.triggerShapeId !== undefined) {
     const condition = ensureAnimationStartCondition(context,animation);

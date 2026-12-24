@@ -1,4 +1,5 @@
 import { optionalField, itemAt } from '@mokrew/contracts/field-values';
+import type { SlideBaseRecord } from './slideBaseMonikers.js';
 import type { PptxOpaqueMarkup } from './opaqueMarkup.js';
 
 type Target = {
@@ -26,13 +27,22 @@ type Owner = {
 type Snapshot = {
   source: { opaqueMarkup?: readonly PptxOpaqueMarkup[] };
   presentation: {
-    partPath: string; changesInfo?: { partPath: string; slideBaseMonikers?: readonly import('./slideBaseMonikers.js').SlideBaseRecord[]; changeLists: readonly { documentChanges: readonly Change[] }[] };
+    partPath: string; changesInfo?: { partPath: string; slideBaseMonikers?: readonly SlideBaseRecord[]; changeLists: readonly { documentChanges: readonly Change[] }[] };
     slides: readonly Owner[]; masters: readonly Owner[]; layouts: readonly Owner[]; commentAuthors: readonly import('../presentationTypes.js').LegacyAuthor[];
   };
 };
 type Status = 'matched' | 'missing' | 'ambiguous' | 'wrong-kind' | 'stale' | 'unverified';
 type Match = { status: Status; part?: string; page?: number; objectPath?: string };
-type Row = { key: string; detail: Match & Target & { kind: string; operation: string; hasExtensions: boolean } };
+type CommentKey = { slideId: Owner['id']; authorId: Comment['authorId']; index: string };
+type CommentDetail = CommentKey & (
+  | { kind: 'author'; status: 'matched' | 'missing'; presence: boolean }
+  | { kind: 'thread'; status: Status | 'root' | 'malformed'; timeZoneBias?: number; parentAuthorId?: number; parentIndex?: number }
+);
+type SlideDetail = NonNullable<SlideBaseRecord['target']> & Pick<SlideBaseRecord, 'host' | 'sequence'>
+  & { kind: 'slideBase'; ownerKind: SlideBaseRecord['kind'] }
+  & (Match | { status: 'invalid'; issue: SlideBaseRecord['issue'] });
+type Detail = CommentDetail | SlideDetail | (Match & Target & { kind: string; operation: string; hasExtensions: boolean });
+type Row = { key: string; detail: Detail };
 const same = (a?: string, b?: string) => !!a && !!b && a.toUpperCase() === b.toUpperCase();
 const status = (count: number): Status => count === 1 ? 'matched' : count ? 'ambiguous' : 'missing';
 const objectTypes: Record<string, readonly string[]> = {
@@ -53,10 +63,10 @@ export function inspectPptxChangeTargets(ast: Snapshot, request: { section?: str
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
       typeof query !== 'string' || query.length > 256) throw new TypeError('更改记录的分页或筛选条件无效。');
   const p = ast.presentation;
-  const rows: (Row | {key:string;detail:Record<string,unknown>})[] = [];
+  const rows: Row[] = [];
   const filter = query.toLowerCase();
   let total = 0;
-  function record(key: string, detail: Record<string,unknown>) {
+  function record(key: string, detail: Detail) {
     signal?.throwIfAborted();
     if (filter && !JSON.stringify([key,detail]).toLowerCase().includes(filter)) return;
     if (total++ >= offset && rows.length < limit) rows.push({key, detail});
@@ -178,7 +188,7 @@ export function inspectPptxChangeTargets(ast: Snapshot, request: { section?: str
   }));
   for (const ref of p.changesInfo?.slideBaseMonikers ?? []) {
     const key = ref.host + '/sldBaseMkLst';
-    const detail = { kind: 'slideBase', ownerKind: ref.kind, host: ref.host, sequence: ref.sequence, ...ref.target };
+    const detail = { kind: 'slideBase' as const, ownerKind: ref.kind, host: ref.host, sequence: ref.sequence, ...ref.target };
     if (ref.issue || !ref.target) {
       record(key, { ...detail, status: 'invalid', issue: ref.issue });
       continue;

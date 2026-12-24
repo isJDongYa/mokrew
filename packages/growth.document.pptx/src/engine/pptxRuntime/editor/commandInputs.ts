@@ -1,5 +1,5 @@
 import {
-  choice, either, finite, flag, isObject, list, nullable, optional, reader, shape, strings, text, valuesOf,
+  choice, either, finite, flag, list, nullable, optional, reader, shape, strings, text, valuesOf,
 } from '@mokrew/contracts/response-checks';
 import { pptxChartTypes } from '@mokrew/pptx-shared/pptx-chart-types';
 import { PPTX_CHART_LEGEND_POSITIONS, PPTX_CHART_MARKER_SYMBOLS } from '../ast/chartAppearance.js';
@@ -30,9 +30,21 @@ export const readIconPaint = reader(shape({
   targets: list(finite), paintedHash: text, mimeType: text, dataBase64: text,
 }), 'PPTX SVG paint');
 
-export const readDrawing3d = reader(shape({
-  shapeId: text, aspect: choice('format', 'rotation', 'lighting'), settings: nullable(isObject),
-}), 'PPTX 3D settings');
+const rotation = { latitude: optionalNumber, longitude: optionalNumber, revolution: optionalNumber };
+const bevel = optional(nullable(shape({ preset: optionalText, width: optionalNumber, height: optionalNumber })));
+const color3d = optional(nullable(text));
+export const readDrawing3d = reader(either(
+  shape({ shapeId: text, aspect: choice('format'), settings: nullable(shape({
+    depth: optionalNumber, extrusion: optionalNumber, contourWidth: optionalNumber,
+    material: optionalText, bevelTop: bevel, bevelBottom: bevel, extrusionColor: color3d, contourColor: color3d,
+  })) }),
+  shape({ shapeId: text, aspect: choice('rotation'), settings: nullable(shape({
+    ...rotation, preset: optionalText, fieldOfView: optionalNumber, zoom: optionalNumber,
+  })) }),
+  shape({ shapeId: text, aspect: choice('lighting'), settings: nullable(shape({
+    ...rotation, rig: optionalText, direction: optionalText,
+  })) }),
+), 'PPTX 3D settings');
 
 const point = { point: finite, x: optionalNumber, y: optionalNumber };
 const path = { kind: choice('presentation.editShapePath'), path: finite, step: finite };

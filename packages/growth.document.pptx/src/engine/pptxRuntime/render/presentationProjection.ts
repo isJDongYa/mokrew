@@ -1,39 +1,24 @@
 import { itemAt } from '@mokrew/contracts/field-values';
 import { chartSharing } from '../ast/chartSharing.js';
 import { staticModelPreview, type PptxModel3d } from '../ast/model3d.js';
-import { projectZoom,type PptxZoom } from '../ast/slideAlternatives.js';
+import { projectZoom } from '../ast/slideAlternatives.js';
 import { pptxSlideLabel } from '../ast/slideLabel.js';
 import { basename } from 'node:path';
 import { getMimeTypeByPartPath, normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { assertPptxPresentationAst, type PptxPresentationSnapshot } from '../ast/model.js';
 import { pptxGroupCompensationReason } from '../ast/groupCompensation.js';
 
-type ProjectableShape = Parameters<typeof pptxGroupCompensationReason>[0] & Parameters<typeof pptxGroupCompensationReason>[1] & {
-  id?: string; resourceId?: string; workbookAst?: unknown; pictureEffectMarkup?: unknown; pictureFillMarkup?: unknown; diagramMarkup?: unknown;
-  zoom?: PptxZoom; diagramChangedSlots?: unknown; children?: readonly ProjectableShape[] };
-type ProjectableSlide = {
-  id?:string;partPath?:string;creationId?:number;hidden?:boolean;
-  models3d?: readonly PptxModel3d[];
-  inferredName?: boolean;
-  name?: string;
-  timing?: unknown;
-  activeTiming?: unknown;
-  timingPrefix?: string;
-  timingAttributes?: readonly unknown[];
-  transitionMarkup?: unknown;
-  themeSource?: import('../presentation/presentationModel.js').DesignPart['themeSource'];
-  elements?: readonly ProjectableShape[];
-  directElements?: readonly ProjectableShape[];
-};
-type ProjectableDesign = { themeSource?: import('../presentation/presentationModel.js').DesignPart['themeSource']; partPath: string };
-type ProjectablePresentation = {
-  slides: readonly ProjectableSlide[];
-  sections?: readonly {id:string;slideIds:readonly string[];name?:string}[];
-  masters?: readonly ProjectableDesign[];
-  layouts?: readonly ProjectableDesign[];
-  notesMasters?: readonly ProjectableDesign[];
-  handoutMasters?: readonly ProjectableDesign[];
-  tableStyles?: { source?: unknown; themes?: unknown };
+type ProjectablePresentation = import('../presentationTypes.js').PresentationSnapshot['presentation'];
+type ProjectableSlide = ProjectablePresentation['slides'][number];
+type ProjectableShape = ProjectableSlide['elements'][number];
+type ProjectableDesign = ProjectablePresentation['masters' | 'layouts' | 'notesMasters' | 'handoutMasters'][number];
+
+type RenderedShape = Omit<ProjectableShape, 'children' | 'workbookAst' | 'pictureEffectMarkup' | 'pictureFillMarkup' |
+  'diagramMarkup' | 'diagramChangedSlots' | 'clickAction'> & {
+  children?: readonly RenderedShape[];
+  clickAction?: NonNullable<ProjectableShape['clickAction'] | ReturnType<typeof projectZoom>['clickAction']>;
+  groupCompensation?: NonNullable<ReturnType<typeof pptxGroupCompensationReason>>;
+  modelPreview?: NonNullable<ReturnType<typeof staticModelPreview>>;
 };
 
 type Resource = Readonly<{ id: string; path: string; mimeType: string }>;
@@ -55,9 +40,9 @@ export function pptxPreviewResource(ast: PptxPresentationSnapshot, resourceId: s
   return renderHandle(ast, resourceId);
 }
 
-function renderShapes(deck:ProjectablePresentation,shapes: readonly ProjectableShape[] | undefined, models?: ReadonlyMap<string|undefined, PptxModel3d>): readonly ProjectableShape[] | undefined {
+function renderShapes(deck:ProjectablePresentation,shapes: readonly ProjectableShape[] | undefined, models?: ReadonlyMap<string|undefined, PptxModel3d>): readonly RenderedShape[] | undefined {
   if (!shapes) return undefined;
-  const next = shapes.map(shape => {
+  const next = shapes.map((shape): RenderedShape => {
     const children = renderShapes(deck,shape.children, models);
     const model = shape.type === 'image' && shape.id ? models?.get(shape.id) : undefined;
     const modelPreview = model && staticModelPreview(model, shape.resourceId);

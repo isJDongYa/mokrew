@@ -63,9 +63,9 @@ export function drawingDesign(shape:Node):DesignMetadata|undefined {
     ...(list?{...optionalField('tags', tags(list))}:{}),...(ambiguous?{ambiguous:true}:{})
   });
 }
-export function setDrawingDesign(source:DesignMetadata|undefined,command:Record<string,unknown>) {
+export function setDrawingDesign(source:DesignMetadata|undefined,command: Pick<import('../presentationTypes.js').PresentationEdit, 'designElement' | 'editable' | 'tagName' | 'tagValue'>) {
   if (!source || source.ambiguous) throw new Error('Missing or ambiguous PPTX design metadata');
-  if (command.classification!==undefined) throw new TypeError('Cannot infer PPTX classification');
+  if ('classification' in command && command.classification!==undefined) throw new TypeError('Cannot infer PPTX classification');
   const patch:{designElement?:boolean;editable?:boolean;tags?:readonly DesignTag[]}={};
   for (const key of ['designElement','editable'] as const) if (command[key]!==undefined) {
     const value=command[key];

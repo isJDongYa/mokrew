@@ -332,8 +332,8 @@ function setSlideVisibility(ast: PresentationSnapshot, command: PresentationEdit
     return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
   }
   const inheritedElements = masterVisibility ? inheritedPptxSlideElements(
-    ast.presentation.layouts.find((layout: Record<string, unknown>) => layout.partPath === previous.layout?.partPath),
-    ast.presentation.masters.find((master: Record<string, unknown>) => master.partPath === previous.master?.partPath), value,
+    ast.presentation.layouts.find((layout) => layout.partPath === previous.layout?.partPath),
+    ast.presentation.masters.find((master) => master.partPath === previous.master?.partPath), value,
   ) : previous.inheritedElements;
   const nodeId = `pptx:slide:${previous.id}`;
   const slides = [...ast.presentation.slides];
@@ -700,7 +700,7 @@ function splitDiagram(ast: PresentationSnapshot, command: PresentationEdit, sour
 }
 
 function retainedModelBranch(ast: PresentationSnapshot, slide: PresentationSlide, shapeId: string) {
-  if (!slide.models3d?.some((model: Record<string, unknown>) => model.drawingId === shapeId && model.pairedDrawing)) return;
+  if (!slide.models3d?.some((model) => model.drawingId === shapeId && model.pairedDrawing)) return;
   return retainedDrawingOwner(ast, slide, [shapeId], true);
 }
 
@@ -710,7 +710,7 @@ function setObject3d(ast: PresentationSnapshot, command: PresentationEdit) {
     const { slide, element, nodeId } = target;
     if (element.locks?.noSelect || element.locks?.noRot) throw new Error('PPTX model camera is locked');
     const models = slide.models3d ?? [];
-    const paired = models.filter((model: Record<string, unknown>) => model.drawingId === element.id && model.pairedDrawing);
+    const paired = models.filter((model) => model.drawingId === element.id && model.pairedDrawing);
     if (paired.length !== 1 || element.type !== 'image') throw new Error('Missing or ambiguous PPTX model frame');
     const source = paired[0];
     if (!source) throw new Error("Missing PPTX model frame");
@@ -756,7 +756,7 @@ function setDrawingExtension(ast: PresentationSnapshot, command: PresentationEdi
     summary: {kind:'animPr'; host:'embedAnim'}; patch: Pick<DrawingPatch, 'drawingExtensionChanges'>; partPath?: string;
   };
   if (command.extension==='animPr' && command.operation==='remove' && (command.host??'embedAnim')==='embedAnim') {
-    const candidates=models3d?.filter((item: Record<string, unknown>)=>item.drawingId===target.element.id && item.pairedDrawing && item.embeddedAnimation);
+    const candidates=models3d?.filter((item)=>item.drawingId===target.element.id && item.pairedDrawing && item.embeddedAnimation);
     if (!models3d || candidates?.length!==1 || target.element.locks?.noSelect) throw new Error('PPTX model animation is unavailable');
     models3d=Object.freeze(models3d.map(item=>{
       if(item!==candidates[0]) return item;
@@ -789,10 +789,10 @@ function setDrawingExtension(ast: PresentationSnapshot, command: PresentationEdi
   }));
   let legacy = target.slide.legacy;
   if (summary.kind === 'compatExt' && legacy) {
-    const references = legacy.references.filter((item: Record<string, unknown>)=>item.drawingId!==target.element.id || item.legacyShapeId!==summary.attributes.spid);
+    const references = legacy.references.filter((item)=>item.drawingId!==target.element.id || item.legacyShapeId!==summary.attributes.spid);
     const key = summary.attributes.spid?.replace(/^_x0000_s(?=\d+$)/iu,'');
-    const preview = references.some((item: Record<string, unknown>)=>item.legacyShapeId===summary.attributes.spid) ? legacy.preview :
-      Object.freeze(legacy.preview.filter((item: Record<string, unknown>)=>item.id!=='legacy:drawing:'+key));
+    const preview = references.some((item)=>item.legacyShapeId===summary.attributes.spid) ? legacy.preview :
+      Object.freeze(legacy.preview.filter((item)=>item.id!=='legacy:drawing:'+key));
     legacy = Object.freeze({ ...legacy,references:Object.freeze(references),preview });
   }
   const slides = replaceSlide(ast.presentation.slides,target.slideIndex,omitUndefined({ ...target.slide,elements,directElements,legacy,models3d }));
@@ -1250,7 +1250,7 @@ function setEmbeddedWorkbookCells(ast: PresentationSnapshot, command: Presentati
   }
   const values = pptxDictionary<string | number>();
   for (const { sheet, cell, expected, value } of requestedChanges) {
-    const source = book.sheets.find((s: Record<string, unknown>) => s.name === sheet);
+    const source = book.sheets.find((s) => s.name === sheet);
     const old = source?.cells[cell];
     if (typeof cell !== 'string' || !/^[A-Z]{1,3}[1-9]\d*$/u.test(cell) || !old || old.formula || source.protected
         || typeof old.value !== typeof value || !(typeof value === 'string'
@@ -1724,11 +1724,11 @@ function setDrawingEffect(ast: PresentationSnapshot, command: PresentationEdit) 
   if (table && !['outerShdw','reflection'].includes(effect)) throw new Error('Unsupported PPTX table effect');
   const field = table ? 'tableEffects' : 'effects';
   const previous = target.element[field] ?? [];
-  if (previous.filter((item: Record<string, unknown>) => item.type === effect).length > 1) throw new Error('PPTX drawing object contains duplicate effects');
+  if (previous.filter((item) => item.type === effect).length > 1) throw new Error('PPTX drawing object contains duplicate effects');
   if (command.settings === undefined) throw new TypeError('Missing PPTX drawing effect settings');
   const source = command.settings === null ? null : normalizePptxDrawingEffect(effect, command.settings);
   const value = source && pptxDrawingEffectAppearance(effect, source);
-  const originalIndex = previous.findIndex((item: Record<string, unknown>) => item.type === effect);
+  const originalIndex = previous.findIndex((item) => item.type === effect);
   if (value === null && originalIndex < 0) return noChange(ast);
   if (value && originalIndex >= 0 && JSON.stringify(value) === JSON.stringify(previous[originalIndex])) return noChange(ast);
 
@@ -2191,7 +2191,7 @@ function setPrintProperties(ast: PresentationSnapshot, command: PresentationEdit
   const previous = presentation.printProperties;
   const values = { ...command };
   if (command.kind === 'presentation.setHandoutLayout') {
-    if (!presentation.handoutMasters.some((master: Record<string, unknown>) => master.partPath === command.masterPartPath)) {
+    if (!presentation.handoutMasters.some((master) => master.partPath === command.masterPartPath)) {
       throw new Error('PPTX handout master was not found: ' + command.masterPartPath);
     }
     if (command.count === undefined || !PPTX_HANDOUT_COUNTS.includes(command.count)) {
