@@ -1,3 +1,4 @@
+import { isList } from './field-values.js';
 import { isAbsolute, relative, sep } from 'node:path';
 import type { ApprovalTarget, PermissionMode, Session, ToolAuthorization, ToolDescription, ToolResult } from './schema.js';
 import type { EntryName } from './entries.js';
@@ -92,11 +93,11 @@ export function tool(name: string, description: string, properties: Args, requir
 }
 
 function matchesType(value: unknown, type: unknown): boolean {
-  if (Array.isArray(type)) return type.some(item => matchesType(value, item));
+  if (isList(type)) return type.some(item => matchesType(value, item));
   switch (type) {
     case 'integer': return Number.isSafeInteger(value);
     case 'number': return typeof value === 'number' && Number.isFinite(value);
-    case 'array': return Array.isArray(value);
+    case 'array': return isList(value);
     case 'object': return value !== null && typeof value === 'object' && !Array.isArray(value);
     case 'null': return value === null;
     case 'string': case 'boolean': return typeof value === type;
@@ -106,7 +107,7 @@ function matchesType(value: unknown, type: unknown): boolean {
 
 export function validateToolInput(input: Args, parameters: Args, path = ''): void {
   const properties = (parameters.properties ?? {}) as Record<string, Args>;
-  const required = Array.isArray(parameters.required) ? parameters.required as string[] : [];
+  const required = isList(parameters.required) ? parameters.required as string[] : [];
   for (const key of required) {
     if (input[key] === undefined) throw new Error('缺少工具参数 ' + path + key);
   }
@@ -116,7 +117,7 @@ export function validateToolInput(input: Args, parameters: Args, path = ''): voi
     }
     const field = Object.hasOwn(properties, key) ? properties[key] : undefined;
     if (!field) continue;
-    if (!matchesType(value, field.type) || (Array.isArray(field.enum) && !field.enum.includes(value))) {
+    if (!matchesType(value, field.type) || (isList(field.enum) && !field.enum.includes(value))) {
       throw new Error('工具参数类型或取值无效 ' + path + key);
     }
     if (value && typeof value === 'object' && !Array.isArray(value) && field.properties) {

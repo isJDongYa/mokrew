@@ -3,7 +3,7 @@ import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import { solidColor, type Fields } from '@mokrew/contracts/field-values';
+import { isList, solidColor, type Fields } from '@mokrew/contracts/field-values';
 
 export type QuickAction = {
   id:string; control:HTMLButtonElement; label?:string; standard?:boolean; unavailable?:boolean;
@@ -287,7 +287,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     if (!storage) return;
     try {
       const saved: unknown = JSON.parse(localStorage.getItem(storage) ?? '[]');
-      if (Array.isArray(saved)) pinned = saved.filter((value): value is string => typeof value === 'string')
+      if (isList(saved)) pinned = saved.filter((value): value is string => typeof value === 'string')
         .map(value => format === 'sheet' && value === 'home / Paste values' ? 'home / Paste' : value).slice(0, 8);
     } catch { /* Retain the standard actions when customization cannot be read. */ }
   }
@@ -373,7 +373,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     quickIds = new Set(defaultIds);
     try {
       const saved: unknown = JSON.parse(localStorage.getItem(quickKey) ?? 'null');
-      if (Array.isArray(saved)) quickIds = new Set(saved.filter(id => commands.some(([key]) => key === id)));
+      if (isList(saved)) quickIds = new Set(saved.filter((id): id is string => typeof id === "string" && commands.some(([key]) => key === id)));
     } catch { /* Keep default buttons when preferences are unreadable. */ }
   }
   const autoKey = app.storage(':sheet-ribbon-auto-collapse');

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { canvas, extent, resize } from './workbench.js';
 import { contains, defaultPartition, minimumSpan, projectPartition, resizedPartition, splitPartition, validPartition } from './dock-partition.js';
 import type { Partition } from './dock-partition.js';
@@ -89,7 +90,7 @@ export function restoreWindowLayout(value: unknown, sideWidth: number): WindowLa
 }
 
 export function readWindowLayoutPresets(value: unknown): WindowLayoutPreset[] {
-  if (!Array.isArray(value)) return [];
+  if (!isList(value)) return [];
   const presets = new Map<string, WindowLayoutPreset>();
   for (const item of value as Partial<WindowLayoutPreset>[]) {
     if (typeof item?.name !== 'string') continue;

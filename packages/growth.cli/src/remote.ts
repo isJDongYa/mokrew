@@ -10,7 +10,7 @@ import type { Result } from './conversation.js';
 async function answer(prompt: SshPrompt, signal: AbortSignal): Promise<string> {
   if (!process.stdin.isTTY) throw new Error('SSH 需要交互验证，请在终端或管理中心连接');
   const secret = prompt.kind === 'secret';
-  const output = secret ? new Writable({ write(_chunk, _encoding, done) { done() } }) : process.stderr;
+  const output = secret ? new Writable({ write(_chunk: Uint8Array | string, _encoding, done) { done() } }) : process.stderr;
   const terminal = createInterface({ input: process.stdin, output, terminal: true, historySize: 0 });
   const canceled = new AbortController();
   terminal.once('SIGINT', () => canceled.abort());

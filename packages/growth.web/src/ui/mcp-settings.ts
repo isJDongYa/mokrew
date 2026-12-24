@@ -46,7 +46,7 @@ export function mcpDialog(app: Workbench, title: string, accept?: string, run?: 
       if (submit.disabled) return;
       submit.disabled = true;
       feedback.textContent = '';
-      void Promise.resolve().then(run).then(() => panel.close(), error => { feedback.textContent = errorText(error) })
+      void Promise.resolve().then(run).then(() => panel.close(), (error: unknown) => { feedback.textContent = errorText(error) })
         .finally(() => { submit.disabled = false });
     });
   }

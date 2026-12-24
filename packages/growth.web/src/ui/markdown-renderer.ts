@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { decodeJson } from '@mokrew/contracts/json-values';
 import { markdownPalette, palettes } from '@mokrew/workbench/theme/theme';
 import type { Theme } from '@mokrew/workbench/theme/theme';
@@ -65,7 +66,7 @@ function diagramColors(theme: Theme) {
 }
 
 function loadMermaid(): Promise<Mermaid> {
-  mermaid ??= import(mermaidUrl).then(({ default: engine }: { default: Mermaid }) => engine).catch(error => {
+  mermaid ??= import(mermaidUrl).then(({ default: engine }: { default: Mermaid }) => engine).catch((error: unknown) => {
     mermaid = undefined;
     throw error;
   });
@@ -208,7 +209,7 @@ function renderOutline(body: HTMLElement, article: HTMLElement, app: Workbench):
 
 export function renderResultChart(input: unknown): HTMLElement | undefined {
   if (!input || typeof input !== 'object' || !('kind' in input) || input.kind !== 'chart' || !('points' in input)
-    || !Array.isArray(input.points) || input.points.length === 0 || input.points.length > 60) return undefined;
+    || !isList(input.points) || input.points.length === 0 || input.points.length > 60) return undefined;
   const points = input.points as { label?: unknown; value?: unknown }[];
   if (!points.every(point => point && typeof point.label === 'string' && typeof point.value === 'number' && Number.isFinite(point.value))) return undefined;
   const values = points.map(point => point.value as number);

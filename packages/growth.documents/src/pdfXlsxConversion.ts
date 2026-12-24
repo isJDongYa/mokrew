@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import {randomUUID} from 'node:crypto';
 import type {DocumentEngine,OpenDocument} from '@mokrew/contracts/document-engine';
 
@@ -120,7 +121,7 @@ export async function convertPdfToXlsx(source:DocumentEngine,id:string,target:Do
   }
   if(!tables.length) {
     const first=warnings[0];
-    const region=Array.isArray(first?.rect)?'，区域 ['+first.rect.join(', ')+']':'';
+    const region=isList(first?.rect)?'，区域 ['+first.rect.join(', ')+']':'';
     throw new Error('所选 PDF 页面中没有可转换的可靠表格。请检查第 '+(first?.page??pages[0])+' 页'+region+'。');
   }
   if(tables.length>40||tables.reduce((sum,{values})=>sum+values.length*values[0]!.length,0)>50_000) {

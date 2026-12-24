@@ -18,7 +18,7 @@ export function documentImages(
         throw new DOMException('The picture is from an older revision.', 'AbortError');
       }
       return 'data:' + asset.mime + ';base64,' + asset.base64;
-    }).catch(error => {
+    }).catch((error: unknown) => {
       if (pictures.get(id) === pending) pictures.delete(id);
       throw error;
     });

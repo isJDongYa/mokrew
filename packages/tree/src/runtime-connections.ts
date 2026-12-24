@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -20,7 +21,7 @@ export class RuntimeConnectionRegistry implements RuntimeConnections {
     if (this.hosts) return this.hosts;
     try {
       const saved: unknown = JSON.parse(readFileSync(this.file, 'utf8'));
-      if (!Array.isArray(saved) || !saved.every(host => typeof host === 'string')) throw new Error('已保存的 SSH 主机格式无效');
+      if (!isList(saved) || !saved.every(host => typeof host === 'string')) throw new Error('已保存的 SSH 主机格式无效');
       return this.hosts = saved;
     } catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return this.hosts = [];

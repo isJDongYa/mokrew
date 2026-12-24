@@ -1,3 +1,4 @@
+import { isList } from './field-values.js';
 import { record, string, strings } from './schema.js';
 import type { Input } from './schema.js';
 
@@ -84,7 +85,7 @@ export function officeAnchor(value: unknown): OfficeAnchor {
       return { format: 'pptx', slideId: short(item.slideId, '幻灯片 ID'), shapes, cell: optional(item.cell), range: textRange };
     }
     case 'pdf': {
-      if (item.targets !== undefined && !Array.isArray(item.targets)) throw new Error('PDF 对象定位无效');
+      if (item.targets !== undefined && !isList(item.targets)) throw new Error('PDF 对象定位无效');
       const targets = item.targets?.map(target => {
         const source = record(target);
         if (typeof source.type !== 'string' || !pdfTargetTypes.has(source.type)) throw new Error('PDF 对象类型无效');
@@ -102,7 +103,7 @@ export function officeAnchor(value: unknown): OfficeAnchor {
 
 export function parseReferences(value: unknown): ConversationReference[] {
   if (value === undefined) return [];
-  if (!Array.isArray(value)) throw new Error('引用必须是列表');
+  if (!isList(value)) throw new Error('引用必须是列表');
   if (value.length > 100) throw new Error('单条消息最多引用 100 项');
   return value.map(entry => {
     const item = record(entry, '引用');

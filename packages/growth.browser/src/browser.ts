@@ -1,4 +1,4 @@
-import { isObject } from '@mokrew/contracts/field-values';
+import { isList, isObject } from '@mokrew/contracts/field-values';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -535,7 +535,7 @@ export class Browser {
     }
     if (args.action !== 'create' && args.action !== 'add') throw new Error('未知标签组操作');
     this.windowGrant(grant.id, owner);
-    if (!Array.isArray(args.tabs) || !args.tabs.length) throw new Error('请选择至少一个页面加入标签组');
+    if (!isList(args.tabs) || !args.tabs.length) throw new Error('请选择至少一个页面加入标签组');
     const selected: number[] = [];
     for (const id of new Set<unknown>(args.tabs)) {
       const { tab } = await this.scopedTab(id, owner, state, signal);

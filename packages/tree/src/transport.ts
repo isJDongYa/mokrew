@@ -91,7 +91,7 @@ function localCall(socketPath: string, headers: Record<string, string>, action: 
       headers: { ...headers, 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } },
     response => {
       const chunks: Buffer[] = [];
-      response.on('data', value => chunks.push(Buffer.from(value)));
+      response.on('data', (value: Buffer) => chunks.push(Buffer.from(value)));
       response.on('error', reject);
       response.on('end', () => {
         try {
@@ -114,7 +114,7 @@ function localEvents(socketPath: string, headers: Record<string, string>, change
         return;
       }
       const consume = eventReader(changed);
-      response.on('data', chunk => {
+      response.on('data', (chunk: Buffer) => {
         try { consume(Buffer.from(chunk)) } catch (error) { response.destroy(); reject(error) }
       });
       response.once('error', reject);

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { tool } from '@mokrew/contracts/tool';
 import { record, string } from '@mokrew/contracts/schema';
@@ -27,7 +28,7 @@ function parseQuestion(value: unknown): UserQuestion {
     throw new Error('请指定 single、multiple 或 text 问题类型');
   }
   const options = item.options === undefined ? [] : item.options;
-  if (!Array.isArray(options) || (type === 'text' ? options.length : options.length < 2 || options.length > maxOptions)) {
+  if (!isList(options) || (type === 'text' ? options.length : options.length < 2 || options.length > maxOptions)) {
     throw new Error('选择题需要 2 至 8 个选项，文本题无需选项');
   }
   const labels = new Set<string>();

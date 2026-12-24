@@ -64,7 +64,7 @@ export function requestDocumentPassword<T>(app: Workbench, name: string, code: s
         if (controller.signal.aborted) return;
         unlocked = result;
         dialog.close();
-      }).catch(error => {
+      }).catch((error: unknown) => {
         if (controller.signal.aborted) return;
         status.textContent = error instanceof Error && 'code' in error && error.code === code
           ? local(['密码不正确，请重试。', 'Incorrect password. Try again.']) : error instanceof Error ? error.message : String(error);

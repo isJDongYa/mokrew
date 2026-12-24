@@ -4,7 +4,7 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readF
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { compatible, composition, digest, isDeclaration, visible } from '@mokrew/trait';
 import type { Declaration } from '@mokrew/trait';
-import { componentDeclaration, componentEntries, isPackageIdentity, packageEvidence } from './manifest.js';
+import { list, componentDeclaration, componentEntries, isPackageIdentity, packageEvidence } from './manifest.js';
 import { isGrowthModule } from './module.js';
 import type { Access, GrowthMaterial } from './module.js';
 
@@ -43,7 +43,6 @@ interface Lock {
 }
 type Builtin = { license?: string; directory: string; material: GrowthMaterial; declaration: Declaration; access: readonly Access[]; format?: string };
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
-const list = (value: unknown): value is unknown[] => Array.isArray(value);
 function selection(value: unknown): value is Selection {
   return object(value) && Object.values(value).every(entry => entry === null || typeof entry === 'string');
 }
@@ -124,7 +123,7 @@ export function inspectPackage(directory: string, source: Source = 'installed', 
   const declaration = { ...componentDeclaration(meta, raw), evidence: packageEvidence(files) };
   if (!files.has(declaration.entry.slice(2))) throw new Error('找不到 Growth 入口 ' + declaration.entry);
   const access = declaration.access ?? [];
-  if (!Array.isArray(access) || new Set(access).size !== access.length || access.filter(role => role !== 'storage').length > 1
+  if (!list(access) || new Set(access).size !== access.length || access.filter(role => role !== 'storage').length > 1
     || access.some(role => !['storage', 'inspect', 'peers', 'extensions'].includes(role))) {
     throw new Error('Growth 上下文权限无效');
   }
@@ -134,7 +133,7 @@ export function inspectPackage(directory: string, source: Source = 'installed', 
   }
   const info = describePackage(declaration, source, access, format, meta.license);
   const executables = declaration.executables ?? [];
-  if (!Array.isArray(executables) || executables.some(file => !files.has(file))) throw new Error('辅助程序材料未锁定');
+  if (!list(executables) || executables.some(file => !files.has(file))) throw new Error('辅助程序材料未锁定');
   if (info.isolation === 'process') {
     const permissions = declaration.permissions ?? {};
     const { read = [], write = [], network = [], commands = [] } = permissions;
@@ -145,7 +144,7 @@ export function inspectPackage(directory: string, source: Source = 'installed', 
     if (![read, write, network, commands].every(Array.isArray)
       || [...read, ...write].some(path => path !== '$storage' && !isAbsolute(path))
       || network.some(origin => !origin.startsWith('https://') || new URL(origin).origin !== origin)
-      || commands.some(item => !isAbsolute(item.file) || !Array.isArray(item.args) || item.args.some(value => typeof value !== 'string'))
+      || commands.some(item => !isAbsolute(item.file) || !list(item.args) || item.args.some(value => typeof value !== 'string'))
       || declaration.environment.some(need => need.delegate || need.provider || need.trait.operations.some(op =>
         !operationRules.get(need.trait.id + '.' + op)) || declaration.needs.some(n => n.trait.id === need.trait.id))) throw new Error('受限进程的环境权限缺少有效范围');
     if (format || executables.length || access.length || declaration.imports?.length || declaration.children?.length
@@ -307,7 +306,7 @@ export class GrowthCatalogue {
     if (names.length) {
       const body = template.replace(/(?:^- \[[^\]]+\]\(\w+\/guide\.md\).*\n)+/gmu, () => guides.join('\n') + '\n')
         .replace(/"path":"\w+\/guide\.md"/u, '"path":"' + names[0] + '/guide.md"')
-        .replace(/(创建、读取、编辑、渲染和保存 )[\w、]+/u, (_, prefix) => prefix + names.map(name => name.toUpperCase()).join('、'));
+        .replace(/(创建、读取、编辑、渲染和保存 )[\w、]+/u, (_, prefix: string) => prefix + names.map(name => name.toUpperCase()).join('、'));
       this.write(join(dest, 'SKILL.md'), body);
     }
   }

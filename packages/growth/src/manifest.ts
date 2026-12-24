@@ -1,6 +1,12 @@
 import { composition, digest } from '@mokrew/trait';
 import type { Declaration } from '@mokrew/trait';
 
+export function list<T extends readonly unknown[]>(value: T | null | undefined): value is T;
+export function list(value: unknown): value is unknown[];
+export function list(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
 type Exports = string | Readonly<Record<string, string | { default?: string }>>;
 export type PackageIdentity = {
   license?: string;
@@ -71,7 +77,7 @@ export function componentEntries(declaration: Declaration, kind: string, files: 
     if (owners.has(entry) && owners.get(entry) !== identity) throw new Error('组件入口归属冲突 ' + entry);
     entries.add(entry);
     owners.set(entry, identity);
-    if (!Array.isArray(assets) || new Set(assets).size !== assets.length) throw new Error('组件材料声明无效');
+    if (!list(assets) || new Set(assets).size !== assets.length) throw new Error('组件材料声明无效');
     for (const file of assets) {
       if (!/^assets\/(?:[a-z\d_-]+\/)*[a-z\d_.-]+$/iu.test(file) || !files.includes(file)) {
         throw new Error('组件材料未锁定 ' + file);

@@ -143,7 +143,7 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
     branches.set(path, branch);
     observations();
     const live = () => request === generation && branches.get(path) === branch;
-    const value = await directoryEntries(workspace, path, request).catch(error => {
+    const value = await directoryEntries(workspace, path, request).catch((error: unknown) => {
       if (live()) {
         target.replaceChildren(element('p', 'navigator-feedback', error instanceof Error ? error.message : String(error)));
         observations();

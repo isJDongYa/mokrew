@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { readProvider } from '@mokrew/contracts/action-results';
 import { contextWindowLimits, readContextWindowLimit } from '@mokrew/contracts/context-window';
@@ -61,7 +62,7 @@ function validateCapabilities(protocol: Provider['protocol'], media: MediaCapabi
 }
 
 function customModelConfigs(value: unknown): CustomModelConfig[] {
-  if (!Array.isArray(value) || !value.length) throw new Error('请填写至少一个模型 ID');
+  if (!isList(value) || !value.length) throw new Error('请填写至少一个模型 ID');
   const ids = new Set<string>();
   return value.map(entry => {
     const model = record(entry, '模型配置');
@@ -69,7 +70,7 @@ function customModelConfigs(value: unknown): CustomModelConfig[] {
     if (ids.has(id)) throw new Error('模型 ID 重复：' + id);
     ids.add(id);
     const levels = model.levels ?? [];
-    if (!Array.isArray(levels) || !levels.every(level => typeof level === 'string')) throw new Error('思考档位必须是文本列表');
+    if (!isList(levels) || !levels.every(level => typeof level === 'string')) throw new Error('思考档位必须是文本列表');
     const config: CustomModelConfig = { id, levels: [...new Set(levels.map(level => level.trim()).filter(level => level && level !== 'default'))] };
     for (const [field, label] of [['contextWindow', '共享上下文窗口'], ['inputLimit', '最大输入'], ['outputLimit', '最大输出']] as const) {
       if (model[field] === undefined) continue;
@@ -349,7 +350,7 @@ export class Models {
     let suggestions: unknown;
     try { suggestions = decodeJson(payload,record).suggestions }
     catch { throw new Error('未能读取模型的审阅建议，请重试') }
-    if (!Array.isArray(suggestions) || suggestions.length > 3) throw new Error('模型返回了无效的审阅结果');
+    if (!isList(suggestions) || suggestions.length > 3) throw new Error('模型返回了无效的审阅结果');
     const seen = new Set<string>();
     return suggestions.flatMap(value => {
       const suggestion = record(value, '审阅建议');

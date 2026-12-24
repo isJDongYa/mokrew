@@ -1,5 +1,5 @@
 import type { ChartCanvas } from './slide-chart-scene.js';
-import { numeric, object, records, solidColor } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, records, solidColor } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { ChartSeries } from './office-chart-special.js';
 import { addChartSeriesRegion } from './slide-chart-scene.js';
@@ -105,11 +105,11 @@ function xyPlot(ctx: ChartCanvas, chart: Fields, rows: ChartSeries[], palette: s
   const source = records(chart.series).filter(row => visible.has(numeric(row.index)));
   const factor = numeric(object(chart.plotOptions).bubbleScale ?? 100) / 100;
   let largest = 1;
-  for (const row of source) if (Array.isArray(row.bubbleSizes)) for (const amount of row.bubbleSizes) largest = Math.max(largest, numeric(amount));
+  for (const row of source) if (isList(row.bubbleSizes)) for (const amount of row.bubbleSizes) largest = Math.max(largest, numeric(amount));
   for (const [i, row] of rows.entries()) {
     const boxes: ChartBox[] = [];
     const bubbleSizes = source.find(item => item.index === row.index)?.bubbleSizes;
-    const sizes: readonly unknown[] | undefined = Array.isArray(bubbleSizes) ? bubbleSizes : undefined;
+    const sizes: readonly unknown[] | undefined = isList(bubbleSizes) ? bubbleSizes : undefined;
     for (const [index, value] of row.values.entries()) {
       const coordinate = row.coordinates[index];
       if (row.missing?.has(index) || coordinate === '' || !Number.isFinite(Number(coordinate))) continue;
@@ -131,7 +131,7 @@ function xyPlot(ctx: ChartCanvas, chart: Fields, rows: ChartSeries[], palette: s
 function surface(ctx: ChartCanvas, rows: ChartSeries[], options: Fields, palette: string[], scene?: ChartScene) {
   const count = rows[0]!.values.length;
   if (count < 2 || rows.length < 2 || rows.some(row => row.values.length !== count)) return;
-  const bands = Array.isArray(options.bandColors) ? options.bandColors.map(solidColor).filter(Boolean) : [];
+  const bands = isList(options.bandColors) ? options.bandColors.map(solidColor).filter(Boolean) : [];
   const colors = bands.length ? bands : palette;
   const { min, max } = range(rows.flatMap(row => row.values));
   const step = frame.width / (count - 1), depth = frame.height / (rows.length - 1);

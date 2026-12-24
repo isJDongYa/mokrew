@@ -177,7 +177,7 @@ export function openTemplatePicker(app: Workbench, options: TemplatePickerOption
     renderCategories();
     renderTags();
     renderResults();
-  }).catch(error => {
+  }).catch((error: unknown) => {
     if (!request.signal.aborted) problem.textContent = error instanceof Error ? error.message : String(error);
   });
 }

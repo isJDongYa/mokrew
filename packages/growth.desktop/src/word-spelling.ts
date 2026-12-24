@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { record, text } from './values.js';
 import { grammar } from './preload/replies.js';
 import type { DesktopBridge, DesktopTab } from '@mokrew/contracts/desktop-bridge';
@@ -32,16 +33,16 @@ function wordToken(word: unknown): word is string {
 }
 
 export async function macCheckSpelling(words: unknown, language: unknown): Promise<{ word:string; suggestions:string[] }[]> {
-  if (process.platform!=='darwin' || !Array.isArray(words) || words.length>96 || !words.every(wordToken)
+  if (process.platform!=='darwin' || !isList(words) || words.length>96 || !words.every(wordToken)
       || typeof language!=='string' || language.length>35) throw new Error('Invalid spelling request');
   const locale=language.trim() ? Intl.getCanonicalLocales(language.trim())[0] ?? '' : '';
   if (!words.length) return [];
   const {stdout}=await runFile('/usr/bin/osascript',['-l','JavaScript','-e',macSpelling,JSON.stringify(words),locale],
     {timeout:8000,maxBuffer:256*1024});
   const results:unknown=JSON.parse(stdout);
-  if (!Array.isArray(results)) throw new Error('The system spelling service is unavailable');
+  if (!isList(results)) throw new Error('The system spelling service is unavailable');
   return results.flatMap((item: unknown) => {
-    if (!record(item) || !text(item.word) || !words.includes(item.word) || !Array.isArray(item.suggestions)) return [];
+    if (!record(item) || !text(item.word) || !words.includes(item.word) || !isList(item.suggestions)) return [];
     return [{ word: item.word, suggestions: item.suggestions.filter(text) }];
   });
 }
@@ -50,7 +51,7 @@ export async function macWordDictionaries(): Promise<string[]> {
   const query='ObjC.import("AppKit"); JSON.stringify(ObjC.deepUnwrap($.NSSpellChecker.sharedSpellChecker.availableLanguages))';
   const {stdout}=await runFile('/usr/bin/osascript',['-l','JavaScript','-e',query],{timeout:5000});
   const languages:unknown=JSON.parse(stdout);
-  if (!Array.isArray(languages)) throw new Error('The system spelling service is unavailable');
+  if (!isList(languages)) throw new Error('The system spelling service is unavailable');
   return languages.filter((item):item is string=>typeof item==='string').map(item=>item.replaceAll('_','-'));
 }
 
@@ -60,7 +61,7 @@ export async function macWordSuggestions(word: unknown, language: unknown): Prom
 }
 
 export function macCheckWordGrammar(texts: unknown, language: unknown): ReturnType<Grammar> {
-  if (process.platform !== 'darwin' || !Array.isArray(texts) || texts.length > 24
+  if (process.platform !== 'darwin' || !isList(texts) || texts.length > 24
     || !texts.every(text => typeof text === 'string' && text.length <= 3_000)
     || typeof language !== 'string' || language.length > 35) throw new Error('Invalid Word grammar request');
   if (!texts.length) return Promise.resolve([]);
@@ -92,14 +93,14 @@ const macHanTransform = [
 ].join('\n');
 
 export async function macConvertChinese(values: unknown,traditional:unknown):Promise<string[]> {
-  if(process.platform!=='darwin'||typeof traditional!=='boolean'||!Array.isArray(values)||values.length>180
+  if(process.platform!=='darwin'||typeof traditional!=='boolean'||!isList(values)||values.length>180
     ||!values.every(v=>typeof v==='string'&&v.length<=32767)||values.join('').length>120000)
     throw new Error('Invalid Chinese text conversion request');
   const child=runFile('/usr/bin/osascript',['-l','JavaScript','-e',macHanTransform,traditional?'forward':'reverse'],
     {timeout:10000,maxBuffer:1024*1024});
   child.child.stdin?.end(JSON.stringify(values));
   const result:unknown=JSON.parse((await child).stdout);
-  if(!Array.isArray(result)||result.length!==values.length||!result.every(v=>typeof v==='string'))
+  if(!isList(result)||result.length!==values.length||!result.every(v=>typeof v==='string'))
     throw new Error('The system text converter is unavailable');
   return result;
 }

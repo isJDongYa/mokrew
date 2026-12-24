@@ -41,7 +41,7 @@ export function createRuntimePanel(app: Workbench, body: HTMLElement): Panel {
   }
   void app.api('runtime.status', {}, signal, false, true).then(readRuntimeStatus).then(state => {
     local.textContent = app.tr(state.mode ? modes[state.mode] : 'connected');
-  }).catch(error => { if (!signal.aborted) local.textContent = errorText(error) });
+  }).catch((error: unknown) => { if (!signal.aborted) local.textContent = errorText(error) });
 
   const form = element('form', 'runtime-ssh-form');
   form.hidden = true;
@@ -93,7 +93,7 @@ export function createRuntimePanel(app: Workbench, body: HTMLElement): Panel {
       const response = challenge.kind === 'confirm' ? 'yes' : challenge.kind === 'notice' ? '' : answer.value;
       answer.value = '';
       submit.disabled = true;
-      void app.ssh('answer', { id: attempt, prompt: challenge.id, response }, signal).then(draw).catch(error => {
+      void app.ssh('answer', { id: attempt, prompt: challenge.id, response }, signal).then(draw).catch((error: unknown) => {
         if (!signal.aborted) {
           feedback.textContent = inputError = errorText(error);
           submit.disabled = false;
@@ -150,7 +150,7 @@ export function createRuntimePanel(app: Workbench, body: HTMLElement): Panel {
     void app.ssh('connect', { host: value }).then(next => {
       if (signal.aborted && next.attempt) return app.ssh('cancel', { id: next.attempt.id }).then(() => {});
       draw(next);
-    }).catch(error => { if (!signal.aborted) feedback.textContent = inputError = errorText(error) })
+    }).catch((error: unknown) => { if (!signal.aborted) feedback.textContent = inputError = errorText(error) })
       .finally(() => { busy = false; controls() });
   });
 

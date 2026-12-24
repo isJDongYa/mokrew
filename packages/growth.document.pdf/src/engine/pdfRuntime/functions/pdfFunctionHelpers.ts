@@ -2,7 +2,7 @@ import type { PdfFunctionContext, PdfFunctionDict, PdfFunctionStream } from '../
 export function resolvePdfFunctionValue(context: PdfFunctionContext, value: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined): import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined {
     return typeof value === 'undefined' ? undefined : context.resolveValue(value);
 }
-export function pdfFunctionDictValue(context: PdfFunctionContext, dict: PdfFunctionDict, key: string): unknown {
+export function pdfFunctionDictValue(context: PdfFunctionContext, dict: PdfFunctionDict, key: string) {
     return resolvePdfFunctionValue(context, dict.entries[key]);
 }
 export function decodePdfFunctionStream(context: PdfFunctionContext, stream: PdfFunctionStream): Buffer {

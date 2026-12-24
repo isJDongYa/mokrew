@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 export type FontFields = Record<string, unknown>;
 export type FontAsset = { base64: string };
@@ -45,7 +46,7 @@ export async function readOfficeTypography(fonts: readonly FontFields[], read: (
     if (typeof font.name !== 'string' || !font.name) return undefined;
     const key = font.name.toLowerCase();
     const family = 'mokrew ' + documentKind + ' Font ' + ++wordFontSequence;
-    const variants = Array.isArray(font.embeddings) ? font.embeddings as FontFields[] : [];
+    const variants = isList(font.embeddings) ? font.embeddings as FontFields[] : [];
     const faces = await Promise.all(variants.map(async variant => {
       if (typeof variant.partPath !== 'string') return undefined;
       const style = String(variant.style ?? 'regular').toLowerCase();

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { array, integer, obj, str, parseJson } from '@mokrew/contracts/json-values';
 import type { ToolCall, ToolResult } from '@mokrew/contracts/schema';
 import { describeTool, terminalShellStatus } from '@mokrew/workbench/tool-ui';
@@ -107,7 +108,7 @@ function fileOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult, ma
     return itemsView(display, entries, entry => fileItem(display, str(entry.path)!, str(entry.kind), str(entry.name)), total,
       total ? undefined : app.tr('emptyFolder'));
   }
-  if (name === 'file_search' && Array.isArray(value.hits)) {
+  if (name === 'file_search' && isList(value.hits)) {
     const query = str(input.query) ?? '';
     const matcher = highlightSearch(query, input.caseSensitive !== true);
     const hits = value.hits.flatMap(hit => {
@@ -121,7 +122,7 @@ function fileOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult, ma
     });
     const total = integer(value.rows) ?? hits.length;
     const count = integer(value.count) ?? hits.length;
-    const files = Array.isArray(value.paths) ? value.paths.length : new Set(hits.map(hit => hit.path)).size;
+    const files = isList(value.paths) ? value.paths.length : new Set(hits.map(hit => hit.path)).size;
     return itemsView(display, hits, hit => searchHitRow(hit, workspacePathLabel(hit.path, root) + ':' + hit.line,
       app.tr('editorPosition', { line: hit.line, column: hit.column }), matcher,
       () => app.act(() => app.openPath(hit.path, session.workspaceId, hit, { sessionId: session.id })), { contextBefore: 120 }),
@@ -386,7 +387,7 @@ function readableValue(display: ToolDisplay, value: unknown, depth = 0): HTMLEle
   if (typeof value === 'number') return element('span', '', value.toLocaleString(display.app.language));
   if (typeof value === 'boolean') return element('span', '', display.app.tr(value ? 'toolYes' : 'toolNo'));
   if (!value || typeof value !== 'object' || depth >= 4) return undefined;
-  if (Array.isArray(value)) {
+  if (isList(value)) {
     if (!value.length) return undefined;
     const items = element('ul', 'tool-value-list');
     const shown = value.slice(0, 20);

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfDictValue, PdfIndirectObject, PdfValue } from './valueTypes.js';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey, } from './pdfValues.js';
 export function resolvePdfValue(objects: ReadonlyMap<string, PdfIndirectObject>, value: PdfValue | undefined, depth = 0): PdfValue | undefined {
@@ -31,8 +32,10 @@ export function pdfIntegerValue(value: unknown) {
 export function pdfNameValue(value: unknown) {
     return isPdfName(value) ? value.value : null;
 }
-export function pdfArrayValue(value: unknown): PdfValue[] {
-    return Array.isArray(value) ? value : [];
+export function pdfArrayValue(value: PdfValue | undefined): PdfValue[];
+export function pdfArrayValue(value: unknown): unknown[];
+export function pdfArrayValue(value: unknown): unknown[] {
+    return isList(value) ? value : [];
 }
 export function pdfDictFromValue(value: unknown) {
     return isPdfDict(value) ? value : null;
@@ -41,14 +44,14 @@ export function pdfStreamFromValue(value: unknown) {
     return isPdfStream(value) ? value : null;
 }
 export function pdfNumberArray(value: unknown): number[] | null {
-    if (!Array.isArray(value)) {
+    if (!isList(value)) {
         return null;
     }
-    const values = value.filter((entry) => typeof entry === 'number' && Number.isFinite(entry));
+    const values = value.filter((entry): entry is number => typeof entry === 'number' && Number.isFinite(entry));
     return values.length === value.length ? values : null;
 }
 export function pdfNameArray(value: unknown) {
-    if (!Array.isArray(value)) {
+    if (!isList(value)) {
         return null;
     }
     const values = value.filter(isPdfName).map((entry) => entry.value);

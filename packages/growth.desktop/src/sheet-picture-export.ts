@@ -1,3 +1,4 @@
+import { isObject, isList } from '@mokrew/contracts/field-values';
 import {readdir,writeFile} from 'node:fs/promises';
 import {join,extname} from 'node:path';
 
@@ -9,10 +10,13 @@ const prefixes:Record<string,string>={
 const canonical=(name:string)=>name.normalize('NFC').toLowerCase();
 
 export function checkPictureExport(input:unknown):ExportFile[]{
-  if(!Array.isArray(input)||!input.length||input.length>500)throw Error('请选择 1 到 500 个文件');
+  if(!isList(input)||!input.length||input.length>500)throw Error('请选择 1 到 500 个文件');
   const names=new Set<string>();
   let size=0;
-  for(const {name,bytes} of input){
+  const files: ExportFile[] = [];
+  for(const item of input){
+    if(!isObject(item))throw Error('无效的图片文件名');
+    const {name,bytes}=item;
     if(typeof name!=='string'||name.startsWith('.')||name.trim()!==name||Buffer.byteLength(name)>240||
       /[\\/:?*"<>|\x00-\x1f]/u.test(name)||/^(?:con|prn|nul|aux|lpt\d|com\d)\./iu.test(name))
       throw Error('无效的图片文件名');
@@ -24,8 +28,9 @@ export function checkPictureExport(input:unknown):ExportFile[]{
     if(!Object.hasOwn(prefixes,extension)||!prefix||!Buffer.from(bytes.subarray(0,12)).toString('hex').startsWith(prefix)||
       (extension==='webp'&&Buffer.from(bytes.subarray(8,12)).toString()!=='WEBP'))
       throw Error('格式与后缀不符 · '+name);
+    files.push({name,bytes});
   }
-  return input;
+  return files;
 }
 
 // The renderer supplies no directory. Only a user-picked native folder reaches here.

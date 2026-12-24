@@ -51,6 +51,10 @@ import { readOfficeSelection } from './reference-selection.js';
 type Fields = Record<string, unknown>;
 // Use the same snapshot identity for indirect and explicit DOCX reads.
 const wordReads = channel('mokrew.docx.source');
+function isPdfAccessPermission(value: unknown): value is PdfAccessPermission {
+  return pdfAccessPermissions.some(permission => value === permission);
+}
+
 function wordReadSource(entry: {id:string; revision:number} | {path:string; version:string}, route:string, scope?:unknown) {
   const source = 'revision' in entry
     ? { kind:'session' as const, id:entry.id, revision:entry.revision }
@@ -94,7 +98,7 @@ function withWordCommandDates(command: Fields, fromAgent: boolean): Fields {
     return { ...operation, revisionDate: operation.revisionDate ?? date,
       ...(fromAgent && operation.revisionAuthor === undefined ? {revisionAuthor:'Mokrew Agent'} : {}) };
   };
-  if (command.kind !== 'document.batch' || !Array.isArray(command.commands)) return stamp(command);
+  if (command.kind !== 'document.batch' || !isList(command.commands)) return stamp(command);
   return { ...command, commands: command.commands.map(operation =>
     operation && typeof operation === 'object' && !Array.isArray(operation) ? stamp(operation as Fields) : operation) };
 }
@@ -876,11 +880,11 @@ export class Documents {
       return [];
     }
     if (format !== 'pdf' || !input.path || input.pdfRecipient || typeof input.password === 'string'
-      || !Array.isArray(selectedPaths) || selectedPaths.length > xrefCompanionLimit
-      || selectedPaths.some(path => typeof path !== 'string' || !isAbsolute(path) || !pdfExternalXrefName.test(basename(path)))) {
+      || !strings(selectedPaths) || selectedPaths.length > xrefCompanionLimit
+      || selectedPaths.some(path => !isAbsolute(path) || !pdfExternalXrefName.test(basename(path)))) {
       throw new Error('请选择本地未加密的 PDF 和最多 8 个本地交叉引用文件。');
     }
-    const paths = new Map(selectedPaths.map((path: string) => [basename(path), path]));
+    const paths = new Map(selectedPaths.map(path => [basename(path), path]));
     if (paths.size !== selectedPaths.length) throw new Error('PDF 交叉引用文件名不能重复。');
     const supplied: { info: PdfXrefCompanion; bytes: Buffer }[] = [];
     const snapshots = new Map<string, Buffer>();
@@ -1005,7 +1009,7 @@ export class Documents {
   // commands are loaded internally by NativeFormat and do not pass this boundary.
   private checkPdfSources(command:Fields) {
     const commands=command.edits??command.commands;
-    if (Array.isArray(commands))for(const child of commands)this.checkPdfSources(record(child));
+    if (isList(commands))for(const child of commands)this.checkPdfSources(record(child));
     if (!command.importBinding)return;
     const binding=record(command.importBinding);
     const source=this.get(string(binding.id,'PDF 来源 ID'));
@@ -1019,7 +1023,7 @@ export class Documents {
     const members=op==='batch' ? 'edits' : op==='document.batch' ? 'commands' : undefined;
     if (members) {
       const commands=command[members];
-      if (!Array.isArray(commands) || commands.length>1000) throw new Error('PDF 批量编辑参数无效');
+      if (!isList(commands) || commands.length>1000) throw new Error('PDF 批量编辑参数无效');
       const items=[];
       for (const member of commands) {
         const item=record(member);
@@ -1053,9 +1057,9 @@ export class Documents {
       });
     }
     if (op==='writeOcrTextLayer'||op==='writeOcrEditableBlocks'||op==='editOcrBlock') {
-      const pages=Array.isArray(command.pages)?command.pages.map(page=>{
+      const pages=isList(command.pages)?command.pages.map(page=>{
         const p=record(page);
-        if(!Array.isArray(p.runs))return p;
+        if(!isList(p.runs))return p;
         return {...p,runs:p.runs.map(line=>{
           const {recognition:_derived,corrected:_flag,...run}=record(line);
           return run;
@@ -1205,7 +1209,7 @@ export class Documents {
       throw new Error('该副本只允许写入独立输出文件。');
     if(entry.format==='pdf' && request.captureOffice!==undefined)throw new Error('PDF 来源快照仅供转换时使用。');
     if (planning) request={...request,edit:await this.preparePdfEdit(id,provider,record(request.edit),signal)};
-    if(entry.format==='pdf' && request.view==='page-import-preview' && Array.isArray(request.sources)){
+    if(entry.format==='pdf' && request.view==='page-import-preview' && isList(request.sources)){
       const sources=[];
       for(const row of request.sources){
         const item=record(row);
@@ -1241,7 +1245,7 @@ export class Documents {
       signal?.throwIfAborted();
       this.checkPdfSources(record(request.edit));
     }
-    if(request.view==='page-import-preview' && Array.isArray(request.sources)){
+    if(request.view==='page-import-preview' && isList(request.sources)){
       for(const row of request.sources)this.checkPdfSources(record(record(row).edit));
       if (this.get(id).revision!==entry.revision)throw new Error('插页预演期间目标文档已更改。');
     }
@@ -1373,7 +1377,7 @@ export class Documents {
   }
 
   private async convertPdfOffice(entry:DocumentEntry,reader:PdfOutputReader,format:'pptx'|'xlsx'|'docx',pages:unknown,context:ToolContext,cellMode:unknown,layout:unknown) {
-    if(entry.format!=='pdf' || !Array.isArray(pages) || pages.some(page=>typeof page!=='number')) {
+    if(entry.format!=='pdf' || !isList(pages) || !pages.every(page => typeof page === 'number')) {
       throw new TypeError('请选择要转换的 PDF 页面。');
     }
     const target=this.formatEngine(format);
@@ -1443,8 +1447,8 @@ export class Documents {
     const userPassword=documentPassword(settings.userPassword);
     const ownerPassword=documentPassword(settings.ownerPassword);
     const permissions=settings.permissions;
-    if (!protector || !(userPassword || ownerPassword) || !Array.isArray(permissions)
-        || !permissions.every(value=>pdfAccessPermissions.includes(value))) throw new Error('请检查密码和 PDF 输出权限。');
+    if (!protector || !(userPassword || ownerPassword) || !isList(permissions)
+        || !permissions.every(isPdfAccessPermission)) throw new Error('请检查密码和 PDF 输出权限。');
     const pdf=this.formatEngine('pdf');
     if (!pdf) throw new Error('PDF 保护引擎不可用');
     const pdfId=randomUUID();
@@ -1452,7 +1456,7 @@ export class Documents {
       await pdf.open({id:pdfId,name:basename(name),bytes,history:[],cursor:0,cleanCursor:0},signal);
       signal.throwIfAborted();
       const protectedBytes=await protector.protectPdf(pdfId,{userPassword,ownerPassword:ownerPassword || randomUUID(),
-        permissions:ownerPassword ? permissions as PdfAccessPermission[] : [...pdfAccessPermissions],encryptMetadata:true});
+        permissions:ownerPassword ? permissions : [...pdfAccessPermissions],encryptMetadata:true});
       signal.throwIfAborted();
       return Buffer.from(protectedBytes);
     } finally { pdf.close(pdfId) }
@@ -1463,7 +1467,7 @@ export class Documents {
     if (entry.format !== (sheetImage ? 'xlsx' : 'docx') || entry.revision !== request.revision) throw new Error('请重新打开当前文档的打印预览');
     const input = string(request.base64, '打印 PDF');
     const pdf = Buffer.from(input, 'base64');
-    if (pdf.subarray(0, 5).toString() !== '%PDF-' || !Array.isArray(request.plan) || !request.plan.length
+    if (pdf.subarray(0, 5).toString() !== '%PDF-' || !isList(request.plan) || !request.plan.length
       || request.plan.length > 100_000) throw new Error('打印 PDF 或所选页无效');
     let remainingTargets=20_000;
     const plan = request.plan.map((item,index) => {
@@ -1487,7 +1491,7 @@ export class Documents {
           }
         }
         if(wordOutline){
-          if(!Array.isArray(wordOutline)||wordOutline.length>remainingTargets)throw new Error('输出书签数目过多');
+          if(!isList(wordOutline)||wordOutline.length>remainingTargets)throw new Error('输出书签数目过多');
           remainingTargets-=wordOutline.length;
           page.wordOutline=wordOutline.map(target=>{
             const {title,level,top}=record(target,'PDF 书签');
@@ -1575,7 +1579,7 @@ export class Documents {
   }
 
   private scanPaths(paths: unknown, context: ToolContext): string[] {
-    if (!Array.isArray(paths) || !paths.length || paths.length > 64) throw new RangeError('请选择 1 至 64 张扫描图像');
+    if (!isList(paths) || !paths.length || paths.length > 64) throw new RangeError('请选择 1 至 64 张扫描图像');
     return paths.map(value => this.tools.path(context, value));
   }
 
@@ -1604,7 +1608,7 @@ export class Documents {
   async scanCreate(args: Fields, context: ToolContext) {
     const scanner = this.scanner?.();
     if (!scanner) throw new Error('PDF 图像转换引擎不可用');
-    if (!Array.isArray(args.sources)) throw new TypeError('请选择扫描图像');
+    if (!isList(args.sources)) throw new TypeError('请选择扫描图像');
     const sources = args.sources.map(item => record(item));
     const paths = this.scanPaths(sources.map(item => item.path), context);
     const requested = string(args.name, 'PDF 文件名').trim();
@@ -2022,7 +2026,7 @@ export class Documents {
       if (this.get(id).revision !== entry.revision) throw new Error('文档版本已更改');
       if (fromAgent && entry.format === 'pdf') {
         const commands = change.operation === 'batch' ? change.edits : change.kind === 'document.batch' ? change.commands : [change];
-        if (!Array.isArray(commands)) throw new Error('PDF 批量编辑参数无效');
+        if (!isList(commands)) throw new Error('PDF 批量编辑参数无效');
         for (const item of commands) {
           const operation = record(item);
           if (String(operation.operation ?? operation.kind).replace(/^pdf\./u,'')==='replaceImageDefinition'
@@ -2109,7 +2113,7 @@ export class Documents {
       if (entry.format === 'xlsx' && result && typeof result === 'object' && 'summary' in result) xlsxChange = {...(result.summary as object),status:'status' in result ? result.status : undefined,historyPosition:'revision' in result ? result.revision : cursor};
       if (result && typeof result === 'object' && 'changed' in result && result.changed === false) {
         if (replaceWordPaste) native.redo(id);
-        if (entry.format==='docx' && 'diagnostics' in result && Array.isArray(result.diagnostics) && result.diagnostics.length)
+        if (entry.format==='docx' && 'diagnostics' in result && isList(result.diagnostics) && result.diagnostics.length)
           return { ...this.view(entry), change: { changed:false, documentId:id, revision:entry.revision,
             baseRevision:entry.revision, warnings:result.diagnostics } };
         return xlsxChange ? {...this.view(entry),xlsxChange} : this.view(entry);
@@ -2117,7 +2121,7 @@ export class Documents {
       if (entry.format === 'docx' && result && typeof result === 'object') {
         const { changedParts, changedNodeIds, structuralChanges, positionChanges, historyMerged, typingGroup, paragraphUpdate } = result as Fields;
         receipt = { changedParts, changedNodeIds, structuralChanges, positionChanges, historyMerged, typingGroup,
-          ...(Array.isArray((result as Fields).diagnostics) ? {warnings:(result as Fields).diagnostics} : {}),
+          ...(isList((result as Fields).diagnostics) ? {warnings:(result as Fields).diagnostics} : {}),
           ...(paragraphUpdate && !fromAgent ? {paragraphUpdate} : {}) };
       }
       if (entry.format === 'docx') {
@@ -2165,7 +2169,7 @@ export class Documents {
           const join=receipt?.historyMerged===true;
           const replacing = replaceWordPaste || join ? cursor - 1 : cursor;
           const last=history[replacing];
-          const prior=join && last?.kind==='document.batch' && Array.isArray(last.commands) ? last.commands : [last];
+          const prior=join && last?.kind==='document.batch' && isList(last.commands) ? last.commands : [last];
           history.splice(replacing, history.length - replacing, join ? {kind:'document.batch',commands:[...prior,replay]} : replay);
           if (selections) {
             const selected=docxSelection(change,fromAgent?undefined:args.beforeSelection,
@@ -2274,7 +2278,7 @@ export class Documents {
 
   async worksheetOutput(id:string,request:Fields,signal:AbortSignal,path?:string){
     const entry=this.get(id);
-    if(entry.format!=='xlsx'||!Array.isArray(request.sheets)||!request.sheets.length||
+    if(entry.format!=='xlsx'||!isList(request.sheets)||!request.sheets.length||
        (path!==undefined&&extname(path).toLowerCase()!=='.xlsx'))throw new Error('请指定要导出的工作表和 XLSX 文件。');
     const sheets=request.sheets.map((row,index)=>{
       const item=record(row,'工作表');
@@ -2459,7 +2463,7 @@ export class Documents {
       bytes = Buffer.from(string(page.base64, '页面输出'), 'base64');
       if (versionOf(bytes) !== page.sha256 || bytes.subarray(0,8).toString('hex') !== '89504e470d0a1a0a')
         throw new Error('导出页校验失败。');
-    } else if (extension === '.pptx' && Array.isArray(request.pictures)) {
+    } else if (extension === '.pptx' && isList(request.pictures)) {
       const engine = await this.engine(source);
       let result: Buffer | undefined;
       await engine.project(id,{ view:'presentation-assembly', pictures:request.pictures,pages:request.pages,
@@ -2521,7 +2525,7 @@ export class Documents {
 
   async exportWordPages(id:string,context:ToolContext,args:Fields,signal:AbortSignal){
     const caller=this.get(id);
-    if(caller.format!=='docx'||!Array.isArray(args.inputs)||!args.inputs.length)throw new Error('请选择文档。');
+    if(caller.format!=='docx'||!isList(args.inputs)||!args.inputs.length)throw new Error('请选择文档。');
     const inputs=args.inputs.map(input=>{
       const {path,revision,version,range}=record(input);
       const file=this.documentReadPath(context,path);
@@ -2691,7 +2695,7 @@ export class Documents {
 
   async savePresentationAssembly(id: string, target: string, request: Fields, context: ToolContext, signal: AbortSignal) {
     if (extname(target).toLowerCase() !== '.pptx' || this.get(id).format !== 'pptx'
-      || !Array.isArray(request.sources) || !request.sources.length) throw new Error('请选择 PPTX 来源与输出路径。');
+      || !isList(request.sources) || !request.sources.length) throw new Error('请选择 PPTX 来源与输出路径。');
     const inputs = request.sources.map(item => {
       const source = record(item);
       const input = this.get(this.documentInScope(string(source.id,'演示文稿 ID'),context));
@@ -2728,7 +2732,7 @@ export class Documents {
     const languages=request.languages;
     const {provider,id,verify}=reader;
     if(!numbers(pages) || !pages.length || pages.length>200 || new Set(pages).size!==pages.length
-      || pages.some(page=>!Number.isSafeInteger(page)||page<1) || !Array.isArray(languages)
+      || pages.some(page=>!Number.isSafeInteger(page)||page<1) || !isList(languages)
       || languages.length>1 || languages.some(value=>typeof value!=='string'||!value.trim())) {
       throw new Error('请选择有效的页码和本机识别语言。');
     }
@@ -2846,7 +2850,7 @@ export class Documents {
     };
     check();
     const context=this.context(request,signal);
-    const pages=Array.isArray(request.pages)?[...request.pages]:request.pages;
+    const pages=isList(request.pages)?[...request.pages]:request.pages;
     let origin:Fields|undefined;
     const converted=compress
       ? await this.withPdfOutput(entry,'active',signal,reader=>this.compressedPdfCopy(reader,request,signal))
@@ -3339,16 +3343,16 @@ export class Documents {
       return {method:'remove-password',currentPassword:documentPassword(args.currentPassword)};
     }
     const permissions = args.permissions;
-    if (!Array.isArray(permissions) || permissions.length > pdfAccessPermissions.length
-      || permissions.some(value => !pdfAccessPermissions.includes(value)) || typeof args.encryptMetadata !== 'boolean') {
+    if (!isList(permissions) || permissions.length > pdfAccessPermissions.length
+      || !permissions.every(isPdfAccessPermission) || typeof args.encryptMetadata !== 'boolean') {
       throw new Error('PDF 保护设置无效');
     }
     const base = {
       currentPassword: args.currentPassword === undefined ? undefined : documentPassword(args.currentPassword),
-      permissions: permissions as PdfAccessPermission[], encryptMetadata: args.encryptMetadata,
+      permissions, encryptMetadata: args.encryptMetadata,
     };
     if (args.method === 'certificate') {
-      if (!Array.isArray(args.recipients) || !args.recipients.length || args.recipients.length > 32)
+      if (!isList(args.recipients) || !args.recipients.length || args.recipients.length > 32)
         throw new Error('请选择 1 至 32 个收件人证书。');
       return { ...base, method:'certificate',
         certificates:args.recipients.map(path => this.pdfCertificateFile(path, context, /\.(?:cer|crt|der|pem)$/iu, 512 * 1024)) };
@@ -3941,7 +3945,7 @@ function isWordPasteEdit(command: Fields): boolean {
     if (list.kind==='word.insertBookmark' && paragraphs.includes(list.startParagraphId)
       && paragraphs.includes(list.endParagraphId)) continue;
     if (list?.kind!=='word.editList' || list.action!=='set' || list.scope!=='selected'
-      || !Array.isArray(list.levels) || !Array.isArray(list.paragraphLevels)) return false;
+      || !isList(list.levels) || !isList(list.paragraphLevels)) return false;
     const first=paragraphs.indexOf(list.startParagraphId,next);
     const last=paragraphs.indexOf(list.endParagraphId,first);
     if (first<next || last<first || last-first+1!==list.paragraphLevels.length) return false;

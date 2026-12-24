@@ -102,7 +102,7 @@ export function installOfficeWindows(primary:BrowserWindow,authorize:(event:IpcM
         return;
       }
       void Promise.resolve(flush(child)).then(()=>{if(!child.isDestroyed())child.destroy()})
-        .catch(e=>{saving.delete(child);if(!headless)void import('electron').then(({dialog})=>dialog.showErrorBox('Mokrew',String(e)))});
+        .catch((e: unknown)=>{saving.delete(child);if(!headless)void import('electron').then(({dialog})=>dialog.showErrorBox('Mokrew',String(e)))});
     });
     child.once('closed',()=>{
       opening.get(child)?.cancel();

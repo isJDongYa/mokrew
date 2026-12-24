@@ -99,7 +99,7 @@ export function composePackIri(location:string, part:string) {
 export function parsePackIri(value:string) {
   const match=/^pack:\/\/([^/?#]+)(\/[^?#]*)?(\?[^#]*)?(#.*)?$/iu.exec(value);
   if (!match || invalidSuffix(value) || /[:@]/u.test(match[1]!)) throw new Error('Invalid OPC pack IRI');
-  const location=packageIri(match[1]!.replaceAll(',','/').replace(/%([\da-fA-F]{2})/gu,(raw,code)=>{
+  const location=packageIri(match[1]!.replaceAll(',','/').replace(/%([\da-fA-F]{2})/gu,(raw,code: string)=>{
     const byte=Number.parseInt(code,16);
     if (byte===0x3c) return ':';
     return byte<128 ? String.fromCharCode(byte) : raw;

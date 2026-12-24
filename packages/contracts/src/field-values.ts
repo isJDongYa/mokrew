@@ -11,6 +11,8 @@ export const solidColor = (value: unknown): string => {
 
 // Preview, editor and clipboard values cross a structured-clone boundary.
 // Test the container separately so callers must still check each field.
+export function isList<T extends readonly unknown[]>(value: T | null | undefined): value is T;
+export function isList(value: unknown): value is unknown[];
 export function isList(value: unknown): value is unknown[] {
   return Array.isArray(value);
 }

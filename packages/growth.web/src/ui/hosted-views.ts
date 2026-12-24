@@ -116,7 +116,7 @@ export function createTerminalView(app: TerminalViewHost, tab: Tab, host: HTMLEl
     resizePending = resizePending.then(async () => {
       if (disposed || terminalSize !== measured) return;
       await app.api('terminal.resize', { ...scope, id, cols, rows });
-    }).catch(error => {
+    }).catch((error: unknown) => {
       if (disposed || terminalSize !== measured) return;
       terminalSize = '';
       app.alert(error);

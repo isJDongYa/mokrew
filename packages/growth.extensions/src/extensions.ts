@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import { decodeJson } from '@mokrew/contracts/json-values';
 import { scopedEnvironment } from './scoped-environment.js';
@@ -52,7 +53,7 @@ function external(pack: GrowthPackage): External {
     if (!names.has(name)) throw new Error(id + ' 引用了未声明的操作 ' + name);
     return name;
   }
-  const tools = (Array.isArray(raw.toolDefinitions) ? raw.toolDefinitions : []).map(item => {
+  const tools = (isList(raw.toolDefinitions) ? raw.toolDefinitions : []).map(item => {
     const specification = record(item);
     const name = id.replace(/[.-]/g, '_') + '_' + identifier(specification.name, '工具名').replace(/[.-]/g, '_');
     if (name.length > 64) throw new Error('扩展工具名过长 ' + name);
@@ -60,7 +61,7 @@ function external(pack: GrowthPackage): External {
     return { name, operation: operation(specification.operation), description: string(specification.description, '工具说明'),
       readOnly: specification.readOnly === true, parameters };
   });
-  const views = (Array.isArray(raw.viewDefinitions) ? raw.viewDefinitions : []).map(item => {
+  const views = (isList(raw.viewDefinitions) ? raw.viewDefinitions : []).map(item => {
     const specification = record(item);
     const module = typeof specification.module === 'string' ? specification.module : undefined;
     if (module && (pack.isolation !== 'local' || !declared.children?.some(child => child.declaration.browser?.clientOnly &&
@@ -97,7 +98,7 @@ class ExtensionProcess {
   connection(): Promise<void> {
     try { this.lifetime.signal.throwIfAborted() } catch (error) { return Promise.reject(error) }
     if (this.connected) return this.connected;
-    const opening = this.start().catch(error => {
+    const opening = this.start().catch((error: unknown) => {
       if (this.connected === opening) this.connected = undefined;
       throw error;
     });

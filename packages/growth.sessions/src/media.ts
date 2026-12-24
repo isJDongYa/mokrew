@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import { fileKind } from '@mokrew/contracts/file-format';
 import { errorText, optionalString, selectedModel, string } from '@mokrew/contracts/schema';
@@ -98,7 +99,7 @@ export function installGenerationTools(owner: Sessions, models: Pick<Models, 'pr
       const prompt = string(args.prompt, '生成内容');
       const scope = owner.toolkit.scope(context);
       const inputs: ImagePart[] = [];
-      if (Array.isArray(args.images) && args.images.length) {
+      if (isList(args.images) && args.images.length) {
         if (!image || target.model.media?.imageApi === 'images' || (target.model.media?.imageInput ?? target.model.vision) === false) {
           throw new Error('当前生成接口不支持参考图');
         }

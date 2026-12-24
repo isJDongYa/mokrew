@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { record } from './values.js';
 import { app,BrowserWindow,Menu,type MenuItemConstructorOptions } from 'electron';
 
@@ -32,13 +33,13 @@ export function installPresentationMenu(installCli:()=>Promise<void>) {
     const menuData: unknown = JSON.parse(payload);
     if (!record(menuData)) throw new Error('Invalid presentation commands');
     const {token,items} = menuData;
-    if(typeof token!=='string'||token.length>100||!Array.isArray(items))throw new Error('Invalid presentation commands');
+    if(typeof token!=='string'||token.length>100||!isList(items))throw new Error('Invalid presentation commands');
     let n=0;
     const compile=(spec:unknown,depth=0):Item=>{
       if(!record(spec)||depth>3||++n>340)throw new Error('Invalid menu entry');
       const {label,id,enabled,checked,children,radio,shortcut}=spec;
       if(typeof label!=='string'||label.length>512)throw new Error('Invalid presentation label');
-      if(Array.isArray(children))return {label,submenu:children.map(child=>compile(child,depth+1))};
+      if(isList(children))return {label,submenu:children.map(child=>compile(child,depth+1))};
       if(typeof id!=='string'||id.length>160)throw new Error('Invalid command identifier');
       const item:Item={label,enabled:enabled!==false,click:()=>{
         if(!owner.isDestroyed() && owner.isFocused() && snapshots.get(owner)?.token===token){

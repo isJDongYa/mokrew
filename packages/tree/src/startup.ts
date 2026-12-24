@@ -162,7 +162,7 @@ export class RunningTree {
     return this.readiness ??= this.entry.recover().then(() => {
       if (this.closing) throw new Error('运行端正在退出');
       this.catalogue.confirm();
-    }).catch(error => {
+    }).catch((error: unknown) => {
       if (!this.catalogue.pending) throw error;
       this.catalogue.reject(String(error));
       throw new RejectedComposition(error, this.close());

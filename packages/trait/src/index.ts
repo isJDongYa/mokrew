@@ -138,7 +138,7 @@ export function declarationCheck(declaration: Declaration): void {
   if (!/^[a-z][a-z\d.-]+$/u.test(id) || !/^\d+\.\d+\.\d+$/u.test(version) || typeof entry !== 'string' || !entry) {
     throw new Error('Growth 或 Sand 声明无效 ' + id);
   }
-  if (declaration.activation && (!Array.isArray(declaration.activation) || !declaration.activation.length
+  if (declaration.activation && (!list(declaration.activation) || !declaration.activation.length
     || declaration.activation.some(mode => !['startup', 'dynamic'].includes(mode)))) throw new Error('无效的 Growth 装配方式 ' + id);
   if (declaration.imports && (!list(declaration.imports) || declaration.imports.some(rule =>
     (rule.namespace !== '*' && !/^[a-z][a-z\d.-]*\.$/u.test(rule.namespace)) || !['local', 'process', 'peer'].includes(rule.isolation)))) {

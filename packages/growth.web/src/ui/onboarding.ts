@@ -235,7 +235,7 @@ export async function showOnboarding(app: Workbench, state: Snapshot, preview: (
       case 'account': dispose = app.account.mount(page, true).dispose; break;
       case 'model':
         void setupModel(page).then(save => { if (page.isConnected) saveModel = save })
-          .catch(reason => { if (page.isConnected) report(reason) });
+          .catch((reason: unknown) => { if (page.isConnected) report(reason) });
         break;
       case 'workspace': workspace(page); break;
     }

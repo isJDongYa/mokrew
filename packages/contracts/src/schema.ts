@@ -1,3 +1,4 @@
+import { isList } from './field-values.js';
 import type { DocumentEntry } from '@mokrew/growth.documents/documents';
 import type { ConversationReference } from './references.js';
 
@@ -578,7 +579,7 @@ export function optionalString(value: unknown, caption: string): string | undefi
 }
 export function strings(value: unknown, caption: string): string[] {
   if (value === undefined) return [];
-  if (!Array.isArray(value)) throw new Error(`${caption}必须是列表`);
+  if (!isList(value)) throw new Error(`${caption}必须是列表`);
   return value.map(entry => string(entry, caption));
 }
 export function errorText(error: unknown): string {

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { hasOoxmlZipSignature } from './opc/opc/package.js';
 import { verifyOfficeCompilation } from './opc/ooxml/publication.js';
 import { documentTarget } from '@mokrew/contracts/document-review';
@@ -199,7 +200,7 @@ export class NativeFormat<Session extends NativeSession = NativeSession> impleme
       const grant=request.access as DocumentReadAccess | undefined;
       const query=request.query as DocumentFields | undefined;
       if (!this.driver.scopedReads || request.protocol!==scopedReadProtocol || !grant ||
-          typeof grant.id!=='string' || !grant.id.trim() || !Array.isArray(grant.scopes) ||
+          typeof grant.id!=='string' || !grant.id.trim() || !isList(grant.scopes) ||
           !grant.scopes.length || grant.scopes.some(s=>typeof s!=='string' || !s.trim()) ||
           typeof request.nonce!=='string' || !request.nonce || !query ||
           !(query.view==='document-compatibility' || query.view===(this.format==='docx'?'word':this.format)+'-agent-ast') ||

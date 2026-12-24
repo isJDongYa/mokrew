@@ -354,7 +354,7 @@ export class Workbench {
     catch (error) { console.warn('Cannot store window preferences', error) }
     for (const [owner, editor] of Object.entries(editors)) {
       const scope = this.recordScope(owner);
-      void this.persist('editors', owner, scope, editor).catch(error => this.report(error));
+      void this.persist('editors', owner, scope, editor).catch((error: unknown) => this.report(error));
     }
   }
   private recordScope(owner: string): { workspace?: string; session?: string } {
@@ -393,7 +393,7 @@ export class Workbench {
     if (!key || this.savedLocation(owner, tool) === location) return;
     const value = { ...this.locations.get(key), [tool]: location };
     this.locations.set(key, value);
-    void this.persist('tools', key, this.recordScope(key), value).catch(error => this.report(error));
+    void this.persist('tools', key, this.recordScope(key), value).catch((error: unknown) => this.report(error));
   }
   private report(error: unknown): void { this.act(() => { throw error }); }
   get selectedSession(): string | undefined { return this.content.session }
@@ -441,7 +441,7 @@ export class Workbench {
     if (value) this.editors.set(key, value);
     else this.editors.delete(key);
     const saved = this.persist('editor', key, scope, value && editorStateForStorage(value));
-    void saved.catch(error => this.report(error));
+    void saved.catch((error: unknown) => this.report(error));
     return saved;
   }
   takeEditorLocation(key: string): EditorLocation | undefined {
@@ -550,7 +550,7 @@ export class Workbench {
     this.pendingDrafts.set(id, window.setTimeout(() => this.savePendingDraft(id), 120));
   }
   savePendingDraft(id: string): void {
-    if (this.pendingDrafts.has(id)) void this.flushDraft(id).catch(error => this.report(error));
+    if (this.pendingDrafts.has(id)) void this.flushDraft(id).catch((error: unknown) => this.report(error));
   }
   flushDraft(id: string, value = this.draft(id).value, guard = !!value.queueEdit): Promise<WorkbenchRecord | null> {
     clearTimeout(this.pendingDrafts.get(id));
@@ -670,7 +670,7 @@ export class Workbench {
     notice.textContent = '';
   }
   act(run: () => void | Promise<unknown>): void {
-    void Promise.resolve().then(run).catch(error => this.alert(error));
+    void Promise.resolve().then(run).catch((error: unknown) => this.alert(error));
   }
 
   private connectLocalFileOpening(): void {
@@ -685,7 +685,7 @@ export class Workbench {
           catch (error) { this.alert(error) }
           await completeLocalFile(path);
         }
-      }).catch(error => this.alert(error));
+      }).catch((error: unknown) => this.alert(error));
     });
     const fileDrop = (event: DragEvent) => this.desktopLocal && !event.defaultPrevented
       && event.dataTransfer?.types.includes('Files');
@@ -1972,7 +1972,7 @@ export class Workbench {
     const binding=JSON.stringify([active,tabs]);
     if(this.wordBinding===binding||!this.wordBinding&&!tabs.length)return;
     this.wordBinding=binding;
-    void window.mokrew.wordWorkspace('bind',{active,tabs}).catch(error=>this.report(error));
+    void window.mokrew.wordWorkspace('bind',{active,tabs}).catch((error: unknown)=>this.report(error));
   }
   private closeWordWindow(){
     this.act(async()=>{
@@ -2833,7 +2833,7 @@ export class Workbench {
 
 const standalone = new URLSearchParams(location.search).get('terminal');
 if (standalone) {
-  void showTerminalWindow(standalone).catch(error => { notice.textContent = errorText(error) });
+  void showTerminalWindow(standalone).catch((error: unknown) => { notice.textContent = errorText(error) });
 } else {
   const workbench = new Workbench();
   window.flushMokrewWorkbench = () => workbench.flushWorkbench();

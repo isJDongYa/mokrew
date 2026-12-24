@@ -58,7 +58,7 @@ export function skillPanel(app: Workbench, host: HTMLElement, beforeOpen?: () =>
           populate(entries);
           observeBranches();
         } else children.append(element('div', 'skill-files-message muted', app.tr('pickerEmpty')));
-      }).catch(error => {
+      }).catch((error: unknown) => {
         if (!signal.aborted) children.replaceChildren(element('div', 'skill-files-message danger',
           error instanceof Error ? error.message : String(error)));
       }).finally(() => { pending = false });

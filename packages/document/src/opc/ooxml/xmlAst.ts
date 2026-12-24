@@ -237,6 +237,10 @@ function xmlAttribute(value: unknown): value is OoxmlXmlAttribute {
         && typeof qualifiedName === 'string' && typeof prefix === 'string';
 }
 
+function editableAttributes(value: unknown): value is OoxmlXmlAttribute[] {
+    return isList(value) && value.every(xmlAttribute);
+}
+
 export function getOoxmlAttribute(element: OoxmlElementSource | undefined, namespaceUri: string | undefined, localName: string): string | undefined {
     for (const attribute of element?.attributes ?? []) {
         if (xmlAttribute(attribute) && attribute.name.localName === localName
@@ -247,7 +251,7 @@ export function getOoxmlAttribute(element: OoxmlElementSource | undefined, names
 
 export function setOoxmlAttribute(element: OoxmlElementSource, name: OoxmlQualifiedName, value: string | undefined): void {
     const attributes = element.attributes;
-    if (!isList(attributes) || !attributes.every(xmlAttribute)) throw new TypeError('Invalid XML attributes');
+    if (!editableAttributes(attributes)) throw new TypeError('Invalid XML attributes');
     const index = attributes.findIndex(attribute => attribute.name.namespaceUri === name.namespaceUri && attribute.name.localName === name.localName);
     const current = attributes[index];
     if (value === undefined) {

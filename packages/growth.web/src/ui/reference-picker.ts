@@ -71,5 +71,5 @@ export function openSkillReferencePicker(app: Workbench, anchor: HTMLElement, se
     if (loading.signal.aborted) return;
     skills = result;
     render();
-  }).catch(error => { if (!loading.signal.aborted) app.alert(error) });
+  }).catch((error: unknown) => { if (!loading.signal.aborted) app.alert(error) });
 }

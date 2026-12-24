@@ -56,7 +56,7 @@ export class DesktopBrowser implements BrowserHost {
           // Chromium needs a composited frame before it can hit-test a page opened in the background.
           inputSurface ??= contents.debugger.sendCommand('Page.captureScreenshot', {
             format: 'png', fromSurface: true, clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 },
-          }).catch(error => { inputSurface = undefined; throw error });
+          }).catch((error: unknown) => { inputSurface = undefined; throw error });
           await inputSurface;
         }
         const reply: unknown = await contents.debugger.sendCommand(method, params);

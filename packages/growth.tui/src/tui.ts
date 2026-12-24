@@ -300,7 +300,7 @@ class Tui {
   private syncDrafts(): void {
     for (const write of this.unsynced.values()) {
       if (this.draftWrites.has(write.slot) || this.pendingDrafts.has(write.slot)) continue;
-      void this.writeDraft(write).catch(error => this.draftError(error));
+      void this.writeDraft(write).catch((error: unknown) => this.draftError(error));
     }
   }
   private draftError(error: unknown): void {
@@ -320,7 +320,7 @@ class Tui {
     clearTimeout(this.pendingDrafts.get(slot)?.timer);
     const timer = setTimeout(() => {
       this.pendingDrafts.delete(slot);
-      void this.writeDraft(write).catch(error => this.draftError(error));
+      void this.writeDraft(write).catch((error: unknown) => this.draftError(error));
     }, 300);
     this.pendingDrafts.set(slot, { timer, write });
   }
@@ -343,7 +343,7 @@ class Tui {
       }
       return saved;
     };
-    const task = (previous ? previous.then(persist, persist) : Promise.resolve().then(persist)).catch(error => {
+    const task = (previous ? previous.then(persist, persist) : Promise.resolve().then(persist)).catch((error: unknown) => {
       this.retainDraft(write);
       throw error;
     });

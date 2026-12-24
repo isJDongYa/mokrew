@@ -13,28 +13,29 @@ export function showToolInput(host: SettingsHost & { showText(title: string, lin
     if (request.kind === 'url') return resolve('accept');
     const schema = obj(request.schema);
     const fields: Field[] = [];
-    const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+    const required = new Set(isList(schema.required) ? schema.required : []);
     const properties = Object.entries(obj(schema.properties));
     if (!properties.length) return resolve('accept', {});
     for (const [id, value] of properties) {
       const field = obj(value);
-      const choices = Array.isArray(field.enum) ? field.enum : field.type === 'boolean' ? [true, false] : undefined;
+      const choices = isList(field.enum) ? field.enum : field.type === 'boolean' ? [true, false] : undefined;
       fields.push({ id, label: String(field.title ?? id) + (required.has(id) ? ' *' : '') + (field.type === 'array' ? ' (JSON)' : ''),
-        value: field.default === undefined ? '' : Array.isArray(field.default) ? JSON.stringify(field.default) : String(field.default),
+        value: field.default === undefined ? '' : isList(field.default) ? JSON.stringify(field.default) : String(field.default),
         options: choices?.map(option => ({ value: String(option), label: String(option) })) });
     }
     host.form({ title, fields, save: values => {
-      const content = Object.fromEntries(properties.flatMap(([key, value]) => {
+      const content = Object.fromEntries(properties.flatMap<[string, string | number | boolean | unknown[]]>(([key, value]) => {
         const raw = values[key] ?? '';
         if (!raw && !required.has(key)) return [];
         const type = obj(value).type;
         if (!raw && type !== 'string') throw new Error((zh ? '请填写 ' : 'Required field ') + key);
         if (type!=='integer' && type!=='number' && type!=='array' && type!=='boolean')return [[key,raw]];
         const candidate:unknown=JSON.parse(raw);
-        if(type==='array'? !isList(candidate) : type==='boolean'?typeof candidate!=='boolean'
-          : !finite(candidate)||type==='integer'&&!Number.isInteger(candidate))
-          throw new Error((zh?'输入类型无效 ':'Invalid input type ')+key);
-        return [[key,candidate]];
+        if (type === 'array' && isList(candidate) || type === 'boolean' && typeof candidate === 'boolean'
+          || (type === 'number' || type === 'integer') && finite(candidate) && (type !== 'integer' || Number.isInteger(candidate))) {
+          return [[key,candidate]];
+        }
+        throw new Error((zh?'输入类型无效 ':'Invalid input type ')+key);
       }));
       return resolve('accept', content);
     } });

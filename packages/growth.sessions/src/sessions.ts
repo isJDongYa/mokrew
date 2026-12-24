@@ -833,7 +833,7 @@ export class Sessions {
         ? 'The model returned no usable title.' : '模型未返回可用标题。');
       if (name === fallback) return;
       this.store.write(next => { next.sessions.find(item => item.id === id)!.name = name });
-    }).catch(error => {
+    }).catch((error: unknown) => {
       if (this.closing || controller.signal.aborted) return;
       const session = currentTitle();
       if (!session) return;
@@ -1170,7 +1170,7 @@ export class Sessions {
     const controller = new AbortController();
     const done = Promise.resolve()
       .then(() => this.run(id, controller.signal))
-      .catch(error => {
+      .catch((error: unknown) => {
         if (this.closing) return;
         const session = this.store.read().sessions.find(entry => entry.id === id);
         const turn = session ? current(session) : undefined;
@@ -1447,7 +1447,7 @@ export class Sessions {
           for (const item of toolsIn(turn)) if (pendingTerminalId(item) === runId) item.completion = bounded;
         }
       });
-    }).catch(error => {
+    }).catch((error: unknown) => {
       if (!this.closing) this.diagnostics.publish({ scope: { sessionId, turnId }, level: 'error',
         code: 'tool.completion', message: diagnosticMessage(error) });
     });

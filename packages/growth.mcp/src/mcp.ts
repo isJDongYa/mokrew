@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import { randomUUID } from 'node:crypto';
 import { ProtocolError, SdkErrorCode, SdkHttpError, type ElicitResult } from '@modelcontextprotocol/client';
@@ -190,7 +191,7 @@ export class Mcp {
   }
 
   configurations(value: unknown): McpServer[] {
-    if (!Array.isArray(value)) throw new Error('MCP 设置需要服务数组');
+    if (!isList(value)) throw new Error('MCP 设置需要服务数组');
     const seen = new Set<string>();
     return value.map(item => {
       const data = record(item, 'MCP 设置');
@@ -242,7 +243,7 @@ export class Mcp {
 
   private redactValue(config: McpServer, value: unknown): unknown {
     if (typeof value === 'string') return this.redact(config, value);
-    if (Array.isArray(value)) return value.map(item => this.redactValue(config, item));
+    if (isList(value)) return value.map(item => this.redactValue(config, item));
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value)
       .map(([key, item]) => [this.redact(config, key), this.redactValue(config, item)]));
     return value;
@@ -344,7 +345,7 @@ export class Mcp {
     if (!force && active.valid && active.expires > Date.now() && active.status === 'ready') return active;
     if (!force && active.retryAt > Date.now()) throw new Error(active.error ?? 'MCP 服务暂时不可连接');
     if (!active.connection) { active.status = 'connecting'; this.emit() }
-    active.job = this.refresh(active).catch(async error => {
+    active.job = this.refresh(active).catch(async (error: unknown) => {
       this.failed(active, error);
       const connection = active.connection;
       active.connection = undefined;

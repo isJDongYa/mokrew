@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { pdfReadSelectorSchema } from '@mokrew/contracts/document-tools';
 import { createHmac, randomBytes } from 'node:crypto';
 import { record } from '@mokrew/contracts/schema';
@@ -36,7 +37,7 @@ export async function readPdfSnapshot(source:Source, actor:string, input:Fields,
   // A tool may request a point hit, never the full page snapshot the local
   // reference resolver uses to bind a text range across pages.
   if (selector.scope==='selection' && (
-      !Number.isSafeInteger(selector.page) || !Array.isArray(selector.point) || selector.point.length!==2
+      !Number.isSafeInteger(selector.page) || !isList(selector.point) || selector.point.length!==2
       || !selector.point.every(Number.isFinite) || !['read','text','annotate','fill','design'].includes(String(selector.intent))
       || Object.keys(selector).some(key=>!['scope','page','point','intent','space','maxBytes','timeoutMs'].includes(key))))
     throw new Error('PDF 点选查询需要单个页码、有效的点坐标和点选意图。');

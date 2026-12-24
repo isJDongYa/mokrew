@@ -190,7 +190,7 @@ export function openOfficeFileVersions(app: Workbench, scope: Fields, source: So
       }, 'git-compare'));
     }
     if (actions.childElementCount) body.append(actions);
-  }).catch(error => {
+  }).catch((error: unknown) => {
     if (!active.aborted) status.textContent = error instanceof Error ? error.message : String(error);
   });
   return dialog;

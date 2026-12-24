@@ -8,8 +8,9 @@ type Job = ShellLaunch & {
   cwd: string; id: string; marker: string; source: string; inherit: boolean;
 };
 function isJob(value: unknown): value is Job {
+  const isList = (item: unknown): item is readonly unknown[] => Array.isArray(item);
   const fields = (item: unknown): item is Record<string, unknown> => !!item && typeof item === 'object' && !Array.isArray(item);
-  return fields(value) && typeof value.path === 'string' && Array.isArray(value.args) && value.args.every(arg => typeof arg === 'string')
+  return fields(value) && typeof value.path === 'string' && isList(value.args) && value.args.every(arg => typeof arg === 'string')
     && fields(value.env) && Object.values(value.env).every(item => typeof item === 'string')
     && (value.windowsVerbatimArguments === undefined || typeof value.windowsVerbatimArguments === 'boolean')
     && [value.cwd, value.id, value.marker, value.source].every(item => typeof item === 'string') && typeof value.inherit === 'boolean';

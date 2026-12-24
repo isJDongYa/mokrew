@@ -1,5 +1,5 @@
 import type { ChartCanvas } from './slide-chart-scene.js';
-import { numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { paintPptxChartFamily } from './pptx-chart-families.js';
 import { paintPptxChart } from './pptx-chart-rendering.js';
@@ -11,7 +11,7 @@ import type { ChartBox, ChartRegion, ChartScene } from './slide-chart-scene.js';
 
 const standardColors = ['#4279b5', '#d27645', '#408370', '#8a63a1', '#b79c46', '#6890a1'];
 const dataPoints = (value: unknown): unknown[] => {
-  if (Array.isArray(value)) return value.map(point => typeof point === 'object' ? object(point).value ?? object(point).text : point);
+  if (isList(value)) return value.map(point => typeof point === 'object' ? object(point).value ?? object(point).text : point);
   const data = object(value);
   return dataPoints(data.values ?? data.points ?? []);
 };
@@ -47,10 +47,10 @@ export function paintOfficeChart(context: ChartCanvas, chart: Fields, theme: Fie
       || solidColor(theme['accent'+(i % 6+1)]) || defaults[i % defaults.length]!) : defaults;
   const blank = stringValue(chart.displayBlanksAs);
   const hiddenSeries = appearance.hiddenSeries ?? object(chart.seriesFilter).hiddenSeries;
-  const hidden = new Set(Array.isArray(hiddenSeries) ? hiddenSeries : []);
+  const hidden = new Set(isList(hiddenSeries) ? hiddenSeries : []);
   const preserveGaps = (chart.format === 'classic' || chart.plotOptions !== undefined) && (blank === 'gap' || blank === 'span');
   const series = source.map((item,index) => {
-    const raw = dataPoints(Array.isArray(item.yValues) && item.yValues.length ? item.yValues : item.values);
+    const raw = dataPoints(isList(item.yValues) && item.yValues.length ? item.yValues : item.values);
     // Empty slots and numerical zero coincide on some plots, never in
     // the source grid or data table. Keep native slots for point identity.
     const blanks = new Set(preserveGaps || appearance.plot
@@ -63,7 +63,7 @@ export function paintOfficeChart(context: ChartCanvas, chart: Fields, theme: Fie
       labels: dataPoints(item.categories ?? item.categoryValues ?? item.xValues).map(value => String(value ?? '')),
       mode: stringValue(item.mode),
       trendlines: readChartTrendlines(item.trendlines),
-      axisIds: Array.isArray(item.axisIds) ? item.axisIds : [],
+      axisIds: isList(item.axisIds) ? item.axisIds : [],
       errors: records(item.errorBars),
       dataLabels: object(item.dataLabels),
       coordinates: dataPoints(item.xValues ?? item.categories ?? item.categoryValues),
@@ -338,7 +338,7 @@ function horizontalBars(context: ChartCanvas, width: number, height: number, ser
     item.values.forEach((value, index) => {
       const box = { x: Math.min(x(0), x(value)), y: top + band * (index + .5) + (number - series.length / 2) * bar,
         width: Math.abs(x(value) - x(0)), height: bar };
-      const indices: readonly unknown[] | undefined = Array.isArray(model?.indices) ? model.indices : undefined;
+      const indices: readonly unknown[] | undefined = isList(model?.indices) ? model.indices : undefined;
       const original = indices?.[index];
       const pointIndex = typeof original === "number" ? original : index;
       context.fillStyle = solidColor(object(model?.pointColors)[pointIndex] ?? object(model?.pointPaints)[pointIndex]) || base;

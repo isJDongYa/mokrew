@@ -165,7 +165,7 @@ export class SshRuntime implements RuntimeRelay {
   readonly ready: Promise<void>;
 
   constructor(readonly host: string) {
-    this.ready = this.open().catch(error => {
+    this.ready = this.open().catch((error: unknown) => {
       this.close(errorText(error));
       throw error;
     });
@@ -225,7 +225,7 @@ export class SshRuntime implements RuntimeRelay {
         '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=2',
         '--', this.host, 'mokrew --ssh-runtime',
       ], { windowsHide: true, env: { ...process.env, ...askpass.env }, stdio: ['pipe', 'pipe', 'pipe'] });
-      child.stderr.setEncoding('utf8').on('data', chunk => { details = (details + chunk).slice(-4096) });
+      child.stderr.setEncoding('utf8').on('data', (chunk: string) => { details = (details + chunk).slice(-4096) });
       child.stdin.on('error', error => this.close(errorText(error)));
       child.once('error', error => this.close(
         'code' in error && error.code === 'ENOENT' ? '当前环境缺少 SSH 客户端，远程连接不可用' : errorText(error),
@@ -242,7 +242,7 @@ export class SshRuntime implements RuntimeRelay {
       const session = this.session = connect('http://mokrew', {
         createConnection: () => transport,
       });
-      session.on('error', error => this.close('SSH 连接中断 · ' + errorText(error)));
+      session.on('error', (error: Error) => this.close('SSH 连接中断 · ' + errorText(error)));
       session.once('close', () => this.close('SSH 连接已断开'));
       const response = await this.request('cli', 'POST', '/api/action', JSON.stringify({ action: 'runtime.status' }), signal);
       const chunks: Buffer[] = [];
@@ -264,7 +264,7 @@ export class SshRuntime implements RuntimeRelay {
       const response = new PassThrough();
       response.on('error', reject);
       response.once('close', () => { if (!stream.closed) stream.close() });
-      stream.on('error', error => response.destroy(error));
+      stream.on('error', (error: Error) => response.destroy(error));
       stream.once('close', () => {
         if (!stream.readableEnded) response.destroy(sshUnavailable(this.error ?? '远端运行端连接已关闭'));
       });

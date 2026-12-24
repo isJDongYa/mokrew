@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import {basename,extname} from 'node:path';
 import {record} from '@mokrew/contracts/schema';
 import {readWorkbookAst} from './xlsx-read.js';
@@ -14,7 +15,7 @@ export async function readRecipientWorksheet(source:Workbook, request:Fields, pr
     let cursor:unknown;
     do {
       const page=await read({...selector,limit:100,cursor});
-      if(!Array.isArray(page.items))throw new Error('无法读取工作表。');
+      if(!isList(page.items))throw new Error('无法读取工作表。');
       for(const item of page.items)yield record(item);
       cursor=page.nextCursor;
     }while(cursor);

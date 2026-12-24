@@ -1,3 +1,4 @@
+import { isList } from './field-values.js';
 import { createHash } from 'node:crypto';
 
 type Fields = Record<string,unknown>;
@@ -44,11 +45,11 @@ export function resolveDocxReferences(command:Fields, key:string):Fields {
     return operation;
   };
   const op = resolve(command);
-  if (op.kind === 'document.batch' && Array.isArray(op.commands)) return {
+  if (op.kind === 'document.batch' && isList(op.commands)) return {
     ...op, commands:op.commands.map((part: unknown) => fields(part) && part.kind !== 'document.batch'
       ? resolveDocxReferences(part,key) : part),
   };
-  if (op.kind === 'word.replaceFoundRanges' && Array.isArray(op.ranges))
+  if (op.kind === 'word.replaceFoundRanges' && isList(op.ranges))
     return {...op, ranges:op.ranges.map((range: unknown) => fields(range) ? resolve(range) : range)};
   return op;
 }

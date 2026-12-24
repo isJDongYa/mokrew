@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { browserSearchEngine, browserSearchEngines } from '@mokrew/contracts/browser-search';
 import { settings, toolkit } from '@mokrew/contracts/domain';
 import { net } from '@mokrew/contracts/environment-traits';
@@ -88,7 +89,7 @@ export function start(wiring: Wiring) {
     url: text, urls: { type: 'array', items: text, minItems: 1, maxItems: 6 },
   }, [], (args, context) => {
     const values = args.urls ?? (args.url === undefined ? [] : [args.url]);
-    if (!Array.isArray(values) || values.length < 1 || values.length > 6 || (args.url !== undefined && args.urls !== undefined)) {
+    if (!isList(values) || values.length < 1 || values.length > 6 || (args.url !== undefined && args.urls !== undefined)) {
       throw new Error('请提供 url 或一到六个 urls');
     }
     const urls = [...new Set(values.map(value => webUrl(string(value, '网址')).href))];

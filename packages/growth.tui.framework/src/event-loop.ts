@@ -184,7 +184,7 @@ export class FrameScheduler {
       const result = this.options.render();
       if (isPromiseLike(result)) {
         void result
-          .catch((error) => this.options.onError?.(error))
+          .catch((error: unknown) => this.options.onError?.(error))
           .finally(() => {
             this.rendering = false;
             if (this.dirty) this.schedule();
@@ -512,7 +512,7 @@ export class RuntimeLoop<S, E extends AppEvent = AppEvent> {
         this.syncMetricCounts();
         this.dispatchResolvedEvents(result, { priority: effect.priority ?? 'background' });
       })
-      .catch((error) => {
+      .catch((error: unknown) => {
         if (signal.cancelled) {
           return;
         }
@@ -616,7 +616,7 @@ export class RuntimeLoop<S, E extends AppEvent = AppEvent> {
     if (!effects) {
       return;
     }
-    const list = Array.isArray(effects) ? effects : [effects];
+    const list = 'kind' in effects ? [effects] : effects;
     for (const effect of list) {
       this.applyEffect(effect);
     }

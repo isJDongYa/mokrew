@@ -40,7 +40,7 @@ export async function chromeNative(args: string[]): Promise<number> {
           await active.call('browser.extension.reply', { id: owner, message }, signal);
         }
       }
-    })().catch(error => {
+    })().catch((error: unknown) => {
       if (!signal.aborted) process.stderr.write(String(error) + '\n');
     }).finally(stop);
     while (!signal.aborted) {

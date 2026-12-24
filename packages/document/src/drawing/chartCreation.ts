@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '../opc/ooxml/types.js';
 import { ooxmlElement, ooxmlName, serializeOoxmlXml } from '../opc/ooxml/xmlAst.js';
 import { createChartWorkbook, officeChartSeriesReferences } from './chartWorkbookCreation.js';
@@ -155,11 +156,11 @@ function axis(c: string, kind: string, id: string, cross: string, position: stri
 }
 
 export function validateOfficeChartSeries(value: readonly OfficeChartSeriesData[]): OfficeChartSeriesData[] {
-  if (!Array.isArray(value) || value.length === 0) throw new TypeError('Office chart series must be a non-empty array');
+  if (!isList(value) || value.length === 0) throw new TypeError('Office chart series must be a non-empty array');
   return value.map((item: OfficeChartSeriesData, index) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new TypeError(`Office chart series ${index} must be an object`);
     const name = requiredString(item.name, `series[${index}].name`);
-    if (!Array.isArray(item.categories) || !Array.isArray(item.values) || item.categories.length !== item.values.length || item.values.length === 0) {
+    if (!isList(item.categories) || !isList(item.values) || item.categories.length !== item.values.length || item.values.length === 0) {
       throw new TypeError(`Office chart series ${index} categories and values must be non-empty arrays of equal length`);
     }
     const categories = item.categories.map((entry, valueIndex) => requiredString(entry, `series[${index}].categories[${valueIndex}]`));

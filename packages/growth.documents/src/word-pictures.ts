@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import {basename,dirname,extname} from 'node:path';
 import {saveNewWordFiles} from './word-output-files.js';
 import type { DocumentFiles } from './storage/index.js';
@@ -35,8 +36,8 @@ export async function saveWordPictures(files:DocumentFiles,target:string,request
   verify();
   const directory=request.directory===true,items=request.pictures;
   const pages=request.copy==='word-page-images';
-  if(pages&&(!directory||!Array.isArray(items)||items.length>40))throw new Error('请选择输出目录和最多 40 个输出页面。');
-  if(!Array.isArray(items)||!items.length||!directory&&items.length!==1)throw new Error('请选择要导出的图片。');
+  if(pages&&(!directory||!isList(items)||items.length>40))throw new Error('请选择输出目录和最多 40 个输出页面。');
+  if(!isList(items)||!items.length||!directory&&items.length!==1)throw new Error('请选择要导出的图片。');
   const folder=directory?target:dirname(target);
   const resources=new Map<string,Resource>();
   const outputs:{name:string;bytes:Buffer}[]=[];

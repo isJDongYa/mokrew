@@ -744,7 +744,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
         return details;
       }));
       if (!entries.length) list.textContent = app.tr('none');
-    }).catch(error => { if (!controller.signal.aborted) list.textContent = errorText(error) });
+    }).catch((error: unknown) => { if (!controller.signal.aborted) list.textContent = errorText(error) });
   }
   return { root, show, update: updatePage, dispose: () => {
     narrowSettings.removeEventListener('change', syncOrientation);

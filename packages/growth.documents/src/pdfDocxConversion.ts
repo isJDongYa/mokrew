@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { isBox, isMatrix } from '@mokrew/contracts/pdf-values';
 import {randomUUID} from 'node:crypto';
 import type {DocumentEngine,OpenDocument} from '@mokrew/contracts/document-engine';
@@ -23,7 +24,7 @@ function styledRuns({block,spans}:Source) {
     const span=spans.get(key(part));
     const family=str(span?.fontName).replace(/^[A-Z]{6}\+/u,'');
     const style=obj(part.style);
-    const color=Array.isArray(style.color)&&style.color.length===3?'#'+style.color.map(c=>
+    const color=isList(style.color)&&style.color.length===3?'#'+style.color.map(c=>
       Math.round(Math.max(0,Math.min(1,num(c)))*255).toString(16).padStart(2,'0')).join(''):undefined;
     const size=num(style.fontSize);
     const start=index===0?0:num(part.groupStart);

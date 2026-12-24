@@ -1,3 +1,4 @@
+import { strings } from '@mokrew/contracts/field-values';
 import type { ProcessEnvironment } from '@mokrew/contracts/environment';
 import { fileURLToPath } from 'node:url';
 
@@ -68,7 +69,7 @@ export function imageRecognition(spawn: ProcessEnvironment['spawn'], exists: (pa
     },
     async recognize(bytes: Uint8Array, languages: unknown, region: Box, signal?: AbortSignal,
       wordGeometry = false, report?:(info:OcrDescriptor)=>void): Promise<OcrLine[]> {
-      if (!Array.isArray(languages) || languages.length > 4 || languages.some(language => typeof language !== 'string' || !/^[a-z]{2,3}(?:-[A-Za-z]{2,8})?$/u.test(language))) {
+      if (!strings(languages) || languages.length > 4 || languages.some(language => !/^[a-z]{2,3}(?:-[A-Za-z]{2,8})?$/u.test(language))) {
         throw new TypeError('Select valid OCR recognition languages');
       }
       const response = await run(['recognize', ...(wordGeometry ? ['--word-geometry'] : []), ...languages], bytes, signal);

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { ContextOptions, HistorySummary, ImagePart, MediaCapabilities, MediaInput, Input, ModelMessage, ModelReply, ModelSelection, PermissionMode, Session, ToolDescription, Turn } from '@mokrew/contracts/schema';
 import { defaultPromptId, sessionPermissionMode } from '@mokrew/contracts/schema';
 import { DiagnosticError, diagnosticMessage } from '@mokrew/contracts/diagnostics';
@@ -68,9 +69,9 @@ export class ContextBuilder {
         let continuation = sameModel(item.continuationModel ?? turn.model, select) ? item.continuation : undefined;
         if (refs?.length && continuation) {
           const text = refs.join('\n');
-          if (Array.isArray(continuation.geminiParts)) continuation = { ...continuation,
+          if (isList(continuation.geminiParts)) continuation = { ...continuation,
             geminiParts: [{ text }, ...continuation.geminiParts] };
-          else if (Array.isArray(continuation.responsesItems)) continuation = { ...continuation,
+          else if (isList(continuation.responsesItems)) continuation = { ...continuation,
             responsesItems: [{ role: 'assistant', content: text }, ...continuation.responsesItems] };
         }
         messages.push({

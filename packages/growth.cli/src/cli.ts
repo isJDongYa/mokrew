@@ -233,7 +233,7 @@ async function main(args: string[]): Promise<number> {
     const base = await connect(directory, 'cli', { scope });
     if (!base) throw unavailable();
     const target = runtimeUrl ? undefined : (await base.call('runtime.ssh.status', {}, controller.signal).then(readRuntimeConnection)
-      .catch(error => {
+      .catch((error: unknown) => {
         if (errorText(error) === '运行端不支持 SSH 连接管理') return undefined;
         throw error;
       }))?.target;

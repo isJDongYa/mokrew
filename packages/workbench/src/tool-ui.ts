@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { integer, obj, str } from '@mokrew/contracts/json-values';
 import type { ApprovalTarget, GoalCheck, ResultView, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
 import { answerText } from '@mokrew/contracts/questions';
@@ -183,7 +184,7 @@ export function describeTool(state: Snapshot | undefined, session: Session, tool
     const value = obj(result?.value ?? result?.summary);
     const name = state?.resources.find(resource => resource.id === input.resource)?.name || target;
     const count = typeof value.start === 'number' && typeof value.end === 'number' ? value.end - value.start : undefined;
-    const detail = Array.isArray(value.frames) ? '#' + value.frames.map(f => obj(f).ordinal).join(', ') :
+    const detail = isList(value.frames) ? '#' + value.frames.map(f => obj(f).ordinal).join(', ') :
       typeof value.duration === 'number' ? Number(value.duration.toFixed(4)) + ' s' : count ? '#' + (Number(value.start) + 1) + '–' + value.end : '';
     target = join(name, detail);
   }

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { finite, list, record } from './values.js';
 import { optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { bindWordMenu } from './word-menu.js';
@@ -35,7 +36,7 @@ const pendingFiles = new Set<string>();
 let notifyFiles: (() => void) | undefined;
 
 function enqueueFiles(values: unknown): boolean {
-  if (!Array.isArray(values) || closing) return false;
+  if (!isList(values) || closing) return false;
   const paths = values.filter((value): value is string =>
     typeof value === 'string' && isAbsolute(value) && !value.includes('\0'));
   for (const path of paths) pendingFiles.add(resolve(path));
@@ -683,7 +684,7 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
       child.once('closed', () => {
         if (localFileWindow === child) localFileWindow = undefined;
       });
-      void child.loadURL(url).catch(error => {
+      void child.loadURL(url).catch((error: unknown) => {
         if (!child.isDestroyed()) { child.destroy(); fileWindowError(error) }
       });
     }
@@ -722,7 +723,7 @@ if (app.requestSingleInstanceLock({ files: launchFiles })) {
     const paths = data && typeof data === 'object' && 'files' in data ? data.files : undefined;
     if (!enqueueFiles(paths) && window && !closing) reveal(window);
   });
-  void app.whenReady().then(() => launch(onboarding)).catch(error => {
+  void app.whenReady().then(() => launch(onboarding)).catch((error: unknown) => {
     if (app.commandLine.hasSwitch('headless')) process.stderr.write(errorText(error) + '\n');
     else dialog.showErrorBox('mokrew', errorText(error));
     return shutdown();

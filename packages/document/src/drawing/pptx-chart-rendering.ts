@@ -1,6 +1,6 @@
 import type { ChartCanvas } from './slide-chart-scene.js';
 import { chartConnections, chartStatistics, paintChartStatistics } from './pptx-chart-line-features.js';
-import { numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { addChartSeriesRegion, chartBoxIntersection, chartBoxUnion, chartManualPosition, chartTextAtLayout, chartTextBox } from './slide-chart-scene.js';
 import type { ChartBox, ChartElement, ChartRegion, ChartScene } from './slide-chart-scene.js';
@@ -332,7 +332,7 @@ export function paintPptxChart(
       const y = mapY(value);
       const zero = mapY(logarithmic ? min : Math.max(0,min));
       const x = mapX(index) + (linePlot ? 0 : (i - (series.length-1)/2) * barWidth);
-      const indices: readonly unknown[] | undefined = !item.blanks.size && Array.isArray(dominant?.indices) ? dominant.indices : undefined;
+      const indices: readonly unknown[] | undefined = !item.blanks.size && isList(dominant?.indices) ? dominant.indices : undefined;
       const original = indices?.[index];
       const pointIndex = typeof original === "number" ? original : index;
       const override = object(dominant?.pointColors)[pointIndex] ?? object(dominant?.pointPaints)[pointIndex]

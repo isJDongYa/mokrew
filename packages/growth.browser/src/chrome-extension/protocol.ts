@@ -33,6 +33,8 @@ export type Command =
   | { method: 'group.ungroup'; params: { tabIds: TabIds } };
 export type Request = { id: string } & Command;
 
+function list(value: unknown): value is readonly unknown[] { return Array.isArray(value) }
+
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -49,7 +51,7 @@ export function groupProperties(value: unknown): value is GroupProperties {
       || color === 'green' || color === 'pink' || color === 'purple' || color === 'cyan' || color === 'orange');
 }
 export function isPrompt(value: unknown): value is Prompt {
-  return record(value) && scope(value.kind) && typeof value.title === 'string' && Array.isArray(value.options)
+  return record(value) && scope(value.kind) && typeof value.title === 'string' && list(value.options)
     && value.options.every((row: unknown) => record(row) && id(row.id) && typeof row.label === 'string');
 }
 export function isDecision(value: unknown): value is Decision {
@@ -90,8 +92,8 @@ function isGroup(value: unknown): value is ExtensionGroup {
     && typeof value.color === 'string' && typeof value.collapsed === 'boolean';
 }
 function isInventory(value: unknown): value is ExtensionInventory {
-  return record(value) && Array.isArray(value.tabs) && value.tabs.every(isTab) && Array.isArray(value.windows)
-    && value.windows.every(isWindow) && Array.isArray(value.groups) && value.groups.every(isGroup);
+  return record(value) && list(value.tabs) && value.tabs.every(isTab) && list(value.windows)
+    && value.windows.every(isWindow) && list(value.groups) && value.groups.every(isGroup);
 }
 
 export function readResult(command: Command, value: unknown) {

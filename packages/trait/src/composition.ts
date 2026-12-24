@@ -67,9 +67,9 @@ export function composition(root: Declaration, limits = { depth: 32, count: 4096
       if (id.startsWith('./') && !names.has(id.slice(2))) throw new Error('未声明的局部 Growth ' + position);
       return localProvider(position, id);
     };
-    for (const list of [own.dependencies, own.optionalDependencies]) {
-      if (!Array.isArray(list) || list.some(id => !/^(?:[a-z][a-z\d.-]+|\.\/[a-z][a-z\d_-]*)$/u.test(id))
-        || new Set(list).size !== list.length) throw new Error('Growth 依赖声明无效 ' + position);
+    for (const ids of [own.dependencies, own.optionalDependencies]) {
+      if (!list(ids) || ids.some(id => !/^(?:[a-z][a-z\d.-]+|\.\/[a-z][a-z\d_-]*)$/u.test(id))
+        || new Set(ids).size !== ids.length) throw new Error('Growth 依赖声明无效 ' + position);
     }
     const declaration: Declaration = structuredClone({
       ...own, evidence: root.evidence ?? own.evidence,

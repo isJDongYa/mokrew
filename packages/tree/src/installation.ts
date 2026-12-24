@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { choice, flag, isObject, list, optional, shape, strings, text, valuesOf } from '@mokrew/contracts/response-checks';
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
@@ -142,7 +143,7 @@ export function installation(base = installDirectory) {
       moduleRoots.set(child.entry, directory);
     }
     const access = part.access ?? [];
-    if (!Array.isArray(access) || new Set(access).size !== access.length
+    if (!isList(access) || new Set(access).size !== access.length
       || access.some(role => !['storage', 'inspect', 'peers', 'extensions'].includes(role))
       || access.filter(role => role !== 'storage').length > 1
       || access.length && (kind !== 'growth' || declaration.id === release.root)) throw new Error('组件运行权限无效');

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import {randomUUID} from 'node:crypto';
 import type {DocumentEngine,DocumentFields,OpenDocument} from '@mokrew/contracts/document-engine';
 import {record,string} from '@mokrew/contracts/schema';
@@ -14,7 +15,7 @@ export async function compileWorksheetOutput(engine:DocumentEngine,blank:Uint8Ar
   const tabs=async(id:string)=>{
     const model=record(await engine.project(id,{view:'workbench'},signal));
     const sheets=record(model.workbook).sheets;
-    if(!Array.isArray(sheets))throw new Error('无法读取输出工作表。');
+    if(!isList(sheets))throw new Error('无法读取输出工作表。');
     return sheets.map(sheet=>record(sheet));
   };
   const output=document(blank);

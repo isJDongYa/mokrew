@@ -779,7 +779,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   editorText.addEventListener('paste', event => {
     if (event.clipboardData?.files.length && !event.clipboardData.getData('text/plain')) {
       event.preventDefault();
-      void dropLocalPaths(event.clipboardData).catch(error => app.alert(error));
+      void dropLocalPaths(event.clipboardData).catch((error: unknown) => app.alert(error));
     }
   });
   editor.addEventListener('keydown', event => {
@@ -819,7 +819,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     delete editor.dataset.dragging;
     const internal = event.dataTransfer.getData(referenceTransfer);
     if (internal) app.act(() => appendReferences(decodeJson(internal,parseReferences)));
-    else void dropLocalPaths(event.dataTransfer).catch(error => app.alert(error));
+    else void dropLocalPaths(event.dataTransfer).catch((error: unknown) => app.alert(error));
   });
   draft.update = update;
   update();

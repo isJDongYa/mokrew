@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { dedicatedMedia, MediaOutputCollector } from './media-output.js';
 import { jsonFrames } from '@mokrew/contracts/streams';
 import { randomUUID } from 'node:crypto';
@@ -522,7 +523,7 @@ async function completeResponse(provider: ProviderEndpoint, response: Response, 
           item.arguments = (str(item.arguments) ?? '') + (str(frame.delta) ?? '');
           parts.set(index, item);
         }
-        if (type === 'response.incomplete' || type === 'response.completed' || Array.isArray(frame.output)) {
+        if (type === 'response.incomplete' || type === 'response.completed' || isList(frame.output)) {
           const finished = frame.response ? obj(frame.response) : frame;
           use(finished.usage);
           if (type === 'response.incomplete' || finished.status === 'incomplete') {
@@ -530,7 +531,7 @@ async function completeResponse(provider: ProviderEndpoint, response: Response, 
             if (reason === 'max_output_tokens') throw limitError('length');
             throw new Error('模型响应未完成' + (reason ? ' · ' + reason : ''));
           }
-          if (Array.isArray(finished.output)) {
+          if (isList(finished.output)) {
             parts.clear();
             array(finished.output).forEach((entry, index) => {
               const item = obj(entry);
@@ -581,7 +582,7 @@ async function completeResponse(provider: ProviderEndpoint, response: Response, 
           if (obj(frame.delta).stop_reason === 'model_context_window_exceeded') throw limitError('context');
         }
         if (type === 'message_stop') terminal = true;
-        if (Array.isArray(frame.content)) {
+        if (isList(frame.content)) {
           use(frame.usage);
           if (frame.stop_reason === 'max_tokens') throw limitError('output');
           if (frame.stop_reason === 'model_context_window_exceeded') throw limitError('context');

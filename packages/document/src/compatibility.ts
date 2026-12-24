@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { documentTarget, failReview as fail, reviewField as field, reviewObject as fields, reviewRequest } from '@mokrew/contracts/document-review';
 import { createHash } from 'node:crypto';
 import { compatibilityProtocol } from '@mokrew/contracts/document-engine';
@@ -20,7 +21,7 @@ export type CompatibilityAdapter = {
   checkSave?(native: NativeSession, operation: 'save' | 'original-copy'): void;
 };
 function labels(value: readonly string[]): readonly string[] {
-  if (!Array.isArray(value) || value.length>4096) fail('文档检查范围无效');
+  if (!isList(value) || value.length>4096) fail('文档检查范围无效');
   return Object.freeze(Array.from(value,v=>field(v,'scope')));
 }
 
@@ -98,7 +99,7 @@ export class CompatibilitySession {
       const unchecked=labels(access ? [...new Set([...result.unchecked,'restricted-scope'])] : result.unchecked);
       const checked=labels(result.checked);
       if (!['allowed','blocked','unknown'].includes(result.local) ||
-          !['unknown','supported','risk'].includes(result.recipient) || !Array.isArray(result.issues) || result.issues.length>4096)
+          !['unknown','supported','risk'].includes(result.recipient) || !isList(result.issues) || result.issues.length>4096)
         fail('无效的文档检查结果');
       const issues: ReviewFindings["issues"][number][]=result.issues.map(({code,object,effect})=>{
         if(!['blocked','unknown','change','loss','preserve'].includes(effect)) fail('无效的文档差异类型');

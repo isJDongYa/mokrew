@@ -68,7 +68,7 @@ export class RuntimeChannel {
           const { id, method } = message;
           Promise.resolve().then(() => this.handler(method, record(message.args)))
             .then(result => this.send({ id, result }))
-            .catch(error => this.send({ id, error: errorText(error) }));
+            .catch((error: unknown) => this.send({ id, error: errorText(error) }));
           continue;
         }
         const pending = this.pending.get(message.id);

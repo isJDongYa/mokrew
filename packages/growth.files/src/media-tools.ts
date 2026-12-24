@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { basename } from 'node:path';
 import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import { fileKind } from '@mokrew/contracts/file-format';
@@ -21,7 +22,7 @@ function integer(value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER) {
   return value;
 }
 function positions(input: unknown, max: number) {
-  if (!Array.isArray(input) || !input.length || input.length > max) throw new Error(`请选择 1 至 ${max} 个位置`);
+  if (!isList(input) || !input.length || input.length > max) throw new Error(`请选择 1 至 ${max} 个位置`);
   return [...new Set(input.map(i => integer(i)))].sort((a, b) => a - b);
 }
 function bounds(args: Args, precise: string) {

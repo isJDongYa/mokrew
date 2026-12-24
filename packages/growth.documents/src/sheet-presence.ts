@@ -1,3 +1,4 @@
+import { isObject, isList } from '@mokrew/contracts/field-values';
 import type { DocumentFields, SheetParticipant, SheetPosition, SheetPresence, SheetRelocation } from '@mokrew/contracts/document-engine';
 
 type Participant = { windowGroup?:string; seen: number; revision: number; selection: SheetParticipant };
@@ -14,9 +15,9 @@ function point(value: unknown): SheetPosition {
 
 // Project only coordinates. Cell contents, credentials and complete commands must never enter the presence feed.
 function geometry(command: DocumentFields, undo: boolean): SheetRelocation[] {
-  if (command.kind === 'document.batch' && Array.isArray(command.commands)) {
+  if (command.kind === 'document.batch' && isList(command.commands)) {
     const nested = undo ? command.commands.slice().reverse() : command.commands;
-    return nested.flatMap(item => geometry(item, undo));
+    return nested.flatMap(item => isObject(item) ? geometry(item, undo) : []);
   }
   if (command.kind === 'sheet.moveRange' || command.kind === 'sheet.moveCell') {
     return [{ action: 'cut', sheet: String(command.sourceSheetId), destinationSheet: String(command.destinationSheetId),

@@ -237,7 +237,7 @@ export class Account implements AccountEvents {
     try {
       const access = this.access && this.access.expiresAt - Date.now() > 60_000
         ? this.access.access : await this.renew(service, account, signal);
-      const identity = await service.profile(access, signal, account).catch(async error => {
+      const identity = await service.profile(access, signal, account).catch(async (error: unknown) => {
         if (!(error instanceof AccountServiceError) || error.code !== 'invalid_token') throw error;
         return service.profile(await this.renew(service, account, signal), signal, account);
       });

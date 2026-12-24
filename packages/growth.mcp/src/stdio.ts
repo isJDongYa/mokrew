@@ -26,8 +26,8 @@ export class StdioTransport implements Transport {
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => this.receive(chunk));
     child.stderr.on('data', this.onStderr);
-    child.stdin.on('error', error => this.onerror?.(error));
-    child.on('error', error => this.onerror?.(error));
+    child.stdin.on('error', error => this.onerror?.(error instanceof Error ? error : new Error(String(error))));
+    child.on('error', error => this.onerror?.(error instanceof Error ? error : new Error(String(error))));
     child.once('close', () => { if (this.pipe === pipe) this.pipe = undefined; this.onclose?.() });
     return new Promise((resolve, reject) => {
       const failed = (error: Error) => { child.off('spawn', started); reject(error) };
@@ -52,7 +52,7 @@ export class StdioTransport implements Transport {
       }
     } catch {
       this.onerror?.(new Error('MCP 子进程输出无效的 JSON-RPC 消息，或消息超出读取限制'));
-      void this.close().catch(error => this.onerror?.(error));
+      void this.close().catch((error: unknown) => this.onerror?.(error instanceof Error ? error : new Error(String(error))));
     }
   }
 

@@ -138,7 +138,7 @@ export class AccountService {
     }
     let avatar: AccountAvatar | undefined;
     if (reply.hasAvatar === true) {
-      avatar = await this.readAvatar(headers, signal).catch(error => {
+      avatar = await this.readAvatar(headers, signal).catch((error: unknown) => {
         signal.throwIfAborted();
         if (error instanceof AccountServiceError && error.code === 'invalid_token') throw error;
         return prior?.profile.id === id ? prior.avatar : undefined;

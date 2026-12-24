@@ -96,7 +96,7 @@ export function openOfficeSchemaValidation(app: Workbench, scope: Record<string,
     body.append(list);
     const omitted = numeric(result.issueCount) - issues.length;
     if (omitted > 0) body.append(element('p', 'muted', local([omitted + ' 条诊断已省略。', omitted + ' more diagnostics.'])));
-  }).catch(error => {
+  }).catch((error: unknown) => {
     if (!signal.aborted) status.textContent = error instanceof Error ? error.message : String(error);
   });
 }
