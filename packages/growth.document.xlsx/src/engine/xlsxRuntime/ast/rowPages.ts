@@ -6,7 +6,13 @@ import { rowExpression, terminalExpression, translateRow, type PlainGridSource }
 type Cell = Readonly<{row:number; column:number; reference:string; id:string; formula?:{kind:'normal';text:string};
   content?:ReturnType<PlainGridSource['cells']>[number]['content']; formulaResultSource?:'calculated'|'edited-cache'|'derived-on-open'}>;
 type Row = readonly Cell[];
-type Patch = {row:number;column:number;value?:Cell};
+type InputCell = Cell | import('../spreadsheet/spreadsheetTypes.js').XlsxWorksheetCellModel;
+type Patch = {row:number;column:number;value?:InputCell};
+function pageCell(value:InputCell,row:number):value is Cell {
+  const {formula,content}=value;
+  return (!formula||formula.kind==='normal' && (rowExpression(formula.text,row)||!!terminalExpression(formula.text,row))) &&
+    (!content||content.kind==='number'||content.kind==='boolean'||content.kind==='inlineString'&&content.value.kind==='plain');
+}
 
 const vectors = new WeakSet<object>();
 export const isGridVector = (item:object) => vectors.has(item);
@@ -167,11 +173,9 @@ export class XlsxRowPages {
       const current=new Map(this.read(row).map(c=>[c.column,c]));
       for(const {column,value} of values){
         if(!value){current.delete(column);continue;}
-        const {formula,content}=value;
-        if(formula && (formula.kind!=='normal' || !rowExpression(formula.text,row) && !terminalExpression(formula.text,row)) ||
-          content && !['number','boolean','inlineString'].includes(content.kind) ||
-          content?.kind==='inlineString' && content.value?.kind!=='plain')
+        if (!pageCell(value,row))
           throw Object.assign(new Error('Unsupported content in a paged XLSX row'),{code:'XLSX_PAGED_CONTENT',cell:value.reference});
+        const {formula,content}=value;
         if (content?.kind==='inlineString') validateSpreadsheetText(content.value.text);
         const frozenContent=content && (content.kind==='inlineString'
           ? Object.freeze({...content,value:Object.freeze({...content.value})}) : Object.freeze({...content}));

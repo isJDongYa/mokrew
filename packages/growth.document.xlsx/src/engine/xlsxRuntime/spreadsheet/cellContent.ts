@@ -150,7 +150,7 @@ export function canonicalXlsxCellContent(content: XlsxTypedCellContentEdit, date
         case 'time': value = xlsxTimeToSerial(content.value); break;
         case 'duration': value = xlsxDurationToSerial(content.value); break;
         case 'inlineString': {
-            if (content.value.kind !== 'rich') return content;
+            if (content.value.kind !== 'rich') return { kind:content.kind, value:content.value };
             const text = content.value.runs.map((run) => run.text).join('');
             return Object.freeze({kind:'inlineString', value:Object.freeze({...content.value, text})});
         }
@@ -331,7 +331,7 @@ function isStorageType(value: string): value is XlsxCellStorageType {
     return value === 'n' || value === 's' || value === 'inlineStr' || value === 'b'
         || value === 'e' || value === 'str' || value === 'd';
 }
-function isErrorCode(value: string): value is XlsxCellErrorCode {
+export function isErrorCode(value: string): value is XlsxCellErrorCode {
     return XLSX_CELL_ERROR_CODES.includes(value);
 }
 function isIso8601Date(value: string | undefined): boolean {

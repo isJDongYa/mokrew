@@ -89,9 +89,9 @@ function editFilterColumn(root: OoxmlXmlElement,filter: OoxmlXmlElement | undefi
             const column=columns.find(c=>Number(getOoxmlAttribute(c,'','colId'))===change.columnId);
             const target=column&&directChild(column,namespaceUri,change.kind==='top10'?'top10':'dynamicFilter');
             if(!target)throw new Error('筛选基准已变化，无法重新应用。');
-            const {filterValue,value,maximumValue,valueIso,maximumValueIso} = change.criteria;
-            const fields=change.kind==='top10'?{filterVal:filterValue}:
-                {val:value,maxVal:maximumValue,valIso:valueIso,maxValIso:maximumValueIso};
+            const rule = change.criteria;
+            const fields=rule.kind==='top10'?{filterVal:rule.filterValue}:
+                {val:rule.value,maxVal:rule.maximumValue,valIso:rule.valueIso,maxValIso:rule.maximumValueIso};
             for(const [name,value] of Object.entries(fields)){
                 setOoxmlAttribute(target,ooxmlName('',name,''),value===undefined?undefined:String(value));
             }

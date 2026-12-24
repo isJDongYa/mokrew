@@ -1,3 +1,4 @@
+import {isErrorCode} from '../spreadsheet/cellContent.js';
 import type { CalculationContext, SpreadsheetDataToolView, XlsxWorkbookSheetModel, ToolCell } from '../spreadsheet/spreadsheetTypes.js';
 import type { XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
 import { containsSubtotal, dataToolContext, type RangeInput } from './dataToolsView.js';
@@ -38,8 +39,16 @@ const occupied = (cell: ToolCell|undefined) => cell?.formula || cell?.content ||
 const display = (cell: Value) => cell.kind==='error' ? cell.code : cell.value ?? null;
 const identity = (cell: Value) => JSON.stringify([cell.kind,cell.kind==='text' ? cell.value.normalize('NFC').toLocaleLowerCase('und') : display(cell)]);
 const qualify = (sheet: Pick<XlsxWorkbookSheetModel,'name'>,cell: string) => "'"+sheet.name.replaceAll("'","''")+"'!"+cell;
-const typed = (result: Value,formula?: string) => result.kind === 'text' ? formula
+const typed = (result: Value,formula?: string): import('../spreadsheet/spreadsheetTypes.js').XlsxTypedCellContentEdit => {
+  if(result.kind==='error'){
+    if(!isErrorCode(result.code))throw new TypeError('Invalid XLSX analysis error');
+    return {...result,code:result.code};
+  }
+  if(result.kind!=='text' && result.kind!=='boolean' && result.kind!=='blank' && result.kind!=='number')
+    throw new TypeError('Expected a scalar analysis result');
+  return result.kind === 'text' ? formula
   ? {kind:'formulaString',value:result.value} : {kind:'inlineString',value:{kind:'plain',text:result.value}} : result;
+};
 
 function aggregate(operation: string,values: Value[]): Value {
   if (operation === 'COUNTA') return {kind:'number',value:values.filter(value=>value.kind!=='blank').length};
@@ -88,7 +97,7 @@ function outputPlan<M>(ast: SpreadsheetDataToolView,query: {sheetId?:string;dest
       if (previous?.formulaMembership || previous?.formula && previous.formula.kind!=='normal') {
         if (!blockers.includes('The output overlaps a grouped formula')) blockers.push('The output overlaps a grouped formula');
       }
-      return {cell,value:display(value),content:typed(value,formula),formula:formula ? {kind:'normal',text:formula} : undefined};
+      return {cell,value:display(value),content:typed(value,formula),formula:formula ? {kind:'normal' as const,text:formula} : undefined};
     }),
   }));
   return {sheet,rows,destination,collisions,blockers,meta,schema};
@@ -110,7 +119,7 @@ function summaryReferences(entries: readonly {row:number}[],column: number) {
   return spans.map(({start,end})=>span(ref(start,column),ref(end,column))).join(',');
 }
 
-export function planCategorizedSubtotal(ast: SpreadsheetDataToolView, query: SubtotalQuery, formulaEnvironment: CalculationContext) {
+export function planCategorizedSubtotal(ast: SpreadsheetDataToolView, query: SubtotalQuery, formulaEnvironment: CalculationContext = {}) {
   const {name:operation, code:baseCode}=subtotalFunction(query.operation ?? 'SUM');
   const source=dataToolContext(ast,query);
   const {sheet,range,value,width,height}=source;
@@ -222,7 +231,7 @@ function capturedSource(from: {sheetId:string;range:string;snapshot:Snapshot}) {
   return {sheet,range,width,height,external:true,value:(address: string)=>cells.get(address)!};
 }
 
-function sourceFor(ast: SpreadsheetDataToolView,from: Source,formulaEnvironment: CalculationContext) {
+function sourceFor(ast: SpreadsheetDataToolView,from: Source,formulaEnvironment: CalculationContext = {}) {
   if (typeof from?.sheetId!=='string' || typeof from.range!=='string') throw new TypeError('Invalid consolidation source');
   if (from.snapshot!==undefined) return capturedSource({sheetId:from.sheetId,range:from.range,snapshot:from.snapshot});
   const sheet=ast.workbook.sheets.find(sheet=>sheet.id===from.sheetId) ?? ast.workbook.sheets.find(sheet=>sheet.name===from.sheetId);
@@ -232,7 +241,7 @@ function sourceFor(ast: SpreadsheetDataToolView,from: Source,formulaEnvironment:
   return context;
 }
 
-export function planMultiRangeConsolidation(ast: SpreadsheetDataToolView,query: Consolidation,formulaEnvironment: CalculationContext) {
+export function planMultiRangeConsolidation(ast: SpreadsheetDataToolView,query: Consolidation,formulaEnvironment: CalculationContext = {}) {
   const {name:operation, consolidation}=subtotalFunction(query.operation ?? 'SUM');
   if (!isList(query.sources) || query.sources.length<1) throw new Error('Add at least one source range');
   for (const flag of ['useLeftColumn','useTopRow','link'] as const) if (query[flag]!==undefined && typeof query[flag]!=='boolean')
@@ -344,7 +353,7 @@ export function planCleanupPreview(ast: SpreadsheetDataToolView,query: Cleanup) 
   return {sheetId:sheet.id,range:range.reference,changes:changes.slice(0,300),totalChanges:changes.length};
 }
 
-export function readXlsxAnalysisTool(ast: SpreadsheetDataToolView,query: Analysis,formulaEnvironment: CalculationContext) {
+export function readXlsxAnalysisTool(ast: SpreadsheetDataToolView,query: Analysis,formulaEnvironment: CalculationContext = {}) {
   if (query.view==='categorizedSubtotal' && query.inPlace===true) {
     if (query.settingsOnly===true) return inPlaceSubtotalSettings(ast,query,formulaEnvironment);
     const plan=planInPlaceSubtotal(ast,query,formulaEnvironment);

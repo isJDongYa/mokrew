@@ -3,10 +3,10 @@ import {xlsxIsoDateSerial} from '../spreadsheet/dateSerial.js';
 import {conditionalMatches} from './conditionalView.js';
 import {orderedVisualValues} from '../spreadsheet/cellPresentation.js';
 
-type Criteria = {kind:string;type?:string;top?:boolean;percent?:boolean;value?:number;
-  filterValue?:number;maximumValue?:number;valueIso?:string;maximumValueIso?:string};
-type Column = {columnId:number;criteria?:Criteria};
-type Filter = {reference:string;columns:readonly Column[]};
+import type { XlsxFilterCriteria } from '../spreadsheet/spreadsheetTypes.js';
+type Criteria = Extract<XlsxFilterCriteria, {kind:'top10'|'dynamic'}>;
+type Column = {columnId:number;criteria?:XlsxFilterCriteria};
+type Filter = {reference?:string;columns:readonly Column[]};
 type Cell = {row:number;column:number;content?:{kind:string;value?:unknown;iso?:string};formula?:unknown};
 type Rule = import('../spreadsheet/cellPresentation.js').Rule;
 type Sheet = {cells:readonly Cell[];conditionalFormattingRules?:readonly Rule[]};
@@ -48,7 +48,7 @@ function interval(type:string,asOf:string,system:string) {
 
 function refresh(criteria:Criteria,values:number[],asOf:string,system:string,strict:boolean):Criteria {
   if(criteria.kind==='top10'){
-    const requested=criteria.value!;
+    const requested=criteria.value;
     const size=criteria.percent?Math.max(1,Math.floor(values.length*requested/100)):Math.floor(requested);
     const sorted=orderedVisualValues(values);
     const rank=Math.min(size,sorted.length);
@@ -56,7 +56,7 @@ function refresh(criteria:Criteria,values:number[],asOf:string,system:string,str
     if(!rank)return other;
     return {...other,filterValue:sorted[criteria.top?sorted.length-rank:rank-1]};
   }
-  const type=criteria.type!;
+  const type=criteria.type;
   if(type==='null'||/^[QM]\d+$/u.test(type))return {kind:criteria.kind,type};
   if(type==='aboveAverage'||type==='belowAverage'){
     const {value,maximumValue,valueIso,maximumValueIso,...other}=criteria;
@@ -72,12 +72,13 @@ function refresh(criteria:Criteria,values:number[],asOf:string,system:string,str
   const bounds=interval(type,asOf,system);
   // Strict omits maxVal, including for workbooks using the 1904 calendar.
   const iso=strict||criteria.valueIso!==undefined||criteria.maximumValueIso!==undefined;
-  const serial=!strict&&(!iso||criteria.value!==undefined||criteria.maximumValue!==undefined);
+  const serial=!strict&&(!iso||criteria.value==undefined||criteria.maximumValue!==undefined);
   return {kind:criteria.kind,type,...(serial&&{value:bounds.value,maximumValue:bounds.maximumValue}),
     ...(iso&&{valueIso:bounds.valueIso,maximumValueIso:bounds.maximumValueIso})};
 }
 
-export function refreshedFilter(sheet:Sheet,filter:Filter,asOf:string,system:string,strict=false) {
+export function refreshedFilter<F extends Filter>(sheet:Sheet,filter:F,asOf:string|undefined,system:string,strict=false) {
+  if(!filter.reference)throw new Error('Missing XLSX filter reference');
   const {start,end}=parseXlsxCellRangeReference(filter.reference);
   const changes:Threshold[]=[];
   const columns=filter.columns.map(column=>{
@@ -91,9 +92,11 @@ export function refreshedFilter(sheet:Sheet,filter:Filter,asOf:string,system:str
       if(value!==undefined)values.push(value);
       else if(!cell.content&&cell.formula)throw new Error('筛选列中的公式缺少计算结果，请先重算。');
     }
-    const criteria=Object.freeze(refresh(rule,values,asOf,system,strict));
-    if(['value','maximumValue','filterValue','valueIso','maximumValueIso'].every(
-        key=>rule[key as keyof Criteria]===criteria[key as keyof Criteria]))return column;
+    const criteria=Object.freeze(refresh(rule,values,asOf??"",system,strict));
+    if(rule.kind==='top10' && criteria.kind==='top10' && rule.filterValue===criteria.filterValue ||
+       rule.kind==='dynamic' && criteria.kind==='dynamic' && rule.value===criteria.value &&
+       rule.maximumValue===criteria.maximumValue && rule.valueIso===criteria.valueIso &&
+       rule.maximumValueIso===criteria.maximumValueIso) return column;
     changes.push({columnId:column.columnId,kind:rule.kind,criteria});
     return Object.freeze({...column,criteria});
   });

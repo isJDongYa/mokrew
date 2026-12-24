@@ -1679,22 +1679,22 @@ function updatePreviewCells(ast: SpreadsheetSnapshot, worksheet: Record<string, 
   return Object.freeze({ ...preview, workbook: Object.freeze({ ...workbook, sheets: Object.freeze(sheets) }) });
 }
 
-function previewValue(content: Record<string, any>) {
+function previewValue(content: CanonicalContent) {
   if (content.kind === 'date') return content.iso;
   if (content.kind === 'boolean') return content.value ? 'TRUE' : 'FALSE';
   if (content.kind === 'inlineString') return content.value?.text ?? '';
   if (content.kind === 'error') return content.code;
   if (content.kind === 'blank') return '';
-  return content.value ?? '';
+  return content.kind === 'sharedString' ? '' : content.value;
 }
 
-function rawPreviewValue(content: Record<string, any>) {
+function rawPreviewValue(content: CanonicalContent) {
   if (content.kind === 'blank') return '';
   if (content.kind === 'inlineString') return content.value?.text ?? '';
   if (content.kind === 'date') return content.iso;
   if (content.kind === 'boolean') return content.value ? '1' : '0';
   if (content.kind === 'error') return content.code;
-  return String(content.value ?? '');
+  return content.kind === 'sharedString' ? '' : String(content.value);
 }
 
 type CanonicalContent=ReturnType<typeof canonicalXlsxCellContent>;
