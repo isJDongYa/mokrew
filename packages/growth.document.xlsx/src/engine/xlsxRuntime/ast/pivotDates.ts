@@ -1,34 +1,35 @@
-import type { XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
+import type { ToolSheet } from '../spreadsheet/spreadsheetTypes.js';
+import type { PivotValue } from '../spreadsheet/gridEdits.js';
+import type { XlsxSerialDateTime, XlsxDateSystem } from '../spreadsheet/dateSerial.js';
 import type { XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
 import { xlsxSerialToDateTime } from '../spreadsheet/dateSerial.js';
 import { formatXlsxCellReference } from '../spreadsheet/cellReference.js';
 
 const monthLabels=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const quarterLabels=['Q1','Q2','Q3','Q4'];
-const calendarKinds=new Set(['calendar']);
 export const pivotDateUnits=new Set(['months','quarters','years']);
 
-export function findPivotDateFields(source: Record<string, any>,range: XlsxCellRangeReference,fields: any[],lastRow=range.end.row) {
-  const typedDates=new Set(source.cells.filter((cell: XlsxWorksheetCellModel)=>cell.content?.kind==='date').map((cell: XlsxWorksheetCellModel)=>cell.reference));
+export function findPivotDateFields(source: Pick<ToolSheet,'cells'|'cellPresentations'>,range: XlsxCellRangeReference,fields: readonly {index:number}[],lastRow=range.end.row) {
+  const typedDates=new Set(source.cells.filter(cell=>cell.content?.kind==='date').map(cell=>cell.reference));
   return fields.flatMap((field,index)=>{
     const column=range.start.column+index;
     for(let row=range.start.row+1;row<=lastRow;row++){
       const cell=formatXlsxCellReference({row,column});
       const temporal=source.cellPresentations.get(cell)?.temporal;
-      if(!calendarKinds.has(temporal?.value?.kind)&&!calendarKinds.has(temporal?.kind) &&
+      if(temporal?.kind!=='calendar' && (!temporal || !('value' in temporal) || !('kind' in temporal.value) || temporal.value.kind!=='calendar') &&
           !typedDates.has(cell)) return [];
     }
     return [field.index];
   });
 }
 
-function calendarIso(calendar: Record<string, unknown>) {
-  const pad=(value: unknown,places=2)=>String(value).padStart(places,'0');
+function calendarIso(calendar: Extract<XlsxSerialDateTime,{kind:'calendar'}>) {
+  const pad=(value: number,places=2)=>String(value).padStart(places,'0');
   const second=pad(calendar.second)+(calendar.nanosecond?'.'+pad(calendar.nanosecond,9).replace(/0+$/u,''):'');
   return pad(calendar.year,4)+'-'+pad(calendar.month)+'-'+pad(calendar.day)+'T'+pad(calendar.hour)+':'+pad(calendar.minute)+':'+second;
 }
 
-export function pivotDateValue(value: Record<string, any>,dateSystem: '1900' | '1904' | 'strict1900') {
+export function pivotDateValue(value: PivotValue,dateSystem:XlsxDateSystem): Extract<PivotValue,{kind:'date'}> {
   if(value.kind==='date') return value;
   if(value.kind==='number') {
     const calendar=xlsxSerialToDateTime(value.value,dateSystem);
@@ -37,11 +38,16 @@ export function pivotDateValue(value: Record<string, any>,dateSystem: '1900' | '
   throw new Error('Pivot date grouping requires genuine calendar dates in every source row');
 }
 
-export function planPivotDateGrouping(field: string,unit: string,records: any[]) {
+export function planPivotDateGrouping(field:number,unit:string,records:readonly (readonly PivotValue[])[]) {
   if(!Number.isInteger(field)||!pivotDateUnits.has(unit)||!records.length) throw new Error('Select a valid pivot date field');
-  const dates=records.map(record=>record[field].value).sort();
+  const dates=records.map(record=>{
+    const cell=record[field];
+    if (cell?.kind!=='date') throw new Error('Pivot date grouping requires genuine calendar dates in every source row');
+    return cell.value;
+  }).sort();
   const start=dates[0];
   const end=dates.at(-1);
+  if (!start || !end) throw new Error('Select a valid pivot date field');
   const firstYear=Number(start.slice(0,4));
   const lastYear=Number(end.slice(0,4));
   const names=unit==='months'?monthLabels:unit==='quarters'?quarterLabels:
@@ -55,6 +61,10 @@ export function planPivotDateGrouping(field: string,unit: string,records: any[])
     return [date,caption];
   }));
   return {field,unit,start,end,labels,
-    label:(value: Record<string, unknown>)=>({kind:'text',value:memo.get(value.value)}),
-    position:(value: Record<string, any>)=>labels.indexOf(value.value)};
+    label:(value: PivotValue): Extract<PivotValue,{kind:'text'}>=>{
+      const caption=value.kind==='date'?memo.get(value.value):undefined;
+      if (caption===undefined) throw new Error('Select a valid pivot date field');
+      return {kind:'text',value:caption};
+    },
+    position:(value: PivotValue)=>value.kind==='text'?labels.indexOf(value.value):-1};
 }

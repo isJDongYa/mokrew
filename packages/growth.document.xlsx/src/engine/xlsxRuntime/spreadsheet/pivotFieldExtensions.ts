@@ -15,7 +15,13 @@ const guids={
   pivotTableDefinition:['962EF5D1-5CA2-4C93-8EF4-DBF5C05439D2'],
 };
 type Role=keyof typeof guids;
-type Feature={pivotShowAs?:string; role:string; ns:string; index:number; [k:string]:unknown};
+type Feature={
+  pivotShowAs?:string; role:string; ns:string; index:number;
+  requiredFeature?:readonly string[]; lastRefreshFeature?:readonly string[]; lastUpdateFeature?:readonly string[];
+  entities?:readonly {name:string;type:number;typeDefaulted?:boolean}[];
+  tupleSet?:ReturnType<typeof setTuples>;
+  [k:string]:unknown;
+};
 const known=(e:Element)=>Object.hasOwn(guids,e.name.localName)&&
   (e.name.namespaceUri===x14 || e.name.namespaceUri===x15 && guids[e.name.localName as Role][1]!==undefined);
 function fail(why:string):never{throw new Error('XLSX PivotTable extension: '+why)}
@@ -290,16 +296,15 @@ function checkConditional(sheet:Element,rules:{id:string;priority?:number}[]) {
 
 // Keep large tuple arrays and MDX in the AST. The paged selector returns
 // bounded names, declared options, resolved owner and list cardinalities.
-export function* pivotFieldRows(data:unknown) {
-  const catalog=data as {pivotCacheDefinitions?:Owner[];pivotTables?:Owner[]}|undefined;
+export function* pivotFieldRows(catalog:{pivotCacheDefinitions?:readonly Owner[];pivotTables?:readonly Owner[]}|undefined) {
   for(const part of [...catalog?.pivotCacheDefinitions??[],...catalog?.pivotTables??[]]){
     for(const r of part.fieldExtensions??[]){
       const properties:Record<string,unknown>={};
       for(const [k,v] of Object.entries(r)){
         if(v===undefined)continue;
         if(Array.isArray(v)){properties[k+'Count']=v.length;continue}
-        if(k==='tupleSet'&&v){
-          const {headers,rows}=v as {headers:unknown[];rows:unknown[]};
+        if(k==='tupleSet'&&r.tupleSet){
+          const {headers,rows}=r.tupleSet;
           properties.tupleColumns=headers.length;properties.tupleRows=rows.length;continue;
         }
         if(k==='mdxLong'||k==='weightExpression'){properties[k+'Length']=String(v).length;continue}
@@ -307,14 +312,14 @@ export function* pivotFieldRows(data:unknown) {
         else properties[k]=v;
       }
       yield {kind:'pivot-field-extension',partPath:part.partPath,cacheId:part.cacheId,readOnly:true,...properties};
-      for(const key of ['requiredFeature','lastRefreshFeature','lastUpdateFeature','entities']){
+      for(const key of ['requiredFeature','lastRefreshFeature','lastUpdateFeature','entities'] as const){
         const list=r[key];
-        if(!Array.isArray(list))continue;
+        if(!list)continue;
         for(const [index,item] of list.entries()){
           const name=typeof item==='string'?item:item.name;
           yield {kind:'pivot-version-item',partPath:part.partPath,cacheId:part.cacheId,readOnly:true,role:r.role,key,index,
             name:name.length>256?name.slice(0,256).replace(/[\uD800-\uDBFF]$/u,'')+'…':name,nameLength:name.length,
-            ...(key==='entities'&&{type:item.type,...(item.typeDefaulted&&{typeDefaulted:true})})};
+            ...(typeof item!=='string'&&{type:item.type,...(item.typeDefaulted&&{typeDefaulted:true})})};
         }
       }
     }
