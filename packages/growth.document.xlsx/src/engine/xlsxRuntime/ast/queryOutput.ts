@@ -1,5 +1,5 @@
 import {parseXlsxCellRangeReference,formatXlsxCellReference} from '../spreadsheet/cellReference.js';
-import {localSourceKind,queryColumnWidths,validateLocalQueryUpdate} from '../spreadsheet/localQuery.js';
+import {localRangeSource,localSourceKind,queryColumnWidths,validateLocalQueryUpdate} from '../spreadsheet/localQuery.js';
 import {applyXlsxWorksheetColumnPropertiesEdits,applyXlsxWorksheetFormatPropertiesEdit} from '../spreadsheet/worksheetDimensionEditor.js';
 import {ensureLocalQueryTableStyle} from '../spreadsheet/styleEditor.js';
 
@@ -62,8 +62,9 @@ export function queryOutputClear(ast:Source,sheetId:string,release:Release){
   const sameSheet=(name?:string)=>name?.toLowerCase()===sheet.name.toLowerCase();
   const sameTable=(name?:string)=>name?.toLowerCase()===table.name.toLowerCase();
   for(const item of connections??[]){
-    if(item.connectionId===connectionId||localSourceKind(item.localSpec)!=='range')continue;
-    const source=JSON.parse(item.localSpec!);
+    if(item.connectionId===connectionId)continue;
+    const source=localRangeSource(item.localSpec);
+    if(!source)continue;
     if(sameTable(source.name)||sameSheet(source.sheet)&&(!source.range||overlaps(box,parseXlsxCellRangeReference(source.range))))
       throw Error('此查询输出仍被其他本地查询引用。');
   }

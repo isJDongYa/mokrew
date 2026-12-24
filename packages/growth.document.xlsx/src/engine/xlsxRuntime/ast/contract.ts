@@ -1,3 +1,4 @@
+import {isList} from '../spreadsheet/array.js';
 import { checkRangeStyleInput } from './rangeStyle.js';
 import { checkArgumentProfile,commandProfiles } from './commandProfiles.js';
 import { XLSX_COMMAND_CATALOG } from '../spreadsheet/commandProtocol.js';
@@ -95,8 +96,9 @@ function validateFields(command:Record<string,unknown>) {
     case 'sheet.setRange':
       text('startCell');
       const rows=command.values;
-      if(!Array.isArray(rows)||!rows.length||!rows.every(row=>Array.isArray(row)&&row.length>0&&
-        row.length===rows[0]?.length&&row.every(scalar)))fail('values');
+      const first=isList(rows)?rows[0]:undefined;
+      if(!isList(rows)||!isList(first)||!first.length||!rows.every(row=>isList(row)&&
+        row.length===first.length&&row.every(scalar)))fail('values');
       break;
     case 'sheet.copyCell':case 'sheet.moveCell':
       text('sourceCell');text('destinationCell');break;
@@ -104,8 +106,8 @@ function validateFields(command:Record<string,unknown>) {
       text('range');text('destinationCell');break;
     case 'sheet.sortRange':
       text('range');
-      if(!Array.isArray(command.keys)||!command.keys.length||command.keys.some(k=>!k||!Number.isSafeInteger(k.column)||
-         k.order!==undefined&&!['ascending','descending'].includes(k.order)))fail('keys');
+      if(!isList(command.keys)||!command.keys.length||command.keys.some(k=>!object(k)||!Number.isSafeInteger(k.column)||
+         k.order!==undefined&&k.order!=='ascending'&&k.order!=='descending'))fail('keys');
       break;
     case 'sheet.setRangeStyle':
       text('range');

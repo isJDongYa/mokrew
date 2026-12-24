@@ -304,16 +304,17 @@ export function summarizeXlsxSelectionStyles(sheet: StyleSheet, request: Documen
   styles: Parameters<typeof resolveXlsxStyle>[0], theme: Parameters<typeof resolveXlsxStyle>[1],
   numberFormats:readonly {range:Rectangle;format:{source:string}}[]): string[] {
   const ranges = selectionRanges(request.ranges);
-  if (ranges.length===1 && ranges[0]!.start.row===ranges[0]!.end.row && ranges[0]!.start.column===ranges[0]!.end.column) return [];
+  const only=ranges.length===1 ? ranges[0] : undefined;
+  if (only && only.start.row===only.end.row && only.start.column===only.end.column) return [];
   const indexes = styleIndexesForSelection(sheet,ranges);
   const describe = (index:number) => {
     const resolved = resolveXlsxStyle(styles,theme,index);
     const paint = previewCellStyle(resolved,undefined);
     return {
       locked:resolved.protection?.locked!==false, hidden:resolved.protection?.hidden===true,
-      bold:(resolved.font as { bold?: boolean }).bold===true, italic:(resolved.font as { italic?: boolean }).italic===true,
-      underline:(resolved.font as { underline?: any }).underline ?? 'none', fontFamily:paint.fontFamily, fontSize:paint.fontSize,
-      strike:!!(resolved.font as { strike?: any }).strike,verticalAlign:paint.verticalAlign??'bottom',indent:paint.indent??0,
+      bold:resolved.font.bold===true, italic:resolved.font.italic===true,
+      underline:resolved.font.underline ?? 'none', fontFamily:paint.fontFamily, fontSize:paint.fontSize,
+      strike:!!resolved.font.strike,verticalAlign:paint.verticalAlign??'bottom',indent:paint.indent??0,
       alignment:resolved.alignment.horizontal ?? 'general', wrap:paint.whiteSpace==='pre-wrap',
       numberFormat:paint.numberFormat, namedStyle:paint.namedStyle, color:JSON.stringify(paint.fontColorSource),
       fill:JSON.stringify(['backgroundColor' in paint ? paint.backgroundColor : undefined,paint.backgroundImage,paint.fillColorSource]),
@@ -325,7 +326,8 @@ export function summarizeXlsxSelectionStyles(sheet: StyleSheet, request: Documen
   for (const index of indexes) {
     const style = describe(index);
     if (!first) { first = style; continue }
-    for (const field of Object.keys(style) as (keyof typeof style)[]) {
+    const fieldOfStyle = (field:string):field is keyof typeof style => Object.hasOwn(style,field);
+    for (const field of Object.keys(style).filter(fieldOfStyle)) {
       if (first[field]!==style[field]) mixed.add(field);
     }
   }

@@ -27,14 +27,28 @@ function safeOptions(value:unknown,depth=0):boolean {
   return typeof value!=='number'||Number.isFinite(value);
 }
 
-export function localSourceKind(spec:unknown):LocalSourceKind|undefined {
+function parseLocalSource(spec:unknown) {
   if(typeof spec!=='string'||spec.length>65536||new TextEncoder().encode(spec).length>65536)return;
   try{
     const source:unknown=JSON.parse(spec);
-    if(record(source) && source.version===1 && sourceKind(source.kind) && safeName(source.name) && safeOptions(source))return source.kind;
+    if(record(source) && source.version===1 && sourceKind(source.kind) && safeName(source.name) && safeOptions(source))
+      return {kind:source.kind,name:source.name,sheet:source.sheet,range:source.range};
   }catch{
     // Unknown extension contents remain in the package, never as a runnable source.
   }
+}
+
+export function localSourceKind(spec:unknown):LocalSourceKind|undefined {
+  return parseLocalSource(spec)?.kind;
+}
+
+export function localRangeSource(spec:string|undefined) {
+  const source=parseLocalSource(spec);
+  if(source?.kind!=='range') return;
+  const {name,sheet,range}=source;
+  if(sheet!=null&&typeof sheet!=='string'||range!=null&&typeof range!=='string')
+    throw new TypeError('本地查询引用的工作表或区域无效。');
+  return {name,sheet:sheet??undefined,range:range??undefined};
 }
 
 export function validateLocalQuery(input:{name:string;spec:string;onlyConnection?:boolean}) {

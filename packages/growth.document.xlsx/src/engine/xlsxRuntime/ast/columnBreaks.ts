@@ -1,11 +1,18 @@
+import {isList} from '../spreadsheet/array.js';
+
 /** One-based offsets after Unicode code points. Identical for preview and commit. */
 export function fixedWidthColumns(breaks:unknown):(source:string)=>string[] {
-  if(!Array.isArray(breaks)||breaks.length>16383||breaks.some((n,i)=>
-    !Number.isInteger(n)||n<=0||n>32767||i>0&&n<=breaks[i-1])){
-    throw new RangeError('Specify unique, increasing column breaks from 1 to 32767');
+  const invalid=()=>new RangeError('Specify unique, increasing column breaks from 1 to 32767');
+  if(!isList(breaks)||breaks.length>16383)throw invalid();
+  const offsets=[0];
+  let last=0;
+  for(const n of breaks){
+    if(typeof n!=='number'||!Number.isInteger(n)||n<=last||n>32767)throw invalid();
+    offsets.push(n);
+    last=n;
   }
   return source=>{
     const glyphs=Array.from(source);
-    return [...breaks,undefined].map((end,i)=>glyphs.slice(i===0?0:breaks[i-1],end).join(''));
+    return offsets.map((start,i)=>glyphs.slice(start,offsets[i+1]).join(''));
   };
 }

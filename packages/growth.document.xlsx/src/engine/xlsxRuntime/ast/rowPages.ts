@@ -16,20 +16,31 @@ function pageCell(value:InputCell,row:number):value is Cell {
 
 const vectors = new WeakSet<object>();
 export const isGridVector = (item:object) => vectors.has(item);
+// Borrow Array methods without allocating or serializing a dense JS array.
+// The index traps below supply the remaining readonly array operations.
+interface GridVector<T> extends ReadonlyArray<T> {}
+class GridVector<T> {
+  constructor(length:number) {
+    Reflect.setPrototypeOf(this, Array.prototype);
+    Object.defineProperty(this,'length',{value:length});
+  }
+}
+
 function vector<T>(length:number,read:(index:number)=>T) {
   const index = (key:PropertyKey) => typeof key === 'string' && /^(?:0|[1-9]\d*)$/u.test(key) ? Number(key) : -1;
-  const base=Object.create(Array.prototype,{length:{value:length}});
+  const base=new GridVector<T>(length);
+  const arrayKey=(key:PropertyKey):key is keyof GridVector<T> => key in base;
   const result=new Proxy(Object.freeze(base),{
     get(target,key,receiver) {
       const at=index(key);
       if(at>=0) return at<length ? read(at) : undefined;
-      return Reflect.get(target,key,receiver);
+      return arrayKey(key) ? Reflect.get(target,key,receiver) : undefined;
     },
     has(target,key) {
       const at=index(key);
       return at>=0 ? at<length : Reflect.has(target,key);
     },
-  }) as readonly T[];
+  });
   vectors.add(result);
   return result;
 }

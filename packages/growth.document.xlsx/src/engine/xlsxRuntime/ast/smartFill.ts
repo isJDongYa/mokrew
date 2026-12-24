@@ -1,3 +1,4 @@
+import {isList} from '../spreadsheet/array.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { cellOffset, rowOffset } from './gridIndex.js';
 import { formattedXlsxValue } from './agentView.js';
@@ -100,9 +101,11 @@ export function planXlsxSmartFill(ast:Omit<import('./agentView.js').XlsxReadAst,
   const accepted=new Map<string,string>();
   const column=area.start.column;
   if (request.accepted!==undefined) {
-    if (!Array.isArray(request.accepted) || request.accepted.length>1_000) throw new TypeError('Invalid smart fill acceptance');
+    if (!isList(request.accepted) || request.accepted.length>1_000) throw new TypeError('Invalid smart fill acceptance');
     for (const item of request.accepted) {
-      const point=typeof item?.cell==='string'?sheetAddress(item.cell):undefined;
+      if (!item || typeof item!=='object' || !('cell' in item) || typeof item.cell!=='string' || !('value' in item))
+        throw new TypeError('Invalid smart fill proposal');
+      const point=sheetAddress(item.cell);
       if (!point || point.column!==column || point.row<area.start.row || point.row>area.end.row ||
           item.cell!==sheetColumn(column)+point.row || accepted.has(item.cell) ||
           typeof item.value!=='string' || !item.value || item.value.length>32767) throw new TypeError('Invalid smart fill proposal');
