@@ -1,3 +1,5 @@
+import { readDownload, readVersions, readDocumentAsset, readImportedResource,
+  readView, readViewPreview, readPositionChanges, readChange } from '@mokrew/document/ui/document-results';
 import { officeFontWarning } from '@mokrew/document/ui/office-font-warning';
 import { canOpenDocument, hasDocumentEditor } from '@mokrew/workbench/ui/document-modules';
 import { mountPaneWidth } from '@mokrew/document/ui/pane-width';
@@ -29,7 +31,6 @@ import { blurOfficeInput, type OfficeDisplay, type OfficeFile, type OfficeView }
 import { documentRefresh } from './document-refresh.js';
 import { documentInterface } from './document-interface.js';
 import { confirmOfficeDraftRestore } from '@mokrew/document/ui/office-file-versions';
-import type { WordSourceVersions } from '@mokrew/contracts/document-version';
 import { openOfficeReview } from './office-review-dialog.js';
 
 import type { createPresentationEditor } from '@mokrew/growth.document.pptx/ui';
@@ -130,7 +131,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
     wordEditor?.search.clear();
   });
   const preview = (fields: Fields, signal?: AbortSignal) =>
-    app.api<{ document: View; content: Fields }>('document.preview', { ...scope, ...fields }, signal);
+    app.api('document.preview', { ...scope, ...fields }, signal).then(readViewPreview);
   const get = (fields?: Fields, signal?: AbortSignal) => {
     if (pdfSurface) return pdfSurface.read(fields, signal);
     const query = fields ?? {page:1, view:'workbench'};
@@ -166,7 +167,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
       const revision = slideEdit ? slideEdit.revision : wordEdit?.revision
         ?? pdfEdit?.revision(document.revision) ?? (data.direction ? document.revision : expected);
       const previousCursor = document.cursor;
-      const update = await app.api<View & {change?:{historyMerged?:boolean;selection?:WordHistorySelection;documentId?:string;baseRevision?:number;revision?:number;paragraphUpdate?:unknown}}>(pdfEdit?.route ?? 'document.command', { ...scope, ...commandData, revision });
+      const update = readChange(await app.api(pdfEdit?.route ?? 'document.command', { ...scope, ...commandData, revision }));
       const finishSheet = sheetEdit?.accepted(previousCursor, update);
       const retainedSlide = slideEdit?.accepted(previousCursor, update);
       const finishPdf = pdfEdit?.accepted(previousCursor, update);
@@ -218,7 +219,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
   async function acknowledgeSlideSave(source:View, saved:View):Promise<boolean> {
     const retain = deckEditor.projection.retainSave(source, saved);
     if (!retain) return false;
-    const latest = await app.api<View>('document.status', scope);
+    const latest = readView(await app.api('document.status', scope));
     if (!retain(latest)) return false;
     document = latest;
     deckEditor.activity.sync();
@@ -229,7 +230,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
     if(document?.format==='xlsx')await workbookSurface.flushZoom();
     const paperRange = document?.format === 'docx' ? wordEditor.paperRange() : undefined;
     const source = document;
-    const write = (revision?: number) => app.api<View>('document.save', revision === undefined ? scope : { ...scope, revision });
+    const write = (revision?: number) => app.api('document.save', revision === undefined ? scope : { ...scope, revision }).then(readView);
     const slideSource = source?.format === 'pptx' ? source : undefined;
     let saved: View | undefined;
     if (source?.format === 'docx') {
@@ -322,9 +323,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
       const wordModeRevision = document.format === 'docx' ? document.revision : undefined;
       let updated: View | undefined;
       try {
-        updated = await app.api<View>('document.mode', {
+        updated = readView(await app.api('document.mode', {
           ...scope, edit, ...(wordModeRevision!==undefined?{revision:wordModeRevision}:{}),
-        });
+        }));
       } catch (error) {
         if (!edit || !deckEditor) throw error;
         updated = await deckEditor.requestEditing(document, error);
@@ -345,7 +346,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
   }
   const download = button(app.tr('download'), () => app.act(async () => {
     const original = pdfSurface?.download();
-    const saved = await app.api<{ id: string }>('document.download', original?.request ?? scope);
+    const saved = readDownload(await app.api('document.download', original?.request ?? scope));
     const url = await app.objectUrl(saved.id);
     const link = element('a'); link.href = url; link.download = original?.name ?? document?.name ?? tab.name; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
@@ -538,7 +539,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
     const inspected = await inspect();
     const file = obj(inspected.value);
     if (number(file.size) > 20 * 1024 * 1024) throw new Error(local(['插入的文件不能超过 20 MiB', 'Inserted files must be at most 20 MiB']));
-    const asset = await app.api<{ id: string; file: string }>('resource.import', { path, workspace: scope.workspace });
+    const asset = readImportedResource(await app.api('resource.import', { path, workspace: scope.workspace }));
     if (purpose && (!file.sha256 || file.sha256 !== asset.file))
       throw new Error(local(['源文件版本已变化，请重新选择文件', 'Source changed. Choose the file again.']));
     const blob = await app.resourceBlob(asset.id);
@@ -674,7 +675,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
   }
 
   async function downloadDocumentResource(resource: string, filename: string): Promise<void> {
-    const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource }, request?.signal);
+    const asset = readDocumentAsset(await app.api('document.resource', { ...scope, resource }, request?.signal));
     const bytes = decodeBase64(asset.base64);
     downloadFile(new Blob([bytes], { type: asset.mime }), filename);
   }
@@ -824,8 +825,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
     let approved: string | undefined;
     while (value.document.dirty && value.document.path) {
       if (signal.aborted) return;
-      const { content: versions } = await app.api<{ content: WordSourceVersions }>(
-        'document.preview', { ...scope, view: officeSourceVersionViews[value.document.format] }, signal);
+      const { content: versions } = readVersions(await app.api(
+        'document.preview', { ...scope, view: officeSourceVersionViews[value.document.format] }, signal));
       if (versions.revision !== value.document.revision || versions.loadedVersion !== value.document.version) {
         value = await get(undefined, signal);
         continue;
@@ -843,7 +844,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
   function mountControls(format: View['format']): void {
     if (format !== 'pdf') {
       pictures = editorUI.get(format).documentImages((resource, revision) =>
-        app.api('document.resource', { ...scope, resource, ...(revision === undefined ? {} : { revision }) }),
+        app.api('document.resource', { ...scope, resource, ...(revision === undefined ? {} : { revision }) }).then(readDocumentAsset),
         () => format === 'pptx' ? document?.revision : undefined);
       pictureUrl = pictures.url;
       pic = pictures.picture;
@@ -978,7 +979,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
       // Establish the owner before asking for a preview. In particular the
       // initial DOCX projection must respect the saved revision display mode.
       if (!mountedFormat) {
-        const state = await app.api<View>('document.status', { ...scope, keepDraft: !canOpenDocument(tab.name) }, controller.signal);
+        const state = readView(await app.api('document.status', { ...scope, keepDraft: !canOpenDocument(tab.name) }, controller.signal));
         if (disposed || controller.signal.aborted || generation !== sequence) return;
         if (!hasDocumentEditor(state.format)) {
           app.observeFiles(host, []);
@@ -1096,8 +1097,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
       const keepDraft = editingInput();
       const checkDraft = deckEditor?.projection.trackDraft();
       const from = document.revision;
-      const state = await app.api<View & {wordPositionChanges?:readonly WordPositionChange[]}>('document.status',
-        { ...scope, checkSource, keepDraft, ...(document.format==='docx' ? {wordFromRevision:from} : {}) });
+      const state = readPositionChanges(await app.api('document.status',
+        { ...scope, checkSource, keepDraft, ...(document.format==='docx' ? {wordFromRevision:from} : {}) }));
       if (disposed) return;
       if (checkSource) {
         sourceDeferred = keepDraft && state.sourceState === 'changed';

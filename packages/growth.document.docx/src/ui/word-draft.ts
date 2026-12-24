@@ -1,3 +1,4 @@
+import { readDraft, readRevision } from './word-action-results.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { wordPasteCommands } from './word-clipboard.js';
 
@@ -19,10 +20,10 @@ export async function createWordDraft(app: Workbench, options: DraftOptions) {
   if (!draft) return;
   const address = { ...scope, id: draft.id };
   try {
-    const { revision } = await app.api<{revision: number}>('document.mode', { ...address, edit: true });
+    const { revision } = await app.api('document.mode', { ...address, edit: true }).then(readRevision);
     if (initialText) {
-      const { content } = await app.api<{ content: { word: { blocks: { id: string }[] } } }>(
-        'document.preview', { ...address, view: 'workbench', revision });
+      const { content } = await app.api(
+        'document.preview', { ...address, view: 'workbench', revision }).then(readDraft);
       const paragraphId = content.word.blocks[0]?.id;
       if (!paragraphId) throw new Error(app.language === 'en' ? 'The draft has no initial paragraph.' : '草稿中缺少起始段落。');
       const commands = await wordPasteCommands({ plain: initialText }, 'plain', { paragraphId, startOffset: 0, endOffset: 0 }, []);

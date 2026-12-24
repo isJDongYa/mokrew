@@ -1,3 +1,5 @@
+import { readView } from '@mokrew/document/ui/document-results';
+import { reader, shape, text } from '@mokrew/contracts/response-checks';
 import { object, records, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { SlideEditorCursor, SlideEditorDocument as View, SlideEditorHost } from './slide-editor-host.js';
@@ -7,6 +9,8 @@ import type { mountSlideNotesPane } from './slide-notes-pane.js';
 import type { createSlidePlayer } from './slide-player.js';
 import type { createPresentationMedia } from './slide-media-frame.js';
 import { readSlideTypography, type SlideTypography } from './slide-typography.js';
+
+const readFont = reader(shape({base64: text}), 'document.resource');
 
 type Scene = {
   pages: ReturnType<typeof createSlideWorkspace>;
@@ -75,9 +79,9 @@ export function createSlideProjection(session: SlideEditorHost, cursor: SlideEdi
     }
     try {
       const next = fonts && await readSlideTypography(fonts, resource =>
-        app.api<{ base64: string }>('document.resource', { ...scope, resource, revision: source.revision }, signal));
+        app.api('document.resource', { ...scope, resource, revision: source.revision }, signal).then(readFont));
       if (signal.aborted || lifetime.aborted) return;
-      const latest = await app.api<View>('document.status', scope, signal);
+      const latest = readView(await app.api('document.status', scope, signal));
       return function project(preserveDraft: boolean) {
         edits.observeRevision(latest);
         const inline = cursor.currentSlideInlineEditor();

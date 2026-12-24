@@ -1,6 +1,19 @@
+import { finite, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
 import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+const readExport = reader(shape<{content: Export}>({content: shape({name: text, mime: text, base64: text})}), 'document.preview');
+const readDeliveryPlan = reader(shape<{content: Plan}>({
+  content: shape({
+    confirmation: text, blockers: strings,
+    impact: shape({
+      comments: finite, notes: finite, hiddenSlides: strings, personalProperties: strings,
+      croppedImages: finite, retainedSharedPictures: strings, externalLinks: finite,
+      conventionalPaths: strings, fixedText: optional(strings),
+    }),
+  }),
+}), 'document.preview');
 
 type Plan = {
   confirmation: string; blockers: string[];
@@ -53,8 +66,8 @@ export function openSlideDeliveryCopy(app: Workbench, scope: { id: string; works
     for (const {check} of picks) check.disabled = true;
     status.textContent = label('正在生成副本…','Preparing copy…');
     try {
-      const { content } = await app.api<{content: Export}>('document.preview',
-        { ...scope,view:'presentation-export-copy',...confirmed },signal);
+      const { content } = readExport(await app.api('document.preview',
+        { ...scope,view:'presentation-export-copy',...confirmed },signal));
       if (!signal.aborted && dialog.open) {
         download(new Blob([decodeBase64(content.base64)],{type:content.mime}),content.name);
         close();
@@ -76,8 +89,8 @@ export function openSlideDeliveryCopy(app: Workbench, scope: { id: string; works
     status.textContent = selection.length ? label('正在检查…','Checking…') : label('选择清理范围以预览影响。','Choose items to preview the impact.');
     if (!selection.length) return;
     try {
-      const {content} = await app.api<{content: Plan}>('document.preview',
-        { ...scope,view:'presentation-delivery-plan',selection },signal);
+      const {content} = readDeliveryPlan(await app.api('document.preview',
+        { ...scope,view:'presentation-delivery-plan',selection },signal));
       if (version !== serial || signal.aborted || !dialog.open) return;
       for (const {field,check,count} of picks) if (check.checked) {
         const value = content.impact[field];

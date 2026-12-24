@@ -43,6 +43,7 @@
     "./ui/office-selection-review": { "types": "./src/ui/office-selection-review.ts", "default": "./dist/ui/office-selection-review.js" },
     "./ui/office-capture": { "types": "./src/ui/office-capture.ts", "default": "./dist/ui/office-capture.js" },
     "./ui/office-svg": { "types": "./src/ui/office-svg.ts", "default": "./dist/ui/office-svg.js" },
+    "./ui/document-results": { "types": "./src/ui/document-results.ts", "default": "./dist/ui/document-results.js" },
     "./ui/office-file-versions": { "types": "./src/ui/office-file-versions.ts", "default": "./dist/ui/office-file-versions.js" },
     "./ui/office-font-warning": { "types": "./src/ui/office-font-warning.ts", "default": "./dist/ui/office-font-warning.js" },
     "./ui/word-ink": { "types": "./src/ui/word-ink.ts", "default": "./dist/ui/word-ink.js" },

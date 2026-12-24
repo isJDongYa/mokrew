@@ -1,6 +1,7 @@
+import { readPackage, readEmbeddedImage } from './workbook-package-results.js';
 import type { SheetWorkbench } from './sheet-workbench.js';
-import type { WorkbookAuthoredExtension, WorkbookCompatibilityLexical, WorkbookDataSourceRecord, WorkbookCompatibilityResource, WorkbookEmbeddedImage, WorkbookEmbeddedObject, WorkbookPackageOverview, WorkbookPackagePart, WorkbookPackageRelationship,
-  WorkbookPackageSection, WorkbookPackageView, WorkbookSignature, WorkbookUnreferencedPart, WorkbookZipEntry } from '@mokrew/contracts/spreadsheet-package';
+import type { WorkbookAuthoredExtension, WorkbookCompatibilityLexical, WorkbookDataSourceRecord, WorkbookCompatibilityResource, WorkbookEmbeddedObject, WorkbookPackageOverview, WorkbookPackagePart, WorkbookPackageRelationship,
+  WorkbookPackageSection, WorkbookSignature, WorkbookUnreferencedPart, WorkbookZipEntry } from '@mokrew/contracts/spreadsheet-package';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -73,8 +74,8 @@ export function openWorkbookPackageInspection(app: Workbench, scope: Fields, nam
     records.replaceChildren();
     range.textContent = '';
     try {
-      const { content } = await app.api<{ content: WorkbookPackageView }>('document.preview',
-        { ...scope, view: 'workbook-package', section, query: query.value, offset }, cancel);
+      const { content } = await app.api('document.preview',
+        { ...scope, view: 'workbook-package', section, query: query.value, offset }, cancel).then(readPackage);
       if (cancel.aborted) return;
       if (content.section === 'overview') {
         status.textContent = content.working ? local(['当前有未保存的修改', 'Current unsaved workbook']) : '';
@@ -251,9 +252,9 @@ export function openWorkbookPackageInspection(app: Workbench, scope: Fields, nam
       async function openImage() {
         preview.disabled = true;
         try {
-          const { content } = await app.api<{ content: WorkbookEmbeddedImage }>('document.preview', {
+          const { content } = await app.api('document.preview', {
             ...scope, view: 'workbook-package', section: 'object-image', part: row.fallback,
-          }, cancel);
+          }, cancel).then(readEmbeddedImage);
           if (cancel.aborted) return;
           const image = element('img', '');
           image.alt = local(label);

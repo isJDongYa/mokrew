@@ -1,5 +1,6 @@
+import { readSource } from './word-review-results.js';
 import { appendWordSchemaNotes, schemaIssueLabel } from '@mokrew/document/ui/word-schema-notes';
-import type { WordSourceAttribute, WordSourceAttributes } from '@mokrew/contracts/word-conformance';
+import type { WordSourceAttribute } from '@mokrew/contracts/word-conformance';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -36,8 +37,8 @@ export function mountWordSourceAttributes(app: Workbench, scope: Fields, view: H
   let pageRequest: AbortController | undefined;
   let validation: AbortController | undefined;
   let query = '';
-  const request = (arguments_: Fields, signal: AbortSignal) => app.api<{ content: WordSourceAttributes }>(
-    'document.preview', { ...scope, view: 'word-source-attributes', ...arguments_ }, signal);
+  const request = (arguments_: Fields, signal: AbortSignal) => app.api(
+    'document.preview', { ...scope, view: 'word-source-attributes', ...arguments_ }, signal).then(readSource);
   const displayError = (target: HTMLElement, error: unknown) => {
     target.textContent = error instanceof Error ? error.message : String(error);
   };

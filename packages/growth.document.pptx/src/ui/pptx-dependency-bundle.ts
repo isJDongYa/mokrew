@@ -1,7 +1,21 @@
+import { finite, list, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
 import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+const readDependencies = reader(shape({
+  content: shape({
+    assets: list(shape({
+      id: text, name: text, category: text, bytes: finite, mimeType: text, status: text,
+      digest: optional(text), copyright: optional(text), license: optional(text),
+      licenseUrl: optional(text),
+    })),
+    external: strings, embedded: strings,
+  }),
+}), 'document.preview');
+const readBundle = reader(shape<{content: Export}>({content: shape({name: text, mime: text, base64: text})}), 'document.preview');
+const readPaths = reader(shape({content: shape({paths: strings, excluded: finite})}), 'document.preview');
 
 type Scope = { id: string; workspace?: string };
 type Asset = { id: string; name: string; category: string; bytes: number; mimeType: string; status: string; digest?: string;
@@ -19,8 +33,8 @@ export async function openPptxDependencyBundle(app: Workbench, scope: Scope, sig
   download: (asset: Blob, name: string) => void,
 ): Promise<void> {
   const label = (zh: string,en: string) => officeLabel(app,[zh,en]);
-  const { content } = await app.api<{ content: { assets: Asset[]; external: string[]; embedded: string[] } }>('document.preview',
-    { ...scope,view:'presentation-dependencies' },signal);
+  const { content } = readDependencies(await app.api('document.preview',
+    { ...scope,view:'presentation-dependencies' },signal));
   signal.throwIfAborted();
   const dialog = element('dialog','office-dependency-bundle');
   const title = label('打包演示文稿依赖','Package presentation dependencies');
@@ -86,8 +100,8 @@ export async function openPptxDependencyBundle(app: Workbench, scope: Scope, sig
       const selection = selected().map(({ asset,notice }) => ({
         id:asset.id,digest:asset.digest,permission:true,licenseNotice:notice?.value.trim(),
       }));
-      const { content } = await app.api<{ content: Export }>('document.preview',
-        { ...scope,view:'presentation-dependency-bundle',selected:selection },signal);
+      const { content } = readBundle(await app.api('document.preview',
+        { ...scope,view:'presentation-dependency-bundle',selected:selection },signal));
       signal.throwIfAborted();
       const bytes = decodeBase64(content.base64);
       download(new Blob([bytes],{ type:content.mime }),content.name);
@@ -112,8 +126,8 @@ export async function openPptxDependencyBundle(app: Workbench, scope: Scope, sig
 }
 export async function packagePresentation(app:Workbench,scope:Scope,source:{name:string;path?:string;revision:unknown},
   archive:boolean,signal:AbortSignal) {
-  const {content}=await app.api<{content:{paths:string[];excluded:number}}>('document.preview',
-    {...scope,view:'presentation-handoff'},signal);
+  const {content}=readPaths(await app.api('document.preview',
+    {...scope,view:'presentation-handoff'},signal));
   signal.throwIfAborted();
   const title=officeLabel(app,archive?['将演示文档打包成压缩文件','Package as ZIP']:['打包成文件夹','Package as folder']);
   const modal=element('dialog','office-dependency-bundle pptx-handoff');

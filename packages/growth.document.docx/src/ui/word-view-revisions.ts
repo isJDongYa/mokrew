@@ -1,3 +1,4 @@
+import { readFont } from './word-action-results.js';
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTypography } from '@mokrew/document/ui/office-typography';
 import { mapWordPoint } from '@mokrew/docx-shared/positions';
@@ -68,7 +69,7 @@ export function wordViewRevisions(shell: WordEditorHost, state: ViewState) {
   async function prepareFonts(content: Fields, changed: boolean, signal: AbortSignal) {
     if (!changed && typography) return;
     const next = await readWordTypography(list(obj(content.word).fonts), resource =>
-      app.api<{ base64: string }>('document.resource', { ...scope, resource }, signal), typography);
+      app.api('document.resource', { ...scope, resource }, signal).then(readFont), typography);
     if (signal.aborted || shell.disposed || next === typography) return;
     clearFonts();
     for (const face of next.faces) fonts.add(face);

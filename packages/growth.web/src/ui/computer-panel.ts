@@ -1,6 +1,13 @@
+import { flag, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { element, textButton } from '@mokrew/workbench/ui/elements';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
+
+const readStatus = reader(shape<Status>({
+  platform: text, capture: flag, input: flag, windowList: flag, accessibility: flag,
+  permissionSettings: optional(flag), detail: optional(text), backend: optional(text),
+  sharing: optional(flag), canRequestInput: optional(flag),
+}), 'computer.status');
 
 type Status = {
   platform: string; capture: boolean; input: boolean; windowList: boolean; accessibility: boolean;
@@ -45,7 +52,7 @@ export function createComputerPanel(app: Workbench, host: HTMLElement): Panel {
     message.classList.remove('danger');
     try {
       if (permission) await app.api('computer.requestPermission', { permission }, controller.signal);
-      const status = await app.api<Status>('computer.status', {}, controller.signal);
+      const status = readStatus(await app.api('computer.status', {}, controller.signal));
       if (controller.signal.aborted) return;
       platform.textContent = platforms[status.platform] ?? status.platform;
       message.textContent = status.detail ?? '';

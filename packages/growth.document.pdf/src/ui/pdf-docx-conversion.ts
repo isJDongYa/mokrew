@@ -1,3 +1,4 @@
+import { finite, flag, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { isObject } from '@mokrew/contracts/field-values';
 import { downloadFile } from '@mokrew/workbench/ui/download';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
@@ -9,6 +10,14 @@ import { pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { requestDocumentPassword } from '@mokrew/document/ui/document-protection';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { pdfPageRange } from '@mokrew/document/ui/page-range';
+
+const isConversionSource = shape({
+  id: text, path: text, name: text, format: text, revision: finite, version: text, dirty: flag,
+  sourceState: optional(text),
+});
+const readConversionSource = reader(isConversionSource, 'conversion source');
+const readConversionPreview = reader(shape({content: isObject, document: isConversionSource}), 'document.preview');
+const readSavedPath = reader(shape({path: text}), 'document.save');
 
 export function showPdfDocxConversion(app:Workbench,result:Fields,lifetime:AbortSignal,
   render:(word:Fields,viewport:HTMLElement)=>HTMLElement[],
@@ -175,15 +184,15 @@ export function wordPdfImport(app:Workbench,workspace:string|undefined,path:stri
       local();
       if(!/\.pdf$/iu.test(file)||/^(?:[a-z]+:\/\/|\\\\|\/\/)/iu.test(file))
         throw new Error(t('请选择本地 PDF。','Choose a local PDF.'));
-      const loadSource=(password?:string,live=signal)=>app.api<Source>('document.open',{workspace,path:file,editor:false,password},live,false,true);
+      const loadSource=(password?:string,live=signal)=>app.api('document.open',{workspace,path:file,editor:false,password},live,false,true).then(readConversionSource);
       const doc=await loadSource().catch((e:unknown)=>{
         if(!isObject(e)||e.code!==pdfPasswordRequiredCode)throw e;
         return requestDocumentPassword(app,name.textContent??file,pdfPasswordRequiredCode,loadSource,signal);
       });
       if(!doc){status.textContent=t('已取消解锁。','Unlock cancelled.');return}
       if(doc.format!=='pdf')throw new Error(t('需要 PDF 文件。','A PDF file is required.'));
-      const info=await app.api<{content:Fields;document:Source}>('document.preview',
-        {workspace,id:doc.id,view:'workbench',pageLimit:0},signal,false,true);
+      const info=readConversionPreview(await app.api('document.preview',
+        {workspace,id:doc.id,view:'workbench',pageLimit:0},signal,false,true));
       local();
       if(object(info.content.pdfAccess).copy===false)throw new Error(t('该 PDF 禁止复制。','Copying this PDF is restricted.'));
       total=numeric(info.content.pageCount);
@@ -212,8 +221,8 @@ export function wordPdfImport(app:Workbench,workspace:string|undefined,path:stri
     busy(true);status.textContent=t('正在转换所选页面…','Converting selected pages…');
     try{
       local();
-      const result=await app.api<{content:Fields;document:Source}>('document.preview',
-        {...request,view:'pdf-docx-conversion'},signal,false,true);
+      const result=readConversionPreview(await app.api('document.preview',
+        {...request,view:'pdf-docx-conversion'},signal,false,true));
       check(result.document);
       showPdfDocxConversion(app,result.content,signal,render,preview=>{
         let savedPath='';
@@ -222,9 +231,9 @@ export function wordPdfImport(app:Workbench,workspace:string|undefined,path:stri
           confirm:async([target])=>{
             local();
             if (!/\.docx$/iu.test(target))throw new Error(t('文件扩展名应为 .docx。','Use a .docx filename.'));
-            check(await app.api<Source>('document.status',{workspace,id:pdf.id,checkSource:true,keepDraft:true},signal,false,true));
-            const saved=await app.api<{path:string}>('document.save',
-              {...request,copy:'pdf-office-conversion',format:'docx',path:target},signal,false,true);
+            check(readConversionSource(await app.api('document.status',{workspace,id:pdf.id,checkSource:true,keepDraft:true},signal,false,true)));
+            const saved=readSavedPath(await app.api('document.save',
+              {...request,copy:'pdf-office-conversion',format:'docx',path:target},signal,false,true));
             savedPath=saved.path;
           },
           accepted:async()=>{

@@ -1,3 +1,5 @@
+import { readOpened } from './sheet-action-results.js';
+import { finite, flag, isObject, reader, shape, text as checkedText } from '@mokrew/contracts/response-checks';
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
@@ -7,6 +9,10 @@ import type { SelectionHost } from './sheet-workbench.js';
 
 type TransferHost = Pick<SelectionHost,'app'|'grid'|'sheets'|'pending'|'write'|'commitInput'|'document'>;
 type Destination = { id: string; revision: number; dirty: boolean };
+
+const destination = shape<Destination>({ id:checkedText, revision:finite, dirty:flag });
+const readDestination = reader(destination, 'destination workbook');
+const readPreview = reader(shape({ document:destination, content:isObject }), 'destination workbook preview');
 
 export function createSheetTransfer(context: TransferHost, tab: Tab,
   scope: {id: string; workspace: Tab['workspaceId']}, lifetime: AbortSignal) {
@@ -26,9 +32,9 @@ export function createSheetTransfer(context: TransferHost, tab: Tab,
         if (!source || lifetime.aborted) return;
         const sheet = sheets().find(item=>item.id===sheetId);
         if (!sheet || context.grid?.hasDraft()) throw new Error(local(['请先确认源工作表中的输入','Finish entering data in the source worksheet first']));
-        const target = await app.api<Destination>('document.open',{ ...scope,path, editor: Boolean(tab.localFile) });
+        const target = await app.api('document.open',{ ...scope,path, editor: Boolean(tab.localFile) }).then(readOpened);
         if (target.id===source.id) throw new Error(local(['请选择另一个工作簿','Choose another workbook']));
-        const view = await app.api<{ document:Destination; content:Fields }>('document.preview',{...scope,id:target.id,view:'workbench'});
+        const view = await app.api('document.preview',{...scope,id:target.id,view:'workbench'}).then(readPreview);
         const workbook = obj(view.content.workbook);
         if (obj(workbook.protection).lockStructure===true) throw new Error(local([
           '目标工作簿结构受保护','Destination workbook structure is protected',
@@ -54,18 +60,18 @@ export function createSheetTransfer(context: TransferHost, tab: Tab,
             throw new Error(local(['请输入唯一且有效的工作表名','Enter a unique valid worksheet name']));
           }
           const address = {...scope,id:target.id};
-          const latest = await app.api<Destination>('document.status',address);
+          const latest = await app.api('document.status',address).then(readDestination);
           if (lifetime.aborted || context.document?.id!==source.id || context.document.revision!==source.revision || latest.revision!==target.revision) {
             throw new Error(local(['工作簿已修改，请重新预览复制位置','A workbook changed. Open the copy preview again.']));
           }
           if (move && latest.dirty) throw new Error(local([
             '目标工作簿有未保存的更改，请先保存后再移动。','Save pending changes in the destination before moving a sheet.',
           ]));
-          const copied=await app.api<Destination>('document.command',{...address,revision:latest.revision,editOnApply:true,command:{kind:'workbook.copyWorksheetFrom',
-            sourceId:source.id,sourceRevision:source.revision,sheetId,name,position:Number(values.position),state:values.state}});
+          const copied=await app.api('document.command',{...address,revision:latest.revision,editOnApply:true,command:{kind:'workbook.copyWorksheetFrom',
+            sourceId:source.id,sourceRevision:source.revision,sheetId,name,position:Number(values.position),state:values.state}}).then(readDestination);
           if (move) {
             // Never remove the source until the destination's exact revision has reached disk.
-            const saved=await app.api<Destination>('document.save',{...address,revision:copied.revision});
+            const saved=await app.api('document.save',{...address,revision:copied.revision}).then(readDestination);
             if (saved.id !== copied.id || saved.dirty || lifetime.aborted || context.document?.mode!=='edit' || context.document.id!==source.id ||
                 context.document.revision!==source.revision || context.grid?.hasDraft()) {
               throw new Error(local(['目标已收到副本，工作簿已变化，未移除源表。','Sheet copied. The workbook changed, so the source was retained.']));

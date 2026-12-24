@@ -1,3 +1,5 @@
+import { readOpened } from './word-action-results.js';
+import { readComparison } from './word-review-results.js';
 import { wordSaveConflictCode } from '@mokrew/contracts/document-version';
 import { wordFieldProfile } from './word-field-profile.js';
 import { saveWordAs, wordFileExtension, wordSaveDestination } from './word-save.js';
@@ -8,7 +10,7 @@ import { button } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openOfficeFileVersions, saveOfficeVersionCopy, type WordVersionPage } from '@mokrew/document/ui/office-file-versions';
 import { openOfficePackageProtection } from '@mokrew/document/ui/document-protection';
-import { openWordComparison, type WordComparison } from './word-compare-dialog.js';
+import { openWordComparison } from './word-compare-dialog.js';
 import { openWordFileDetails } from './word-file-details.js';
 import { openWordDocument, rememberWordDocument } from './word-open-document.js';
 import { wordVersionPreview } from './word-version-preview.js';
@@ -78,13 +80,14 @@ export function createWordFileSession(shell: FileHost, wordDirtyStatus: HTMLElem
   wordBackupStatus.onmousedown=event=>{if(event.button===0)event.preventDefault()};
   status.insertBefore(wordBackupStatus,wordDirtyStatus);
   function chooseWordComparison(): void {
-    let reference: Source | undefined;
+    let reference: Pick<Source, 'id'> | undefined;
     openPathPicker(app, {
       kind: 'file', title: local(['选择对照 DOCX', 'Choose DOCX to compare']), workspace: scope.workspace, accept: app.tr('confirm'),
       confirm: async ([path]) => {
         if (!/\.docx$/iu.test(path)) throw new Error(local(['请选择 DOCX 文档', 'Choose a DOCX document']));
-        reference = await app.api<Source>('document.open', { ...scope, path, editor: Boolean(tab.localFile) });
-        if (reference.id === id) throw new Error(local(['请选择另一份 DOCX 文档', 'Choose another DOCX document']));
+        const opened = await app.api('document.open', { ...scope, path, editor: Boolean(tab.localFile) }).then(readOpened);
+        if (opened.id === id) throw new Error(local(['请选择另一份 DOCX 文档', 'Choose another DOCX document']));
+        reference = opened;
       },
       accepted: () => {
         if (!reference || shell.disposed) return;
@@ -94,10 +97,10 @@ export function createWordFileSession(shell: FileHost, wordDirtyStatus: HTMLElem
           editable: editable,
           allowSwap: true,
           createReport: async report => { await app.newWordDraft(tab,report) },
-          read: (granularity, signal, reversed) => app.api<WordComparison>('document.preview', {
+          read: (granularity, signal, reversed) => app.api('document.preview', {
             ...scope, view: 'compare-docx', granularity,
             ...(reversed ? { id: referenceId, referenceId: id } : { referenceId }),
-          }, signal),
+          }, signal).then(readComparison),
           merge: (value, ids, granularity) => applyCommand({ command: { kind: 'word.mergeComparison', referenceId,
             originalRevision: value.document.revision, referenceRevision: value.reference.revision, ids, granularity } }),
         });
@@ -119,9 +122,9 @@ export function createWordFileSession(shell: FileHost, wordDirtyStatus: HTMLElem
       read: (granularity, signal) => {
         const fileVersion = expectedVersion;
         expectedVersion = undefined;
-        return app.api<WordComparison>('document.preview', {
+        return app.api('document.preview', {
           ...scope, view: 'compare-word-file-version', granularity, ...(fileVersion && { version: fileVersion }),
-        }, signal);
+        }, signal).then(readComparison);
       },
       action: {
         caption: ['保存审阅副本', 'Save reviewed copy'],

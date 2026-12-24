@@ -1,9 +1,13 @@
+import { readAccountStatus } from '@mokrew/contracts/action-results';
+import { choice, nullable, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { accountPage } from '@mokrew/contracts/account';
-import type { AccountAvatar, AccountIssue, AccountProfile, AccountStatus } from '@mokrew/contracts/account';
+import type { AccountIssue, AccountProfile, AccountStatus } from '@mokrew/contracts/account';
 import type { Label } from '@mokrew/workbench/workbench-ui';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
+
+const readAvatar = reader(nullable(shape({mime: choice('image/png', 'image/jpeg', 'image/webp'), data: text})), 'account.avatar');
 
 const issues: Record<AccountIssue, Label> = {
   unavailable: 'accountUnavailable', denied: 'accountDenied', expired: 'accountExpired',
@@ -50,7 +54,7 @@ export class AccountControl {
     const poll = onboarding ? window.setInterval(() => {
       const current = this.state;
       if (this.busy || current?.state !== 'authorizing') return;
-      void this.app.api<AccountStatus>('account.status', {}, AbortSignal.timeout(1000), false, true).then(next => {
+      void this.app.api('account.status', {}, AbortSignal.timeout(1000), false, true).then(readAccountStatus).then(next => {
         if (this.center === center && current === this.state) this.apply(next);
       }).catch(() => {});
     }, 1200) : undefined;
@@ -85,7 +89,7 @@ export class AccountControl {
 
   private async fetchAvatar(version: string): Promise<void> {
     try {
-      const image = await this.app.api<AccountAvatar | null>('account.avatar', {}, AbortSignal.timeout(10_000), false, true);
+      const image = readAvatar(await this.app.api('account.avatar', {}, AbortSignal.timeout(10_000), false, true));
       if (this.state?.profile?.avatar !== version || !image || !/^image\/(?:png|jpeg|webp)$/u.test(image.mime)
         || image.data.length > 700_000 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(image.data)) return;
       this.avatarUrl = 'data:' + image.mime + ';base64,' + image.data;
@@ -194,7 +198,7 @@ export class AccountControl {
 
   private async request(action: string): Promise<AccountStatus> {
     this.feedback = undefined;
-    const state = await this.app.api<AccountStatus>(action, {}, AbortSignal.timeout(12_000), false, true);
+    const state = readAccountStatus(await this.app.api(action, {}, AbortSignal.timeout(12_000), false, true));
     this.apply(state);
     return state;
   }

@@ -1,3 +1,4 @@
+import { readPath } from './word-action-results.js';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
@@ -79,8 +80,8 @@ export function openWordDocumentInspection(app: Workbench, scope: Fields, name: 
               workspace:typeof scope.workspace==='string'?scope.workspace:undefined,
               async confirm([path]){
                 if(path===sourceFile.path)throw new Error(local(['请另选新文件名以保留原稿。','Choose a new name to keep the source.']));
-                const result=await app.api<{path:string}>('document.save',
-                  {...scope,path,copy:'word-inspection',mode,confirm:true,revision:sourceFile.revision},active);
+                const result=await app.api('document.save',
+                  {...scope,path,copy:'word-inspection',mode,confirm:true,revision:sourceFile.revision},active).then(readPath);
                 saved=result.path;
               },
               accepted(){

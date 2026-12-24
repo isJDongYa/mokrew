@@ -3,7 +3,9 @@ import type { Client } from '@mokrew/tree/transport';
 import type { Tab } from './workbench.js';
 import { providerModels, selectedProviderId } from '@mokrew/contracts/schema';
 import type { Thinking, ThinkingCapability } from '@mokrew/contracts/schema';
-export type Snapshot = ReturnType<RunningTree['snapshot']>;
+type RuntimeSnapshot = ReturnType<RunningTree['snapshot']>;
+// SSH relays omit the remote account. Account controls always use the local runtime.
+export type Snapshot = Omit<RuntimeSnapshot, 'account'> & { account?: RuntimeSnapshot['account'] };
 export type Language = string;
 
 export function thinkingChoices(capability: ThinkingCapability): { label: string; thinking?: Thinking }[] {

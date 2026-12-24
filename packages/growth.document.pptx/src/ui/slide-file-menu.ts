@@ -1,3 +1,4 @@
+import { readView } from '@mokrew/document/ui/document-results';
 import { object, records } from '@mokrew/contracts/field-values';
 import { openOfficePackageProtection } from '@mokrew/document/ui/document-protection';
 import { openOfficeFileVersions } from '@mokrew/document/ui/office-file-versions';
@@ -49,7 +50,7 @@ export function createSlideFileMenu(session: SlideEditorHost, cursor: SlideEdito
 
   const compress = run((source, signal) => openPresentationCompression(app, scope, signal, downloadFile,
     source.mode !== 'edit' ? undefined : async (edits, revision) => {
-      const state = await app.api<SlideEditorDocument>('document.status', scope, signal);
+      const state = readView(await app.api('document.status', scope, signal));
       signal.throwIfAborted();
       if (state.mode !== 'edit' || session.document?.revision !== revision || state.revision !== revision) {
         throw new Error(local(['文稿已变化，请重新试算。', 'Document changed. Recalculate before saving.']));

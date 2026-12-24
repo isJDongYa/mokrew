@@ -1,3 +1,4 @@
+import { readExtension, readTarget, readSaved } from './word-action-results.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -30,8 +31,8 @@ export function wordSaveDestination(source: WordFile, copy = false, expected?: s
 export async function wordTabDestination(app: Workbench, scope: SaveScope,
     source: WordFile & { id: string; revision: number }, copy = false) {
   if (!source.path) return wordSaveDestination(source, copy);
-  const { document, content } = await app.api<{document:{id:string;revision:number};content?:string}>(
-    'document.preview', { ...scope, view: 'word-save-extension' });
+  const { document, content } = await app.api(
+    'document.preview', { ...scope, view: 'word-save-extension' }).then(readExtension);
   if (document.id !== source.id || document.revision !== source.revision) {
     throw new Error(app.language === 'en' ? 'Document changed. Please save again.' : '文档已更改，请重新保存。');
   }
@@ -44,12 +45,12 @@ export function saveWordAs(app: Workbench, scope: SaveScope,
   app.saveDocumentAs(scope, { name, path, format: 'docx' }, accepted, {
     async write(selected) {
       const path = extensionPattern.test(selected) ? selected : selected + extension;
-      const replaceWordTarget = await app.api<{path:string;version:string;revision:number} | null>(
-        'document.save', { ...scope, path, checkWordTarget: true });
+      const replaceWordTarget = await app.api(
+        'document.save', { ...scope, path, checkWordTarget: true }).then(readTarget);
       if (replaceWordTarget && !await confirmWordReplacement(app, replaceWordTarget.path)) return;
-      return app.api<{name:string;path:string}>('document.save', {
+      return app.api('document.save', {
         ...scope, path, ...(replaceWordTarget ? { replaceWordTarget } : {}),
-      });
+      }).then(readSaved);
     },
   });
 }

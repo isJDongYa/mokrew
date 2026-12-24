@@ -1,3 +1,4 @@
+import { optional, reader, shape, text as isText } from '@mokrew/contracts/response-checks';
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { safeFilename, downloadFile } from '@mokrew/workbench/ui/download';
@@ -18,6 +19,8 @@ import type { PictureExportSettings } from './pptx-picture-batch.js';
 import { openPictureCarousel } from './pptx-picture-carousel.js';
 import { picturePositions } from './pptx-picture-scope.js';
 import { slidePictureResources, slideSvgFile } from './slide-picture-sources.js';
+
+const readSavedFile = reader(shape({path: isText, existingVersion: optional(isText)}), 'document.save');
 
 export function createSlidePictureEditing(context: SlideEditorCursor, host: SlideEditorHost,
   raster: Parameters<typeof createSlideImageInput>[1]) {
@@ -160,8 +163,8 @@ export function createSlidePictureEditing(context: SlideEditorCursor, host: Slid
       openPathPicker(app,{kind:'save',title:local(['另存图片','Save pictures']),accept:app.tr('save'),
         workspace:scope.workspace,path:host.document.path,name,
         async confirm([path]) {
-          const save=(overwriteVersion?:string)=>app.api<{path:string;existingVersion?:string}>('document.save',
-            {...scope,copy:'pptx-pictures',path,revision,picturePositions:positions,...settings,overwriteVersion},signal);
+          const save=(overwriteVersion?:string)=>app.api('document.save',
+            {...scope,copy:'pptx-pictures',path,revision,picturePositions:positions,...settings,overwriteVersion},signal).then(readSavedFile);
           validate();
           const check=await save();
           if (check.existingVersion) {

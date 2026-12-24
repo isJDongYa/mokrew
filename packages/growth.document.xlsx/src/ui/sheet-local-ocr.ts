@@ -1,6 +1,13 @@
+import { finite, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { SheetWorkbench } from './sheet-workbench.js';
 
 export type SheetOcrLine={text:string;rect:[number,number,number,number];confidence:number};
+function rectangle(value: unknown): value is SheetOcrLine['rect'] {
+  return Array.isArray(value) && value.length === 4 && value.every(finite);
+}
+const readOcr = reader(shape({ content:shape({
+  lines:list(shape<SheetOcrLine>({text, rect:rectangle, confidence:finite})),
+}) }), 'worksheet OCR result');
 export type SheetOcrResult={lines:SheetOcrLine[];text:string;table:string[][]};
 
 // Vision coordinates are normalized and use a bottom-left origin.
@@ -39,7 +46,7 @@ export async function recognizeSheetImage(view:SheetWorkbench,pngBase64:string,s
   const {tools,localData}=view;
   if(!tools.app.localRuntime)throw new Error(tools.label(['文字识别需要本机连接。','Text recognition requires a local connection.']));
   // Do not route the selected pixels to a remote runtime, even if the active target changes.
-  const result=await tools.app.api<{content:{lines:SheetOcrLine[]}}>('document.preview',
-    {...localData.scope,view:'screenshot-ocr',pngBase64},signal,false,true);
+  const result=await tools.app.api('document.preview',
+    {...localData.scope,view:'screenshot-ocr',pngBase64},signal,false,true).then(readOcr);
   return sheetOcrResult(result.content.lines);
 }

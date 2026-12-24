@@ -1,3 +1,4 @@
+import { choice, flag, list, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { fuzzyName } from '@mokrew/contracts/paths';
 import type { PathSuggestions } from '@mokrew/contracts/paths';
 import type { ConversationReference } from '@mokrew/contracts/references';
@@ -47,7 +48,15 @@ export interface ReferenceCandidate {
 }
 
 export interface ReferenceContext { workspace?: string; session?: string }
-type Call = <T>(action: string, input: Record<string, unknown>, signal: AbortSignal) => Promise<T>;
+type Call = (action: 'skill.list' | 'workspace.complete', input: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>;
+
+const readSkills = reader(list(shape<SkillItem>({ id: text, name: text, description: optional(text) })), 'skill list');
+const readPaths = reader(shape<PathSuggestions>({
+  scope: choice('workspace', 'global'), limited: optional(flag),
+  entries: list(shape({
+    name: text, path: text, kind: choice('directory', 'file'), detail: text, workspaceId: optional(text),
+  })),
+}), 'workspace suggestions');
 type Scope = 'workspace' | 'global';
 interface Source {
   text: string;
@@ -167,12 +176,12 @@ export class ComposerReferences {
   private async load(trigger: ReferenceTrigger, context: ReferenceContext, signal: AbortSignal): Promise<void> {
     try {
       if (trigger.kind === 'skill') {
-        const skills = await this.call<SkillItem[]>('skill.list', {}, signal);
+        const skills = readSkills(await this.call('skill.list', {}, signal));
         if (signal.aborted) return;
         this.items = skillsFor(skills, trigger.query);
       } else if (trigger.kind !== 'directive') {
-        const result = await this.call<PathSuggestions>('workspace.complete', { ...context, kind: trigger.kind,
-          query: trigger.query, scope: this.scope }, signal);
+        const result = readPaths(await this.call('workspace.complete', { ...context, kind: trigger.kind,
+          query: trigger.query, scope: this.scope }, signal));
         if (signal.aborted) return;
         this.shownScope = result.scope;
         this.limited = Boolean(result.limited);

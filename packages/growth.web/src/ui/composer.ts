@@ -1,3 +1,4 @@
+import { readMessageReceipt, readReceipt, readRestoredQueue } from '@mokrew/contracts/action-results';
 import { decodeJson } from '@mokrew/contracts/json-values';
 import { createQueueBar } from './composer-queue.js';
 import { activeTurn, canSteer, keepQueueEdit, staleQueueEdit, queueEditCommand, composerActionLabels, composerButtons, composerContext, composerModels, composerPermission, composerPermissions as permissions,
@@ -5,7 +6,7 @@ import { activeTurn, canSteer, keepQueueEdit, staleQueueEdit, queueEditCommand, 
 import type { DraftInput, SendMode, Submission } from '@mokrew/workbench/session-ui';
 import { approvalForSession } from '@mokrew/workbench/approval-ui';
 export type { DraftInput } from '@mokrew/workbench/session-ui';
-import type { Input, PermissionMode, Receipt, Session, Thinking, ThinkingCapability, Turn, WorkbenchRecord } from '@mokrew/contracts/schema';
+import type { Input, PermissionMode, Receipt, Session, Thinking, ThinkingCapability, Turn } from '@mokrew/contracts/schema';
 import { checkingGoal } from '@mokrew/contracts/schema';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { mergeReferences, parseReferences, referenceKey, referenceLabel } from '@mokrew/contracts/references';
@@ -264,9 +265,9 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     draft.update?.();
     try {
       const saved = await app.flushDraft(key, value);
-      const result = await app.api<{ restored: WorkbenchRecord }>('message.queue', {
+      const result = readRestoredQueue(await app.api('message.queue', {
         ...queueEditCommand(id, value), destination: 'composer', draftRevision: saved?.revision,
-      });
+      }));
       if (draft.value === value) app.restoredDraft(result.restored);
       await app.refresh();
       pendingBar.reveal();
@@ -383,13 +384,13 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
       let result: Receipt;
       try {
         const saved = await app.flushDraft(key, value);
-        result = await confirmSubmission(signal => app.api<Receipt>('message.send', {
+        result = await confirmSubmission(signal => app.api('message.send', {
           composer: saved ? { key: saved.key, revision: saved.revision } : undefined,
           ...request, session: id, homeWorkspace: id ? undefined : request.workspace,
           text: value.text, references: parseReferences(value.references),
           expectedTurnId: value.replace?.turnId, expectedInputId: value.replace?.requestId,
-        }, signal), async signal => (await app.api<{ receipt: Receipt } | null>('message.receipt',
-          { requestId: request.requestId, optional: true }, signal))?.receipt, { reconcile: Boolean(value.pendingRequestId) });
+        }, signal).then(readReceipt), async signal => (readMessageReceipt(await app.api('message.receipt',
+          { requestId: request.requestId, optional: true }, signal)))?.receipt, { reconcile: Boolean(value.pendingRequestId) });
       } catch (error) {
         if (draft.value === value) await markInvalid(value);
         showFeedback(app.tr('sendFailed') + ' · ' + diagnosticMessage(error));

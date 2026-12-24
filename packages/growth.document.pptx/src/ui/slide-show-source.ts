@@ -1,4 +1,7 @@
+import { optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+const readPlayback = reader(shape<{content: Playback}>({content: shape({snapshot: text, token: optional(text), mime: optional(text), base64: optional(text)})}), 'document.preview');
 
 type Asset = { mime: string; base64: string };
 type Playback = { snapshot: string; token?: string; mime?: string; base64?: string };
@@ -10,9 +13,9 @@ export function slideShowSource(app: Workbench, scope: Record<string, unknown>, 
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const request = async (action: 'start' | 'stop' | 'asset', token?: string, resource?: string) => {
-    const { content } = await app.api<{ content: Playback }>('document.preview', {
+    const { content } = readPlayback(await app.api('document.preview', {
       ...scope, view: 'presentation-playback', action, snapshot, token, resource,
-    }, action === 'asset' ? signal : undefined);
+    }, action === 'asset' ? signal : undefined));
     if (content.snapshot !== snapshot) throw new Error('Slide show revision changed');
     return content;
   };

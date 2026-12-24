@@ -1,3 +1,5 @@
+import { readVersions } from './document-results.js';
+import { finite, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { officeSourceVersionViews } from '@mokrew/contracts/document-version';
 import type { WordFileVersion, WordSourceVersions } from '@mokrew/contracts/document-version';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
@@ -6,6 +8,9 @@ import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+const readVersionDirectory = reader(shape({content: shape({directory: text, page: finite, count: finite, image: text})}), 'document.preview');
+const readSavedPath = reader(optional(shape({path: text})), 'document.save');
 
 type Source = { path?: string; name: string; revision: number };
 type Kind = 'word-backup' | 'word-reviewed' | 'xlsx-backup' | 'pptx-backup';
@@ -55,9 +60,9 @@ export function saveOfficeVersionCopy(app: Workbench, scope: Fields, source: Sou
       if (kind==='word-backup' && path===source.path)
         throw new Error(local(['请选择与当前文档不同的副本路径。','Choose a different path for the recovered copy.']));
       try {
-        saved = await app.api('document.save', {
+        saved = readSavedPath(await app.api('document.save', {
           ...scope, path, copy: kind, revision: source.revision, ...(backup ? { version: backup.version } : {}),
-        }, signal);
+        }, signal));
       } catch(error) {
         if (kind==='word-backup' && error instanceof Error && /\bEEXIST\b/u.test(error.message))
           throw new Error(local(['已有同名文件。请更换副本名称或保存位置。','A file with this name already exists. Choose another name or location.']));
@@ -113,7 +118,7 @@ export function openOfficeFileVersions(app: Workbench, scope: Fields, source: So
   };
   const view = officeSourceVersionViews[format];
   const backupKind = { docx: 'word-backup', xlsx: 'xlsx-backup', pptx: 'pptx-backup' }[format] as Kind;
-  void app.api<{ content: WordSourceVersions }>('document.preview', { ...scope, view }, active).then(({ content }) => {
+  void app.api('document.preview', { ...scope, view }, active).then(readVersions).then(({ content }) => {
     if (active.aborted) return;
     status.textContent = content.conflict ? local(['磁盘版本已变化', 'The disk version changed'])
       : content.dirty ? local(['编辑器有未保存的修改', 'The editor has unsaved changes'])
@@ -149,8 +154,8 @@ export function openOfficeFileVersions(app: Workbench, scope: Fields, source: So
         const load=async(page:number)=>{
           preview.disabled=prev.disabled=next.disabled=true;
           try {
-            const result=await app.api<{content:{directory:string;page:number;count:number;image:string}}>(
-              'document.preview',{...scope,view:'pptx-backup-page',version:backup.version,page},active);
+            const result=readVersionDirectory(await app.api(
+              'document.preview',{...scope,view:'pptx-backup-page',version:backup.version,page},active));
             if (active.aborted) return;
             current=result.content.page;
             image.src='data:image/png;base64,'+result.content.image;

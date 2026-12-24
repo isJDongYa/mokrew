@@ -1,3 +1,5 @@
+import { readDocumentAsset } from '@mokrew/document/ui/document-results';
+import { finite, reader, shape, text as isText } from '@mokrew/contracts/response-checks';
 import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { captureDocumentRevision } from '@mokrew/document/ui/document-output';
 import { safeFilename, downloadFile } from '@mokrew/workbench/ui/download';
@@ -17,6 +19,9 @@ import { slideTitle } from './slide-navigation.js';
 import { slideNotesDocument } from './slide-notes-document.js';
 import { waitForSlideTextPaint } from './slide-text-paint.js';
 import { planVideo } from './slide-video-scene.js';
+
+const readDocumentId = reader(shape({id: isText, revision: finite}), 'presentation');
+const readSavedFile = reader(shape({path: isText}), 'document.save');
 
 type SlideRenderer = {
   image(run: () => Promise<void>): Promise<void>;
@@ -65,8 +70,8 @@ export function createSlideOutput(host: SlideEditorHost, cursor: SlideEditorCurs
     if (!host.signal || !host.document) return;
     const {id, revision, signal: lifetime} = captureSource();
     openPresentationOutput(app,tab,id,initial,lifetime,(source,signal)=>{
-      const work=resources.assets(signal,revision,undefined,resource=>app.api<{mime:string;base64:string}>(
-        'document.resource',{...scope,id:source.id,revision:source.revision,resource},signal));
+      const work=resources.assets(signal,revision,undefined,resource=>app.api(
+        'document.resource',{...scope,id:source.id,revision:source.revision,resource},signal).then(readDocumentAsset));
       return {
         draw:page=>render(source.deck,page,work),
         ready:async () => { await work.ready() },
@@ -92,7 +97,7 @@ export function createSlideOutput(host: SlideEditorHost, cursor: SlideEditorCurs
         return blob;
       },
       download: async (file, filename) => {
-        const state = await app.api<{id:string;revision:number}>('document.status', scope, signal);
+        const state = readDocumentId(await app.api('document.status', scope, signal));
         check(state);
         downloadFile(file, filename);
       },
@@ -154,7 +159,7 @@ export function createSlideOutput(host: SlideEditorHost, cursor: SlideEditorCurs
       if(output.trim()){
         const base64=await blobBase64(video);
         check();
-        const result=await app.api<{path:string}>('document.save',{...scope,revision,path:output.trim(),copy:'pptx-output',base64},signal);
+        const result=readSavedFile(await app.api('document.save',{...scope,revision,path:output.trim(),copy:'pptx-output',base64},signal));
         app.alert(local(['已输出视频 ','Exported video '])+result.path);
       }else downloadFile(video, safeFilename(current.name.replace(/\.\w+$/u, ''), 'presentation') + '.webm');
     },local(['输出','Export']),undefined,{label:local(['输出为视频','Export video'])});

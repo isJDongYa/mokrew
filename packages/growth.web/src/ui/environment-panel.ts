@@ -1,9 +1,26 @@
+import { choice, finite, flag, list, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { EnvironmentGroup, EnvironmentReport, ProgramKind, ProgramSource } from '@mokrew/contracts/programs';
 import type { Label } from '@mokrew/workbench/workbench-ui';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
+
+const readEnvironment = reader(shape({
+  host: shape({name: text, platform: text, arch: text}), workspaceId: optional(text), revision: finite,
+  generation: finite,
+  groups: list(shape({
+    kind: choice('chrome', 'node', 'shell', 'qpdf', 'verapdf'),
+    preference: optional(shape({path: text, scope: choice('workspace', 'runtime')})),
+    programs: list(shape({
+      registered: optional(flag), path: text,
+      source: choice('path', 'system', 'environment', 'runtime', 'manual'), version: optional(text),
+      shell: optional(choice('posix', 'cmd', 'powershell')), isolated: optional(flag),
+      nodeCommand: optional(flag), problem: optional(choice('missing', 'notExecutable', 'unrecognized')),
+      active: finite,
+    })),
+  })),
+}), 'environment');
 
 const kinds: Record<ProgramKind, string> = { node: 'Node.js', shell: 'Shell', chrome: 'Chrome / Chromium', qpdf: 'QPDF', verapdf:'veraPDF' };
 const sources: Record<ProgramSource, Label> = {
@@ -109,7 +126,7 @@ export function createEnvironmentPanel(app: Workbench, host: HTMLElement): Panel
     catalog.inert = true;
     let succeeded = false;
     try {
-      const value = await app.api<EnvironmentReport>('environment.' + action, { workspace: scope.value || undefined, ...params }, signal);
+      const value = readEnvironment(await app.api('environment.' + action, { workspace: scope.value || undefined, ...params }, signal));
       if (signal.aborted) return;
       report = value;
       catalog.inert = false;

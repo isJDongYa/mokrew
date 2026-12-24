@@ -1,4 +1,5 @@
-import type { WorkbookSourceRow, WorkbookSourceView } from '@mokrew/contracts/spreadsheet-package';
+import { readSource } from './workbook-package-results.js';
+import type { WorkbookSourceRow } from '@mokrew/contracts/spreadsheet-package';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -66,9 +67,9 @@ export function openWorkbookSourceCompatibility(app: Workbench, scope: Fields, n
     rows.replaceChildren();
     status.textContent = local(['正在读取 XML 源位置…', 'Reading XML source positions…']);
     try {
-      const { content } = await app.api<{ content: WorkbookSourceView }>('document.preview', {
+      const { content } = await app.api('document.preview', {
         ...scope, view: 'workbook-compatibility', part, mode: mode.value, query: filter.value, offset: start,
-      }, active);
+      }, active).then(readSource);
       if (active.aborted) return;
       if (!parts.options.length) parts.append(...content.parts.map(path => new Option(path, path)));
       parts.value = content.part;
@@ -138,11 +139,11 @@ export function openWorkbookSourceCompatibility(app: Workbench, scope: Fields, n
           more.disabled = true;
           errorStatus.textContent = '';
           try {
-            const { content } = await app.api<{ content: WorkbookSourceView }>('document.preview', {
+            const { content } = await app.api('document.preview', {
               ...scope, view: 'workbook-compatibility', part, revision, offset: nextOffset,
               ...(row.attribute ? { mode:'attributes',attributePosition:row.source.start }
                 : {mode:'nodes',elementPosition:row.source.start}),
-            }, active);
+            }, active).then(readSource);
             if (active.aborted || !content.valueChunk) return;
             const { value, length } = content.valueChunk;
             if (nextOffset === 0) raw.textContent = '';

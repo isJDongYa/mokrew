@@ -1,8 +1,18 @@
+import { choice, either, finite, flag, list, nullable, optional, reader, shape, strings, text, valuesOf } from '@mokrew/contracts/response-checks';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+const readInspection = reader(shape<{content: Result}>({
+  content: shape({
+    part: text, xmlParts: strings,
+    rows: list(shape({key: text, detail: valuesOf(optional(nullable(either(flag, text, finite))))})),
+    total: finite, offset: finite, pageSize: finite,
+    signatureState: optional(choice('present', 'removal-pending', 'removed', 'unsigned')),
+  }),
+}), 'document.preview');
 
 // Pin an edited property's identity to the selected AST entry. A name typed
 // into a new row must never overwrite an existing entry.
@@ -201,10 +211,10 @@ export function openPresentationPackageInspection(app: Workbench, scope: Fields,
     records.replaceChildren();
     range.textContent = '';
     try {
-      const { content } = await app.api<{ content: Result }>('document.preview', {
+      const { content } = readInspection(await app.api('document.preview', {
         ...scope, view: 'presentation-package', section, query: query.value, offset, ...sourceOffsets,
         ...(chooseXmlPart && part.value ? { part: part.value } : {}),
-      }, signal);
+      }, signal));
       if (signal.aborted) return;
       if (chooseXmlPart) {
         part.replaceChildren(...content.xmlParts.map(path => new Option(path, path)));

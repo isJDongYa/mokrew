@@ -1,9 +1,15 @@
+import { choice, finite, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { errorText } from '@mokrew/contracts/schema';
-import type { ManagedRuntimeInfo, RuntimeConnection, RuntimeMode, SshPrompt } from '@mokrew/contracts/server';
+import type { RuntimeConnection, RuntimeMode, SshPrompt } from '@mokrew/contracts/server';
 import type { Label } from '@mokrew/workbench/workbench-ui';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
+
+const readRuntimeStatus = reader(shape({
+  mode: optional(choice('desktop', 'tui', 'persistent')), url: optional(text), directory: optional(text),
+  pid: optional(finite), connections: optional(finite), activeTurns: optional(finite),
+}), 'runtime.status');
 
 const modes: Record<RuntimeMode, Label> = {
   desktop: 'runtimeDesktopOwned', tui: 'runtimeTuiOwned', persistent: 'runtimePersistent',
@@ -33,7 +39,7 @@ export function createRuntimePanel(app: Workbench, body: HTMLElement): Panel {
     row.append(element('span', '', app.tr(name)), value);
     body.append(row);
   }
-  void app.api<Partial<ManagedRuntimeInfo>>('runtime.status', {}, signal, false, true).then(state => {
+  void app.api('runtime.status', {}, signal, false, true).then(readRuntimeStatus).then(state => {
     local.textContent = app.tr(state.mode ? modes[state.mode] : 'connected');
   }).catch(error => { if (!signal.aborted) local.textContent = errorText(error) });
 

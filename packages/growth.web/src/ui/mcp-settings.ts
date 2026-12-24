@@ -1,3 +1,4 @@
+import { flag, isObject, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { Snapshot } from '@mokrew/workbench/workbench-ui';
 import { errorText } from '@mokrew/contracts/schema';
 import { array, obj, str, parseJson, type Obj } from '@mokrew/contracts/json-values';
@@ -5,6 +6,13 @@ import { button, element, field, input, textButton } from '@mokrew/workbench/ui/
 import { invoke, output } from '@mokrew/workbench/ui/panel-tools';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
+
+const readImportedServers = reader(list(shape({id: text, transport: text, existing: flag})), 'mcp.import');
+const readAuthorizationUrl = reader(shape({url: text}), 'mcp.oauth.start');
+const readTools = reader(list(shape({
+  name: text, tool: text, description: text, inputSchema: isObject, enabled: flag, readOnly: flag,
+  readOnlyHint: flag,
+})), 'mcp.tools');
 
 type Server = Snapshot['mcpServers'][number];
 type ToolRow = { name: string; tool: string; description: string; inputSchema: Obj; enabled: boolean; readOnly: boolean; readOnlyHint: boolean };
@@ -155,7 +163,7 @@ export function createMcpSettings(app: Workbench, parent: HTMLElement, revealCon
     }));
     const preview = mcpDialog(app, copy('导入 MCP 配置', 'Import MCP configuration'), copy('预览', 'Preview'), async () => {
       const args = { config: source.value };
-      const items = await app.api<{ id: string; transport: string; existing: boolean }[]>('mcp.import', args);
+      const items = readImportedServers(await app.api('mcp.import', args));
       const replacement = items.some(item => item.existing);
       const confirmation = mcpDialog(app, copy('确认导入', 'Confirm import'),
         replacement ? copy('导入并替换同名项', 'Import and replace matching entries') : copy('导入', 'Import'), async () => {
@@ -177,7 +185,7 @@ export function createMcpSettings(app: Workbench, parent: HTMLElement, revealCon
   }
 
   async function inspect(entry: Server) {
-    const items = await app.api<ToolRow[]>('mcp.tools', { id: entry.id });
+    const items = readTools(await app.api('mcp.tools', { id: entry.id }));
     const selection = new Map<ToolRow, { use: HTMLInputElement; read: HTMLInputElement }>();
     const dialog = mcpDialog(app, entry.id + ' · ' + copy('工具', 'Tools'), app.tr('save'), async () => {
       await app.api('mcp.configure', { id: entry.id, revision: entry.revision, excludeTools: [...selection].filter(([, flags]) => !flags.use.checked).map(([tool]) => tool.name),
@@ -288,7 +296,7 @@ export function createMcpSettings(app: Workbench, parent: HTMLElement, revealCon
     });
     if (entry.status === 'needs-authentication' && entry.oauth !== false) {
       actions.append(textButton(copy('登录', 'Sign in'), () => app.act(async () => {
-        const login = await app.api<{ url: string }>('mcp.oauth.start', { id: entry.id });
+        const login = readAuthorizationUrl(await app.api('mcp.oauth.start', { id: entry.id }));
         const panel = mcpDialog(app, copy('登录 MCP 服务', 'Sign in to MCP service'));
         const link = element('a', 'flat-button', copy('在浏览器继续', 'Continue in browser'));
         link.href = login.url;

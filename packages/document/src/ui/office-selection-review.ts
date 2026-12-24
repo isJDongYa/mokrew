@@ -1,7 +1,10 @@
+import { list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { selectedModel } from '@mokrew/contracts/schema';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+const readSuggestions = reader(list(shape({text: text, reason: text})), 'model.reviewText');
 
 type Suggestion = { text: string; reason: string };
 
@@ -95,8 +98,8 @@ export function openSelectionReview(app: Workbench, options: {
     status.textContent = label('正在获取建议…', 'Getting suggestions…');
     update();
     try {
-      const values = await app.api<Suggestion[]>('model.reviewText',
-        { session, action: mode.value, language: language.value, text }, controller.signal);
+      const values = readSuggestions(await app.api('model.reviewText',
+        { session, action: mode.value, language: language.value, text }, controller.signal));
       if (pending !== controller || lifetime.aborted || !dialog.open) return;
       choices = values;
       selected = choices.length ? 0 : -1;

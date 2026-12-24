@@ -1,9 +1,52 @@
+import { choice, finite, flag, isObject, list, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
 import { errorText } from '@mokrew/contracts/schema';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import type { Extensions } from '@mokrew/growth.extensions/extensions';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
+
+const trait = shape({
+  id: text, version: finite, interaction: choice('stream', 'call', 'mixed'), operations: strings,
+  schema: optional(text), key: optional(text), contract: optional(isObject),
+});
+const need = shape({
+  trait: trait, optional: optional(flag), provider: optional(text),
+  isolation: optional(choice('local', 'process', 'peer')), delegate: optional(flag),
+});
+const candidate = shape({
+  needs: list(need), provides: list(trait), environment: list(need), conflict: optional(text), id: text,
+  name: text, publisher: optional(text), license: optional(text), version: text, evidence: text,
+  isolation: choice('local', 'process'), activation: list(choice('startup', 'dynamic')),
+  access: list(choice('extensions', 'inspect', 'peers', 'storage')),
+  permissions: optional(shape({
+    read: optional(strings), write: optional(strings), network: optional(strings),
+    commands: optional(list(shape({file: text, args: strings}))),
+  })),
+  source: choice('builtin', 'installed', 'development', 'remote', 'legacy'), location: optional(text),
+  format: optional(text),
+});
+const reportFields = {
+  revision: finite, restart: flag, errors: strings, inbox: text,
+  peerExports: list(shape({growth: text, operation: text, capability: text})),
+  packages: list(shape({
+    live: flag, running: flag, instanceId: optional(text), selected: flag, locked: flag,
+    needs: list(need), provides: list(trait), environment: list(need), children: strings,
+    bonds: list(shape({consumer: text, provider: text, trait: text, operations: strings})), id: text,
+    name: text, publisher: optional(text), license: optional(text), version: text, evidence: text,
+    isolation: choice('local', 'process'), activation: list(choice('startup', 'dynamic')),
+    access: list(choice('extensions', 'inspect', 'peers', 'storage')),
+    permissions: optional(shape({
+      read: optional(strings), write: optional(strings), network: optional(strings),
+      commands: optional(list(shape({file: text, args: strings}))),
+    })),
+    source: choice('builtin', 'installed', 'development', 'remote', 'legacy'), location: optional(text),
+    format: optional(text),
+  })),
+};
+const readReport = reader(shape<Report>(reportFields), 'Growth report');
+const readCandidate = reader(candidate, 'growth.inspect');
+const readScan = reader(shape<Scan>({ ...reportFields, candidates: optional(list(candidate)) }), 'Growth scan');
 
 type Report = ReturnType<Extensions['list']>;
 type Item = Report['packages'][number];
@@ -43,17 +86,17 @@ export function createGrowthManager(app: Workbench, body: HTMLElement, dismiss: 
       if (!disposed) render();
     } catch (error) {
       if (!disposed) {
-        try { report = await app.api<Scan>('growth.list', {}, controller.signal); render() } catch { /* retain the original error */ }
+        try { report = readScan(await app.api('growth.list', {}, controller.signal)); render() } catch { /* retain the original error */ }
         status.textContent = errorText(error);
       }
     } finally { pending = false; body.removeAttribute('aria-busy') }
   };
   const inspect = (path: string, development = false) => run(async () => {
-    review = await app.api<Candidate>('growth.inspect', { path, development }, controller.signal);
+    review = readCandidate(await app.api('growth.inspect', { path, development }, controller.signal));
   });
   const load = (scan = false, path?: string) => run(async () => {
     review = undefined;
-    report = await app.api<Scan>(scan ? 'growth.scan' : 'growth.list', { path }, controller.signal);
+    report = readScan(await app.api(scan ? 'growth.scan' : 'growth.list', { path }, controller.signal));
     if (scan) await app.refresh();
   });
   const pick = (mode: 'development' | 'install' | 'file' | 'scan') => openPathPicker(app, {
@@ -122,8 +165,8 @@ export function createGrowthManager(app: Workbench, body: HTMLElement, dismiss: 
     const controls = element('div', 'environment-actions');
     const cancel = () => { review = undefined; preview.replaceChildren() };
     const commit = (enable: boolean) => run(async () => {
-      report = await app.api<Report>('growth.' + command, { revision: report?.revision, path: pack.location,
-        development: pack.source === 'development', evidence: pack.evidence, replace: previous?.evidence, trust, grant, enable }, controller.signal);
+      report = readReport(await app.api('growth.' + command, { revision: report?.revision, path: pack.location,
+        development: pack.source === 'development', evidence: pack.evidence, replace: previous?.evidence, trust, grant, enable }, controller.signal));
       cancel();
       await app.refresh();
     });

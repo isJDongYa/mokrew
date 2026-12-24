@@ -1,3 +1,4 @@
+import { readPresence } from './sheet-action-results.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { bindSheetWindow, nativeSheetGroup } from './sheet-window-state.js';
@@ -44,7 +45,7 @@ export function connectWorkbookSession(shared: WorkbookContext & { remoteRevisio
   if (app.localRuntime) bindSheetWindow(tab, lifetime, changed);
   const presence = connectSheetPresence({
     signal: lifetime,
-    request: (fields, leave) => app.api('document.sheetPresence', { ...scope, ...fields, windowGroup: nativeSheetGroup() }, undefined, leave),
+    request: (fields, leave) => app.api('document.sheetPresence', { ...scope, ...fields, windowGroup: nativeSheetGroup() }, undefined, leave).then(readPresence),
     view: () => shared.document && shared.grid && !lifetime.aborted ? {
       revision: shared.document.revision, selection: shared.grid.selectionAnchor(),
       name: app.state?.account?.profile?.name,

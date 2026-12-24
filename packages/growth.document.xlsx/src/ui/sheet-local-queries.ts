@@ -1,8 +1,9 @@
+import { readPathListing } from '@mokrew/contracts/action-results';
+import { finite, flag, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { SheetSelection } from './sheet-workbench.js';
 import { reserveWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
 import {sheetAddress,sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import type {WorkbookDataSourceRecord as RecordRow} from '@mokrew/contracts/spreadsheet-package';
-import type {PathListing} from '@mokrew/contracts/paths';
 import { element, button, field, input } from '@mokrew/workbench/ui/elements';
 import { invoke } from '@mokrew/workbench/ui/panel-tools';
 import type {DataContext} from './sheet-local-data.js';
@@ -16,6 +17,9 @@ import type {QueryMatrix} from './sheet-query-plan.js';
 import {parseQuerySource,checkedQuery,connectionRows,connectionMatrix,decodeQueryText,folderRows,sourceRows,textMatrix,type QuerySource} from './sheet-query-source.js';
 
 type Book={id:string;revision:number;sheets:Fields[];name:string;version?:string};
+const readQueryStatus = reader(shape({
+  revision:finite, version:optional(text), dirty:flag, sourceState:optional(text),
+}), 'query source status');
 type Host={
   tools:OfficeTools;context:DataContext;locked:boolean;current:()=>Book;
   selected:()=>SheetSelection|undefined;book:(path:string)=>Promise<Book>;
@@ -60,7 +64,7 @@ export function localQueries(host:Host){
     if(!state||state.id!==source.id||state.revision!==source.revision)
       throw Error(t('目标工作簿已更改，请重新预览。','Destination changed. Preview again.'));
   };
-  const browse=async(path:string)=>app.api<PathListing>('workspace.browse',{workspace:scope.workspace,path,skipSymbolicLinks:true});
+  const browse=async(path:string)=>app.api('workspace.browse',{workspace:scope.workspace,path,skipSymbolicLinks:true}).then(readPathListing);
   const choose=(caption:string,extensions?:string[],multiple=false)=>new Promise<string[]>(resolve=>{
     let values:string[]=[];
     const shared={title:caption,workspace:scope.workspace,accept:app.tr('confirm'),
@@ -70,8 +74,8 @@ export function localQueries(host:Host){
   // An open document can still serve a cached grid after its file disappears.
   // Require the current disk version both when listing and after reading a grid.
   async function verifySource(b:Book){
-    const state=await app.api<Book & {sourceState?:string;dirty:boolean}>('document.status',{
-      ...scope,id:b.id,checkSource:true,keepDraft:true});
+    const state=await app.api('document.status',{
+      ...scope,id:b.id,checkSource:true,keepDraft:true}).then(readQueryStatus);
     if(state.sourceState==='missing')throw Error(t('找不到来源文件，请重新选择来源。','Source file not found. Choose the source again.'));
     if(state.dirty||state.sourceState||b.version!==state.version||b.revision!==state.revision)
       throw Error(t('来源存在未保存的编辑或已更改，请先保存并重新预览。','Save changes to the source and preview again.'));

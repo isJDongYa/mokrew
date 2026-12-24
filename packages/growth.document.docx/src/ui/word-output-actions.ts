@@ -1,3 +1,4 @@
+import { readPath } from './word-action-results.js';
 import { object as obj, stringValue as text } from '@mokrew/contracts/field-values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { element } from '@mokrew/workbench/ui/elements';
@@ -39,7 +40,7 @@ export function openWordOutput(context: WordEditingContext, tools: OfficeTools, 
       title:local(['选择目录','Choose directory']),accept:app.tr('confirm'),initialDirectory:parent(context.document?.path),
       confirm:async ([path])=>accept(path)}),
     write:async(inputs,folder,name,deadline)=>{
-      const result=await app.api<{path:string}>('document.save',{...scope,copy:'word-pages',name,inputs:inputs.map(pages.input),folder,deadline});
+      const result=await app.api('document.save',{...scope,copy:'word-pages',name,inputs:inputs.map(pages.input),folder,deadline}).then(readPath);
       app.refreshFiles([result.path]);
       return result;
     },

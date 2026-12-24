@@ -1,3 +1,5 @@
+import { readDocumentAsset } from '@mokrew/document/ui/document-results';
+import { choice, finite, flag, optional, reader, shape, text as isText } from '@mokrew/contracts/response-checks';
 import type { mountPdfFormFields } from './pdf-form-controls.js';
 import { element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { createPdfActivity, type ActivityControls } from './pdf-activity.js';
@@ -31,6 +33,12 @@ import { showPdfSignatureAppearance } from './pdf-signature-appearance.js';
 import { showPdfTextBlockLayout } from './pdf-text-block-layout.js';
 import { openPdfScanComposer } from './pdf-scan-composer.js';
 import { createPdfNavigation } from './pdf-navigation.js';
+
+const readPdfStatus = reader(shape<PdfDocument>({
+  id: isText, version: isText, cursor: finite, revision: finite, astRevision: optional(finite),
+  name: isText, mode: choice('read', 'edit'), format: isText, path: optional(isText), dirty: flag,
+  pdfSourceChange: optional(choice('modified', 'replaced', 'companion-missing', 'companion-changed')),
+}), 'document.status');
 
 type PdfDocument = {
   id:string; version:string; cursor:number; revision:number; astRevision?:number;
@@ -139,7 +147,7 @@ export function createPdfWorkspace<T extends PdfDocument>(context: WorkspaceHost
     selectionStatus: element('span', 'pdf-selection-status'),
     selectedPages: () => pdfNavigation.pages.selected(),
     pageCaption: (page:number) => pdfNavigation.pages.caption(page),
-    status: (signal:AbortSignal) => app.api<T>('document.status', scope, signal),
+    status: (signal:AbortSignal) => app.api('document.status', scope, signal).then(readPdfStatus),
     openPage: (page:number) => session.reader?.jump(page),
     restorePosition(target:PdfSelection) {
       focusPage(target.page);
@@ -150,7 +158,7 @@ export function createPdfWorkspace<T extends PdfDocument>(context: WorkspaceHost
   });
   const local = (caption: Caption) => officeLabel(app, caption);
   const pdfNavigation = createPdfNavigation(session, {
-    ...pane, resource: (resource,revision,signal) => app.api('document.resource', {...scope,resource,revision}, signal),
+    ...pane, resource: (resource,revision,signal) => app.api('document.resource', {...scope,resource,revision}, signal).then(readDocumentAsset),
   });
   const pdfTransfers = createPdfTransfers(session);
   const pdfOutput = createPdfOutput(session);

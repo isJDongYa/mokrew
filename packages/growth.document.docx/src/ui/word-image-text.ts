@@ -1,7 +1,8 @@
+import { readAvailability, readOcr } from './word-action-results.js';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import { wordImageOrder, type WordImageLine } from './word-image-order.js';
+import { wordImageOrder } from './word-image-order.js';
 
 export type ImageTextMode='text'|'document';
 type Region={x:number;y:number;width:number;height:number};
@@ -223,8 +224,8 @@ function local(){
     const pngBase64=canvas.toDataURL('image/png').split(',')[1];
     canvas.width=canvas.height=0;
     if(!pngBase64||pngBase64.length>16_000_000)throw new Error(t('请缩小识别区域。','Select a smaller region.'));
-    const result=await app.api<{content:{lines:WordImageLine[]}}>('document.preview',
-      {...host.scope,view:'screenshot-ocr',pngBase64},signal,false,true);
+    const result=await app.api('document.preview',
+      {...host.scope,view:'screenshot-ocr',pngBase64},signal,false,true).then(readOcr);
     local();
     const {text,columns}=wordImageOrder(result.content.lines,width/height,page.order==='auto');
     page.columns=columns;page.original=raw.value=page.edited=edit.value=text;
@@ -255,8 +256,8 @@ function local(){
   task(async()=>{
     local();
     message.textContent=t('正在检查本机文字识别…','Checking local text recognition…');
-    const result=await app.api<{content:{available:boolean}}>('document.preview',
-      {...host.scope,view:'ocr-languages'},signal,false,true);
+    const result=await app.api('document.preview',
+      {...host.scope,view:'ocr-languages'},signal,false,true).then(readAvailability);
     local();
     available=result.content.available;
     message.textContent=hint();

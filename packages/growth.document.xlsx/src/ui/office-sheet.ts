@@ -1,3 +1,4 @@
+import { readPathListing } from '@mokrew/contracts/action-results';
 import { isStringList } from './sheet-inputs.js';
 import { worksheetScreen, worksheetSplitAt, type GridTypeface } from './sheet-screen.js';
 import type { SheetWorkbench, SheetSelection, SheetSelectionEdit, SheetFillEdit } from './sheet-workbench.js';
@@ -35,7 +36,6 @@ import {sheetCopyTools} from './sheet-copy-tools.js';
 import {sheetDiagonalHeader} from './sheet-diagonal-header.js';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { sheetFileLinks } from './sheet-file-links.js';
-import type {PathListing} from '@mokrew/contracts/paths';
 import {workbookTools} from './sheet-local-data.js';
 import {windowTools} from './sheet-desktop.js';
 import {diagramTool} from './sheet-diagram.js';
@@ -1272,7 +1272,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     openPathPicker(tools.app,{kind:'directory',title:tools.label(['选择文件夹','Choose folder']),
       workspace:view.localData.scope.workspace,accept:tools.app.tr('confirm'),
       confirm:async paths=>{directory=paths[0]??''},accepted:()=>{if(directory)next(directory)}});
-  },path=>tools.app.api<PathListing>('workspace.browse',{workspace:view.localData.scope.workspace,path,skipSymbolicLinks:true}));
+  },path=>tools.app.api('workspace.browse',{workspace:view.localData.scope.workspace,path,skipSymbolicLinks:true}).then(readPathListing));
   const blankRows=sheetBlankRows(tools,selected,formulaTools.read,rangeTools.batch);
   const organization=sheetOrganizeTools(tools,rangeTools.active,formulaTools.read,rangeTools.batch);
   const assisted=sheetFormulaTools(tools,selected,formulaTools.read,rangeTools.batch,formulaTools.pick);

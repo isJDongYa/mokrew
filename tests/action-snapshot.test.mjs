@@ -20,7 +20,11 @@ test('web and terminal clients validate wire snapshots from a live runtime', asy
   assert.equal(value, reply.result);
   assert.equal(value.sessions.find(item => item.id === session.id).workspaceId, workspace);
 
-  const { sessions, ...update } = value;
+  assert.ok(value.account);
+  const { account, ...remote } = value;
+  assert.equal(readSnapshot(remote), remote);
+  assert.throws(() => readSnapshot({ ...remote, account: { ...account, state: 'bad' } }));
+  const { sessions, ...update } = remote;
   assert.equal(readPartialSnapshot(update), update);
   assert.throws(() => readSnapshot(update));
   assert.throws(() => readPartialSnapshot({ ...update, sessions: null }));

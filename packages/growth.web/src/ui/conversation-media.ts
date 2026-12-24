@@ -1,4 +1,5 @@
-import type { MediaBlock, MediaProgress, Session, ToolResult } from '@mokrew/contracts/schema';
+import { readToolResult } from '@mokrew/contracts/action-results';
+import type { MediaBlock, MediaProgress, Session } from '@mokrew/contracts/schema';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import type { Workbench } from './web.js';
@@ -83,8 +84,8 @@ export function renderMedia(app: Workbench, session: Session, block: MediaBlock,
   actions.append(button(english ? 'Save to workspace' : '另存到工作区', () => {
     openPathPicker(app, { kind: 'save', title: app.tr('saveAs'), accept: app.tr('save'), workspace: session.workspaceId,
       name: block.name, confirm: async ([path]) => {
-        const result = await app.api<ToolResult>('tool.invoke', { name: 'file_write', session: session.id,
-          input: { path, mode: 'create', resource: block.resource } });
+        const result = readToolResult(await app.api('tool.invoke', { name: 'file_write', session: session.id,
+          input: { path, mode: 'create', resource: block.resource } }));
         if (!result.ok) throw new Error(result.text);
         await app.refresh();
       } });

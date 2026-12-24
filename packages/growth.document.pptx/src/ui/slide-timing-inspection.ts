@@ -1,8 +1,19 @@
+import { finite, list, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+const readTiming = reader(shape<{content: TimingPage}>({
+  content: shape({
+    partPath: text, total: finite, offset: finite, pageSize: finite,
+    rows: list(shape({
+      kind: text, name: shape({qualifiedName: text}), parentType: optional(text), path: text,
+      text: optional(text), attributes: list(shape({name: shape({qualifiedName: text}), value: text})),
+    })),
+  }),
+}), 'document.preview');
 
 type TimingRecord = {
   kind: string; name: { qualifiedName: string }; parentType?: string; path: string; text?: string;
@@ -58,9 +69,9 @@ export function openSlideTimingInspection(app: Workbench, scope: Fields, slideId
     status.textContent = local(['读取时间轴…', 'Reading timeline…']);
     previous.disabled = next.disabled = true;
     try {
-      const { content } = await app.api<{ content: TimingPage }>('document.preview', {
+      const { content } = readTiming(await app.api('document.preview', {
         ...scope, view: 'presentation-timing-structure', slideId, query: query.value, offset,
-      }, signal);
+      }, signal));
       if (signal.aborted) return;
       start = content.offset;
       pageSize = content.pageSize;

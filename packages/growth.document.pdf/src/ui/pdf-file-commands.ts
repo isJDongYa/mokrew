@@ -1,3 +1,5 @@
+import { readDocumentAsset } from '@mokrew/document/ui/document-results';
+import { reader, shape, text as isText } from '@mokrew/contracts/response-checks';
 import { blurOfficeInput } from '@mokrew/document/ui/office-workbench';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { openPdfComparison, type PdfComparison } from './pdf-compare-dialog.js';
@@ -14,6 +16,9 @@ import { openPdfSigning } from './pdf-signing.js';
 
 import type { PdfSession } from './pdf-workspace.js';
 
+const readFile = reader(shape({id: isText, format: isText}), 'document.open');
+const readSavedPath = reader(shape({path: isText}), 'document.save');
+
 export type FileServices = {
   printPreviews: Parameters<typeof openPdfPrintLayout>[1];
   previewClients(signal:AbortSignal): Parameters<typeof openPdfConversion>[3];
@@ -28,7 +33,7 @@ export function createPdfFileCommands(session: PdfSession, services:FileServices
     const canRead = obj(session.snapshot.pdfAccess).copy !== false;
     const annotations=list(session.snapshot.annotationIndex).filter(annotation=>!activatedAnnotation || annotation.id===activatedAnnotation);
     showPdfSpecialAnnotations(app, annotations, canRead
-      ? (resource, signal) => app.api('document.resource', { ...session.scope, resource }, signal) : undefined, lifetime,
+      ? (resource, signal) => app.api('document.resource', { ...session.scope, resource }, signal).then(readDocumentAsset) : undefined, lifetime,
     async (annotationId,assetRef,signal,modelElapsed) =>
       (await session.read({view:'model-preview',annotationId,assetRef,modelElapsed},signal)).content,
     session.document?.mode==='edit' && session.snapshot.pdfCertifiedAnnotationsOnly!==true && session.snapshot.pdfLegacyPageReorderOnly!==true
@@ -123,7 +128,7 @@ export function createPdfFileCommands(session: PdfSession, services:FileServices
       confirm: async ([path]) => {
         const invalid = local(['请选择 PDF 文档', 'Choose a PDF document']);
         if (!/\.pdf$/iu.test(path)) throw new Error(invalid);
-        const file = await app.api<{id:string; format:string}>('document.open', { ...scope, path, editor: session.localFile }, lifetime);
+        const file = readFile(await app.api('document.open', { ...scope, path, editor: session.localFile }, lifetime));
         if (file.format !== 'pdf') throw new Error(invalid);
         reference = file;
       },
@@ -170,7 +175,7 @@ export function createPdfFileCommands(session: PdfSession, services:FileServices
       notice:local(['从 '+source.name+' 的当前修订 '+source.revision+suffix+' 新建副本。原标签及其修改保留。',
         'Copy '+source.name+' revision '+source.revision+suffix+'. The original tab keeps its edits.']),
       confirm:async([path])=>{
-        const result=await app.api<{path:string}>('document.save',{...scope,path,copy:'pdf-revision',revision:source.revision},signal);
+        const result=readSavedPath(await app.api('document.save',{...scope,path,copy:'pdf-revision',revision:source.revision},signal));
         created=result.path;
       },
       accepted:()=>app.openPath(created,tab.workspaceId,undefined,tab),

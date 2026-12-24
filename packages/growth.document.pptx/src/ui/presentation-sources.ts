@@ -1,4 +1,7 @@
+import { finite, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+const readDocumentId = reader(shape({id: text, revision: finite}), 'presentation');
 
 type Client = { client: string; id: string; revision: number };
 
@@ -27,8 +30,8 @@ export function presentationSources(app: Pick<Workbench, 'api'>, scope: Record<s
     signal.addEventListener('abort', cancel, { once: true });
     // An open can succeed just as the user cancels. Keep the reply so that
     // this particular client can still be released in that case.
-    const { id, revision } = await app.api<{id: string; revision: number}>('document.open',
-      { ...scope, path, editor: true, pptxEditorClient: client }).finally(() => signal.removeEventListener('abort', cancel));
+    const { id, revision } = await app.api('document.open',
+      { ...scope, path, editor: true, pptxEditorClient: client }).then(readDocumentId).finally(() => signal.removeEventListener('abort', cancel));
     const item = { id, revision, client };
     try {
       signal.throwIfAborted();

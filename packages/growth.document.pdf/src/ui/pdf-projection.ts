@@ -1,3 +1,4 @@
+import { readDocumentAsset } from '@mokrew/document/ui/document-results';
 import type { createPdfActivity } from './pdf-activity.js';
 import { numeric as number, object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
@@ -290,7 +291,7 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
         return result.content;
       },
       asset: async (resource, signal) => {
-        const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource }, signal);
+        const asset = readDocumentAsset(await app.api('document.resource', { ...scope, resource }, signal));
         return 'data:' + asset.mime + ';base64,' + asset.base64;
       },
     });

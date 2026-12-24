@@ -1,6 +1,9 @@
+import { list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
+
+const readSkillList = reader(list(shape({id: text, name: text, description: text})), 'skill.list');
 
 export const referenceTransfer = 'application/x-mokrew-reference';
 
@@ -64,7 +67,7 @@ export function openSkillReferencePicker(app: Workbench, anchor: HTMLElement, se
   render();
   dialog.showModal();
   search.focus();
-  void app.api<typeof skills>('skill.list', {}, loading.signal).then(result => {
+  void app.api('skill.list', {}, loading.signal).then(readSkillList).then(result => {
     if (loading.signal.aborted) return;
     skills = result;
     render();

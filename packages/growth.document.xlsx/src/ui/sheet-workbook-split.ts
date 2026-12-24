@@ -1,7 +1,9 @@
+import { readOpened, readPreview, readRevision } from './sheet-action-results.js';
+import { readPathListing } from '@mokrew/contracts/action-results';
+import { finite, isObject, list, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
 import type { SheetSelection } from './sheet-workbench.js';
 import { createDocumentFile } from '@mokrew/workbench/ui/panel-tools';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
-import type { PathListing } from '@mokrew/contracts/paths';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -12,8 +14,14 @@ type Scope={id:string;workspace?:string};
 type Output={name:string;commands:Fields[]};
 type SplitPlan={groups:{name:string;rows:number}[];commands:Fields[];samples?:string[][][];titleRange?:string;outputs?:Output[]};
 
+const readSplitPlan = reader(shape<SplitPlan>({
+  groups: list(shape({name:text, rows:finite})), commands: list(isObject),
+  samples: optional(list(list(strings))), titleRange: optional(text),
+  outputs: optional(list(shape<Output>({name:text, commands:list(isObject)}))),
+}), 'worksheet split plan');
+
 async function writeFiles(app:Workbench,scope:Scope,path:string,outputs:Output[],progress:(completed:number)=>void) {
-  const directory=await app.api<PathListing>('workspace.browse',{workspace:scope.workspace,path});
+  const directory=await app.api('workspace.browse',{workspace:scope.workspace,path}).then(readPathListing);
   const canonical=(name:string)=>name.normalize('NFC').toLowerCase();
   const names=new Set(directory.entries.map(entry=>canonical(entry.name)));
   const jobs=outputs.map(({name,commands})=>{
@@ -26,13 +34,13 @@ async function writeFiles(app:Workbench,scope:Scope,path:string,outputs:Output[]
   let completed=0;
   for(const job of jobs){
     const created=await createDocumentFile(app, {path:job.path},scope.workspace);
-    const target=await app.api<{id:string}>('document.open',{...scope,path:created,editor:true});
+    const target=await app.api('document.open',{...scope,path:created,editor:true}).then(readOpened);
     const destination={...scope,id:target.id};
-    const state=await app.api<{revision:number}>('document.mode',{...destination,edit:true});
+    const state=await app.api('document.mode',{...destination,edit:true}).then(readRevision);
     let revision=state.revision;
     for(let start=0;start<job.commands.length;start+=1000){
       const command={kind:'document.batch',commands:job.commands.slice(start,start+1000)};
-      const change=await app.api<{revision:number}>('document.command',{...destination,revision,command});
+      const change=await app.api('document.command',{...destination,revision,command}).then(readRevision);
       revision=change.revision;
     }
     await app.api('document.save',destination);
@@ -97,8 +105,8 @@ export function openSheetWorkbookSplit(app:Workbench,anchor:HTMLElement,selectio
   let revision=-1;
   let applying=false;
   const stale=()=>new Error(label(['工作簿已更改，请重新预览。','The workbook changed. Preview it again.']));
-  const read=async<T>(fields:Fields,signal:AbortSignal)=>{
-    const response=await app.api<{document:{revision:number};content:T}>('document.preview',{...scope,sheet:selection.sheet,...fields},signal);
+  const read=async(fields:Fields,signal:AbortSignal)=>{
+    const response=await app.api('document.preview',{...scope,sheet:selection.sheet,...fields},signal).then(readPreview);
     if(response.document.revision!==revision)throw stale();
     return response.content;
   };
@@ -144,7 +152,7 @@ export function openSheetWorkbookSplit(app:Workbench,anchor:HTMLElement,selectio
       revision=await current();
       signal.throwIfAborted();
       if(auto){
-        const proposal=await read<Fields>({view:'selection-region',cell:selection.cell,ranges:[selection.range]},signal);
+        const proposal=await read({view:'selection-region',cell:selection.cell,ranges:[selection.range]},signal);
         if(proposal.expanded)source.value=stringValue(proposal.expanded);
       }
       const bounds=sheetRange(source.value);
@@ -154,7 +162,7 @@ export function openSheetWorkbookSplit(app:Workbench,anchor:HTMLElement,selectio
       const values=new Map<number,string>();
       if(header.checked){
         for(let offset=0;offset<width;offset+=64){
-          const data=await read<Fields>({view:'grid',rowStart:bounds.start.row,rowCount:1,
+          const data=await read({view:'grid',rowStart:bounds.start.row,rowCount:1,
             columnStart:bounds.start.column+offset,columnCount:Math.min(64,width-offset)},signal);
           for(const cell of records(records(data.rows)[0]?.cells))values.set(Number(cell.column),stringValue(cell.value));
         }
@@ -178,10 +186,10 @@ export function openSheetWorkbookSplit(app:Workbench,anchor:HTMLElement,selectio
     const signal=request.signal;
     try{
       if(await current()!==revision){await prepare();report(stale());return}
-      const state=await read<Fields>({view:'sheet-organization'},signal);
-      const projected=await read<SplitPlan>({view:'selection-split',range:source.value,keyColumn:Number(column.value),
+      const state=await read({view:'sheet-organization'},signal);
+      const projected=await read({view:'selection-split',range:source.value,keyColumn:Number(column.value),
         header:header.checked,includeTitle:includeTitle.checked,prefix:prefix.value,files:destination.value==='files',
-        nextSheetId:state.nextSheetId,expected:state.expected},signal);
+        nextSheetId:state.nextSheetId,expected:state.expected},signal).then(readSplitPlan);
       if(signal.aborted||!panel.isConnected)return;
       plan=projected;
       const n=projected.groups.length;

@@ -1,7 +1,8 @@
+import { list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { editor as Monaco, languages as MonacoLanguages } from 'monaco-editor';
 import { textEncodings } from '@mokrew/contracts/file-encodings';
 import type { TextEncoding } from '@mokrew/contracts/file-encodings';
-import type { PromptTemplateVariable, ToolResult } from '@mokrew/contracts/schema';
+import type { ToolResult } from '@mokrew/contracts/schema';
 import { CORE_THEME_PALETTES } from '@mokrew/workbench/theme/palettes';
 import { getMonacoThemeColors } from '@mokrew/workbench/theme/monacoColors';
 import { buildMonacoSyntaxRules } from '@mokrew/workbench/theme/monacoSyntax';
@@ -20,6 +21,8 @@ import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 import type { ConversationReference, TextPoint } from '@mokrew/contracts/references';
 import { fontFamily, loadFont } from './typography.js';
+
+const readVariables = reader(list(shape({name: text, type: text, description: text, example: text})), 'template.variables');
 
 export interface EditorState {
   original: string;
@@ -232,7 +235,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
 
   function showTemplateVariables(anchor: HTMLElement): void {
     app.act(async () => {
-      const items = await app.api<PromptTemplateVariable[]>('template.variables', { language: app.language });
+      const items = readVariables(await app.api('template.variables', { language: app.language }));
       if (disposed || !anchor.isConnected) return;
       const panel = element('div', 'menu prompt-variable-catalogue');
       panel.setAttribute('role', 'dialog');

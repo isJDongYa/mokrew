@@ -1,3 +1,4 @@
+import { type Check, finite, flag, list, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import {button,element} from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { type Fields } from '@mokrew/contracts/field-values';
@@ -12,21 +13,33 @@ type Inventory={
 };
 type Report={policy:string;before:Inventory;after:Inventory};
 
+const isSource = shape<Source>({id: text, revision: finite, name: text, path: optional(text)});
+const isInventory = shape<Inventory>({
+  documentId: text, revision: finite, digest: text, signed: flag,
+  fields: list(shape({
+    id: text, name: text, type: text, pages: list(finite), readOnly: flag,
+    selectable: flag, signatureStatus: optional(text),
+  })),
+  annotations: list(shape({id: text, page: finite, subtype: text, locked: flag, selectable: flag})),
+});
+const isReport = shape<Report>({policy: text, before: isInventory, after: isInventory});
+
 export async function showPdfFinalization(app:Workbench,scope:Fields&{workspace?:string},
     active:Source,signal:AbortSignal,draft:boolean){
   app.popups.closeAll();
   const t=(zh:string,en:string)=>officeLabel(app,[zh,en]);
   const title=t('文档定稿','Finalize document');
   const selection={...scope,id:active.id,revision:active.revision};
-  const review=async<T>(plan?:Fields)=>{
-    const result=await app.api<{document:Source;content:T}>('document.preview',
-      {...selection,view:'finalization-review',...(plan?{plan}:{})},signal);
+  const review=async<T>(content:Check<T>,plan?:Fields)=>{
+    const read = reader(shape({ document: isSource, content }), 'PDF finalization');
+    const result=read(await app.api('document.preview',
+      {...selection,view:'finalization-review',...(plan?{plan}:{})},signal));
     signal.throwIfAborted();
     if(result.document.revision!==active.revision||result.document.id!==active.id)
       throw new Error(t('PDF 已修改，请重新预检。','The document changed. Review the copy again.'));
     return result.content;
   };
-  const source=await review<Inventory>();
+  const source=await review(isInventory);
   const dialog=element('dialog','pdf-table-editor pdf-finalization');
   dialog.setAttribute('aria-label',title);
   const close=()=>dialog.close();
@@ -84,7 +97,7 @@ export async function showPdfFinalization(app:Workbench,scope:Fields&{workspace?
     const plan={documentId:source.documentId,revision:source.revision,digest:source.digest,
       policy:source.signed?'preserve-signatures':'flatten',fieldIds:chosen('field'),annotationIds:chosen('annotation')};
     try{
-      const {after}=await review<Report>(plan);
+      const {after}=await review(isReport,plan);
       if(!dialog.open)return;
       const fields=after.fields.filter(item=>item.type!=='Sig'&&!item.readOnly).map(item=>item.name);
       const signatures=after.fields.filter(item=>item.type==='Sig').length;

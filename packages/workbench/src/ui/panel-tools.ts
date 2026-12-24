@@ -1,11 +1,12 @@
+import { readToolResult } from '@mokrew/contracts/action-results';
 import type { ToolResult } from '@mokrew/contracts/schema';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export async function invoke(app: Workbench, name: string, params: Record<string, unknown>, workspace?: string,
   signal?: AbortSignal): Promise<ToolResult> {
-  const report = await app.api<ToolResult>('tool.invoke', { name, input: params, workspace }, signal);
+  const report = readToolResult(await app.api('tool.invoke', { name, input: params, workspace }, signal));
   if (!report.ok) throw new Error(report.text);
-  return report.detailResource ? app.resultDetails<ToolResult>(report.detailResource, workspace, signal) : report;
+  return report.detailResource ? app.resultDetails(report.detailResource, workspace, signal) : report;
 }
 export function output<T>(report: ToolResult): T {
   return report.value as T;

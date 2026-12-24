@@ -1,3 +1,4 @@
+import { readProvider, readProviderCatalog } from '@mokrew/contracts/action-results';
 import { contextWindowLimit, readContextWindowLimit } from '@mokrew/contracts/context-window';
 import type { ProviderCatalog } from '@mokrew/contracts/model-providers';
 import { errorText, providerModels } from '@mokrew/contracts/schema';
@@ -17,8 +18,6 @@ const steps = [
   { id: 'workspace', icon: 'folder-open', title: 'setupWorkspace', hint: 'setupWorkspaceHint' },
 ] as const;
 
-type Provider = Snapshot['providers'][number];
-
 // Only keep public provider data between pages. Switching providers, going back
 // or skipping discards the password field along with the rest of the form.
 function modelSetup(app: Workbench, state: Snapshot) {
@@ -28,7 +27,7 @@ function modelSetup(app: Workbench, state: Snapshot) {
   let savedLimit = readContextWindowLimit(state.settings);
   let catalog: ProviderCatalog | undefined;
   return async (host: HTMLElement) => {
-    catalog ??= await app.api<ProviderCatalog>('provider.catalog');
+    catalog ??= readProviderCatalog(await app.api('provider.catalog'));
     const presets = catalog.presets.filter(preset => !providers.some(item => item.presetId === preset.id));
     const provider = element('select');
     provider.name = 'provider';
@@ -76,8 +75,8 @@ function modelSetup(app: Workbench, state: Snapshot) {
       save = async () => {
         const modelId = model.value.trim();
         if (!saved && preset) {
-          saved = await app.api<Provider>('provider.set', { id, presetId: preset.id,
-            url: preset.url ? undefined : url.value.trim(), modelId, key: key.value });
+          saved = readProvider(await app.api('provider.set', { id, presetId: preset.id,
+            url: preset.url ? undefined : url.value.trim(), modelId, key: key.value }));
           key.value = '';
           providers.push(saved);
         }

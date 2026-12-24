@@ -1,3 +1,4 @@
+import { readCompression, readPath, readPaths, readTextLines, readWordAsset } from './word-action-results.js';
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { blobBase64, decodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
@@ -39,8 +40,8 @@ export function wordMediaActions(context: WordEditingContext, tools: OfficeTools
     wordPictureBatch(tools,word,task,id,{signal,valid,
       copy:copy?{
         measure:async(plan,cancel)=>{
-          const result=await app.api<{document:{revision:number};content:{sourceSize:number;size:number}}>('document.preview',
-            {...scope,view:'word-compression',...plan},cancel);
+          const result=await app.api('document.preview',
+            {...scope,view:'word-compression',...plan},cancel).then(readCompression);
           if(result.document.revision!==revision||!valid())throw new Error(local(['文稿已更改，请重新选择。','The document changed. Select it again.']));
           return result.content;
         },
@@ -52,8 +53,8 @@ export function wordMediaActions(context: WordEditingContext, tools: OfficeTools
             confirm:async([path])=>{
               if(!valid())throw new Error(local(['文稿已更改，请重新选择。','The document changed. Select it again.']));
               if(path===context.document?.path)throw new Error(local(['请使用其他名称，保留原稿。','Choose a different name to keep the source.']));
-              const result=await app.api<{path:string}>('document.save',
-                {...scope,path,revision,copy:'word-compressed',...plan},signal);
+              const result=await app.api('document.save',
+                {...scope,path,revision,copy:'word-compressed',...plan},signal).then(readPath);
               saved=result.path;
             },
             accepted:async()=>{if(saved){finish();app.refreshFiles([saved]);await app.openPath(saved,tab.workspaceId,undefined,tab)}},
@@ -65,15 +66,15 @@ export function wordMediaActions(context: WordEditingContext, tools: OfficeTools
         const title=local(['导出图片','Export pictures']);
         const confirm=async([path]:[string,...string[]])=>{
           if(!valid())throw new Error(local(['文档已变化，请重新选择图片。','The document changed. Select pictures again.']));
-          const result=await app.api<{paths:string[]}>('document.save',
-            {...scope,copy:'word-pictures',revision,path,pictures,directory:!single},signal);
+          const result=await app.api('document.save',
+            {...scope,copy:'word-pictures',revision,path,pictures,directory:!single},signal).then(readPaths);
           if(single&&result.paths[0]!==path)app.alert(local(['已保存为 ','Saved as '])+result.paths[0]);
         };
         const options={workspace:scope.workspace,title,confirm,accept:local(['导出','Export'])};
         openPathPicker(app,single?{...options,kind:'save',name:pictures[0]!.name,path:context.document?.path}
           :{...options,kind:'directory',initialDirectory:context.document?.path?.replace(/[\\/][^\\/]+$/u,'')});
       },
-      read:resource=>app.api<{mime:string;base64:string}>('document.resource',{...scope,resource,revision},signal)});
+      read:resource=>app.api('document.resource',{...scope,resource,revision},signal).then(readWordAsset)});
   }
 
   let hideForCapture=false;
@@ -102,8 +103,8 @@ export function wordMediaActions(context: WordEditingContext, tools: OfficeTools
         recognize:async(png,cancellation)=>{
           const pngBase64=await blobBase64(png);
           valid();
-          const result=await app.api<{content:{lines:{text:string}[]}}>('document.preview',
-            {...scope,view:'screenshot-ocr',pngBase64},cancellation,false,true);
+          const result=await app.api('document.preview',
+            {...scope,view:'screenshot-ocr',pngBase64},cancellation,false,true).then(readTextLines);
           valid();
           return result.content.lines.map(line=>line.text).join('\n');
         },
@@ -137,8 +138,8 @@ export function wordMediaActions(context: WordEditingContext, tools: OfficeTools
     const drawing=text(picture?.drawingId);
     const source=picture?async(cancel:AbortSignal)=>{
       valid();
-      const data=await app.api<{mime:string;base64:string}>('document.resource',
-        {...scope,resource,revision},cancel,false,true);
+      const data=await app.api('document.resource',
+        {...scope,resource,revision},cancel,false,true).then(readWordAsset);
       valid();
       const bytes=decodeBase64(data.base64);
       return new File([bytes],text(picture.name)||local(['文稿图片','Document image']),{type:data.mime});
@@ -183,7 +184,7 @@ export function wordMediaActions(context: WordEditingContext, tools: OfficeTools
       const revision=context.document?.revision;
       const valid=()=>!context.lifetime.aborted&&context.document?.revision===revision&&wordEditable()&&wordTarget.picture?.drawingId===drawingId
         &&wordTarget.picture?.vectorResourceId===resource;
-      const asset=await app.api<{mime:string;base64:string}>('document.resource',{...scope,resource,revision},context.paintSignal);
+      const asset=await app.api('document.resource',{...scope,resource,revision},context.paintSignal).then(readWordAsset);
       if(!valid()||asset.mime!=='image/svg+xml')throw new Error(local(['请重新选择矢量图标','Select the vector icon again']));
       return {base64:asset.base64,valid};
     },

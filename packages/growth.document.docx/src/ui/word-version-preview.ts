@@ -1,8 +1,9 @@
+import { readComparison } from './word-review-results.js';
 import type { WordFileVersion } from '@mokrew/contracts/document-version';
 import type { VersionPreview } from '@mokrew/document/ui/office-file-versions';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import { openWordComparison, type WordComparison } from './word-compare-dialog.js';
+import { openWordComparison } from './word-compare-dialog.js';
 
 export const wordVersionPreview: VersionPreview = ({ app, scope, content, active, body, actions, restore }) => {
   const local = (label: Caption) => officeLabel(app, label);
@@ -38,9 +39,9 @@ export const wordVersionPreview: VersionPreview = ({ app, scope, content, active
       preview=openWordComparison(app,{
         title:['本地版本预览','Local version preview'],columns:[['当前编辑稿','Current draft'],title],
         editable:()=>false,
-        read:(granularity,signal)=>app.api<WordComparison>('document.preview',{
+        read:(granularity,signal)=>app.api('document.preview',{
           ...scope,view:'compare-word-file-version',versionSource:kind,version:file.version,revision:content.revision,granularity,
-        },signal),
+        },signal).then(readComparison),
       });
     },'eye'));
   }

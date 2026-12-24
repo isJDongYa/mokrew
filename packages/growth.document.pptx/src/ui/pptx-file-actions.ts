@@ -1,3 +1,4 @@
+import { optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { createDocumentFile } from '@mokrew/workbench/ui/panel-tools';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { toolOwnerArgs, type Tab } from '@mokrew/workbench/workbench';
@@ -5,6 +6,8 @@ import { button, element, field, input, textButton } from '@mokrew/workbench/ui/
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+const readSavedFile = reader(shape({path: text, existingVersion: optional(text)}), 'document.save');
 
 export function confirmPresentationReplace(app:Workbench,path:string):Promise<boolean> {
   const caption=officeLabel(app,['替换已有文件？','Replace the existing file?']);
@@ -69,8 +72,8 @@ export function pptxFileActions(app:Workbench,tab:Tab,source:Source,
           created=await createDocumentFile(app, {path,pptxInitialSlides:1},workspace);
           return;
         }
-        const saveCopy=(overwriteVersion?:string)=>app.api<{path:string;existingVersion?:string}>('document.save',
-          {...scope,path,copy:'pptx-copy',revision:from.revision,overwriteVersion,template});
+        const saveCopy=(overwriteVersion?:string)=>app.api('document.save',
+          {...scope,path,copy:'pptx-copy',revision:from.revision,overwriteVersion,template}).then(readSavedFile);
         const check=await saveCopy();
         if (check.existingVersion) {
           if (!await confirmPresentationReplace(app,check.path)) throw new Error(local('未替换文件，请更改名称或取消。','No file replaced. Choose another name or cancel.'));

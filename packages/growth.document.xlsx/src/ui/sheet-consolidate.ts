@@ -1,3 +1,5 @@
+import { readOpened, readRevision, readPreview } from './sheet-action-results.js';
+import { finite, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { analysisRows, numericFields, isStringList } from './sheet-inputs.js';
 import { sheetAddress, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
@@ -8,6 +10,10 @@ import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Fields=Record<string,unknown>;
 type Source={id:string;name:string};
+const readWorkbook = reader(shape({
+  document: shape({revision:finite}),
+  content: shape({workbook:shape({sheets:list(shape<Source>({id:text, name:text}))})}),
+}), 'consolidation workbook');
 type Book={id:string;name:string;revision:number;sheets:Source[]};
 type Reference={sheet:Source;range:string;display:string;book?:Book};
 type Settings={operation:string;top:boolean;left:boolean;link:boolean;sources:{name:string;range:string}[]};
@@ -199,10 +205,10 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
       kind:'file',title:t('选择来源工作簿','Choose a source workbook'),workspace:scope.workspace,
       accept:app.tr('confirm'),extensions:['xlsx','xlsm','xltx','xltm'],
       confirm:async([path])=>{
-        const opened=await app.api<{id:string}>('document.open',{...scope,path,editor});
+        const opened=await app.api('document.open',{...scope,path,editor}).then(readOpened);
         if(opened.id===scope.id)throw Error(t('本工作簿请直接选取区域。','Select this workbook’s ranges directly.'));
-        const result=await app.api<{document:{revision:number};content:{workbook:{sheets:Source[]}}}>(
-          'document.preview',{...scope,id:opened.id,view:'workbench'});
+        const result=await app.api(
+          'document.preview',{...scope,id:opened.id,view:'workbench'}).then(readWorkbook);
         const name=path.split(/[\\/]/u).at(-1)!;
         const other=books.get(name.toLowerCase());
         if(other&&other.id!==opened.id)throw Error(t('已选取另一个同名文件。','A different workbook with this name is already selected.'));
@@ -230,9 +236,9 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
       if(size>50000)throw Error(t('来源合计不得超过 50000 格。','Select at most 50,000 cells in total.'));
       const source:Fields={sheetId:sheet.id,range};
       if(book&&context){
-        const response=await app.api<{document:{revision:number};content:Fields}>('document.preview',{
+        const response=await app.api('document.preview',{
           ...context.scope,id:book.id,view:'consolidateRanges',sheetId:sheet.id,captureRange:range,
-        },signal);
+        },signal).then(readPreview);
         if(response.document.revision!==book.revision)throw Error(t('来源工作簿已更改，请重新选择。','The source workbook changed. Choose it again.'));
         source.snapshot={book:book.name,name:sheet.name,values:response.content.values};
       }
@@ -313,7 +319,7 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
     try{
       for(const book of new Set(references.map(item=>item.book))){
         if(!book)continue;
-        const state=await app.api<{revision:number}>('document.status',{...context?.scope,id:book.id},request.signal);
+        const state=await app.api('document.status',{...context?.scope,id:book.id},request.signal).then(readRevision);
         if(state.revision!==book.revision)throw stale();
       }
       if(request.signal.aborted||!panel.isConnected)return;

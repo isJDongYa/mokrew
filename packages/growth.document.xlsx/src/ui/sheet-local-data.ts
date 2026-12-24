@@ -1,3 +1,7 @@
+import { readPathListing } from '@mokrew/contracts/action-results';
+import { finite, isObject, reader, shape, text } from '@mokrew/contracts/response-checks';
+import { readOpened, readRevision } from './sheet-action-results.js';
+import { readDataSources } from './workbook-package-results.js';
 import { readSheetSettings } from './sheet-inputs.js';
 import { reserveWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
 import type { SheetSelection } from './sheet-workbench.js';
@@ -23,6 +27,9 @@ export type DataContext={counts:()=>Fields;scope:{workspace?:string;id:string};f
   current:()=>{id:string;revision:number;name:string;path?:string;shared?:boolean}|undefined;locate:(sheet:string,ref:string)=>void;
   authorized:Map<string,string>};
 type State={id:string;revision:number;name:string};
+const readPreview = reader(shape({
+  document: shape<State>({id:text, revision:finite, name:text}), content:isObject,
+}), 'workbook preview');
 const pathName=(path:string)=>path.split(/[\\/]/u).at(-1)??path;
 const tableExt=['xlsx','xlsm','xltx','xltm'];
 const title=(s:Fields)=>stringValue(s.name);
@@ -72,10 +79,10 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     const cur=context.current();
     if(!cur||state.id!==cur.id||state.revision!==cur.revision)throw Error(t('工作簿已更改，请重新预览。','Workbook changed. Preview again.'));
   };
-  const read=async(id:string,fields:Fields)=>app.api<{document:State;content:Fields}>('document.preview',{...scope,id,...fields});
+  const read=async(id:string,fields:Fields)=>app.api('document.preview',{...scope,id,...fields}).then(readPreview);
   const current=()=>({...context.current()!,sheets});
   async function book(path:string){
-    const state=await app.api<State>('document.open',{...scope,path,editor:context.current()?.shared===true});
+    const state=await app.api('document.open',{...scope,path,editor:context.current()?.shared===true}).then(readOpened);
     const result=await read(state.id,{view:'workbench'});
     return {...result.document,sheets:records(object(result.content.workbook).sheets)};
   }
@@ -88,7 +95,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
   const folder=(name:string,next:(dir:PathListing)=>Promise<void>)=>{
     let directory:PathListing;
     openPathPicker(app,{kind:'directory',title:name,workspace:scope.workspace,accept:app.tr('confirm'),
-      confirm:async([path])=>{directory=await app.api<PathListing>('workspace.browse',{path,workspace:scope.workspace})},
+      confirm:async([path])=>{directory=await app.api('workspace.browse',{path,workspace:scope.workspace}).then(readPathListing)},
       accepted:()=>app.act(()=>next(directory))});
   };
   async function grid(source:Source,sheet:Fields,range:string,find?:RegExp){
@@ -146,10 +153,10 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     const found:WorkbookDataSourceRecord[]=[];
     for(let offset=0;;){
       const result=(await read(scope.id,{view:'workbook-package',section:'data-sources',offset,query:''})).content;
-      const list=result.rows as WorkbookDataSourceRecord[];
+      const { rows:list, total } = readDataSources(result);
       found.push(...list.filter(r=>['external-book','query','connection'].includes(r.kind)));
       offset+=list.length;
-      if(!list.length||offset>=Number(result.total??offset))break;
+      if(!list.length||offset>=(total??offset))break;
     }
     return found;
   }
@@ -311,7 +318,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
           sample.append(element('strong','',title(sheet)),preview(matrix));
         }else if(mode.value==='all'){
           if(b.id===source.id)continue;
-          const status=await app.api<State>('document.status',{...scope,id:b.id});
+          const status=await app.api('document.status',{...scope,id:b.id}).then(readRevision);
           if(status.revision!==b.revision)throw Error('来源工作簿已更改，请重新打开。');
           commands.push({kind:'workbook.copyWorksheetFrom',sourceId:b.id,sourceRevision:b.revision,sheetId:sheet.id,
             name:reserveWorksheetName(title(sheet),uniqueNames,'Sheet','query'),position:sheets.length+commands.length});
@@ -345,7 +352,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     current,active:()=>selected()?.sheet,
     read:async(id,fields)=>(await read(id,fields)).content,
     check:async source=>{
-      const status=await app.api<State>('document.status',{...scope,id:source.id});
+      const status=await app.api('document.status',{...scope,id:source.id}).then(readRevision);
       if(status.revision!==source.revision)throw Error(t('来源已更改，请重新预览','Source changed. Preview again.'));
     },
     add:next=>pick(t('选择工作簿','Choose workbooks'),tableExt,true,async paths=>next(await Promise.all(paths.map(book)))),
@@ -358,11 +365,11 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     create:async path=>{
       const target = await book(await createDocumentFile(app, { path }, scope.workspace));
       const id=target.id;
-      let revision=(await app.api<State>('document.mode',{...scope,id,edit:true})).revision;
+      let revision=(await app.api('document.mode',{...scope,id,edit:true}).then(readRevision)).revision;
       return {id,first:stringValue(target.sheets[0]!.id),
         send:async commands=>{
           const command=commands.length===1?commands[0]:{kind:'document.batch',commands};
-          revision=(await app.api<State>('document.command',{...scope,id,revision,editOnApply:true,command})).revision;
+          revision=(await app.api('document.command',{...scope,id,revision,editOnApply:true,command}).then(readRevision)).revision;
         },
         sheets:async()=>records(object((await read(id,{view:'workbench'})).content.workbook).sheets),
         save:async()=>{await app.api('document.save',{...scope,id,revision})},

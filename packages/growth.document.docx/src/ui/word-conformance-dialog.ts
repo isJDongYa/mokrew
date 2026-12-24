@@ -1,5 +1,7 @@
+import { readPath } from './word-action-results.js';
+import { readConversion } from './word-review-results.js';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
-import type { WordConformance, WordConversion, WordConversionIssue } from '@mokrew/contracts/word-conformance';
+import type { WordConformance, WordConversionIssue } from '@mokrew/contracts/word-conformance';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -58,7 +60,7 @@ export function openWordConformanceDialog(app: Workbench, scope: Fields, source:
       async confirm([path]) {
         saved = await app.api('document.save', {
           ...scope, path, copy:'word-conformance', conformance:target, revision:source.revision,
-        }, active);
+        }, active).then(readPath);
       },
       async accepted() {
         if (!saved) return;
@@ -68,7 +70,7 @@ export function openWordConformanceDialog(app: Workbench, scope: Fields, source:
     });
   }
 
-  void app.api<{ content: WordConversion }>('document.preview', { ...scope, view:'word-conformance-conversion', target }, active)
+  void app.api('document.preview', { ...scope, view:'word-conformance-conversion', target }, active).then(readConversion)
     .then(({ content }) => {
       if (active.aborted) return;
       status.textContent = content.ready ? caption(['已通过目标 XML 模式验证。', 'The target XML schema validated.'])

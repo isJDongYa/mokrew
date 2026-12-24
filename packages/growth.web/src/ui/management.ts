@@ -1,9 +1,11 @@
+import { readProvider, readProviderCatalog } from '@mokrew/contracts/action-results';
+import { flag, isObject, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { defaultAppearance, defaultTypography, fontSizeLimits } from '@mokrew/contracts/appearance';
 import type { Appearance, FontSizeSetting, TypographyPreferences } from '@mokrew/contracts/appearance';
 import { readContextWindowLimit } from '@mokrew/contracts/context-window';
 import { contextWindowOptions } from './context-window.js';
 import { errorText, providerModels } from '@mokrew/contracts/schema';
-import type { Model, ToolDescription } from '@mokrew/contracts/schema';
+import type { Model } from '@mokrew/contracts/schema';
 import type { CustomModelConfig, ProviderCatalog, ProviderPreset } from '@mokrew/contracts/model-providers';
 import { browserSearchEngines } from '@mokrew/contracts/browser-search';
 import { languages } from '@mokrew/workbench/workbench-ui';
@@ -22,6 +24,9 @@ import { createRuntimePanel } from './runtime-panel.js';
 import { templatesPanel } from './panels.js';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
+
+const readModelId = reader(shape({modelId: text}), 'provider.check');
+const readCatalog = reader(list(shape({name: text, description: text, parameters: isObject, readOnly: flag})), 'tool.catalog');
 
 export type SettingsSection = 'general' | 'browser' | 'providers';
 export type ManagementPage = 'home' | 'settings' | 'provider' | 'mcp' | 'library' | 'tools' | 'environment' | 'external-browsers'
@@ -399,7 +404,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
   }
   async function testProvider(values: Record<string, unknown>, feedback: HTMLElement): Promise<void> {
     try {
-      const reply = await app.api<{ modelId: string }>('provider.check', values);
+      const reply = readModelId(await app.api('provider.check', values));
       providerFeedback(feedback, app.tr('connectionTested') + ' · ' + reply.modelId);
     } catch (error) { providerFeedback(feedback, errorText(error), true) }
   }
@@ -448,7 +453,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       try {
         if (testing) await testProvider(draft, feedback);
         else {
-          const result = await app.api<Provider>('provider.set', draft);
+          const result = readProvider(await app.api('provider.set', draft));
           await app.refresh();
           if (panel.open && panel.isConnected) {
             panel.close();
@@ -556,7 +561,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     }), 'connectProvider');
   }
   async function loadProviderCatalog(): Promise<ProviderCatalog> {
-    return providerCatalog ??= await app.api<ProviderCatalog>('provider.catalog', {});
+    return providerCatalog ??= readProviderCatalog(await app.api('provider.catalog', {}));
   }
   function withProviderCatalog(anchor: HTMLElement, open: (anchor: HTMLElement, catalog: ProviderCatalog) => void): void {
     app.act(async () => {
@@ -730,7 +735,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     body.append(list);
     children.push({ key: 'tools', dispose: () => controller.abort() });
     const session = app.toolOwner.sessionId;
-    void app.api<(ToolDescription & { readOnly: boolean })[]>('tool.catalog', { session }, controller.signal).then(entries => {
+    void app.api('tool.catalog', { session }, controller.signal).then(readCatalog).then(entries => {
       if (controller.signal.aborted) return;
       list.replaceChildren(...entries.map(entry => {
         const details = element('details', 'tool-raw');

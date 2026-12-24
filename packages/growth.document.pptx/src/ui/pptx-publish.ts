@@ -1,3 +1,4 @@
+import { finite, isObject, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { officePdfBytes } from '@mokrew/document/ui/office-print';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
 import { waitForSlideBackgrounds } from './slide-background.js';
@@ -12,6 +13,13 @@ import { records, type Fields } from '@mokrew/contracts/field-values';
 import type { PrintablePage } from '@mokrew/workbench/ui/values';
 import { presentationSources } from './presentation-sources.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+const readPublication = reader(shape({
+  document: shape({name: text, revision: finite, path: optional(text)}),
+  content: shape({presentation: isObject}),
+}), 'document.preview');
+const readSavedFile = reader(shape({name: text, path: text, size: finite}), 'document.save');
+const readRevision = reader(shape({revision: finite}), 'document.status');
 
 export type PresentationPrintSettings = { printWhat: string; handoutOrder?: string; colorMode: string; printHiddenSlides: boolean };
 type Format = 'pdf' | 'png' | 'pictures';
@@ -158,8 +166,8 @@ export function openPresentationOutput(app:Workbench, tab:Tab, id:string, initia
   async function enlist(sourceId:string,checked:boolean) {
     const found=rows.find(row=>row.id===sourceId);
     if(found){if(checked) found.checked=true;return false}
-    const {document,content}=await app.api<{document:{name:string;revision:number;path?:string};content:{presentation:Fields}}>(
-      'document.preview',{...scope,id:sourceId,view:'workbench'},viewing);
+    const {document,content}=readPublication(await app.api(
+      'document.preview',{...scope,id:sourceId,view:'workbench'},viewing));
     viewing.throwIfAborted();
     const deck=content.presentation;
     const size=records(deck.slides).length;
@@ -328,7 +336,7 @@ const selected=()=>rows.filter(row=>row.checked);
       // Reject a stale source or bad range anywhere in the batch before writing the first output.
       for(const row of queue) {
         current=row;
-        const state=await app.api<{revision:number}>('document.status',{...scope,id:row.id},job);
+        const state=readRevision(await app.api('document.status',{...scope,id:row.id},job));
         if(state.revision!==row.revision)throw new Error(t('文稿已修改，请重新预览','Reopen preview after editing'));
         const source=presentationOutputPages(row.deck,()=>element('div'),{printWhat:'slides',colorMode:'clr',
           printHiddenSlides:hidden.checked},row.range);
@@ -342,8 +350,8 @@ const selected=()=>rows.filter(row=>row.checked);
         const path=outputDir(row).replace(/[\\/]$/u,'')+'/'+(folders.checked&&image()?name+'/':'');
         const write=async(filename:string,options:Fields)=>{
           job.throwIfAborted();
-          const file=await app.api<FileResult>('document.save',{...scope,id:row.id,revision:row.revision,
-            path:path+filename,copy:'pptx-output',...options},job);
+          const file=readSavedFile(await app.api('document.save',{...scope,id:row.id,revision:row.revision,
+            path:path+filename,copy:'pptx-output',...options},job));
           showResult(file);
         };
         const numbers=pages.map(p=>Number(p.node.dataset.printSourceSlide));

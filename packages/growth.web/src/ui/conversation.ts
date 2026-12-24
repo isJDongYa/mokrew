@@ -1,4 +1,6 @@
-import type { Input, MediaBlock, Receipt, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
+import { readMessageReceipt, readReceipt } from '@mokrew/contracts/action-results';
+import { reader, shape, text } from '@mokrew/contracts/response-checks';
+import type { Input, MediaBlock, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
 import { referenceLabel } from '@mokrew/contracts/references';
 import { canAssociateWorkspace, checkingGoal, resumableTurn } from '@mokrew/contracts/schema';
 import { confirmSubmission, localCalendarDay, turnEndTime, turnOutcomeLabel, withoutSubmission } from '@mokrew/workbench/session-ui';
@@ -24,6 +26,8 @@ import type { RenderedMarkdown } from './markdown-renderer.js';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { openTemplatePicker } from './template-picker.js';
 
+const readWorkspaceId = reader(shape({id: text}), 'workspace.add');
+
 export function createTreeView(app: Workbench, root: HTMLElement): Panel {
   const list = element('div', 'tree');
   root.append(list);
@@ -31,7 +35,7 @@ export function createTreeView(app: Workbench, root: HTMLElement): Panel {
     kind: 'directory', title: app.tr('pickerWorkspace'), accept: app.tr('pickerFolderAccept'),
     workspace: app.state?.selectedWorkspaceId,
     async confirm([path]) {
-      const workspace = await app.api<{ id: string }>('workspace.add', { path });
+      const workspace = readWorkspaceId(await app.api('workspace.add', { path }));
       await app.api('workspace.select', { id: workspace.id });
     },
     accepted: () => app.refresh(),
@@ -367,9 +371,9 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     resuming = true;
     update();
     try {
-      await confirmSubmission(signal => app.api<Receipt>('message.retry', { session: id, ...attempt }, signal),
-        async signal => (await app.api<{ receipt: Receipt } | null>('message.receipt',
-          { requestId: attempt.requestId, optional: true }, signal))?.receipt);
+      await confirmSubmission(signal => app.api('message.retry', { session: id, ...attempt }, signal).then(readReceipt),
+        async signal => (readMessageReceipt(await app.api('message.receipt',
+          { requestId: attempt.requestId, optional: true }, signal)))?.receipt);
       resumeId = undefined;
       await app.refresh();
     } catch (error) {

@@ -89,7 +89,7 @@ const snapshotFields = {
       untilCleared: optional(choice(true)),
     })),
   }),
-  account: isAccountStatus,
+  account: optional(isAccountStatus),
   fileRevisions: isFileRevisions,
   available: shape({actions: strings, views: strings, tools: strings, homeDraftSlots: flag}),
   terminals: list(shape({

@@ -1,9 +1,17 @@
+import { finite, list, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
+import { isJsonValue } from '@mokrew/contracts/json-values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { presentationSources } from './presentation-sources.js';
 import { toolOwnerArgs, type Tab } from '@mokrew/workbench/workbench';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+const readAssembly = reader(shape({
+  document: shape({name: text, revision: finite}),
+  content: shape({presentation: shape({slides: list(optional(isJsonValue))})}),
+}), 'document.preview');
+const readExportFile = reader(shape({path: text, size: finite}), 'document.save');
 
 type Row = { id: string; revision: number; name: string; count: number; range: string; active: boolean };
 type Source = { id:string; revision:number; pages:number[] };
@@ -135,8 +143,8 @@ export function openPresentationAssembly(app: Workbench, tab: Tab, id: string, p
   async function enlist(sourceId:string) {
     const existing=rows.find(r=>r.id===sourceId);
     if(existing){existing.active=true;return false}
-    const {document,content}=await app.api<{document:{name:string;revision:number};content:{presentation:{slides:unknown[]}}}>(
-      'document.preview',{...scope,id:sourceId,view:'workbench'},sources.signal);
+    const {document,content}=readAssembly(await app.api(
+      'document.preview',{...scope,id:sourceId,view:'workbench'},sources.signal));
     sources.signal.throwIfAborted();
     const count=content.presentation.slides.length;
     const range=count>1?'1–'+count:'1';
@@ -234,9 +242,9 @@ function refresh() {
       const tasks=plan();
       for(const task of tasks){
         status.textContent=t('正在生成 ','Writing ')+(completed+1)+' / '+tasks.length+' · '+task.name;
-        const result=await app.api<{path:string;size:number}>('document.save',{
+        const result=readExportFile(await app.api('document.save',{
           ...scope,id,copy:'pptx-assembly',sources:task.sources,path:outputFolder.replace(/[\\/]$/u,'')+'/'+task.name,
-        },work.signal);
+        },work.signal));
         work.signal.throwIfAborted();
         completed++;
         const entry=textButton(task.name,()=>{close();app.act(()=>app.openPath(result.path,workspace,undefined,tab))},'file-slides');

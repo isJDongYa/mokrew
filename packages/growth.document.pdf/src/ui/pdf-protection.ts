@@ -1,3 +1,4 @@
+import { optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { pdfAccessPermissions, pdfCertificateRequiredCode } from '@mokrew/contracts/pdf-protection';
 import type { PdfAccessPermission } from '@mokrew/contracts/pdf-protection';
 import type { PdfReadAccess } from '@mokrew/contracts/document-engine';
@@ -8,6 +9,8 @@ import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 import { protectionDialog, secret, type Captioner, type Source } from '@mokrew/document/ui/document-protection';
+
+const readProtectedFile = reader(optional(shape({path: text})), 'document.pdfProtect');
 
 const permissions: Record<PdfAccessPermission, Caption> = {
   print: ['打印', 'Print'], printHigh: ['高质量打印', 'High-quality printing'],
@@ -216,9 +219,9 @@ export function openPdfProtection(app: Workbench, scope: Record<string, unknown>
       kind:'save',workspace,path:source.path,name:source.name.replace(/\.pdf$/iu,'')+'-unprotected.pdf',
       title,accept:title,
       async confirm([path]){
-        saved=await app.api('document.pdfProtect',{
+        saved=readProtectedFile(await app.api('document.pdfProtect',{
           ...scope,revision:source.revision,path,method:'remove-password',currentPassword:current.value,
-        },active);
+        },active));
       },
       async accepted(){if(saved){dialog.close();await openSaved(saved.path)}},
     });
@@ -246,9 +249,9 @@ export function openPdfProtection(app: Workbench, scope: Record<string, unknown>
       workspace,
       title: local(['保存受保护副本', 'Save protected copy']), accept: local(['保存受保护副本', 'Save protected copy']),
       async confirm([path]) {
-        saved = await app.api('document.pdfProtect', {
+        saved = readProtectedFile(await app.api('document.pdfProtect', {
           ...scope, revision: source.revision, path, ...settings,
-        }, active);
+        }, active));
       },
       async accepted() { if (saved) { dialog.close(); await openSaved(saved.path) } },
     });

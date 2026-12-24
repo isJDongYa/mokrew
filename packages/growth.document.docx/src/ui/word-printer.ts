@@ -1,3 +1,5 @@
+import { readPaths, readWordAsset } from './word-action-results.js';
+import { finite, flag, isObject, list as items, optional, reader, shape, text as stringField } from '@mokrew/contracts/response-checks';
 import { wordReadingOrder } from './word-reading-order.js';
 import { finishWordPrint, type WordPrintSource } from './word-print-snapshot.js';
 import { openWordPrintPreview, wordPrintPaper, wordPrintSelection, type WordPrintOptions } from './word-print-view.js';
@@ -21,6 +23,23 @@ type PrintActions = {
   restoreFile(): () => void;
 };
 type PrintDocument = NonNullable<WordEditingContext['document']>;
+const label = optional(stringField);
+const printSource = {
+  id:stringField, path:label, revision:finite, dirty:flag, binding:label, historyNode:label, savedNode:label,
+};
+const readStatus = reader(shape<WordPrintSource>(printSource), 'print source');
+const readPrintPreview = reader(shape({
+  document:shape<PrintDocument>({
+    ...printSource, version:stringField, workspaceId:label, name:stringField, mode:stringField, format:stringField,
+    canUndo:flag, canRedo:flag,
+  }),
+  content:isObject,
+}), 'print preview');
+const readTicket = reader(shape({ content:shape({ ticket:stringField, revision:finite }) }), 'print ticket');
+const readPdf = reader(shape({ content:shape({ base64:stringField }) }), 'printed PDF');
+const readImages = reader(shape({ content:shape({
+  images:items(shape<PrintedImage>({ base64:stringField, label:stringField })),
+}) }), 'printed images');
 const imagePreferences = new WeakMap<Tab, WordImagePreferences>();
 
 function preferences(tab: Tab) {
@@ -45,15 +64,15 @@ export function createWordPrinter(context: WordEditingContext, printPreviews: Pr
     if (other?.resource) await app.pendingOfficeEdits.get(other.resource);
     if (unavailable() || !context.document || (other && !other.resource)) return;
     const target = other ? { id: other.resource!, workspace: other.workspaceId, ...toolOwnerArgs(other) } : scope;
-    const preview = (reviewMode: string, signal: AbortSignal) => app.api<{ document: PrintDocument; content: Fields }>(
-      'document.preview', { ...target, view: 'workbench', reviewMode }, signal);
+    const preview = (reviewMode: string, signal: AbortSignal) => app.api(
+      'document.preview', { ...target, view: 'workbench', reviewMode }, signal).then(readPrintPreview);
     const peer = other && await preview('markup', signal);
     const item = peer?.document ?? context.document;
     if (unavailable() || item.format !== 'docx' || item.id !== target.id) return;
     const word = obj(merged?.word ?? (peer ? peer.content.word : context.model));
     const pkg = peer ? obj(peer.content.wordPackage) : context.package;
-    const readAsset = (resource: string, signal: AbortSignal) => app.api<{ mime: string; base64: string }>(
-      'document.resource', { ...target, resource: resource.replace(/^echo-resource:/u, ''), revision: item.revision }, signal);
+    const readAsset = (resource: string, signal: AbortSignal) => app.api(
+      'document.resource', { ...target, resource: resource.replace(/^echo-resource:/u, ''), revision: item.revision }, signal).then(readWordAsset);
     const peerFonts = peer && await readWordTypography(list(word.fonts), resource => readAsset(resource, signal));
     const release = () => {
       for (const face of peerFonts?.faces ?? []) window.document.fonts.delete(face);
@@ -76,10 +95,10 @@ export function createWordPrinter(context: WordEditingContext, printPreviews: Pr
     const caretPage = focus?.checkVisibility() && focus.getBoundingClientRect().bottom > documentRoot.getBoundingClientRect().top
       && focus.getBoundingClientRect().top < documentRoot.getBoundingClientRect().bottom
       ? Number(focus.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage) : undefined;
-    const output = <T>(view: 'word-print-pdf' | 'word-print-images', base64: string, plan: unknown, signal: AbortSignal,
+    const output = (view: 'word-print-pdf' | 'word-print-images', base64: string, plan: unknown, signal: AbortSignal,
       protection?: WordPdfProtection, forFolder?: boolean) =>
-      finishWordPrint(item, signal, () => app.api<WordPrintSource>('document.status', target, signal),
-        revision => app.api<{ content: T }>('document.preview', { ...target, view, revision, base64, plan, protection, forFolder },
+      finishWordPrint(item, signal, () => app.api('document.status', target, signal).then(readStatus),
+        revision => app.api('document.preview', { ...target, view, revision, base64, plan, protection, forFolder },
           signal, false, Boolean(protection)));
     const printReports = pagination.reports.print(item.revision, Boolean(merged || peer));
     const fieldsAvailable = !peer && !merged && !hasRevisions && !list(pkg.signatures).length
@@ -92,21 +111,23 @@ export function createWordPrinter(context: WordEditingContext, printPreviews: Pr
       imageTarget: mode === 'images' ? {
         preferences: preferences(other ?? tab), workspace: target.workspace, source: item.name, path: item.path,
         async save(path, pictures, signal) {
-          const result = await app.api<{ paths: string[] }>('document.save', {
+          const result = await app.api('document.save', {
             ...target, copy: 'word-page-images', revision: item.revision, path, pictures, directory: true,
-          }, signal);
+          }, signal).then(readPaths);
           return result.paths;
         },
       } : undefined,
       folder: mode === 'pdf' && app.localRuntime && !merged && item.path ? {
         path: item.path, workspace: target.workspace,
         async save(path, name, base64, plan, signal, protection) {
-          const { content } = await output<{ ticket: string; revision: number }>(
-            'word-print-pdf', base64, plan, signal, protection, true);
-          const result = await app.api<{ paths: string[] }>('document.save', {
+          const { content } = await output(
+            'word-print-pdf', base64, plan, signal, protection, true).then(readTicket);
+          const result = await app.api('document.save', {
             ...target, copy: 'word-print-pdf', revision: content.revision, ticket: content.ticket, path, name,
-          }, signal);
-          return result.paths[0]!;
+          }, signal).then(readPaths);
+          const [saved] = result.paths;
+          if (!saved) throw new Error(local(['找不到已导出的 PDF。', 'No PDF was exported.']));
+          return saved;
         },
       } : undefined,
       pdfSource: mode === 'pdf' ? { core: obj(obj(pkg.properties).core),
@@ -120,11 +141,11 @@ export function createWordPrinter(context: WordEditingContext, printPreviews: Pr
       binding: reverseFold ? 'right' : 'left',
       pagesPerBooklet: number(obj(settings.values).bookFoldPrintingSheets),
       async finalize(base64, plan, signal, protection) {
-        const result = await output<{ base64: string }>('word-print-pdf', base64, plan, signal, protection);
+        const result = await output('word-print-pdf', base64, plan, signal, protection).then(readPdf);
         return result.content.base64;
       },
       async images(base64, plan, signal) {
-        const result = await output<{ images: PrintedImage[] }>('word-print-images', base64, plan, signal);
+        const result = await output('word-print-images', base64, plan, signal).then(readImages);
         return result.content.images;
       },
       async read(markup, signal, request) {

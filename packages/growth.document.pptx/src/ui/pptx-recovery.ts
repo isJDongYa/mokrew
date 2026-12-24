@@ -1,7 +1,10 @@
+import { finite, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+const readRecoveredPresentation = reader(optional(shape({path: text, parts: finite, slides: finite})), 'document.recoverPptx');
 
 export function offerPresentationRecovery(app:Workbench, name:string, source:string, diagnostic:string,
   scope:Record<string,unknown>, open:(path:string)=>Promise<void>) {
@@ -24,7 +27,7 @@ export function offerPresentationRecovery(app:Workbench, name:string, source:str
     let result:{path:string;parts:number;slides:number}|undefined;
     openPathPicker(app,{kind:'save',title:save.getAttribute('aria-label')!,accept:app.tr('save'),workspace,
       name:name.replace(/\.pptx$/iu,label(['-恢复副本.pptx','-recovered.pptx'])),path:source,
-      confirm:async ([path])=>{ result=await app.api('document.recoverPptx',{...scope,source,path}); },
+      confirm:async ([path])=>{ result=readRecoveredPresentation(await app.api('document.recoverPptx',{...scope,source,path})); },
       accepted:async()=>{
         if (!result) return;
         dismiss();

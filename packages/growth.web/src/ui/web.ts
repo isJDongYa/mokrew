@@ -1,3 +1,6 @@
+import { isWorkbenchRecord, readAccountStatus, readActionReply, readConversationReferences, readRuntimeConnection, readToolResult, readWorkbenchRecords } from '@mokrew/contracts/action-results';
+import { isFileRevisions, isResource, readSnapshot } from '@mokrew/workbench/action-results';
+import { choice, finite, flag, nullable, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import type { DesktopBridge, OfficeWindow, WordWindow } from '@mokrew/contracts/desktop-bridge';
@@ -6,9 +9,8 @@ import type { EditorFormat, EditorMode, TypographyPreferences } from '@mokrew/co
 import type { FileKind } from '@mokrew/contracts/file-format';
 import { documentForClose, finishDocumentExit, installedTab, moveDocumentTab } from './editor-tabs.js';
 import { fileObservationKey } from '@mokrew/contracts/file-observation';
-import type { FileObservation, FileRevisions } from '@mokrew/contracts/file-observation';
-import type { AccountStatus } from '@mokrew/contracts/account';
-import { resolveSessionHome, SessionDiagnosticView, withoutSubmission } from '@mokrew/workbench/session-ui';
+import type { FileObservation } from '@mokrew/contracts/file-observation';
+import { readComposerDraft, resolveSessionHome, SessionDiagnosticView, withoutSubmission } from '@mokrew/workbench/session-ui';
 import { approvalForSession } from '@mokrew/workbench/approval-ui';
 import type { DiagnosticSource } from '@mokrew/workbench/session-ui';
 import { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfExternalXrefRequiredCode, pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
@@ -22,12 +24,13 @@ import { captureWindowLayout, changeWindowLayout, displayedDocks, dockNumbers, e
 import type { OccupiedDock, WindowAction, WindowKind, WindowLayout, WindowLayoutPreset } from '@mokrew/workbench/window-layout';
 import { eventReader } from '@mokrew/contracts/entries';
 import { browserSearchEngine } from '@mokrew/contracts/browser-search';
-import { obj } from '@mokrew/contracts/json-values';
+import { obj, isToolResult, parseJson, type JsonValue } from '@mokrew/contracts/json-values';
+import { isObject, strings } from '@mokrew/contracts/field-values';
 import { errorText } from '@mokrew/contracts/schema';
 import { diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import { availableViews, say, viewTab } from '@mokrew/workbench/workbench-ui';
 import type { Language, Label, Snapshot } from '@mokrew/workbench/workbench-ui';
-import type { Resource, ResultView, Session, ToolResult, WorkbenchRecord } from '@mokrew/contracts/schema';
+import type { ResultView, Session, ToolResult, WorkbenchRecord } from '@mokrew/contracts/schema';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { mergeReferences, parseReferences, referenceLabel } from '@mokrew/contracts/references';
 import { Popups } from './dom.js';
@@ -51,6 +54,29 @@ import { showTerminalWindow } from './terminal-window.js';
 import { keepPathPickerOpen, openPathPicker } from '@mokrew/workbench/ui/path-picker';
 export type { Panel, WordTabPosition } from './panels.js';
 import type { RuntimeConnection } from '@mokrew/contracts/server';
+
+const readFileRevisions = reader(isFileRevisions, 'file revisions');
+const readResource = reader(isResource, 'resource');
+const readSavedRecord = reader(nullable(isWorkbenchRecord), 'workbench record');
+const isOpenDocument = shape({
+  revision: finite, readOnlyRecommended: optional(flag), id: text, name: text, path: optional(text),
+  mode: choice('edit', 'read'), format: choice('xlsx', 'pptx', 'docx', 'svg', 'pdf', 'markdown'),
+  dirty: flag,
+});
+const readOpenDocument = reader(isOpenDocument, 'document');
+const readVersionedDocument = reader(shape({
+  revision: finite, readOnlyRecommended: optional(flag), id: text, name: text, path: optional(text),
+  mode: choice('edit', 'read'), format: choice('xlsx', 'pptx', 'docx', 'svg', 'pdf', 'markdown'),
+  dirty: flag, version: text,
+}), 'document version');
+const readRecoveryDocument = reader(shape({
+  revision: finite, readOnlyRecommended: optional(flag), id: text, name: text, path: optional(text),
+  mode: choice('edit', 'read'), format: choice('xlsx', 'pptx', 'docx', 'svg', 'pdf', 'markdown'),
+  dirty: flag, docxRecovery: optional(shape({source: optional(text)})),
+}), 'document recovery');
+const readDocumentPreview = reader(shape({document: isOpenDocument, content: isObject}), 'document.preview');
+const readSavedFile = reader(shape({name: text, path: text}), 'document.save');
+const readSkill = reader(shape({name: text, body: text}), 'skill.show');
 
 declare global {
   interface Window {
@@ -92,9 +118,28 @@ type OpenDocument = { revision: number; readOnlyRecommended?: boolean; id: strin
 type InspectedFile = FileKind & { path: string; name: string; readOnly?: boolean; sha256?: string; size?: number; modifiedAt?: string };
 interface WindowContent { session?: string; home?: SessionHome; editors: Record<string, EditorTabs>; extension?: Tab }
 interface MountedWindow { body: HTMLElement; panel: Panel; language?: string }
-function retained<T>(key: string, fallback: T): T {
-  try { const text = localStorage.getItem(key); return text ? JSON.parse(text) as T : fallback }
-  catch { return fallback }
+function retained(key: string): JsonValue | undefined {
+  try {
+    const text = localStorage.getItem(key);
+    return text ? parseJson(text) : undefined;
+  } catch { return undefined }
+}
+
+function initialLanguage() {
+  const language = retained('mokrew-language');
+  return typeof language === 'string' ? language : defaultAppearance.language;
+}
+
+function initialTheme() {
+  const theme = retained('mokrew-theme');
+  return theme === 'dark' || theme === 'light' ? theme : defaultAppearance.theme;
+}
+
+function savedExtension(value: unknown): value is Tab {
+  return isObject(value) && value.type === 'growth' && typeof value.name === 'string' &&
+    ['sessionId', 'homeWorkspaceId', 'resource', 'workspaceId', 'path', 'localFile', 'mime'].every(
+      key => value[key] === undefined || typeof value[key] === 'string'
+    ) && (value.readOnly === undefined || typeof value.readOnly === 'boolean');
 }
 const presentationTab = (tab: Tab) => installedTab(tab, 'pptx') && /\.pptx$/iu.test(tab.name);
 const workbookTab = (tab: Tab) => installedTab(tab, 'xlsx');
@@ -183,8 +228,8 @@ export class Workbench {
       method:'POST', credentials:'omit', signal, headers:{...this.headers(true),'x-mokrew-web-origin':location.origin,'content-type':'application/json'},
       body: JSON.stringify(request),
     });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error ?? 'mk license');
+    const result: unknown = await response.json();
+    if (!response.ok) throw new Error(isObject(result) && typeof result.error === 'string' ? result.error : 'mk license');
     return result;
   }
   private headers(local = false) {
@@ -201,14 +246,14 @@ export class Workbench {
   private composerScope?: string;
   private layout: WindowLayout = graphicalLayout();
   private content: WindowContent = { editors: {} };
-  language: Language = retained('mokrew-language', defaultAppearance.language);
-  theme: 'dark' | 'light' = retained('mokrew-theme', defaultAppearance.theme);
+  language: Language = initialLanguage();
+  theme: 'dark' | 'light' = initialTheme();
   private themePreference: Preferences['theme'] = this.theme;
   readonly account = new AccountControl(this);
   private railMore?: ReturnType<typeof createRailMore>;
   private railKey = '';
   private readonly railControls = new Map<WindowKind, HTMLButtonElement>();
-  private readonly initialFonts = readTypography({ conversationSize: Number(retained('mokrew-conversation-size', defaultAppearance.conversationSize)) });
+  private readonly initialFonts = readTypography({ conversationSize: Number(retained('mokrew-conversation-size') ?? defaultAppearance.conversationSize) });
   private savedFonts = this.initialFonts;
   private typography = this.initialFonts;
   private pendingFonts?: Promise<void>;
@@ -259,7 +304,7 @@ export class Workbench {
   }
   defaultLayout(): WindowLayout { return graphicalLayout() }
   layoutPresets(): WindowLayoutPreset[] {
-    return readWindowLayoutPresets(retained<unknown>(this.storage(':window-layout-presets'), []));
+    return readWindowLayoutPresets(retained(this.storage(':window-layout-presets')) ?? []);
   }
   private writeLayoutPresets(presets: WindowLayoutPreset[]): void {
     const key = this.storage(':window-layout-presets');
@@ -329,10 +374,10 @@ export class Workbench {
     if (serialized === this.storedValues.get(id) && queued) return queued;
     this.storedValues.set(id, serialized);
     const write = (queued?.catch(() => null) ?? Promise.resolve(null))
-      .then(previous => this.api<WorkbenchRecord | null>('workbench.save', { kind, slot, ...scope, value: JSON.parse(serialized),
+      .then(previous => this.api('workbench.save', { kind, slot, ...scope, value: parseJson(serialized),
         editorRevision: scope.file ? previous?.revision ?? 0 : undefined,
         composerRevision: guardDraft ? previous?.revision ?? 0 : undefined },
-        kind === 'composer' ? AbortSignal.timeout(sendConfirmationMs) : undefined, kind === 'composer'));
+        kind === 'composer' ? AbortSignal.timeout(sendConfirmationMs) : undefined, kind === 'composer').then(readSavedRecord));
     this.writes.set(id, write);
     void write.catch(() => { if (this.writes.get(id) === write) this.storedValues.delete(id); });
     return write;
@@ -386,7 +431,9 @@ export class Workbench {
   saveFolds(): void { localStorage.setItem(this.storage(':folds'), JSON.stringify([...this.folds])) }
   editorBuffer(key: string): EditorState | undefined { return this.editors.get(key) }
   saveEditor(key: string, value: EditorState | null): Promise<WorkbenchRecord | null> {
-    const [type, , , owner] = JSON.parse(key) as [string, string?, string?, string?];
+    const parts = parseJson(key);
+    if (!strings(parts)) return Promise.resolve(null);
+    const [type, , , owner] = parts;
     const scope = type === 'local-file' ? { file: true } : owner && this.recordScope(owner);
     if (!scope) return Promise.resolve(null);
     if (value) this.editors.set(key, value);
@@ -444,8 +491,8 @@ export class Workbench {
       const registration = JSON.stringify([this.state?.cursor.boot, ordered.map(([key]) => key)]);
       if (registration === this.observationRegistration && (!renew || !ordered.length)) return;
       if (!ordered.length && !this.observationRegistration) return;
-      const revisions = await this.api<FileRevisions>('runtime.observeFiles',
-        { client: this.fileObserver, paths: ordered.map(([, scope]) => scope) }, AbortSignal.any([signal, AbortSignal.timeout(sendConfirmationMs)]));
+      const revisions = readFileRevisions(await this.api('runtime.observeFiles',
+        { client: this.fileObserver, paths: ordered.map(([, scope]) => scope) }, AbortSignal.any([signal, AbortSignal.timeout(sendConfirmationMs)])));
       this.observationRegistration = registration;
       if (Object.entries(revisions.paths).some(([key, version]) => this.state?.fileRevisions?.paths[key] !== version)) await this.refresh();
     });
@@ -467,10 +514,10 @@ export class Workbench {
     draft.update?.();
     try {
       const scope = this.recordScope(key);
-      return await this.api<ConversationReference[]>('reference.validate', {
+      return readConversationReferences(await this.api('reference.validate', {
         ...scope, homeWorkspace: scope.workspace, references: parseReferences(items),
       },
-        AbortSignal.timeout(sendConfirmationMs));
+        AbortSignal.timeout(sendConfirmationMs)));
     } finally {
       draft.validatingReferences -= 1;
       draft.update?.();
@@ -510,11 +557,13 @@ export class Workbench {
     return this.persist('composer', id, this.recordScope(id), empty ? null : { ...value, references: parseReferences(value.references) }, guard);
   }
   restoredDraft(record: WorkbenchRecord): void {
+    const value = readComposerDraft(record.value);
+    if (!value) return;
     const id = 'composer:' + record.slot;
     this.storedValues.set(id, JSON.stringify(record.value));
     this.writes.set(id, Promise.resolve(record));
     const draft = this.draft(record.slot);
-    draft.value = record.value as DraftInput;
+    draft.value = value;
     delete draft.feedback;
     draft.update?.();
   }
@@ -541,13 +590,14 @@ export class Workbench {
     }
   }
 
-  async api<T>(action: string, args: Record<string, unknown> = {}, signal?: AbortSignal, keepalive = false, local = false): Promise<T> {
+  async api(action: string, args: Record<string, unknown> = {}, signal?: AbortSignal, keepalive = false, local = false): Promise<JsonValue | undefined> {
     const payload = JSON.stringify({ action, args });
     const response = await fetch('/api/action', {
       method: 'POST', credentials: 'omit', headers: { ...this.headers(local), 'content-type': 'application/json' },
       body: payload, signal, keepalive: keepalive && new TextEncoder().encode(payload).length <= 32 * 1024,
     });
-    const body = await response.json() as { result: T; error?: string; code?: string; fileName?: string };
+    const value: unknown = await response.json();
+    const body = readActionReply(value);
     if (!response.ok) {
       const error = new Error(body.error ?? String(response.status));
       if (body.code === pdfExternalXrefRequiredCode) throw Object.assign(error, { code: body.code, fileName: body.fileName });
@@ -559,7 +609,7 @@ export class Workbench {
   }
 
   ssh(action = 'status', args: Record<string, unknown> = {}, signal?: AbortSignal): Promise<RuntimeConnection> {
-    return this.api('runtime.ssh.' + action, args, signal, false, true);
+    return this.api('runtime.ssh.' + action, args, signal, false, true).then(readRuntimeConnection);
   }
 
   async selectRuntime(action: 'use' | 'disconnect', args: Record<string, unknown> = {}): Promise<void> {
@@ -578,7 +628,7 @@ export class Workbench {
     return URL.createObjectURL(await this.resourceBlob(id));
   }
   async filePage(input: Record<string, unknown>, scope: { workspace?: string; session?: string }, signal?: AbortSignal): Promise<ToolResult> {
-    const report = await this.api<ToolResult>('tool.invoke', { name: 'file_read', input, ...scope }, signal);
+    const report = readToolResult(await this.api('tool.invoke', { name: 'file_read', input, ...scope }, signal));
     if (!report.ok) throw new Error(report.text);
     if (!report.page || (report.page.nextCursor && report.page.nextCursor === input.cursor)) throw new Error(this.tr('resourceUnavailable'));
     return report;
@@ -594,9 +644,11 @@ export class Workbench {
     }
     return { ...first, text: chunks.join(''), page: undefined };
   }
-  async resultDetails<T>(id: string, workspace?: string, signal?: AbortSignal): Promise<T> {
+  async resultDetails(id: string, workspace?: string, signal?: AbortSignal): Promise<ToolResult> {
     const result = await this.fileText({ resource: id }, { workspace }, signal);
-    return JSON.parse(result.text) as T;
+    const details = parseJson(result.text);
+    if (!isToolResult(details)) throw new Error(this.tr('resourceUnavailable'));
+    return details;
   }
   alert(message: unknown): void {
     notice.textContent = diagnosticMessage(message);
@@ -773,8 +825,8 @@ export class Workbench {
     await window.mokrew?.prepareFileWindow?.(this.localRuntime);
     try {
       if (this.target) await this.readLocalControls();
-      this.state = await this.api('runtime.snapshot');
-      if (!this.target) this.account.apply(this.state.account);
+      this.state = readSnapshot(await this.api('runtime.snapshot'));
+      if (!this.target && this.state.account) this.account.apply(this.state.account);
     } catch (error) {
       if (!this.target) { this.token = ''; throw error }
       this.offline = true;
@@ -801,11 +853,14 @@ export class Workbench {
     }
     if (this.token) sessionStorage.setItem('mokrew-token', this.token);
     else sessionStorage.removeItem('mokrew-token');
-    for (const item of await this.api<WorkbenchRecord[]>('workbench.list')) {
+    for (const item of readWorkbenchRecords(await this.api('workbench.list'))) {
       const id = item.kind + ':' + item.slot;
       this.storedValues.set(id, JSON.stringify(item.value));
       this.writes.set(id, Promise.resolve(item));
-      if (item.kind === 'composer') this.drafts.set(item.slot, { value: item.value as DraftInput });
+      if (item.kind === 'composer') {
+        const value = readComposerDraft(item.value);
+        if (value) this.drafts.set(item.slot, { value });
+      }
       if (item.kind === 'editor') this.editors.set(item.slot, restoreEditorState(item.value));
       if (!this.officeWindow && item.kind === 'editors') this.storedEditors[item.slot] = item.value as EditorTabs;
       if (item.kind === 'tools') this.locations.set(item.slot, item.value as { terminal?: string; browser?: string });
@@ -820,7 +875,8 @@ export class Workbench {
       if(!tab.sessionId)this.content.home={workspace:tab.homeWorkspaceId??tab.workspaceId};
     }
     this.terminalShow = Math.max(0, ...this.state.terminals.map(item => item.show ?? 0));
-    this.folds = new Set(retained(this.storage(':folds'), []));
+    const folds = retained(this.storage(':folds'));
+    this.folds = new Set(strings(folds) ? folds : []);
     this.updateMovedFiles();
     connection.hidden = true;
     connection.replaceChildren();
@@ -836,13 +892,13 @@ export class Workbench {
   }
   private restoreWorkspace(): void {
     this.content = { editors: {} };
-    const saved = retained<unknown>(this.storage(':window-layout'), undefined);
-    const content = retained<Partial<WindowContent> | undefined>(this.storage(':window-content'), undefined);
-    if (content) {
-      this.content.home = content.home && {
+    const saved = retained(this.storage(':window-layout'));
+    const content = retained(this.storage(':window-content'));
+    if (isObject(content)) {
+      if (isObject(content.home)) this.content.home = {
         workspace: typeof content.home.workspace === 'string' ? content.home.workspace : undefined,
       };
-      if (content.extension?.type === 'growth') this.content.extension = content.extension;
+      if (savedExtension(content.extension)) this.content.extension = content.extension;
     }
     this.layout = this.supportedLayout(restoreWindowLayout(saved, defaultSideWidth()));
     this.writeLayoutPresets(this.layoutPresets());
@@ -869,15 +925,15 @@ export class Workbench {
     const fontRevision = this.fontRevision;
     const signal = this.eventSignal?.signal;
     const timeout = AbortSignal.timeout(sendConfirmationMs);
-    const snapshot = await this.api<Snapshot>('runtime.snapshot', { fileObserver: this.fileObserver },
-      signal ? AbortSignal.any([signal, timeout]) : timeout);
+    const snapshot = readSnapshot(await this.api('runtime.snapshot', { fileObserver: this.fileObserver },
+      signal ? AbortSignal.any([signal, timeout]) : timeout));
     if (signal?.aborted) return;
     const prior = this.state;
     const previous = this.activeSession();
     const home = this.sessionHome();
     this.state = snapshot;
     if (prior?.cursor.boot !== snapshot.cursor.boot) this.scheduleFileObservation();
-    if (!this.target) this.account.apply(snapshot.account);
+    if (!this.target && snapshot.account) this.account.apply(snapshot.account);
     const relabel = this.showPreferences(readAppearance(snapshot.settings, { ...this.fonts, ...this.preferences() }));
     if (!this.target) this.acceptTypography(obj(obj(snapshot.settings).runtime).appearance, fontRevision);
     const session = this.activeSession();
@@ -1177,9 +1233,9 @@ export class Workbench {
     const open = async (options: Record<string, unknown>, signal?: AbortSignal): Promise<OpenDocument | undefined> => {
       while (true) {
         try {
-          return await this.api<OpenDocument>('document.open', { ...options,
+          return readOpenDocument(await this.api('document.open', { ...options,
             ...(companions.size ? { pdfExternalXrefPaths: [...companions.values()] } : {}),
-          }, signal);
+          }, signal));
         } catch (error) {
           if (!(error instanceof Error) || !('code' in error) || error.code !== pdfExternalXrefRequiredCode
             || !('fileName' in error) || typeof error.fileName !== 'string') throw error;
@@ -1250,7 +1306,7 @@ export class Workbench {
         const draft = this.editorBuffer(key);
         return { tab, key, dirty: Boolean(draft && draft.text !== draft.original), draft };
       }
-      const status = await this.api<OpenDocument>('document.status', this.documentScope(tab)).catch(() => undefined);
+      const status = await this.api('document.status', this.documentScope(tab)).then(readOpenDocument).catch(() => undefined);
       return { tab, key, dirty: status?.dirty };
     }));
     if (tree !== this.state?.tree || !current()) return;
@@ -1271,9 +1327,9 @@ export class Workbench {
       };
       const value = await this.requestDocument(file.name, { ...args, path: localFile, editor: true, pptxEditorClient }).finally(() => {
         if (request === this.pptxNavigation) this.cancelPptxOpen = undefined;
-      }).catch(async error => {
+      }).catch(async (error: unknown) => {
         if (!current()) return;
-        if (!recovery && tree === this.state?.tree && error?.code === pptxDirectoryErrorCode && /\.pptx$/iu.test(file.name)) {
+        if (!recovery && tree === this.state?.tree && error instanceof Error && 'code' in error && error.code === pptxDirectoryErrorCode && /\.pptx$/iu.test(file.name)) {
           const { offerPresentationRecovery } = await loadDocumentClient('pptx');
           if (!current() || tree !== this.state?.tree) return;
           return offerPresentationRecovery(this, file.name, localFile, error.message, scope,
@@ -1387,7 +1443,7 @@ export class Workbench {
   async openResult(view: ResultView, workspaceId?: string, sessionId?: string): Promise<void> {
     if (view.type === 'file') { await this.openPath(view.resource, workspaceId, undefined, sessionId ? { sessionId } : undefined); return }
     if (view.type === 'webpage') { await this.revealBrowserPage({ ...view, workspaceId, sessionId }); return }
-    const path = view.path ?? (await this.api<OpenDocument>('document.status', { id: view.resource, workspace: workspaceId, session: sessionId })).path;
+    const path = view.path ?? (readOpenDocument(await this.api('document.status', { id: view.resource, workspace: workspaceId, session: sessionId }))).path;
     if (path) { await this.openPath(path, workspaceId, undefined, sessionId ? { sessionId } : undefined); return }
     const tab = { ...view, workspaceId, sessionId };
     if (editorTab(tab)) await this.openEditorTab(tab);
@@ -1437,7 +1493,7 @@ export class Workbench {
     if (value.kind === 'skill') {
       if (value.content) this.showReferenceExcerpt(value);
       else {
-        const skill = await this.api<{ name: string; body: string }>('skill.show', { id: value.id });
+        const skill = readSkill(await this.api('skill.show', { id: value.id }));
         this.showReferenceExcerpt({ ...value, name: skill.name, content: skill.body });
       }
       return;
@@ -1451,13 +1507,13 @@ export class Workbench {
     }
     if (value.kind === 'document') {
       const owner = this.requireToolOwner(requestedOwner);
-      const status = await this.api<OpenDocument & { revision: number; version: string }>('document.status', { id: value.documentId,
-        ...toolOwnerArgs(owner) }).catch(() => undefined);
+      const status = await this.api('document.status', { id: value.documentId,
+        ...toolOwnerArgs(owner) }).then(readVersionedDocument).catch(() => undefined);
       let exact = status?.revision === value.revision && (!value.version || value.version === status.version);
       if (!exact && status && value.selectionVersion) {
-        const validated = await this.api<ConversationReference[]>('reference.validate', {
+        const validated = await this.api('reference.validate', {
           ...toolOwnerArgs(owner), references: parseReferences([value]),
-        }).catch(() => []);
+        }).then(readConversationReferences).catch(() => []);
         const latest = validated[0];
         if (latest?.kind === 'document' && latest.revision === status.revision) {
           value = { ...value, revision: latest.revision };
@@ -1475,7 +1531,7 @@ export class Workbench {
       else if (status) await this.openEditorTab({ type: 'document', name: status.name, resource: value.documentId, workspaceId: value.workspaceId, ...owner });
       const tab = this.activeEditorFile();
       if (tab?.type !== 'document' || !tab.resource) return;
-      const current = await this.api<OpenDocument & { revision: number; version: string }>('document.status', this.documentScope(tab));
+      const current = readVersionedDocument(await this.api('document.status', this.documentScope(tab)));
       if (current.id === value.documentId && current.revision === value.revision
         || value.savedSelection && !current.dirty && current.version === value.version) {
         this.documentReferences.set(tab.resource, { ...value, documentId: tab.resource, revision: current.revision });
@@ -1517,7 +1573,7 @@ export class Workbench {
 
   async openResource(id: string, session?: Session): Promise<void> {
     const requestedOwner = session ? { sessionId: session.id } : this.toolOwner;
-    const resource = await this.api<Resource>('resource.describe', { id });
+    const resource = readResource(await this.api('resource.describe', { id }));
     if (canOpenDocument(resource.name)) {
       const owner = this.requireToolOwner(requestedOwner);
       const workspaceId = this.ownerWorkspace(owner);
@@ -1578,8 +1634,8 @@ export class Workbench {
         const prepare=scope.id&&this.worksheetBeforeSave.get(scope.id);
         if(prepare)await prepare();
         const attachment = document.format === 'xlsx' && !document.path ? await loadDocumentClient('xlsx') : undefined;
-        const saved = options?.write ? await options.write(path) : await this.api<{ name: string; path: string }>(
-          'document.save', { ...scope, path, ...(document.format === 'pptx' ? { revision: document.revision } : {}) });
+        const saved = options?.write ? await options.write(path) : readSavedFile(await this.api(
+          'document.save', { ...scope, path, ...(document.format === 'pptx' ? { revision: document.revision } : {}) }));
         if (!saved) return keepPathPickerOpen;
         if (!scope.id) return;
         if (attachment) attachment.bindWorkbookFile(this, scope.id, scope.workspace, saved.path);
@@ -1704,7 +1760,7 @@ export class Workbench {
     const request = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const [value, account] = await Promise.all([
       this.api('settings.get', { key: 'appearance' }, request, false, true),
-      this.api<AccountStatus>('account.status', {}, request, false, true).catch(() => undefined),
+      this.api('account.status', {}, request, false, true).then(readAccountStatus).catch(() => undefined),
     ]);
     if (signal?.aborted) return;
     if (account) this.account.apply(account);
@@ -2028,7 +2084,7 @@ export class Workbench {
         if (wordTab(tab) && tab.resource) await this.pendingOfficeEdits.get(tab.resource);
         const scope = this.documentScope(tab);
         const document = await documentForClose(tab, !!this.documents, () =>
-          this.api<OpenDocument & { docxRecovery?:{source?:string} }>('document.status', { ...scope, keepDraft: !canOpenDocument(tab.name) }));
+          this.api('document.status', { ...scope, keepDraft: !canOpenDocument(tab.name) }).then(readRecoveryDocument));
         const draft = tab.type === 'editor' ? this.editorBuffer(tabKey(tab)) : undefined;
         const drafts = document?.format === 'pptx' && tab.resource
           ? (await loadDocumentClient('pptx')).slideDraftsFor(this) : undefined;
@@ -2191,8 +2247,8 @@ export class Workbench {
     const scope=this.documentScope(tab);
     const { inspectBackgroundWord } = await loadDocumentClient('docx');
     const {document:source,content}=page==='properties'
-      ? await this.api<{document:OpenDocument;content:Record<string,unknown>}>('document.preview',{...scope,view:'workbench'})
-      : {document:await this.api<OpenDocument>('document.status',scope),content:{}};
+      ? readDocumentPreview(await this.api('document.preview',{...scope,view:'workbench'}))
+      : {document:readOpenDocument(await this.api('document.status',scope)),content:{}};
     if (source.format!=='docx' || source.id!==tab.resource || this.windows.get('editor')?.panel!==panel ||
         !this.editorTabs(tab)?.files.includes(tab) || document.querySelector('dialog[open]')) return;
     const controller=new AbortController();
@@ -2210,7 +2266,7 @@ export class Workbench {
     const panel=this.windows.get('editor')?.panel;
     if (panel?.key===key && panel.saveWordTab) return panel.saveWordTab(asCopy);
     const scope=this.documentScope(tab);
-    const doc=await this.api<OpenDocument & {revision:number;docxRecovery?:{source?:string}}>('document.status',scope);
+    const doc=readRecoveryDocument(await this.api('document.status',scope));
     if (doc.format!=='docx' || !this.editorTabs(tab)?.files.includes(tab)) return false;
     const { wordTabDestination, saveWordAs } = await loadDocumentClient('docx');
     const destination = await wordTabDestination(this, scope, doc, asCopy);
@@ -2220,7 +2276,7 @@ export class Workbench {
       return false;
     }
     if (!doc.dirty) return true;
-    const saved=await this.api<OpenDocument>('document.save',{...scope,revision:doc.revision});
+    const saved=readOpenDocument(await this.api('document.save',{...scope,revision:doc.revision}));
     this.markTabDirty(tab,saved.dirty);
     return saved.id===doc.id && !saved.dirty;
   }
@@ -2239,7 +2295,7 @@ export class Workbench {
     try {
       const pending=active?await editor.panel.pendingWordExit?.():undefined;
       if(pending==='composing')return false;
-      const status=(tab:Tab)=>this.api<OpenDocument & {revision:number}>('document.status',this.documentScope(tab));
+      const status=(tab:Tab)=>this.api('document.status',this.documentScope(tab)).then(readOpenDocument);
       const states=await Promise.all(tabs.map(async tab=>{
         if(tab.resource)await this.pendingOfficeEdits.get(tab.resource);
         const doc = await status(tab);

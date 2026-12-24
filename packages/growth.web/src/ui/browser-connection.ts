@@ -1,6 +1,9 @@
+import { reader, shape, text } from '@mokrew/contracts/response-checks';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
+
+const readExtensionPath = reader(shape({path: text}), 'browser.extension.install');
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -60,7 +63,7 @@ export function createExternalBrowsersPanel(app: Workbench, host: HTMLElement): 
     const extensionHint = element('p', 'muted', app.tr('externalExtensionLoad'));
     extensionHint.hidden = true;
     const install = button(app.tr('externalExtensionInstall'), () => app.act(async () => {
-      const result = await app.api<{ path: string }>('browser.extension.install');
+      const result = readExtensionPath(await app.api('browser.extension.install'));
       extensionPath.value = result.path;
       extensionSetup.hidden = extensionHint.hidden = false;
       extensionPath.focus(); extensionPath.select();

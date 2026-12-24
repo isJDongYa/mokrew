@@ -1,7 +1,17 @@
+import { choice, finite, isObject, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
 import { type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+const readCompressionPlan = reader(shape<{content: Plan}>({
+  content: shape({
+    before: finite, after: finite, state: choice('ready', 'already', 'unreachable', 'unchanged'),
+    skipped: finite, images: list(isObject), deletions: list(isObject), confirmation: text,
+    revision: finite,
+  }),
+}), 'document.preview');
+const readCompression = reader(shape({document: shape({revision: finite}), content: shape({commands: list(isObject), name: text, base64: text})}), 'document.preview');
 
 type Plan = { before: number; after: number; state: 'already'|'unreachable'|'unchanged'|'ready'; skipped: number;
   images: Fields[]; deletions: Fields[]; confirmation: string; revision: number };
@@ -99,7 +109,7 @@ export function openPresentationCompression(app: Workbench, scope: { id: string;
       ...(mode.value === 'target' ? {target} : {}), hiddenShapes:hidden.checked, unusedMasters:unused.checked };
     status.textContent = t('正在编译压缩预览…','Compiling preview…');
     try {
-      const { content } = await app.api<{content:Plan}>('document.preview',{...scope,view:'presentation-compression',settings},signal);
+      const { content } = readCompressionPlan(await app.api('document.preview',{...scope,view:'presentation-compression',settings},signal));
       if (attempt !== serial || signal.aborted || !dialog.open) return;
       const { before, after, images, deletions, skipped, state } = content;
       const message = {
@@ -130,8 +140,8 @@ export function openPresentationCompression(app: Workbench, scope: { id: string;
     if (!plan || busy) return;
     busy = dialog.inert = true;
     try {
-      const {content, document} = await app.api<{document:{revision:number};content:{ commands:Fields[]; name:string; base64:string }}>('document.preview',
-        {...scope,view:'presentation-compression',...plan,output},signal);
+      const {content, document} = readCompression(await app.api('document.preview',
+        {...scope,view:'presentation-compression',...plan,output},signal));
       if (!dialog.open || signal.aborted) return;
       if (output==='apply') await apply!(content.commands,document.revision);
       else download(new Blob([decodeBase64(content.base64)],{

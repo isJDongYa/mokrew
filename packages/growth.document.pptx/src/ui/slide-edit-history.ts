@@ -1,3 +1,4 @@
+import { readView } from '@mokrew/document/ui/document-results';
 import { object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { ChartElement } from '@mokrew/document/drawing/slide-chart-scene';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -88,7 +89,7 @@ export function createSlideEditHistory(session: SlideEditorHost, cursor: SlideEd
       let revision = Math.max(source.revision, lastAccepted);
       if (retrySave) {
         const expected = revision;
-        const state = await app.api<SlideEditorDocument>('document.status', scope);
+        const state = readView(await app.api('document.status', scope));
         if (state.revision !== expected && (state.revision < expected || source.astRevision === undefined
             || state.astRevision !== source.astRevision || state.cursor !== source.cursor || state.cleanCursor !== source.cleanCursor
             || state.path !== source.path || state.version !== source.version || state.mode !== source.mode || state.dirty !== source.dirty)) {

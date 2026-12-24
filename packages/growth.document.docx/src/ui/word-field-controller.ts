@@ -1,3 +1,4 @@
+import { readOpened, readPreview } from './word-action-results.js';
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { indexRefreshNotice } from '@mokrew/docx-shared/reference-entries';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -149,9 +150,9 @@ export function createWordFieldController(context: WordEditingContext, layout: F
         kind:'file',title:local(['选择索引自动标记对照表','Choose index concordance']),workspace:scope.workspace,accept:app.tr('confirm'),
         confirm:async ([path])=>{
           if(!/\.docx$/iu.test(path))throw new Error(local(['请选择 DOCX 文档','Choose a DOCX document']));
-          const source=await app.api<{ id: string }>('document.open',{...scope,path,editor:Boolean(tab.localFile)});
+          const source=await app.api('document.open',{...scope,path,editor:Boolean(tab.localFile)}).then(readOpened);
           if(source.id===scope.id)throw new Error(local(['请选择另一份 DOCX 文档','Choose another DOCX document']));
-          const result=await app.api<{content:Fields}>('document.preview',{...scope,id:source.id,reviewMode:'final'});
+          const result=await app.api('document.preview',{...scope,id:source.id,reviewMode:'final'}).then(readPreview);
           if(context.lifetime.aborted||!wordEditable()||revision!==context.document?.revision)
             throw new Error(local(['文档已更改，请重新自动标记','Document changed. Restart AutoMark.']));
           await apply(obj(result.content.word));

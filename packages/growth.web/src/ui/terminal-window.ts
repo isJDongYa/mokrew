@@ -1,8 +1,9 @@
+import { readActionReply, readRuntimeConnection } from '@mokrew/contracts/action-results';
+import { readSnapshot } from '@mokrew/workbench/action-results';
 import { defaultAppearance, readAppearance, readTypography } from '@mokrew/contracts/appearance';
 import { eventReader, newerThan } from '@mokrew/contracts/entries';
-import type { RuntimeConnection } from '@mokrew/contracts/server';
 import { say } from '@mokrew/workbench/workbench-ui';
-import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
+import type { Label } from '@mokrew/workbench/workbench-ui';
 import { createTerminalView } from './hosted-views.js';
 import { installTypography } from './typography.js';
 import { displayTheme, systemDark } from './theme.js';
@@ -25,16 +26,17 @@ export async function showTerminalWindow(id: string): Promise<void> {
   if (token) base.authorization = 'Bearer ' + token;
   else base['x-mokrew-web-origin'] = location.origin;
   const headers = { ...base };
-  const request = async <T>(action: string, args: Record<string, unknown> = {}, local = false): Promise<T> => {
+  const request = async (action: string, args: Record<string, unknown> = {}, local = false) => {
     const response = await fetch('/api/action', { method: 'POST', credentials: 'omit', signal: life.signal,
       headers: { ...(local ? base : headers), 'content-type': 'application/json' }, body: JSON.stringify({ action, args }) });
-    const reply = await response.json() as { result: T; error?: string };
+    const value: unknown = await response.json();
+    const reply = readActionReply(value);
     if (!response.ok) throw new Error(reply.error ?? String(response.status));
     return reply.result;
   };
-  const target = scope && (await request<RuntimeConnection>('runtime.ssh.status').catch(() => undefined))?.target;
+  const target = scope && (await request('runtime.ssh.status').then(readRuntimeConnection).catch(() => undefined))?.target;
   if (target) headers['x-mokrew-target'] = target.route;
-  const state = await request<Snapshot>('runtime.snapshot');
+  const state = await request('runtime.snapshot').then(readSnapshot);
   const terminal = state.terminals.find(item => item.id === id && item.presentation !== 'external');
   if (!terminal) throw new Error(say(document.documentElement.lang, 'noTerminals'));
   let panel: ReturnType<typeof createTerminalView> | undefined;
@@ -44,7 +46,7 @@ export async function showTerminalWindow(id: string): Promise<void> {
   };
   const app = {
     state, theme: displayTheme(defaultAppearance.theme), fonts: readTypography(undefined), language: defaultAppearance.language,
-    api: <T>(action: string, args?: Record<string, unknown>) => request<T>(action, args), alert,
+    api: (action: string, args?: Record<string, unknown>) => request(action, args), alert,
     act: (run: () => void | Promise<unknown>) => { void Promise.resolve().then(run).catch(alert) },
     tr: (label: Label, values?: Record<string, string | number>) => say(app.language, label, values),
     storage: (key: string) => 'mokrew-terminal-window:' + id + key,
@@ -63,7 +65,7 @@ export async function showTerminalWindow(id: string): Promise<void> {
     panel?.update?.();
   };
   async function read(): Promise<void> {
-    app.state = await request<Snapshot>('runtime.snapshot');
+    app.state = await request('runtime.snapshot').then(readSnapshot);
     await present();
   }
   await present();

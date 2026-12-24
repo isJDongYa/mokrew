@@ -1,4 +1,5 @@
-import type { Session, WorkbenchRecord } from '@mokrew/contracts/schema';
+import { readMessageQueue } from '@mokrew/contracts/action-results';
+import type { Session } from '@mokrew/contracts/schema';
 import { pendingMessages, queueCommand, queueOrder, type PendingAction, type PendingItem } from '@mokrew/contracts/pending';
 import { referenceLabel } from '@mokrew/contracts/references';
 import { activeTurn, editQueuedDraft, pendingLabels as kinds } from '@mokrew/workbench/session-ui';
@@ -76,8 +77,8 @@ export function createQueueBar(app: Workbench, draft: ComposerDraft, focus: () =
       try {
         const saved = action === 'withdraw' ? await app.flushDraft(session.id, prior, true) : undefined;
         if (action === 'withdraw' && prior !== draft.value) throw new Error(app.tr('queueConflict'));
-        const result = await app.api<{ restored?: WorkbenchRecord }>('message.queue', {
-          ...queueCommand(session, action, item, position), destination: 'composer', draftRevision: saved?.revision ?? 0 });
+        const result = readMessageQueue(await app.api('message.queue', {
+          ...queueCommand(session, action, item, position), destination: 'composer', draftRevision: saved?.revision ?? 0 }));
         if (result.restored) {
           delete draft.restoring;
           app.restoredDraft(result.restored);

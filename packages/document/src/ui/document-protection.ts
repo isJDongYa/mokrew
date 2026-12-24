@@ -1,3 +1,4 @@
+import { optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { officePasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { pptxModifyPasswordRequiredCode } from '@mokrew/contracts/presentation-protection';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
@@ -5,6 +6,8 @@ import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+const readSavedPath = reader(optional(shape({path: text})), 'document.save');
 
 export type Captioner = (label: Caption) => string;
 export function protectionDialog(local: Captioner, className: string, title: Caption, subject: string) {
@@ -120,7 +123,7 @@ export function openOfficePackageProtection(app: Workbench, scope: Record<string
       workspace: typeof scope.workspace === 'string' ? scope.workspace : undefined,
       title: saveLabel, accept: saveLabel,
       async confirm([path]) {
-        saved = await app.api('document.save', { ...scope, revision: source.revision, path, password: password.value }, active);
+        saved = readSavedPath(await app.api('document.save', { ...scope, revision: source.revision, path, password: password.value }, active));
       },
       async accepted() { if (saved) { dialog.close(); await openSaved(saved.path) } },
     });

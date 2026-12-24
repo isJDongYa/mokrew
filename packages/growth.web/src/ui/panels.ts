@@ -1,8 +1,9 @@
+import { readTemplate } from '@mokrew/contracts/action-results';
 import { isObject } from '@mokrew/contracts/field-values';
 import { parentDirectory } from '@mokrew/contracts/file-observation';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { invoke, output } from '@mokrew/workbench/ui/panel-tools';
-import type { Template, TemplateSummary, ToolResult } from '@mokrew/contracts/schema';
+import type { TemplateSummary, ToolResult } from '@mokrew/contracts/schema';
 import type { FileKind } from '@mokrew/contracts/file-format';
 import { say } from '@mokrew/workbench/workbench-ui';
 import type { Tab } from '@mokrew/workbench/workbench';
@@ -191,11 +192,11 @@ export function templatesPanel(app: Workbench, host: HTMLElement, beforeOpen?: (
       if (item && (!fields.language || item.variants?.some(variant => variant.language?.toLowerCase() === fields.language!.trim().toLowerCase()))) {
         throw new Error(app.tr('duplicatePromptLanguage'));
       }
-      const saved = await app.api<Template>('template.save', {
+      const saved = readTemplate(await app.api('template.save', {
         id: item?.id ?? crypto.randomUUID(), name: fields.name,
         category: fields.category?.trim() || undefined, language: fields.language?.trim(), body: fields.body,
         createLanguageOnly: Boolean(item),
-      });
+      }));
       await app.refresh();
       if (saved.path) open(saved.path, false);
     });

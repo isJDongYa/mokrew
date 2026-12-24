@@ -1,3 +1,4 @@
+import { readDocumentAsset, readView } from '@mokrew/document/ui/document-results';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { captureDocumentRevision } from '@mokrew/document/ui/document-output';
 import type { SlideEditorCursor, SlideEditorDocument, SlideEditorHost } from './slide-editor-host.js';
@@ -18,11 +19,11 @@ export function pictureSession(context: SlideEditorCursor, host: SlideEditorHost
     }
     check();
     async function verify() {
-      check(await context.app.api<SlideEditorDocument>('document.status', host.scope, source.signal));
+      check(readView(await context.app.api('document.status', host.scope, source.signal)));
     }
     async function resource(resource: string) {
-      const asset = await context.app.api<{ mime: string; base64: string }>('document.resource',
-        { ...host.scope, resource, revision: source.revision }, source.signal);
+      const asset = readDocumentAsset(await context.app.api('document.resource',
+        { ...host.scope, resource, revision: source.revision }, source.signal));
       check();
       return asset;
     }

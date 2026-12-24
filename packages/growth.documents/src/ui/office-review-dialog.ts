@@ -1,8 +1,37 @@
+import { choice, finite, list, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
 import type { CompatibilityReport } from '@mokrew/contracts/document-engine';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+const readReview = reader(shape({
+  content: shape({
+    protocol: choice('document-compatibility/2'),
+    origin: shape({binding: text, revision: finite, version: text, source: choice('active', 'saved')}),
+    stage: choice('save', 'inspect', 'display', 'print', 'calculate'), viewId: optional(text),
+    object: optional(text), rulesVersion: text,
+    targets: optional(list(shape({
+      product: text, version: text, platform: text, language: text, fonts: text,
+      purpose: choice('display', 'print'),
+    }))),
+    results: list(shape({
+      local: choice('blocked', 'unknown', 'allowed'), recipient: choice('unknown', 'supported', 'risk'),
+      checked: strings, unchecked: strings,
+      issues: list(shape({code: text, object: text, effect: choice('blocked', 'preserve', 'unknown', 'loss', 'change')})),
+      environment: text,
+      target: optional(shape({
+        product: text, version: text, platform: text, language: text, fonts: text,
+        purpose: choice('display', 'print'),
+      })),
+      decisions: list(shape({
+        rule: text, behavior: text, basis: choice('local', 'document', 'standard', 'observed'),
+        evidence: optional(text),
+      })),
+      key: text,
+    })),
+  }),
+}), 'document.preview');
 
 type Source = { name: string; revision: number };
 
@@ -73,10 +102,10 @@ export function openOfficeReview(app: Workbench, scope: Fields, source: Source, 
     status.textContent=l(['正在检查…','Checking…']);
     busy(true);
     try {
-      const {content}=await app.api<{content:CompatibilityReport}>('document.preview',{
+      const {content}=readReview(await app.api('document.preview',{
         ...scope,revision:source.revision,view:'document-compatibility',
         review:{stage:'save',viewId,object},
-      },task);
+      },task));
       if (!task.aborted) present(content);
     } catch(failure) { if (!task.aborted) error(failure) }
     finally { if (!task.aborted) busy(false) }

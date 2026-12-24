@@ -1,8 +1,31 @@
+import { choice, finite, flag, list, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
 import type { PdfSigningCertificate, PdfSigningTargets } from '@mokrew/contracts/document-engine';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+const readSaved = reader(shape<Saved>({ path: text, name: text }), 'signed file');
+const isCertificate = shape<PdfSigningCertificate>({
+  id: text, label: text, removalPending: optional(choice(true)), fingerprint: text, subject: text,
+  issuer: text, validFrom: text, validUntil: text, algorithm: choice('RSA', 'EC'),
+});
+const readCertificates = reader(list(isCertificate), 'certificates');
+const readTargets = reader(shape<PdfSigningTargets>({
+  source: optional(shape({revision: finite, dirty: flag, sha256: text, size: finite})),
+  fields: list(shape({
+    id: text, label: text, staticDocumentCheck: optional(flag),
+    seed: optional(shape({
+      reasons: optional(strings), certification: optional(choice(0, 2, 1, 3)),
+      timestampAuthority: optional(text), credentialEnrollment: optional(text),
+      signaturePolicy: optional(shape({
+        oid: text, confirmation: text, digest: optional(shape({algorithm: text, value: text})),
+        commitments: strings, commitmentRequired: flag,
+      })),
+    })),
+  })),
+  canCertify: flag, canTimestamp: optional(flag), reason: optional(text),
+}), 'document.pdfSigningTargets');
 
 type Source = { name: string; path?: string; revision: number };
 type Saved = { path: string; name: string };
@@ -15,8 +38,8 @@ export async function openPdfSigning(app: Workbench, scope: Record<string, unkno
   signal: AbortSignal, openSaved: (path: string) => Promise<void>): Promise<void> {
   if (document.querySelector('.pdf-signing-dialog[open]')) return;
   const [targets, initial] = await Promise.all([
-    app.api<PdfSigningTargets>('document.pdfSigningTargets', { ...scope, revision: source.revision }, signal),
-    app.api<PdfSigningCertificate[]>('document.pdfSigningCertificates', {}, signal),
+    app.api('document.pdfSigningTargets', { ...scope, revision: source.revision }, signal).then(readTargets),
+    app.api('document.pdfSigningCertificates', {}, signal).then(readCertificates),
   ]);
   signal.throwIfAborted();
   if (document.querySelector('.pdf-signing-dialog[open]')) return;
@@ -154,7 +177,7 @@ export async function openPdfSigning(app: Workbench, scope: Record<string, unkno
   hint.setAttribute('role', 'status');
   const picker = textButton(local('导入 PKCS #12', 'Import PKCS #12'), importCertificate, 'file-up');
   const rename = textButton(local('保存证书名称', 'Save certificate name'), () => app.act(async () => {
-    certificates = await app.api('document.pdfSigningRename', { certificate: listing.value, label: label.value }, active);
+    certificates = readCertificates(await app.api('document.pdfSigningRename', { certificate: listing.value, label: label.value }, active));
     paint(); hint.textContent = local('证书名称已更新', 'Certificate name updated');
   }), 'check');
   const confirm = element('div', 'pdf-signing-delete');
@@ -164,7 +187,7 @@ export async function openPdfSigning(app: Workbench, scope: Record<string, unkno
     textButton(local('取消移除', 'Cancel removal'), () => { confirm.hidden = true }, 'x'),
     textButton(local('确认移除', 'Confirm removal'), () => app.act(async () => {
       const id = listing.value;
-      certificates = await app.api('document.pdfSigningRemove', { certificate: id }, active);
+      certificates = readCertificates(await app.api('document.pdfSigningRemove', { certificate: id }, active));
       paint(); hint.textContent = local('证书已移除', 'Certificate removed');
     }), 'trash-2'));
   const certActions = element('div', 'pdf-signing-actions');
@@ -293,7 +316,7 @@ export async function openPdfSigning(app: Workbench, scope: Record<string, unkno
       title: local('选择 PKCS #12 证书文件', 'Choose a PKCS #12 certificate file'),
       accept: local('导入证书', 'Import certificate'), extra,
       async confirm([path]) {
-        certificates = await app.api('document.pdfSigningImport', { ...scope, path, password: unlock.value }, active);
+        certificates = readCertificates(await app.api('document.pdfSigningImport', { ...scope, path, password: unlock.value }, active));
         unlock.value = '';
       },
       accepted() {
@@ -319,7 +342,7 @@ export async function openPdfSigning(app: Workbench, scope: Record<string, unkno
       workspace: typeof scope.workspace === 'string' ? scope.workspace : undefined,
       title: local('保存签名 PDF 副本', 'Save signed PDF copy'), accept: local('保存签名副本', 'Save signed copy'),
       async confirm([path]) {
-        saved = await app.api<Saved>('document.pdfSign', {
+        saved = readSaved(await app.api('document.pdfSign', {
           ...scope, revision: source.revision, sourceSha256:targets.source?.sha256, certificate: which.value, field: where.value, kind: kind.value,
           ...(kind.value === 'certification' ? { permission: Number(permission.value) } : {}),
           ...(staticDocumentCheck ? { staticDocumentCheck } : {}),
@@ -327,7 +350,7 @@ export async function openPdfSigning(app: Workbench, scope: Record<string, unkno
           ...(approvedSignaturePolicy ? { approvedSignaturePolicy } : {}),
           ...(signatureCommitment ? { signatureCommitment } : {}),
           ...(timestampAuthority ? { timestampAuthority } : {}), password: password.value, path,
-        }, active);
+        }, active));
       },
       async accepted() {
         if (!saved) return;
@@ -347,7 +370,7 @@ export async function openPdfSigning(app: Workbench, scope: Record<string, unkno
       title: local('保存带文档时间戳的副本', 'Save document timestamp copy'),
       accept: local('保存时间戳副本', 'Save timestamped copy'),
       async confirm([path]) {
-        saved = await app.api<Saved>('document.pdfTimestamp', { ...scope, revision: source.revision, sourceSha256:targets.source?.sha256, timestampAuthority, path }, active);
+        saved = readSaved(await app.api('document.pdfTimestamp', { ...scope, revision: source.revision, sourceSha256:targets.source?.sha256, timestampAuthority, path }, active));
       },
       async accepted() {
         if (!saved) return;

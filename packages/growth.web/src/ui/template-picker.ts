@@ -1,6 +1,9 @@
-import type { TemplateSummary } from '@mokrew/contracts/schema';
+import { isTemplateSummary } from '@mokrew/workbench/action-results';
+import { list, reader } from '@mokrew/contracts/response-checks';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
+
+const readTemplates = reader(list(isTemplateSummary), 'templates');
 
 interface TemplatePickerOptions {
   anchor: HTMLElement;
@@ -168,7 +171,7 @@ export function openTemplatePicker(app: Workbench, options: TemplatePickerOption
   document.body.append(dialog);
   dialog.showModal();
   search.focus();
-  void app.api<TemplateSummary[]>('template.list', {}, request.signal).then(items => {
+  void app.api('template.list', {}, request.signal).then(readTemplates).then(items => {
     if (!dialog.open) return;
     templates = items;
     renderCategories();

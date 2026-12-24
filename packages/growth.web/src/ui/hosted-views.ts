@@ -1,3 +1,5 @@
+import { isBrowserPage } from '@mokrew/workbench/action-results';
+import { finite, flag, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { FitAddon } from '@xterm/addon-fit';
 import type { Terminal } from '@xterm/xterm';
 import { getTerminalThemePalette } from '@mokrew/workbench/theme/terminalTheme';
@@ -11,6 +13,10 @@ import { toolOwnerArgs, toolOwnerKey } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
 import type { Workbench } from './web.js';
 import { fontFamily, loadFont } from './typography.js';
+
+const readBrowserPage = reader(isBrowserPage, 'browser page');
+const readDownload = reader(shape({id: text, name: text}), 'browser.download');
+const readTerminal = reader(shape<TerminalModel>({id: text, cwd: text, active: flag, offset: finite, data: text}), 'terminal');
 
 interface TerminalModel {
   id: string; cwd: string; active: boolean; offset: number; data: string;
@@ -59,7 +65,7 @@ export function createTerminalView(app: TerminalViewHost, tab: Tab, host: HTMLEl
     if (add.disabled) return;
     add.disabled = restore.disabled = true;
     try {
-      const item = await app.api<TerminalModel>('terminal.start', { ...scope, cwd });
+      const item = readTerminal(await app.api('terminal.start', { ...scope, cwd }));
       await app.refresh();
       if (disposed) return;
       pendingFocus = item.id;
@@ -122,7 +128,7 @@ export function createTerminalView(app: TerminalViewHost, tab: Tab, host: HTMLEl
     if (reading) { readAgain = true; return }
     reading = true;
     try {
-      const view = await app.api<TerminalModel>('terminal.read', { ...scope, id });
+      const view = readTerminal(await app.api('terminal.read', { ...scope, id }));
       if (disposed || id !== selected || !term) return;
       if (offset < view.offset) term.reset();
       const chunk = view.data.slice(Math.max(0, offset - view.offset));
@@ -255,7 +261,7 @@ function addressUrl(text: string, engine: BrowserSearchEngine): string {
 export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): Panel {
   const owner = toolOwnerKey(tab);
   const scope = toolOwnerArgs(tab);
-  const api = <T>(action: string, args: Record<string, unknown> = {}, signal?: AbortSignal) => app.api<T>(action, { ...args, ...scope }, signal);
+  const api = (action: string, args: Record<string, unknown> = {}, signal?: AbortSignal) => app.api(action, { ...args, ...scope }, signal);
   const sessionPages = () => (app.state?.browser ?? []).filter(page => page.backend === 'embedded' && toolOwnerKey(page) === owner);
   host.classList.add('browser-view');
   const header = element('div', 'tabrow browser-header');
@@ -337,7 +343,7 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
       if (!id && opening) return;
       if (!id) opening = true;
       try {
-        const page = await api<Page>(id ? 'browser.navigate' : 'browser.open', { id, url });
+        const page = readBrowserPage(await api(id ? 'browser.navigate' : 'browser.open', { id, url }));
         if (closed) return;
         if (id === selected || page.id === selected) {
           remember(page.id);
@@ -355,7 +361,7 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
     add.disabled = true;
     try {
       if (initialTab && !sessionPages().length) await api('browser.open', { url: 'about:blank' });
-      const page = await api<Page>('browser.open', { url: 'about:blank' });
+      const page = readBrowserPage(await api('browser.open', { url: 'about:blank' }));
       await app.refresh();
       if (closed) return;
       remember(page.id);
@@ -382,9 +388,9 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
     const anchor = event.currentTarget as HTMLElement;
     app.popups.menu(anchor, [
       { label: app.tr('downloadLink'), icon: 'download', run: () => app.form(anchor, [{ id: 'url', label: app.tr('url') }], async values => {
-        const asset = await api<{ id: string; name: string }>('browser.download', {
+        const asset = readDownload(await api('browser.download', {
           id, url: values.url, workspace: tab.workspaceId,
-        });
+        }));
         await app.refresh();
         const link = element('a');
         const url = await app.objectUrl(asset.id);

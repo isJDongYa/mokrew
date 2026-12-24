@@ -1,3 +1,4 @@
+import { finite, isObject, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
 import type { SheetWorkbench } from './sheet-workbench.js';
 import { sheetColumn } from '@mokrew/document/sheet-layout';
@@ -7,6 +8,9 @@ import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { pdfPageRange } from '@mokrew/document/ui/page-range';
 
 type PdfDocument={id:string;name:string;revision:number;format:string};
+const sourcePdf = shape<PdfDocument>({id:text, name:text, revision:finite, format:text});
+const readPdf = reader(sourcePdf, 'PDF document');
+const readPreview = reader(shape({document:sourcePdf, content:isObject}), 'PDF import preview');
 type Preview=(id:string,request:Fields)=>Promise<{document:PdfDocument;content:Fields}>;
 type Label=(zh:string,en:string)=>string;
 type Scalar=string|number|boolean|null;
@@ -106,7 +110,7 @@ export function sheetPdfImport(view:SheetWorkbench):MenuAction {
     const selected=new Set<number>(),controller=new AbortController(),{signal}=controller;
     const workspace=localData.scope.workspace;
     const preview:Preview=(id,request)=>{
-      ensureLocal();return app.api('document.preview',{workspace,id,...request},signal,false,true);
+      ensureLocal();return app.api('document.preview',{workspace,id,...request},signal,false,true).then(readPreview);
     };
     const close=()=>{controller.abort();generation++;dialog.close();dialog.remove()};
     const cancel=button(t('取消','Cancel'),close);
@@ -136,7 +140,7 @@ export function sheetPdfImport(view:SheetWorkbench):MenuAction {
       try{
         ensureLocal();
         if(!/\.pdf$/iu.test(path)||/^(?:[a-z]+:\/\/|\\\\|\/\/)/iu.test(path))throw new Error(t('请选择本机 PDF 文件','Choose a local PDF file'));
-        const doc=await app.api<PdfDocument>('document.open',{workspace,path,editor:false},signal,false,true);
+        const doc=await app.api('document.open',{workspace,path,editor:false},signal,false,true).then(readPdf);
         if(doc.format!=='pdf')throw new Error(t('不是 PDF 文件','Not a PDF'));
         const info=await preview(doc.id,{view:'workbench',pageLimit:0});
         if(token!==generation||signal.aborted)return;
@@ -185,7 +189,7 @@ export function sheetPdfImport(view:SheetWorkbench):MenuAction {
       busy=true;form.inert=true;cancel.disabled=true;enable();
       try{
         ensureLocal();
-        const current=await app.api<PdfDocument>('document.status',{workspace,id:source.id},signal,false,true);
+        const current=await app.api('document.status',{workspace,id:source.id},signal,false,true).then(readPdf);
         if(current.id!==source.id||current.revision!==source.revision)throw new Error(t('PDF 已变化，请重新检测','PDF changed. Detect tables again.'));
         if(all){
           const blob=await app.resourceBlob(output.resource);

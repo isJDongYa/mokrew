@@ -1,3 +1,5 @@
+import { readDocumentAsset } from '@mokrew/document/ui/document-results';
+import { finite, isObject, reader, shape, text as isText } from '@mokrew/contracts/response-checks';
 import { isBox } from '@mokrew/contracts/pdf-values';
 import { toolOwnerArgs, type Tab } from '@mokrew/workbench/workbench';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
@@ -5,6 +7,10 @@ import { numeric as number, object as obj, records as list, stringValue as text,
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { renderPdfPrintPage } from './pdf-reader.js';
+
+const isPrintSource = shape<PrintEntry>({id: isText, name: isText, format: isText, revision: finite});
+const readPrintSource = reader(isPrintSource, 'document.open');
+const readPrintPreview = reader(shape({document: isPrintSource, content: isObject}), 'document.preview');
 
 type PaperSize = { width:number; height:number };
 export type PdfPaper = PaperSize & { label?: string; boxes?:Record<string,PaperSize> };
@@ -41,12 +47,12 @@ export function choosePdfPrintFiles(app: Workbench, { tab, key }: PrintBatch, re
         signal.throwIfAborted();
         try {
           if (!/\.pdf$/iu.test(path)) throw new Error(local(['请选择 PDF 文档', 'Choose PDF documents']));
-          const entry = await app.api<PrintEntry>('document.open', { ...scope, path, editor: Boolean(tab.localFile) }, signal);
+          const entry = readPrintSource(await app.api('document.open', { ...scope, path, editor: Boolean(tab.localFile) }, signal));
           if (entry.format !== 'pdf') throw new Error(local(['请选择 PDF 文档', 'Choose PDF documents']));
           const source = { ...scope, id: entry.id };
           const getPage = (page: number, requestSignal: AbortSignal, printComments?: boolean, printForms?:boolean, printBox?:string) =>
-            app.api<{ document: PrintEntry; content: Fields }>('document.preview', { ...source, page,
-              ...(printComments === undefined ? {} : { print: true, printComments, printForms, printBox }) }, requestSignal);
+            app.api('document.preview', { ...source, page,
+              ...(printComments === undefined ? {} : { print: true, printComments, printForms, printBox }) }, requestSignal).then(readPrintPreview);
           const initial = await getPage(1, signal);
           const access = obj(initial.content.pdfAccess);
           if (access.print === false)
@@ -60,7 +66,7 @@ export function choosePdfPrintFiles(app: Workbench, { tab, key }: PrintBatch, re
               if (projection.document.revision !== revision)
                 throw new Error(entry.name + ' · ' + local(['文件已更改，请重新添加。', 'The file changed. Add it again.']));
               return renderPdfPrintPage(app, projection.content, area, access.printHigh === true, async resource => {
-                const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...source, resource, revision }, cancellation);
+                const asset = readDocumentAsset(await app.api('document.resource', { ...source, resource, revision }, cancellation));
                 return 'data:' + asset.mime + ';base64,' + asset.base64;
               }, cancellation);
             },

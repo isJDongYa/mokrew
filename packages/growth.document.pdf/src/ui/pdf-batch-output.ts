@@ -1,3 +1,4 @@
+import { finite, flag, list, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
 import { isList, isObject } from '@mokrew/contracts/field-values';
 import { hasDocumentEditor } from '@mokrew/workbench/ui/document-modules';
 import { pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
@@ -8,6 +9,17 @@ import { officeLabel } from '@mokrew/workbench/ui/values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { pdfPageRange } from '@mokrew/document/ui/page-range';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+const isBatchSource = shape({id: text, name: text, path: optional(text), revision: finite, format: text});
+const readBatchSource = reader(isBatchSource, 'document.open');
+const readBatchPreview = reader(shape({document: isBatchSource, content: isObject}), 'document.preview');
+const readPreview = reader(shape({content: isObject}), 'document.preview');
+const readLanguages = reader(shape({content: shape({languages: strings, available: flag})}), 'document.preview');
+const readOutput = reader(shape({
+  version: optional(text), size: optional(finite), path: text, written: optional(list(finite)),
+  skipped: optional(list(finite)),
+  compression: optional(shape({quality: text, before: finite, after: finite, processed: finite, reduced: finite, skipped: finite})),
+}), 'document.save');
 
 type Source = { id:string; name:string; path?:string; revision:number; format:string };
 type Decision={lineId:number;text:string;confirmed:boolean};
@@ -202,25 +214,25 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
       status.textContent=t('读取中…','Reading…');
       try {
         if(!source && !/\.pdf$/iu.test(path)) throw new Error(t('请选择 PDF 文件。','Choose a PDF.'));
-        const open=(password?:string,live=signal)=>app.api<Source>('document.open',{...scope,path,editor,password},live);
+        const open=(password?:string,live=signal)=>app.api('document.open',{...scope,path,editor,password},live).then(readBatchSource);
         const entry=source??await open().catch((error:unknown)=>{
           if(!unlock || !isObject(error) || error.code!==pdfPasswordRequiredCode)throw error;
           return requestDocumentPassword(app,name,pdfPasswordRequiredCode,open,signal);
         });
         if(!entry)throw new Error(t('未解锁。可稍后重试。','Locked. Retry when ready.'));
         if(entry.format!=='pdf') throw new Error(t('请选择 PDF 文件。','Choose a PDF.'));
-        const result=await app.api<{document:Source;content:Fields}>('document.preview',{...scope,id:entry.id,page:1},signal);
+        const result=readBatchPreview(await app.api('document.preview',{...scope,id:entry.id,page:1},signal));
         snapshot=result.content;
         if(object(snapshot.pdfAccess).copy===false) throw new Error(t('文档不允许复制。','Copying is restricted.'));
         if(removing){
-          const {content}=await app.api<{content:Fields}>('document.preview',
-            {...scope,id:entry.id,revision:result.document.revision,view:'page-watermarks'},signal);
+          const {content}=readPreview(await app.api('document.preview',
+            {...scope,id:entry.id,revision:result.document.revision,view:'page-watermarks'},signal));
           item.marks=records(content.targets);
           updateGroups();
         }
         if(ocr) {
-          const {content}=await app.api<{content:{languages:string[];available:boolean}}>('document.preview',
-            {...scope,id:entry.id,view:'ocr-languages'},signal);
+          const {content}=readLanguages(await app.api('document.preview',
+            {...scope,id:entry.id,view:'ocr-languages'},signal));
           if(!content.available)throw new Error(t('本机识别不可用。','Local recognition is unavailable.'));
           const names=new Intl.DisplayNames([app.language],{type:'language'});
           language.length=1;
@@ -340,8 +352,8 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
     const proposals:Proposal[]=[];
     for(const page of plan.pages) {
       item.status.textContent=t('正在识别第 '+page+' 页','Recognizing page '+page);
-      const {document,content}=await app.api<{document:Source;content:Fields}>('document.preview',
-        {...scope,id:source.id,view:'ocr',page,languages:plan.languages,reviewDigits:true},signal);
+      const {document,content}=readBatchPreview(await app.api('document.preview',
+        {...scope,id:source.id,view:'ocr',page,languages:plan.languages,reviewDigits:true},signal));
       if(document.revision!==source.revision || content.pageNumber!==page || !content.candidateId)
         throw new Error(t('原页已更改，请重新识别。','The page changed. Recognize it again.'));
       const proposal={pageNumber:page,candidateId:stringValue(content.candidateId),
@@ -355,10 +367,10 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
     plan.proposals=proposals;
   }
   function save(source:Source,plan:Plan,inspect:boolean,signal:AbortSignal) {
-    return app.api<{version?:string;size?:number;path:string;written?:number[];skipped?:number[];compression?:Compression}>('document.save',{
+    return app.api('document.save',{
       ...scope,id:source.id,revision:source.revision,copy:compress?'pdf-compress-copy':watermark?'pdf-watermark-copy':ocr?'pdf-ocr-copy':'pdf-office-conversion',...plan,inspect,
       ...(compress||ocr||watermark?{}:plan.format==='xlsx'?{pdfCellMode:'display'}:{pdfLayout:plan.format==='docx'?'flow':'image'}),
-    },signal);
+    },signal).then(readOutput);
   }
   function report(summary?:Compression,preview=false){
     if(!summary)return '';

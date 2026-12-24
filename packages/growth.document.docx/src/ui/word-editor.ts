@@ -1,3 +1,4 @@
+import { readPositions, readPreview, readWordAsset } from './word-action-results.js';
 import { wordValues } from './word-values.js';
 import { wordViewRevisions } from './word-view-revisions.js';
 import { wordFontStatus } from './word-typography.js';
@@ -300,7 +301,7 @@ export function createWordEditor(shell: WordEditorHost) {
     get pending() { return shell.pending },
     formsProtected: wordFormsProtected, overtype: () => wordStatus.overtype(), scheduleRibbon,
     history: direction => command({direction}),
-    positions: revision => app.api('document.status', {...scope, wordFromRevision: revision}),
+    positions: revision => app.api('document.status', {...scope, wordFromRevision: revision}).then(readPositions),
     reload: movement => shell.reload(movement),
     enqueue: prepareWord => applyCommand({}, { prepareWord }),
     get model() { return obj(shell.snapshot.word) },
@@ -393,7 +394,7 @@ export function createWordEditor(shell: WordEditorHost) {
     menuCommands: () => { flushWordRibbon(); return wordMenuCommands(app, officeRibbon.commands) },
     wordView, restoreFile: () => wordWorkspace.wordFileReturn(), reading, navigation, properties, pen: drawing.pen, reference: referenceAction,
     settleFields: wordFields.settle, crop: drawing.startCrop, closeStory: closeWordPageStory,
-    resource: resource => app.api('document.resource', { ...scope, resource }, shell.paintSignal),
+    resource: resource => app.api('document.resource', { ...scope, resource }, shell.paintSignal).then(readWordAsset),
     get signal() { return shell.paintSignal },
     statusAnchor: fontWarning,
     get equations() { return equations },
@@ -608,14 +609,14 @@ export function createWordEditor(shell: WordEditorHost) {
     render: (viewport,other) => pagination.renderWordPapers(other ?? obj(shell.snapshot.word),viewport,other ? true : wordReview.mode === 'markup',true,true),
     async readOther(other,signal) {
       await shell.panelReady(other.resource!);
-      const value = await app.api<{ content: Fields }>('document.preview',{
+      const value = await app.api('document.preview',{
         id:other.resource,workspace:other.workspaceId,...toolOwnerArgs(other),view:'workbench',
-      },signal);
+      },signal).then(readPreview);
       return obj(value.content.word);
     },
     readAsset: (resource, signal, other) => app.api('document.resource',other
       ? {id:other.resource,workspace:other.workspaceId,...toolOwnerArgs(other),resource}
-      : {...scope,resource},signal),
+      : {...scope,resource},signal).then(readWordAsset),
     place: (paragraph,offset) => {
       if (wordEditable()) wordTargets?.place(wordParagraphSelection(paragraph,offset,offset),true);
     },
@@ -886,7 +887,7 @@ export function createWordEditor(shell: WordEditorHost) {
       signal, pages, pagesView, editable, flow: Boolean(flowMode), section: wordFocus.section,
       nav: wordNav, comments: wordComments, copies: wordActions.copySelection, tools: paperTools,
       partial: Boolean(pagination.prefix), pictureUrl:shell.images.url, noteTarget,
-      read: (resource, signal) => app.api('document.resource', { ...scope, resource, revision: shell.document?.revision }, signal),
+      read: (resource, signal) => app.api('document.resource', { ...scope, resource, revision: shell.document?.revision }, signal).then(readWordAsset),
       compose: surface => pagination.renderWordPapers(word, surface, wordReview.mode === 'markup', false, true, foldedBlocks),
     });
     wordTargets.restore({ prior, grouping: drawing.grouping, groupedObjects, groupedMembers, wordViewport, restoreWordSelection: wordMode.restoring });

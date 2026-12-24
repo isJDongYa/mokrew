@@ -1,3 +1,4 @@
+import { readDocumentAsset, readView } from '@mokrew/document/ui/document-results';
 import { createSlideFileMenu } from './slide-file-menu.js';
 import { createSlideWorkspace } from './slide-workspace.js';
 import type { SlideEditorDocument as View, SlideEditorCursor, SlideEditorHost, SlidePanelState } from './slide-editor-host.js';
@@ -781,11 +782,11 @@ export function createPresentationEditor(session: SlideEditorHost) {
     });
   }
 
-  function requestEditing<T extends View>(source: T, error: unknown): Promise<T | undefined> {
+  function requestEditing(source: View, error: unknown) {
     if (!(error instanceof Error) || !('code' in error) || error.code !== pptxModifyPasswordRequiredCode) throw error;
     const revision = source.revision;
     return requestDocumentPassword(app, source.name, pptxModifyPasswordRequiredCode,
-      (modifyPassword, signal) => app.api<T>('document.mode', { ...scope, edit: true, revision, modifyPassword }, signal), lifetime);
+      (modifyPassword, signal) => app.api('document.mode', { ...scope, edit: true, revision, modifyPassword }, signal).then(readView), lifetime);
   }
 
   function commitInput(wait = true, keepRejectedText = false): Promise<void> | undefined {
@@ -1266,14 +1267,14 @@ export function createPresentationEditor(session: SlideEditorHost) {
               const signal = session.signal;
               if (!signal || session.document?.mode !== 'edit') return;
               openSlidePictureCompression(app, list(cursor.presentation.slides), slideId, ids, signal,
-                resource => app.api('document.resource', { ...scope, resource, revision }, signal), async commands => {
-                  const state = await app.api<View>('document.status', scope, signal);
+                resource => app.api('document.resource', { ...scope, resource, revision }, signal).then(readDocumentAsset), async commands => {
+                  const state = readView(await app.api('document.status', scope, signal));
                   if (revision !== state.revision || revision !== session.document?.revision || state.mode !== 'edit') {
                     throw new Error(local(['文稿已变化，请重新打开压缩窗口', 'Document changed. Reopen the compression dialog.']));
                   }
                   await applyCommand({ command: { kind: 'document.batch', commands } });
                 }, async files => {
-                  const state = await app.api<View>('document.status', scope, signal);
+                  const state = readView(await app.api('document.status', scope, signal));
                   signal.throwIfAborted();
                   if (session.document?.revision !== revision || state.revision !== revision) {
                     throw new Error(local(['文稿已变化，请重新打开压缩窗口', 'Document changed. Reopen the compression dialog.']));
@@ -1351,7 +1352,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
     pictureUrl,
     chooseVideo: (label, anchor, run) => chooseFile(label, anchor, ['mp4', 'webm'], run),
     version: () => session.document,
-    read: (resource, revision, signal) => app.api('document.resource', { ...scope, resource, revision }, signal),
+    read: (resource, revision, signal) => app.api('document.resource', { ...scope, resource, revision }, signal).then(readDocumentAsset),
   });
   const slidePlayer = createSlidePlayer(session, cursor, {
     local,

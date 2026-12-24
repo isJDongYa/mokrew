@@ -1,3 +1,4 @@
+import { finite, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { scanPageLayout } from '@mokrew/contracts/scan-layout';
 import type { ScanPdfOptions } from '@mokrew/contracts/document-engine';
 import { toolOwnerArgs } from '@mokrew/workbench/workbench';
@@ -6,6 +7,10 @@ import { button, element, field, input, textButton } from '@mokrew/workbench/ui/
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+const readScan = reader(shape({id: text, name: text}), 'document.open');
+const readScanId = reader(shape({id: text}), 'document.scanCreate');
+const readSources = reader(list(shape({name: text, path: text, version: text, width: finite, height: finite, thumbnail: text})), 'document.scanSources');
 
 type ScanSource = { name: string; path: string; version: string; width: number; height: number; thumbnail: string };
 
@@ -18,7 +23,7 @@ export function openPdfScanComposer(app: Workbench, workspace: string | undefine
     kind: 'file', multiple: true, workspace, title: local('选择扫描图像', 'Choose scan images'), accept: app.tr('confirm'),
     async confirm(paths) {
       if (sources.length + paths.length > limit) throw new Error(local('最多可添加 64 张图像', 'Add up to 64 images'));
-      const selected = await app.api<ScanSource[]>('document.scanSources', { ...scope, paths });
+      const selected = readSources(await app.api('document.scanSources', { ...scope, paths }));
       sources = [...sources, ...selected];
     },
     accepted,
@@ -143,11 +148,11 @@ export function openPdfScanComposer(app: Workbench, workspace: string | undefine
       paint();
       status.textContent = local('正在生成 PDF', 'Creating PDF');
       try {
-        const { id: asset } = await app.api<{ id: string }>('document.scanCreate', {
+        const { id: asset } = readScanId(await app.api('document.scanCreate', {
           ...scope, name: name.value.trim(), sources: sources.map(({ path, version }) => ({ path, version })),
           options: { ...configured, dpi: paper.value === 'image' ? configured.dpi : 150 },
-        }, current.signal);
-        const document = await app.api<{ id: string; name: string }>('document.open', { ...scope, resource: asset }, current.signal);
+        }, current.signal));
+        const document = readScan(await app.api('document.open', { ...scope, resource: asset }, current.signal));
         current.signal.throwIfAborted();
         dialog.close();
         // A ribbon invocation passes the source tab as owner. Inherit only its

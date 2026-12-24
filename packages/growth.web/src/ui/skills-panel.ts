@@ -1,8 +1,12 @@
+import { choice, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { parentDirectory } from '@mokrew/contracts/file-observation';
 import type { Skill, SkillEntry } from '@mokrew/growth.skills/skills';
 import { button, element, icon, resourceIcon } from '@mokrew/workbench/ui/elements';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
+
+const readSkillFiles = reader(list(shape({name: text, path: text, relativePath: text, kind: choice('directory', 'file')})), 'skill.files');
+const readSkills = reader(list(shape({id: text, name: text, description: text, scope: choice('user', 'bundled'), path: text})), 'skill.list');
 
 export function skillPanel(app: Workbench, host: HTMLElement, beforeOpen?: () => void): Panel {
   const body = element('div', 'file-panel skill-panel');
@@ -46,7 +50,7 @@ export function skillPanel(app: Workbench, host: HTMLElement, beforeOpen?: () =>
       if (!show || scanned || pending) return;
       pending = true;
       children.replaceChildren(element('div', 'skill-files-message muted', app.tr('loadingSkills')));
-      void app.api<SkillEntry[]>('skill.files', { id: skill.id, directory }, signal).then(entries => {
+      void app.api('skill.files', { id: skill.id, directory }, signal).then(readSkillFiles).then(entries => {
         if (signal.aborted) return;
         scanned = true;
         children.replaceChildren();
@@ -122,7 +126,7 @@ export function skillPanel(app: Workbench, host: HTMLElement, beforeOpen?: () =>
       message.textContent = app.tr('loadingSkills');
     }
     try {
-      const catalog = await app.api<Skill[]>('skill.list', { scope: 'global' }, signal);
+      const catalog = readSkills(await app.api('skill.list', { scope: 'global' }, signal));
       if (signal.aborted) return;
       const active = document.activeElement instanceof HTMLElement && rows.contains(document.activeElement)
         ? document.activeElement : undefined;

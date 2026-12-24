@@ -1,3 +1,4 @@
+import { readPathListing } from '@mokrew/contracts/action-results';
 import { finite, isObject } from '@mokrew/contracts/field-values';
 import type { PathEntry, PathListing, PathLocation } from '@mokrew/contracts/paths';
 import type { Label } from '../workbench-ui.js';
@@ -351,10 +352,10 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
     report();
     sync();
     try {
-      const next = await app.api<PathListing>('workspace.browse', {
+      const next = readPathListing(await app.api('workspace.browse', {
         path, base: listing?.path, workspace: options.workspace,
         parentOf: options.kind !== 'directory' && !path ? options.path : undefined, locations: !listing,
-      }, current.signal);
+      }, current.signal));
       if (current.signal.aborted) return;
       if (next.file && options.kind !== 'file') throw new Error(app.tr('pickerNeedsFolder'));
       listing = next;
@@ -382,7 +383,7 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
         const choice = await chooseNative(first, app.language === 'zh');
         if (!choice || !dialog.open || !app.localRuntime) return;
         if (choice.directory !== listing?.path) {
-          const next = await app.api<PathListing>('workspace.browse', { path: choice.directory, workspace: options.workspace });
+          const next = readPathListing(await app.api('workspace.browse', { path: choice.directory, workspace: options.workspace }));
           if (!dialog.open || !app.localRuntime) return;
           if (next.file) throw new Error(app.tr('pickerNeedsFolder'));
           listing = next;
