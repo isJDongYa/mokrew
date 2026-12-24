@@ -280,7 +280,7 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
       const saved:unknown=JSON.parse(localStorage.getItem(outlineKey) ?? '[]');
       expanded=new Set(strings(saved)?saved:[]);
     }
-    catch { expanded = new Set() }
+    catch { expanded = new Set<string>() }
     if (reference && reference.workspaceId === value.id && reference.path.startsWith(value.path)) {
       let path = reference.path;
       while (path.length > value.path.length && /[\\/]/u.test(path.slice(value.path.length))) {

@@ -61,7 +61,8 @@ export function findComposerTrigger(value: string, cursor = value.length): Compo
   const prefix = value.slice(0, cursor);
   const match = /(^|\s)(@@|@|#|\/|\^)([^\s]*)$/.exec(prefix);
   if (!match) return null;
-  const symbol = match[2] as ComposerTrigger['symbol'];
+  const symbol = match[2];
+  if (symbol !== '@' && symbol !== '@@' && symbol !== '#' && symbol !== '/' && symbol !== '^') return null;
   const query = match[3] ?? '';
   const start = prefix.length - symbol.length - query.length;
   return {

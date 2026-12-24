@@ -124,7 +124,7 @@ class History {
     this.sources = prefixCosts(this.rawCosts);
     this.weights = prefixCosts(blocks.map(block => messageWeight(block.messages)));
     this.versions = this.raw.map(item => digest(item.text));
-    this.boundary = new Map();
+    this.boundary = new Map<string, { start: number; end: number; turnIndex: number }>();
     for (const [index, block] of blocks.entries()) {
       const saved = this.boundary.get(block.turn.id);
       if (saved) saved.end = index + 1;

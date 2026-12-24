@@ -105,7 +105,7 @@ export function createApprovalsPanel(app: Workbench, tab: Tab, host: HTMLElement
         const saved:unknown=JSON.parse(key ? localStorage.getItem(key) ?? '[]' : '[]');
         folded=new Set(strings(saved)?saved:[]);
       }
-      catch { folded = new Set() }
+      catch { folded = new Set<string>() }
     }
     if (!workspace) {
       if (stamp !== 'no-workspace') list.replaceChildren(element('div', 'navigator-feedback', app.tr('chooseWorkspace')));

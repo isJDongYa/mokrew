@@ -87,7 +87,7 @@ export async function convertPdfToXlsx(source:DocumentEngine,id:string,target:Do
       if(!key)throw new Error('无法定位表格来源。');
       let group=groups.get(key);
       if(!group){
-        group={page,lastPage:page,headers:new Set(),cells:[]};
+        group={page,lastPage:page,headers:new Set<number>(),cells:[]};
         groups.set(key,group);
       }
       group.lastPage=page;
@@ -110,7 +110,7 @@ export async function convertPdfToXlsx(source:DocumentEngine,id:string,target:Do
         }
       }
       groups.clear();
-      groups.set(String(first),{page:first,lastPage:first,headers:new Set(),cells});
+      groups.set(String(first),{page:first,lastPage:first,headers:new Set<number>(),cells});
     }
     for(const {page,lastPage,cells,headers} of groups.values()){
       tables.push(worksheet(page,lastPage,headers.size,cells,mode));

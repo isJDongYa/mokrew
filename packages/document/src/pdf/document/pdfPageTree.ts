@@ -250,7 +250,7 @@ export function collectPdfPages(objects: Map<string, PdfIndirectObject>, catalog
 }
 
 function assertAcyclicParents(objects: Map<string, PdfIndirectObject>, start: PdfRefValue | null) {
-    const ancestors = new Set();
+    const ancestors = new Set<string>();
     let nodeRef: PdfValue | undefined = start;
     // A valid Parent chain mirrors Kids. Follow explicit links only for a mismatched edge.
     while (isPdfRef(nodeRef)) {

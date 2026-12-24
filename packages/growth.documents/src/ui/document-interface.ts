@@ -5,7 +5,7 @@ const mounted = new WeakMap<Document, Map<Client, { style: HTMLStyleElement; vie
 
 function mountStyles(owner: Document, client: Client, format: string) {
   let styles = mounted.get(owner);
-  if (!styles) mounted.set(owner, styles = new Map());
+  if (!styles) mounted.set(owner, styles = new Map<Client, { style: HTMLStyleElement; views: number }>());
   let shared = styles.get(client);
   if (!shared) {
     if (!client.stylesheet) throw new Error('缺少文档控件样式 ' + format);

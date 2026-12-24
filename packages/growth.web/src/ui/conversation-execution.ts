@@ -67,8 +67,8 @@ export function createExecution(app: Workbench) {
 
   function renderList() {
     const rows: HTMLElement[] = [];
-    const nextTools: typeof tools = new Map();
-    const nextThoughts: typeof thoughts = new Map();
+    const nextTools = new Map<string, { stamp: string; view: ToolExecution }>();
+    const nextThoughts = new Map<number, ReturnType<typeof thoughtView>>();
     const terminal = app.state?.terminalStreams[session.id];
     const stream = app.state?.streams[session.id];
     const thought = (index: number, text: string, live: boolean, duration?: number) => {

@@ -535,7 +535,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
         if (last?.stamp === turnStamp) { groups.push(last.group); continue }
         const group = last?.group ?? element('div', 'turn');
         group.dataset.turn = turn.id;
-        const current: TurnView = { stamp: turnStamp, group, users: new Map(), replies: new Map() };
+        const current: TurnView = { stamp: turnStamp, group, users: new Map<string, { stamp: string; row: HTMLElement }>(), replies: new Map<number | string, { text: string; view: RenderedMarkdown }>() };
         const rows: HTMLElement[] = [];
         const showUser = (input: Input, edit: boolean, status?: string) => {
           const stamp = JSON.stringify([input, session.workspaceId, edit, status]);

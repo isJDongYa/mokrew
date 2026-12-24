@@ -420,7 +420,7 @@ class RuntimeServer implements ServerEntry {
         socket = join(temp, 'runtime.sock');
       }
       const ready = () => this.listening !== undefined && !this.closing;
-      const oauth: OAuthRelays = new Map();
+      const oauth: OAuthRelays = new Map<string, { relay: RuntimeRelay; expires: number }>();
       const local = await platform.listen(handle(this.entries, token, false, platform, ready, oauth, options?.desktopHostToken), { path: socket });
       servers.push(local);
       if (process.platform !== 'win32') chmodSync(socket, 0o600);

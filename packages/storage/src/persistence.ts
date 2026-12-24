@@ -138,11 +138,11 @@ function project(state: State): Databases {
     const key = database ?? global;
     if (key !== global && !workspaceIdPattern.test(key)) throw new Error('工作区 ID 无效');
     let rows = databases.get(key);
-    if (!rows) { rows = new Map(); databases.set(key, rows) }
+    if (!rows) { rows = new Map<string, Row>(); databases.set(key, rows) }
     const row = { collection, id, position, owner, value: JSON.stringify(value) };
     rows.set(rowKey(row), row);
   };
-  for (const id of workspaceIds) databases.set(id, new Map());
+  for (const id of workspaceIds) databases.set(id, new Map<string, Row>());
   const contents = new Map<string, string>();
   const storeContent = (text: string) => {
     let contentId = contents.get(text);
@@ -230,7 +230,7 @@ function reconstruct(rows: Row[]): State {
 export class Persistence {
   private readonly app: DatabaseSync;
   private readonly workspaces = new Map<string, DatabaseSync>();
-  private rows: Databases = new Map();
+  private rows: Databases = new Map<string, Rows>();
 
   constructor(private readonly paths: ReturnType<typeof storagePaths>) {
     this.app = open(paths.app);
@@ -297,7 +297,7 @@ export class Persistence {
     const replica: [string, Change][] = [];
     for (const id of new Set([...this.rows.keys(), ...rows.keys()])) {
       if (!id) continue;
-      const change = diff(this.rows.get(id) ?? new Map(), rows.get(id) ?? new Map());
+      const change = diff(this.rows.get(id) ?? new Map<string, Row>(), rows.get(id) ?? new Map<string, Row>());
       if (change.put.length || change.remove.length || !this.rows.has(id)) {
         this.database(id);
         replica.push([id, change]);
@@ -305,7 +305,7 @@ export class Persistence {
     }
     const globalRows = rows.get(global);
     if (!globalRows) throw new Error('缺少全局存储数据');
-    const main = diff(this.rows.get(global) ?? new Map(), globalRows);
+    const main = diff(this.rows.get(global) ?? new Map<string, Row>(), globalRows);
     // Workspace payloads stay in their databases. The global commit records only which
     // prepared changes to apply, including operations spanning many workspaces.
     const id = randomUUID();

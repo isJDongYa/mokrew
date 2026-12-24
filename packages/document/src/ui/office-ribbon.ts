@@ -105,7 +105,7 @@ export class OfficeTools {
     return this.action(caption, glyph, () => { if (command) this.app.act(() => this.dispatch(command)) }, { ...options, disabled: !command });
   }
 
-  form(caption: Caption, glyph: string, fields: OfficeField[], run: ((values: Record<string, string>) => Fields | Promise<Fields>) | undefined,
+  form(caption: Caption, glyph: string, fields: OfficeField[], run: ((values: Record<string, string>) => Fields | undefined | Promise<Fields | undefined>) | undefined,
     anchorMode: 'element' | 'position' = 'element',
     behavior?: ((form: HTMLFormElement, read: () => Record<string, string>) => (() => void) | undefined)
       | { begin: () => void; valid: () => boolean; focus: () => void; track: (dismiss: () => void) => void },
@@ -127,7 +127,7 @@ export class OfficeTools {
         options: spec.options?.map(([value, caption]) => ({ value, label: this.label(caption) })),
       })), async values => {
         const command = await run(values);
-        if (!binding || binding.valid()) await this.dispatch(command);
+        if (command && (!binding || binding.valid())) await this.dispatch(command);
         applied = true;
       }, undefined, restore ? (form, read) => {
         const close = decorate?.(form, read);

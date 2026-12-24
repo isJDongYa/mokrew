@@ -14,7 +14,7 @@ export class LinkedBrowserHost implements BrowserHost {
 
   attach(channel: RuntimeChannel): string {
     if (this.available()) throw new Error('运行端已连接一个桌面浏览器宿主');
-    const host: DesktopHost = { channel, token: randomUUID(), pages: new Map() };
+    const host: DesktopHost = { channel, token: randomUUID(), pages: new Map<string, PageEvents>() };
     this.host = host;
     void channel.closed.then(() => {
       if (this.host === host) this.host = undefined;

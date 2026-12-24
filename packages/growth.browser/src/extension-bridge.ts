@@ -21,7 +21,7 @@ export class ExtensionBridge {
   join(): string {
     if (this.peers.size >= 12) throw new Error('本机浏览器扩展连接过多');
     const id = randomUUID();
-    this.peers.set(id, { id, seen: Date.now(), pending: new Map() });
+    this.peers.set(id, { id, seen: Date.now(), pending: new Map<string, Pending>() });
     this.changed();
     return id;
   }

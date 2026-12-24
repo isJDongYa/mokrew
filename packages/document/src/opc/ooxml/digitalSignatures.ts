@@ -357,7 +357,7 @@ function canonicalDocument(document: OoxmlXmlDocument, comments: boolean) {
             return canonicalXml(node, [], comments);
         }
         if (node.kind === 'processing-instruction' || node.kind === 'comment' && comments) {
-            const value = canonicalNode(node, new Map(), new Map(), comments, []);
+            const value = canonicalNode(node, new Map<string, string>(), new Map<string, string>(), comments, []);
             return afterElement ? '\n' + value : value + '\n';
         }
         return '';

@@ -24,7 +24,7 @@ export interface RouteOperationInputOptions {
   helpSequenceTimeoutMs?: number;
 }
 
-const OPERATION_MODES = new Set<OperationMode>(['z', 'c', 'x', 'v']);
+const OPERATION_MODES: readonly OperationMode[] = ['z', 'c', 'x', 'v'];
 const DEFAULT_HELP_SEQUENCE_TIMEOUT_MS = 240;
 
 export function createOperationInputState(mode: OperationMode = 'z'): OperationInputState {
@@ -96,7 +96,7 @@ export function flushOperationInput(state: OperationInputState): OperationInputR
 function operationModeForEvent(event: Extract<KeyEvent, { kind: 'key' }>): OperationMode | null {
   if (event.ctrl || event.alt || event.meta || event.shift || event.modifier) return null;
   const value = event.text ?? event.name;
-  return value.length === 1 && OPERATION_MODES.has(value as OperationMode) ? value as OperationMode : null;
+  return OPERATION_MODES.find(mode => mode === value) ?? null;
 }
 
 function isPlainHelpKey(event: Extract<KeyEvent, { kind: 'key' }>): boolean {

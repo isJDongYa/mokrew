@@ -681,7 +681,7 @@ class FormulaParser {
             const outer = this.index - 1;
             if (this.current().type === 'operator' && this.current().value === '(') {
                 if (!this.closes) {
-                    this.closes = new Map();
+                    this.closes = new Map<number, number>();
                     const stack: number[] = [];
                     for (const [i, token] of this.tokens.entries()) {
                         if (token.type !== 'operator') continue;

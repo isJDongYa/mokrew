@@ -77,7 +77,7 @@ export async function readOfficeTypography(fonts: readonly FontFields[], read: (
     if (font.available.length) embedded.add(font.key);
     for (const { part, face } of font.available) { parts.push(part); faces.push(face) }
   }
-  return { families, faces, parts, embedded, used: new Set(), availability: new Map(), ...(failedFaces.length?{failedFaces}:{}) };
+  return { families, faces, parts, embedded, used: new Set<string>(), availability: new Map<string, boolean>(), ...(failedFaces.length?{failedFaces}:{}) };
 }
 
 export function officeFontAvailable(name: string, availability: Map<string,boolean>): boolean {

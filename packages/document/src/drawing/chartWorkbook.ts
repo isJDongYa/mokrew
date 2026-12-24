@@ -56,7 +56,7 @@ function readChartWorkbook(bytes: Uint8Array, embedded = false) {
 const worksheets = new WeakMap<ChartWorkbook, Map<string, ReturnType<typeof loadWorksheet>>>();
 function chartSheet(source: ChartWorkbook, name: string) {
   let sheets = worksheets.get(source);
-  if (!sheets) worksheets.set(source, sheets = new Map());
+  if (!sheets) worksheets.set(source, sheets = new Map<string, ReturnType<typeof loadWorksheet>>());
   const key = name.toLowerCase();
   let sheet = sheets.get(key);
   if (!sheet) {

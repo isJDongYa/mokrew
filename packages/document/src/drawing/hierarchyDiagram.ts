@@ -453,7 +453,7 @@ function branchFrames(hierarchy: Hierarchy): Map<HierarchyNode, Box> {
     }
     const { width, height } = hierarchy.size;
     const grids = hierarchy.roots.map(arrange);
-    const grid: Grid = {left:0,right:0,rows:0,cells:new Map()};
+    const grid: Grid = {left:0,right:0,rows:0,cells:new Map<HierarchyNode, [number, number]>()};
     for (const block of grids) {
         for (const [node,[x,y]] of block.cells) grid.cells.set(node,[grid.right+x-block.left,y]);
         grid.right += block.right - block.left;

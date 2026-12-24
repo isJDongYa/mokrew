@@ -424,7 +424,7 @@ async function completeResponse(provider: ProviderEndpoint, response: Response, 
   const responseSections = (index: number, channel: ReasoningChannel) => {
     let item = responseReasoning.get(index);
     if (!item) {
-      item = { summary: new Map(), content: new Map() };
+      item = { summary: new Map<number, string>(), content: new Map<number, string>() };
       responseReasoning.set(index, item);
     }
     return item[channel];

@@ -145,7 +145,7 @@ export class FileChanges {
     const groupKey = watchKey(directory, recursive);
     let group = this.groups.get(groupKey);
     if (!group) {
-      group = { directory, recursive, identity: '', paths: new Map() };
+      group = { directory, recursive, identity: '', paths: new Map<string, WatchedPath>() };
       this.groups.set(groupKey, group);
       this.arm(group);
     }

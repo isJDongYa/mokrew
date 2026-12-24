@@ -21,11 +21,11 @@ interface CompatibilityOptions {
 }
 
 const emptyContext: MceContext = {
-    namespaces: new Map(),
-    ignorable: new Set(),
-    processContent: new Set(),
-    preserveElements: new Set(),
-    preserveAttributes: new Set(),
+    namespaces: new Map<string, string>(),
+    ignorable: new Set<string>(),
+    processContent: new Set<string>(),
+    preserveElements: new Set<string>(),
+    preserveAttributes: new Set<string>(),
 };
 export function processMarkupCompatibility(source: OoxmlXmlDocument, supportedNamespaces: ReadonlySet<string>, options: CompatibilityOptions = {}): OoxmlXmlDocument {
     const output: OoxmlXmlDocument = {

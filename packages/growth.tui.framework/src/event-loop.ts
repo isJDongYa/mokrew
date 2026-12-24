@@ -2,7 +2,7 @@ import { Buffer } from './buffer.js';
 
 export type AppEvent = { type: string; [key: string]: unknown };
 export type Command<E extends AppEvent = AppEvent> = () => E | E[] | Command<E> | Command<E>[] | Promise<E | E[] | Command<E> | Command<E>[] | void> | void;
-export type Dispatchable<E extends AppEvent = AppEvent> = E | Command<E> | Command<E>[];
+export type Dispatchable<E extends AppEvent = AppEvent> = E | E[] | Command<E> | Command<E>[];
 export type RuntimeEventPriority = 'input' | 'normal' | 'background';
 export type FramePriority = 'input' | 'normal' | 'immediate';
 export type RuntimeLifecycleState = 'idle' | 'running' | 'paused' | 'stopped' | 'disposed';
@@ -132,20 +132,36 @@ export interface RequestFrameOptions {
   reason?: string;
 }
 
-export interface FrameSchedulerOptions {
+type TimerHandle = ReturnType<typeof globalThis.setTimeout> | number | string | (() => void);
+interface TimerOptions {
+  setTimer?: (callback: () => void, delayMs: number) => TimerHandle;
+  clearTimer?: (timer: TimerHandle) => void;
+}
+
+function startTimer(options: TimerOptions, callback: () => void, delayMs: number): TimerHandle {
+  const handle = options.setTimer?.(callback, delayMs);
+  if (handle != null) return handle;
+  if (typeof globalThis.setTimeout !== 'function') throw new Error('A timer implementation is required');
+  return globalThis.setTimeout(callback, delayMs);
+}
+
+function stopTimer(options: TimerOptions, handle: TimerHandle) {
+  if (options.clearTimer) options.clearTimer(handle);
+  else if (typeof handle !== 'function') globalThis.clearTimeout?.(handle);
+}
+
+export interface FrameSchedulerOptions extends TimerOptions {
   maxFps?: number;
   render: () => void | Promise<void>;
   onError?: (error: unknown) => void;
   now?: () => number;
-  setTimer?: (callback: () => void, delayMs: number) => unknown;
-  clearTimer?: (timer: unknown) => void;
 }
 
 export class FrameScheduler {
   private dirty = false;
   private disposed = false;
   private rendering = false;
-  private scheduledTimer: unknown = null;
+  private scheduledTimer: TimerHandle | null = null;
   private lastFrameAt = 0;
   private readonly frameIntervalMs: number;
 
@@ -210,7 +226,7 @@ export class FrameScheduler {
     }
     const elapsed = this.lastFrameAt > 0 ? this.now() - this.lastFrameAt : this.frameIntervalMs;
     const delayMs = Math.max(0, this.frameIntervalMs - elapsed);
-    this.scheduledTimer = this.setTimer(() => {
+    this.scheduledTimer = startTimer(this.options, () => {
       this.scheduledTimer = null;
       this.flush();
     }, delayMs);
@@ -220,29 +236,12 @@ export class FrameScheduler {
     if (this.scheduledTimer === null) {
       return;
     }
-    this.clearTimer(this.scheduledTimer);
+    stopTimer(this.options, this.scheduledTimer);
     this.scheduledTimer = null;
   }
 
   private now(): number {
     return this.options.now?.() ?? Date.now();
-  }
-
-  private setTimer(callback: () => void, delayMs: number): unknown {
-    const fallback = (globalThis as { setTimeout?: (handler: () => void, timeout?: number) => unknown }).setTimeout;
-    if (!fallback) {
-      throw new Error('FrameScheduler requires a timer implementation');
-    }
-    return this.options.setTimer?.(callback, delayMs) ?? fallback(callback, delayMs);
-  }
-
-  private clearTimer(timer: unknown): void {
-    if (this.options.clearTimer) {
-      this.options.clearTimer(timer);
-      return;
-    }
-    const fallback = (globalThis as { clearTimeout?: (handle: unknown) => void }).clearTimeout;
-    fallback?.(timer);
   }
 }
 
@@ -328,7 +327,7 @@ export type RuntimeUpdateResult<S, E extends AppEvent = AppEvent> =
     framePriority?: FramePriority;
   };
 
-export interface RuntimeLoopOptions<S, E extends AppEvent = AppEvent> {
+export interface RuntimeLoopOptions<S, E extends AppEvent = AppEvent> extends TimerOptions {
   state: S;
   update: (state: S, event: E, context: RuntimeLoopContext<E>) => RuntimeUpdateResult<S, E>;
   render: (state: S, context: RuntimeLoopContext<E>) => void | Promise<void>;
@@ -339,8 +338,6 @@ export interface RuntimeLoopOptions<S, E extends AppEvent = AppEvent> {
   renderOnStart?: boolean;
   onError?: (error: unknown) => void;
   now?: () => number;
-  setTimer?: (callback: () => void, delayMs: number) => unknown;
-  clearTimer?: (timer: unknown) => void;
 }
 
 interface RuntimeTaskRecord {
@@ -350,7 +347,7 @@ interface RuntimeTaskRecord {
 
 interface RuntimeTimerRecord<E extends AppEvent = AppEvent> {
   effect: RuntimeTimerEffect<E>;
-  handle: unknown;
+  handle: TimerHandle;
 }
 
 export class RuntimeLoop<S, E extends AppEvent = AppEvent> {
@@ -544,7 +541,7 @@ export class RuntimeLoop<S, E extends AppEvent = AppEvent> {
       return;
     }
     this.cancelTimer(effect.id);
-    const handle = this.setTimerHandle(() => this.fireTimer(effect.id), Math.max(0, effect.delayMs));
+    const handle = startTimer(this.options, () => this.fireTimer(effect.id), Math.max(0, effect.delayMs));
     this.timers.set(effect.id, { effect, handle });
     this.metricState.timersStarted += 1;
     this.syncMetricCounts();
@@ -555,7 +552,7 @@ export class RuntimeLoop<S, E extends AppEvent = AppEvent> {
     if (!timer) {
       return;
     }
-    this.clearTimerHandle(timer.handle);
+    stopTimer(this.options, timer.handle);
     this.timers.delete(timerId);
     this.metricState.timersCancelled += 1;
     this.syncMetricCounts();
@@ -669,7 +666,7 @@ export class RuntimeLoop<S, E extends AppEvent = AppEvent> {
     const event = typeof timer.effect.event === 'function' ? timer.effect.event() : timer.effect.event;
     this.dispatch(event, { priority: timer.effect.priority ?? 'normal' });
     if (timer.effect.repeat && this.timers.has(timerId)) {
-      const nextHandle = this.setTimerHandle(() => this.fireTimer(timerId), Math.max(0, timer.effect.delayMs));
+      const nextHandle = startTimer(this.options, () => this.fireTimer(timerId), Math.max(0, timer.effect.delayMs));
       this.timers.set(timerId, { ...timer, handle: nextHandle });
       this.syncMetricCounts();
     }
@@ -698,11 +695,11 @@ export class RuntimeLoop<S, E extends AppEvent = AppEvent> {
     if (!result) {
       return;
     }
-    if (Array.isArray(result)) {
+    if (isEventBatch(result)) {
       this.dispatchMany(result, options);
       return;
     }
-    this.dispatch(result as E, options);
+    this.dispatch(result, options);
   }
 
   private context(): RuntimeLoopContext<E> {
@@ -728,23 +725,6 @@ export class RuntimeLoop<S, E extends AppEvent = AppEvent> {
 
   private now(): number {
     return this.options.now?.() ?? Date.now();
-  }
-
-  private setTimerHandle(callback: () => void, delayMs: number): unknown {
-    const fallback = (globalThis as { setTimeout?: (handler: () => void, timeout?: number) => unknown }).setTimeout;
-    const handle = this.options.setTimer?.(callback, delayMs);
-    if (handle != null) return handle;
-    if (!fallback) throw new Error('RuntimeLoop requires a timer implementation');
-    return fallback(callback, delayMs);
-  }
-
-  private clearTimerHandle(timer: unknown): void {
-    if (this.options.clearTimer) {
-      this.options.clearTimer(timer);
-      return;
-    }
-    const fallback = (globalThis as { clearTimeout?: (handle: unknown) => void }).clearTimeout;
-    fallback?.(timer);
   }
 }
 
@@ -801,6 +781,10 @@ export function sequence<E extends AppEvent>(...commands: Command<E>[]): Command
   };
 }
 
+function isEventBatch<E extends AppEvent>(value: E | readonly E[]): value is readonly E[] {
+  return Array.isArray(value);
+}
+
 async function resolveDispatchable<E extends AppEvent>(
   input: Dispatchable<E> | void,
 ): Promise<{ events: E[]; commands: Command<E>[] }> {
@@ -809,13 +793,15 @@ async function resolveDispatchable<E extends AppEvent>(
 
   if (!input) return { events, commands };
   if (Array.isArray(input)) {
-    commands.push(...input);
+    for (const item of input) {
+      if (typeof item === 'function') commands.push(item);
+      else events.push(item);
+    }
     return { events, commands };
   }
   if (typeof input === 'function') {
     const result = await input();
-    const resolved = await resolveDispatchable(result as Dispatchable<E> | void);
-    return resolved;
+    return resolveDispatchable<E>(result);
   }
   events.push(input);
   return { events, commands };
@@ -839,5 +825,6 @@ function isRuntimeUpdateObject<S, E extends AppEvent>(
 }
 
 function isPromiseLike(value: unknown): value is Promise<unknown> {
-  return Boolean(value && typeof (value as { then?: unknown }).then === 'function');
+  return value !== null && (typeof value === 'object' || typeof value === 'function')
+    && 'then' in value && typeof value.then === 'function';
 }

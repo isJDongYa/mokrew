@@ -78,7 +78,7 @@ export function bindWordMenu(authorize:(event:IpcMainInvokeEvent)=>BrowserWindow
       const sections=new Map<string,Map<string,MenuItemConstructorOptions[]>>();
       rows.forEach(([section,group,label,enabled,checked,separated,subgroup],index)=>{
         let contents=sections.get(section);
-        if(!contents)sections.set(section,contents=new Map());
+        if(!contents)sections.set(section,contents=new Map<string, MenuItemConstructorOptions[]>());
         let entries=contents.get(group);
         if(!entries)contents.set(group,entries=[]);
         if(subgroup) {

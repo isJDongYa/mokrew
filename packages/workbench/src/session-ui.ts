@@ -343,7 +343,7 @@ export class SessionDiagnosticView {
     const sameRuntime = submittedFrom?.cursor?.tree === tree && submittedFrom?.cursor?.boot === boot;
     this.after = (sameRuntime ? submittedFrom?.diagnostics?.sequence : undefined) ?? snapshot?.diagnostics?.sequence ?? 0;
     this.turnFailures.clear();
-    this.retryFailures = new Map();
+    this.retryFailures = new Map<string, TurnDiagnostic>();
   }
 
   private live(sessionId?: string, snapshot?: DiagnosticSource): LiveDiagnostic[] {

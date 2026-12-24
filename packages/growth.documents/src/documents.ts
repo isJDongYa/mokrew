@@ -1851,7 +1851,7 @@ export class Documents {
     const key = JSON.stringify([fromAgent, owner, requestId]);
     const digest = editFingerprint([revision, args.command, args.direction, args.replaceWordPaste, args.typingGroup]);
     let cache = this.docxRequests.get(id);
-    if (!cache) this.docxRequests.set(id, cache = new Map());
+    if (!cache) this.docxRequests.set(id, cache = new Map<string, { digest: string; response: Promise<unknown> }>());
     const prior = cache.get(key);
     if (prior) {
       if (prior.digest !== digest) throw new Error('Word 请求 ID 已用于另一项操作');

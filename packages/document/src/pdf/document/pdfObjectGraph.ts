@@ -201,8 +201,8 @@ function collectPdfReferences(value: PdfValue | undefined, path: string[], onRef
 export function indexPdfObjectReferences(objects: Map<string, PdfIndirectObject>, trailer: PdfDictValue) {
     const index: PdfObjectReferenceIndex = {
         edges: [],
-        outgoing: new Map(),
-        incoming: new Map(),
+        outgoing: new Map<string, PdfObjectReference[]>(),
+        incoming: new Map<string, PdfObjectReference[]>(),
         unresolved: [],
     };
     for (const object of objects.values()) {

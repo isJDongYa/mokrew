@@ -44,7 +44,7 @@ export function prepareOoxmlSchemaXml(source: XmlDocument, supported: ReadonlySe
     for (const child of node.children ?? []) restoreDeclarations(child, scope);
   }
 
-  restoreDeclarations(projected, new Map());
+  restoreDeclarations(projected, new Map<string, string>());
   if (projected.declaration) projected.declaration.encoding = 'UTF-8';
   return serializeOoxmlXml(projected as OoxmlXmlDocument);
 }

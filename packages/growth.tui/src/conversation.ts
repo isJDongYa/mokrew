@@ -196,7 +196,7 @@ export class ConversationBody {
     const history = this.history(snapshot, session, width, language, tr);
     const tail: Row[] = [];
     const offsets: ConversationHistory['offsets'] = [];
-    const blocks: ConversationHistory['blocks'] = new Map();
+    const blocks: ConversationHistory['blocks'] = new Map<string, { start: number; end: number }>();
     let columns = history.columns;
     for (const turn of session.turns.slice(history.settled)) {
       offsets.push({ id: turn.id, line: history.index.length + tail.length });

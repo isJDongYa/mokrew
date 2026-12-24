@@ -148,6 +148,18 @@ test('event loop dispatches messages and commands in order', async () => {
   assert.equal(loop.view().toPlainTextLines()[0], '3       ');
 });
 
+test('commands may produce event arrays or defer another command without losing order', async () => {
+  const seen = [];
+  const loop = new EventLoop({
+    state: 0,
+    update(state, event) { seen.push(event.type); return [state + 1] },
+    view: () => Buffer.empty(1, 1),
+  });
+  await loop.dispatch(async () => [{ type: 'first' }, { type: 'second' }]);
+  await loop.dispatch(() => [message({ type: 'third' }), message({ type: 'fourth' })]);
+  assert.deepEqual(seen, ['first', 'second', 'third', 'fourth']);
+});
+
 test('runtime event queue drains input before normal and background events', () => {
   const queue = new RuntimeEventQueue();
 

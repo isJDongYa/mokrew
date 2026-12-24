@@ -28,7 +28,7 @@ export class PdfObjectParser {
         this.maxDepth = options.maxDepth ?? 128;
         if (options.trackSource) {
             this.locations = [];
-            this.commentStarts = new Set();
+            this.commentStarts = new Set<number>();
         }
     }
     position() {

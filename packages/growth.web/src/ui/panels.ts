@@ -108,7 +108,7 @@ function archivedPanel(app: Workbench, host: HTMLElement): Panel {
   }
 
   const update = () => {
-    const rows = app.state ? archivedSessionTreeRows(app.state.workspaces, app.state.sessions, new Set()) : [];
+    const rows = app.state ? archivedSessionTreeRows(app.state.workspaces, app.state.sessions, new Set<string>()) : [];
     const next = JSON.stringify([app.language, rows.map(row => row.kind === 'workspace'
       ? [row.key, row.workspace?.name] : [row.key, row.session.name, row.session.archive?.at])]);
     if (next === stamp) return;

@@ -59,7 +59,7 @@ export class WorkbookPresence {
       for (const [client, peer] of room.participants) if (now - peer.seen >= lifetime) room.participants.delete(client);
       if (!room.participants.size) this.close(roomId);
     }
-    const room: Room = this.rooms.get(id) ?? { participants: new Map(), changes: [] };
+    const room: Room = this.rooms.get(id) ?? { participants: new Map<string, Participant>(), changes: [] };
     if (args.leave) {
       room.participants.delete(key);
       if (!room.participants.size) this.close(id);
