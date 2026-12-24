@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { posix } from 'node:path';
@@ -44,7 +44,7 @@ export function addPptxAstAttachment(ast: PresentationSnapshot, command: Present
     kind: 'insertAttachment', slideId: slide.id, shapeId, fallbackId, name: fileName, bounds, source, thumbnail,
   });
   const node = createPptxAttachmentShape(insertion, {
-    target: relativeTarget(slide.partPath, thumbnail.partPath), naturalSize: pptxNaturalPictureSize(png, PPTX_ATTACHMENT_PNG_TYPE),
+    target: relativeTarget(slide.partPath, thumbnail.partPath), ...optionalField('naturalSize', pptxNaturalPictureSize(png, PPTX_ATTACHMENT_PNG_TYPE)),
   }, profile);
   const parentNodeId = `pptx:slide:${slide.id}`;
   const nodeId = `pptx:shape:${slide.id}:${shapeId}`;

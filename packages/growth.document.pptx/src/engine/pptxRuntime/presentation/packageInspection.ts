@@ -20,7 +20,7 @@ export type PhysicalEntry = {
 type Attribute = { name: { namespaceUri: string; qualifiedName: string }; value: string };
 type XmlElement = { name: { namespaceUri: string; qualifiedName: string }; attributes: Attribute[] };
 type Branches = {
-  choices: { requires: { prefix: string; namespace?: string }[]; supported: boolean }[];
+  choices: { requires: { prefix: string; namespace: string | undefined }[]; supported: boolean }[];
   selected: number | 'fallback' | null;
 };
 type Relationship = { id: string; type: string; targetMode: string; target: string; resolvedTarget: string; diagnostic?: string };

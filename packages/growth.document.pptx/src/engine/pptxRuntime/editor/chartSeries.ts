@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { pptxDictionary } from '../ast/dictionary.js';
 import { chartWorkbookAstSource, readChartWorkbookSeries, readChartWorkbookValues } from '@mokrew/document/drawing/chart-workbook';
 import type { ChartWorkbookAst } from '@mokrew/document/drawing/chart-workbook';
@@ -31,10 +31,10 @@ export type ChartDrawing = Readonly<{
   plotOptions?: Readonly<{ grouping?: string }>;
   title?: string;
   titleFormula?: string;
-  sourceWorkbook?: import('../presentationTypes.js').PresentationDrawing['sourceWorkbook'];
+  sourceWorkbook?: NonNullable<import('../presentationTypes.js').PresentationDrawing['sourceWorkbook']>;
   chartAppearance?: Appearance;
   workbookAst?: ChartWorkbookAst;
-  plots?: import('../presentationTypes.js').PresentationDrawing['plots'];
+  plots?: NonNullable<import('../presentationTypes.js').PresentationDrawing['plots']>;
   series: readonly Series[];
 }>;
 type RowCell = NonNullable<import('../presentationTypes.js').PresentationEdit['changes']>[number];
@@ -124,7 +124,7 @@ export function editPptxAstChartSeries(chart: ChartDrawing, command: ChartSource
     const index = nextIdentity(chart.series, 'index');
     const order = nextIdentity(chart.series, 'order');
     const appended: Series = Object.freeze({
-      index, order, name: read.name, nameFormula, categoryFormula: first.categoryFormula, valueFormula: formula,
+      index, order, name: read.name, nameFormula, ...optionalField('categoryFormula', first.categoryFormula), valueFormula: formula,
       categories: first.categories, values, bubbleSizes: Object.freeze([]),
       sources: Object.freeze({
         name: withChartCache({ kind: 'strRef', formula: nameFormula }, [read.name]),
@@ -193,10 +193,10 @@ export function editPptxAstChartSeries(chart: ChartDrawing, command: ChartSource
   const pointIndices = trackReferences && numbers.formula !== formula ?
     trackingIndices(numbers.formula,formula,numbers.cache.count ?? previous.values.length,values.length) : undefined;
   const labels=previous.labelExtensions;
-  const next = Object.freeze({ ...previous, valueFormula: formula, values,
+  const next = Object.freeze(omitUndefined({ ...previous, valueFormula: formula, values,
     ...(pointIndices && labels?.points ? {labelExtensions:moveLabels(labels,pointIndices)} : {}),
     sources: Object.freeze({ ...previous.sources, values: withChartCache({ ...numbers, ...changes, formula }, values) }),
-  });
+  }));
   const edit: PptxChartSourceEdit = Object.freeze({ ...target, kind: 'chartSeriesSource', seriesIndex, formula, values, ...changes,
     ...(pointIndices ? {pointIndices} : {}) });
   const updated = withSeries(chart, chart.series.map(series => series === previous ? next : series), seriesIndex);

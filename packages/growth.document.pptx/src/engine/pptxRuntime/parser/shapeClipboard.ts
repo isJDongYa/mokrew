@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { relationshipPart } from '../presentation/editorXmlSupport.js';
 import type { OoxmlXmlElement, OoxmlPackageRelationship } from '@mokrew/document/opc/ooxml/index';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -91,7 +92,7 @@ export function parsePptxClipboardDrawings(drawings: OoxmlXmlElement[], { entrie
       // A native shape can omit txBody. Keep a text-box entry for later
       // edits, but do not fabricate (or try to freeze) missing syntax.
       if (!id) return;
-      boxes[id] = Object.freeze({ syntax: body && freezePptxTextMarkup(raw.get(body) ?? body),
+      boxes[id] = Object.freeze({ ...optionalField('syntax', body && freezePptxTextMarkup(raw.get(body) ?? body)),
         inheritedListStyles: Object.freeze([]), inheritedBoxProperties: Object.freeze({}) });
     },
   });

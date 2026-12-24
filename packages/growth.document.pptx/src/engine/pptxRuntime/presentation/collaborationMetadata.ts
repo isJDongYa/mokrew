@@ -1,3 +1,4 @@
+import { compactPptxFields as compact } from '../ast/dictionary.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlXmlElement, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
 import { slideBaseMonikers } from '../parser/slideBaseMonikers.js';
@@ -796,11 +797,6 @@ function signedInt(value: string) {
   return parsed;
 }
 
-function compact<T extends object>(value: T): T {
-  const fields = { ...value };
-  for (const key in fields) if (fields[key] === undefined) delete fields[key];
-  return fields;
-}
 
 function parseClientRevision(element: OoxmlXmlElement) {
   if (element.children.some((node) => node.kind === 'element')) {

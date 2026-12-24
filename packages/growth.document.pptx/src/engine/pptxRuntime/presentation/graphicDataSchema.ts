@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { OoxmlElementSource } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import {
@@ -82,7 +83,7 @@ export function graphicDataChecks(family: OoxmlSchemaFamily, iso2026?: Uint8Arra
         report.inspected++;
         if (status === 'skipped') report.skipped++;
         if (report.samples.length < 100) report.samples.push({
-          part, xpath, namespace, name, uri: getOoxmlAttribute(parent, '', 'uri'), status,
+          part, xpath, namespace, name, ...optionalField('uri', getOoxmlAttribute(parent, '', 'uri')), status,
           ...(declared ? { schema: path.slice(path.lastIndexOf('/') + 1) } : {}),
         });
         if (status === 'payload-schema' && iso2026) separate.set(xpath, standalone(node, parents));
@@ -95,7 +96,7 @@ export function graphicDataChecks(family: OoxmlSchemaFamily, iso2026?: Uint8Arra
     };
     walk(root, '/' + root.name.qualifiedName);
     if (separate.size) validateOoxmlSchema(separate, [...separate.keys()].map(path => ({ path, contentType: 'application/xml' })),
-      family, signal, { iso2026, onIssue(issue) {
+      family, signal, { ...optionalField('iso2026', iso2026), onIssue(issue) {
         const suffix = issue.xpath?.replace(/^\/[^/]+/u, '') ?? '';
         emit({ part, xpath: issue.part + suffix, detail: issue.detail });
       } });

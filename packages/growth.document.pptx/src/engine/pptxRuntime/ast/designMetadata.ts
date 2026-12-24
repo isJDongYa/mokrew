@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
 type Node = {name:{namespaceUri:string;localName:string}};
@@ -56,10 +57,10 @@ export function drawingDesign(shape:Node):DesignMetadata|undefined {
   const {element,properties,classification,list,ambiguous}=drawingDesignSites(shape);
   if (!element&&!properties&&!classification) return;
   return Object.freeze({
-    ...(element?{designElement:bool(attr(element,'val'))}:{}),
-    ...(classification?{classification:attr(classification,'val')}:{}),
-    ...(properties?{editable:bool(attr(properties,'edtDesignElem')??'false')}:{}),
-    ...(list?{tags:tags(list)}:{}),...(ambiguous?{ambiguous:true}:{})
+    ...(element?{...optionalField('designElement', bool(attr(element,'val')))}:{}),
+    ...(classification?{...optionalField('classification', attr(classification,'val'))}:{}),
+    ...(properties?{...optionalField('editable', bool(attr(properties,'edtDesignElem')??'false'))}:{}),
+    ...(list?{...optionalField('tags', tags(list))}:{}),...(ambiguous?{ambiguous:true}:{})
   });
 }
 export function setDrawingDesign(source:DesignMetadata|undefined,command:Record<string,unknown>) {

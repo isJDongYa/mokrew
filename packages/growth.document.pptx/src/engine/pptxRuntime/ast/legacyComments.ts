@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { LegacyAuthor, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 
@@ -79,7 +79,7 @@ function editComment(ast: PresentationSnapshot, command: PresentationEdit, slide
   if (position === undefined || !previous) throw new Error('Missing PPTX comment: ' + commentId);
   let comments: PresentationSlide['comments'][number][];
   let inverse: ReturnType<typeof snapshotInverse> | PresentationEdit;
-  let edit = Object.freeze({ ...command, authorId: previous.authorId });
+  let edit = Object.freeze(omitUndefined({ ...command, authorId: previous.authorId }));
   if (command.kind === 'presentation.deleteComment') {
     comments = slide.comments.filter((_: unknown, index: number) => index !== position);
     inverse = snapshotInverse(ast, slide, command);
@@ -103,17 +103,17 @@ function editComment(ast: PresentationSnapshot, command: PresentationEdit, slide
     const createdAt = touchesDate ? timestamp(command.createdAt) : previous.createdAt;
     if (text === previous.text && JSON.stringify(currentPosition) === JSON.stringify(previous.position)
       && createdAt === previous.createdAt) return noChange(ast);
-    const updated = Object.freeze({
+    const updated = Object.freeze(omitUndefined({
       ...previous, text, position: currentPosition, createdAt, meta: dirtyMeta(previous.meta),
-    });
+    }));
     comments = [...slide.comments];
     comments[position] = updated;
-    edit = Object.freeze({ ...edit, ...(touchesDate ? { createdAt } : {}) });
+    edit = Object.freeze({ ...edit, ...(touchesDate ? { ...optionalField('createdAt', createdAt) } : {}) });
     inverse = Object.freeze({
-      kind: 'presentation.updateComment', slideId: slide.id, commentId, authorId: previous.authorId,
+      kind: 'presentation.updateComment', slideId: slide.id, commentId, ...optionalField('authorId', previous.authorId),
       ...(touchesText ? { text: previous.text } : {}),
-      ...(touchesPosition ? { x: previous.position?.x, y: previous.position?.y } : {}),
-      ...(touchesDate ? { createdAt: previous.createdAt } : {}),
+      ...(touchesPosition ? { ...optionalField('x', previous.position?.x), ...optionalField('y', previous.position?.y) } : {}),
+      ...(touchesDate ? { ...optionalField('createdAt', previous.createdAt) } : {}),
     });
   }
   const slides = replaceSlide(ast.presentation.slides, slideIndex, Object.freeze({
@@ -153,14 +153,14 @@ function updateAuthor(ast: PresentationSnapshot, command: PresentationEdit) {
   authors[position] = Object.freeze(author);
   const slides = ast.presentation.slides.map((slide) => {
     const comments = slide.comments.map((comment) => comment.authorId === authorId
-      ? Object.freeze({
+      ? Object.freeze(omitUndefined({
         ...comment,
         authorName: author.name,
         authorInitials: author.initials,
-        ...(author.userId === undefined ? { authorUserId: undefined } : { authorUserId: author.userId }),
-        ...(author.providerId === undefined ? { authorProviderId: undefined } : { authorProviderId: author.providerId }),
+        authorUserId: author.userId,
+        authorProviderId: author.providerId,
         meta: dirtyMeta(comment.meta),
-      })
+      }))
       : comment);
     return comments.some((comment, index: number) => comment !== slide.comments[index])
       ? Object.freeze({ ...slide, comments: Object.freeze(comments), meta: dirtyMeta(slide.meta) })
@@ -170,7 +170,7 @@ function updateAuthor(ast: PresentationSnapshot, command: PresentationEdit) {
   const next = changeAst(ast, slides, authors, command, [nodeId]);
   return changeResult(next, 'replace', nodeId, {
     kind: command.kind, authorId,
-    name: previous.name, initials: previous.initials,
+    ...optionalField('name', previous.name), ...optionalField('initials', previous.initials),
     ...(hasUserId ? { userId: previous.userId ?? null, providerId: previous.providerId ?? null } : {}),
   });
 }
@@ -237,7 +237,7 @@ function changeResult(ast: PresentationSnapshot, kind: string, nodeId: string, i
     changed: true,
     changedNodeIds: Object.freeze([nodeId]),
     structuralChanges: Object.freeze([Object.freeze({ kind, nodeId })]),
-    inverse: Object.freeze(inverse),
+    ...optionalField('inverse', Object.freeze(inverse)),
   });
 }
 

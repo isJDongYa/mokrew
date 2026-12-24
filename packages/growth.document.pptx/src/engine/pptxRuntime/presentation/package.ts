@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationNamespaces } from '../presentationTypes.js';
 import type {
   OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlDocument, OoxmlXmlElement,
@@ -115,7 +115,7 @@ function* readPptxPackageModel(entries: OoxmlArchiveEntries) {
       throw new PptxParseError({
         code: 'broken-relationship',
         message: cause.message + ' (' + (external ? 'external ' : '') + field + ' missing or empty)' + pptxRelationshipHint(id),
-        location: { partPath, ...(id ? { relationshipId: id } : {}) },
+        location: { ...optionalField('partPath', partPath), ...(id ? { relationshipId: id } : {}) },
       }, cause);
     }
     throw cause;
@@ -151,7 +151,7 @@ export function* inspectPptxPackageSteps(entries: OoxmlArchiveEntries, inspectSl
       index,
       label: 'slide',
       expectedKind: 'slide',
-      inspectSlide,
+      ...optionalField('inspectSlide', inspectSlide),
       packageModel,
       profile,
       relationships: presentationRelationships,
@@ -326,7 +326,7 @@ function inspectMasterDependencies(entries: OoxmlArchiveEntries, packageModel: P
     const layout = orderedLayouts.get(relationshipId);
     if (!layout) return [];
     orderedLayouts.delete(relationshipId);
-    return [Object.freeze({ ...layout, id: getOoxmlAttribute(element, '', 'id') })];
+    return [Object.freeze({ ...layout, ...optionalField('id', getOoxmlAttribute(element, '', 'id')) })];
   });
   const theme = optionalRelationshipPart({
     entries,

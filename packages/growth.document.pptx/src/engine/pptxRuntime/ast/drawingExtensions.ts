@@ -89,7 +89,7 @@ function visible(source: DrawingNode | undefined, ns: string) {
 
 export function readDrawingExtensions<Fill, Line, Effects, Scene, Format>(
   shape: DrawingNode, source: typeof plain, project: (syntax: DrawingNode) => {
-    fill: Fill; line: Line; effects: Effects; appearance3d?: {scene?: Scene; format?: Format};
+    fill?: Fill; line?: Line; effects: Effects; appearance3d?: {scene?: Scene; format?: Format};
   },
 ): readonly ProjectedExtension<Fill, Line, Effects, Scene, Format>[] | undefined {
   const result = extensionSites(shape,source).map(({ node,host,a,uri,marker,kind,rule }) => {
@@ -141,8 +141,8 @@ export type DrawingExtension = Readonly<{
 }>;
 type ProjectedExtension<Fill, Line, Effects, Scene, Format> = DrawingExtension & (
   | {field?:undefined; value?:undefined}
-  | {field:'fill'; value:Fill}
-  | {field:'line'; value:Line}
+  | {field:'fill'; value:Fill | undefined}
+  | {field:'line'; value:Line | undefined}
   | {field:'effects'; value:Effects}
   | {field:'scene' | 'format'; value:Scene | Format | undefined}
 );

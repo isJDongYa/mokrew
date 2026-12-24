@@ -1,5 +1,5 @@
 import type { OoxmlQualifiedName } from '@mokrew/document/opc/ooxml/index';
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { EditParagraph, TextStyle, TextSettings } from '../presentationTypes.js';
 import type { PresentationEdit, PresentationNamespaces, PresentationSlide } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
@@ -412,7 +412,7 @@ function explicitParagraphFonts({ defaultRunProperties: style, defaultRunSources
   const direct = (key: string) => origins[key] === undefined || origins[key] === 'paragraph';
   const fontRoles = Object.fromEntries(Object.entries(style.fontRoles)
     .filter(([key]) => direct('fontRoles.' + key)));
-  return { ...style, fontRoles, fontFamily: direct('fontFamily') ? style.fontFamily : undefined };
+  return omitUndefined({ ...style, fontRoles, fontFamily: direct('fontFamily') ? style.fontFamily : undefined });
 }
 
 function textCharacterPropertiesElement(localName: string, value: TextStyle | undefined, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, { always = false, hyperlink = false } = {}) {

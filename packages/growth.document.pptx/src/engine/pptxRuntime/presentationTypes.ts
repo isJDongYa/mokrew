@@ -315,8 +315,8 @@ export type PresentationEdit = import('./presentation/showExtensions.js').ShowEx
   effect?: string;
   startPoint?: {x:number;y:number};
   endPoint?: {x:number;y:number};
-  startConnection?: PresentationDrawing['startConnection'] | null;
-  endConnection?: PresentationDrawing['endConnection'] | null;
+  startConnection?: NonNullable<PresentationDrawing['startConnection']> | null;
+  endConnection?: NonNullable<PresentationDrawing['endConnection']> | null;
   fill?: PresentationDrawing['fill'];
   line?: Partial<NonNullable<PresentationDrawing['line']>> & {
     color?:string; scheme?:string; transparency?:number; noFill?:boolean; kind?:string;
@@ -453,8 +453,8 @@ export type PresentationEdit = import('./presentation/showExtensions.js').ShowEx
 type NativeCell = NonNullable<DrawingParts['rows']>[number]['cells'][number];
 export type PresentationCell = Pick<NativeCell, 'id' | 'row' | 'column' | 'text' | 'rowSpan' | 'columnSpan'> &
   Partial<Omit<NativeCell, 'textBody' | 'fill' | 'borders'>> & {
-    readonly textBody?: PresentationDrawing['textBody'];
-    readonly fill?: NativeCell['fill'] | NonNullable<import('./presentation/tablePaint.js').TableCellPatch['fill']>;
+    readonly textBody?: NonNullable<PresentationDrawing['textBody']>;
+    readonly fill?: NonNullable<NativeCell['fill']> | NonNullable<import('./presentation/tablePaint.js').TableCellPatch['fill']>;
     readonly borders?: Readonly<Record<string,NonNullable<NativeCell['borders']>[string] |
       NonNullable<import('./presentation/tablePaint.js').TableCellPatch['borders'][string]>>>;
   };
@@ -475,7 +475,7 @@ type DiagramAppearance = Readonly<{
   layout?: string; palette?: string; reset?: boolean; direction?: string;
 }>;
 export type PresentationDrawing = DrawingTransform & NativeDrawingProperties & {
-  readonly chartAppearance?: DrawingParts['chartAppearance'] | import('./ast/chartAppearance.js').PptxChartAppearance | ReturnType<typeof import('./ast/chartInsertion.js').createPptxChartDrawing>['chartAppearance'];
+  readonly chartAppearance?: NonNullable<DrawingParts['chartAppearance']> | import('./ast/chartAppearance.js').PptxChartAppearance;
   readonly line?: Partial<NonNullable<DrawingParts['line']>> | null;
   readonly drawing3dMarkup?: Partial<NonNullable<DrawingParts['drawing3dMarkup']>>;
   readonly childBounds?: DrawingTransform['bounds'];
@@ -523,7 +523,7 @@ type ParsedSlide = ParsedPresentation['slides'][number];
 type Notes = Extract<ParsedSlide['notes'], { partPath: string }>;
 type PresentationNotes = Pick<ParsedSlide['notes'], 'partPath' | 'text' | 'elements' | 'inheritedElements'> &
   Partial<Omit<Notes, 'partPath' | 'text' | 'elements' | 'inheritedElements'>> & {
-    readonly themeSource?: import('./presentation/presentationModel.js').DesignPart['themeSource'];
+    readonly themeSource?: NonNullable<import('./presentation/presentationModel.js').DesignPart['themeSource']>;
     readonly paragraphs?: readonly (import('./presentation/drawingModel.js').PresentationParagraph | (EditParagraph & {text:string}))[];
     readonly paragraphOrigins?: readonly (number | null)[];
   };
@@ -619,7 +619,7 @@ type DocumentState = Pick<import('./ast/model.js').PptxPresentationSnapshot, 'de
 
 // Newly created design parts have no source markup until the package is serialized.
 type EditableDesign<T> = Omit<T, 'background' | 'themeSource' | 'type'> & {
-  readonly themeSource?: import('./presentation/presentationModel.js').DesignPart['themeSource'];
+  readonly themeSource?: NonNullable<import('./presentation/presentationModel.js').DesignPart['themeSource']>;
   readonly type?: string;
   readonly background?: Background;
 };

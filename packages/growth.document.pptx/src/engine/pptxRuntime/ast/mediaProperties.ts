@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, isList } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -13,7 +13,8 @@ export function editPptxAstMediaProperties(ast: PresentationSnapshot, command: P
     ? 'mediaTrim'
     : command.kind === 'presentation.setMediaBookmarks' ? 'mediaBookmarks' : 'playback';
   type MediaField = 'mediaTrim' | 'mediaBookmarks' | 'playback' | 'mediaFade' | 'shapeNarration';
-  const changes: { [Key in MediaField]?: PresentationDrawing[Key] } = {};
+  // An absent key means unchanged. An explicit undefined clears the old media property.
+  const changes: { [Key in MediaField]?: PresentationDrawing[Key] | undefined } = {};
   const previous = target.media[property];
   if (property === 'mediaTrim') {
     const value = command.trim === undefined && command.fade !== undefined ? target.media.mediaTrim : validatedTrim(command.trim);
@@ -63,10 +64,10 @@ export function editPptxAstMediaProperties(ast: PresentationSnapshot, command: P
   const fields=Object.keys(changes).filter((key): key is MediaField =>
     ['mediaTrim', 'mediaBookmarks', 'playback', 'mediaFade', 'shapeNarration'].includes(key));
   if (!fields.length) return noChange(ast);
-  const elements = updateElement(target.slide.elements, target.media.id, (element) => Object.freeze({
+  const elements = updateElement(target.slide.elements, target.media.id, (element) => Object.freeze(omitUndefined({
     ...element, ...changes,
     meta: dirtyNodeMeta(element.meta),
-  }));
+  })));
   const slides = [...ast.presentation.slides];
   slides[target.slideIndex] = Object.freeze({ ...target.slide, elements });
   const rootMeta = dirtyNodeMeta(ast.meta);

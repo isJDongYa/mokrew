@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { validateBounds } from '../presentation/editorXmlSupport.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -56,7 +56,7 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
     : makeMarkup(profile, id, drawingCommand));
   if (!nativeDrawing && typeof drawingCommand.text !== 'string') throw new TypeError('PPTX math drawing requires text');
   const syntax = nativeDrawing ?? freezePptxTextMarkup(createPptxMathDrawingMarkup(profile, id, {
-    text: drawingCommand.text ?? '', bounds: validateBounds(drawingCommand.bounds), name: drawingCommand.name,
+    text: drawingCommand.text ?? '', bounds: validateBounds(drawingCommand.bounds), ...optionalField('name', drawingCommand.name),
   }));
   const math = isMath ? activePptxMathDrawing(syntax) : undefined;
   const fallbacks = math ? createPptxMathFallbackIndex(syntax, profile) : undefined;
@@ -84,7 +84,7 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
     captureTextBody(_, body) {
       const source = body && (math?.textSources.get(body) ?? body);
       const mathFallback = source && fallbacks?.get(source);
-      textBody = Object.freeze({ syntax: source,
+      textBody = Object.freeze({ ...optionalField('syntax', source),
         ...(mathFallback ? { mathFallback } : {}),
         inheritedListStyles: inheritance?.styles ?? Object.freeze([]), inheritedBoxProperties: inheritance?.properties ?? Object.freeze({}),
       });

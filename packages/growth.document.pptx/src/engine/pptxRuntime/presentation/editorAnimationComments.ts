@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { SlideEditContext } from '../presentation/editorXmlSupport.js';
 import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -115,7 +115,7 @@ export function applyPptxAddCommentEdit(entries: Map<string, Uint8Array>, comman
   const comments = pptxCommentDocuments(entries, context.inspection);
   const authors = ensureCommentAuthorsPart(entries, context);
   const author = selectCommentAuthor(authors.root, comments, {
-    name: authorName, initials: authorInitials, id: options.nativeIdentity?.authorId,
+    name: authorName, initials: authorInitials, ...optionalField('id', options.nativeIdentity?.authorId),
   });
   const index = options.nativeIdentity?.index ?? nextCommentIndex(author.element, comments, author.id);
   const lastIndex = Number(attribute(author.element, 'lastIdx')) || 0;

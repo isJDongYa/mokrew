@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { DrawingExtension, DrawingNode as Node } from './drawingExtensions.js';
@@ -48,7 +48,7 @@ export function drawingPartSites(root:Node,chart=false) {
     const summary=summarize(part,chart?'chartDrawing':'gvml',{relationshipId:id,...(chart?{bwMode:'auto'}:{}),
       ...attrs(part,['bwMode']),...(identity?attrs(identity,['id','name']):{}),
       ...(offset?attrs(offset,['x','y']):{}),...(dimensions?attrs(dimensions,['cx','cy']):{})});
-    result.push({owner,remove,summary,replacement});
+    result.push({owner,remove,summary,...optionalField('replacement', replacement)});
   };
   function group(owner:Node,depth:number) {
     if (depth>64) return;
@@ -134,5 +134,5 @@ export function actionSummary(site:Site,root:Node) {
 export function drawingParts<T extends DrawingExtension>(sites:Site[],prior:readonly T[]|undefined,partPath?:string,syntax?:Node) {
   if(!sites.length)return prior;
   const exposed=syntax && freezePptxTextMarkup(syntax);
-  return Object.freeze([...(prior??[]),...sites.map(({summary}):DrawingExtension & {field?:never; value?:never}=>Object.freeze({summary,partPath,exposed}))]);
+  return Object.freeze([...(prior??[]),...sites.map(({summary}):DrawingExtension & {field?:never; value?:never}=>Object.freeze({summary,...optionalField('partPath', partPath),...optionalField('exposed', exposed)}))]);
 }

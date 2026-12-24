@@ -1,3 +1,4 @@
+import { compactPptxFields as compact } from '../ast/dictionary.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readPptxNegativeFill } from '../parser/chartLabelExtensions.js';
 import { allDescendants, attribute, elementChildren, elementText, firstChild } from './editorXmlSupport.js';
@@ -24,11 +25,6 @@ function fillColor(node: OoxmlXmlElement) {
 }
 const boolean = (value: string | undefined) => value == null ? undefined : value === '1' || value === 'true';
 const number = (value: string | undefined) => value != null && Number.isFinite(Number(value)) ? Number(value) : undefined;
-function compact<T extends object>(input: T): T {
-  const output = { ...input };
-  for (const key in output) if (output[key] === undefined) delete output[key];
-  return output;
-}
 const plots = (plotArea: OoxmlXmlElement) => elementChildren(plotArea).filter(({ name }) => /Chart$/u.test(name.localName));
 
 export function supportedPlot(area: OoxmlXmlElement | undefined) {

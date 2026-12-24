@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PresentationTextLink, PresentationNamespaces, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { relativeTarget } from '../presentation/editorXmlSupport.js';
 import { createHash } from 'node:crypto';
@@ -35,7 +36,7 @@ export function pptxTextLinks(ast: PresentationSnapshot, slide: PresentationSlid
     let id = stem;
     for (let i = 1; byId.has(id); i++) id = stem + '_' + i;
     const link: PresentationTextLink = internal ? { id, type: profile.relationshipAttributes + '/slide', targetMode: 'Internal',
-      target: relativeTarget(slide.partPath, target), resolvedTarget: target, targetSlideId: destination?.id } : { id, type: profile.relationshipAttributes + '/hyperlink', targetMode: 'External', target };
+      target: relativeTarget(slide.partPath, target), resolvedTarget: target, ...optionalField('targetSlideId', destination?.id) } : { id, type: profile.relationshipAttributes + '/hyperlink', targetMode: 'External', target };
     links[id] = link;
     byId.set(id, link);
     return { kind, target, relationshipId: id };

@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, itemAt, isList } from '@mokrew/contracts/field-values';
 import { pictureDevice } from '../pictureDevice.js';
 import type { Path2D as NativePath } from '@napi-rs/canvas';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -30,7 +30,7 @@ const superseded = new Set(['transform', 'resetPlaceholderTransform', 'geometryA
 
 function locateShape(elements: readonly Shape[], id: string, parentId?: string): { shape: Shape; parentId?: string } | undefined {
   for (const shape of elements) {
-    if (shape.id === id) return { shape, parentId };
+    if (shape.id === id) return { shape, ...optionalField('parentId', parentId) };
     const nested = shape.children && locateShape(shape.children, id, shape.id);
     if (nested) return nested;
   }
@@ -94,7 +94,7 @@ function geometryDefinition(bounds: PptxShapeMergeBounds, contours: Contour[]): 
     adjustments: [], guides: [], handles: [], connections: [],
     textRectangle: { l: 'l', t: 't', r: 'r', b: 'b' },
     paths: [{
-      width: String(bounds.width), height: String(bounds.height), fill: 'norm', stroke: undefined,
+      width: String(bounds.width), height: String(bounds.height), fill: 'norm',
       commands: contours.map(({ kind, values }) => {
         const points: { x: string; y: string }[] = [];
         for (let index = 0; index < values.length; index += 2) {
@@ -238,7 +238,7 @@ export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape
   const additional = new Map<string,ReturnType<typeof shapePiece>>();
   for (const [index,piece] of [...fragments].reverse().entries()) {
     const duplicate = duplicatePptxAstDrawing(next,{kind:'presentation.duplicateShape',slideId:slide.id,shapeId,
-      name:(original.name || 'Shape')+' ('+(fragments.length-index+1)+')'}, {copyBounds:undefined,copyPlan:undefined,sourceEntries:undefined});
+      name:(original.name || 'Shape')+' ('+(fragments.length-index+1)+')'}, omitUndefined({copyBounds:undefined,copyPlan:undefined,sourceEntries:undefined}));
     next = duplicate.ast;
     const id = duplicate.inverse.shapeId;
     const part:PptxShapeMergeWrite = Object.freeze({ kind:'mergeShapeGeometry',slideId:slide.id,shapeId:id,

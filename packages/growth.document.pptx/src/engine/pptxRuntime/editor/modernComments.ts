@@ -1,3 +1,4 @@
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { randomUUID } from 'node:crypto';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -119,7 +120,7 @@ function addThread(ast: PresentationSnapshot, slide: PresentationSlide, command:
     assignedAuthors: empty,
     completionPercent: 0,
     replies: empty,
-    partPath: slide.modernComments[0]?.partPath,
+    ...optionalField('partPath', slide.modernComments[0]?.partPath),
   });
   return { change: { kind: 'insertThread' as const, node, author }, nodeId, operation: 'insert' };
 }
@@ -173,10 +174,9 @@ function editThread(ast: PresentationSnapshot, slide: PresentationSlide, thread:
     const same = (key: keyof typeof fields) => JSON.stringify(existing[key]) === JSON.stringify(fields[key]);
     const fieldNames = ['text', 'status', 'createdAt', 'position', 'anchor', 'title', 'startDate', 'dueDate', 'assignedAuthorIds', 'completionPercent'] as const;
     if (fieldNames.every(key => !Object.hasOwn(fields, key) || same(key))) return;
-    updated = { ...node, ...fields, ...(fields.assignedAuthorIds ? {
+    updated = omitUndefined({ ...node, ...fields, ...(fields.assignedAuthorIds ? {
       assignedAuthors: Object.freeze(fields.assignedAuthorIds.map(id => authors.find(author => author.id === id))),
-    } : {}) };
-    if (Object.hasOwn(fields, 'text') && fields.text === undefined) delete updated.text;
+    } : {}) });
     change = { kind: 'update' as const, ...target, fields };
   } else {
     const type = pptxModernCommentReactionType(command.reactionType);
@@ -228,7 +228,7 @@ function resolveAuthor(ast: PresentationSnapshot, command: PresentationEdit) {
   const existing = authors.find(({ userId, providerId }) => userId === values.userId && providerId === values.providerId);
   if (existing) return existing;
   const id = newId();
-  return Object.freeze({ id, ...values, partPath: authors[0]?.partPath, meta: createdMeta(`pptx:modern-comment-author:${id}`) });
+  return Object.freeze({ id, ...values, ...optionalField('partPath', authors[0]?.partPath), meta: createdMeta(`pptx:modern-comment-author:${id}`) });
 }
 
 function retainReferencedAuthors(authors: PresentationSnapshot['presentation']['modernCommentAuthors'], slides: readonly PresentationSlide[]) {

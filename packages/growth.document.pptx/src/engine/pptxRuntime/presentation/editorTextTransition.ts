@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { SlideEditContext, boundSlideContext } from '../presentation/editorXmlSupport.js';
 import type { EditParagraph, PresentationDrawing, PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
 import type {
@@ -289,7 +289,7 @@ export function reconcilePptxTextRelationships(context: SlideEditContext, previo
     .map(({ id }: { id: string }) => id);
   const upsert = newRelationships
     .filter(({ id }) => referencedIds.has(id))
-    .map(({ id, type, target, targetMode }) => ({ id, type, target, targetMode }));
+    .map(({ id, type, target, targetMode }) => ({ id, type, target, ...optionalField('targetMode', targetMode) }));
   updateOoxmlRelationships(context.entries, context.slide.partPath, { upsert, removeIds });
   const removedImageParts = context.slide.relationships
     .filter(({ id, type, targetMode }) => removeIds.includes(id)

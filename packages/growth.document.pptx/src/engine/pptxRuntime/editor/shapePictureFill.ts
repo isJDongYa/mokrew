@@ -1,4 +1,4 @@
-import { isObject } from '@mokrew/contracts/field-values';
+import { optionalField, isObject } from '@mokrew/contracts/field-values';
 import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -158,7 +158,7 @@ function setShapeFill(elements: readonly Shape[], id: string, fill: PictureFillP
     const children = element.children && setShapeFill(element.children, id, fill, meta);
     if (children === element.children) return element;
     changed = true;
-    return Object.freeze({ ...element, children });
+    return Object.freeze({ ...element, ...optionalField('children', children) });
   });
   return changed ? Object.freeze(items) : elements;
 }

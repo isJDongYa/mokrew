@@ -26,7 +26,7 @@ function link(node: OoxmlXmlElement | undefined, name: string) {
   return node?.attributes.find(({ name: key }) => key.localName === name
     && standardRelationships.includes(key.namespaceUri))?.value;
 }
-function compact<T extends object>(fields: T) {
+function compact<T extends Record<string, unknown>>(fields: T) {
   return Object.freeze(compactPptxFields(fields));
 }
 function blobRelationship(node: OoxmlXmlElement | undefined) {

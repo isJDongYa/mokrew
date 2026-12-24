@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 type Chart = {
   type?: string; id?: string; partPath?: string; children?: readonly Chart[]; detachedData?: boolean;
   sourceWorkbook?: { kind?: string; partPath?: string }; embeddedObject?: { sourcePartPath?: string };
@@ -21,7 +22,7 @@ export function chartSourceOwners(deck: Deck, drawing: Chart): readonly Owner[] 
         const source = chart ? item.sourceWorkbook?.partPath : item.embeddedObject?.sourcePartPath;
         if (!source || item.detachedData || !item.id) continue;
         const list = groups.get(source) ?? [];
-        list.push({ slideId, shapeId: item.id, partPath: item.partPath, kind: chart ? 'chart' : 'attachment' });
+        list.push({ slideId, shapeId: item.id, ...optionalField('partPath', item.partPath), kind: chart ? 'chart' : 'attachment' });
         groups.set(source, list);
       }
     }

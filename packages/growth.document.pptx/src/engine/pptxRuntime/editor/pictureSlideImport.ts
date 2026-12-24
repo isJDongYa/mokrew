@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { addPptxAstSlide } from '../ast/slideLifecycle.js';
 import type { PresentationSnapshot, PresentationEdit } from '../presentationTypes.js';
 import { editPptxAstPictureSources } from './pictureSources.js';
@@ -31,7 +31,7 @@ export function importPptxPictureSlides(ast: PresentationSnapshot, command: Comm
   const bounds = { x:0,y:0,width,height };
   let current = ast;
   const steps = images.flatMap(({ name, mimeType, dataBase64 }, index) => {
-    const slide = addPptxAstSlide(current, { kind: 'presentation.addSlide', position: at + 1 + index, name, layoutPartPath: layout?.partPath });
+    const slide = addPptxAstSlide(current, { kind: 'presentation.addSlide', position: at + 1 + index, name, ...optionalField('layoutPartPath', layout?.partPath) });
     const picture = editPptxAstPictureSources(slide.ast, { kind: 'presentation.addImage', slideId: slide.inverse.slideId,
       name, mimeType, dataBase64, bounds, fitImage: true }, sourceEntries);
     if (!picture) throw new Error('PPTX picture insertion did not create a drawing');

@@ -1,3 +1,4 @@
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import { isPresentationTable, type PresentationTable } from '../presentationTypes.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -113,14 +114,14 @@ export function duplicatePptxAstDrawing(ast: PresentationSnapshot, command: Pres
       && ast.dirtyFields[nodeKey(shape.id)]?.includes('pictureFill')
       ? Object.freeze({ ...shape.fill, relationshipId: copyPictureRelationship(ast, slide, id) }) : shape.fill;
     const table = isPresentationTable(shape) ? remapTable(shape, id) : undefined;
-    return Object.freeze({
+    return Object.freeze(omitUndefined({
       ...shape, id, ...position, ...connections, ...media?.patches.get(shape.id), ...pictures?.patches.get(shape.id),
       ...(drawingCreationIds[shape.id] ? { drawingCreationId: drawingCreationIds[shape.id] } : {}),
       ...(fill !== undefined ? { fill } : {}),
       ...table,
       ...(shape.children ? { children: Object.freeze(shape.children.map(child => patch(child, includeMeta))) } : {}),
       ...(includeMeta ? { meta: createNodeMeta({ nodeId: nodeKey(id), dirtyState: 'created' }) } : {}),
-    });
+    }));
   };
   const copy = patch(source.shape, true);
   const authoredNodes = indexShapes(slide.directElements ?? []);
@@ -176,8 +177,8 @@ export function duplicatePptxAstDrawing(ast: PresentationSnapshot, command: Pres
         slideId: slide.id,
         shapeId: source.shape.id,
         ...(copies.some(model => model.drawingId === copyId) ? { pairedModel: true } : {}),
-        identities: plan.identities, drawingCreationIds, append, pictures: pictures?.dependencies,
-        bounds,
+        identities: plan.identities, drawingCreationIds, append, ...optionalField('pictures', pictures?.dependencies),
+        ...optionalField('bounds', bounds),
         name,
         snapshot: media ? Object.freeze({ ...snapshot, mediaChanges: media.changes, mediaAssets: media.assets }) : snapshot,
         availableShapeIds: Object.freeze([...nodes.keys()]),
@@ -265,7 +266,7 @@ function offsetBounds(bounds: PresentationDrawing['bounds'], x: number, y: numbe
 
 function indexShapes(elements: readonly PresentationDrawing[], output = new Map<string, { shape: PresentationDrawing; index: number; siblingCount: number; parentId?: string }>(), parentId?: string) {
   for (const [index, shape] of elements.entries()) {
-    output.set(shape.id, { shape, parentId, index, siblingCount: elements.length });
+    output.set(shape.id, { shape, ...optionalField('parentId', parentId), index, siblingCount: elements.length });
     if (shape.children) indexShapes(shape.children, output, shape.id);
   }
   return output;

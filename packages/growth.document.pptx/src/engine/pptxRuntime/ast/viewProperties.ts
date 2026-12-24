@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { currentPptxView } from './slideViewport.js';
@@ -27,7 +28,7 @@ export function setPptxAstViewProperties(ast: PresentationSnapshot, command: Pre
   }
   const guides = updateGuides('guides', previous.extendedGuides);
   const notesGuides = updateGuides('notesGuides', previous.extendedNotesGuides);
-  const value = Object.freeze({ ...previous, ...currentPptxView(previous, { zoomPercent: command.zoomPercent, paneLayout: command.paneLayout }), ...freezeViewProperties({ ...validated, guides, notesGuides }),
+  const value = Object.freeze({ ...previous, ...currentPptxView(previous, { ...optionalField('zoomPercent', command.zoomPercent), ...optionalField('paneLayout', command.paneLayout) }), ...freezeViewProperties({ ...validated, guides, notesGuides }),
     ...(notesGuides.some((guide) => guide.id !== undefined) ? { extendedNotesGuides: true } : {}),
     ...(guides.some((guide) => guide.id !== undefined) ? { extendedGuides: true } : {}) });
   if (JSON.stringify(previous) === JSON.stringify(value)) {

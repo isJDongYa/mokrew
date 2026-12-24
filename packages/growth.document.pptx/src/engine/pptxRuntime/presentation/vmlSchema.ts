@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { OoxmlElementSource } from '@mokrew/document/opc/ooxml/index';
 import type { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -104,7 +105,7 @@ export function validateVmlDrawings(entries: ReadonlyMap<string,Uint8Array>, par
     }
     visit(wrapper,'/xml');
     if (fragments.size) validateOoxmlSchema(fragments,[...fragments.keys()].map(path=>({path,contentType:'application/xml'})),
-      family,signal,{iso2026,
+      family,signal,{...optionalField('iso2026', iso2026),
         onSchema(_,schema) { if (!sample.schemaFiles.includes(schema)) sample.schemaFiles.push(schema); },
         onSkip(xpath) { emit({part,xpath,code:'vml-schema',detail:'No matching VML schema'}); },
         onIssue(issue) {

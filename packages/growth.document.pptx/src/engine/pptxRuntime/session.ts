@@ -1,4 +1,4 @@
-import { isObject as fields, isList as list, strings } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, isObject as fields, isList as list, strings } from '@mokrew/contracts/field-values';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import type { NativeSession, ReviewContext } from '@mokrew/document/native';
 import type { OoxmlReadLimits } from '@mokrew/document/opc/opc/package';
@@ -245,13 +245,13 @@ function sessionInput(filePath: string, input: Uint8Array, signal?: AbortSignal)
 
 export function createPptxDocumentSession(filePath: string, input: Uint8Array, { signal, ...options }: SessionOptions = {}) {
   const bytes = sessionInput(filePath, input, signal);
-  return attachSession(filePath, bytes, options, parsePptxDocument(bytes, { limits: options.readLimits, signal }));
+  return attachSession(filePath, bytes, options, parsePptxDocument(bytes, omitUndefined({ limits: options.readLimits, signal })));
 }
 
 export async function openPptxDocumentSession(filePath: string, input: Uint8Array, { signal, ...options }: SessionOptions = {}) {
   if (!signal) return createPptxDocumentSession(filePath, input, options);
   const bytes = sessionInput(filePath, input, signal);
-  const parsed = await openPptxDocument(bytes, { limits: options.readLimits, signal });
+  const parsed = await openPptxDocument(bytes, { ...optionalField('limits', options.readLimits), signal });
   signal.throwIfAborted();
   return attachSession(filePath, bytes, options, parsed);
 }
@@ -426,10 +426,10 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
     // Recovery must reproduce those native IDs before replaying the next edit.
     const tracks = tableTrackJournal(replayTrackIds);
     const modifications = drawingRevisionJournal(replayModificationIds);
-    const candidate = prepared?.plan ?? applyPptxTransaction(working, command, {
+    const candidate = prepared?.plan ?? applyPptxTransaction(working, command, omitUndefined({
       ...options, signal, derived, dryRun, resolveClipboard, recovering, allocateTableTrack: tracks.allocate,
       allocateModification: modifications.allocate,
-    }, baseRevision);
+    }), baseRevision);
     const trackIds = tracks.finish();
     const modificationIds = modifications.finish();
     signal?.throwIfAborted();
@@ -444,7 +444,7 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
           // cancellation, history, transaction IDs and revision advancement.
           const plan = key.startsWith('hidden/') && result.changed && candidate.sourceEntries === sourceEntries
             ? candidate : undefined;
-          lastPreflight.set(currentDocument().documentAst, { key, revision, savedRevision, result, plan });
+          lastPreflight.set(currentDocument().documentAst, { key, revision, savedRevision, result, ...optionalField('plan', plan) });
         }
         return result;
       }
@@ -535,7 +535,7 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
           : !['presentation.setShapeTextCharacters','presentation.setShapeText'].includes(command.kind))
         throw new TypeError('请选择一个文字框。');
       const { slideId, shapeId } = command;
-      const candidate=applyPptxTransaction(snapshot(),command,{...options,signal,dryRun:true},revision);
+      const candidate=applyPptxTransaction(snapshot(),command,omitUndefined({...options,signal,dryRun:true}),revision);
       const source={ast:candidate.ast,entries:candidate.sourceEntries,snapshot:sessionId+'@'+revision};
       const page=createFrameProjection()(source,candidate.ast.presentation,{slideId,shapeId},slideRenderOptions(previewOptions.target,rules))
         .slides.find(slide=>slide.id===slideId);
@@ -551,7 +551,7 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
         throw new Error('请选择单个文本框的文字修改。');
       const before=snapshot();
       const projection=previewOptions.target===undefined ? undefined : slideRenderOptions(previewOptions.target,rules);
-      const tryEdit=(edit: PresentationEdit)=>applyPptxTransaction(before,edit,{...options,signal,dryRun:true},revision);
+      const tryEdit=(edit: PresentationEdit)=>applyPptxTransaction(before,edit,omitUndefined({...options,signal,dryRun:true}),revision);
       const draft=tryEdit(command);
       const target={slideId:command.slideId,shapeId:command.shapeId};
       const measure=(candidate: Draft)=>candidateTextFit({ast:candidate.ast,entries:candidate.sourceEntries,
@@ -601,9 +601,9 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
     }
     if (previewOptions.view === 'presentation-theme-preview') {
       const { themePartPath, masterPartPath, component, pageId, designPartPath } = previewOptions;
-      const command = { kind: 'presentation.setPresentationTheme', themePartPath:optionalString(themePartPath),
-        ...(masterPartPath !== undefined ? { masterPartPath:optionalString(masterPartPath) } : {}),
-        ...(component !== undefined ? { component:optionalString(component) } : {}) };
+      const command = { kind: 'presentation.setPresentationTheme', ...optionalField('themePartPath', optionalString(themePartPath)),
+        ...(masterPartPath !== undefined ? { ...optionalField('masterPartPath', optionalString(masterPartPath)) } : {}),
+        ...(component !== undefined ? { ...optionalField('component', optionalString(component)) } : {}) };
       const temporary = editPptxAstThemeDesign(documentAst, command, sourceEntries);
       previewOptions.signal?.throwIfAborted();
       const { presentation } = projectPptxPresentationAst({ ast: temporary.ast, filePath, revision });
@@ -622,8 +622,8 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
       // against the same two snapshots, without re-importing or exposing restore commands.
       const review = (source: ImportPreview, token: string) => compareVersions(comparisonSource(false),
         { ast: source.ast, entries: source.entries, origin: 'import', snapshot: 'import@' + token },
-        { offset: optionalNumber(previewOptions.offset), limit: 100,
-          snapshot: optionalString(previewOptions.snapshot), baselineSnapshot: optionalString(previewOptions.baselineSnapshot) },
+        omitUndefined({ offset: optionalNumber(previewOptions.offset), limit: 100,
+          snapshot: optionalString(previewOptions.snapshot), baselineSnapshot: optionalString(previewOptions.baselineSnapshot) }),
         false, previewOptions.signal, (kind, field) => kind === 'extension' || kind === 'presentation' || kind === 'transform'
           || kind === 'inheritance' || kind === 'slide' || kind === 'shape-ambiguous' || kind === 'slide-ambiguous'
           || kind === 'resource-path' || kind === 'resource-content' || (kind === 'link' && field === 'pictureSources.vectorLink'));
@@ -645,9 +645,9 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
         const active=documentAst.presentation.slides.find((s)=>s.id===previewOptions.designFor);
         if (!active) throw new Error('请选择要套用主题的幻灯片。');
         const transaction={ast:documentAst,sourceEntries,revision};
-        const opts={ ...options,signal:previewOptions.signal,dryRun:true };
+        const opts=omitUndefined({ ...options,signal:previewOptions.signal,dryRun:true });
         const imported=applyPptxTransaction(transaction,{kind:'presentation.importSlides',theme:'source',
-          mastersOnly:true,dataBase64:optionalString(previewOptions.dataBase64)},opts,revision);
+          mastersOnly:true,...optionalField('dataBase64', optionalString(previewOptions.dataBase64))},opts,revision);
         const deck=imported.ast.presentation;
         const masters=deck.masters.filter((m)=>!documentAst.presentation.masters.some((old)=>old.partPath===m.partPath));
         const master=masters[optionalNumber(previewOptions.masterIndex)??0];
@@ -675,7 +675,7 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
           count:targets.length,masters:masters.map((m)=>({name:m.name,theme:m.theme?.name}))};
       }
       const importedBytes = pptxSlideImportBytes(optionalString(previewOptions.dataBase64));
-      const { ast, entries } = parsePptxDocument(importedBytes, { limits:options.readLimits, signal:previewOptions.signal });
+      const { ast, entries } = parsePptxDocument(importedBytes, omitUndefined({ limits: options.readLimits, signal: previewOptions.signal }));
       const { presentation } = projectPptxPresentationAst({ ast, filePath: 'source.pptx' });
       const token = nextDocumentGuid();
       const comparison = previewOptions.reviewComparison === true ? review({ ast, entries }, token) : undefined;
@@ -750,8 +750,8 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
       }
       if (selector.scope === 'plan') {
         if (previewOptions.savedSource) throw new Error('请在已打开的演示文稿上预检编辑方案。');
-        const pptx = editPlan(documentAst.presentation, { ...selector, page: selector.page ?? optionalNumber(previewOptions.page) },
-          (command, opts) => session.preflight(command, { ...opts, baseRevision: revision, signal }),
+        const pptx = editPlan(documentAst.presentation, omitUndefined({ ...selector, page: selector.page ?? optionalNumber(previewOptions.page) }),
+          (command, opts) => session.preflight(command, omitUndefined({ ...opts, baseRevision: revision, signal })),
           target => {
             const page = inspectPage(current, saved, { scope: 'layout', ...target }, undefined, signal);
             return 'boxes' in page ? page.boxes.items[0] : undefined;
@@ -763,11 +763,11 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
         // Only project explicit validation evidence for this AST revision.
         const format = lastDelivery?.summary.revision === revision ? lastDelivery : undefined;
         return { snapshot, revision, kind: 'pptx.ast-selection',
-          pptx: deliveryReport(current, saved, { ...selector, page: selector.page ?? optionalNumber(previewOptions.page) }, signal, format, pageCache) };
+          pptx: deliveryReport(current, saved, omitUndefined({ ...selector, page: selector.page ?? optionalNumber(previewOptions.page) }), signal, format, pageCache) };
       }
       if (selector.scope === 'comparison') {
         if (selector.against !== undefined) throw new Error('需要通过文档服务授权比较稿。');
-        return compare({ ...selector, page: selector.page ?? optionalNumber(previewOptions.page) }, previewOptions.savedSource === true, undefined, signal);
+        return compare(omitUndefined({ ...selector, page: selector.page ?? optionalNumber(previewOptions.page) }), previewOptions.savedSource === true, undefined, signal);
       }
       if (selector.scope === 'layout' || selector.scope === 'region' && selector.detail === true) {
         return { snapshot, revision, kind: 'pptx.ast-selection', pptx: pageCache.inspect(current, saved, selector, optionalNumber(previewOptions.page), signal) };
@@ -830,7 +830,7 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
       const {slideId, shapeId, resourceId, sourceHash, paint, targets} = previewOptions;
       if (typeof slideId !== 'string' || typeof shapeId !== 'string') throw new TypeError('Invalid PPTX icon selection');
       return previewPptxSvgPaint(documentAst, sourceEntries,
-        { slideId, shapeId, resourceId:optionalString(resourceId), sourceHash, paint, targets });
+        { slideId, shapeId, ...optionalField('resourceId', optionalString(resourceId)), sourceHash, paint, targets });
     }
     if (previewOptions.view === 'presentation-save-copy' && typeof previewOptions.publish === 'function') {
       if (typeof previewOptions.targetPath !== 'string') throw new TypeError('Invalid PPTX copy destination');
@@ -922,7 +922,7 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
       };
       if (previewOptions.deferred) {
         let result: CachedPage | undefined;
-        return session.exportPages({ snapshot: version, slideIds: [slideId], width: pixels, signal: previewOptions.signal, target: previewOptions.target },
+        return session.exportPages({ snapshot: version, slideIds: [slideId], width: pixels, ...optionalField('signal', previewOptions.signal), target: previewOptions.target },
           page => { result = page }).then(() => {
             if (!result) throw new Error('Missing PPTX print image');
             return publish(result);
@@ -935,8 +935,8 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
       if (positions !== undefined && !picturePositions(positions)) throw new TypeError('Expected slide and picture identifiers');
       if (adjustment !== undefined && !fields(adjustment)) throw new TypeError('Invalid picture adjustment');
       const selection = exportPptxPictureSelection(documentAst, sourceEntries, {
-        slideId, shapeIds, picturePositions: positions, adjustment, format: optionalString(format),
-        names: optionalString(names), prefix: optionalString(prefix), start: optionalNumber(start), interval: optionalNumber(interval),
+        slideId, shapeIds, ...omitUndefined({ picturePositions: positions, adjustment, format: optionalString(format),
+        names: optionalString(names), prefix: optionalString(prefix), start: optionalNumber(start), interval: optionalNumber(interval) }),
       });
       return { ...selection, revision };
     }
@@ -957,10 +957,10 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
       if (selected !== undefined && !selectedDependencies(selected)) {
         throw new Error('Each selected dependency needs current bytes and confirmed redistribution rights');
       }
-      return previewPptxDependencies(documentAst, sourceEntries, filePath, {view, selected});
+      return previewPptxDependencies(documentAst, sourceEntries, filePath, {view, ...optionalField('selected', selected)});
     }
     const verifier = documentAst.modifyVerifier?.kind;
-    const projected=projectPptxPresentationAst({ ast: documentAst, filePath, revision, resourceUrlBuilder: previewOptions.resourceUrlBuilder });
+    const projected=projectPptxPresentationAst({ ast: documentAst, filePath, revision, ...optionalField('resourceUrlBuilder', previewOptions.resourceUrlBuilder) });
     const presentation=previewOptions.authorFrames ? authorFrames({ast:documentAst,entries:sourceEntries,
       snapshot:sessionId+'@'+revision},projected.presentation,undefined,slideRenderOptions(previewOptions.target,rules)) : projected.presentation;
     return { ...projected, presentation,
@@ -1015,7 +1015,7 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
       if (!item.restore) continue;
       if (savedSource) { delete item.restore; continue }
       try {
-        const receipt = session.preflight(item.restore.command, { baseRevision: revision, signal });
+        const receipt = session.preflight(item.restore.command, { baseRevision: revision, ...optionalField('signal', signal) });
         item.restore = { ...item.restore, baseRevision: revision, changedNodeIds: receipt.changedNodeIds, validated: true };
       } catch (error) {
         signal?.throwIfAborted();
@@ -1062,7 +1062,7 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
     compatibility(request: ReviewContext, canvas: boolean) {
       let writable=true;
       try { assertEditable() } catch { writable=false }
-      return reviewPresentation({draft:snapshot(),version:sessionId+'@'+revision,rules,canvas,restricted,hidden:readHidden,writable,
+      return reviewPresentation({draft:snapshot(),version:sessionId+'@'+revision,...optionalField('rules', rules),canvas,restricted,hidden:readHidden,writable,
       },request);
     },
     checkSave(operation: 'save' | 'original-copy') {
@@ -1092,8 +1092,8 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
     assertEditable,
     ast: () => active?.documentAst,
     preflight: (command: PresentationEdit, { baseRevision = revision, signal, checkQuality }: { baseRevision?: number; signal?: AbortSignal; checkQuality?: boolean } = {}) =>
-      mutate(command, { dryRun: true, baseRevision, signal, checkQuality }),
-    apply: (command: PresentationEdit, { baseRevision, requestId, signal }: { baseRevision?: number; requestId?: string; signal?: AbortSignal } = {}) => mutate(command, { baseRevision, requestId, signal }),
+      mutate(command, omitUndefined({ dryRun: true, baseRevision, signal, checkQuality })),
+    apply: (command: PresentationEdit, { baseRevision, requestId, signal }: { baseRevision?: number; requestId?: string; signal?: AbortSignal } = {}) => mutate(command, omitUndefined({ baseRevision, requestId, signal })),
     replay(record: DocumentFields) {
       if (record.kind !== 'pptx.internal.branch' && record.kind !== 'pptx.internal.clipboard') return mutate(readCommand(record), { recovering: true });
       const { retiredIdentities, trackIds, modificationIds } = record;
@@ -1106,12 +1106,12 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
       const replayClipboard = record.kind === 'pptx.internal.clipboard' ? readClipboard(record.snapshots) : undefined;
       const previous = branchIdentityAst;
       if (retiredIdentities) branchIdentityAst = retainPptxNodeIdentities({ ...currentDocument().documentAst, retiredIdentities }, currentDocument().documentAst);
-      try { return mutate(command, { baseRevision: revision, replayClipboard, replayTrackIds: trackIds,
-        replayModificationIds: modificationIds, recovering: true }); }
+      try { return mutate(command, omitUndefined({ baseRevision: revision, replayClipboard, replayTrackIds: trackIds,
+        replayModificationIds: modificationIds, recovering: true })); }
       catch (error) { branchIdentityAst = previous; throw error; }
     },
     applyDerived: (command: PresentationEdit, { baseRevision, parentTransactionId, signal }: { baseRevision?: number; parentTransactionId?: string; signal?: AbortSignal } = {}) =>
-      mutate(command, { derived: true, baseRevision, parentTransactionId, signal }),
+      mutate(command, omitUndefined({ derived: true, baseRevision, parentTransactionId, signal })),
     undo() {
       if (cursor === 0) return false;
       assertEditable();
@@ -1245,12 +1245,12 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
 
 export async function createPptxDocumentSessionWithPassword(filePath: string, input: Uint8Array, options: SessionOptions & EncryptionOptions = {}) {
   const { password, maxDecryptedBytes, maxEncryptedBytes, maxSpinCount, cryptography = officeCryptography, ...rest } = options;
-  const decrypted = await decryptOfficeOpenXmlPackage(input, {
+  const decrypted = await decryptOfficeOpenXmlPackage(input, omitUndefined({
     password, packIri: true,
     cryptography,
     ...(maxDecryptedBytes === undefined ? {} : { maxDecryptedBytes }),
     ...(maxEncryptedBytes === undefined ? {} : { maxEncryptedBytes }),
     ...(maxSpinCount === undefined ? {} : { maxSpinCount }),
-  });
+  }));
   return openPptxDocumentSession(filePath, decrypted, { ...rest, cryptography, encryptedSource: true });
 }

@@ -37,7 +37,8 @@ function authoredElements(current: readonly PresentationDrawing[], direct: reado
     }
     delete next.placeholderSources;
     if (shape.children) next.children = authoredElements(shape.children, own?.children ?? [], previous?.children ?? [], slideId, dirtyFields);
-    next.meta = shape.meta;
+    if (shape.meta) next.meta = shape.meta;
+    else delete next.meta;
     return Object.freeze(next);
   }));
 }

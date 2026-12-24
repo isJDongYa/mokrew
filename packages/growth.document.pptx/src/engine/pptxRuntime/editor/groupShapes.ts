@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -98,7 +98,7 @@ function groupDrawings(ast: PresentationSnapshot, slide: PresentationSlide, comm
     return Object.freeze(siblings.flatMap(node => node.id === top ? [group] : ids.has(node.id) ? [] : [node]));
   };
   const edit = {
-    kind: 'groupDrawing' as const, slideId: slide.id, parentId: first.parentId, shapeId: id, name, bounds,
+    kind: 'groupDrawing' as const, slideId: slide.id, ...optionalField('parentId', first.parentId), shapeId: id, name, bounds,
     memberIds: Object.freeze(chosen.map((shape) => shape.id)),
     transforms: Object.freeze([...inheritedTransforms].map(([shapeId, target]) => Object.freeze({ shapeId, ...target }))),
   };
@@ -165,7 +165,7 @@ function ungroupDrawings(ast: PresentationSnapshot, slide: PresentationSlide, co
         ...(withMeta ? { meta: createNodeMeta({ nodeId: 'pptx:shape:' + slide.id + ':' + wrapper.id, dirtyState: 'created' }) } : {}) });
     })));
   const edit = {
-    kind: 'ungroupDrawing' as const, slideId: slide.id, parentId: source.parentId, shapeId: id,
+    kind: 'ungroupDrawing' as const, slideId: slide.id, ...optionalField('parentId', source.parentId), shapeId: id,
     transforms: Object.freeze([...transforms].map(([shapeId, target]) => Object.freeze({ shapeId, ...target }))),
     wrappers: Object.freeze([...wrappers].map(([memberId, wrapper]) => Object.freeze({ memberId, ...wrapper }))),
   };
@@ -235,7 +235,7 @@ function locate(items: readonly PresentationDrawing[], id: string | undefined, p
   shape: PresentationDrawing; parentId?:string; siblings:readonly PresentationDrawing[]; index:number;
 } | undefined {
   for (const [index, shape] of items.entries()) {
-    if (shape.id === id) return { shape, parentId, siblings: items, index };
+    if (shape.id === id) return { shape, ...optionalField('parentId', parentId), siblings: items, index };
     const child = shape.children && locate(shape.children, id, shape.id);
     if (child) return child;
   }

@@ -1,4 +1,4 @@
-import { isObject, itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, isObject, itemAt, isList } from '@mokrew/contracts/field-values';
 import { playbackVisibility } from './agentPlayback.js';
 import { chartSharing } from './chartSharing.js';
 import type { CustomXmlItem } from './customXml.js';
@@ -244,7 +244,7 @@ function drawingReferences(elements: readonly Shape[], extension: import('./draw
 
 function* shapes(elements: readonly Shape[], groupPath: readonly string[] = []): Generator<LocatedShape, void, void> {
   for (const [position, shape] of elements.entries()) {
-    yield { shape, parentShapeId: groupPath.at(-1), groupPath, position };
+    yield { shape, ...optionalField('parentShapeId', groupPath.at(-1)), groupPath, position };
     if (shape.children) yield* shapes(shape.children, [...groupPath, shape.id]);
   }
 }
@@ -283,7 +283,7 @@ function locateShape(elements:readonly Shape[], id:string, failure?:string) {
       const shape=itemAt(items, position);
       if (shape.id === id) {
         if (match) throw new Error(failure ?? 'PPTX 形状 ID 重复，请重新选择。');
-        match = { shape, position, groupPath:parents.slice(), parentShapeId:parents.at(-1) };
+        match = { shape, position, groupPath:parents.slice(), ...optionalField('parentShapeId', parents.at(-1)) };
       }
       if (shape.children?.length) {
         parents.push(shape.id);

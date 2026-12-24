@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, isList } from '@mokrew/contracts/field-values';
 import type { SlideEditContext } from '../presentation/editorXmlSupport.js';
 import type { PresentationEdit } from '../presentationTypes.js';
 import type { OoxmlRelationshipMutation, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -196,7 +196,7 @@ export function applyPptxShapeStructureEdit(entries: Map<string, Uint8Array>, co
   if (command.kind === 'presentation.reorderShape') {
     if (!command.shapeId) throw new TypeError('Missing PPTX shape ID for reordering');
     if (command.position !== undefined && typeof command.position !== 'number') throw new TypeError('Invalid PPTX shape position');
-    if (writePptxDrawingOrder(context.slideRoot, { ...command, shapeId: command.shapeId, position: command.position })) {
+    if (writePptxDrawingOrder(context.slideRoot, omitUndefined({ ...command, shapeId: command.shapeId, position: command.position }))) {
       writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
     }
     return;
@@ -334,7 +334,7 @@ export function applyPptxAddImageEdit(entries: Map<string, Uint8Array>, command:
   writePictureSources(entries, context, blip, image);
   const picture = createPptxPictureMarkup(profile, {
     id: shapeId, name: nonemptyString(command.name, 'name'), bounds,
-    description: command.alt ? string(command.alt, 'alt') : undefined,
+    ...optionalField('description', command.alt ? string(command.alt, 'alt') : undefined),
   }, blip);
   insertBeforeNamedChildren(shapeTree, picture, ['extLst']);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
@@ -407,7 +407,7 @@ function applyPptxAddMediaEdit(entries: Map<string, Uint8Array>, command: Presen
   const picture = createPptxMediaPicture(context.inspection.profile, {
     id: shapeId, type: media.relationshipKind, bounds, relationshipId,
     name: nonemptyString(command.name, 'name'),
-    description: command.alt ? string(command.alt, 'alt') : undefined,
+    ...optionalField('description', command.alt ? string(command.alt, 'alt') : undefined),
   });
   shapeTree.children.push(picture);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
@@ -550,7 +550,7 @@ export function applyPptxAddMediaCaptionEdit(entries: Map<string, Uint8Array>, c
   const part = allocatePart(entries, path.posix.join(path.posix.dirname(context.inspection.parts.presentation), 'media'), 'caption', '.vtt');
   const relationships = pptxRelationshipsFor(inspectPptxPackage(entries).packageModel, context.slide.partPath);
   const id = allocateRelationshipId(relationships);
-  appendPptxCaptionMarkup(profile, picture, media, { id: '{' + randomUUID().toUpperCase() + '}', label, language, relationshipId: id });
+  appendPptxCaptionMarkup(profile, picture, media, { id: '{' + randomUUID().toUpperCase() + '}', label, ...optionalField('language', language), relationshipId: id });
   entries.set(part, bytes);
   updateOoxmlContentTypes(entries, { overrides: { [part]: 'text/vtt' } });
   updateOoxmlRelationships(entries, context.slide.partPath, { upsert: [{

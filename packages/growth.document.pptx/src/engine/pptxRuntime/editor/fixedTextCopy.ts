@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { applyPptxTransaction } from './transaction.js';
 
 import type { PresentationDrawing, PresentationEdit } from '../presentationTypes.js';
@@ -74,7 +75,7 @@ export function planFixedText(draft: Draft, snapshot: string, measure: MeasureBo
   if (!changes.length && !blockers.length) blockers.push('未找到需要固定的自适应文字。');
   if (!blockers.length) {
     try {
-      const probe=applyPptxTransaction(draft,{kind:'document.batch',commands},{signal,dryRun:true},draft.revision);
+      const probe=applyPptxTransaction(draft,{kind:'document.batch',commands},{...optionalField('signal', signal),dryRun:true},draft.revision);
       verifyFixedText(probe,changes,snapshot,measure,signal);
     } catch(error) {
       signal?.throwIfAborted();

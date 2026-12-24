@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { DrawingNode as Node } from './drawingExtensions.js';
@@ -44,7 +44,7 @@ export function modelPerspectiveLens(model: Node) {
 
 // Require a single recognized choice and a single native preview. MCE has
 // already resolved Requires against all in-scope declarations, including aliases.
-export type ChoiceInfo={selected:number|'fallback'|null;choices:{requires:{namespace?:string}[]}[]};
+export type ChoiceInfo={selected:number|'fallback'|null;choices:{requires:{namespace:string|undefined}[]}[]};
 export function matchedAlternative(info:ChoiceInfo,wrapper:Node) {
   if(info.selected!=='fallback'||info.choices.length!==1||children(wrapper).length!==2)return;
   const selected=only(children(one(wrapper,ns.markupCompatibility,'Choice')));
@@ -92,11 +92,11 @@ export function parsePptxZoom(selected:Node):PptxZoom|undefined {
     const blip=one(fill,ns.drawingml,'blip')??one(fill,ns.strictDrawingml,'blip');
     const flag=(key:string)=>!['0','false'].includes(attr(properties,key)??'true');
     const creation=attr(source,'cId');
-    return [Object.freeze({id,slideId:attr(source,'sldId'),sectionId:attr(source,'sectionId'),
+    return [Object.freeze(omitUndefined({id,slideId:attr(source,'sldId'),sectionId:attr(source,'sectionId'),
       ...(creation!==undefined?{creationId:Number(creation)}:{}),
       returnToParent:flag('returnToParent'),showBackground:flag('showBg'),imageType:attr(properties,'imageType')??'preview',
       transitionDuration:attr(properties,'transitionDur'),title:attr(source,'title'),description:attr(source,'descr'),
-      relationshipId:attr(blip,'embed',ns.relationshipAttributes)??attr(blip,'embed',ns.strictRelationshipAttributes)})];
+      relationshipId:attr(blip,'embed',ns.relationshipAttributes)??attr(blip,'embed',ns.strictRelationshipAttributes)}))];
   });
   const layout=children(selected,uri).find(node=>['gridLayout','fixedLayout'].includes(node.name.localName))?.name.localName;
   return Object.freeze({kind,items:Object.freeze(items),...(layout?{layout}:{})});

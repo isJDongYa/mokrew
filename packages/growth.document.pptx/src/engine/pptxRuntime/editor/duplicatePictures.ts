@@ -58,9 +58,12 @@ export function copyPptxDrawingPictures(ast: PresentationSnapshot, entries: Ooxm
     for (const role of ['embedded', 'link', 'vector', 'vectorLink', 'original'] as const) {
       if (pictureSources[role]) pictureSources[role] = copyReference(pictureSources[role], image);
     }
-    if (pictureSources.fallbackResourceId) pictureSources.fallbackResourceId = pictureSources.embedded?.resourceId;
+    if (pictureSources.fallbackResourceId) {
+      if (pictureSources.embedded?.resourceId !== undefined) pictureSources.fallbackResourceId = pictureSources.embedded.resourceId;
+      else delete pictureSources.fallbackResourceId;
+    }
     const active = image.relationshipId && byId.get(image.relationshipId);
-    const patch: {pictureSources: PresentationDrawing['pictureSources']; relationshipId?:string; resourceId?:string; pictureFillMarkup?:PresentationDrawing['pictureFillMarkup']} = { pictureSources, ...(active ? { relationshipId: active.id, resourceId: active.resolvedTarget } : {}) };
+    const patch: {pictureSources: NonNullable<PresentationDrawing['pictureSources']>; relationshipId?:string; resourceId?:string; pictureFillMarkup?:NonNullable<PresentationDrawing['pictureFillMarkup']>} = { pictureSources, ...(active ? { relationshipId: active.id, resourceId: active.resolvedTarget } : {}) };
     if (image.pictureFillMarkup) {
       const syntax = cloneOoxmlNode(image.pictureFillMarkup.syntax);
       remapPptxCopiedImages(syntax, namespace, byId);

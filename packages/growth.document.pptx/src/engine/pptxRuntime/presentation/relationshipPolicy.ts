@@ -43,7 +43,7 @@ function extract(path:string,bytes:Uint8Array|undefined,mime:string):Part {
     const doc=parseOoxmlXml(decodeOoxmlXmlSource(bytes),path);
     const [root]=childOoxmlElements(doc,undefined,undefined);
     data.root=root?.name.localName ?? '';
-    data.namespace=root?.name.namespaceUri;
+    if (root?.name.namespaceUri !== undefined) data.namespace=root.name.namespaceUri;
     visitOoxmlElements(doc,(element:Element)=>{
       for (const attribute of element.attributes) {
         const name=element.name.localName+':'+attribute.name.localName;

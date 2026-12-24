@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { childDrawingFrame, convertDrawingPoint, pageFrame, pointInParent } from '@mokrew/pptx-shared/drawing-frame';
 import type { DrawingFrame, DrawingBounds, DrawingPoint as Point } from '@mokrew/pptx-shared/drawing-frame';
 import { area, clip, clipToRectangle, corners, envelope, lineIntersects } from './frameGeometry.js';
@@ -66,21 +66,21 @@ export function inspectPptxQuality(presentation: { slides: readonly Page[]; slid
         if (shape.hidden === true || shape.opacity === 0) { skippedHidden++; continue }
         drawings++;
         layer++;
-        const subject = { ...location, shapeId: shape.id, name: shape.name?.slice(0, 120),
+        const subject = { ...location, shapeId: shape.id, ...optionalField('name', shape.name?.slice(0, 120)),
           nodeId: 'pptx:shape:' + location.slideId + ':' + shape.id, groupPath: parents };
         if (shape.clickAction || shape.hoverAction) for (const [trigger, action] of [['click', shape.clickAction], ['hover', shape.hoverAction]] as const) {
           const broken = action?.kind === 'slide' && (action.targetSlideId
             ? !(pageIds ??= new Set(presentation.slides.map(p=>p.id))).has(action.targetSlideId)
             : !action.target || !(pageParts ??= new Set(presentation.slides.map(p=>p.partPath))).has(action.target));
           if (action?.kind === 'unresolved' || broken) {
-            add({ ...subject, code: 'broken-link', severity: 'error', trigger, targetSlideId: action.targetSlideId });
+            add({ ...subject, code: 'broken-link', severity: 'error', trigger, ...optionalField('targetSlideId', action.targetSlideId) });
           }
         }
         const pictures = shape.pictureSources;
         if (pictures) for (const role of ['embedded', 'vector', 'original', 'link', 'vectorLink'] as const) {
           const source = pictures[role];
           if (source?.missingPart) add({ ...subject, code: 'missing-resource', severity: 'error',
-            resourceId: source.missingPart, relationshipId: source.relationshipId, role });
+            resourceId: source.missingPart, ...optionalField('relationshipId', source.relationshipId), role });
         }
         if (typeof shape.resourceId === 'string' && !(resources ??= new Set(paths)).has(shape.resourceId)) {
           add({ ...subject, code: 'missing-resource', severity: 'error', resourceId: shape.resourceId });
@@ -136,7 +136,7 @@ export function inspectPptxQuality(presentation: { slides: readonly Page[]; slid
             box.x <= 0 && box.y <= 0 && box.width + box.x >= size.width && box.height + box.y >= size.height);
           add({ ...subject, code: outside ? 'outside' : bleed ? 'bleed' : 'overflow',
             severity: outside ? 'error' : bleed ? 'info' : 'warning', bounds: box, excess,
-            visibleRatio: fullArea >= 1 ? Math.min(1, visibleArea / fullArea) : undefined });
+            ...optionalField('visibleRatio', fullArea >= 1 ? Math.min(1, visibleArea / fullArea) : undefined) });
         }
         if (shape.text?.trim() && shape.decorative !== true && visibleArea >= 1) {
           texts.push({ subject, layer, box: visible===points ? box : envelope(visible), polygon: visible, area: visibleArea });

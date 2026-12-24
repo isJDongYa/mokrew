@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { pptxDictionary } from '../ast/dictionary.js';
 import { inspectPptxThumbnails } from './thumbnails.js';
 import { customXmlSchemaInput, inspectPptxDataStores } from './customXmlSchema.js';
@@ -101,7 +101,7 @@ function selectedParts(entries: Entries, model: PackageModel, target?: string) {
   const parts: Part[] = [];
   for (const path of entries.keys()) {
     if (target && path !== target) continue;
-    parts.push({ path, contentType: ooxmlContentTypeForPart(model.contentTypes, path) });
+    parts.push({ path, ...optionalField('contentType', ooxmlContentTypeForPart(model.contentTypes, path)) });
   }
   return parts;
 }
@@ -191,7 +191,7 @@ export async function pptxSchemaReport(entries: Entries, model: PackageModel, fa
     const previous = selected.filter(part => changed.has(part.path));
     validateVmlDrawings(original, selected, before, family, remember, iso2026, signal);
     validateOoxmlSchema(customXmlSchemaInput(original,previous,family).entries, previous, family, signal, {
-      iso2026, onIssue: remember, validateLexical: validatePptxLexical,
+      ...optionalField('iso2026', iso2026), onIssue: remember, validateLexical: validatePptxLexical,
       validateProjection: checks(before).validateProjection,
       onSkip(path) { skippedProperty(before,path,remember); },
     });
@@ -215,11 +215,11 @@ export async function pptxSchemaReport(entries: Entries, model: PackageModel, fa
   const omitted = new Map<string, Omitted>();
   const schemas: Record<string, string> = pptxDictionary();
   const metadata = customXmlSchemaInput(entries,parts,family);
-  const xml = validateOoxmlSchema(metadata.entries, parts, family, signal, { iso2026, onIssue, validateLexical: validatePptxLexical,
+  const xml = validateOoxmlSchema(metadata.entries, parts, family, signal, { ...optionalField('iso2026', iso2026), onIssue, validateLexical: validatePptxLexical,
     validateProjection: current.validateProjection,
     onSchema(path, schema) { schemas[path] = schema; },
     onSkip(path, namespace) {
-      omitted.set(path, { path, reason: 'no-schema', namespace });
+      omitted.set(path, { path, reason: 'no-schema', ...optionalField('namespace', namespace) });
       skippedProperty(model,path,onIssue);
     },
   });
@@ -230,7 +230,7 @@ export async function pptxSchemaReport(entries: Entries, model: PackageModel, fa
   const relationParts = new Set(relationships.checked);
   for (const { path, contentType } of parts) {
     if (relationParts.has(path)) omitted.set(path, { path, reason: 'relationship-targets-only' });
-    else if (isVmlDrawing({path,contentType})) checked.push(path);
+    else if (isVmlDrawing({path,...optionalField('contentType', contentType)})) checked.push(path);
     else if (!contentType?.endsWith('+xml') && !contentType?.endsWith('/xml')) omitted.set(path, { path, reason: 'non-xml' });
     else if (!omitted.has(path)) checked.push(path);
   }

@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing } from '../presentationTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlDocument, OoxmlPackageRelationship } from '@mokrew/document/opc/ooxml/index';
 import { pptxDiagramComposites, pptxDiagramLayoutId } from '@mokrew/pptx-shared/pptx-diagram-layouts';
@@ -32,8 +33,8 @@ export function modelRecords(part: OoxmlXmlElement | undefined) {
   return elementChildren(firstChild(part, 'ptLst'), 'pt').map(point => {
     const properties = firstChild(point, 'prSet');
     return {
-      id: attribute(point, 'modelId'), type: attribute(point, 'type') ?? 'node',
-      association: attribute(properties, 'presAssocID'), presentationName: attribute(properties, 'presName'),
+      ...optionalField('id', attribute(point, 'modelId')), type: attribute(point, 'type') ?? 'node',
+      ...optionalField('association', attribute(properties, 'presAssocID')), ...optionalField('presentationName', attribute(properties, 'presName')),
       ...(properties ? {
         placeholder: ['1', 'true'].includes(attribute(properties, 'phldr') ?? ''),
         coherent3DOff: ['1', 'true'].includes(attribute(properties, 'coherent3DOff') ?? ''),
@@ -51,8 +52,8 @@ export function textShapes(records: ReturnType<typeof modelRecords>, drawing: Oo
 
 function modelConnections(part: OoxmlXmlElement) {
   return elementChildren(firstChild(part, 'cxnLst'), 'cxn').map(link => Object.freeze({
-    id: attribute(link, 'modelId'), type: attribute(link, 'type') ?? 'parOf',
-    sourceId: attribute(link, 'srcId'), destinationId: attribute(link, 'destId'),
+    ...optionalField('id', attribute(link, 'modelId')), type: attribute(link, 'type') ?? 'parOf',
+    ...optionalField('sourceId', attribute(link, 'srcId')), ...optionalField('destinationId', attribute(link, 'destId')),
     sourceOrder: Number(attribute(link, 'srcOrd') ?? 0), destinationOrder: Number(attribute(link, 'destOrd') ?? 0),
   }));
 }

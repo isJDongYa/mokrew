@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { readChartSourceExtensions } from './chartLabelExtensions.js';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { PptxChartCache, PptxChartPoint, PptxChartSeriesSources, PptxChartSource } from '../ast/chartSources.js';
@@ -51,7 +52,7 @@ function readSource(owner: ChartNode | undefined): PptxChartSource | undefined {
   const cache = kind === cacheKind ? source : child(source, cacheKind);
   const formatCode = child(cache, 'formatCode');
   const parsed: PptxChartCache | undefined = cache && Object.freeze({
-    kind: cacheKind, count: unsigned(getOoxmlAttribute(child(cache, 'ptCount'), '', 'val')),
+    kind: cacheKind, ...optionalField('count', unsigned(getOoxmlAttribute(child(cache, 'ptCount'), '', 'val'))),
     ...(formatCode ? { formatCode: text(formatCode) } : {}),
     levels: Object.freeze((cacheKind === 'multiLvlStrCache' ? nodes(cache, 'lvl') : [cache]).map(points)),
   });

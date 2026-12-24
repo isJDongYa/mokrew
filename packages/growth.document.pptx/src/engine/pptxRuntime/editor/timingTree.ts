@@ -1,3 +1,4 @@
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationDrawing, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlXmlAttribute, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { pptxNumericLabel,pptxNumberProperty } from '@mokrew/pptx-shared/pptx-timeline';
@@ -54,13 +55,13 @@ export function applyPptxTimingTreeEdit(context: AnimationContext, command: Pres
       ...(definition.effect === 'path' ? { motionPath: 'M 0 0 L 0.25 0 E' } : {}),
       ...command,
     }, preset);
-    const addedId = addNativeAnimation(context, {
+    const addedId = addNativeAnimation(context, omitUndefined({
       shapeId, delayMs, durationMs, trigger, mediaBookmarkTrigger,
       triggerShapeId, effectSettings,
       animationId: command.animationId,
       behaviorTimeNodeId: command.behaviorTimeNodeId,
       ...definition,
-    });
+    }));
     if (command.position !== undefined) moveAnimation(context, { kind: 'presentation.moveAnimation',
       animationId: addedId,
       position: command.position,

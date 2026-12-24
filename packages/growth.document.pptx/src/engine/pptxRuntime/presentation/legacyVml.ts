@@ -1,3 +1,4 @@
+import { optionalField, omitUndefined } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlPackageRelationship, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
@@ -117,9 +118,9 @@ function readShapes(node: OoxmlXmlElement | undefined, context: LegacyContext, r
     const imagePart = embeddedAsset(context, relations, relationshipId(image) ?? attr(image, office, 'relid'));
     const rotation = Number(style.get('rotation') ?? 0);
     return [Object.freeze({
-      shapeId, kind, bounds, ...(clips.length ? { clips: Object.freeze(clips) } : {}), hidden: ['hidden', 'collapse'].includes(style.get('visibility') ?? '') || style.get('display') === 'none',
-      rotation: Number.isFinite(rotation) ? rotation : 0, title: attribute(element, 'alt') ?? attr(image, office, 'title'),
-      image: imagePart, originalStyle: attribute(element, 'style'),
+      ...optionalField('shapeId', shapeId), kind, ...optionalField('bounds', bounds), ...(clips.length ? { clips: Object.freeze(clips) } : {}), hidden: ['hidden', 'collapse'].includes(style.get('visibility') ?? '') || style.get('display') === 'none',
+      rotation: Number.isFinite(rotation) ? rotation : 0, ...optionalField('title', attribute(element, 'alt') ?? attr(image, office, 'title')),
+      ...optionalField('image', imagePart), ...optionalField('originalStyle', attribute(element, 'style')),
     })];
   });
 }
@@ -195,8 +196,8 @@ export function readLegacyPptx(context: LegacyContext, commonSlide: OoxmlXmlElem
       naturalSize: shape.image.naturalSize, mimeType: shape.image.mime,
     } : undefined;
     if (!shape?.hidden && projected) {
-      preview.push(Object.freeze({ ...projected, id: 'legacy:' + index, name: title,
-        description: title || shape?.title, legacyVml: true, ...(shape?.clips ? { legacyVmlClips: shape.clips } : {}) }));
+      preview.push(Object.freeze(omitUndefined({ ...projected, id: 'legacy:' + index, name: title,
+        description: title || shape?.title, legacyVml: true as const, ...(shape?.clips ? { legacyVmlClips: shape.clips } : {}) })));
     }
     return Object.freeze({
       name: title, shapeId, relationshipId: id, showAsIcon: ['1', 'true'].includes(attribute(node, 'showAsIcon') ?? ''),
@@ -210,10 +211,10 @@ export function readLegacyPptx(context: LegacyContext, commonSlide: OoxmlXmlElem
     const shape = reference?.shape;
     if (renderedControls.has(key) || renderedReferences.has(key) || !shape?.image?.resourceId || !shape.bounds || shape.hidden) continue;
     renderedReferences.add(key);
-    preview.push(Object.freeze({ type: 'image', id: 'legacy:drawing:' + key, name: name || shape.title,
+    preview.push(Object.freeze(omitUndefined({ type: 'image', id: 'legacy:drawing:' + key, name: name || shape.title,
       description: name || shape.title, bounds: shape.bounds, rotation: shape.rotation, resourceId: shape.image.resourceId,
-      naturalSize: shape.image.naturalSize, mimeType: shape.image.mime, legacyVml: true,
-      ...(shape.clips ? { legacyVmlClips: shape.clips } : {}) }));
+      naturalSize: shape.image.naturalSize, mimeType: shape.image.mime, legacyVml: true as const,
+      ...(shape.clips ? { legacyVmlClips: shape.clips } : {}) })));
   }
   return !drawings.length && !controls.length && !references.length ? undefined : Object.freeze({
     drawings: Object.freeze(drawings), controls: Object.freeze(controls), references: Object.freeze(references), preview: Object.freeze(preview),

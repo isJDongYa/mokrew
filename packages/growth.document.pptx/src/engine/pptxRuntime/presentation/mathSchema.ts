@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { OoxmlElementSource, OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE as ns, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -8,7 +9,7 @@ import {
 import { standalone } from './schemaMarkup.js';
 
 type Element = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
-type Branch = { selected: number | string | null; choices: { requires: { namespace?: string }[] }[] };
+type Branch = { selected: number | string | null; choices: { requires: { namespace: string | undefined }[] }[] };
 type MathHost = {
   part: string; xpath: string; host: 'paragraph' | 'properties' | 'unsupported';
   fallback: 'sp' | 'graphicFrame' | 'missing' | 'unprotected' | 'not-required';
@@ -151,7 +152,7 @@ export function mathSchemaChecks(family: OoxmlSchemaFamily, iso2026?: Uint8Array
     }
     walk(root,'/'+root.name.qualifiedName);
     if (fragments.size) validateOoxmlSchema(fragments,[...fragments.keys()].map(path=>({path,contentType:'application/xml'})),
-      family,signal,{iso2026,onIssue(issue) {
+      family,signal,{...optionalField('iso2026', iso2026),onIssue(issue) {
         const owner = owners.get(issue.part);
         if (!owner) throw new Error('PPTX math schema issue has no owner');
         const suffix = issue.xpath?.replace(/^\/[^/]+/u,'') ?? '';

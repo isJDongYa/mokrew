@@ -1,3 +1,4 @@
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import { pptxSlideLabel } from './slideLabel.js';
 import { textBoundaries } from './textBoundaries.js';
 import { pptxLiteralPattern } from '../presentation/search.js';
@@ -71,7 +72,7 @@ export function* pptxSearchMatches(presentation: { slides: readonly Slide[] }, q
         const { value:_value, ...segment } = source;
         const nodeId = !slide.id || segment.inherited ? undefined : segment.shape
           ? 'pptx:shape:' + slide.id + ':' + segment.shape : 'pptx:slide:' + slide.id;
-        yield { ...segment, slideId: slide.id, nodeId, page: index + 1, slide: pptxSlideLabel(slide, index) ?? '', offset, length, excerpt };
+        yield omitUndefined({ ...segment, slideId: slide.id, nodeId, page: index + 1, slide: pptxSlideLabel(slide, index) ?? '', offset, length, excerpt });
       }
     }
   }

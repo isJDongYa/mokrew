@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -138,7 +139,7 @@ export function processPptxMarkup(document: Parameters<typeof processMarkupCompa
       ? 'unavailable-markup-namespace' : 'invalid-markup';
     throw pptxParseFailure(code, cause, {
       partPath,
-      ...(visited && locations?.has(visited) ? { characterStart: locations.get(visited)?.start } : {}),
+      ...(visited && locations?.has(visited) ? { ...optionalField('characterStart', locations.get(visited)?.start) } : {}),
     });
   }
 }

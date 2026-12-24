@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { finishSteps } from '../workSteps.js';
 import { staticModelPreview } from '../ast/model3d.js';
 import { effectLayer } from './effectLayer.js';
@@ -124,7 +124,7 @@ export function* renderPageSteps(source: Source, slide: PresentationSlide, optio
   const visualExtents:(Target & {polygon:Point[]})[]=[];
   const models = new Map(slide.models3d?.map(model=>[model.drawingId, model]));
   const resources = new Map<string, string>();
-  const page = { fitProfile: options.fitProfile, frame:pageFrame, typefaces: pageFonts(source, resources), ...size, sx: width / size.width, sy: height / size.height, theme: slide.theme ?? {}, remaining: 100_000 };
+  const page = { ...optionalField('fitProfile', options.fitProfile), frame:pageFrame, typefaces: pageFonts(source, resources), ...size, sx: width / size.width, sy: height / size.height, theme: slide.theme ?? {}, remaining: 100_000 };
   const charts: ChartFrame[] = [];
   const diagramFonts = new Set<string>();
   const boxes: TextBox[] = [], surfaces: Surface[] = [], tables: TableLayout[] = [];
@@ -134,7 +134,7 @@ export function* renderPageSteps(source: Source, slide: PresentationSlide, optio
   const images = new Map<string, ReturnType<typeof decodePptxStaticPicture>>();
   let pixelsRemaining = PPTX_PICTURE_MAXIMUM_PIXELS, commandsRemaining = 250_000;
   function problem(target: Target | undefined, reason: string, resourceId?: string, relationshipId?: string) {
-    failures.push({ ...target, slideId: slide.id, reason, resourceId, relationshipId });
+    failures.push({ ...target, slideId: slide.id, reason, ...optionalField('resourceId', resourceId), ...optionalField('relationshipId', relationshipId) });
     limitations.add(reason + ':' + (resourceId ?? target?.shapeId ?? 'background'));
   }
   // A missing or undecodable visual is an explicit static placeholder.
@@ -228,7 +228,7 @@ export function* renderPageSteps(source: Source, slide: PresentationSlide, optio
       ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip();
       ctx.translate(x,y);
       ctx.globalAlpha=opacity(fill);
-      picture(fill.resourceId,{left:crop.l,top:crop.t,right:crop.r,bottom:crop.b},width,height,target);
+      picture(fill.resourceId,omitUndefined({left: crop.l,top: crop.t,right: crop.r,bottom: crop.b}),width,height,target);
       ctx.restore();
       return true;
     }
@@ -305,7 +305,7 @@ export function* renderPageSteps(source: Source, slide: PresentationSlide, optio
       ],
     } : undefined;
     tables.push({ ...address, strategy, requiresReview: manual || outside || strategy === 'manual', heights, proposedHeights: next,
-      currentBounds: { ...shape.bounds }, proposedBounds: bounds, outside, constraints, command });
+      currentBounds: { ...shape.bounds }, proposedBounds: bounds, outside, constraints, ...optionalField('command', command) });
     style.visitEdges((position, line) => {
       if (!line || line.kind === 'none' || line.width === 0) return;
       const color = paint(ctx, line.fill ?? line, w, h);
@@ -336,7 +336,7 @@ export function* renderPageSteps(source: Source, slide: PresentationSlide, optio
       const { x, y, width: w, height: h } = shape.bounds;
       if (![x, y, w, h].every(Number.isFinite)) { limitations.add('invalid-frame:' + shape.id); continue }
       const target = diagramOwner ?? { shapeId: shape.id, groupPath, layer, inherited };
-      const drawing = {bounds:shape.bounds,rotation:shape.rotation,flipHorizontal:shape.flipHorizontal,flipVertical:shape.flipVertical};
+      const drawing = {bounds:shape.bounds,...optionalField('rotation', shape.rotation),...optionalField('flipHorizontal', shape.flipHorizontal),...optionalField('flipVertical', shape.flipVertical)};
       page.frame = shapeDrawingFrame(parent,drawing);
       ctx.save();
       ctx.translate(x + w / 2, y + h / 2);
@@ -522,7 +522,7 @@ export function* renderPageSteps(source: Source, slide: PresentationSlide, optio
   // A flattened preview may omit an authored effect. Bind each such note
   // to a clamped pixel rectangle, including the painted effect footprint.
   const appearanceCrops: { shapeId: string; inherited: boolean; groupPath: string[]; reason: string; coverage: string;
-    pixels: { x: number; y: number; width: number; height: number } | undefined }[] = [];
+    pixels?: { x: number; y: number; width: number; height: number } }[] = [];
   const extents = new Map(visualExtents.map(item => [item.layer,item.polygon]));
   for (const drawing of surfaces) {
     for (const reason of ['effects','fill','text-warp','text-3d','drawing-3d','ink','reflection-transform']) {
@@ -540,7 +540,7 @@ export function* renderPageSteps(source: Source, slide: PresentationSlide, optio
       };
       appearanceCrops.push({ shapeId:drawing.shapeId, inherited:drawing.inherited,
         groupPath:drawing.groupPath, reason, coverage:reason==='reflection-transform' ? 'approximate' : 'not-rendered',
-        pixels:right>left && bottom>top && crop.width && crop.height ? crop : undefined });
+        ...optionalField('pixels', right>left && bottom>top && crop.width && crop.height ? crop : undefined) });
     }
   }
   const metadata = { slideId: slide.id, layoutHash:hash(JSON.stringify(description)),

@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, isList } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { cropDrawingFrame, localDrawingBounds, validatedDrawingCrop } from './drawingFrame.js';
 import { normalizePictureFillPlacement } from '../ast/pictureFills.js';
@@ -37,13 +37,13 @@ export function editPptxAstImageProperties(ast: PresentationSnapshot, command: P
     if (command.tile !== undefined && (!command.tile || typeof command.tile!=='object' || isList(command.tile))) {
       throw new TypeError('PPTX tile settings must be an object');
     }
-    const before = {fillMode:image.fillMode,tile:image.tile};
+    const before = omitUndefined({ fillMode: image.fillMode, tile: image.tile });
     if (command.fillMode === image.fillMode && command.tile === undefined) return noChange(ast);
     const placement=normalizePictureFillPlacement({mode:command.fillMode,tile:{...image.tile,...command.tile}});
     const after={fillMode:placement.mode,tile:placement.mode === 'tile' ? placement.tile : undefined};
     if (JSON.stringify(before)===JSON.stringify(after)) return noChange(ast);
     return updateImage(ast,slide,slideIndex,image,'fillMode',after,
-      {property:'fillMode',before,after},
+      {property:'fillMode',before,after:omitUndefined(after)},
       {kind:command.kind,slideId:slide.id,shapeId:image.id,...before});
   }
   const property='crop';
@@ -72,10 +72,11 @@ type PictureValue = PresentationDrawing['pictureEffects' | 'crop'] |
   Pick<PresentationDrawing, 'fillMode'|'tile'>;
 
 function updateImage(ast: PresentationSnapshot, slide: PresentationSlide, slideIndex: number, image: PresentationDrawing, dirtyField: string,
-  values: Partial<PresentationDrawing>, change: {property:string; before:PictureValue; after:PictureValue} | undefined,
+  values: Partial<Pick<PresentationDrawing, 'crop' | 'bounds' | 'transformExplicit'>> | { fillMode: string; tile: PresentationDrawing['tile'] } |
+    (ReturnType<typeof projectPptxPictureEffectMarkup> & Pick<PresentationDrawing, 'pictureEffectMarkup'>), change: {property:string; before:PictureValue; after:PictureValue} | undefined,
   inverse: PresentationEdit, frame?: PresentationDrawing['bounds']) {
   const nodeId = `pptx:shape:${slide.id}:${image.id}`;
-  const apply = (element: PresentationDrawing) => Object.freeze({ ...element, ...values, ...(element.meta ? { meta: dirtyNodeMeta(element.meta) } : {}) });
+  const apply = (element: PresentationDrawing) => Object.freeze(omitUndefined({ ...element, ...values, ...(element.meta ? { meta: dirtyNodeMeta(element.meta) } : {}) }));
   const elements = updateElement(slide.elements, image.id, apply);
   const directElements = slide.directElements && updateElement(slide.directElements, image.id, apply);
   const slides = [...ast.presentation.slides];

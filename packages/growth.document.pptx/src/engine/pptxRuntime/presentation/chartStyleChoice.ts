@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE as ns, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -10,7 +10,7 @@ const chart2010 = 'http://schemas.microsoft.com/office/drawing/2007/8/2/chart';
 // independent support requirements and must still reach their fallbacks.
 const supported = new Set<string>([...SUPPORTED_PPTX_NAMESPACES, chart2010]);
 type Xml = OoxmlXmlElement;
-type Selection = { selected: number | 'fallback' | null; choices: { requires: { namespace?: string }[] }[] };
+type Selection = { selected: number | 'fallback' | null; choices: { requires: { namespace: string | undefined }[] }[] };
 type Choice = { alternateStyle: PptxAlternateChartStyle; style?: number; pair?: { primary: Xml; fallback: Xml } };
 const elements = (node: Xml): Xml[] => childOoxmlElements(node, undefined, undefined);
 const named = (node: Xml, uri: string, name: string) => node.name.namespaceUri === uri && node.name.localName === name;
@@ -63,6 +63,6 @@ export function pptxChartStyleChoice(root: Xml): Choice | undefined {
   } as const);
   // Retain a malformed or unrecognized alternative verbatim. A divergent
   // pair with both values valid can be repaired by an explicit style edit.
-  return { alternateStyle, style: validExtension ? modern - 100 : validFallback ? legacy : undefined,
+  return { alternateStyle, ...optionalField('style', validExtension ? modern - 100 : validFallback ? legacy : undefined),
     ...(primary && fallback && validExtension && validFallback ? { pair: { primary, fallback } } : {}) };
 }

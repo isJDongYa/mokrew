@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PptxAuxiliaryPaperEdit, PptxPaperBounds, PptxPaperSize } from '../ast/auxiliaryPaper.js';
 import { scalePaperCoordinate } from '../ast/auxiliaryPaper.js';
 import { projectPptxNotesDrawing } from '../presentation/presentationModel.js';
@@ -66,7 +67,7 @@ export function editPptxAuxiliaryPaper<T extends PaperDeck>(deck: T, command: Pa
     || bounds.width !== oldBounds.width || bounds.height !== oldBounds.height) ? bounds : undefined;
   if (!newType && !newBounds) return undefined;
   const edit: PptxAuxiliaryPaperEdit = Object.freeze({
-    kind: 'placeholder', partPath: master.partPath, shapeId, type: newType, bounds: newBounds,
+    kind: 'placeholder', partPath: master.partPath, shapeId, ...optionalField('type', newType), ...optionalField('bounds', newBounds),
   });
   const elements = replacePlaceholder(master.elements, shapeId, {
     ...shape,

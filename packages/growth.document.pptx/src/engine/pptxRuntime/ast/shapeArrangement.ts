@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { pptxAspectRatioMatches } from '../presentation/aspectRatio.js';
@@ -39,7 +39,7 @@ export function arrangePptxAstShapes(ast: PresentationSnapshot, command: Present
 
   const changedIds = new Set(changed.map(({ id }) => id));
   const elements = Object.freeze(slide.elements.map(shape => changedIds.has(shape.id)
-    ? Object.freeze({ ...shape, ...transforms.get(shape.id), transformExplicit: true, meta: shape.meta && dirtyNodeMeta(shape.meta) })
+    ? Object.freeze({ ...shape, ...transforms.get(shape.id), transformExplicit: true, ...optionalField('meta', shape.meta && dirtyNodeMeta(shape.meta)) })
     : shape));
   const slides = [...ast.presentation.slides];
   const directElements = slide.directElements && Object.freeze(slide.directElements.map((shape) =>
@@ -208,18 +208,18 @@ function transform(shape: PresentationDrawing, patch: Partial<PresentationDrawin
   const bounds = Object.freeze({ ...shape.bounds, ...patch });
   return Object.freeze({
     bounds: Object.freeze({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }),
-    rotation: patch.rotation ?? shape.rotation,
-    flipHorizontal: shape.flipHorizontal,
-    flipVertical: shape.flipVertical,
+    ...optionalField('rotation', patch.rotation ?? shape.rotation),
+    ...optionalField('flipHorizontal', shape.flipHorizontal),
+    ...optionalField('flipVertical', shape.flipVertical),
   });
 }
 
 function shapeTransform(shape: PresentationDrawing) {
   return Object.freeze({
     bounds: shape.bounds,
-    rotation: shape.rotation,
-    flipHorizontal: shape.flipHorizontal,
-    flipVertical: shape.flipVertical,
+    ...optionalField('rotation', shape.rotation),
+    ...optionalField('flipHorizontal', shape.flipHorizontal),
+    ...optionalField('flipVertical', shape.flipVertical),
   });
 }
 
