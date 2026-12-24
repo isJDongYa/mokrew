@@ -51,7 +51,6 @@ const transfer=shape<Transfer>({
   cells:list(transferCell),validations:optional(list(transferValidation)),
 });
 
-
 const maximumCells = 500;
 const reference = (row:number,column:number) => sheetColumn(column)+row;
 const rectangleRef = ({start,end}:Rectangle) => {
@@ -210,12 +209,12 @@ export function readForeignClipboardSource(ast: Workbook, request: DocumentField
     if (override) style.numberFormat = override.format.source;
     const {temporal,displayValue} = xlsxCellDisplayPresentation(content,typeof style.numberFormat==='string'?style.numberFormat:'General',ast.workbook.properties.dateSystem);
     const date = temporal && 'value' in temporal && (temporal.kind==='calendar' || temporal.kind==='excel1900LeapDay')
-      ? temporal.value : undefined;
+      ? ('year' in temporal.value ? temporal.value : undefined) : undefined;
     const display = typeof displayValue==='string' ? displayValue : undefined;
     cells.push({row,column,content,style,...(tableStyle?{tableStyle}:{}),...(unavailable ? {unavailable}:{}),
       ...(sourceCell?.formula?.kind==='normal' && sourceCell.formula.text ? {formula:sourceCell.formula.text} :
         sourceCell?.formula && request.includeFormulaKind===true ? {formulaKind:sourceCell.formula.kind} : {}),
-      ...(date?{date}:{}),...(display?{display}:{})} as TransferCell);
+      ...(date?{date}:{}),...(display?{display}:{})});
   }
   const validations = sheet.dataValidations?.filter(rule=>rule.ranges.some(ref=>intersection(range,parseXlsxCellRangeReference(ref))))
     .map(({id:_id,uid:_uid,index:_index,...rule})=>rule);

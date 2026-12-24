@@ -2510,6 +2510,7 @@ export interface XlsxSetIgnoredErrorsEdit {
 }
 
 export interface XlsxIgnoredErrorEdit extends Partial<Readonly<Record<XlsxIgnoredErrorBooleanField, boolean>>> {
+  readonly misleadingFormat?: boolean;
   readonly ranges: readonly string[];
 }
 

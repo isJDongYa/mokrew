@@ -6,7 +6,7 @@ import {childOoxmlElements, getOoxmlAttribute} from '@mokrew/document/opc/ooxml/
 import {ooxmlContentTypeForPart} from '@mokrew/document/opc/ooxml/packageModel';
 import {parseXlsxObjectAnchor, xlsxObjectFlag} from './objectAnchor.js';
 
-type Element = {name:{namespaceUri:string;localName:string};children:{kind:string;value?:string}[]};
+type Element = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 type Context = {worksheetPart:string;stableSheetId:string;spreadsheetNamespace:string;
     relationshipAttributeNamespace:string;documentRelationshipNamespace:string};
 type Drawing = {kind:string;numericId:number;name?:string;resourcePartPath?:string;
@@ -79,11 +79,12 @@ export function bindXlsxWorksheetAttachments<T extends Drawing>(entries:Entries,
                 // Normalize only the read projection, retaining the original tree.
                 const host = childOoxmlElements(objectPr,ns,'anchor')[0];
                 const legacy:Element[] = host ? childOoxmlElements(host,ns,undefined) : [];
-                if (legacy.length===2 && legacy[0]?.name.localName==='from' && legacy[1]?.name.localName==='to') {
+                if (host && legacy.length===2 && legacy[0]?.name.localName==='from' && legacy[1]?.name.localName==='to') {
                     const namespaceUri = ns===OOXML_NAMESPACE.strictSpreadsheetml ?
                         OOXML_NAMESPACE.strictSpreadsheetDrawing : OOXML_NAMESPACE.spreadsheetDrawing;
                     const markers = legacy.map(n=>({...n,name:{...n.name,namespaceUri}}));
-                    anchor = parseXlsxObjectAnchor({...objectPr,children:[{...host,children:markers} as typeof host & {kind:string;children:Element[]}]});
+                    const compatible = {...objectPr,children:[{...host,children:markers}]};
+                    anchor = parseXlsxObjectAnchor(compatible);
                     problem('XLSX_OLE_DECLARATION','对象锚点起止标记使用工作表命名空间，已按兼容布局读取。');
                 } else anchor = parseXlsxObjectAnchor(objectPr);
             }

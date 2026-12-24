@@ -155,8 +155,9 @@ function parsePasswordVerifier(element: OoxmlXmlElement | undefined, prefix: '' 
         throw new Error(`XLSX ${prefix || 'sharing'} modern password verifier is incomplete`);
     }
     const spinCount = optionalUnsignedInteger(element, attributeName('spinCount'));
+    if (spinCount === undefined) throw new Error('Missing XLSX password spinCount');
     const verifier = { kind: 'modern' as const, algorithm, hash:hash.replace(/[\t\n\r ]/gu,''), salt:salt.replace(/[\t\n\r ]/gu,''), spinCount };
-    validateXlsxPasswordVerifier(verifier as XlsxPasswordVerifier | undefined, `${prefix || 'sharing'} password verifier`);
+    validateXlsxPasswordVerifier(verifier, `${prefix || 'sharing'} password verifier`);
     return Object.freeze(verifier);
 }
 export type WorkbookSecurityEdit = {

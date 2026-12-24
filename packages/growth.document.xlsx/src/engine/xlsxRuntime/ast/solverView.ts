@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
@@ -78,8 +79,10 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
   const groups: ConstraintGroup[] = [];
   let total = 0;
   for (const item of authored) {
-    const {left,op,right} = (item ?? {}) as {left?:unknown;op:Relation;right?:unknown};
-    if (!relations.has(op)) throw new Error('Select a valid constraint relation');
+    if (!isObject(item)) throw new Error('Select a valid constraint relation');
+    const {left,right} = item;
+    const op = [...relations].find(value=>value===item.op);
+    if (!op) throw new Error('Select a valid constraint relation');
     const leftCells = refs(fieldText(left,'Constraint range'),current,500);
     total += leftCells.length;
     if (total > 500) throw new Error('Solver supports up to 500 individual constraint cells');

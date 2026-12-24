@@ -31,7 +31,7 @@ function validationTarget(sheet: XlsxWorksheetModel, edit: XlsxSetDataValidation
     }
     const moving = existing?.source === 'x14';
     for (const state of [edit.referenceState, existing?.referenceState]) {
-        if (state && ['edited', 'split', 'adjusted', 'adjust'].some(key => state[key as keyof typeof state]))
+        if (state && (['edited', 'split', 'adjusted', 'adjust'] as const).some(key => state[key]))
             throw new Error('XLSX quoted validation cannot discard extension reference flags');
     }
     if (edit.source === 'base' && !moving) return edit;
@@ -39,7 +39,7 @@ function validationTarget(sheet: XlsxWorksheetModel, edit: XlsxSetDataValidation
     let collection = edit.collection;
     if (moving || (edit.source === 'x14' && !existing)) {
         const requested = editedCollection(x14 ?? base, edit);
-        if (base && ['disablePrompts', 'xWindow', 'yWindow'].some(key => base[key as keyof typeof base] !== requested[key as keyof typeof requested]))
+        if (base && (['disablePrompts', 'xWindow', 'yWindow'] as const).some(key => base[key] !== requested[key]))
             throw new Error('XLSX quoted validation would change the prompt settings of other rules');
         // Pin the target's attribute presence as well as its values. The
         // compiler may see both containers again while replaying this edit.
@@ -238,8 +238,8 @@ function createValidationElement(root: OoxmlXmlElement, container: OoxmlXmlEleme
         if (formula2 !== undefined)
             element.children.push(x14FormulaElement(prefix, xmPrefix, 'formula2', formula2));
         const sqref = textElement(xmPrefix, 'sqref', XLSX_DATA_VALIDATION_XM_NAMESPACE, edit.ranges.join(' '));
-        for (const name of ['edited', 'split', 'adjusted', 'adjust']) {
-            if (edit.referenceState?.[name as keyof NonNullable<typeof edit.referenceState>] === true)
+        for (const name of ['edited', 'split', 'adjusted', 'adjust'] as const) {
+            if (edit.referenceState?.[name] === true)
                 setOoxmlAttribute(sqref, ooxmlName('', name, ''), '1');
         }
         element.children.push(sqref);

@@ -60,7 +60,7 @@ const read = (entries: OoxmlEntrySource,path: string) => readXlsxPartTree(entrie
 const outgoing = (model: OoxmlPackageModel,part: string) => model.relationshipSets.find(set=>set.sourcePart===part)?.relationships ?? [];
 
 // Form controls are passive local controls. Never resolve a macro callback.
-const kindFor=(props: OoxmlXmlElement)=>Object.keys(formTypes).find(key=>formTypes[key as keyof typeof formTypes]===attr(props,'objectType'));
+const kindFor=(props: OoxmlXmlElement)=>Object.entries(formTypes).find(([,type])=>type===attr(props,'objectType'))?.[0];
 const choices=(type: string | undefined)=>type==='list'||type==='combo';
 const numericControl=(type: string | undefined)=>type==='scroll'||type==='spin';
 // The list or numeric selector owns its display. Its accessible name lives on the
@@ -291,7 +291,7 @@ function formShapeType(root: OoxmlXmlElement,vp: string) {
 // Retain unknown attributes, comments, extension nodes and foreign types.
 function containsVmlData(root: OoxmlXmlElement) {
     if (root.attributes.some(a=>a.name.namespaceUri!==OOXML_NAMESPACE.xmlns)) return true;
-    const items=root.children.filter(node=>(node.kind!=='text'||node.value.trim())&&!isGeneratedIdMap(node as Parameters<typeof isGeneratedIdMap>[0]));
+    const items=root.children.filter(node=>(node.kind!=='text'||node.value.trim())&&(node.kind!=='element'||!isGeneratedIdMap(node)));
     return items.length>0 && (items.length!==1 || !isDeepStrictEqual(items[0],hostType('v','o')));
 }
 

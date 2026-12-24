@@ -403,7 +403,7 @@ function formatNumericSection(number: number, section: Section, separators: Sepa
 // Round the already limited display digits in decimal. Number.toFixed can
 // round a tie such as 1.005 down, and has a hard limit on the requested width.
 function roundedDigits(value: number, places: number) {
-    const [mantissa, exponent] = (value.toExponential().split('e')) as [string, string];
+    const [mantissa='', exponent] = value.toExponential().split('e');
     const digits = mantissa.replace('.', '');
     const keep = Number(exponent) + 1 + places;
     if (keep < 0) return '0';

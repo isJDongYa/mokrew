@@ -20,7 +20,7 @@ function unsigned(value:string|undefined,name:string) {
   return Number(value)||0;
 }
 
-function read(node:Element,items:Element[]) {
+function read(node:Element,items:Element[]):readonly Entry[] {
   const name=node.name.localName;
   const key=name===line?'subtotalLineItem':'subtotal';
   structure(node,[],[key],key);
@@ -35,7 +35,7 @@ function read(node:Element,items:Element[]) {
     const member=items[itemLocation];
     const itemKind=member&&attr(member,'t');
     return Object.freeze({subtotalType,itemLocation,...(itemKind&&{itemKind})});
-  })) as readonly Entry[];
+  }));
 }
 
 // [MS-XLSX] §§2.6.266, 268–271. CT_PivotAreaReference is also used

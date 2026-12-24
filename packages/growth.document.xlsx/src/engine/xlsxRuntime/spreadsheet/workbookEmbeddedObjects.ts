@@ -1,4 +1,3 @@
-import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import type { WorkbookEmbeddedImage, WorkbookEmbeddedObject, WorkbookPackageRelationship } from '@mokrew/contracts/spreadsheet-package';
 import { xlsxVmlVisibility } from './legacyDrawingValidation.js';
 import { contentDrawingNamespace } from './drawingContent.js';
@@ -12,9 +11,7 @@ type Entries = ReadonlyMap<string, Uint8Array>;
 type Relationship = WorkbookPackageRelationship;
 type Profile = { spreadsheetml: string; relationshipAttributes: string; documentRelationships: string; drawingml: string };
 type Layout = { workbook: string; sheets: readonly { name: string; partPath: string }[] };
-type Name = { localName: string; namespaceUri: string };
-type XmlNode = { kind: string; value?: string };
-type XmlElement = XmlNode & { kind: 'element'; name: Name; attributes: { name: Name; value: string }[]; children: XmlNode[] };
+import type { OoxmlXmlNode as XmlNode, OoxmlXmlElement as XmlElement } from '@mokrew/document/opc/ooxml/index';
 const activeXNamespace = 'http://schemas.microsoft.com/office/2006/activeX';
 const activeXRelationship = 'http://schemas.microsoft.com/office/2006/relationships/activeXControlBinary';
 const diagramNamespace = 'http://schemas.openxmlformats.org/drawingml/2006/diagram';
@@ -104,7 +101,7 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
       if (!client) continue;
       const objectType = attribute(client, 'ObjectType');
       if (!objectType) continue;
-      const shapeId: string | undefined = getXlsxVmlShapeId(shape as OoxmlXmlElement);
+      const shapeId: string | undefined = getXlsxVmlShapeId(shape);
       const serialId = shapeId?.replace(/^_x0000_s/u, '');
       const style = attribute(shape, 'style');
       const value = (name: string) => {

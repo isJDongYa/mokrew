@@ -195,8 +195,8 @@ export function validateXlsxSparklineGroup(value: {
         manualMax: value.manualMax ?? undefined,
         lineWeight: value.lineWeight ?? 0.75,
     });
-    for (const field of ['dateAxis', 'markers', 'high', 'low', 'first', 'last', 'negative', 'displayXAxis', 'displayHidden', 'rightToLeft']) {
-        if (value[field as keyof typeof value] !== undefined && typeof value[field as keyof typeof value] !== 'boolean')
+    for (const field of ['dateAxis', 'markers', 'high', 'low', 'first', 'last', 'negative', 'displayXAxis', 'displayHidden', 'rightToLeft'] as const) {
+        if (value[field] !== undefined && typeof value[field] !== 'boolean')
             throw new TypeError(`XLSX sparkline ${field} must be boolean`);
     }
     if (value.dateAxisFormula !== undefined && value.dateAxisFormula !== null)
@@ -253,8 +253,9 @@ function parseColor(element: OoxmlXmlElement): XlsxSparklineColor {
 function validateColor(color: XlsxSparklineColor): void {
     if (color.rgb !== undefined && !/^[0-9A-F]{8}$/iu.test(color.rgb))
         throw new Error(`XLSX sparkline RGB color is invalid: ${color.rgb}`);
-    for (const name of ['theme', 'indexed']) {
-        if (color[name as keyof typeof color] !== undefined && (!Number.isSafeInteger(color[name as keyof typeof color]) || (color[name as keyof typeof color] as number) < 0 || (color[name as keyof typeof color] as number) > 4_294_967_295)) {
+    for (const name of ['theme', 'indexed'] as const) {
+        const index = color[name];
+        if (index !== undefined && (!Number.isSafeInteger(index) || index < 0 || index > 4_294_967_295)) {
             throw new RangeError(`XLSX sparkline ${name} color is invalid`);
         }
     }
@@ -283,8 +284,8 @@ function parseReferenceState(element: OoxmlXmlElement): XlsxSparklineReferenceSt
     return state;
 }
 function validateReferenceState(value: Partial<XlsxSparklineReferenceState>): void {
-    for (const field of ['edited', 'split', 'adjusted', 'adjust']) {
-        if (value[field as keyof typeof value] !== undefined && typeof value[field as keyof typeof value] !== 'boolean')
+    for (const field of ['edited', 'split', 'adjusted', 'adjust'] as const) {
+        if (value[field] !== undefined && typeof value[field] !== 'boolean')
             throw new TypeError(`XLSX sparkline reference ${field} must be boolean`);
     }
     if (value.adjusted === true && value.adjust !== true)
@@ -297,9 +298,10 @@ function validateFormula(value: string, label: string): void {
 }
 function enumAttribute<Value extends string>(element: OoxmlXmlElement, name: string, values: readonly Value[], fallback: Value): Value {
     const raw = getOoxmlAttribute(element, undefined, name) ?? fallback;
-    if (!values.includes(raw as Value))
+    const match = values.find(value => value === raw);
+    if (match === undefined)
         throw new Error(`XLSX sparkline ${name} is invalid: ${raw}`);
-    return raw as Value;
+    return match;
 }
 function booleanAttribute(element: OoxmlXmlElement, name: string, fallback: boolean): boolean {
     const raw = getOoxmlAttribute(element, undefined, name);

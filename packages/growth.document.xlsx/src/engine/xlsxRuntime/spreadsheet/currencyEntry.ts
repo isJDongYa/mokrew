@@ -1,8 +1,6 @@
 import { itemAt } from '@mokrew/contracts/field-values';
 import { evaluateXlsxNumberFormat, parseXlsxNumberFormat, xlsxNumberFormatLocale } from './numberFormat.js';
 
-type FormatToken = { kind:string; value?:string; currency?:string };
-type CurrencySection = { index:number; kind:string; locale?:{localeId?:string}; tokens:readonly FormatToken[] };
 const codes=new Set(Intl.supportedValuesOf('currency'));
 
 function normalize(value:string): string {
@@ -49,7 +47,7 @@ function readAmount(input:string,currency:string,locale:string): number|undefine
 }
 
 export function parseXlsxCurrencyEntry(input:string,format:string,locale:string): number|undefined {
-  const model=parseXlsxNumberFormat(format) as { sections:readonly CurrencySection[] };
+  const model=parseXlsxNumberFormat(format);
   for(const section of model.sections.slice(0,3)) {
     if(section.kind!=='number'||section.tokens.some(token=>token.kind==='percent')) continue;
     const symbols=new Set<string>();

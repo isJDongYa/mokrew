@@ -57,7 +57,7 @@ export function xlsxCellControlLookup(entries:Input,workbook:string) {
       if(!mappings) {
         const part=source(entries,workbook)?.part;
         if(!part)return;
-        const body=inspectXlsxPartTree(entries,part).children.find((n:{kind:string})=>n.kind==='element') as XmlElement|undefined;
+        const body=inspectXlsxPartTree(entries,part).children.find(n => n.kind === 'element');
         if(!body)return;
         mappings=catalogue(body).mapped;
       }
@@ -86,13 +86,14 @@ function ensureCheckbox(entries:Entries,workbook:string,defaultChecked:boolean|n
     }]},xlsxPartDrafts(entries));
   }
   const document=readXlsxPartTree(entries,part);
-  const root:XmlElement=firstOoxmlElement(document,feature,'FeaturePropertyBags') as XmlElement;
-  if(!root) throw Error('单元格控件属性表无效。');
+  const root=firstOoxmlElement(document,feature,'FeaturePropertyBags');
+  if (!root) throw Error('单元格控件属性表无效。');
+  const prefix=root.name.prefix;
   const {bags,array,records,controls}=catalogue(root);
   const reusable=[...controls.values()].find(item=>item.defaultChecked===defaultChecked);
   if (reusable) return reusable.index;
   function node(local:string,fields:Record<string,string>={},children:XmlElement['children']=[]):XmlElement {
-    const child=element(root.name.prefix,local,feature,children);
+    const child=element(prefix,local,feature,children);
     for(const [name,value] of Object.entries(fields)) set(child,name,value);
     return child;
   }
@@ -127,9 +128,9 @@ function checkboxStyle(entries:Entries,base:number,index:number|undefined) {
   if(!rows[base]) throw Error('单元格样式不存在。');
   const xf:XmlElement=cloneOoxmlNode(rows[base]);
   const old=extensions(xf);
-  let list:XmlElement=firstOoxmlElement(xf,ns,'extLst') as XmlElement;
+  let list=firstOoxmlElement(xf,ns,'extLst');
   if(index===undefined) {
-    if(old.length!==1) throw Error('所选单元格没有可删除的复选框。');
+    if(!list||old.length!==1) throw Error('所选单元格没有可删除的复选框。');
     list.children.splice(list.children.indexOf(itemAt(old, 0)),1);
     if(!childOoxmlElements(list,undefined,undefined).length) xf.children.splice(xf.children.indexOf(list),1);
   } else {
@@ -145,7 +146,7 @@ function checkboxStyle(entries:Entries,base:number,index:number|undefined) {
     setOoxmlAttribute(ext,ooxmlName('xmlns','xfpb',OOXML_NAMESPACE.xmlns),feature);
     list.children.push(ext);
   }
-  const key=(row:XmlElement)=>serializeOoxmlXml({children:[row]} as Parameters<typeof serializeOoxmlXml>[0]);
+  const key=(row:XmlElement)=>serializeOoxmlXml({kind:'document',children:[row]});
   const wanted=key(xf);
   const existing=rows.findIndex(row=>key(row)===wanted);
   if(existing!==-1) return existing;

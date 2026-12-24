@@ -113,8 +113,8 @@ function buildCustomView(entries: Map<string, Uint8Array>, edit: XlsxCustomSheet
     if (edit.pane) {
         const pane = ooxmlElement(ooxmlName(context.prefix, 'pane', context.namespaceUri));
         for (const [name, value] of [['xSplit', edit.pane.xSplit], ['ySplit', edit.pane.ySplit],
-            ['topLeftCell', edit.pane.topLeftCell === undefined ? undefined : viewCell(edit.pane.topLeftCell)], ['activePane', edit.pane.activePane], ['state', edit.pane.state]]) {
-            setValue(pane, name as string, value);
+            ['topLeftCell', edit.pane.topLeftCell === undefined ? undefined : viewCell(edit.pane.topLeftCell)], ['activePane', edit.pane.activePane], ['state', edit.pane.state]] as const) {
+            setValue(pane, name, value);
         }
         element.children.push(pane);
     }

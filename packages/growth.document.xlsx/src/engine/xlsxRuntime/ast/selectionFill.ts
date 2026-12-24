@@ -1,3 +1,4 @@
+import { numbers } from '@mokrew/contracts/field-values';
 import { xlsxInlineText } from '../spreadsheet/richText.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
@@ -110,8 +111,8 @@ function downTo(rows: Rows, source: Range): Range {
 function sequence(seeds: (Cell | undefined)[]): ((index: number) => number | string) | undefined {
   if (seeds.some(cell => !cell || cell.formula || cell.formulaBarValue?.startsWith('='))) return;
   const raw = seeds.map(cell => cell?.textKind === 'number' ? Number(cell.rawValue) : cell?.rawValue);
-  if (raw.every(value => typeof value === 'number' && Number.isFinite(value))) {
-    const values = raw as number[];
+  if (numbers(raw)) {
+    const values = raw;
     const first = itemAt(values, 0);
     if (values.length === 1 && seeds[0]?.temporal?.kind === 'time') return;
     const step = values.length > 1 ? itemAt(values, 1)-first : 1;

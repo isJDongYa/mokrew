@@ -68,7 +68,7 @@ export function parseXlsxDynamicArrayMetadata(entries: OoxmlArchiveEntries, part
                 cellMetadataIndex,
                 metadataTypeIndex: typeIndex,
                 futureMetadataIndex,
-                sourceUri: (dynamic as typeof dynamic & { sourceUri: string }).sourceUri,
+                sourceUri: dynamic.sourceUri,
                 collapsed: dynamic.collapsed,
             }));
         }
@@ -196,7 +196,7 @@ function unexpectedDynamicContent(element: OoxmlXmlElement | undefined, attribut
         (name.namespaceUri || !attributes.includes(name.localName))) ||
         element.children.some(n => (n.kind === 'text' || n.kind === 'cdata') && n.value.trim());
 }
-function parseDynamicArrayRecord(block: OoxmlXmlElement, index: number, spreadsheetNamespace: string): Readonly<{ enabled: boolean; collapsed: boolean }> {
+function parseDynamicArrayRecord(block: OoxmlXmlElement, index: number, spreadsheetNamespace: string) {
     const lists = childOoxmlElements(block, spreadsheetNamespace, 'extLst');
     if (lists.length > 1) throw new Error('Duplicate XLSX XLDAPR extLst');
     const [extensionList] = lists;
@@ -236,7 +236,7 @@ export function needsXlsxDynamicUriEdit(metadata: XlsxDynamicArrayMetadataModel)
 
 // Limit changes to the specific XLDAPR blocks used by edited anchors. In
 // particular, leave extension payloads in foreign namespaces alone.
-export function writeXlsxDynamicArrayUris(entries: OoxmlArchiveEntries, namespace: string, records: XlsxDynamicArrayMetadataModel[]) {
+export function writeXlsxDynamicArrayUris(entries: Map<string, Uint8Array>, namespace: string, records: XlsxDynamicArrayMetadataModel[]) {
     if (!records.length) return;
     const path = itemAt(records, 0).partPath;
     if (!entries.has(path)) return; // a later edit removed the last array
@@ -259,7 +259,7 @@ export function writeXlsxDynamicArrayUris(entries: OoxmlArchiveEntries, namespac
             changed = true;
         }
     }
-    if (changed) writeXlsxPartTree(entries as Map<string, Uint8Array>, path, document);
+    if (changed) writeXlsxPartTree(entries, path, document);
 }
 
 function isDynamicOnlyMetadata(root: OoxmlXmlElement, namespaceUri: string): boolean {

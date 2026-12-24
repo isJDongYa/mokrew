@@ -38,8 +38,8 @@ export function auditXlsxWorkbook(entries: OoxmlArchiveEntries, options: {budget
         pivotTables: workbook.advancedData.pivotTables.length,
         queryTables: workbook.advancedData.queryTables.length,
     });
-    const budgets = Object.freeze(Object.entries(limits).map(([name, maximum]) => Object.freeze({
-        name, actual: statistics[name as keyof typeof statistics], maximum, status: statistics[name as keyof typeof statistics] <= maximum ? 'pass' : 'fail',
+    const budgets = Object.freeze(limits.map(({name, maximum}) => Object.freeze({
+        name, actual: statistics[name], maximum, status: statistics[name] <= maximum ? 'pass' : 'fail',
     })));
     const activeContent = workbook.extensions.activeContent ?? [];
     const externalData = workbook.externalReferences.length + workbook.connections.length
@@ -66,5 +66,13 @@ export function auditXlsxWorkbook(entries: OoxmlArchiveEntries, options: {budget
     });
 }
 
-function auditBudgets(overrides: Record<string, number> = {}) { return Object.freeze(Object.fromEntries(Object.entries(DEFAULT_AUDIT_BUDGETS).map(([name, fallback]) => { const value = overrides[name] ?? fallback; if (!Number.isSafeInteger(value) || value < 1) throw new RangeError(`XLSX audit budget ${name} must be a positive safe integer`); return [name, value]; }))); }
+function auditBudgets(overrides: Record<string, number> = {}) {
+    type Name = keyof typeof DEFAULT_AUDIT_BUDGETS;
+    const names = Object.keys(DEFAULT_AUDIT_BUDGETS).filter((name): name is Name => Object.hasOwn(DEFAULT_AUDIT_BUDGETS,name));
+    return names.map(name => {
+        const maximum = overrides[name] ?? DEFAULT_AUDIT_BUDGETS[name];
+        if (!Number.isSafeInteger(maximum) || maximum < 1) throw new RangeError(`XLSX audit budget ${name} must be a positive safe integer`);
+        return {name,maximum};
+    });
+}
 function finding(id: string, severity: string, count: number, message: string) { return Object.freeze({ id, severity, count, message }); }

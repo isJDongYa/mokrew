@@ -23,7 +23,7 @@ export function xmlRoot(entries:Archive,path:string,namespace:string,key:string,
   if(!root)throw new Error('expected '+key+' root');
   return root;
 }
-export function structure(e:Element,attrs:string[],keys:string[],repeat?:string) {
+export function structure(e:Element,attrs:readonly string[],keys:readonly string[],repeat?:string) {
   if(e.attributes.some(({name})=>name.namespaceUri!==ns.xmlns&&
       (name.namespaceUri||!attrs.includes(name.localName))))throw new Error('unexpected attribute on '+e.name.localName);
   if(text(e).trim())throw new Error('unexpected text in '+e.name.localName);

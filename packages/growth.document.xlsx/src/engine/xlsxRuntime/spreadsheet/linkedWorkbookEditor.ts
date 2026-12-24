@@ -18,9 +18,9 @@ import { applyXlsxUpdateTableEdit } from './tableEditor.js';
 type EntryMap = Map<string, Uint8Array>;
 type Link = { id: string; type: string; targetMode: 'Internal' | 'External'; target: string; resolvedTarget: string };
 type LinkSet = { sourcePart: string; relationships: readonly Link[] };
-type Name = { prefix: string; namespaceUri: string; localName: string; qualifiedName: string };
-type XmlText = { kind: 'text' | 'cdata'; value: string };
-type XmlElement = { kind: 'element'; name: Name; attributes: {name:Name;value:string}[]; children: (XmlElement | XmlText)[] };
+type XmlElement = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
+type XmlText = Extract<XmlElement['children'][number], { kind: 'text' | 'cdata' }>;
+
 type Cell = { reference: string; row: number; column: number; content?: import('./calculationTypes.js').CellContent };
 type Sheet = { id: string; name: string; partPath: string; cells: readonly Cell[]; opaqueSource?: boolean;
   tables?: readonly { id: string; partPath: string }[] };
@@ -34,11 +34,11 @@ const maxInitialValues = 20_000;
 
 const attr = (node: XmlElement|undefined,name: string,namespace = '') =>
   getOoxmlAttribute(node,namespace,name);
-const children = (node: XmlElement|undefined,namespace: string,name: string): XmlElement[] => node ? childOoxmlElements(node,namespace,name) as XmlElement[] : [];
+const children = (node: XmlElement|undefined,namespace: string,name: string): XmlElement[] => node ? childOoxmlElements(node,namespace,name) : [];
 const first = (node: XmlElement|undefined,namespace: string,name: string) => children(node,namespace,name)[0];
 const sameFile = (left: string,right: string) => resolve(left) === resolve(right);
 const make = (parent: XmlElement,localName: string): XmlElement =>
-  ooxmlElement(ooxmlName(parent.name.prefix,localName,parent.name.namespaceUri)) as XmlElement;
+  ooxmlElement(ooxmlName(parent.name.prefix,localName,parent.name.namespaceUri));
 const put = (node: XmlElement,name: string,value: string) => setOoxmlAttribute(node,ooxmlName('',name,''),value);
 const links = (sets: readonly LinkSet[],owner: string) => sets.find(set=>set.sourcePart===owner)?.relationships ?? [];
 
@@ -178,7 +178,7 @@ export function editLinkedWorkbook(entries: EntryMap, workbook: CurrentWorkbook,
   const {profile} = inspectXlsxPackage(entries,pkg);
   const ns = profile.spreadsheetml;
   const document = readXlsxPartTree(entries, part);
-  const root = firstOoxmlElement(document,ns,'externalLink') as XmlElement|undefined;
+  const root = firstOoxmlElement(document,ns,'externalLink');
   const book = first(root,ns,'externalBook');
   const id = attr(book,'id',profile.relationshipAttributes);
   const type = profile.documentRelationships+'/externalLinkPath';

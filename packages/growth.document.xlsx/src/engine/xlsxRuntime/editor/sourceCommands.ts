@@ -1,6 +1,6 @@
 import type { XlsxExternalReferenceModel, XlsxConnectionModel, XlsxPivotCacheModel, XlsxCustomWorkbookViewModel } from '../spreadsheet/spreadsheetTypes.js';
 import type { CalculationContext, SpreadsheetSnapshot, XlsxDefinedNameEdit } from '../spreadsheet/spreadsheetTypes.js';
-import type { OoxmlDraftEntries } from '@mokrew/document/opc/ooxml/index';
+
 import { prepareXlsxFormControl } from '../ast/formControlLinks.js';
 import { planXlsxPivotRevision } from '../ast/pivotRevision.js';
 import { layoutQueryOutput } from '../ast/queryOutput.js';
@@ -215,7 +215,7 @@ export function xlsxSourceEdit(command: import('./commands.js').SingleEdit, file
     property: 'style', apply: (entries: Map<string, Uint8Array>) => applyXlsxRangeStyleEdit(entries, command),
   };
   if(command.kind==='workbook.setFinal')return {
-    nodeId:'xlsx:workbook:document-properties',property:'final',apply:(entries: OoxmlDraftEntries)=>{
+    nodeId:'xlsx:workbook:document-properties',property:'final',apply:(entries: Map<string,Uint8Array>)=>{
       if(typeof command.final!=='boolean')throw new TypeError('定稿状态无效');
       // Resolve relationships from the current trees, including unsaved changes to content types.
       return applyOoxmlCustomPropertyCommand(entries,{name:'_MarkAsFinal',valueType:'bool',value:true,remove:!command.final},

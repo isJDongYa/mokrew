@@ -242,7 +242,7 @@ export function regressionArray(name: string, input: RegressionInput): MatrixVal
   const slopeErrors = (constant ? standardErrors.slice(1) : standardErrors).reverse();
   const diagnostic = (value: number): MatrixValue => Number.isFinite(value) ? value : '#DIV/0!';
   const ssreg = Math.max(0, model.totalSS - model.residualSS);
-  const padded = (...items: MatrixValue[]) => [...items, ...coefficients.slice(items.length).map(() => '#N/A' as MatrixValue)];
+  const padded = (...items: MatrixValue[]) => [...items, ...coefficients.slice(items.length).map<MatrixValue>(() => '#N/A')];
   return [
     coefficients,
     [...slopeErrors.map(diagnostic), constant ? diagnostic(itemAt(standardErrors, 0)) : '#N/A'],

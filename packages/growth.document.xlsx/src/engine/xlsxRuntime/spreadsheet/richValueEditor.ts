@@ -8,7 +8,7 @@ import type {
   XlsxSupportingPropertyBagArrayResourceEdit, XlsxSupportingPropertyBagResourceEdit,
   XlsxSupportingPropertyBagValueType, XlsxWorksheetRichValueEdit,
 } from './spreadsheetTypes.js';
-import type { OoxmlRelationshipMutation, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
@@ -45,7 +45,7 @@ function ensureRichPartLinks(entries: Map<string, Uint8Array>, source: string, {
         ids.push(id);
         upsert.push({id, type, target:path.posix.relative(path.posix.dirname(source),part), targetMode:'Internal'});
     }
-    if (upsert.length) updateOoxmlRelationships(entries, source, {upsert: upsert as OoxmlRelationshipMutation[]}, xlsxPartDrafts(entries));
+    if (upsert.length) updateOoxmlRelationships(entries, source, {upsert: upsert}, xlsxPartDrafts(entries));
 }
 export function applyXlsxInsertCellImageEdit(entries: Map<string, Uint8Array>, edit: Parameters<typeof writeDisplayImage>[1] & {storage?: 'richValue'|'displayImage'}) {
     const inspection = inspectXlsxPackage(entries);
@@ -323,7 +323,7 @@ function validateRichValueResourcesShape(resources: XlsxRichValueResourcesEdit):
         if (!array.values.length)
             throw new TypeError(`XLSX supporting property bag array ${array.id} must not be empty`);
         for (const [index, value] of array.values.entries()) {
-            if ((value.valueType as string) === 'supportingPropertyBagArrayReference')
+            if (isNestedBagArray(value.valueType))
                 throw new TypeError('XLSX invalid nested supporting property bag array item');
             validateTypedSupportingValue(value.valueType, value.value, `supporting property bag array ${array.id}[${index}]`);
         }
@@ -341,6 +341,10 @@ function validateRichValueResourcesShape(resources: XlsxRichValueResourcesEdit):
         }
     }
 }
+function isNestedBagArray(type: XlsxSupportingPropertyBagValueType) {
+    return type === 'supportingPropertyBagArrayReference';
+}
+
 function validateTypedRichResourceValue(type: XlsxRichArrayValueType, value: XlsxRichEditValue, label: string): void {
     if (richValueTypeCode(type) === 'spb') throw new TypeError('XLSX invalid rich array item: ' + label);
     validateTypedValue(type, value, label);

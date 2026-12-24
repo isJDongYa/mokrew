@@ -600,7 +600,7 @@ export function pivotSelections(entries:ReadonlyMap<string,Uint8Array>,inspectio
     }
     const result: Array<{sourcePart:string;workbookViewId:number;relationshipId?:string;report?:string;properties:Declaration['attributes'];area?:Declaration}>=[];
     for(const [path,targets] of owners){
-        const root=inspectXlsxPartTree(entries,path).children.find((n:{kind:string})=>n.kind==='element') as Element|undefined;
+        const root=inspectXlsxPartTree(entries,path).children.find(n => n.kind === 'element');
         if(root?.name.localName!=='worksheet')continue;
         for(const group of children(root,ns,'sheetViews'))for(const view of children(group,ns,'sheetView')){
             let count=0,ended=false;

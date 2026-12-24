@@ -1,5 +1,5 @@
 import {parseXlsxCellRangeReference} from '../spreadsheet/cellReference.js';
-import {xlsxIsoDateSerial} from '../spreadsheet/dateSerial.js';
+import {xlsxIsoDateSerial,type XlsxDateSystem} from '../spreadsheet/dateSerial.js';
 import {conditionalMatches} from './conditionalView.js';
 import {orderedVisualValues} from '../spreadsheet/cellPresentation.js';
 
@@ -12,7 +12,7 @@ type Rule = import('../spreadsheet/cellPresentation.js').Rule;
 type Sheet = {cells:readonly Cell[];conditionalFormattingRules?:readonly Rule[]};
 type Threshold = {columnId:number;kind:'top10'|'dynamic';criteria:Criteria};
 
-function numeric(cell:Cell,system:string) {
+function numeric(cell:Cell,system:XlsxDateSystem) {
   const content=cell.content;
   if(content?.kind==='number'&&typeof content.value==='number')return content.value;
   if(content?.kind==='date'&&content.iso)return xlsxIsoDateSerial(content.iso,system);
@@ -20,7 +20,7 @@ function numeric(cell:Cell,system:string) {
 
 // A date is supplied by the caller so a saved command and its replay always
 // describe the same interval, including at midnight and across time zones.
-function interval(type:string,asOf:string,system:string) {
+function interval(type:string,asOf:string,system:XlsxDateSystem) {
   const date=new Date(asOf+'T00:00:00Z');
   if(!/^\d{4}-\d{2}-\d{2}$/u.test(asOf)||!Number.isFinite(date.getTime())||
       date.toISOString().slice(0,10)!==asOf)
@@ -46,7 +46,7 @@ function interval(type:string,asOf:string,system:string) {
     valueIso:from+'T00:00:00',maximumValueIso:to+'T00:00:00'};
 }
 
-function refresh(criteria:Criteria,values:number[],asOf:string,system:string,strict:boolean):Criteria {
+function refresh(criteria:Criteria,values:number[],asOf:string,system:XlsxDateSystem,strict:boolean):Criteria {
   if(criteria.kind==='top10'){
     const requested=criteria.value;
     const size=criteria.percent?Math.max(1,Math.floor(values.length*requested/100)):Math.floor(requested);
@@ -77,7 +77,7 @@ function refresh(criteria:Criteria,values:number[],asOf:string,system:string,str
     ...(iso&&{valueIso:bounds.valueIso,maximumValueIso:bounds.maximumValueIso})};
 }
 
-export function refreshedFilter<F extends Filter>(sheet:Sheet,filter:F,asOf:string|undefined,system:string,strict=false) {
+export function refreshedFilter<F extends Filter>(sheet:Sheet,filter:F,asOf:string|undefined,system:XlsxDateSystem,strict=false) {
   if(!filter.reference)throw new Error('Missing XLSX filter reference');
   const {start,end}=parseXlsxCellRangeReference(filter.reference);
   const changes:Threshold[]=[];
@@ -106,7 +106,7 @@ export function refreshedFilter<F extends Filter>(sheet:Sheet,filter:F,asOf:stri
 // Match the renderer's rule order, stopIfTrue and complete visual range.
 // Read-only aggregate callers have no workbook AST. Never start a nested
 // formula calculation from that path.
-export function filterIconReader(sheet:Sheet,system:string,ast?:Parameters<typeof conditionalMatches>[0]) {
+export function filterIconReader(sheet:Sheet,system:XlsxDateSystem,ast?:Parameters<typeof conditionalMatches>[0]) {
   if(!ast&&sheet.conditionalFormattingRules?.some(rule=>rule.stopIfTrue||rule.visual?.thresholds?.some(t=>t.type==='formula')))
     return ()=>undefined;
   const context=ast??{sharedStrings:[]};

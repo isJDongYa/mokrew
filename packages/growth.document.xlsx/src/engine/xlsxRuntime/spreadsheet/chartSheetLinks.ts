@@ -1,5 +1,5 @@
 import { itemAt } from '@mokrew/contracts/field-values';
-import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+
 import {rewritePivotInput} from './pivotDynamicSource.js';
 import {rewriteXlsxFormulaSheetReference} from './formulaReferences.js';
 import {OOXML_NAMESPACE} from '@mokrew/document/opc/ooxml/namespaces';
@@ -34,8 +34,8 @@ export function renamePivotSheetLinks(entries:Entries,catalog:PivotSheetLinks|un
       formula=>rewriteXlsxFormulaSheetReference(formula,sheet.name,next));
     if(source.kind!=='worksheet'||source.relationshipId!==undefined||!same(source.sheetName,sheet.name))continue;
     const doc=readXlsxPartTree(entries,cache.partPath);
-    const root=doc.children.find((node:{kind:string})=>node.kind==='element');
-    const from=child(child(root as OoxmlXmlElement,'cacheSource'),'worksheetSource');
+    const root=doc.children.find(node => node.kind === 'element');
+    const from=child(child(root,'cacheSource'),'worksheetSource');
     if(!from||!same(attr(from,'sheet'),sheet.name))continue;
     setOoxmlAttribute(from,ooxmlName('','sheet',''),next);
     writeXlsxPartTree(entries,cache.partPath,doc);

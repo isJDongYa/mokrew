@@ -24,9 +24,11 @@ type Feature={
   entities?:readonly {name:string;type:number;typeDefaulted?:boolean}[];
   tupleSet?:ReturnType<typeof setTuples>;
   [k:string]:unknown;
+  formats?:readonly {id:string;priority?:number}[];
 };
-const known=(e:Element)=>Object.hasOwn(guids,e.name.localName)&&
-  (e.name.namespaceUri===x14 || e.name.namespaceUri===x15 && guids[e.name.localName as Role][1]!==undefined);
+const isRole=(name:string):name is Role=>Object.hasOwn(guids,name);
+const known=(e:Element)=>isRole(e.name.localName)&&
+  (e.name.namespaceUri===x14 || e.name.namespaceUri===x15 && guids[e.name.localName][1]!==undefined);
 function fail(why:string):never{throw new Error('XLSX PivotTable extension: '+why)}
 const nsChildren=(node:Element,name:string)=>children(node,node.name.namespaceUri,name);
 function members(root:Element,role:Role){
@@ -253,7 +255,7 @@ export function validateFieldLinks(caches:readonly Cache[],tables:readonly Table
     const uses=new Set<number>();
     const olap=cache.source.kind==='external'&&cache.source.connectionId!==undefined&&olapConnections.has(cache.source.connectionId);
     for(const row of sheet){
-      if(row.role==='pivotTableDefinition'&&row.formats)checkConditional(read(table.sourcePart),row.formats as {id:string;priority?:number}[]);
+      if(row.role==='pivotTableDefinition'&&row.formats)checkConditional(read(table.sourcePart),row.formats);
       if(row.role!=='dataField'||typeof row.sourceField!=='number')continue;
       if(!olap)fail('sourceField requires OLAP');
       const field=sheet.find(r=>r.role==='pivotField'&&r.index===row.field&&r.ignore);
@@ -282,7 +284,7 @@ export function validateFieldLinks(caches:readonly Cache[],tables:readonly Table
   for(const owner of [...caches,...tables])for(const row of owner.fieldExtensions??[])
     if(row.ignore&&!consumed.has(row))fail(owner.partPath+' orphaned ignored '+row.role);
 }
-function checkConditional(sheet:Element,rules:{id:string;priority?:number}[]) {
+function checkConditional(sheet:Element,rules:readonly {id:string;priority?:number}[]) {
   const formats=new Map<string,{pivot:boolean;priority?:number}>();
   for(const list of nsChildren(sheet,'extLst'))for(const ext of nsChildren(list,'ext')){
     for(const groups of children(ext,x14,'conditionalFormattings'))for(const group of nsChildren(groups,'conditionalFormatting')){

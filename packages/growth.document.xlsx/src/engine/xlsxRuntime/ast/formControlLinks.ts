@@ -4,7 +4,7 @@ import { formattedXlsxValue, scalarValue } from './cellDisplay.js';
 
 type Control = {
   sourceState?:Readonly<{checked:boolean;mixed?:boolean}|{value?:number}>;
-  id:string; kind:string; linkedCell?:string; inputRange?:string; checked:boolean; mixed?:boolean;
+  id:string; kind:string; linkedCell?:string; inputRange?:string; checked?:boolean; mixed?:boolean;
   value?:number; min?:number; max?:number; items?:string[]; readOnly?:boolean; radioIndex?:number; disabled?:boolean;
 };
 
@@ -75,7 +75,7 @@ export function bindXlsxControlState(ast:Omit<XlsxReadAst, "kind"> & {conditiona
     if (!owner.drawings?.some(obj=>obj.control)) continue;
     let changed=false;
     const drawings=owner.drawings.map(drawing=>{
-      const control=drawing.control as Control|undefined;
+      const control:Control|undefined=drawing.control;
       if (!control) return drawing;
       const list=control.inputRange && !options.deferInputRanges ? inputItems(ast,owner.id,control.inputRange) : undefined;
       const newItems=list && JSON.stringify(list.items)!==JSON.stringify(control.items);
@@ -102,7 +102,7 @@ export function changedXlsxFormControls(before:XlsxReadAst,after:XlsxReadAst) {
   const changes: Array<{sheetId:string;controlId:string;checked?:boolean;value?:number;items?:string[]}>=[];
   for (const owner of after.worksheets.values()) {
     for (const drawing of owner.drawings??[]) {
-      const control=drawing.control as Control | undefined;
+      const control:Control|undefined=drawing.control;
       if (!control || control.readOnly) continue;
       const {linkedCell,inputRange}=control;
       let next: { checked: boolean; value?: undefined; } | { value: number; checked?: undefined; } | undefined,items: string[] | undefined;

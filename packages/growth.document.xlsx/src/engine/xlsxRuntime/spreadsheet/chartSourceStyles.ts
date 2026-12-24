@@ -16,7 +16,7 @@ type Package = ReturnType<typeof parseOoxmlPackageModel>;
 
 function root(entries: import('@mokrew/document/opc/ooxml/index').OoxmlArchiveEntries, part: string): Element | undefined {
   if (!entries.has(part)) return;
-  try { return inspectXlsxPartTree(entries, part).children.find((node: { kind: string }) => node.kind === 'element') as Element | undefined }
+  try { return inspectXlsxPartTree(entries, part).children.find(node => node.kind === 'element') }
   catch { return undefined }
 }
 function attr(element: Element | undefined, name: string): string | undefined { return getOoxmlAttribute(element, '', name) }

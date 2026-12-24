@@ -148,6 +148,7 @@ export function validateXlsxFormulaEdit(edit: XlsxFormulaEdit, cellReference: st
         if (value !== undefined && typeof value !== 'boolean')
             throw new TypeError(`XLSX formula ${name} must be a boolean`);
     }
+    const { kind } = edit;
     if (edit.kind === 'normal') {
         validateEditText(edit.text, 'normal');
         return;
@@ -202,7 +203,7 @@ export function validateXlsxFormulaEdit(edit: XlsxFormulaEdit, cellReference: st
         }
         return;
     }
-    throw new TypeError(`XLSX formula edit kind is invalid: ${(edit as {kind: string}).kind}`);
+    throw new TypeError(`XLSX formula edit kind is invalid: ${kind}`);
 }
 export function createXlsxCellFormulaElement(prefix: string, namespaceUri: string, cellReference: string, edit: XlsxFormulaEdit): OoxmlXmlElement {
     validateXlsxFormulaEdit(edit, cellReference);

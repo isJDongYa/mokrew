@@ -200,9 +200,9 @@ type CellTextInput<T extends CellTextStyle=CellTextStyle> = {
   style?:T;conditionalFormatting?:{style?:T};
 };
 
-export function sheetCellTextStyle<T extends CellTextStyle>(cell: CellTextInput<T>): Partial<T> {
-  const style = cell.style;
-  const overlay = cell.conditionalFormatting?.style;
+export function sheetCellTextStyle<T extends CellTextStyle>(cell: CellTextInput<T>) {
+  const style: Partial<T> = cell.style ?? {};
+  const overlay: Partial<T> = cell.conditionalFormatting?.style ?? {};
   const combined = { ...style, ...(style?.bold ? { fontWeight: 700 } : {}),
     ...(style?.wrapText ? { whiteSpace: 'pre-wrap' } : {}), ...overlay };
   if (overlay?.conditionalUnderline !== undefined || overlay?.conditionalStrike !== undefined) {
@@ -210,7 +210,7 @@ export function sheetCellTextStyle<T extends CellTextStyle>(cell: CellTextInput<
     const strike = overlay.conditionalStrike ?? combined.textDecoration?.includes('line-through');
     combined.textDecoration = [underline ? 'underline' : '', strike ? 'line-through' : ''].filter(Boolean).join(' ') || 'none';
   }
-  return combined as Partial<T>;
+  return combined;
 }
 
 export function sheetCellAlignment(cell: CellTextInput): 'left' | 'center' | 'right' {
@@ -233,7 +233,6 @@ function compactSheetNumber(value: number, width: number, style: CellTextStyle, 
   }
   return undefined;
 }
-
 
 // The renderer supplies available space and device measurements. The workbook
 // chooses text and overflow without altering the raw value or formula cache.

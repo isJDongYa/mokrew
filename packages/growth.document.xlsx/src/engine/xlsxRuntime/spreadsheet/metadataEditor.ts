@@ -5,7 +5,7 @@ import type {
   XlsxMetadataTypeModel, XlsxTypedCellContentEdit,
 } from './spreadsheetTypes.js';
 import type { OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
-import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, xlsxXmlPartReader } from '../opc/partTrees.js';
+import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, xlsxXmlPartReader, type PartArchive } from '../opc/partTrees.js';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxMetadataModel, xlsxMetadataBlock, xlsxWorksheetMetadataIndexBase, } from './metadata.js';
@@ -29,7 +29,7 @@ const METADATA_PASTE_BEHAVIOR = Object.freeze({
     numberFormats: 'pasteNumberFormats',
 });
 
-export function preserveXlsxMetadataIndexDialect(entries: Map<string, Uint8Array>, originalBase: number|undefined) {
+export function preserveXlsxMetadataIndexDialect(entries: Map<string, Uint8Array> & PartArchive, originalBase: number|undefined) {
     if (originalBase !== 0) return;
     const { profile, parts } = inspectXlsxPackage(entries);
     if (!parts.metadata || profile.conformance === 'strict'
@@ -37,7 +37,7 @@ export function preserveXlsxMetadataIndexDialect(entries: Map<string, Uint8Array
     // Once the last index zero is removed, a Transitional file is read as one-based.
     for (const sheet of parts.sheets) {
         if (sheet.kind !== 'worksheet') continue;
-        if (!(entries as import('../opc/partTrees.js').PartArchive)[xlsxXmlPartReader]?.(sheet.partPath) && !/\b[cv]m\s*=/u.test(readArchiveText(entries, sheet.partPath))) continue;
+        if (!entries[xlsxXmlPartReader]?.(sheet.partPath) && !/\b[cv]m\s*=/u.test(readArchiveText(entries, sheet.partPath))) continue;
         const document = readXlsxPartTree(entries, sheet.partPath);
         const root = requiredRoot(document, profile.spreadsheetml, 'worksheet', sheet.partPath);
         const data = selectedSheetData(root, profile.spreadsheetml);

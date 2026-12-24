@@ -162,6 +162,7 @@ export function createXlsxRichStringElement(prefix: string, namespaceUri: string
 export function validateXlsxRichStringEdit(edit: XlsxRichStringEdit): void {
     if (!edit || typeof edit !== 'object')
         throw new TypeError('XLSX shared string item must be an object');
+    const { kind } = edit;
     let text: string;
     if (edit.kind === 'plain') {
         assertText(edit.text, 'shared string text');
@@ -183,7 +184,7 @@ export function validateXlsxRichStringEdit(edit: XlsxRichStringEdit): void {
         text = edit.runs.map(({ text: value }) => value).join('');
     }
     else {
-        throw new TypeError(`XLSX rich string kind is invalid: ${(edit as {kind: string}).kind}`);
+        throw new TypeError(`XLSX rich string kind is invalid: ${kind}`);
     }
     assertTextLength(text, 'shared string');
     const phoneticRuns = edit.phoneticRuns ?? [];
@@ -338,8 +339,8 @@ function createRichTextProperties(prefix: string, namespaceUri: string, properti
 function validateRichTextProperties(properties: XlsxRichTextRunProperties): void {
     if (!properties || typeof properties !== 'object')
         throw new TypeError('XLSX rich text properties must be an object');
-    for (const name of ['bold', 'italic', 'strike', 'condense', 'extend', 'outline', 'shadow']) {
-        const value = properties[name as keyof typeof properties];
+    for (const name of ['bold', 'italic', 'strike', 'condense', 'extend', 'outline', 'shadow'] as const) {
+        const value = properties[name];
         if (value !== undefined && typeof value !== 'boolean')
             throw new TypeError(`XLSX rich text ${name} must be a boolean`);
     }
@@ -432,6 +433,7 @@ function createColor(prefix: string, namespaceUri: string, color: XlsxRichTextCo
 function validateColor(color: XlsxRichTextColor): void {
     if (!color || typeof color !== 'object')
         throw new TypeError('XLSX rich text color must be an object');
+    const { kind } = color;
     if ('tint' in color && color.tint !== undefined)
         finiteNumber(color.tint, -1, 1, 'rich text color tint');
     if (color.kind === 'auto')
@@ -449,7 +451,7 @@ function validateColor(color: XlsxRichTextColor): void {
         boundedInteger(color.index, 0, 0xFFFF_FFFF, 'rich text theme color');
         return;
     }
-    throw new TypeError(`XLSX rich text color kind is invalid: ${(color as {kind: string}).kind}`);
+    throw new TypeError(`XLSX rich text color kind is invalid: ${kind}`);
 }
 function booleanProperty(elements: ReadonlyMap<string, OoxmlXmlElement>, elementName: string, propertyName: string): Record<string, boolean> {
     const element = elements.get(elementName);

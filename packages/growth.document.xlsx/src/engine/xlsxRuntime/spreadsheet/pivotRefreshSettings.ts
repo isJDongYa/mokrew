@@ -26,7 +26,7 @@ function boolean(node: Element) {
 }
 
 export function pivotRefreshSettings(entries: Archive, path: string, cacheId?: number) {
-  const root = childOoxmlElements(inspectXlsxPartTree(entries,path),undefined,'pivotCacheDefinition')[0] as Element;
+  const root = itemAt(childOoxmlElements(inspectXlsxPartTree(entries,path),undefined,'pivotCacheDefinition'), 0);
   const main = root.name.namespaceUri;
   const listCount = children(root,main,'extLst').length;
   const pending = [root];
@@ -63,7 +63,7 @@ export function pivotRefreshSettings(entries: Archive, path: string, cacheId?: n
 // autoRefresh=false and an absent cleanliness assertion stay unchanged.
 export function removeCleanAssertion(entries: Map<string,Uint8Array>, partPath: string) {
   const doc = readXlsxPartTree(entries,partPath);
-  const root = childOoxmlElements(doc,undefined,'pivotCacheDefinition')[0] as Element;
+  const root = itemAt(childOoxmlElements(doc,undefined,'pivotCacheDefinition'), 0);
   const main = root.name.namespaceUri;
   const list = children(root,main,'extLst')[0];
   const ext = list && children(list,main,'ext').find(node=>children(node,pivotDataSourceClean,'dataSourceClean').length);

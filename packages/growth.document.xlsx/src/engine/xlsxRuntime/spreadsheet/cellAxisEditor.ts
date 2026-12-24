@@ -1,5 +1,5 @@
 import { itemAt } from '@mokrew/contracts/field-values';
-import type { OoxmlXmlElement, OoxmlXmlText } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { rebaseReviewScopes } from './worksheetReviewExtensions.js';
 import { shiftVolatileDependencies } from './volatileDependencies.js';
 import { rewriteXlsxAxisPivots, translatedAxisRange } from './axisBindings.js';
@@ -156,7 +156,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   }
   writeXlsxPartTree(entries, rootPart, xml);
   remapXlsxNotes(entries,remaining,shift.axis,point=>addressAfter(shift,point),ns);
-  rewriteDrawingAnchors(entries,remaining,shift as Parameters<typeof rewriteDrawingAnchors>[2]);
+  rewriteDrawingAnchors(entries,remaining,{...shift,sheetId:sheet.id});
   rewriteTableAxisParts(entries,remaining,ns,{...shift,sheetId:sheet.id});
   rewriteFormulas(entries,workbook,sheet,shift,ns,remaining);
   compactXlsxSharedStrings(entries);
@@ -188,7 +188,7 @@ export function remapXlsxNotes(entries: Map<string,Uint8Array>, model: ReturnTyp
   const xml=readXlsxPartTree(entries, model.legacyDrawingPartPath);
   for (const client of findXlsxVmlNoteClients(xml)) {
     const field=(local:string)=>firstOoxmlElement(client,client.name.namespaceUri,local);
-    const value=(node: ReturnType<typeof firstOoxmlElement>)=>(node?.children.find((child:{kind:string})=>child.kind==='text') as OoxmlXmlText)?.value;
+    const value=(node: ReturnType<typeof firstOoxmlElement>)=>(node?.children.find(child => child.kind === 'text'))?.value;
     const row=field('Row'),column=field('Column');
     const position={row:Number(value(row))+1,column:Number(value(column))+1};
     const next=locate(position);

@@ -12,6 +12,7 @@ import { previewCellStyle, previewTextDetails } from './cellPresentation.js';
 
 type MetricFont = {name?:string;size?:number;bold?:boolean;italic?:boolean};
 export type LayoutMetrics = {
+    gridRuler?(font:MetricFont|undefined): {digitWidth:number;scale:number}|undefined;
     measureText(input: {text:string; font:{family:string;sizePoints:number;bold:boolean;italic:boolean}}):
         number | {width:number;lineHeight?:number};
 };

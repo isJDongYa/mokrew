@@ -64,7 +64,7 @@ function buildReport(entries: Entries, physical: readonly WorkbookZipEntry[], as
       ? 'Override' : type ? 'Default' : 'missing';
     parts.push({ path, ...(type ? { contentType: type } : {}), bytes: bytes.length, declaration, incoming: incoming.get(path) ?? 0 });
   }
-  const { signatures } = inspectOoxmlDigitalSignatures(entries, model) as { signatures: WorkbookSignature[] };
+  const { signatures } = inspectOoxmlDigitalSignatures(entries, model);
   const overview: WorkbookPackageOverview = { section: 'overview', identity, contentType, family: profile.conformance, workbook: layout.workbook,
     working: false, parts: parts.length, relationships: relationships.length, issues: relationships.filter(item => item.issue).length,
     physical: physical.length, signatures: signatures.length, macros: model.specialParts.macros.map(String), thumbnails: [...new Set((ast.workbook.extensions?.media?.items??[])

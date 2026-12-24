@@ -1,5 +1,5 @@
 import { itemAt } from '@mokrew/contracts/field-values';
-import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { findOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { sheetAxes } from '@mokrew/document/sheet-layout';
@@ -24,7 +24,7 @@ export function controlChoice(root:Element,owner:Element,controls:ReadonlyMap<st
     const props=first(first(shape,xdr,'nvSpPr'),xdr,'cNvPr');
     const id=attr(props,'id');
     if(!id||!controls.has(id)||!props)return;
-    const compat=findOoxmlElements(props,ns.drawing2010,'compatExt') as Element[];
+    const compat=findOoxmlElements(props,ns.drawing2010,'compatExt');
     if(compat.length!==1||attr(compat[0],'spid')!=='_x0000_s'+id)return;
     return anchors[0];
   }
@@ -39,7 +39,7 @@ export function visibleVmlControls(entries:ReadonlyMap<string,Uint8Array>,part:s
   const seen=new Set<string>();
   const root=xlsxLegacyDrawingRoot(entries,part);
   for(const shape of children(root,ns.vml,'shape')) {
-    const id=getXlsxVmlShapeId(shape as OoxmlXmlElement);
+    const id=getXlsxVmlShapeId(shape);
     if(!id)continue;
     if(seen.has(id)){visible.delete(id);continue}
     seen.add(id);

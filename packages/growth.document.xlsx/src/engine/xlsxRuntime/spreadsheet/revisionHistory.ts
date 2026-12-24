@@ -1,5 +1,5 @@
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
-import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -14,14 +14,7 @@ type Inspection = { profile: SchemaProfile; parts: { workbook: string } };
 type PackageModel = ReturnType<typeof parseOoxmlPackageModel>;
 type Relationship = PackageModel['relationshipSets'][number]['relationships'][number];
 type RevisionPart = { kind: 'headers' | 'log' | 'users'; path?: string; recordId?: string; reason: string };
-type XmlNode = {
-  kind: string; value?: string; name?: { namespaceUri?: string; localName: string };
-};
-type XmlElement = {
-  kind: 'element'; name: { namespaceUri?: string; localName: string };
-  attributes: { name: { namespaceUri?: string; localName: string }; value: string }[];
-  children: XmlNode[];
-};
+import type { OoxmlXmlElement as XmlElement } from '@mokrew/document/opc/ooxml/index';
 export type XlsxRevisionCell = {
   reference?: string; type: string; value?: string; formula?: string;
   inlineText?: ReturnType<typeof parseXlsxRichString>;
@@ -96,7 +89,7 @@ function revisionCell(cell: XmlElement | undefined, namespace: string, id: strin
   if (!cell) return;
   const attr = attributes(cell);
   const inline = child(cell, namespace, 'is');
-  const inlineText = inline && parseXlsxRichString(inline as OoxmlXmlElement, namespace, id);
+  const inlineText = inline && parseXlsxRichString(inline, namespace, id);
   return Object.freeze({
     reference: attr.r, type: attr.t ?? 'n', formula: text(child(cell, namespace, 'f')),
     value: inlineText?.text ?? text(child(cell, namespace, 'v')),
@@ -150,7 +143,7 @@ function logs(root: XmlElement, namespace: string, batch: string, path: string, 
     function format(name: string) {
       const node=child(element,namespace,name);
       if (!node) return;
-      try { return freezeXlsxTree(parseDifferentialFormat(node as OoxmlXmlElement,namespace)) }
+      try { return freezeXlsxTree(parseDifferentialFormat(node,namespace)) }
       catch { issue('invalidRevisionFormat') }
     }
     const beforeFormat=kind==='rcc' && format('odxf');
@@ -275,7 +268,7 @@ export function parseXlsxWorkbookRevisionHistory(entries: OoxmlArchiveEntries, i
       const definition = revisionPartType[kind];
       if (!path || relation.targetMode !== 'Internal' || !entries.has(path)) throw new Error('unavailableInternalPart');
       if (ooxmlContentTypeForPart(model.contentTypes, path) !== contentType + definition.content) throw new Error('wrongContentType');
-      const root = inspectXlsxPartTree(entries, path).children.find((node: XmlNode) => node.kind === 'element') as XmlElement | undefined;
+      const root = inspectXlsxPartTree(entries, path).children.find(node => node.kind === 'element');
       if (root?.name.namespaceUri !== namespace || root?.name.localName !== definition.root) throw new Error('wrongRoot');
       const forbidden = outgoing.get(path)?.some((item:Relationship) =>
         (item.type.startsWith(relationshipBase+'/') || item.type.startsWith('http://schemas.openxmlformats.org/package/2006/relationships/'))

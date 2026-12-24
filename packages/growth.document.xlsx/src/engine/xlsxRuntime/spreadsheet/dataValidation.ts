@@ -105,8 +105,8 @@ export function validateXlsxDataValidationRule(rule: {
         throw new RangeError(`XLSX data validation ranges must contain 1 to ${MAX_SQREF_REFERENCES} references`);
     }
     parseXlsxSequenceOfReferences(rule.ranges.join(' '));
-    for (const field of ['allowBlank', 'showDropDown', 'showInputMessage', 'showErrorMessage']) {
-        if (rule[field as keyof typeof rule] !== undefined && typeof rule[field as keyof typeof rule] !== 'boolean') {
+    for (const field of ['allowBlank', 'showDropDown', 'showInputMessage', 'showErrorMessage'] as const) {
+        if (rule[field] !== undefined && typeof rule[field] !== 'boolean') {
             throw new TypeError(`XLSX data validation ${field} must be boolean`);
         }
     }
@@ -339,8 +339,8 @@ function validateText(value: string | null | undefined, label: string, maximum: 
     }
 }
 function validateReferenceState(state: Partial<XlsxDataValidationReferenceState>): void {
-    for (const field of ['edited', 'split', 'adjusted', 'adjust']) {
-        if (state[field as keyof typeof state] !== undefined && typeof state[field as keyof typeof state] !== 'boolean') {
+    for (const field of ['edited', 'split', 'adjusted', 'adjust'] as const) {
+        if (state[field] !== undefined && typeof state[field] !== 'boolean') {
             throw new TypeError(`XLSX data validation reference state ${field} must be boolean`);
         }
     }
@@ -350,9 +350,10 @@ function validateReferenceState(state: Partial<XlsxDataValidationReferenceState>
 }
 function enumAttribute<Value extends string>(element: OoxmlXmlElement, name: string, values: readonly Value[], fallback: Value): Value {
     const raw = getOoxmlAttribute(element, undefined, name) ?? fallback;
-    if (!values.includes(raw as Value))
+    const match = values.find(value => value === raw);
+    if (match === undefined)
         throw new Error(`XLSX data validation ${name} is invalid: ${raw}`);
-    return raw as Value;
+    return match;
 }
 function booleanAttribute(element: OoxmlXmlElement, name: string, fallback: boolean): boolean {
     const raw = getOoxmlAttribute(element, undefined, name);

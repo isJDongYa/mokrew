@@ -70,7 +70,7 @@ function bindings(entries: Entries, graph: Graph, {profile,parts}: Inspection): 
           throw new Error('XLSX '+role+' content type must be '+expected+': '+path);
       }
       const tree = processMarkupCompatibility(inspectXlsxPartTree(entries,path),SUPPORTED_XLSX_NAMESPACES);
-      const element = tree.children.find((node: {kind:string})=>node.kind==='element') as Element | undefined;
+      const element = tree.children.find(node => node.kind === 'element');
       if (element?.name.namespaceUri!==profile.spreadsheetml || element.name.localName!==(roots.get(role)??role))
         throw new Error('Invalid XLSX '+role+' root: '+path);
       result.push({owner:sourcePart,path,role,element,id:link.id});
@@ -219,7 +219,7 @@ function schemaInput(entries: Entries, {role,path,element}: Binding, graph:Graph
   const projectFilter = nonIgnorableFilter(child(element,'autoFilter'));
   if (!projectFilter && !tableFormulas(element).some(f=>readXlsxFormulaSpace(f)!==undefined)) return original;
   const tree = structuredClone(original);
-  const root = tree.children.find((node: {kind:string})=>node.kind==='element') as Element | undefined;
+  const root = tree.children.find(node => node.kind === 'element');
   if (!root) return original;
   const filter = child(root,'autoFilter');
   if (projectFilter && filter) filter.attributes = filter.attributes.filter(a=>a.name.namespaceUri!==projectFilter.namespace || a.name.localName!==projectFilter.name);

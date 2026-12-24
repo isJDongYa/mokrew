@@ -241,11 +241,12 @@ export function evaluateXlsxCalendar(name: string, args: readonly Value[], syste
     if (!parsed) return '#VALUE!';
     return name === 'DATEVALUE' ? parsed.date ?? 0 : parsed.time ?? '#VALUE!';
   }
-  if (!(Object.hasOwn(parts, name) || pairedDates.has(name))) return undefined;
+  const part = name === 'YEAR' || name === 'MONTH' || name === 'DAY' || name === 'HOUR' || name === 'MINUTE' || name === 'SECOND';
+  if (!(part || pairedDates.has(name))) return undefined;
   if (!args.length) return '#VALUE!';
   const date = toSerial(args[0], system, currentYear);
   if (typeof date !== 'number') return date;
-  if (Object.hasOwn(parts, name)) return args.length === 1 ? datePart(name as keyof typeof parts, date, system) : '#VALUE!';
+  if (part) return args.length === 1 ? datePart(name, date, system) : '#VALUE!';
   const start = Math.floor(date);
   const startCivil = civil(start, system);
   if (name === 'WEEKDAY' || name === 'WEEKNUM' || name === 'ISOWEEKNUM') {

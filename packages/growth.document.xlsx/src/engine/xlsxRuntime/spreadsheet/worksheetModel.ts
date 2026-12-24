@@ -1012,5 +1012,7 @@ function isWorksheetViewKind(value: string): value is XlsxWorksheetViewKind {
     return value === 'normal' || value === 'pageBreakPreview' || value === 'pageLayout';
 }
 function optionalProperty<Key extends string, Value>(key: Key, value: Value | undefined): { [K in Key]?: Value } {
-    return value === undefined ? {} : { [key]: value } as Partial<Record<Key, Value>>;
+    const property: Partial<Record<Key, Value>> = {};
+    if (value !== undefined) property[key] = value;
+    return property;
 }

@@ -35,7 +35,7 @@ const children = (node: XmlElement | undefined, ns?: string, local?: string): Xm
   node ? childOoxmlElements(node,ns,local) : [];
 const first = (node: XmlElement | undefined, ns: string, local: string) => children(node,ns,local)[0];
 const documentRoot = (source: ReturnType<typeof parseOoxmlXml>): XmlElement | undefined =>
-  (source.children as XmlElement[]).find((node: XmlElement) => node.kind === 'element');
+  source.children.find(node => node.kind === 'element');
 
 function openEditableXml(encoded: unknown) {
   if (typeof encoded !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/u.test(encoded) || encoded.length > 7_000_000)
@@ -403,7 +403,7 @@ function makeExport(map: XmlMap, workbook: Workbook) {
   const origin = map.bindings[0]?.path?.[0]?.name;
   if (!origin) throw new Error('Missing XLSX XML map origin');
   const root = ooxmlElement(origin);
-  const doc = { kind:'document', declaration:{version:'1.0',encoding:'UTF-8'}, children:[root] };
+  const doc: OoxmlXmlDocument = { kind:'document', declaration:{version:'1.0',encoding:'UTF-8'}, children:[root] };
   const declare = (name: XmlName) => {
     if (name.prefix && name.prefix!=='xml') setOoxmlAttribute(root,ooxmlName('xmlns',name.prefix,OOXML_NAMESPACE.xmlns),name.namespaceUri);
   };
@@ -477,7 +477,7 @@ function makeExport(map: XmlMap, workbook: Workbook) {
     for (const next of children(node)) reorder(next);
   }
   reorder(root);
-  const xml = serializeOoxmlXml(doc as OoxmlXmlDocument);
+  const xml = serializeOoxmlXml(doc);
   openEditableXml(Buffer.from(xml,'utf8').toString('base64'));
   return { xml, name:map.name.replace(/[\\/:*?"<>|\u0000-\u001F]/gu,'-')+'.xml' };
 }

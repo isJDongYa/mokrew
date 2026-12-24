@@ -1,4 +1,3 @@
-import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { localQueryTitle, readLocalQuery } from './localQuery.js';
 import type { WorkbookDataSourceRecord, WorkbookPackagePart, WorkbookPackageRelationship } from '@mokrew/contracts/spreadsheet-package';
 import { childOoxmlElements, decodeOoxmlXmlSource, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -12,8 +11,7 @@ type Entries = ReadonlyMap<string, Uint8Array>;
 type Relationship = WorkbookPackageRelationship;
 type Profile = { spreadsheetml: string; relationshipAttributes: string; documentRelationships: string };
 type Layout = { workbook: string; sheets: readonly { partPath: string; name: string }[] };
-type XmlNode = { kind: string; value?: string };
-type XmlElement = XmlNode & { kind: 'element'; name: { localName: string; namespaceUri: string }; children: XmlNode[] };
+import type { OoxmlXmlNode as XmlNode, OoxmlXmlElement as XmlElement } from '@mokrew/document/opc/ooxml/index';
 
 const schemaNamespace = 'http://www.w3.org/2001/XMLSchema';
 const mashupNamespace = 'http://schemas.microsoft.com/DataMashup';
@@ -62,7 +60,7 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
       signal?.throwIfAborted();
       const bytes = entries.get(part);
       const document = bytes && parseOoxmlXml(decodeOoxmlXmlSource(bytes),part);
-      const contents = document ? processMarkupCompatibility(document,SUPPORTED_XLSX_NAMESPACES) as { children: XmlNode[] } : undefined;
+      const contents = document ? processMarkupCompatibility(document,SUPPORTED_XLSX_NAMESPACES) : undefined;
       const candidate = contents?.children.find(isElement);
       rootCache.set(part,candidate?.name.namespaceUri === ns ? candidate : undefined);
     }
@@ -128,7 +126,7 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
         });
         rows.push({ kind:'consolidation',part,title:attr(consolidation,'function') ?? 'sum',sheet:sheet.name,detail });
       }
-      const scenarios = parseXlsxScenarios(child(contents,'scenarios') as OoxmlXmlElement,ns,part)
+      const scenarios = parseXlsxScenarios(child(contents,'scenarios'),ns,part)
 
 ;
       for (const scenario of scenarios?.items ?? []) {
@@ -230,7 +228,7 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
       const bytes = entries.get(part);
       const source = bytes && decodeOoxmlXmlSource(bytes);
       if (bytes && source?.includes(mashupNamespace)) {
-        const native = parseOoxmlXml(source,part) as { children: XmlNode[] };
+        const native = parseOoxmlXml(source,part);
         const element = native.children.find(isElement);
         if (element?.name.namespaceUri === mashupNamespace && element.name.localName === 'DataMashup') {
           rows.push({ kind:'power-query',part,title:'DataMashup',reference:attr(element,'sqmid'),bytes:bytes.length });

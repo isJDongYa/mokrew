@@ -26,7 +26,7 @@ import { contentDrawingNamespace } from './drawingContent.js';
 import { inspectXlsxXmlStores } from './xmlStorage.js';
 import { inspectXmlMapBindings } from './xmlMappedFields.js';
 import { indexedGrid } from './gridSource.js';
-import { readXlsxPackageGraph, xlsxXmlPartReader } from '../opc/partTrees.js';
+import { readXlsxPackageGraph, xlsxXmlPartReader, type PartArchive } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { decodeOoxmlXmlSource, parseOoxmlXml, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 export const XLSX_EXTENSION_NAMESPACE_REGISTRY: readonly XlsxExtensionNamespaceDefinition[] = Object.freeze([
@@ -78,7 +78,7 @@ type NamespaceScan = {
 type NamespaceSource = Uint8Array | ReturnType<typeof parseOoxmlXml>;
 const usedNamespaces = new WeakMap<NamespaceSource, NamespaceScan>();
 const pythonSources = new WeakSet<NamespaceSource>();
-export function inspectXlsxExtensions(entries: OoxmlArchiveEntries, inspection: XlsxPackageInspection, sheets: readonly XlsxWorkbookSheetModel[],
+export function inspectXlsxExtensions(entries: OoxmlArchiveEntries & PartArchive, inspection: XlsxPackageInspection, sheets: readonly XlsxWorkbookSheetModel[],
     advancedData: import('./advancedData.js').PivotCatalog, workbookRoot: OoxmlXmlElement) {
     const packageModel = readXlsxPackageGraph(entries);
     const media = inspectXlsxMedia(entries,packageModel,inspection.profile);
@@ -103,7 +103,7 @@ export function inspectXlsxExtensions(entries: OoxmlArchiveEntries, inspection: 
         if (!partPath.endsWith('.xml') || partPath === '[Content_Types].xml' ||
             ((customData||models) && ['application/binary',dataModelType].includes(ooxmlContentTypeForPart(packageModel.contentTypes,partPath)?.toLowerCase()??'')))
             continue;
-        const tree = (entries as import('../opc/partTrees.js').PartArchive)[xlsxXmlPartReader]?.(partPath);
+        const tree = entries[xlsxXmlPartReader]?.(partPath);
         const source = tree ?? entries.get(partPath);
         if (!source) continue;
         if (source instanceof Uint8Array && indexedGrid(source)) {
@@ -138,7 +138,7 @@ export function inspectXlsxExtensions(entries: OoxmlArchiveEntries, inspection: 
         });
         const root = document.children.find(node=>node.kind==='element');
             if(local.hasFilters && root) local.filterBranches=inspectFilterAlternates(partPath,root,inspection.profile.spreadsheetml);
-        if (tree || (entries as import('../opc/partTrees.js').PartArchive)[xlsxXmlPartReader]) usedNamespaces.set(source, local);
+        if (tree || entries[xlsxXmlPartReader]) usedNamespaces.set(source, local);
         collect(partPath, local);
     }
     const xmlStorage = inspectXlsxXmlStores(entries,packageModel,inspection.parts.workbook,inspection.profile,

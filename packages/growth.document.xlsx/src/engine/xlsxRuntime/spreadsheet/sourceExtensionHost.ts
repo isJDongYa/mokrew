@@ -15,7 +15,7 @@ const revision=ns.spreadsheetRevision2014;
 const workbookNamespaces=new Set([...SUPPORTED_XLSX_NAMESPACES,x15,x15ac,revision6,revision10]);
 export function workbookRoot(entries:Archive,path:string,sml:string){
   const tree=processMarkupCompatibility(inspectXlsxPartTree(entries,path),workbookNamespaces,{opaqueSpreadsheetExtensions:true});
-  const root=tree.children.find((node:{kind:string})=>node.kind==='element') as Element|undefined;
+  const root=tree.children.find(node => node.kind === 'element');
   if(!root||root.name.namespaceUri!==sml||root.name.localName!=='workbook')throw new Error('invalid workbook host');
   return root;
 }

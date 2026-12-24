@@ -85,7 +85,8 @@ export function createXlsxLocalCubeEvaluator(resolve: (connection: string) => Lo
     if (order) {
       const items = splitMdx(order[1]??'');
       if (items?.length !== 3) return;
-      const [target, expression, direction] = items as [string, string, string];
+      const [target, expression, direction] = items;
+      if (target===undefined || expression===undefined || direction===undefined) return;
       if (!/^(?:ASC|DESC)$/iu.test(direction)) return;
       const set = parseSet(cube, target, depth + 1);
       const measure = parseTuple(cube, expression);
