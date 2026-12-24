@@ -362,8 +362,20 @@ test('the installed runtime dispatches desktop status and exposes permission-fil
   const desktop = mode => runtime.tools.available(mode).map(tool => tool.name).filter(name => name.startsWith('computer_'));
   const readable = ['computer_status', ...(status.windowList ? ['computer_windows'] : []),
     ...(status.accessibility ? ['computer_inspect'] : []), ...(status.capture ? ['computer_screenshot'] : [])];
+  // A service without a graphical session still answers status directly but
+  // must never advertise desktop tools to an Agent, even with full access.
+  const headless = process.env.MOKREW_HEADLESS === '1' || (process.platform === 'linux'
+    ? !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY
+    : Boolean(process.env.SSH_CONNECTION));
+  const invokeStatus = () => runtime.dispatch('tool.invoke', { name: 'computer_status', input: {} });
+  if (headless) {
+    assert.deepEqual(desktop('read-only'), []);
+    assert.deepEqual(desktop('full'), []);
+    await assert.rejects(invokeStatus(), /当前会话的工具不可用 computer_status/u);
+    return;
+  }
   assert.deepEqual(desktop('read-only'), readable);
   const mutations = status.capture && status.input ? [...(status.windowList ? ['computer_focus'] : []), 'computer_act'] : [];
   assert.deepEqual(desktop('full'), [...readable, ...mutations]);
-  await assert.rejects(runtime.dispatch('tool.invoke', { name: 'computer_status', input: {} }), /Agent/);
+  await assert.rejects(invokeStatus(), /Agent/);
 });

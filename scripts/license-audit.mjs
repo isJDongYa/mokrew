@@ -10,7 +10,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { zipSync } from 'fflate';
 import { attachments, digest, legalFiles, policy, read, root, termsId, text } from './license-policy.mjs';
@@ -108,12 +108,15 @@ async function open(path) {
   }
   if (path.endsWith('.tgz')) {
     // Only read known entries to stdout. Never extract an archive into the workspace.
-    const names=new Set(execFileSync('tar',['-tzf',path],{encoding:'utf8',maxBuffer:16e6}).trim().split(/\r?\n/u));
+    // GNU tar interprets drive-letter paths as remote archives.
+    const cwd=dirname(path);
+    const archive='./'+basename(path);
+    const names=new Set(execFileSync('tar',['-tzf',archive],{cwd,encoding:'utf8',maxBuffer:16e6}).trim().split(/\r?\n/u));
     const cache=new Map();
     const get=(name,binary=false)=>{
       const key='package/'+name;
       if (!names.has(key) || !/^[\w@./-]+$/u.test(name) || name.includes('..')) throw new Error('npm 归档缺少 '+name);
-      if (!cache.has(key)) cache.set(key,execFileSync('tar',['-xOzf',path,key],{maxBuffer:64e6}));
+      if (!cache.has(key)) cache.set(key,execFileSync('tar',['-xOzf',archive,key],{cwd,maxBuffer:64e6}));
       return binary ? cache.get(key) : cache.get(key).toString('utf8');
     };
     const files=[...names].filter(key=>key.startsWith('package/')).map(key=>key.slice('package/'.length));
