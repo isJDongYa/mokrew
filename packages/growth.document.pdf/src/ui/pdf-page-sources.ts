@@ -87,8 +87,8 @@ export function showPdfPageSources(app:Workbench,options:Options) {
     for(const [i,entry] of entries.entries()){
       list.append(entry.node);
       const [up,down]=entry.node.querySelectorAll('button');
-      up!.disabled=i===0;
-      down!.disabled=i===entries.length-1;
+      if(up)up.disabled=i===0;
+      if(down)down.disabled=i===entries.length-1;
     }
     next.disabled=batch?!entries.some(entry=>entry.content):!entries.length||entries.some(entry=>!entry.content);
   }

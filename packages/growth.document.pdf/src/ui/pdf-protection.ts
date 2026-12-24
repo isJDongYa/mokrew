@@ -18,7 +18,7 @@ const permissions: Record<PdfAccessPermission, Caption> = {
   annotations: ['添加或修改批注', 'Edit annotations'], form: ['填写表单', 'Fill forms'], assembly: ['重组页面', 'Assemble pages'],
 };
 
-type Protection = { encrypted: boolean; certificateEncrypted?: boolean; access?: PdfReadAccess;
+export type Protection = { encrypted: boolean; certificateEncrypted?: boolean; access?: PdfReadAccess;
   protection?:{restricted:Record<string,string>} };
 
 export function requestPdfCertificate<T>(app: Workbench, name: string, workspace: string | undefined,
@@ -164,14 +164,14 @@ export function openPdfProtection(app: Workbench, scope: Record<string, unknown>
   const metadataLabel = local(['加密文档元数据', 'Encrypt document metadata']);
   const metadata = input(metadataLabel, '', 'checkbox');
   metadata.checked = state.access?.encryptMetadata ?? true;
-  const print = controls.get('print')!, high = controls.get('printHigh')!;
+  const print = controls.get('print'), high = controls.get('printHigh');
   const policy = element('section', 'pdf-protection-policy');
   policy.setAttribute('aria-label', local(['保存加密策略', 'Encryption policy to save']));
   const policySummary = element('p', 'muted');
   policySummary.setAttribute('aria-live', 'polite');
   policy.append(element('strong', '', local(['加密策略 · AES-256', 'Encryption policy · AES-256'])), policySummary);
   const selectedPermissions = () => [...controls].flatMap(([key, control]) => control.checked ? [key] : []);
-  const syncPrint = () => { high.disabled = !print.checked; if (high.disabled) high.checked = false };
+  const syncPrint = () => { if (!print || !high) return; high.disabled = !print.checked; if (high.disabled) high.checked = false };
   const syncPolicy = () => {
     const byCertificate = method.value === 'certificate';
     userField.hidden = ownerField.hidden = byCertificate;
@@ -182,7 +182,7 @@ export function openPdfProtection(app: Workbench, scope: Record<string, unknown>
     const metadataPolicy = metadata.checked ? local(['加密元数据', 'Metadata encrypted']) : local(['元数据可读取', 'Metadata remains readable']);
     policySummary.textContent = [open, metadataPolicy, allowed || local(['未授予额外用户权限', 'No additional user permissions'])].join(' · ');
   };
-  print.addEventListener('change', syncPrint);
+  print?.addEventListener('change', syncPrint);
   form.addEventListener('change', syncPolicy);
   user.addEventListener('input', syncPolicy);
   syncPrint();
@@ -199,7 +199,7 @@ export function openPdfProtection(app: Workbench, scope: Record<string, unknown>
       :local(['移除密码保护前，请使用所有者密码重新打开原 PDF。','Reopen the original PDF with its owner password to remove password protection.']));
     notice.id='pdf-remove-password-notice';
     remove.setAttribute('aria-describedby',notice.id);
-    current.parentElement!.after(notice,remove);
+    current.parentElement?.after(notice,remove);
   }
   form.append(group, checkLabel(metadata, metadataLabel), policy, status, save);
   form.addEventListener('submit', event => { event.preventDefault(); saveCopy() });

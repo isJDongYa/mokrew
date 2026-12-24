@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { element, icon } from '@mokrew/workbench/ui/elements';
 
 type Point = { x: number; y: number };
@@ -100,7 +101,7 @@ export function createPdfTextBlockTransform({ surface,block, toPaper, fromScreen
     const centerX=(left+right)/2,centerY=(bottom+top)/2;
     const radians=rotation*Math.PI/180,c=Math.cos(radians),s=Math.sin(radians);
     const project=(x:number,y:number)=>toPaper(centerX+(x-centerX)*c-(y-centerY)*s,centerY+(x-centerX)*s+(y-centerY)*c);
-    const corners = [project(left, bottom), project(left, top), project(right, bottom), project(right, top)];
+    const corners = [project(left, bottom), project(left, top), project(right, bottom), project(right, top)] as const;
     const xs = corners.map(({ x }) => x), ys = corners.map(({ y }) => y);
     const minX = Math.min(...xs), minY = Math.min(...ys), maxX = Math.max(...xs), maxY = Math.max(...ys);
     mark(outline, {x:minX,y:minY});
@@ -115,12 +116,12 @@ export function createPdfTextBlockTransform({ surface,block, toPaper, fromScreen
     mark(overlap,{x:minX,y:maxY});
     outline.hidden=rotation!==0;
     turnOutline.classList.toggle('pdf-text-rotation-visible',rotation!==0);
-    const points=[0,1,3,2].map(index=>`${corners[index]!.x*1000},${corners[index]!.y*1000}`).join(' ');
+    const points=[0,1,3,2].map(index=>`${itemAt(corners, index).x*1000},${itemAt(corners, index).y*1000}`).join(' ');
     outlinePolygon.setAttribute('points',points);
     edge?.setAttribute('points',points);
     const w=surface.clientWidth,h=surface.clientHeight;
     const [, origin, , endTop] = corners;
-    const topToBottom = Math.hypot((corners[0]!.x - origin!.x) * w, (corners[0]!.y - origin!.y) * h);
+    const topToBottom = Math.hypot((itemAt(corners, 0).x - origin.x) * w, (itemAt(corners, 0).y - origin.y) * h);
     const scale = topToBottom / Math.max(.001, top - bottom);
     const fontSize = preview?.fontSize && preview.fontSize > 0 ? preview.fontSize : 12;
     // The 8 px move edge can cover the first line of a tall multiline block
@@ -175,11 +176,11 @@ export function createPdfTextBlockTransform({ surface,block, toPaper, fromScreen
     if (!ghost || !preview) return;
     ghost.hidden = !draft;
     if (!draft) return;
-    const alongX = (endTop!.x - origin!.x) * frame.clientWidth;
-    const alongY = (endTop!.y - origin!.y) * frame.clientHeight;
+    const alongX = (endTop.x - origin.x) * frame.clientWidth;
+    const alongY = (endTop.y - origin.y) * frame.clientHeight;
     const sx=scaleGlyphs ? (right-left)/(bounds[2]-bounds[0]) : 1;
     const sy=scaleGlyphs ? (top-bottom)/(bounds[3]-bounds[1]) : 1;
-    mark(ghost, origin!);
+    mark(ghost, origin);
     ghost.style.width = Math.hypot(alongX,alongY)/sx + 'px';
     ghost.style.minHeight = topToBottom/sy + 'px';
     ghost.style.transform = `rotate(${Math.atan2(alongY,alongX)}rad) scale(${sx},${sy})`;
@@ -199,7 +200,7 @@ export function createPdfTextBlockTransform({ surface,block, toPaper, fromScreen
   async function apply(change: PdfTextBlockTransformChange) {
     if (!frame.isConnected || signal?.aborted) return;
     const next = adjusted(bounds, change);
-    if (!change.rotationDelta && next.every((value, index) => Math.abs(value - bounds[index]!) < .000001)) return;
+    if (!change.rotationDelta && next.every((value, index) => Math.abs(value - itemAt(bounds, index)) < .000001)) return;
     pending = true;
     frame.setAttribute('aria-busy', 'true');
     draw(next,true,change.rotationDelta,change.scaleGlyphs);

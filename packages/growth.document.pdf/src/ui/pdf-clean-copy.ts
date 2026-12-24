@@ -79,7 +79,7 @@ export function showPdfCleanCopy(app: Workbench, options: PdfCleanCopyOptions, s
   if (scopes.length) {
     const fields=element('fieldset');
     fields.append(element('legend','',local('整份文档的清理范围','Document-wide cleanup')),
-      ...scopes.map(([key,label])=>option(label+' · '+options.scopes![key],'scope',key)));
+      ...scopes.map(([key,label])=>option(label+' · '+options.scopes?.[key],'scope',key)));
     content.append(fields);
   }
   if (!options.signatureImpact) content.append(element('p','muted',local(

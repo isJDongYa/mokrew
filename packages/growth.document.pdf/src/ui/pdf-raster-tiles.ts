@@ -1,6 +1,7 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { renderPdfPageToCanvas, resolvePdfCanvasBitmapSize } from '@mokrew/document/canvas/pdfCanvasDevice';
 import { element } from '@mokrew/workbench/ui/elements';
-import type { Fields } from '@mokrew/contracts/field-values';
+import type { PdfPreviewPage, PdfRenderResources } from '@mokrew/document/canvas/images';
 
 type Tile={x:number;y:number;width:number;height:number};
 const tileSide=1024;
@@ -33,7 +34,11 @@ class TileImages extends Map<string,Promise<HTMLImageElement>> {
     return this;
   }
   private trim() {
-    while(this.size>8 || this.bytes>imageLimit) this.delete(this.keys().next().value!);
+    while(this.size>8 || this.bytes>imageLimit) {
+      const first=this.keys().next();
+      if(first.done) break;
+      this.delete(first.value);
+    }
   }
   override delete(key:string) {
     this.bytes-=this.sizes.get(key)??0;
@@ -53,7 +58,7 @@ export function pdfRasterPreviewScale(page:{width:number;height:number}, scale:n
     : Math.min(scale,1600/(Math.max(page.width,page.height)*ratio));
 }
 
-function boundsOnPage(paper:DOMRect, view:DOMRect, rotation:number) {
+function boundsOnPage(paper:DOMRect, view:DOMRect, rotation:number): [number,number,number,number] | undefined {
   const left=Math.max(0,(view.left-viewportOverscan-paper.left)/paper.width);
   const right=Math.min(1,(view.right+viewportOverscan-paper.left)/paper.width);
   const top=Math.max(0,(view.top-viewportOverscan-paper.top)/paper.height);
@@ -65,8 +70,8 @@ function boundsOnPage(paper:DOMRect, view:DOMRect, rotation:number) {
   return [left,top,right,bottom];
 }
 
-export function mountPdfRasterTiles(stage:HTMLElement, viewport:HTMLElement, page:Fields, resources:unknown, scale:number, ratio:number) {
-  const {width,height}=resolvePdfCanvasBitmapSize(page as Parameters<typeof resolvePdfCanvasBitmapSize>[0],scale,ratio);
+export function mountPdfRasterTiles(stage:HTMLElement, viewport:HTMLElement, page:PdfPreviewPage, resources:PdfRenderResources, scale:number, ratio:number) {
+  const {width,height}=resolvePdfCanvasBitmapSize(page,scale,ratio);
   const layer=element('div','pdf-page-tiles');
   layer.setAttribute('aria-hidden','true');
   const live = new Map<string,HTMLCanvasElement>();
@@ -103,8 +108,8 @@ export function mountPdfRasterTiles(stage:HTMLElement, viewport:HTMLElement, pag
     painting=canvas;
     try {
       await renderPdfPageToCanvas({canvas,
-  page: page as typeof page & Parameters<typeof renderPdfPageToCanvas>[0]["page"],
-  renderResources: resources as Parameters<typeof renderPdfPageToCanvas>[0]["renderResources"],scale,devicePixelRatio:ratio,rasterTile:tile,sharedImageCache:images,
+  page: page,
+  renderResources: resources,scale,devicePixelRatio:ratio,rasterTile:tile,sharedImageCache:images,
         signal,browserRuntime:{window,document}});
       if (signal.aborted || live.get(key)!==canvas || !wanted.has(key)) return;
       const {x,y,width:w,height:h}=tile;
@@ -134,16 +139,16 @@ export function mountPdfRasterTiles(stage:HTMLElement, viewport:HTMLElement, pag
       const next = new Map<string,Tile>();
       if (bounds) {
         const [left,top,right,bottom]=bounds;
-        const fromX=Math.floor(left!*width/tileSide)*tileSide, fromY=Math.floor(top!*height/tileSide)*tileSide;
-        for(let y=fromY; y<bottom!*height; y+=tileSide) {
-          for(let x=fromX; x<right!*width; x+=tileSide) {
+        const fromX=Math.floor(left*width/tileSide)*tileSide, fromY=Math.floor(top*height/tileSide)*tileSide;
+        for(let y=fromY; y<bottom*height; y+=tileSide) {
+          for(let x=fromX; x<right*width; x+=tileSide) {
             next.set(`${x}:${y}`,{x,y,width:Math.min(tileSide,width-x),height:Math.min(tileSide,height-y)});
           }
         }
       }
       // At exceptional zoom or DPI keep the nearest tiles over the overview.
       if(next.size>tileLimit && bounds) {
-        const cx=(bounds[0]!+bounds[2]!)*width/2,cy=(bounds[1]!+bounds[3]!)*height/2;
+        const cx=(itemAt(bounds, 0)+itemAt(bounds, 2))*width/2,cy=(itemAt(bounds, 1)+itemAt(bounds, 3))*height/2;
         const distance=(t:Tile)=>Math.hypot(t.x+t.width/2-cx,t.y+t.height/2-cy);
         for(const [key] of [...next].sort((a,b)=>distance(a[1])-distance(b[1])).slice(tileLimit)) next.delete(key);
       }

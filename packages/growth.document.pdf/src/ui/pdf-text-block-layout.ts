@@ -1,5 +1,5 @@
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
-import { numeric, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -53,7 +53,7 @@ export function showPdfTextBlockLayout(tools:OfficeTools, target:Fields, initial
   const after=measureField(['段后（pt）','Space after (pt)'],0);
   const selected=measureField(['设置第几段','Paragraph number'],1);
   selected.step='1';selected.min='1';
-  const labelField=selected.closest('label')??selected.parentElement!;
+  const labelField=selected.closest('label')??selected.parentElement;
   const controls=[lineHeight,indent,hanging,before,after,align];
   const settings=()=>({lineHeight:Number(lineHeight.value),indent:Number(indent.value),hanging:Number(hanging.value),
     before:Number(before.value),after:Number(after.value),align:align.value});
@@ -71,7 +71,7 @@ export function showPdfTextBlockLayout(tools:OfficeTools, target:Fields, initial
   const sync=()=>{
     const total=count();
     selected.max=String(total);
-    labelField.hidden=total<2;
+    if(labelField)labelField.hidden=total<2;
     for(const k of choices.keys())if(k>total)choices.delete(k);
     if(editing>total)displayParagraph(total);
   };
@@ -126,7 +126,7 @@ export function showPdfTextBlockLayout(tools:OfficeTools, target:Fields, initial
     const cancel=AbortSignal.any([signal,lifetime.signal,controller.signal]);
     choices.set(editing,settings());
     const paragraphs=Array.from({length:count()},(_,n)=>choices.get(n+1)??defaults);
-    const values={text:editor.value,width:Number(width.value),height:Number(height.value),spacing:Number(spacing.value),...paragraphs[0]!,paragraphs};
+    const values={text:editor.value,width:Number(width.value),height:Number(height.value),spacing:Number(spacing.value),...itemAt(paragraphs, 0),paragraphs};
     const command={...target,operation:'reflowTextBlock',layout:values};
     status.textContent=label(['正在测量原生字体…','Measuring the native font…']);
     tools.app.act(async()=>{
@@ -162,7 +162,7 @@ export function showPdfTextBlockLayout(tools:OfficeTools, target:Fields, initial
           : label(['文字位于指定边界内','The text fits inside the selected boundary']);
         if(overflow&&unfitted.length){
           status.textContent+=' · '+label(['首个未容纳行范围','First line outside the boundary'])+
-            ' ['+numeric(unfitted[0]!.start)+', '+numeric(unfitted[0]!.end)+')';
+            ' ['+numeric(itemAt(unfitted, 0).start)+', '+numeric(itemAt(unfitted, 0).end)+')';
         }
         if(!overflow) { proposed={command,revision}; commit.disabled=false; }
       } catch(error) {

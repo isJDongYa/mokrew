@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import {processColorants} from './engine/pdfRuntime/graphics/pdfProcessScreenProof.js';
 
 type Space={kind:string;colorantName?:string;colorantNames?:string[];alternate?:Space | null;tintTransform?:unknown};
@@ -18,7 +18,7 @@ function cmyk(kind:string,components:number[]){
   if(!isList(components)||!components.every(Number.isFinite))unsupported('无效色值');
   const values=components.map(clamp);
   if(kind==='DeviceCMYK' && values.length===4)return values;
-  if(kind==='DeviceGray' && values.length===1)return [0,0,0,1-values[0]!];
+  if(kind==='DeviceGray' && values.length===1)return [0,0,0,1-itemAt(values, 0)];
   if(kind==='DeviceRGB' && values.length===3){
     const [r=0,g=0,b=0]=values,white=Math.max(r,g,b);
     return white?[1-r/white,1-g/white,1-b/white,1-white]:[0,0,0,1];
@@ -41,14 +41,15 @@ export function pdfOverprintProof(){
       if(inks.includes('All')&&inks.length!==1)unsupported('多通道套版色');
       const spots=inks.filter(n=>n!=='All' && n!=='None' && !processInks.includes(n));
       if(spots.length){
-        const existing=seen.get(spots[0]!);
+        const existing=seen.get(itemAt(spots, 0));
         if(!existing){
-          if(!space.alternate||spots.some(n=>seen.has(n))||names.length+spots.length>12)
+          const alternate=space.alternate;
+          if(!alternate||spots.some(n=>seen.has(n))||names.length+spots.length>12)
             unsupported('专色相互冲突或超过 8 个');
           const group:Alternate={names:inks,fn:space.tintTransform,convert:values=>{
             const alt=context.evaluateFunction(space.tintTransform,values);
             if(!alt)unsupported('专色转换函数');
-            return cmyk(space.alternate!.kind,alt);
+            return cmyk(alternate.kind,alt);
           }};
           group.convert(components);
           groups.push(group);
@@ -59,17 +60,17 @@ export function pdfOverprintProof(){
       return {kind,names:inks,tints:components.map(clamp)};
     }
     const tints=cmyk(kind,components);
-    return kind==='DeviceGray'?{kind,names:['Black'],tints:[tints[3]!]}:{kind,names:processInks,tints};
+    return kind==='DeviceGray'?{kind,names:['Black'],tints:[itemAt(tints, 3)]}:{kind,names:processInks,tints};
   }
   function compose(planes:Uint8Array[],output:Uint8ClampedArray,transform:(values:number[],intent:string)=>number[]|null,signal:AbortSignal){
     const lookup=new Map<string,number[]>();
     const mapping=groups.map(group=>group.names.map(n=>processInks.includes(n)?-1:names.indexOf(n)));
     const inks=new Array<number>(planes.length);
-    for(let i=0;i<planes[0]!.length;i++){
+    for(let i=0;i<itemAt(planes, 0).length;i++){
       if((i&4095)===0)signal.throwIfAborted();
       let key='';
       for(let c=0;c<planes.length;c++){
-        const value=planes[c]![i]!;
+        const value=itemAt(itemAt(planes, c), i);
         key+=String.fromCharCode(value);
         inks[c]=value/255;
       }
@@ -80,16 +81,16 @@ export function pdfOverprintProof(){
         // inputs enter the alternate transform. Process values already have
         // their own plates and must not be applied a second time.
         for(const [j,group] of groups.entries()){
-          const tints=mapping[j]!.map(index=>index<0?0:inks[index]!);
+          const tints=itemAt(mapping, j).map(index=>index<0?0:itemAt(inks, index));
           if(!tints.some(Boolean))continue;
           const extra=group.convert(tints);
-          for(let k=0;k<4;k++)values[k]=1-(1-values[k]!)*(1-extra[k]!);
+          for(let k=0;k<4;k++)values[k]=1-(1-itemAt(values, k))*(1-itemAt(extra, k));
         }
         rgb=transform(values,'RelativeColorimetric')??unsupported('输出 ICC 无法转换');
         if(lookup.size>=65536)unsupported('颜色组合过多');
         lookup.set(key,rgb);
       }
-      for(let c=0;c<3;c++)output[i*4+c]=Math.round(clamp(rgb[c]!)*255);
+      for(let c=0;c<3;c++)output[i*4+c]=Math.round(clamp(itemAt(rgb, c))*255);
       output[i*4+3]=255;
     }
   }
@@ -102,7 +103,7 @@ function inkCoverage(brush:Brush,ink:string,overprint:boolean,mode:number){
   if(brush.names[0]==='All')return brush.tints[0];
   const i=brush.names.indexOf(ink);
   if(i<0)return overprint?undefined:0;
-  const tint=brush.tints[i]!;
+  const tint=itemAt(brush.tints, i);
   if(overprint && mode===1 && brush.kind==='DeviceCMYK' && tint===0)return;
   return tint;
 }

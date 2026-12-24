@@ -1,5 +1,5 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 
@@ -49,11 +49,11 @@ export function mountPdfImageCrop(options:{image:Fields;bitmap:string;surface:HT
   tools.append(size,cancel,confirm);
   let applying=false;
   const handles=grips.map(([u,v],index)=>{
-    const label=local(([
+    const label=local(itemAt([
       ['裁剪左下角','Crop from the bottom left'],['裁剪下边','Crop from the bottom'],['裁剪右下角','Crop from the bottom right'],
       ['裁剪右边','Crop from the right'],['裁剪右上角','Crop from the top right'],['裁剪上边','Crop from the top'],
       ['裁剪左上角','Crop from the top left'],['裁剪左边','Crop from the left'],
-    ] as const)[index]!);
+    ] as const,index));
     const handle=button(label,()=>{},undefined,'pdf-image-crop-grip');
     handle.textContent='';
     handle.dataset.pdfCropGrip=u+','+v;
@@ -71,7 +71,7 @@ export function mountPdfImageCrop(options:{image:Fields;bitmap:string;surface:HT
   function close():void { controller.abort() }
   async function save():Promise<void> {
     if (applying || signal.aborted) return;
-    if (bounds.every((value,index)=>Math.abs(value-initial[index]!)<1e-7) && !offset.x && !offset.y) {close();return}
+    if (bounds.every((value,index)=>Math.abs(value-itemAt(initial, index))<1e-7) && !offset.x && !offset.y) {close();return}
     applying=confirm.disabled=cancel.disabled=true;
     const [l,b,r,t]=bounds;
     const crop={left:Math.max(0,l-offset.x),bottom:Math.max(0,b-offset.y),right:Math.max(0,1-r+offset.x),top:Math.max(0,1-t+offset.y)};
@@ -92,7 +92,8 @@ export function mountPdfImageCrop(options:{image:Fields;bitmap:string;surface:HT
     const outer=boxPoints([offset.x,offset.y,offset.x+1,offset.y+1]).map(paper);
     const inner=boxPoints(bounds).map(paper);
     const line=(points:Point[])=>points.map(point=>`${point.x*1000},${point.y*1000}`).join(' ');
-    const [a,b,,d]=outer as [Point,Point,Point,Point];
+    const [a,b,,d]=outer;
+    if(!a||!b||!d)return;
     const coefficients=[b.x-a.x,b.y-a.y,d.x-a.x,d.y-a.y,a.x,a.y].map(value=>1000*value);
     bitmap.setAttribute('transform',`matrix(${coefficients.join(' ')})`);
     originalEdge.setAttribute('points',line(outer));
@@ -101,8 +102,8 @@ export function mountPdfImageCrop(options:{image:Fields;bitmap:string;surface:HT
     const [left,bottom,right,top]=bounds;
     for (const [index,[u,v]] of grips.entries()) {
       const point=paper({x:left+(right-left)*u,y:bottom+(top-bottom)*v});
-      handles[index]!.style.left=point.x*100+'%';
-      handles[index]!.style.top=point.y*100+'%';
+      itemAt(handles, index).style.left=point.x*100+'%';
+      itemAt(handles, index).style.top=point.y*100+'%';
     }
     const width=(right-left)*Math.hypot(matrix.a,matrix.b)*options.unit;
     const height=(top-bottom)*Math.hypot(matrix.c,matrix.d)*options.unit;

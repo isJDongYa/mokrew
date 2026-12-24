@@ -123,7 +123,8 @@ export function showPdfFieldEditor(app:Workbench,target:PdfSelection,fields:Fiel
     const list=element('ol');
     actions.append(element('strong','',events[code]??code),list);
     while(queue.length){
-      const current=queue.shift()!;
+      const current=queue.shift();
+      if(!current)break;
       if(seen.has(current.id))continue;
       seen.add(current.id);
       const a=current.action,reset=a.type==='ResetForm';
@@ -144,7 +145,7 @@ export function showPdfFieldEditor(app:Workbench,target:PdfSelection,fields:Fiel
     const number=type.value==='number',bounds=number&&validate.value==='bounds',removing=!!source.numberRule&&!number;
     sizeHint.textContent=size.valueAsNumber===12?l('小四 · 12 pt','12 pt'):size.valueAsNumber===0?l('自动字号','Auto size'):'';
     precision.disabled=validate.disabled=!number;min.disabled=max.disabled=!bounds;
-    remove.parentElement!.hidden=!removing;
+    if(remove.parentElement)remove.parentElement.hidden=!removing;
     const qualified=stringValue(source.name).slice(0,-partial.length)+name.value.trim();
     let issue='';
     if(!writable)issue=l('当前控件只供查看。','This widget is view only.');

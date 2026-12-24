@@ -46,10 +46,10 @@ export function pdfObjectProperties(app: Workbench, selection: PdfSelection, edi
   if (selectedField && typeof selectedField.ref === 'string' && typeof selectedField.id === 'string'
       && selectedField.terminal === true && ['Tx','Ch','Btn'].includes(stringValue(selectedField.type))) {
     caption(['表单字段属性', 'Form field properties']);
-    if ((selection.fieldWidgets?.length ?? 0)>1) {
+    if (selection.fieldWidgets && selection.fieldWidgets.length>1) {
       const name=stringValue(selectedField.name);
       note(['主字段 · '+name,'Primary field · '+name]);
-      const widgets=selection.fieldWidgets!;
+      const widgets=selection.fieldWidgets;
       const mixed=new Set(widgets.map(({field})=>[field.type,field.flags,field.defaultAppearance,field.maxLength].join('/'))).size>1;
       const count=widgets.length;
       note([count+' 个控件 · '+(mixed?'混合属性':'相同输入属性')+' · 共同操作为对齐、分布和独立复制。下方属性仅修改主字段。',
@@ -158,7 +158,7 @@ export function pdfObjectProperties(app: Workbench, selection: PdfSelection, edi
     caption(['嵌套图片','Nested image']);
     note(['仅替换当前实例。其他位置继续使用原图。','Replace this occurrence only. Other placements keep the original image.']);
     panel.append(button(local(['替换图片','Replace image']),event=>
-      replaceImage(event.currentTarget as HTMLElement,selection.page,image),'image-up'));
+      event.currentTarget instanceof HTMLElement && replaceImage(event.currentTarget,selection.page,image),'image-up'));
     return panel;
   }
   const imageTarget = object(image?.editTarget);
@@ -178,7 +178,7 @@ export function pdfObjectProperties(app: Workbench, selection: PdfSelection, edi
       opacity=>action('setImageOpacity',{...details,opacity:opacity/100}), 0, 100);
     panel.append(button(local(['水平翻转','Flip horizontally']),()=>app.act(()=>place({flipX:placement.flipX!==true})),'flip-horizontal'));
     if (replaceImage) panel.append(button(local(['替换图片','Replace image']),event=>
-      replaceImage(event.currentTarget as HTMLElement,selection.page,image),'image-up'));
+      event.currentTarget instanceof HTMLElement && replaceImage(event.currentTarget,selection.page,image),'image-up'));
     return panel;
   }
 

@@ -16,8 +16,8 @@ export function showPdfProcessScreenProof(app: Workbench, page: number, signal: 
   const controls = element('div', 'office-row pdf-output-proof-controls');
   const channel = element('select', 'office-select');
   channel.setAttribute('aria-label', local('色版', 'Plate'));
-  for (const [name, label] of [['Cyan', '青色'], ['Magenta', '品红'], ['Yellow', '黄色'], ['Black', '黑色']]) {
-    channel.add(new Option(local(label!, name!), name));
+  for (const [name, label] of [['Cyan', '青色'], ['Magenta', '品红'], ['Yellow', '黄色'], ['Black', '黑色']] as const) {
+    channel.add(new Option(local(label, name), name));
   }
   const stage = element('div', 'pdf-output-proof-paper');
   const status = element('footer', 'muted');

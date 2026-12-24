@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { pdfPageAt, pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
 import { type PdfRefValue, type PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type {CanvasEnvironment} from '@mokrew/contracts/environment';
@@ -33,7 +33,9 @@ function textPages(data:Buffer,environment:Environment,signal:AbortSignal) {
     signal.throwIfAborted();
     let run='',advance=0;
     for(const c of line){
-      const dx=glyphs[c]!.width*size/1000;
+      const glyph=glyphs[c];
+      if(!glyph) throw new Error('无法生成可搜索正文，请检查本机可用字体。');
+      const dx=glyph.width*size/1000;
       if(advance+dx>width-2*margin){rows.push(run);run='';advance=0}
       run+=c;advance+=dx;
     }
@@ -56,7 +58,8 @@ function textPages(data:Buffer,environment:Environment,signal:AbortSignal) {
       ops.push('BT','1 0 0 1 '+margin+' '+(height-margin-size-line*leading).toFixed(4)+' Tm');
       let font='',hex='';
       for(const c of row){
-        const code=codes.get(c)!;
+        const code=codes.get(c);
+      if(!code) throw new Error('无法生成可搜索正文，请检查本机可用字体。');
         if(font!==code.font) {
           if(hex)ops.push('<'+hex+'> Tj');
           font=code.font;hex='';
@@ -99,7 +102,7 @@ export async function projectPdfPageSource(input:unknown,drawing:CanvasEnvironme
   const txt=source.kind==='text';
   if(txt ? !/\.txt$/iu.test(name)||content.length!==1||size>1_400_000 : source.kind!=='image'&&source.kind!=='office')
     throw new Error('请选择 UTF-8 文本、受支持的图片或 Office 打印页。');
-  const ast=txt?textPages(content[0]!.bytes,environment,signal):
+  const ast=txt?textPages(itemAt(content, 0).bytes,environment,signal):
     await createScanPdfAst(drawing,content,name,{paper:'image',orientation:'auto',margin:0,dpi:96},signal);
   signal.throwIfAborted();
   const bytes=compilePdfDocumentAst(ast,{mode:'full'});

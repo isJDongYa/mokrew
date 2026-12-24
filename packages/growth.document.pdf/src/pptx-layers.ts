@@ -1,4 +1,4 @@
-import { numbers, isList } from '@mokrew/contracts/field-values';
+import { itemAt, numbers, isList } from '@mokrew/contracts/field-values';
 import {record} from '@mokrew/contracts/schema';
 
 type Fields=Record<string,unknown>;
@@ -12,7 +12,7 @@ const textState=new Set(['beginText','endText','showGlyphRun','setFillColor','se
 // raster. A run must have exactly one matching source and one paint operation.
 export function pdfPptxLayers(page:Fields,scale:number) {
   const items=rows(page.textItems),ops=rows(page.renderOps);
-  const flat={background:page,labels:[] as Label[]};
+  const flat={background:page,labels:[]};
   const [x0,y0]=isList(page.cropBox)?page.cropBox:[0,0];
   if(page.rotation || x0 || y0 || page.userUnit!==1 || rows(page.annotations).length
     || !items.length || items.length>256 || !Number.isFinite(scale) || scale<=0) return flat;
@@ -25,7 +25,7 @@ export function pdfPptxLayers(page:Fields,scale:number) {
   const excluded=new Set<number>(),labels:Label[]=[];
   if(ops.some(op=>/clip|mask|group|pattern|blend|opacity/iu.test(String(op.type))))return flat;
   for(let i=ops.length-1;i>=0;i--) {
-    const op=ops[i]!;
+    const op=itemAt(ops, i);
     if(!textState.has(String(op.type)))break;
     if(op.type!=='showGlyphRun') continue;
     if(op.renderingMode!==0||!isList(op.glyphs))break;

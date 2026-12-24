@@ -118,7 +118,8 @@ export function bindPdfTouch({viewport,signal,canSelect,enabled,textPoint,word,z
     const before=pinch();
     fingers.set(event.pointerId,point);
     if (before && page) {
-      const after=pinch()!;
+      const after=pinch();
+      if(!after)return;
       if (before.length>8 && after.length>8) zoom(page,before,after.length/before.length);
       viewport.scrollBy(before.x-after.x,before.y-after.y);
       return;

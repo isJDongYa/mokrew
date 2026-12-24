@@ -1,4 +1,4 @@
-import { numbers, finite, isList, isObject } from '@mokrew/contracts/field-values';
+import { itemAt, numbers, finite, isList, isObject } from '@mokrew/contracts/field-values';
 import { isMatrix, isGlyphRun, isQuad } from '@mokrew/contracts/pdf-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { pdfRunCaption, placePdfTextTools, type PdfContext } from './pdf-context.js';
@@ -118,12 +118,16 @@ export function pdfNativeEditNotice(run?: Record<string, unknown>): Caption | un
       ? ['此段的原字形轮廓无法可靠重建。', 'The original outlines for this text cannot be reproduced reliably.'] : undefined);
 }
 
+function isTextRun(value: Record<string, unknown>): value is InlineTextRun {
+  return typeof value.text==='string' && isObject(value.editTarget);
+}
+
 export function editablePdfInlineRun(run: Record<string, unknown> | undefined): InlineTextRun | undefined {
-  if (!run || typeof run.text !== 'string' || !run.text.length || /[\r\n]/u.test(run.text) || run.source === 'ocr'
+  if (!run || !isTextRun(run) || !run.text.length || /[\r\n]/u.test(run.text) || run.source === 'ocr'
     || run.ocrBlock || run.glyphOutlineStatus === 'not-painted' || pdfNativeEditNotice(run)) return;
-  const target = run.editTarget as InlineTextRun['editTarget'] | undefined;
-  if (!target || typeof target.documentId !== 'string' || !Number.isSafeInteger(target.revision) || typeof target.nodeId !== 'string') return;
-  return run as InlineTextRun;
+  const target = run.editTarget;
+  if (typeof target.documentId !== 'string' || !Number.isSafeInteger(target.revision) || typeof target.nodeId !== 'string') return;
+  return run;
 }
 
 type NextImage = {page:number; image:Fields};
@@ -384,21 +388,21 @@ export function createPdfInlineTextEditor(options: {
     const {selectionStart:start,selectionEnd:end,selectionDirection:direction}=edit.input;
     const offset=direction==='backward' ? start : end;
     const saved=edit.verticalCaret?.offset===offset ? edit.verticalCaret : undefined;
-    const line=saved?.line ?? lines.findIndex(({stops})=>offset>=stops[0]!.offset && offset<=stops.at(-1)!.offset);
+    const line=saved?.line ?? lines.findIndex(({stops})=>offset>=itemAt(stops, 0).offset && offset<=itemAt(stops, stops.length-1).offset);
     if (line<0) return false;
-    const stops=lines[line]!.stops;
-    const position=stops.find(stop=>stop.offset>=offset) ?? stops.at(-1)!;
+    const stops=itemAt(lines, line).stops;
+    const position=stops.find(stop=>stop.offset>=offset) ?? itemAt(stops, stops.length-1);
     let destination=position;
     const vertical=event.key==='ArrowUp' || event.key==='ArrowDown';
     if (vertical) {
       const next=Math.max(0,Math.min(lines.length-1,line+(event.key==='ArrowDown' ? 1 : -1)));
       const goal=saved?.x ?? position.x;
-      const candidates=lines[next]!.stops;
+      const candidates=itemAt(lines, next).stops;
       destination=next===line ? position
         : candidates.reduce((near,stop)=>Math.abs(stop.x-goal)<Math.abs(near.x-goal) ? stop : near);
       edit.verticalCaret={offset:destination.offset,line:next,x:goal};
     } else {
-      destination=(event.key==='Home' ? stops[0] : stops.at(-1))!;
+      destination=itemAt(stops, event.key==='Home' ? 0 : stops.length-1);
       edit.verticalCaret=undefined;
     }
     const anchor=event.shiftKey ? direction==='backward' ? end : start : destination.offset;
@@ -468,7 +472,7 @@ export function createPdfInlineTextEditor(options: {
         line.classList.add('pdf-inline-caret');
         line.setAttribute('vector-effect','non-scaling-stroke');
         for (const [label,index] of [[1,0],[2,2]] as const) {
-          const from=quad[index]!, to=quad[index+1]!;
+          const from=itemAt(quad, index), to=itemAt(quad, index+1);
           line.setAttribute('x'+label,String(from.x+(to.x-from.x)*ratio));
           line.setAttribute('y'+label,String(layout.height-from.y-(to.y-from.y)*ratio));
         }
@@ -479,7 +483,7 @@ export function createPdfInlineTextEditor(options: {
       const quad=pdfTextMarkupQuad(item,Math.max(0,start-offset),Math.min(item.text.length,end-offset));
       if (!quad) continue;
       const shape=document.createElementNS(namespace,'polygon');
-      shape.setAttribute('points',[0,1,3,2].map(index=>quad[index]!.x+','+(layout.height-quad[index]!.y)).join(' '));
+      shape.setAttribute('points',[0,1,3,2].map(index=>itemAt(quad, index).x+','+(layout.height-itemAt(quad, index).y)).join(' '));
       layer.append(shape);
     }
     if (!layer.childElementCount) return;
@@ -655,10 +659,13 @@ export function createPdfInlineTextEditor(options: {
         selected=mark;
         insert.disabled=true;
         for (const child of choices.children)child.setAttribute('aria-pressed',String(child===item));
-        const point='U+'+mark.codePointAt(0)!.toString(16).toUpperCase().padStart(4,'0');
+        const code=mark.codePointAt(0);
+        if(code===undefined)return;
+        const point='U+'+code.toString(16).toUpperCase().padStart(4,'0');
         status.textContent=face+' · '+point+' …';
-        const check:PdfInlineTextChange=owner ? {operation:'replaceText',pageNumber:edit.pageNumber,target:owner.editTarget,text:mark}
-          : {...change(edit),text:mark} as PdfInlineTextChange;
+        const draft:PdfInlineTextChange=owner ? {operation:'replaceText',pageNumber:edit.pageNumber,target:owner.editTarget,text:mark} : change(edit);
+        if(draft.operation==='batch')return;
+        const check:PdfInlineTextChange={...draft,text:mark};
         void options.probe(check,task.signal).then(()=>{
           if(task.signal.aborted)return;
           status.textContent=face+' · '+point+' · '+local(['可用','Available']);
@@ -883,8 +890,8 @@ export function createPdfInlineTextEditor(options: {
     frame.style.fontSize = entry.anchor.style.fontSize;
     frame.style.transform = entry.anchor.style.transform;
     frame.style.inlineSize = Math.max(1, entry.anchor.offsetWidth) / Math.max(1, entry.surface.clientWidth) * 100 + '%';
-    const appearance = entry.run?.editorAppearance as Record<string,unknown> | undefined;
-    if (appearance) {
+    const appearance = entry.run?.editorAppearance;
+    if (isObject(appearance)) {
       const family = typeof appearance.fontName==='string' ? appearance.fontName.replace(/^[A-Z]{6}\+/u,'') : '';
       if (family.startsWith('Times')) frame.style.fontFamily = '"Times New Roman",Times,serif';
       else if (family.startsWith('Courier')) frame.style.fontFamily = '"Courier New",Courier,monospace';

@@ -1,3 +1,5 @@
+import { choice } from '@mokrew/contracts/response-checks';
+import { object, isList, itemAt } from '@mokrew/contracts/field-values';
 import {randomUUID} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -13,16 +15,15 @@ import {decodePdfStreamData} from './engine/pdfRuntime/filters/pdfFilters.js';
 
 const flavors=['4','4e','4f'] as const;
 type Flavor=typeof flavors[number];
-type Fields=Record<string,unknown>;
 type Programs=NonNullable<typeof managedPrograms.contract>;
 type Files=Pick<FileEnvironment,'mkdirSync'|'atomicWrite'|'rmSync'>;
 const inputLimit=128*1024*1024;
 const reportLimit=8*1024*1024;
-const object=(value:unknown):Fields=>value&&typeof value==='object'&&!Array.isArray(value)?value as Fields:{};
-const rows=(value:unknown)=>Array.isArray(value)?value.map(object):[];
+const rows=(value:unknown)=>isList(value)?value.map(object):[];
+const validFlavor=choice(...flavors);
 function profile(input:unknown):Flavor {
-  if(typeof input!=='string'||!flavors.includes(input as Flavor)) throw new RangeError('请选择受支持的 PDF/A-4 配置。');
-  return input as Flavor;
+  if(!validFlavor(input)) throw new RangeError('请选择受支持的 PDF/A-4 配置。');
+  return input;
 }
 
 export function pdfA4ConformanceCandidate(input:Uint8Array|PdfTree,selected:Flavor) {
@@ -88,7 +89,7 @@ export function readPdfConformanceReport(value:unknown,selected:Flavor) {
   const root=object(object(value).report);
   const jobs=rows(root.jobs);
   if(jobs.length!==1) throw new Error('veraPDF 报告不包含所请求的单个文件。');
-  const result=jobs[0]!.validationResult;
+  const result=itemAt(jobs, 0).validationResult;
   const reports=Array.isArray(result)?result.map(object):[object(result)];
   const exact=reports.find(entry=>entry.profileName==='PDF/A-'+selected+' validation profile');
   const summary=object(root.batchSummary);

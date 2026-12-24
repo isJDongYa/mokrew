@@ -1,4 +1,5 @@
-import { finite, isList, isObject, numbers } from '@mokrew/contracts/field-values';
+import { type PdfPreviewPage, type PdfRenderResources } from '@mokrew/document/canvas/images';
+import { itemAt, finite, isList, isObject, numbers } from '@mokrew/contracts/field-values';
 import { renderPdfPageToCanvas } from '@mokrew/document/canvas/pdfCanvasDevice';
 
 type Field = Record<string, unknown>;
@@ -45,7 +46,7 @@ function candidates(commands:Field[],glyphPaths:unknown[],height:number) {
         const glyphs=tuple(op.glyphs);
         if(glyphs.length%7)return;
         for(let i=0;i<glyphs.length;i+=7){
-          const slot=glyphs[i]!;
+          const slot=itemAt(glyphs, i);
           if(!glyphPaths[slot])return;
           const data=tuple(glyphPaths[slot]);
           if(!data.length)continue;
@@ -54,12 +55,12 @@ function candidates(commands:Field[],glyphPaths:unknown[],height:number) {
           const box:Box={left:Infinity,top:Infinity,right:-Infinity,bottom:-Infinity};
           let path='';
           for(let j=0;j<data.length;){
-            const code=data[j++]!;
+            const code=itemAt(data, j++);
             const length=[2,2,6,0][code];
             if(length===undefined||j+length>data.length)return;
             path+='MLCZ'[code]+data.slice(j,j+length).join(' ');
             for(let k=j;k<j+length;k+=2){
-              const p=matrix.transformPoint({x:data[k]!,y:data[k+1]!});
+              const p=matrix.transformPoint({x:itemAt(data, k),y:itemAt(data, k+1)});
               if(!Number.isFinite(p.x+p.y))return;
               box.left=Math.min(box.left,p.x);box.top=Math.min(box.top,p.y);
               box.right=Math.max(box.right,p.x);box.bottom=Math.max(box.bottom,p.y);
@@ -78,7 +79,7 @@ function candidates(commands:Field[],glyphPaths:unknown[],height:number) {
   if(paths.length&&!stack.length)return {paths,boxes,indexes};
 }
 
-export async function preparePrintRegions(blob:Blob,prepared:Field,resources:unknown,
+export async function preparePrintRegions(blob:Blob,prepared:PdfPreviewPage,resources:PdfRenderResources,
   canvas:HTMLCanvasElement,scale:number,signal:AbortSignal){
   const commands=prepared.renderOps;
   const width=Number(prepared.width),height=Number(prepared.height);
@@ -92,12 +93,14 @@ export async function preparePrintRegions(blob:Blob,prepared:Field,resources:unk
   try{
     const page={...prepared,renderOps:commands.filter((_,i)=>!runs.indexes.has(i))};
     await renderPdfPageToCanvas({canvas: surface,
-  page: page as typeof page & Parameters<typeof renderPdfPageToCanvas>[0]["page"],
+  page: page,
       renderResources: {glyphOffset,glyphVersion,glyphPaths},scale,devicePixelRatio:1,signal,
       browserRuntime:{window,document}});
     signal.throwIfAborted();
     const {width:w,height:h}=surface;
-    const pixels=surface.getContext('2d')!.getImageData(0,0,w,h).data;
+    const source=surface.getContext('2d');
+    if(!source)return;
+    const pixels=source.getImageData(0,0,w,h).data;
     let x1=w,y1=h,x2=0,y2=0;
     for(let y=0;y<h;y++)for(let x=0;x<w;x++){
       const k=(y*w+x)*4;
@@ -113,7 +116,9 @@ export async function preparePrintRegions(blob:Blob,prepared:Field,resources:unk
     if(runs.boxes.some(b=>b.left*scale<x2+1&&b.right*scale>x1-1&&b.top*scale<y2+1&&b.bottom*scale>y1-1))return;
     const region=document.createElement('canvas');
     region.width=x2-x1;region.height=y2-y1;
-    region.getContext('2d')!.drawImage(surface,-x1,-y1);
+    const context=region.getContext('2d');
+    if(!context)return;
+    context.drawImage(surface,-x1,-y1);
     const bounds={left:x1/w,top:y1/h,right:x2/w,bottom:y2/h};
     const raster=region.toDataURL('image/png');
     if(raster.startsWith('data:image/png;'))
@@ -130,7 +135,8 @@ export function printSheet(sheet:HTMLElement,image:HTMLImageElement,blob:Blob){
   if(!mixed)return sheet;
   const {paths,bounds,raster,paper}=mixed;
   sheet.dataset.pdfPrintRegion=JSON.stringify({bounds,paths:paths.length,ops:[...new Set(paths.map(p=>p.index))]});
-  const copy=sheet.cloneNode(true) as HTMLElement;
+  const copy=sheet.cloneNode(true);
+  if(!(copy instanceof HTMLElement))return sheet;
   const width=Number.parseFloat(image.style.width), height=Number.parseFloat(image.style.height);
   const vector=document.createElementNS(svgNamespace,'svg');
   // Use the same positioned artwork as the whole-page preview. An extra
@@ -158,6 +164,6 @@ export function printSheet(sheet:HTMLElement,image:HTMLImageElement,blob:Blob){
   part.style.top=center(bounds.top,bounds.bottom,height);
   part.style.width=(bounds.right-bounds.left)*width+'px';
   part.style.height=(bounds.bottom-bounds.top)*height+'px';
-  copy.querySelector('img')!.replaceWith(vector,part);
+  copy.querySelector('img')?.replaceWith(vector,part);
   return copy;
 }

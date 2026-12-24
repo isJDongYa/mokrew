@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   PdfMatrix as Matrix, PdfPreviewPageSnapshot, PdfRenderOpSnapshot, PdfTextItemSnapshot,
 } from './engine/pdfRuntime/pdfTypes.js';
@@ -81,7 +82,7 @@ export async function slideObjects(
       }else if(kind==='drawImage'&&axis(state.matrix)&&op.resourceId){
         item={index,kind:'picture',bounds:rect(0,0,1,1),resourceId:op.resourceId};
       }else if(['fill','stroke','fillStroke'].includes(kind)&&axis(state.matrix)&&!state.dash){
-        const first=path[0]!,last=path[1]!;
+        const first=itemAt(path, 0),last=itemAt(path, 1);
         if(path.length===1&&first.type==='rectangle'){
           item={index,kind:'rectangle',bounds:rect(first.x,first.y,first.width,first.height),
             fill:kind==='stroke'?{kind:'none'}:{color:state.fill},line:kind==='fill'?{kind:'none'}:stroke};

@@ -62,7 +62,7 @@ export function createPdfNavigation(host: OrganizationHost, pane: NavigationHost
   thumbnailScale.min='45';
   thumbnailScale.max='100';
   thumbnailScale.step='5';
-  thumbnailScale.title=thumbnailScale.getAttribute('aria-label')!;
+  thumbnailScale.title=thumbnailScale.getAttribute('aria-label')??'';
   thumbnailScale.addEventListener('input',()=>{
     navigation.style.setProperty('--pdf-thumbnail-scale',thumbnailScale.value+'%');
     const selected=navContent.querySelector<HTMLElement>('[aria-current="page"]');
@@ -85,7 +85,8 @@ export function createPdfNavigation(host: OrganizationHost, pane: NavigationHost
     };
   }
   function controls(section: PdfNavigationSection) {
-    return available()[section] ? [buttons.find(item=>item.section===section)!.reading] : [];
+    const button=buttons.find(item=>item.section===section);
+    return available()[section] && button ? [button.reading] : [];
   }
   function sync(edit:boolean, visible:boolean) {
     const enabled=available();

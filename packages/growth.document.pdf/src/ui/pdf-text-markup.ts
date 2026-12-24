@@ -4,7 +4,7 @@ export type PdfTextMarkup = 'Highlight' | 'Underline' | 'StrikeOut' | 'Squiggly'
 type Point = { x:number; y:number };
 
 export function pdfTextMarkupQuad(item: Record<string,unknown>, start:number, end:number,
-  purpose:'selection'|'annotation'='selection'): Point[] | undefined {
+  purpose:'selection'|'annotation'='selection'): [Point,Point,Point,Point] | undefined {
   if (typeof item.text!=='string' || start>=end || !item.text.slice(start,end).trim() || item.writingMode===1) return;
   const width=Number(item.width),height=Number(item.height),x=Number(item.x),y=Number(item.y);
   if (![width,height,x,y].every(Number.isFinite) || width<=0 || height<=0) return;
@@ -52,7 +52,7 @@ export function pdfInsertionGap(item:Record<string,unknown>,point:Point) {
   if (typeof item.text!=='string') return;
   const quad=pdfTextMarkupQuad(item,0,item.text.length);
   if (!quad) return;
-  const [a,b,c]=quad as [Point,Point,Point,Point];
+  const [a,b,c]=quad;
   const dx=b.x-a.x,dy=b.y-a.y,ux=c.x-a.x,uy=c.y-a.y;
   const det=dx*uy-dy*ux;
   if (Math.abs(det)<1e-7) return;

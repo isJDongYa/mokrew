@@ -1,9 +1,10 @@
+import { shape, finite } from '@mokrew/contracts/response-checks';
 import { isList, isObject } from '@mokrew/contracts/field-values';
 import { unchangedImageTile } from './engine/pdfRuntime/document/pdfImageImpact.js';
 import type { DocumentTarget,DocumentFields } from '@mokrew/contracts/document-engine';
 import { documentTarget } from '@mokrew/contracts/document-review';
 import { type TargetDecision } from '@mokrew/document/native';
-import { pdfPageSurfaceTransforms } from './engine/pdfRuntime/geometry/pdfPageGeometry.js';
+import { readPdfPageGeometry, pdfPageSurfaceTransforms } from './engine/pdfRuntime/geometry/pdfPageGeometry.js';
 
 // Unknown targets follow the file. A target name alone cannot override a
 // declared font, transparency group, permission or annotation print flag.
@@ -62,6 +63,7 @@ type TileContent={
   transforms:ReturnType<typeof pdfPageSurfaceTransforms>;bytes:Uint8Array;
   extent:Tile;bitmap:{width:number;height:number};composition:'page'|'tile';
 };
+const validTile=shape({x:finite,y:finite,width:finite,height:finite});
 export function displayRequest(request:DocumentFields,pages:number) {
   const target=documentTarget(request.target);
   if(target.purpose!=='display'||request.print||request.printBox)
@@ -71,8 +73,8 @@ export function displayRequest(request:DocumentFields,pages:number) {
     throw new RangeError('PDF 图块页码无效');
   if(typeof scale!=='number'||!Number.isFinite(scale)||scale<.01||scale>16)
     throw new RangeError('PDF 图块缩放无效');
-  const box=request.tile as Tile|undefined;
-  if(!box||![box.x,box.y,box.width,box.height].every(Number.isSafeInteger)
+  const box=request.tile;
+  if(!validTile(box)||![box.x,box.y,box.width,box.height].every(Number.isSafeInteger)
     ||box.x<0||box.y<0||box.width<1||box.height<1||box.width*box.height>4194304)
     throw new RangeError('PDF 图块超出绘制范围');
   return {target,page,scale,tile:{x:box.x,y:box.y,width:box.width,height:box.height}};
@@ -81,7 +83,7 @@ export function displayGeometry(page:DocumentFields,bitmap:{width:number;height:
   const {x,y,width,height}=tile;
   if(!Number.isSafeInteger(bitmap.width)||!Number.isSafeInteger(bitmap.height)
       ||x+width>bitmap.width||y+height>bitmap.height)throw new RangeError('PDF 图块超出页面');
-  const transforms=pdfPageSurfaceTransforms(page as Parameters<typeof pdfPageSurfaceTransforms>[0] & Record<string, unknown>,Number(page.width)*scale,Number(page.height)*scale,undefined,-x,-y);
+  const transforms=pdfPageSurfaceTransforms(readPdfPageGeometry(page),Number(page.width)*scale,Number(page.height)*scale,undefined,-x,-y);
   if (profile?.missingFont && isList(page.textItems)
     && page.textItems.some(item=>isObject(item)&&item.fontSource==='system-substitute'))
     throw new Error('当前 PDF 显示目标不允许替代字体。');

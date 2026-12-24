@@ -1,14 +1,14 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
 import type { OcrLine } from '@mokrew/document/canvas/image-recognition';
 import { record } from '@mokrew/contracts/schema';
-import { pdfPageSurfaceTransforms } from './engine/pdfRuntime/geometry/pdfPageGeometry.js';
+import { readPdfPageGeometry, pdfPageSurfaceTransforms } from './engine/pdfRuntime/geometry/pdfPageGeometry.js';
 import { invertPdfMatrix, multiplyPdfMatrix } from './engine/pdfRuntime/geometry/pdfGeometry.js';
 import { transformPdfOcrBox } from './engine/pdfRuntime/editing/pdfOcrTextLayer.js';
 
 type Drawing=Awaited<ReturnType<CanvasEnvironment['context']>>;
 type Surface=InstanceType<Drawing['Canvas']>;
 type Box=OcrLine['rect'];
-type Matrix=[number,number,number,number,number,number];
 
 function options(value:unknown) {
   const data=value===undefined?{}:record(value);
@@ -28,15 +28,15 @@ function enhance(canvas:Surface,config:ReturnType<typeof options>,signal:AbortSi
   const context=canvas.getContext('2d');
   const pixels=context.getImageData(0,0,width,height),data=pixels.data;
   const gray=new Uint8ClampedArray(width*height);
-  for(let i=0,p=0;i<gray.length;i++,p+=4)gray[i]=.299*data[p]!+.587*data[p+1]!+.114*data[p+2]!;
+  for(let i=0,p=0;i<gray.length;i++,p+=4)gray[i]=.299*itemAt(data, p)+.587*itemAt(data, p+1)+.114*itemAt(data, p+2);
   for(let y=0;y<height;y++){
     if(y%64===0)signal.throwIfAborted();
     for(let x=0;x<width;x++){
       const i=y*width+x;
-      let v=gray[i]!;
+      let v=itemAt(gray, i);
       if(denoise && y>0 && y<height-1 && x>0 && x<width-1) {
         // Remove isolated impulses without blurring edges or whole strokes.
-        const a=gray[i-1]!,b=gray[i+1]!,c=gray[i-width]!,d=gray[i+width]!;
+        const a=itemAt(gray, i-1),b=itemAt(gray, i+1),c=itemAt(gray, i-width),d=itemAt(gray, i+width);
         const high=Math.max(a,b,c,d),low=Math.min(a,b,c,d);
         if(high-low<40 && (v<low-50 || v>high+50))v=(a+b+c+d)/4;
       }
@@ -52,7 +52,7 @@ function enhance(canvas:Surface,config:ReturnType<typeof options>,signal:AbortSi
 export function prepareOcrInput(crop:Surface,createCanvas:Drawing['createCanvas'],page:Record<string,unknown>,
   region:Box,value:unknown,signal:AbortSignal){
   const config=options(value);
-  const mapping=pdfPageSurfaceTransforms(page as Parameters<typeof pdfPageSurfaceTransforms>[0] & Record<string, unknown>,crop.width,crop.height,region);
+  const mapping=pdfPageSurfaceTransforms(readPdfPageGeometry(page),crop.width,crop.height,region);
   let canvas=crop;
   const degrees=config.turn+config.deskew;
   if(degrees) {
@@ -71,8 +71,11 @@ export function prepareOcrInput(crop:Surface,createCanvas:Drawing['createCanvas'
     const forward=[c,s,-s,c,x,y];
     mapping.pageToSurface=multiplyPdfMatrix(forward,mapping.pageToSurface);
     mapping.userToSurface=multiplyPdfMatrix(forward,mapping.userToSurface);
-    mapping.surfaceToPage=invertPdfMatrix(mapping.pageToSurface as Matrix)!;
-    mapping.surfaceToUser=invertPdfMatrix(mapping.userToSurface as Matrix)!;
+    const surfaceToPage=invertPdfMatrix(mapping.pageToSurface);
+    const surfaceToUser=invertPdfMatrix(mapping.userToSurface);
+    if(!surfaceToPage||!surfaceToUser) throw new RangeError('PDF 页面坐标不可逆');
+    mapping.surfaceToPage=surfaceToPage;
+    mapping.surfaceToUser=surfaceToUser;
   }
   enhance(canvas,config,signal);
   const fromVision=multiplyPdfMatrix(mapping.surfaceToPage,[1,0,0,-1,0,canvas.height]);

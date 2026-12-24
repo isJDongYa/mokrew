@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { choosePdfPrintFiles, pdfPrintPaperSizes, type PdfPaper, type PdfPrintSource, type PrintBatch } from './pdf-print-sources.js';
 import type { PrintPreviews } from '@mokrew/document/ui/office-print';
 import { printSheet } from './pdf-print-regions.js';
@@ -70,7 +71,7 @@ function mountPdfPrintLayout(app: Workbench, preview: ReturnType<PrintPreviews['
   const {dialog,toolbar,sheets,progress,print,signal}=preview;
   dialog.classList.add('pdf-print-preview');
   const files:PrintFile[]=[{key:batch.key,name,sizes,render,range:defaultRange(sizes)}];
-  let active = files[0]!;
+  let active = itemAt(files, 0);
   let build:AbortController|undefined;
   const range=input(local(['打印页码范围','Print page range']),active.range);
   range.setAttribute('aria-label',local(['打印页码范围','Print page range']));
@@ -224,14 +225,14 @@ function mountPdfPrintLayout(app: Workbench, preview: ReturnType<PrintPreviews['
   function move(file:PrintFile,delta:number) {
     const index=files.indexOf(file), next=index+delta;
     if (next<0 || next>=files.length) return;
-    [files[index],files[next]]=[files[next]!,files[index]!];
+    [files[index],files[next]]=[itemAt(files, next),itemAt(files, index)];
     void load();
   }
   function remove(file:PrintFile) {
     const index=files.indexOf(file);
     if (files.length===1 || index<0) return;
     files.splice(index,1);
-    if (active === file) setActive(files[Math.min(index,files.length-1)]!);
+    if (active === file) setActive(itemAt(files, Math.min(index,files.length-1)));
     for(const key of cache.keys()) if(key.startsWith(file.key+'|')) cache.delete(key);
     void load();
   }
@@ -248,7 +249,7 @@ function mountPdfPrintLayout(app: Workbench, preview: ReturnType<PrintPreviews['
     let nextFocus: HTMLButtonElement | undefined;
     queue.hidden=files.length<2;
     dialog.classList.toggle('pdf-print-batch',files.length>1);
-    dialog.dataset.printTitle=files.length>1 ? local(['批量打印','Batch print']) : files[0]!.name;
+    dialog.dataset.printTitle=files.length>1 ? local(['批量打印','Batch print']) : itemAt(files, 0).name;
     queue.replaceChildren();
     if(queue.hidden) return;
     for(const [index,file] of files.entries()) {
@@ -339,7 +340,7 @@ function mountPdfPrintLayout(app: Workbench, preview: ReturnType<PrintPreviews['
         }
         let imposed:{sheet:HTMLElement;output:HTMLElement;caption:HTMLElement;width:number;height:number}|undefined;
         for(const [index,page] of selected.entries()) {
-          const entry=file.sizes[page-1]!;
+          const entry=itemAt(file.sizes, page-1);
           const size=box==='cropBox'?entry:entry.boxes?.[box];
           if(!size || !(size.width>0 && size.height>0)) throw new Error(local(['当前页的打印框无效','Invalid print box on this page']));
           const sourceWidth=size.width*pointsToCss, sourceHeight=size.height*pointsToCss;
@@ -390,7 +391,8 @@ function mountPdfPrintLayout(app: Workbench, preview: ReturnType<PrintPreviews['
               const caption=element('figcaption','muted',file.name+' · '+local(['第 '+(pages.length+1)+' 张','Sheet '+(pages.length+1)]));
               figure.append(caption,sheet);
               sheets.append(figure);
-              const output=sheet.cloneNode(false) as HTMLElement;
+              const output=sheet.cloneNode(false);
+              if(!(output instanceof HTMLElement))throw new TypeError('Invalid PDF print surface');
               pages.push({node:output,width,height});
               imposed={sheet,output,caption,width,height};
             }
@@ -424,7 +426,7 @@ function mountPdfPrintLayout(app: Workbench, preview: ReturnType<PrintPreviews['
           : error instanceof Error ? error.message : String(error);
         pages.length=firstPage;
         clipped=previousClipped;
-        while(sheets.childElementCount>firstSheet) sheets.lastElementChild!.remove();
+        while(sheets.childElementCount>firstSheet && sheets.lastElementChild) sheets.lastElementChild.remove();
         for(const url of created) { URL.revokeObjectURL(url); urls.delete(url) }
         for(const key of cache.keys()) if(key.startsWith(file.key+'|')) cache.delete(key);
       }
@@ -432,7 +434,7 @@ function mountPdfPrintLayout(app: Workbench, preview: ReturnType<PrintPreviews['
     }
     const issues=files.filter(file=>file.state!=='ready');
     const cachedBytes=[...cache.values()].reduce((size,blob)=>size+blob.size,0);
-    progress.textContent=issues.length && !grouped ? issues[0]!.issue! : pages.length+' / '+total;
+    progress.textContent=issues.length && !grouped ? itemAt(issues, 0).issue ?? null : pages.length+' / '+total;
     if(grouped && issues.length) {
       progress.textContent+=' · '+issues.length+' '+local(['个文件未就绪','files unavailable']);
       partial.hidden=!pages.length;
@@ -447,13 +449,14 @@ function mountPdfPrintLayout(app: Workbench, preview: ReturnType<PrintPreviews['
 }
 
 async function exportPdfPrintLayout(name: string, pages: readonly PrintablePage[], signal: AbortSignal): Promise<void> {
-  if (!window.mokrew?.wordPrintPdf || !pages.length) throw new Error('PDF print layout is unavailable.');
+  const print=window.mokrew?.wordPrintPdf?.bind(window.mokrew);
+  if (!print || !pages.length) throw new Error('PDF print layout is unavailable.');
   const start = performance.now();
   const bytes = await withPrintPages(name, pages, signal, async () => {
     const mounted = performance.now();
     performance.measure('mokrew.pdf.print.mount', { start, end: mounted, detail: { pages: pages.length } });
     signal.throwIfAborted();
-    const data = await window.mokrew!.wordPrintPdf();
+    const data = await print();
     performance.measure('mokrew.pdf.print.encode', { start: mounted, detail: { bytes: data.byteLength } });
     return data;
   }, 'pdf');

@@ -1,4 +1,4 @@
-import { finite, isList, isObject } from '@mokrew/contracts/field-values';
+import { itemAt, finite, isList, isObject } from '@mokrew/contracts/field-values';
 import { isBox, isGlyphAdvance, isMatrix } from '@mokrew/contracts/pdf-values';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
 import { record } from '@mokrew/contracts/schema';
@@ -86,10 +86,10 @@ export function tokenizePdfComparison(runs: unknown[], width: number, height: nu
   const tokens: Token[] = [];
   for (const { segment, index } of segmenter.segment(text)) {
     if (!segment.trim()) continue;
-    while (glyphs[glyphIndex] && glyphs[glyphIndex]!.end <= index) glyphIndex++;
+    while (glyphs[glyphIndex] && itemAt(glyphs, glyphIndex).end <= index) glyphIndex++;
     let box: Rect | undefined;
-    for (let position = glyphIndex; glyphs[position] && glyphs[position]!.start < index + segment.length; position++) {
-      const shape = glyphs[position]!.box;
+    for (let position = glyphIndex; glyphs[position] && itemAt(glyphs, position).start < index + segment.length; position++) {
+      const shape = itemAt(glyphs, position).box;
       box = box ? union(box, shape) : shape;
     }
     if (box) tokens.push({ text: segment.normalize('NFC'), box });
@@ -106,15 +106,15 @@ function sparseMatches(left: Token[], right: Token[], start: number, leftEnd: nu
   farthest[center + 1] = 0;
   const history: Int32Array[] = [];
   const precedingDiagonal = (line: Int32Array, depth: number, diagonal: number) =>
-    diagonal === -depth || diagonal !== depth && line[center + diagonal - 1]! < line[center + diagonal + 1]!
+    diagonal === -depth || diagonal !== depth && itemAt(line, center + diagonal - 1) < itemAt(line, center + diagonal + 1)
       ? diagonal + 1 : diagonal - 1;
   for (let depth = 0; depth <= limit; depth++) {
     history.push(farthest.slice());
     for (let diagonal = -depth; diagonal <= depth; diagonal += 2) {
       const previous = precedingDiagonal(farthest, depth, diagonal);
-      let x = farthest[center + previous]! + (previous < diagonal ? 1 : 0);
+      let x = itemAt(farthest, center + previous) + (previous < diagonal ? 1 : 0);
       let y = x - diagonal;
-      while (x < leftSize && y < rightSize && left[start + x]!.text === right[start + y]!.text) {
+      while (x < leftSize && y < rightSize && itemAt(left, start + x).text === itemAt(right, start + y).text) {
         x++;
         y++;
       }
@@ -122,9 +122,9 @@ function sparseMatches(left: Token[], right: Token[], start: number, leftEnd: nu
       if (x < leftSize || y < rightSize) continue;
       const matches: [number, number][] = [];
       for (let step = depth; step >= 0; step--) {
-        const line = history[step]!;
+        const line = itemAt(history, step);
         const back = precedingDiagonal(line, step, x - y);
-        const fromX = line[center + back]!;
+        const fromX = itemAt(line, center + back);
         const fromY = fromX - back;
         while (x > fromX && y > fromY) {
           x--;
@@ -142,12 +142,12 @@ function sparseMatches(left: Token[], right: Token[], start: number, leftEnd: nu
 function matchedTokens(left: Token[], right: Token[]): [number, number][] {
   const matches: [number, number][] = [];
   let prefix = 0, suffix = 0;
-  while (prefix < left.length && prefix < right.length && left[prefix]!.text === right[prefix]!.text) {
+  while (prefix < left.length && prefix < right.length && itemAt(left, prefix).text === itemAt(right, prefix).text) {
     matches.push([prefix, prefix]);
     prefix++;
   }
   while (suffix < left.length - prefix && suffix < right.length - prefix
-    && left[left.length - 1 - suffix]!.text === right[right.length - 1 - suffix]!.text) suffix++;
+    && itemAt(left, left.length - 1 - suffix).text === itemAt(right, right.length - 1 - suffix).text) suffix++;
   const leftEnd = left.length - suffix, rightEnd = right.length - suffix;
   const rows = leftEnd - prefix, cols = rightEnd - prefix;
   if (rows && cols && (rows + 1) * (cols + 1) <= 3_000_000) {
@@ -155,18 +155,18 @@ function matchedTokens(left: Token[], right: Token[]): [number, number][] {
     const matrix = new Uint16Array((rows + 1) * stride);
     for (let i = rows - 1; i >= 0; i--) for (let j = cols - 1; j >= 0; j--) {
       const cell = i * stride + j;
-      matrix[cell] = left[i + prefix]!.text === right[j + prefix]!.text
-        ? 1 + matrix[cell + stride + 1]!
-        : Math.max(matrix[cell + stride]!, matrix[cell + 1]!);
+      matrix[cell] = itemAt(left, i + prefix).text === itemAt(right, j + prefix).text
+        ? 1 + itemAt(matrix, cell + stride + 1)
+        : Math.max(itemAt(matrix, cell + stride), itemAt(matrix, cell + 1));
     }
     let i = 0, j = 0;
     while (i < rows && j < cols) {
       const cell = i * stride + j;
-      if (left[i + prefix]!.text === right[j + prefix]!.text) {
+      if (itemAt(left, i + prefix).text === itemAt(right, j + prefix).text) {
         matches.push([i + prefix, j + prefix]);
         i++;
         j++;
-      } else if (matrix[cell + stride]! >= matrix[cell + 1]!) i++;
+      } else if (itemAt(matrix, cell + stride) >= itemAt(matrix, cell + 1)) i++;
       else j++;
     }
   } else if (rows && cols) {
@@ -176,12 +176,12 @@ function matchedTokens(left: Token[], right: Token[]): [number, number][] {
     } else {
       const uniquePositions = new Map<string, number>();
       for (let index = prefix; index < rightEnd; index++) {
-        const token = right[index]!.text;
+        const token = itemAt(right, index).text;
         uniquePositions.set(token, uniquePositions.has(token) ? -1 : index);
       }
       let preceding = prefix - 1;
       for (let index = prefix; index < leftEnd; index++) {
-        const position = uniquePositions.get(left[index]!.text) ?? -1;
+        const position = uniquePositions.get(itemAt(left, index).text) ?? -1;
         if (position <= preceding) continue;
         matches.push([index, position]);
         preceding = position;
@@ -195,7 +195,7 @@ function matchedTokens(left: Token[], right: Token[]): [number, number][] {
 export function comparePdfText(left: Token[], right: Token[]) {
   const changes: { before: Token[]; after: Token[] }[] = [];
   let fromLeft = 0, fromRight = 0;
-  for (const [toLeft, toRight] of [...matchedTokens(left, right), [left.length, right.length] as [number, number]]) {
+  for (const [toLeft, toRight] of [...matchedTokens(left, right), [left.length, right.length] as const]) {
     if (toLeft > fromLeft || toRight > fromRight) changes.push({ before: left.slice(fromLeft, toLeft), after: right.slice(fromRight, toRight) });
     fromLeft = toLeft + 1;
     fromRight = toRight + 1;
@@ -225,9 +225,9 @@ export async function comparePdfPages(drawing: Canvas, left: CapturedPdfPage, ri
   for (let index = 0; index < revised.pixels.data.length; index += 4) {
     if (index % (width * 4 * 64) === 0) signal.throwIfAborted();
     const change = Math.max(
-      Math.abs(base.pixels.data[index]! - revised.pixels.data[index]!),
-      Math.abs(base.pixels.data[index + 1]! - revised.pixels.data[index + 1]!),
-      Math.abs(base.pixels.data[index + 2]! - revised.pixels.data[index + 2]!),
+      Math.abs(itemAt(base.pixels.data, index) - itemAt(revised.pixels.data, index)),
+      Math.abs(itemAt(base.pixels.data, index + 1) - itemAt(revised.pixels.data, index + 1)),
+      Math.abs(itemAt(base.pixels.data, index + 2) - itemAt(revised.pixels.data, index + 2)),
     );
     if (change > 20) {
       changedPixels++;
@@ -235,7 +235,7 @@ export async function comparePdfPages(drawing: Canvas, left: CapturedPdfPage, ri
       revised.pixels.data[index + 1] = 56;
       revised.pixels.data[index + 2] = 90;
     } else {
-      for (let channel = 0; channel < 3; channel++) revised.pixels.data[index + channel] = 196 + revised.pixels.data[index + channel]! * .23;
+      for (let channel = 0; channel < 3; channel++) revised.pixels.data[index + channel] = 196 + itemAt(revised.pixels.data, index + channel) * .23;
     }
   }
   revised.context.putImageData(revised.pixels, 0, 0);

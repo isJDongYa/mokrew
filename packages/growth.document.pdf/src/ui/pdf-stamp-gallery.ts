@@ -27,7 +27,8 @@ function imprint(label:string,symbol=''):string {
   const paper=element('canvas');
   paper.width=symbol?240:900;
   paper.height=240;
-  const ink=paper.getContext('2d')!;
+  const ink=paper.getContext('2d');
+  if(!ink) throw new Error('无法绘制 PDF 图章。');
   ink.strokeStyle=ink.fillStyle='#cc261f';
   if(symbol){
     ink.lineCap='round';
@@ -64,7 +65,9 @@ async function localArtwork(file:File):Promise<Pick<Template,'png'|'width'|'heig
     const width=image.width*ratio,height=image.height*ratio;
     const paper=element('canvas');
     paper.width=Math.max(1,Math.round(width*6));paper.height=Math.max(1,Math.round(height*6));
-    paper.getContext('2d')!.drawImage(image,0,0,paper.width,paper.height);
+    const ink=paper.getContext('2d');
+    if(!ink) throw new Error('无法绘制 PDF 图章。');
+    ink.drawImage(image,0,0,paper.width,paper.height);
     return {width,height,png:paper.toDataURL('image/png')};
   } finally { image.close() }
 }

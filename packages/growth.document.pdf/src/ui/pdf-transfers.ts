@@ -1,14 +1,15 @@
+import { readPageImport, readFormImport, readAnnotationImport } from './pdf-responses.js';
 import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
 import { showPdfPageSources } from './pdf-page-sources.js';
-import { numeric, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { captureDocumentRevision } from '@mokrew/document/ui/document-output';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
 import { decodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { PdfReviewTools } from './office-pdf-annotations.js';
-import { showPdfAnnotationImport, type PdfAnnotationImportPreview } from './pdf-annotation-import.js';
-import { showPdfFormImport, type PdfFormImportPreview } from './pdf-form-import-preview.js';
+import { showPdfAnnotationImport } from './pdf-annotation-import.js';
+import { showPdfFormImport } from './pdf-form-import-preview.js';
 import type { PdfOutputHost } from './pdf-output.js';
-import { showPdfPageImportPreview, type PdfPageImportPreview } from './pdf-page-import-preview.js';
+import { showPdfPageImportPreview } from './pdf-page-import-preview.js';
 
 type Transfers = Pick<PdfReviewTools, 'sourcePages' | 'previewPageImport' | 'importFormData' | 'importAnnotations' | 'flattenFormCopy'>;
 type Version = { id: string; revision: number; astRevision?: number; mode?: 'read' | 'edit' };
@@ -71,13 +72,13 @@ export function createPdfTransfers(host: TransferHost) {
           const result = await host.read({ view: 'page-import-preview', sources: display, offset }, cancel);
           cancel.throwIfAborted();
           source.check(result.document);
-          return result.content as PdfPageImportPreview;
+          return readPageImport(result.content);
         }, async position => {
           await host.pending;
           source.check();
           source.check(await host.status(source.signal));
           const edits = sources.map(item => item.edit);
-          await host.apply(edits.length === 1 ? edits[0]! : { operation: 'batch', edits }, position);
+          await host.apply(edits.length === 1 ? itemAt(edits, 0) : { operation: 'batch', edits }, position);
         }, position => {
           if (sources[0]?.edit.replacePage) return local(['只替换原页 ', 'Replace only ']) + host.pageCaption(position);
           const before = position > 1 ? local(['原页 ', 'Page ']) + host.pageCaption(position - 1) + local([' 之后', ' after']) : '';
@@ -94,7 +95,7 @@ export function createPdfTransfers(host: TransferHost) {
         const preview = { view: 'form-data-import-preview', dataBase64: file.base64 };
         const result = await host.read(preview, source.signal);
         source.check(result.document);
-        showPdfFormImport(app, file.name, result.content as PdfFormImportPreview, source.signal, async fieldNames => {
+        showPdfFormImport(app, file.name, readFormImport(result.content), source.signal, async fieldNames => {
           await host.pending;
           source.check();
           const selected = await host.read({ ...preview, fieldNames }, source.signal);
@@ -113,7 +114,7 @@ export function createPdfTransfers(host: TransferHost) {
           const response = await host.read({ view: 'annotation-import-preview', dataBase64: file.base64, pageNumbers }, cancel);
           cancel.throwIfAborted();
           source.check(response.document);
-          return response.content as PdfAnnotationImportPreview;
+          return readAnnotationImport(response.content);
         }, async pageNumbers => {
           await host.pending;
           source.check();

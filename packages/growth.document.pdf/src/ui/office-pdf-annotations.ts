@@ -1,4 +1,4 @@
-import { isList, numbers } from '@mokrew/contracts/field-values';
+import { itemAt, isList, numbers } from '@mokrew/contracts/field-values';
 import type { PdfSelection } from './pdf-selection.js';
 import { numeric, object, stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -165,7 +165,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
   const selected = pdfEditableAnnotation(annotation);
   const canText = !(numeric(annotation.flags) & 512);
   const geometry = target.box ?? { ...point, width: 144, height: 38 };
-  const rect = isList(annotation.rect) ? annotation.rect as number[] : [];
+  const rect = numbers(annotation.rect) ? annotation.rect : [];
   const contents = stringValue(annotation.contents);
   const update = pdfAnnotationUpdateOperation(subtype);
   const makeNote = (caption: Caption, glyph: string, kind: string, dimensions: Fields) => form(caption, glyph, [
@@ -210,7 +210,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
     });
   },{disabled:!review?.placeAnnotation});
   const launch = (index:number) => {
-    const [label,glyph,kind]=directAnnotations[index]!;
+    const [label,glyph,kind]=itemAt(directAnnotations, index);
     if (!canPlace(kind) || !review) return;
     previousPlacement.set(tools.app,index);
     const caption=repeatLabel(label);
@@ -220,7 +220,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
     repeatAnnotation.dataset.officeCommandId=caption[1];
     if (kind==='FreeText' && review?.placeFreeText) { review.placeFreeText(); return }
     const style=currentShapeStyle();
-    const shape=kind==='Square' || kind==='Circle' ? {shape:kind,...style} as PdfShapePreview : undefined;
+    const shape=kind==='Square' || kind==='Circle' ? {shape:kind,...style} as const : undefined;
     review?.placeAnnotation?.(kind!=='Text',label,placement=>{
       const [x,y,right,top]=placement.box;
       const base={pageNumber:placement.page,x,y,width:right-x,height:top-y};
@@ -242,7 +242,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
       }));
     },undefined,shape);
   };
-  const [lastLabel,lastGlyph,lastKind]=directAnnotations[previousPlacement.get(tools.app) ?? 0]!;
+  const [lastLabel,lastGlyph,lastKind]=itemAt(directAnnotations, previousPlacement.get(tools.app) ?? 0);
   const repeatAnnotation=tools.action(repeatLabel(lastLabel),lastGlyph,()=>launch(previousPlacement.get(tools.app) ?? 0),
     {compact:true,disabled:!canPlace(lastKind),pressed:review?.drawingPlacement?.()===lastLabel[1]});
   repeatAnnotation.title=tools.label(repeatLabel(lastLabel))+' · '+(canPlace(lastKind)?
@@ -351,7 +351,8 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
   const replacementQuads=target.suggestionQuads;
   const replaceSuggestion=tools.action(['替换符','Suggest replacement'],'replace',anchor=>{
     if (!replacementQuads?.length) return;
-    const [x,y]=replacementQuads.slice(-2) as [number,number];
+    const [x,y]=replacementQuads.slice(-2);
+    if(x===undefined||y===undefined)return;
     tools.app.form(anchor,[{id:'text',label:tools.label(['建议替换为','Replace with'])}],values=>
       tools.dispatch({...insertSuggestion(values.text),replacementQuads,pageNumber:target.page,x:x-6,y:y-6,width:12,height:10}));
   },{disabled:!replacementQuads?.length});
@@ -426,7 +427,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
     field('author', ['作者', 'Author'], 'mokrew'), ...(state ? [] : [field('text', ['回复内容', 'Reply'], '', 'textarea')]),
   ], selected && rect.length === 4 && !['Popup', 'Link', 'Widget'].includes(subtype) ? values => ({
     operation: 'addReplyAnnotation', pageNumber: target.page, parentAnnotationId: annotation.id, replyType: 'R',
-    x: rect[2]! + 4, y: rect[1]!, width: 22, height: 22, authorName: values.author, text: values.text ?? '', ...(state ? { stateModel: 'Review', state } : {}),
+    x: itemAt(rect, 2) + 4, y: itemAt(rect, 1), width: 22, height: 22, authorName: values.author, text: values.text ?? '', ...(state ? { stateModel: 'Review', state } : {}),
   }) : undefined);
   const deletion = tools.command(['删除当前批注', 'Delete selected annotation'], 'trash-2', selected
     ? { operation: 'deleteAnnotation', pageNumber: target.page, annotationId: annotation.id } : undefined);
@@ -456,7 +457,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
   inkEraser.setAttribute('aria-haspopup','menu');
   const importData = tools.action(['导入批注', 'Import annotations'], 'upload', anchor =>
     view.file(['导入 XFDF 批注', 'Import XFDF annotations'], anchor, ['xfdf'],
-      data=>review!.importAnnotations!(data)),{disabled:!review?.importAnnotations});
+      async data=>review?.importAnnotations?.(data)),{disabled:!review?.importAnnotations});
   const exportData = tools.menu(['导出批注', 'Export annotations'], 'download', review ? [
     { label: tools.label(['导出所选批注', 'Export selected annotation']), disabled: !annotation.id,
       run: () => tools.app.act(() => review.export(true)) },

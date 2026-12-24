@@ -57,7 +57,8 @@ export function showPdfImageOutput(app:Workbench,initial:number[],total:number,s
   const textLayer=scan?toggle(local('添加可搜索的 OCR 文字层','Add searchable OCR text')):undefined;
   if(textLayer){
     textLayer.checked=false;
-    format.parentElement!.hidden=background.parentElement!.hidden=true;
+    if(format.parentElement)format.parentElement.hidden=true;
+    if(background.parentElement)background.parentElement.hidden=true;
     options.append(element('p','muted',local(
       '选 1 至 64 页另存图像副本。默认不能检索文字。勾选后仅识别导出的可见图像，结果可能有误。图像化不能替代安全脱敏。',
       'Save 1–64 pages as a separate image-only PDF. Optional OCR recognizes visible pixels and may contain errors. Use redaction to remove sensitive data.')));
@@ -76,14 +77,14 @@ export function showPdfImageOutput(app:Workbench,initial:number[],total:number,s
   function syncFormat(){
     const jpeg=format.value==='jpeg';
     quality.disabled=!jpeg;
-    quality.parentElement!.hidden=!jpeg;
+    if(quality.parentElement)quality.parentElement.hidden=!jpeg;
     if(jpeg&&!background.disabled)pngBackground=background.value;
     if(background.disabled&&!jpeg)background.value=pngBackground;
     background.disabled=jpeg;
     if(jpeg)background.value='white';
     const label=scan?local('另存扫描版 PDF','Save scanned PDF'):local('导出 ','Export ')+format.value.toUpperCase();
     submit.setAttribute('aria-label',label);
-    submit.lastChild!.textContent=label;
+    if(submit.lastChild)submit.lastChild.textContent=label;
   }
   syncFormat();
   footer.append(status,submit);

@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { object, isList } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -26,7 +26,7 @@ export const pdfTransitionChoices = [
 ] as const;
 
 const seconds = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
-const fields = (value: unknown): Fields => value && typeof value === 'object' && !isList(value) ? value as Fields : {};
+const fields = object;
 const records = (value: unknown): Fields[] => isList(value) ? value.map(fields) : [];
 
 export function startPdfPresentation(app: Workbench, options: PresentationOptions): void {
@@ -253,14 +253,15 @@ function runTransition(old: HTMLElement, current: HTMLElement, transition: Field
   const clip = (node: HTMLElement, from: string, to: string) => node.animate([{ clipPath: from }, { clipPath: to }], timing);
   const center = 'translate(0, 0)';
   const offscreen = ({ 0: ['-100%, 0', '100%, 0'], 90: ['0, 100%', '0, -100%'],
-    180: ['100%, 0', '-100%, 0'], 270: ['0, -100%', '0, 100%'] } as Record<number, string[]>)[Number(transition.direction)]
-    ?? ['-100%, 0', '100%, 0'];
-  const [from, to] = offscreen.map(offset => `translate(${offset})`) as [string, string];
+    180: ['100%, 0', '-100%, 0'], 270: ['0, -100%', '0, 100%'] } as const)[Number(transition.direction)]
+    ?? ['-100%, 0', '100%, 0'] as const;
+  const from = 'translate(' + offscreen[0] + ')';
+  const to = 'translate(' + offscreen[1] + ')';
   const full = 'inset(0%)';
   switch (transition.style) {
     case 'Fade': return [current.animate([{ opacity: 0 }, { opacity: 1 }], timing)];
     case 'Wipe': {
-      const edge = ({ 90: '100% 0 0 0', 180: '0 0 0 100%', 270: '0 0 100% 0' } as Record<number, string>)[Number(transition.direction)] ?? '0 100% 0 0';
+      const edge = ({ 90: '100% 0 0 0', 180: '0 0 0 100%', 270: '0 0 100% 0' })[Number(transition.direction)] ?? '0 100% 0 0';
       return [clip(current, `inset(${edge})`, full)];
     }
     case 'Push': return [move(old, center, to), move(current, from, center)];

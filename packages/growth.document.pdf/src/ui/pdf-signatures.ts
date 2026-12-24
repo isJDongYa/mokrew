@@ -1,14 +1,15 @@
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
-import { isList, records, stringValue } from '@mokrew/contracts/field-values';
+import { object, isObject, isList, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
+const unverifiable: Caption = ['无法验证签名', 'Signature could not be verified'];
 const integrityLabels: Record<string, Caption> = {
   valid: ['修订字节校验通过', 'Signed revision verified'],
   invalid: ['签名校验失败', 'Signature verification failed'],
-  unverifiable: ['无法验证签名', 'Signature could not be verified'],
+  unverifiable,
   unsupported: ['此签名类型暂不支持验证', 'This signature type cannot be verified'],
   unsigned: ['尚未签名', 'Unsigned'],
 };
@@ -95,7 +96,7 @@ export function showPdfSignatures(app: Workbench, subject: string, report: Field
     section.dataset.integrity = integrity;
     if (typeof signature.revision === 'number') section.dataset.revision = String(signature.revision);
     const heading = element('h3', '', title);
-    const status = element('p', 'pdf-signature-integrity', local(integrityLabels[integrity] ?? integrityLabels.unverifiable!));
+    const status = element('p', 'pdf-signature-integrity', local(integrityLabels[integrity] ?? unverifiable));
     section.append(heading, status);
     if (signature.rangeStatus === 'invalid')
       section.append(element('p', 'muted', local(['签名字节范围无法对应完整的原生修订。', 'The byte range does not match a complete native revision.'])));
@@ -116,8 +117,8 @@ export function showPdfSignatures(app: Workbench, subject: string, report: Field
       row(properties, ['当前文档', 'Current document'], local(['签名已与当前表单域分离', 'Signature is no longer attached to its current form field']), 'attachment');
     row(properties, ['签名格式', 'Signature format'], stringValue(signature.subFilter));
     row(properties, ['摘要算法', 'Digest algorithm'], stringValue(signature.digest).toUpperCase());
-    if (signature.declaredQuality && typeof signature.declaredQuality === 'object') {
-      const quality = signature.declaredQuality as Fields;
+    if (isObject(signature.declaredQuality)) {
+      const quality = signature.declaredQuality;
       const descriptor = ['PDF/SigQ ' + String(quality.profileVersion), stringValue(quality.name),
         local(['检查器版本 ' + String(quality.checkerRevision), 'checker revision ' + String(quality.checkerRevision)])];
       if (isList(quality.operatingSystems)) descriptor.push(...quality.operatingSystems.map(stringValue));
@@ -125,10 +126,10 @@ export function showPdfSignatures(app: Workbench, subject: string, report: Field
     }
     const trust = trustLabels[stringValue(signature.trust)];
     if (trust) row(properties, ['证书信任', 'Certificate trust'], local(trust), 'trust');
-    if (signature.kind === 'usage-rights' && signature.usageRights && typeof signature.usageRights === 'object') {
-      const rights = signature.usageRights as Fields;
+    if (signature.kind === 'usage-rights' && isObject(signature.usageRights)) {
+      const rights = signature.usageRights;
       row(properties, ['Reader 扩展规则版本', 'Reader extension policy version'], stringValue(rights.version), 'rights-version');
-      const permissions = rights.permissions as Fields | undefined;
+      const permissions = object(rights.permissions);
       const groups: Record<string, Caption> = { Document: ['文档','Document'], Form: ['表单','Form'], Annots: ['批注','Annotations'],
         Signature: ['签名','Signatures'], EF: ['附件','Attachments'] };
       for (const [group, caption] of Object.entries(groups)) {
@@ -136,26 +137,26 @@ export function showPdfSignatures(app: Workbench, subject: string, report: Field
         if (isList(actions)) row(properties, caption, actions.filter(action => typeof action === 'string').join(', '), 'rights-' + group);
       }
     }
-    const offline=signature.offlineVerification as Fields|undefined;
+    const offline=object(signature.offlineVerification);
     if (offline?.time==='missing') row(properties,['可信时间','Trusted time'],
       local(['缺少可验证的时间证据，签名声明时间未经核实','No trusted time evidence. The declared time is unverified.']),'time-evidence');
-    if (offline?.revocationNow==='unknown' && !(signature.validationEvidence as Fields|undefined)?.current)
+    if (offline?.revocationNow==='unknown' && !object(signature.validationEvidence).current)
       row(properties,['证书吊销状态','Certificate revocation'],local(['离线材料不足，状态未知','Unknown due to insufficient offline evidence']),'offline-revocation');
-    if (signature.timestamp && typeof signature.timestamp === 'object') {
-      const timestamp = signature.timestamp as Fields;
+    if (isObject(signature.timestamp)) {
+      const timestamp = signature.timestamp;
       const state = timestampLabels[stringValue(timestamp.status)];
       if (state) row(properties, ['时间戳状态', 'Timestamp status'], local(state), 'timestamp-status');
       row(properties, ['时间戳时间（UTC）', 'Timestamp time (UTC)'], stringValue(timestamp.date), 'timestamp-time');
       row(properties, ['时间戳服务', 'Timestamp authority'], stringValue(timestamp.subject), 'timestamp-authority');
       row(properties, ['时间戳策略', 'Timestamp policy'], stringValue(timestamp.policy));
     }
-    if (signature.validationIndexTimestamp && typeof signature.validationIndexTimestamp === 'object') {
-      const stamp = signature.validationIndexTimestamp as Fields;
+    if (isObject(signature.validationIndexTimestamp)) {
+      const stamp = signature.validationIndexTimestamp;
       const state = timestampLabels[stringValue(stamp.status)];
       if (state) row(properties, ['验证资料索引时间戳', 'Validation index timestamp'], local(state), 'vri-timestamp-status');
     }
-    if (signature.validationEvidence && typeof signature.validationEvidence === 'object') {
-      const evidence = signature.validationEvidence as Fields;
+    if (isObject(signature.validationEvidence)) {
+      const evidence = signature.validationEvidence;
       const state = evidenceLabels[stringValue(evidence.status)];
       if (state) row(properties, ['长期验证材料', 'Long-term validation material'], local(state), 'validation-evidence');
       row(properties, ['评估时间（UTC）', 'Evidence evaluated at (UTC)'], stringValue(evidence.time), 'validation-time');
@@ -169,7 +170,7 @@ export function showPdfSignatures(app: Workbench, subject: string, report: Field
         ['current', ['签名证书（当前）', 'Signing certificate now']],
       ];
       for (const [key, label] of paths) {
-        const path = evidence[key] as Fields | undefined;
+        const path = object(evidence[key]);
         const status = pathEvidenceLabels[stringValue(path?.status)];
         if (status) row(properties, label, local(status), 'validation-' + key);
       }
@@ -179,8 +180,8 @@ export function showPdfSignatures(app: Workbench, subject: string, report: Field
         'validation-evidence');
     const permission = typeof signature.permission === 'number' ? permissions[signature.permission] : undefined;
     if (permission) row(properties, ['认证声明允许的操作', 'Changes allowed by certification'], local(permission), 'permission');
-    if (signature.changeScope && typeof signature.changeScope === 'object') {
-      const scope = signature.changeScope as Fields;
+    if (isObject(signature.changeScope)) {
+      const scope = signature.changeScope;
       const state = certificationChangeLabels[stringValue(scope.status)];
       if (state) row(properties, ['实际修改范围', 'Actual changes'], local(state), 'change-scope');
       if (isList(scope.pages) && scope.pages.length)
@@ -196,8 +197,8 @@ export function showPdfSignatures(app: Workbench, subject: string, report: Field
     row(properties, ['声明的签名时间', 'Declared signing time'], stringValue(signature.declaredDate));
     row(properties, ['签名原因', 'Reason'], stringValue(signature.reason));
     if (properties.children.length) section.append(properties);
-    if (signature.certificate && typeof signature.certificate === 'object') {
-      const certificate = signature.certificate as Fields;
+    if (isObject(signature.certificate)) {
+      const certificate = signature.certificate;
       const details = element('details', 'pdf-signature-certificate');
       const definitions = element('dl');
       row(definitions, ['证书主体', 'Certificate subject'], stringValue(certificate.subject));
@@ -216,9 +217,9 @@ export function showPdfSignatures(app: Workbench, subject: string, report: Field
     content.append(section);
   }
   if (!signatures.length) content.append(element('p', 'muted', local(['此文件没有签名域或数字签名。', 'This file has no signature fields or digital signatures.'])));
-  if (report.validationStore && typeof report.validationStore === 'object') {
-    const store = report.validationStore as Fields;
-    const counts = store.counts as Fields;
+  if (isObject(report.validationStore)) {
+    const store = report.validationStore;
+    const counts = object(store.counts);
     const indexes = records(store.vri);
     const section = element('section', 'pdf-signature-entry');
     section.dataset.signatureValidationStore = '';
@@ -268,7 +269,7 @@ function showSignedRevision(app: Workbench, subject: string, reference: string, 
   const header = element('header');
   header.append(heading,button(local(['关闭','Close']),()=>dialog.close(),'x'));
   const body = element('div','pdf-signed-revision-pages');
-  const pageImage = element('img','pdf-signed-revision-page') as HTMLImageElement;
+  const pageImage = element('img','pdf-signed-revision-page');
   const status = element('p','muted');
   status.setAttribute('role','status');
   body.append(status,pageImage);

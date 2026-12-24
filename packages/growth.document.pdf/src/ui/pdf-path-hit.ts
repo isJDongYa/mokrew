@@ -1,20 +1,22 @@
-import { numbers, isList } from '@mokrew/contracts/field-values';
+import { isMatrix } from '@mokrew/contracts/pdf-values';
+import { object, numbers, isList } from '@mokrew/contracts/field-values';
 import { pdfHitPath } from './pdf-glyph-hit.js';
 import type { Fields } from '@mokrew/contracts/field-values';
 
 type Matrix=[number,number,number,number,number,number];
-const matrix=(value:unknown): Matrix|undefined=>isList(value) && value.length===6 && value.every(Number.isFinite) ? value as Matrix : undefined;
+const matrix=(value:unknown): Matrix|undefined=>isMatrix(value) ? value : undefined;
 const cap:CanvasLineCap[]=['butt','round','square'];
 const join:CanvasLineJoin[]=['miter','round','bevel'];
-const record=(item:unknown)=>item && typeof item==='object' ? item as Fields : {};
+const record=object;
 export type PdfHitClip = { path:Path2D; rule:CanvasFillRule; transform:Matrix; bounds:[number,number,number,number]; points:number[] };
 type Stroke={width:number;cap:CanvasLineCap;join:CanvasLineJoin;miter:number;dash:number[];phase:number};
 export type PdfHitShape={ local:PdfHitClip; clips:PdfHitClip[]; fill:boolean; stroke?:Stroke; source:Fields };
 
 function localPath(value:Fields,rule:unknown): PdfHitClip|undefined {
+  if(!numbers(value.points))return;
   const parsed=pdfHitPath({points:value.points,rule});
   const transform=matrix(value.matrix);
-  return parsed && transform ? {path:parsed.path,rule:parsed.rule,transform,bounds:parsed.bounds,points:value.points as number[]} : undefined;
+  return parsed && transform ? {path:parsed.path,rule:parsed.rule,transform,bounds:parsed.bounds,points:value.points} : undefined;
 }
 export function pdfHitClips(value:unknown): PdfHitClip[] | undefined {
   if (!isList(value)) return;

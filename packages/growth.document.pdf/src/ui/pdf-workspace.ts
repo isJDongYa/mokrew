@@ -9,7 +9,7 @@ import { createPdfProjection, type ProjectionPane } from './pdf-projection.js';
 import type { mountPdfReader } from './pdf-reader.js';
 import { createPdfEditHistory } from './pdf-edit-history.js';
 import type { PdfSelection } from './pdf-selection.js';
-import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Tab } from '@mokrew/workbench/workbench';
 import type { OutputHost } from '@mokrew/document/ui/document-output';
@@ -456,7 +456,7 @@ export function createPdfWorkspace<T extends PdfDocument>(context: WorkspaceHost
         const items=pdfReviewAnnotations(list(session.snapshot.annotationIndex),inspector.author,inspector.display);
         if (!items.length) return;
         const index = items.findIndex(item => item.id === session.selection.annotation?.id);
-        showReviewAnnotation(items[(index + 1) % items.length]!);
+        showReviewAnnotation(itemAt(items, (index + 1) % items.length));
       },
       hasNext: pdfReviewAnnotations(list(session.snapshot.annotationIndex),inspector.author,inspector.display).length>0,
       filteredAuthor:inspector.reviewing?inspector.author:undefined,

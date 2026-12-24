@@ -1,12 +1,12 @@
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { isList, numeric, stringValue } from '@mokrew/contracts/field-values';
+import { object, isList, numeric, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 function record(value: unknown): Fields {
-  return value && typeof value === 'object' && !isList(value) ? value as Fields : {};
+  return object(value);
 }
 function records(value: unknown): Fields[] {
   return isList(value) ? value.map(record) : [];
@@ -108,7 +108,7 @@ function associateTableHeaders(table: HTMLTableElement, tableId: number, scopes:
   for (const {cell,row,column} of cells) {
     const linked=new Set<string>();
     for (let x=column;x<column+cell.colSpan;x++) {
-      for (const header of byColumn.get(x) ?? []) if ((header.parentElement as HTMLTableRowElement).rowIndex<row) linked.add(header.id);
+      for (const header of byColumn.get(x) ?? []) if (header.parentElement instanceof HTMLTableRowElement && header.parentElement.rowIndex<row) linked.add(header.id);
     }
     for (let y=row;y<row+cell.rowSpan;y++) {
       for (const header of byRow.get(y) ?? []) linked.add(header.id);

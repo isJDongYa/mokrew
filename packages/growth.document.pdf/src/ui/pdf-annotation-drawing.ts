@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 export type PdfDrawingMode = 'ink' | 'line' | 'arrow' | 'distance' | 'area' | 'perimeter' | 'redaction-area' | 'redaction-move' | 'zoom-area' | 'text-area'
   | 'ocr-area' | 'capture-area' | 'crop-area' | 'widget-area' | 'link-area' | 'annotation-point' | 'annotation-area' | 'annotation-batch' | 'image-point' | 'polygon' | 'cloud';
 type Point = { x: number; y: number; pressure?:number };
@@ -16,7 +17,7 @@ export function pdfMeasuredPath(points:Point[],xScale:number,yScale=xScale) {
   for (const [index,a] of points.entries()) {
     const previous=points[index-1];
     if (previous) perimeter+=Math.hypot((a.x-previous.x)*xScale,(a.y-previous.y)*yScale);
-    const b=points[(index+1)%points.length]!;
+    const b=itemAt(points, (index+1)%points.length);
     signedArea+=a.x*b.y-b.x*a.y;
   }
   return {length:perimeter,area:Math.abs(signedArea)*xScale*yScale/2};
@@ -108,10 +109,9 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
     };
   }
   function paint(points: Point[], closing=false, snapping=false) {
-    const target = work?.target;
-    if (!target) return;
-    const mode = work!.mode;
-    let shape=mode==='ink' ? smoothInk(points) : closing && points.length>2 ? [...points,points[0]!] : points;
+    if (!work?.target) return;
+    const { target, mode } = work;
+    let shape=mode==='ink' ? smoothInk(points) : closing && points.length>2 ? [...points,itemAt(points, 0)] : points;
     const first = points[0], last = points.at(-1);
     const rectangle = ['redaction-area','redaction-move','zoom-area','ocr-area','capture-area','text-area','crop-area','widget-area','link-area','annotation-area','annotation-batch'].includes(mode);
     if (rectangle && first && last) {
@@ -130,15 +130,15 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
     trace.style.display=style?.shape==='Circle' || pressure ? 'none' : '';
     pen.style.display=pressure ? '' : 'none';
     if (pressure) {
-      const segments=pressureTraces.map(()=>[] as string[]);
+      const segments=pressureTraces.map<string[]>(()=>[]);
       for (let index=1;index<shape.length;index++) {
-        const before=shape[index-1]!,after=shape[index]!;
+        const before=itemAt(shape, index-1),after=itemAt(shape, index);
         const level=Math.round(((before.pressure ?? .6)+(after.pressure ?? .6))*3);
         const a=target.toPaper(before),b=target.toPaper(after);
-        segments[level]!.push(`M${1000*a.x},${1000*a.y} L${1000*b.x},${1000*b.y}`);
+        itemAt(segments, level).push(`M${1000*a.x},${1000*a.y} L${1000*b.x},${1000*b.y}`);
       }
       for (const [level,path] of pressureTraces.entries()) {
-        path.setAttribute('d',segments[level]!.join(' '));
+        path.setAttribute('d',itemAt(segments, level).join(' '));
         path.style.strokeWidth=String(inkWidth*target.scale*(.4+level/6));
       }
     }
@@ -169,10 +169,10 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
       if (mode==='arrow' || mode==='distance') {
         const width=Math.max(1,target.stage.clientWidth),height=Math.max(1,target.stage.clientHeight);
         function arrow(element:SVGPolylineElement,from:Point,to:Point):void {
-          const a=target!.toPaper(from),b=target!.toPaper(to);
+          const a=target.toPaper(from),b=target.toPaper(to);
           const angle=Math.atan2((b.y-a.y)*height,(b.x-a.x)*width);
           const ends=[angle-.52,angle+.52].map(arm=>({x:b.x-Math.cos(arm)*12/width,y:b.y-Math.sin(arm)*12/height}));
-          element.setAttribute('points',[ends[0],b,ends[1]].map(point=>`${point!.x*1000},${point!.y*1000}`).join(' '));
+          element.setAttribute('points',[itemAt(ends, 0),b,itemAt(ends, 1)].map(point=>`${point.x*1000},${point.y*1000}`).join(' '));
         }
         arrow(head,first,last);
         if (mode==='distance') arrow(tail,last,first);
@@ -230,7 +230,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
     }
     cancel();
     current.finish({page:current.target.page,points:current.mode==='ink' ? smoothInk(current.points) : current.mode==='perimeter'
-      ? [...current.points,current.points[0]!] : current.points});
+      ? [...current.points,itemAt(current.points, 0)] : current.points});
   }
   function append(point: Point) {
     const last = work?.points.at(-1);

@@ -1,4 +1,4 @@
-import { finite, isObject } from '@mokrew/contracts/field-values';
+import { itemAt, finite, isObject } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Point = {x:number;y:number};
@@ -41,7 +41,7 @@ export function pdfAlignmentGuides(surface:HTMLElement, neighbors:Point[][], bas
   let priorX:Anchor|undefined,priorY:Anchor|undefined;
   function nearest(points:number[],positions:number[],size:number,settings:PdfGeometryPreferences,prior?:Anchor):Anchor|undefined {
     if (settings.tolerance<=0) return;
-    if (prior && Math.abs(points[prior.edge]!-prior.position)*size<=settings.release) return prior;
+    if (prior && Math.abs(itemAt(points, prior.edge)-prior.position)*size<=settings.release) return prior;
     let result:Anchor|undefined;
     let distance=settings.tolerance;
     for (const position of positions) for (const [edge,value] of points.entries()) {
@@ -75,7 +75,7 @@ export function pdfAlignmentGuides(surface:HTMLElement, neighbors:Point[][], bas
       }
       guides.replaceChildren(...(priorX?[vertical]:[]),...(priorY?[horizontal]:[]));
       if (!guides.isConnected) surface.append(guides);
-      return {x:priorX?priorX.position-x[priorX.edge]!:0,y:priorY?priorY.position-y[priorY.edge]!:0};
+      return {x:priorX?priorX.position-itemAt(x, priorX.edge):0,y:priorY?priorY.position-itemAt(y, priorY.edge):0};
     },
     clear,
   };

@@ -1883,7 +1883,7 @@ export interface PdfDocumentSnapshot {
   format: 'pdf';
   parser: 'native';
   filePath: string;
-  version: string;
+  version: string | null;
   pageCount: number;
   pageOffset: number;
   pageLimit: number;

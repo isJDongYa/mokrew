@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type {CanvasEnvironment} from '@mokrew/contracts/environment';
 import {createPdfImageEncodingContext} from './engine/pdfRuntime/content/pdfStreamContexts.js';
 import {applyPdfDocumentAstMutation,parsePdfDocumentAst} from './engine/pdfRuntime/document/pdfDocumentAst.js';
@@ -22,7 +22,7 @@ function reduce(raw:Uint8Array | Uint8ClampedArray,width:number,height:number,st
     for(let x=0;x<w;x++){
       const a=(y*2*width+x*2)*stride,b=a+(x*2+1<width?stride:0);
       const row=y*2+1<height?width*stride:0;
-      for(let i=0;i<3;i++)rgb[(y*w+x)*3+i]=Math.round((raw[a+i]!+raw[b+i]!+raw[a+row+i]!+raw[b+row+i]!)/4);
+      for(let i=0;i<3;i++)rgb[(y*w+x)*3+i]=Math.round((itemAt(raw, a+i)+itemAt(raw, b+i)+itemAt(raw, a+row+i)+itemAt(raw, b+row+i))/4);
     }
   }
   return {width:w,height:h,rgb};
@@ -43,7 +43,7 @@ export async function compressedPdfCopy(ast:Ast,quality:unknown,drawing:CanvasEn
     const ref={kind:'ref' as const,objectNumber,generationNumber};
     const e=value.dict.entries;
     const width=ast.model.resolve(e.Width),height=ast.model.resolve(e.Height);
-    const filter=context.imageFilters!(value.dict);
+    const filter=context.imageFilters(value.dict);
     const chain=(isList(filter)?filter:filter?[filter]:[]).map(pdfNameValue);
     const jpeg=chain.at(-1)==='DCTDecode';
     if(pdfNameValue(e.ColorSpace)!=='DeviceRGB'||e.BitsPerComponent!==8||Object.keys(e).some(k=>!allowed.has(k))

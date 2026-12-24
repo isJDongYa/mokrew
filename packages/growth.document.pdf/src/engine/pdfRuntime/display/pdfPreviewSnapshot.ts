@@ -4,7 +4,7 @@ import { mergePdfPreviewTextItems } from './pdfPreviewTextLayer.js';
 import { applyPdfPreviewRgbTransfer } from './pdfPreviewRgbTransfer.js';
 export function createPdfPreviewSnapshotFromDocumentSnapshot(snapshot: PdfDocumentSnapshot, filePath: string, imageUrlBuilder: (filePath: string, resourceId: string) => string, renderResources: PdfRenderResourcesSnapshot, options: {environmentBonds?:import('../pdfTypes.js').PdfEnvironment; layers?:{usage?:string}; slideObjects?:boolean} = {}): PdfPreviewSnapshot {
     const conformance = analyzePdfDisplayConformance(snapshot);
-    const legacyRgbPreview = /^1\.[2-7]$/u.test(snapshot.version)
+    const legacyRgbPreview = /^1\.[2-7]$/u.test(snapshot.version ?? '')
         && !options.environmentBonds?.pdfProofSpace && options.layers?.usage !== 'Print';
     return {
         kind: 'pdf-preview',

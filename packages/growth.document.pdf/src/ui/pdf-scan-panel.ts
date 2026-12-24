@@ -29,7 +29,7 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
     const select = element('select');
     select.setAttribute('aria-label', label);
     select.append(...choices.map(([value, title]) => new Option(title, value)));
-    return field(label, select);
+    return {wrapper:field(label, select),select};
   };
   const numeric = (label: string, value: string, min: number, max: number, step = 1) => {
     const control = input(label, value, 'number');
@@ -44,19 +44,16 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
   range.setAttribute('aria-label', rangeLabel);
   let customRange = false;
   range.addEventListener('input', () => { customRange = Boolean(range.value.trim()); });
-  const rotationField = pick(local('页面旋转', 'Page rotation'), ['0', '90', '180', '270'].map(value => [value, value + '°']));
-  const rotation = rotationField.querySelector('select')!;
+  const {wrapper:rotationField,select:rotation}=pick(local('页面旋转', 'Page rotation'), ['0', '90', '180', '270'].map(value => [value, value + '°']));
   const deskewLabel = local('纠偏角度', 'Deskew angle');
   const deskew = numeric(deskewLabel, '0', -15, 15, .1);
-  const paperField=pick(local('去除扫描底色','Remove paper tint'),[
+  const {wrapper:paperField,select:paper}=pick(local('去除扫描底色','Remove paper tint'),[
     ['keep',local('关闭','Off')],['clear',local('浅色纸张与阴影','Paper and light shadows')],
   ]);
-  const paper=paperField.querySelector('select')!;
-  const inkField = pick(local('去除标记', 'Remove marks'), [
+  const {wrapper:inkField,select:ink}=pick(local('去除标记', 'Remove marks'), [
     ['none', local('关闭', 'Off')], ['blue', local('蓝色', 'Blue')], ['red', local('红色', 'Red')],
     ['green', local('绿色', 'Green')], ['dark', local('选区内深色笔迹', 'Dark marks in selected region')],
   ]);
-  const ink = inkField.querySelector('select')!;
   const scope = element('div', 'muted');
   const qualityLabel = local('JPEG 质量', 'JPEG quality');
   const quality = numeric(qualityLabel, '', 25, 95);
@@ -131,11 +128,10 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
     await service.apply(edits, revision);
     status.textContent = local('已应用到 ', 'Applied to ') + chosen.length + local(' 页', ' pages');
   });
-  const groupingField=pick(local('原图提取方式','Extract images by'),[
+  const {wrapper:groupingField,select:grouping}=pick(local('原图提取方式','Extract images by'),[
     ['resource',local('按资源去重','Unique resource')],
     ['occurrence',local('按出现位置','Every placement')],
   ]);
-  const grouping=groupingField.querySelector('select')!;
   const explanation=element('p','muted',local(
     '按资源时，同一原图在整个范围内只导出一次。按出现位置时，每处各导出一张。原图保留像素尺寸及透明蒙版，页面图像包含当前裁剪和排版。',
     'A resource is saved once across all selected pages, or once per placement. Embedded images keep their pixel dimensions and masks. Page images include crops and layout.'));

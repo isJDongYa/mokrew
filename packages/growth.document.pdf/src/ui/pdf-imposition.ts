@@ -1,4 +1,4 @@
-import { isList, isObject, stringFields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, isObject, stringFields } from '@mokrew/contracts/field-values';
 import {button,element,input} from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type {Workbench} from '@mokrew/growth.web/ui/web';
@@ -68,6 +68,7 @@ export function pdfImposition(app:Workbench,settings:Settings,enabled:boolean,re
   const title=input(local(['方案名称','Preset name']),'');
   title.setAttribute('aria-label',title.placeholder);
   const fields={mode,rows,columns,gap,order,...settings};
+  const keys=['mode','rows','columns','gap','order','paper','orientation','margin','scale'] as const;
   type Preset={name:string;values:Record<keyof typeof fields,string>};
   const key=app.storage(':pdf-imposition');
   const presets=():Preset[]=>{
@@ -77,7 +78,7 @@ export function pdfImposition(app:Workbench,settings:Settings,enabled:boolean,re
       return data.filter((item):item is Preset=>{
         if(!isObject(item)||typeof item.name!=='string')return false;
         const values=item.values;
-        return stringFields(values)&&Object.keys(fields).every(k=>typeof values[k]==='string');
+        return stringFields(values)&&keys.every(k=>typeof values[k]==='string');
       });
     }catch{return []}
   };
@@ -97,12 +98,16 @@ export function pdfImposition(app:Workbench,settings:Settings,enabled:boolean,re
     }
     try {
       if(action==='delete')list.splice(index,1);
-      else if(action==='rename')list[index]!.name=name;
+      else if(action==='rename')itemAt(list, index).name=name;
       else {
         grid();
         if(!settings.margin.value || !settings.margin.checkValidity() || !settings.scale.checkValidity())
           throw new Error(local(['请先检查边距和缩放。','Check margin and scale first.']));
-        const values=Object.fromEntries(Object.entries(fields).map(([k,n])=>[k,n.value])) as Preset['values'];
+        const values={
+          mode:mode.value,rows:rows.value,columns:columns.value,gap:gap.value,order:order.value,
+          paper:settings.paper.value,orientation:settings.orientation.value,
+          margin:settings.margin.value,scale:settings.scale.value,
+        };
         list.push({name,values});
       }
       localStorage.setItem(key,JSON.stringify(list));
@@ -120,7 +125,7 @@ export function pdfImposition(app:Workbench,settings:Settings,enabled:boolean,re
     rename.disabled=remove.disabled=!item;
     title.value=item?.name??'';
     if(!item)return;
-    for(const key of Object.keys(fields) as (keyof typeof fields)[]) fields[key].value=item.values[key];
+    for(const key of keys) fields[key].value=item.values[key];
     state.textContent='';sync();refresh();
   });
   for(const field of [mode,rows,columns,gap,order])field.addEventListener('change',()=>{state.textContent='';sync();refresh()});

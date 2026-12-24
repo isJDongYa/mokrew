@@ -1,8 +1,9 @@
+import { readProtection, readComparison } from './pdf-responses.js';
 import { readDocumentAsset } from '@mokrew/document/ui/document-results';
 import { reader, shape, text as isText } from '@mokrew/contracts/response-checks';
 import { blurOfficeInput } from '@mokrew/document/ui/office-workbench';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
-import { openPdfComparison, type PdfComparison } from './pdf-compare-dialog.js';
+import { openPdfComparison } from './pdf-compare-dialog.js';
 import { openPdfPrintLayout } from './pdf-print-layout.js';
 import { openPdfConversion } from './pdf-page-output.js';
 import type { createPdfNavigation } from './pdf-navigation.js';
@@ -96,7 +97,7 @@ export function createPdfFileCommands(session: PdfSession, services:FileServices
     const active = session.signal;
     if (!session.document || !active || active.aborted) return;
     const result = await session.read({ view: 'security', policy:true, revision:session.document.revision }, active);
-    const state = result.content as Parameters<typeof openPdfProtection>[3];
+    const state = readProtection(result.content);
     openPdfProtection(app, session.scope, result.document, state, active, path => app.openPath(path, tab.workspaceId, undefined, tab));
   }
 
@@ -138,7 +139,7 @@ export function createPdfFileCommands(session: PdfSession, services:FileServices
         comparison?.dispose();
         comparison = openPdfComparison(app, session.page, async (leftPage, rightPage, signal, align, pairIndex) => {
           const result = await session.read({view:'compare-pdf', referenceId, leftPage, rightPage, align, pairIndex}, signal);
-          return result.content as PdfComparison;
+          return readComparison(result.content);
         });
       },
     });

@@ -1,5 +1,5 @@
 import { isBox } from '@mokrew/contracts/pdf-values';
-import { isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { selectMatch, waitForDocumentMatch } from '@mokrew/document/ui/document-search';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { button, element, updateIconButton } from '@mokrew/workbench/ui/elements';
@@ -145,7 +145,7 @@ export function createPdfSearch(context: SearchContext) {
     if (!context.document || context.document.mode!=='edit' || context.snapshot.pdfLegacyPageReorderOnly===true || window.document.querySelector('.pdf-find-replace[open]')) return;
     const active=pdfSearch && pdfSearch.query===find.value.trim() && pdfSearch.index>=0 ? pdfSearch.index : undefined;
     const flags=pdfResults.options();
-    const replacement=(commands:Fields[])=>commands.length===1?commands[0]!:{operation:'batch',edits:commands};
+    const replacement=(commands:Fields[])=>commands.length===1?itemAt(commands, 0):{operation:'batch',edits:commands};
     openPdfFindReplace(app,find.value,lifetime,{
       active,
       async find(query,signal) {
@@ -208,7 +208,7 @@ export function createPdfSearch(context: SearchContext) {
   }
 
   function labelPdfMatch(result: PdfSearchResults, index:number): void {
-    const hit=result.matches[index]!;
+    const hit=itemAt(result.matches, index);
     pdfResults.mark(result);
     pdfFindCount.textContent=(index+1)+' / '+result.matches.length+(result.truncated?'+':'');
     pdfSearchSource.hidden = false;

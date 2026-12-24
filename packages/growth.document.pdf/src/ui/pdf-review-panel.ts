@@ -1,3 +1,4 @@
+import { isBox } from '@mokrew/contracts/pdf-values';
 import { button, element, field, icon, input } from '@mokrew/workbench/ui/elements';
 import { isList, numeric, object, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -103,9 +104,10 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
     operation,annotationId:item.id,pageNumber:item.pageNumber,...rest,
   });
   const replyAt=(item:Fields,values:Fields):Fields=>{
-    const box=item.rect as number[];
+    const box=item.rect;
+    if(!isBox(box))throw new TypeError(local('无效的批注位置','Invalid annotation position'));
     return {operation:'addReplyAnnotation',pageNumber:item.pageNumber,parentAnnotationId:item.id,
-      replyType:'R',x:box[2]!+4,y:box[1]!,width:22,height:22,...values};
+      replyType:'R',x:box[2]+4,y:box[1],width:22,height:22,...values};
   };
   function reply(item:Fields,anchor:HTMLElement):void {
     const caption=local('回复此批注','Reply to this annotation');
@@ -179,7 +181,8 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
     const pages=[...new Set(items.map(item=>numeric(item.pageNumber)))].join(', ');
     const scope=local('仅删除列表中已选的 '+items.length+' 条，涉及第 '+pages+' 页','Delete only '+items.length+' selected rows on pages '+pages);
     panel.dataset.pdfReviewMenuOpen='';
-    app.popups.menu(event.currentTarget as HTMLElement,[{
+    if(!(event.currentTarget instanceof HTMLElement))return;
+    app.popups.menu(event.currentTarget,[{
       label:local('删除 '+items.length+' 条批注','Delete '+items.length+' annotations'),icon:'trash-2',
       run:()=>app.act(()=>batch?.apply(items.map(item=>forItem(item,'deleteAnnotation')))),
     }],{caption:scope,onClose:()=>delete panel.dataset.pdfReviewMenuOpen});
@@ -192,7 +195,8 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
     const items=batchItems();
     const colors=colorValues(items);
     const initial=colors.size===1 ? colors.values().next().value : undefined;
-    app.form(event.currentTarget as HTMLElement,[{id:'color',label:local('颜色','Color'),type:'color',value:initial ?? '#cf4129'}],values=>{
+    if(!(event.currentTarget instanceof HTMLElement))return;
+    app.form(event.currentTarget,[{id:'color',label:local('颜色','Color'),type:'color',value:initial ?? '#cf4129'}],values=>{
       const color=(values.color?.match(/[a-f\d]{2}/giu) ?? []).map(value=>parseInt(value,16)/255);
       const commands=items.flatMap(item=>{
         const operation=pdfAnnotationUpdateOperation(stringValue(item.subtype));
@@ -219,7 +223,7 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
       colorValues(items).size>1 ? local('颜色混合','Mixed colors') : '',
       opacity.size>1 ? local('不透明度混合','Mixed opacity') : ''].filter(Boolean).join(' · ');
     for (const row of list.querySelectorAll<HTMLElement>('[data-pdf-review-annotation][aria-pressed]')) {
-      row.setAttribute('aria-pressed',String(Boolean(batch?.selection.has(row.dataset.pdfReviewAnnotation!))));
+      row.setAttribute('aria-pressed',String(Boolean(batch?.selection.has(row.dataset.pdfReviewAnnotation??''))));
     }
     applyStyle.disabled=!styled.length;
     batch?.changed();
@@ -237,7 +241,7 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
       const open = expanded.has(id);
       const toggle = button(local(open ? '收起回复' : '展开回复', open ? 'Collapse replies' : 'Expand replies'),
         event => {
-          (event.currentTarget as HTMLElement).blur();
+          if(event.currentTarget instanceof HTMLElement)event.currentTarget.blur();
           if (open) expanded.delete(id);
           else expanded.add(id);
           refresh();
@@ -254,7 +258,7 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
     const heading = replaced ? (quote || local('建议替换','Replace'))+' → '+contents : contents || quote || stringValue(item.subtype);
     const selectable=Boolean(batch && pdfEditableAnnotation(item) && !['Link','Popup','Redact','Widget'].includes(stringValue(item.subtype)));
     const row = button(heading, event => {
-      (event.currentTarget as HTMLElement).blur();
+      if(event.currentTarget instanceof HTMLElement)event.currentTarget.blur();
       if (batch) {
         if ((event.metaKey || event.ctrlKey) && selectable) {
           if (batch.selection.has(id)) batch.selection.delete(id);
@@ -300,7 +304,8 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
     }
     if (item.inReplyToRef) row.dataset.reply = '';
     const more=button(local('批注更多操作','More annotation actions'),event=>{
-      const anchor=event.currentTarget as HTMLElement;
+      const anchor=event.currentTarget;
+      if(!(anchor instanceof HTMLElement))return;
       const editable=selectable && isList(item.rect) && item.rect.length===4;
       const completed=state==='Completed';
       panel.dataset.pdfReviewMenuOpen='';
@@ -377,7 +382,7 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
       list.scrollTop+=Math.max(row.bottom-pane.bottom,0)+Math.min(row.top-pane.top,0);
     }
   }
-  order.addEventListener('change',()=>{display.order=order.value as PdfReviewDisplay['order'];drawRows()});
+  order.addEventListener('change',()=>{if(order.value==='page'||order.value==='time'||order.value==='author')display.order=order.value;drawRows()});
   query.addEventListener('input',()=>{display.query=query.value;drawRows()});
   panel.append(list);
   const current = index.find(item => item.id === selected);
