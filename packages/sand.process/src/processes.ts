@@ -1,3 +1,4 @@
+/// <reference path="./cross-spawn.d.ts" />
 import { spawn, spawnSync } from 'node:child_process';
 import portableSpawn from 'cross-spawn';
 import { join } from 'node:path';
