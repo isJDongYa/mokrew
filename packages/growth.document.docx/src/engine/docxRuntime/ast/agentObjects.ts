@@ -86,7 +86,7 @@ function requireObject<T>(items: readonly T[], id: string, key: (item: T) => str
 
 type LocatedDrawing = DocxAgentDrawing & { paragraphId?: string };
 
-function *wordDrawings(blocks: readonly Block[]): Generator<LocatedDrawing> {
+function *wordDrawings(blocks: readonly Block[]): Generator<LocatedDrawing, void, void> {
   for (const block of blocks) {
     for (const { image } of block.runs ?? []) {
       if (image) yield { ...image, paragraphId: block.id };

@@ -152,7 +152,7 @@ function refreshMergeBody(record: FlattenedRecord, filePath: string, document: O
   return parseDocxDocumentAst(record.entries, filePath, { xmlParts, source: record.ast });
 }
 
-function joinWordMergeRecipients(records: Iterable<WordMergeRecord>, filePath: string, clock: { now(): Date } | undefined) {
+function joinWordMergeRecipients(records: Iterable<WordMergeRecord, void, void>, filePath: string, clock: { now(): Date } | undefined) {
   let root: ReturnType<typeof parsedBody> | undefined;
   let output: ReturnType<typeof flattenWordMailMergeRecord> | undefined;
   let terminal: OoxmlXmlElement | undefined;
@@ -306,7 +306,7 @@ function renderEnvelope(record: FlattenedRecord, filePath: string, lines: string
   return refreshMergeBody(record, filePath, context.document);
 }
 
-function previewMergeEmails(records: Iterable<WordMergeRecord>, source: MergeTable, subject: string | undefined, ast: WordSessionSnapshot) {
+function previewMergeEmails(records: Iterable<WordMergeRecord, void, void>, source: MergeTable, subject: string | undefined, ast: WordSessionSnapshot) {
   const line = subject ?? ast.word.settings?.mailMerge?.mailSubject ?? '';
   if (typeof line !== 'string' || line.length > 256 || /[\u0000-\u001f]/u.test(line)) throw new Error('Invalid DOCX mail merge subject');
   const email = source.mappings['E-mail Address'];

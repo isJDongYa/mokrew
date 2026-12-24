@@ -151,5 +151,5 @@ function resolvePaint(root: SVGSVGElement, win: Window, ordinals: Map<SVGElement
     else if (!protectedNodes.has(node) && eligible(node, win.getComputedStyle(node))) selected.add(node);
   }
   if (!selected.size) throw new Error('This SVG graphic has no editable paint in the selected channel');
-  return [...selected].map(node => ordinals.get(node)!).sort((a, b) => a - b);
+  return [...selected].map(node => ordinals.get(node)).filter(index => index !== undefined).sort((a, b) => a - b);
 }

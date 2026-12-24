@@ -45,5 +45,5 @@ export function pictureScope(app: Workbench, container: HTMLElement, slides: Fie
   })));
   group('slide', t('本页图片','This slide'),page);
   group('deck', t('整份演示文稿','Entire presentation'),deck);
-  return { select, pictures: () => groups.get(select.value)! };
+  return { select, pictures: () => groups.get(select.value) ?? [] };
 }

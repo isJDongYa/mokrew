@@ -28,7 +28,7 @@ function presentationWindow(app: Workbench, className: string, title: Caption, p
   const close = () => { lifetime.abort(); dialog.remove() };
   parent.addEventListener('abort', close, { once: true });
   dialog.addEventListener('close', () => { parent.removeEventListener('abort', close); close() }, { once: true });
-  return { dialog, name, local, signal: lifetime.signal };
+  return { dialog, header, name, local, signal: lifetime.signal };
 }
 
 export function openSlideCompanion(app: Workbench, options: {
@@ -40,7 +40,7 @@ export function openSlideCompanion(app: Workbench, options: {
   render: (index: number, navigate: (index: number) => void, canvas: HTMLElement, signal: AbortSignal) => void | Promise<void>;
   parent: AbortSignal;
 }): SlideViewPanel & { arrange: (mode: SlideWindowArrangement) => void } {
-  const { dialog, name, signal } = presentationWindow(app, 'office-slide-companion', ['演示文稿第二视图', 'Second presentation view'], options.parent);
+  const { dialog, header, name, signal } = presentationWindow(app, 'office-slide-companion', ['演示文稿第二视图', 'Second presentation view'], options.parent);
   const toolbar = element('div', 'office-page-tools office-slide-companion-tools');
   const viewport = element('div', 'document-body office-slide-companion-body');
   viewport.setAttribute('aria-label', officeLabel(app, ['独立幻灯片查看区', 'Independent slide viewport']));
@@ -73,7 +73,7 @@ export function openSlideCompanion(app: Workbench, options: {
     }).jump;
   }
 
-  const center = options.workspace.querySelector<HTMLElement>(':scope > .office-center')!;
+  const center = options.workspace.querySelector<HTMLElement>(':scope > .office-center') ?? options.workspace;
   const primary = element('button', 'office-slide-primary-title');
   primary.type = 'button';
   primary.textContent = options.source().name;
@@ -113,7 +113,7 @@ export function openSlideCompanion(app: Workbench, options: {
     dock.dataset.hint = label;
     dock.setAttribute('aria-label', label);
   }
-  dialog.querySelector('header')!.append(element('small', 'muted', officeLabel(app, ['只读', 'Read only'])), dock);
+  header.append(element('small', 'muted', officeLabel(app, ['只读', 'Read only'])), dock);
   document.body.append(dialog);
   dialog.show();
   refresh();
@@ -166,7 +166,7 @@ export function openSlideSorter(app: Workbench, options: {
 
   function paintSelection() {
     const pages = options.source().pages.filter(page => selected.has(page.id));
-    const shown = new Set(visibleCards().map(card => card.dataset.sorterSlide));
+    const shown = new Set(visibleCards().map(card => card.dataset.sorterSlide).filter(id => id !== undefined));
     const folded = pages.filter(page => !shown.has(page.id)).length;
     status.textContent = folded
       ? local(['已选择 ' + pages.length + ' 页，其中 ' + folded + ' 页已收起', pages.length + ' selected, ' + folded + ' in collapsed sections'])
@@ -175,12 +175,12 @@ export function openSlideSorter(app: Workbench, options: {
     show.disabled = busy || !pages.some(page => page.hidden);
     jump.disabled = busy || pages.length !== 1;
     for (const row of grid.querySelectorAll<HTMLElement>('[data-sorter-slide]')) {
-      row.setAttribute('aria-selected', String(selected.has(row.dataset.sorterSlide!)));
+      row.setAttribute('aria-selected', String(row.dataset.sorterSlide !== undefined && selected.has(row.dataset.sorterSlide)));
     }
   }
 
   function pick(id: string, event: Pick<MouseEvent, 'shiftKey' | 'metaKey' | 'ctrlKey'>) {
-    selectSlidePages(selection, visibleCards().map(card => card.dataset.sorterSlide!), id, event);
+    selectSlidePages(selection, visibleCards().map(card => card.dataset.sorterSlide).filter(id => id !== undefined), id, event);
     paintSelection();
   }
 
@@ -344,7 +344,7 @@ export function openSlideSorter(app: Workbench, options: {
       selected.clear();
       for (const id of before) selected.add(id);
     } else if (!box.hidden) {
-      const target = visibleCards().find(card => selected.has(card.dataset.sorterSlide!));
+      const target = visibleCards().find(card => card.dataset.sorterSlide !== undefined && selected.has(card.dataset.sorterSlide));
       selection.pivot = target?.dataset.sorterSlide;
       target?.focus({ preventScroll: true });
     }
@@ -378,7 +378,8 @@ export function openSlideSorter(app: Workbench, options: {
     for (const card of visibleCards()) {
       const rect = card.getBoundingClientRect();
       if (rect.right <= bounds.left || rect.left >= bounds.right || rect.bottom <= bounds.top || rect.top >= bounds.bottom) continue;
-      const id = card.dataset.sorterSlide!;
+      const id = card.dataset.sorterSlide;
+      if (id === undefined) continue;
       if (toggle && before.has(id)) selected.delete(id);
       else selected.add(id);
     }
@@ -397,7 +398,7 @@ export function openSlideSorter(app: Workbench, options: {
     const current = items.findIndex(item => item === event.target);
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
       event.preventDefault();
-      for (const card of items) selected.add(card.dataset.sorterSlide!);
+      for (const card of items) if (card.dataset.sorterSlide !== undefined) selected.add(card.dataset.sorterSlide);
       paintSelection();
     } else if (current >= 0 && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
       event.preventDefault();
@@ -411,7 +412,7 @@ export function openSlideSorter(app: Workbench, options: {
           .sort((a, b) => (a.rect.top - b.rect.top) * direction || Math.abs(a.rect.left - source.left) - Math.abs(b.rect.left - source.left))[0]?.item;
       } else next = items[current + (forward ? 1 : -1)];
       next?.focus();
-      if (event.shiftKey && next) pick(next.dataset.sorterSlide!, event);
+      if (event.shiftKey && next?.dataset.sorterSlide !== undefined) pick(next.dataset.sorterSlide, event);
     }
   }, { signal });
 

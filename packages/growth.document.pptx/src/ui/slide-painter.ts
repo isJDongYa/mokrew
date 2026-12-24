@@ -347,7 +347,7 @@ export function createSlidePainter(host: Page) {
             outline.setAttribute('transform','scale('+1/view.width+' '+1/view.height+')');
             clip.append(outline);
           }
-          mask.querySelector('defs')!.append(clip);
+          mask.querySelector('defs')?.append(clip);
           frame.style.clipPath='url(#'+clip.id+')';
           frame.append(mask);
         } else if (stroke) {

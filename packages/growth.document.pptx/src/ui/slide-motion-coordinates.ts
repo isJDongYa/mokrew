@@ -10,8 +10,9 @@ export function parseMotionPath(source: string): MotionSegment[] | undefined {
   const segments: MotionSegment[] = [];
   let from = { x: 0, y: 0 }, subpath = from;
   for (const [, code, coordinates] of path.matchAll(/([MLCZ])([^MLCZ]*)/giu)) {
-    const command = code!.toUpperCase() as Command;
-    const numbers = coordinates!.match(/[+-]?(?:\d+(?:\.\d*)?|\.\d+)/gu) ?? [];
+    const command = code?.toUpperCase();
+    if ((command !== 'M' && command !== 'L' && command !== 'C' && command !== 'Z') || coordinates === undefined) return;
+    const numbers = coordinates.match(/[+-]?(?:\d+(?:\.\d*)?|\.\d+)/gu) ?? [];
     if (numbers.length !== pointCounts[command] * 2 || numbers.some(value => Math.abs(Number(value)) > 10)) return;
     // All three relative cubic points share the segment's original pen position.
     const points = Array.from({ length: pointCounts[command] }, (_, index) => ({

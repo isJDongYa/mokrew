@@ -11,7 +11,7 @@ import { duplicatePptxDrawingTiming } from './clipboardPaste.js';
 // A duplicate has a new drawing identity immediately, before the compiler
 // creates its XML. Follow this snapshot's copy operations back to the source
 // on this slide. Undo and redo change that history together with the drawing.
-export function retainedDrawingOwner(ast: PresentationSnapshot, slide: PresentationSlide, ids: Iterable<string>, previewOnly = false) {
+export function retainedDrawingOwner(ast: PresentationSnapshot, slide: PresentationSlide, ids: Iterable<string, void, void>, previewOnly = false) {
   const part = ast.textBodiesBySlide?.[slide.id]?.sourcePart ?? slide.partPath;
   const records = ast.source.opaqueMarkup?.filter(item => item.partPath === part && !item.nativeWriter);
   if (!records?.length) return;

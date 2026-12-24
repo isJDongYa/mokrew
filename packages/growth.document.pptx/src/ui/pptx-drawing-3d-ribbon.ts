@@ -54,7 +54,7 @@ export function pptxDrawing3dRibbon(tools: OfficeTools, shape: Fields | undefine
   const camera = object(scene.camera), light = object(scene.light);
   const extrusionColor = solidColor(format.extrusionColor) || solidColor(shape?.fill) || '#52687a';
   const contourColor = solidColor(format.contourColor) || '#243748';
-  const edit = (aspect: string, settings: Fields | null) => command('setObject3d',{ aspect,settings })!;
+  const edit = (aspect: string, settings: Fields | null) => command('setObject3d',{ aspect,settings });
   const unlocked = editable && !object(shape?.locks).noSelect;
   const canRotate = unlocked && !object(shape?.locks).noRot;
   const pickBevel = (which: 'bevelTop' | 'bevelBottom', title: Caption) => {

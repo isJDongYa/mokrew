@@ -43,7 +43,7 @@ function textSegments(slide: Slide): readonly Segment[] {
 }
 
 export function* pptxSearchMatches(presentation: { slides: readonly Slide[] }, query: string, page?: number,
-  includeNotes = false): Generator<Match> {
+  includeNotes = false): Generator<Match, void, void> {
   if (!query) return;
   const pattern = pptxLiteralPattern(query);
   const endPage = page ?? presentation.slides.length;

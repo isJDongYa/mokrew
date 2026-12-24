@@ -127,7 +127,7 @@ function materializeStructure(ast: PresentationSnapshot, sourceEntries: OoxmlArc
 // archive entries are shared by reference. Part writers replace buffers in
 // the overlay and must never mutate the source. No document output, history
 // metadata, print setup, signature processing or archive is produced here.
-export function pptxClipboardParts(ast: PresentationSnapshot, sourceEntries: Map<string, Uint8Array>, slideIds: Iterable<unknown>) {
+export function pptxClipboardParts(ast: PresentationSnapshot, sourceEntries: Map<string, Uint8Array>, slideIds: Iterable<unknown, void, void>) {
   assertAst(ast);
   const selected = new Set(slideIds);
   const slides = ast.presentation.slides.filter(slide => selected.has(slide.id));

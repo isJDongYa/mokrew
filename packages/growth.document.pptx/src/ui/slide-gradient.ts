@@ -200,7 +200,10 @@ function pathTexture(paint: Fields, stops: Stop[], frame: PaintFrame, tile: Regi
   // A detached thumbnail may never wait on its image. Print/export shares the
   // same decoder and awaits it through the existing slide asset readiness scope.
   void texture.decoded.catch(() => {});
-  if (textures.size >= 24) textures.delete(textures.keys().next().value!);
+  if (textures.size >= 24) {
+    const oldest = textures.keys().next();
+    if (!oldest.done) textures.delete(oldest.value);
+  }
   textures.set(key, texture);
   return texture;
 }

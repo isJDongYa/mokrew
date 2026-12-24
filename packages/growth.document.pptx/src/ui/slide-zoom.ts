@@ -12,9 +12,9 @@ export function connectSlideZoom(app: Workbench, viewport: HTMLElement, signal: 
   tools.append(slider);
   const upper = ribbon ? input(officeLabel(app, ['显示比例', 'Zoom percentage'])) : undefined;
   const fit = ribbon ? button(officeLabel(app, ['适应窗口', 'Fit to window']), () => change('page'), 'maximize-2') : undefined;
-  if (upper && fit) {
-    upper.dataset.officeCommand = upper.getAttribute('aria-label')!;
-    fit.dataset.officeCommand = fit.getAttribute('aria-label')!;
+  if (ribbon && upper && fit) {
+    upper.dataset.officeCommand = upper.getAttribute('aria-label') ?? '';
+    fit.dataset.officeCommand = fit.getAttribute('aria-label') ?? '';
     const choices = button(officeLabel(app, ['显示比例选项', 'Zoom options']), () => {
       const local = (zh: string, en: string) => officeLabel(app, [zh, en]);
       const presets = [400, 200, 100, 66, 50, 33].map(percent =>
@@ -46,9 +46,9 @@ export function connectSlideZoom(app: Workbench, viewport: HTMLElement, signal: 
         });
       }
     }, 'chevron-down');
-    choices.dataset.officeCommand = choices.getAttribute('aria-label')!;
+    choices.dataset.officeCommand = choices.getAttribute('aria-label') ?? '';
     choices.setAttribute('aria-haspopup', 'dialog');
-    ribbon!.replaceChildren(upper, choices, fit);
+    ribbon.replaceChildren(upper, choices, fit);
   }
   viewport.addEventListener('wheel', event => {
     if (event.defaultPrevented || !event.deltaY) return;

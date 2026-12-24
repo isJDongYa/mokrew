@@ -1,3 +1,4 @@
+import { setFieldsHidden } from './pptx-field-visibility.js';
 import { finite, isObject, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { officePdfBytes } from '@mokrew/document/ui/office-print';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
@@ -38,7 +39,8 @@ async function reducePictures(page:HTMLElement,scale:number) {
     const bitmap=element('canvas');
     bitmap.width=Math.max(1,Math.round(img.naturalWidth*factor));
     bitmap.height=Math.max(1,Math.round(img.naturalHeight*factor));
-    const paint=bitmap.getContext('2d')!;
+    const paint=bitmap.getContext('2d');
+    if (!paint) throw new Error('图片画布不可用。');
     paint.imageSmoothingQuality='high';
     paint.drawImage(img,0,0,bitmap.width,bitmap.height);
     img.src=bitmap.toDataURL('image/png');
@@ -105,7 +107,7 @@ export function openPresentationOutput(app:Workbench, tab:Tab, id:string, initia
   const placement=select(t('水印位置','Watermark position'),[['center',t('居中','Center')],['corner',t('右下','Bottom right')]],'center');
   const pdfInstalled=hasDocumentEditor('pdf');
   const protect=box(t('设置 PDF 密码','Password protection'));
-  protect.parentElement!.hidden=!pdfInstalled;
+  setFieldsHidden(!pdfInstalled, protect);
   const user=text(t('打开密码','Open password'),'password');
   const userAgain=text(t('确认打开密码','Confirm open password'),'password');
   const owner=text(t('编辑和提取密码','Permissions password'),'password');
@@ -265,9 +267,9 @@ const selected=()=>rows.filter(row=>row.checked);
     folders.disabled=!image();
     placement.disabled=message.disabled=!watermark.checked;
     protect.disabled=!pdfInstalled||!pdf;
-    for(const password of passwords)password.parentElement!.hidden=!pdf||!protect.checked;
+    for(const password of passwords)setFieldsHidden(!pdf||!protect.checked, password);
     for(const {input} of rights){
-      input.parentElement!.hidden=!pdf||!protect.checked;
+      setFieldsHidden(!pdf||!protect.checked, input);
       input.disabled=!owner.value;
     }
     directory.disabled=here.checked;
@@ -382,7 +384,8 @@ const selected=()=>rows.filter(row=>row.checked);
               const bitmap=await createImageBitmap(blob);
               const canvas=element('canvas');
               canvas.width=bitmap.width;canvas.height=bitmap.height;
-              const ctx=canvas.getContext('2d')!;
+              const ctx=canvas.getContext('2d');
+              if (!ctx) throw new Error('图片画布不可用。');
               ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0);
               bitmap.close();
               if(colors.value==='bw'){
@@ -435,7 +438,7 @@ const selected=()=>rows.filter(row=>row.checked);
     try{
       await enlist(id,true);
       if(!active?.path)here.checked=false;
-      for(const source of app.openPresentationTabs(tab))if(source.resource!==id)await enlist(source.resource!,false);
+      for(const source of app.openPresentationTabs(tab))if(source.resource && source.resource!==id)await enlist(source.resource,false);
       renderRows();
     }finally{body.inert=false}
   });

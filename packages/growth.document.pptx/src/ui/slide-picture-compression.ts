@@ -114,7 +114,7 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
   unit.append(new Option('KB','1024'),new Option('MB','1048576'));
   const budget = () => Math.max(0,Math.ceil(targetSize.valueAsNumber * Number(unit.value))-1);
   const sizeField = field(targetSize.placeholder, targetSize);
-  const unitField = field(unit.getAttribute('aria-label')!,unit);
+  const unitField = field(unit.getAttribute('aria-label') ?? '',unit);
   sizeField.hidden = unitField.hidden = true;
   const length = input(label(['最长边（像素）', 'Maximum side (pixels)']), '1280', 'number');
   length.min = '64'; length.max = '4096'; length.required = true;
@@ -244,7 +244,7 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
   const settings = element('div', 'slide-compress-inputs');
   settings.append(field(label(['分辨率', 'Resolution']), dpi), lengthField, field(quality.placeholder, quality));
   const budgetSettings = element('div', 'slide-compress-inputs');
-  budgetSettings.append(field(mode.getAttribute('aria-label')!, mode),sizeField,unitField);
+  budgetSettings.append(field(mode.getAttribute('aria-label') ?? '', mode),sizeField,unitField);
   const valid = () => quality.validity.valid && (mode.value === 'resolution'
     ? lengthField.hidden || length.validity.valid : targetSize.validity.valid && budget() > 0);
   if (bySize) box.append(level);
@@ -257,9 +257,11 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
     const names = pictureExportNames(selected.map(item => ({
       name: stringValue(item.shape.name), part: item.resource,
     })), {});
-    const files = Object.fromEntries(selected.map((item, i) => [
-      itemAt(names, i), decodeBase64((item.result ?? item.original!).url.split(',')[1]!),
-    ]));
+    const files = Object.fromEntries(selected.map((item, i) => {
+      const content = (item.result ?? item.original)?.url.split(',')[1];
+      if (!content) throw new Error(label(['无法读取图片', 'Cannot read picture data']));
+      return [itemAt(names, i), decodeBase64(content)];
+    }));
     download.disabled = true;
     try { await exportImages(files) } finally { render() }
   }), undefined, 'flat-button');
@@ -272,8 +274,8 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
     const original = new Map(entries.map(item => [item.resource, item.size]));
     const retained = new Set(entries.filter(item => !ready.includes(item)).map(item => item.resource));
     const before = [...original.values()].reduce((sum, size) => sum + size, 0);
-    const after = ready.reduce((sum, item) => sum + item.result!.bytes, 0)
-      + [...retained].reduce((sum, resource) => sum + original.get(resource)!, 0);
+    const after = ready.reduce((sum, item) => sum + (item.result?.bytes ?? 0), 0)
+      + [...retained].reduce((sum, resource) => sum + (original.get(resource) ?? 0), 0);
     const pending = chosen.some(item => item.pending);
     summary.value = label(['已选 ' + chosen.length + ' 项', chosen.length + ' selected']) + ' · '
       + (pending ? label(['试算中…', 'Calculating…']) : label(['图片资源 ', 'Picture resources ']) + kb(before) + ' → ' + kb(after));
@@ -295,7 +297,7 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
       const status = item.reason || (item.pending ? label(['处理中…','Processing…']) : !item.toggle.checked ? ''
         : !valid() ? label(['等待参数','Set parameters']) : item.result ? '→ ' + kb(item.result.bytes) : label(['保留原图','Original']));
       item.detail.textContent = (item.original ? describe(item.original) : kb(item.size)) + (status ? ' · ' + status : '');
-      item.row.lastElementChild!.toggleAttribute('hidden', !item.failed);
+      item.row.lastElementChild?.toggleAttribute('hidden', !item.failed);
       const thumbnail = item.row.querySelector('img');
       if (list.classList.contains('slide-compress-tiles') && item.original) {
         const tile = thumbnail ?? element('img');

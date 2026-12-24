@@ -159,7 +159,7 @@ export function mountSlideTableTool(app: Workbench, node: HTMLElement, surface: 
       [row ? 'referenceRowId' : 'referenceColumnId']: reference.id,
       position: edge.boundary < tracks.length ? 'before' : 'after' };
   };
-  const paint = (edges: Iterable<Edge>, line: Fields): Fields[] => {
+  const paint = (edges: Iterable<Edge, void, void>, line: Fields): Fields[] => {
     const commands: Fields[] = [];
     for (const { axis, boundary, segment } of edges) {
       if (axis === 'diagonalDown' || axis === 'diagonalUp') {
@@ -172,8 +172,8 @@ export function mountSlideTableTool(app: Workbench, node: HTMLElement, surface: 
       const after = axis === 'row' ? grid[boundary]?.[segment] : grid[segment]?.[boundary];
       const sides: [Fields | undefined, string][] = axis === 'row' ? [[before, 'bottom'], [after, 'top']]
         : [[before, rtl ? 'left' : 'right'], [after, rtl ? 'right' : 'left']];
-      for (const [cell, target] of sides) if (stringValue(cell?.id)) {
-        commands.push({ ...base, kind: 'presentation.setTableCellPaint', cellId: cell!.id,
+      for (const [cell, target] of sides) if (cell && stringValue(cell.id)) {
+        commands.push({ ...base, kind: 'presentation.setTableCellPaint', cellId: cell.id,
           borderSegment: true, border: { target, line } });
       }
     }

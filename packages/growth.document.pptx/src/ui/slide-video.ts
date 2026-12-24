@@ -38,8 +38,8 @@ async function narration(cues: AudioCue[], duration: number, signal: AbortSignal
       const rise = (cue.fadeIn ?? 0)*buffer.sampleRate/1000, fall = (cue.fadeOut ?? 0)*buffer.sampleRate/1000;
       for(let channel=0;channel<buffer.numberOfChannels;channel++){
         const data=buffer.getChannelData(channel);
-        for(let i=first;i<Math.min(first+rise,last);i++)data[i]=data[i]!*(i-first)/rise;
-        for(let i=last-1;i>=Math.max(first,last-fall);i--)data[i]=data[i]!*(last-i)/fall;
+        for(let i=first;i<Math.min(first+rise,last);i++)data[i]=itemAt(data, i)*(i-first)/rise;
+        for(let i=last-1;i>=Math.max(first,last-fall);i--)data[i]=itemAt(data, i)*(last-i)/fall;
       }
     }
     source.buffer = buffer;
@@ -134,7 +134,8 @@ export async function exportSlideVideo(pages: VideoPage[], aspect: number, signa
   const canvas = element('canvas');
   canvas.width = width;
   canvas.height = height;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('视频画布不可用。');
   const frames: Packet[] = [];
   let failure: DOMException | undefined;
   const encoder = new VideoEncoder({ output: chunk => frames.push(packet(chunk, 1)), error: error => { failure = error } });
@@ -172,7 +173,9 @@ export async function exportSlideVideo(pages: VideoPage[], aspect: number, signa
         previous ??= element('canvas');
         previous.width = width;
         previous.height = height;
-        previous.getContext('2d')!.drawImage(canvas, 0, 0);
+        const prior = previous.getContext('2d');
+        if (!prior) throw new Error('视频画布不可用。');
+        prior.drawImage(canvas, 0, 0);
         time += page.duration;
       } finally { image?.close(); scene.close() }
     }

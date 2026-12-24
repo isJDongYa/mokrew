@@ -443,9 +443,10 @@ export function mountSlideSelectionFrame(app: Workbench, paper: HTMLElement, sli
   return (nodes, id) => {
     reset();
     if (signal.aborted || nodes.length < 2) return;
-    const roots = slideSelectionRoots(models, nodes.map(node => node.dataset.slideShape!));
+    const roots = slideSelectionRoots(models, nodes.map(node => node.dataset.slideShape).filter(id => id !== undefined));
     members = nodes.flatMap(node => {
-      const id = node.dataset.slideShape!;
+      const id = node.dataset.slideShape;
+      if (id === undefined) return [];
       const target = known.get(id);
       if (!target || !roots.includes(id)) return [];
       const line = isSlideLineShape(target.shape);

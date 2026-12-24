@@ -21,8 +21,8 @@ function thumbnail(motion:MotionSample) {
   const trace='M '+points.map(([a,b])=>a+' '+b).join(' L ')+(motion.closed?' Z':'');
   canvas.append(svg('path',{d:trace,stroke:'currentColor',fill:'none','stroke-width':'1.2'}));
   const [sx,sy]=itemAt(points, 0);
-  const [ex,ey]=points.at(-1)!;
-  const [px,py]=points.at(-2)!;
+  const [ex,ey]=itemAt(points, points.length - 1);
+  const [px,py]=itemAt(points, points.length - 2);
   canvas.append(svg('circle',{cx:String(sx),cy:String(sy),r:'2.7',fill:'#219849'}),
     svg('path',{d:'M0 0 L-5 -2.6 L-5 2.6 Z',fill:'#de4545',
       transform:'translate('+ex+' '+ey+') rotate('+Math.atan2(ey-py,ex-px)*180/Math.PI+')'}));

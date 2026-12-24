@@ -461,8 +461,9 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
   }), 'printer');
   const pdf = button(local(['导出 PDF', 'Export PDF']), () => app.act(async () =>
     exportOfficePdf('slide', options.name, await readyPages(), controller.signal)), 'download');
-  const save = options.writeSettings && button(local(['保存打印设置', 'Save print settings']), () =>
-    app.act(() => options.writeSettings!(settings())), 'save');
+  const { writeSettings } = options;
+  const save = writeSettings && button(local(['保存打印设置', 'Save print settings']), () =>
+    app.act(() => writeSettings(settings())), 'save');
   async function loadBitmaps(source: readonly PrintSlide[], planned: PrintablePage[], signal: AbortSignal) {
     const issues = new Set<string>();
     let total = 0;
@@ -511,7 +512,7 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
       if (plain && (event?.target === range || event?.target === hidden.control) && prior?.deck === deck
         && prior.color === plan.colorMode && prior.background === background.control.checked
         && prior.size.width === size.width && prior.size.height === size.height) {
-        previous = new Map();
+        previous = new Map<number, { slide: Fields; paper: PrintablePage; }>();
         for (const [i, { slide, index }] of prior.source.entries()) {
           const paper = pages[i];
           if (paper?.node.parentElement === viewport && paper.node.dataset.printSourceSlide === String(index + 1)) {

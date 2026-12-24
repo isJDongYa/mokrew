@@ -39,7 +39,7 @@ function readSource(part: DocxXmlPart) {
 
 type Source = ReturnType<typeof readSource>;
 
-function* listAttributes(nodes: Node[], locations?: WeakMap<object, Location>, parent?: Path, cursor = { ordinal: 0 }): Generator<Record> {
+function* listAttributes(nodes: Node[], locations?: WeakMap<object, Location>, parent?: Path, cursor = { ordinal: 0 }): Generator<Record, void, void> {
   const counts = new Map<string, number>();
   for (const owner of nodes) {
     if (!isElement(owner)) continue;

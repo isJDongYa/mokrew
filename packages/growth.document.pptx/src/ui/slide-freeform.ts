@@ -17,9 +17,9 @@ function pathSegments(points: readonly Point[], tool: Tool, closed: boolean): Se
   for (let index = 0; index < points.length - Number(!closed); index++) {
     const start = itemAt(points, index);
     const end = itemAt(points, (index + 1) % points.length);
-    const before = points[index - 1] ?? (closed ? points.at(-1)! : start);
-    const after = points[(index + 2) % points.length];
-    const next = closed ? after! : points[index + 2] ?? end;
+    const before = points[index - 1] ?? (closed ? itemAt(points, points.length - 1) : start);
+    const after = itemAt(points, (index + 2) % points.length);
+    const next = closed ? after : points[index + 2] ?? end;
     curve.push({ kind: 'cubicBezTo', points: [
       { x: Math.round(start.x + (end.x - before.x) / 6), y: Math.round(start.y + (end.y - before.y) / 6) },
       { x: Math.round(end.x - (next.x - start.x) / 6), y: Math.round(end.y - (next.y - start.y) / 6) },
@@ -79,7 +79,7 @@ export function mountSlideFreeform(surface: HTMLElement, size: { width: number; 
     const start = points[0];
     if (!start) return;
     const closed = points.length >= 3 && Boolean(pointer && same(start, pointer));
-    const shown = pointer && !closed && !same(points.at(-1)!, pointer) ? [...points, pointer] : points;
+    const shown = pointer && !closed && !same(itemAt(points, points.length - 1), pointer) ? [...points, pointer] : points;
     const symbols = { moveTo: 'M', lnTo: 'L', cubicBezTo: 'C' };
     const d = pathSegments(shown, tool, closed).map(segment =>
       symbols[segment.kind] + segment.points.map(point => point.x + ',' + point.y).join(' ')).join(' ');
@@ -128,7 +128,7 @@ export function mountSlideFreeform(surface: HTMLElement, size: { width: number; 
     const input = within(event);
     if (!input) return;
     if (input.close && points.length >= 3) { complete(tool, true); return }
-    if (points.length < 2047 && (!points.length || !same(points.at(-1)!, input.point) && !input.close)) {
+    if (points.length < 2047 && (!points.length || !same(itemAt(points, points.length - 1), input.point) && !input.close)) {
       if (!points.some(point => same(point, input.point))) points.push(input.point);
     }
     pointer = undefined;

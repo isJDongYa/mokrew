@@ -89,7 +89,7 @@ export function readDocxPackageModel(entries: OoxmlEntrySource, readPart?: (path
 // Apply the same policy to projected and retained XML, including parts which
 // have no reader yet. The shared XML parser never resolves external entities.
 // Inspect its nodes to allow matching text inside comments, PI and CDATA.
-function assertDocxXmlPolicy(entries: DocxArchiveReader, parts: Iterable<{ path: string; contentType?: string }>) {
+function assertDocxXmlPolicy(entries: DocxArchiveReader, parts: Iterable<{ path: string; contentType?: string }, void, void>) {
   for (const { path, contentType } of parts) {
     const tree = entries.peekXmlTree?.(path);
     if (tree) {

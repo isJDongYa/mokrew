@@ -168,14 +168,16 @@ export function createSlideEditHistory(session: SlideEditorHost, cursor: SlideEd
     } else if (moved && mutation.kind === 'presentation.splitTableCell'
       && mutation.rows && mutation.columns && cursor.cell === mutation.cellId) {
       const [row, col] = text(mutation.cellId).split(':').slice(-2).map(Number);
-      const lastRow = list(table.rows)[row! + number(mutation.rows) - 1];
-      const end = text(list(lastRow?.cells)[col! + number(mutation.columns) - 1]?.id);
+      if (row === undefined || col === undefined) return;
+      const lastRow = list(table.rows)[row + number(mutation.rows) - 1];
+      const end = text(list(lastRow?.cells)[col + number(mutation.columns) - 1]?.id);
       if (end && end !== cursor.cell) setSlideSelection(cursor.shapes, currentSlideSurface(), cursor.cell, end);
     } else if (mutation.kind === 'presentation.mergeTableCells') {
       const coordinates = (value: unknown) => text(value).split(':').slice(-2).map(Number);
       const [startRow, startCol] = coordinates(mutation.startCellId);
       const [endRow, endCol] = coordinates(mutation.endCellId);
-      focusSlideTableCell(table, mountedPage(), Math.min(startRow!, endRow!), Math.min(startCol!, endCol!));
+      if (startRow === undefined || startCol === undefined || endRow === undefined || endCol === undefined) return;
+      focusSlideTableCell(table, mountedPage(), Math.min(startRow, endRow), Math.min(startCol, endCol));
     }
   }
 

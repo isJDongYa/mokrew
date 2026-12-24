@@ -1198,7 +1198,7 @@ function mergeChangeResults(command: WordDocumentEditCommand, results: readonly 
   const diagnostics = results.some(r => r.diagnostics?.length)
     ? { diagnostics: Object.freeze(results.flatMap(r => r.diagnostics ?? [])) } : {};
   if (!changed.length) return Object.freeze({ changed: false, changedParts: Object.freeze([]), ...diagnostics });
-  const unique = (values: Iterable<string>) => Object.freeze([...new Set(values)]);
+  const unique = (values: Iterable<string, void, void>) => Object.freeze([...new Set(values)]);
   return Object.freeze({
     changed: true,
     ...diagnostics,

@@ -9,7 +9,7 @@ const list = (value: unknown): Fields[] => Array.isArray(value) ? value.map(fiel
 const text = (value: unknown): string => typeof value === 'string' ? value : '';
 const unavailable = () => new Error('文档选区已失效，请重新选择');
 
-function *wordNodes(blocks: Fields[]): Generator<Fields> {
+function *wordNodes(blocks: Fields[]): Generator<Fields, void, void> {
   for (const block of blocks) {
     yield block;
     for (const row of list(block.rows)) for (const cell of list(row.cells)) {

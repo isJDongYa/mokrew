@@ -139,7 +139,8 @@ export function openSlideChartTool(app: Workbench, anchor: HTMLElement, tool: Sl
         break;
       case 'axis':
       case 'axis-title': {
-        const axis = target.axis!;
+        const axis = target.axis;
+        if (!axis) break;
         const data = object(object(appearance.axisTitleTargets)[axis]);
         if (data.id) editText(['坐标轴标题文字', 'Axis title text'], stringValue(object(appearance.axisTitles)[axis]), text =>
           apply('setChartAxisTitle', { axis, axisId: data.id, text }), data.textEditable !== false);

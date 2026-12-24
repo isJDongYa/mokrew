@@ -100,10 +100,11 @@ export function slideEquationButton(tools: OfficeTools, create: ((text: string) 
     [['矩阵','Matrix'],'\\matrix(1&2@3&4)','[ 1  2  ┊  3  4 ]'],
   ];
   const more = tools.action(['常用公式结构', 'Equation structures'], 'chevron-down', anchor => {
+    if (!create) return;
     tools.app.popups.menu(anchor, choices.map(([caption, value, shortcut]) => ({
       label: tools.label(caption), shortcut, run: () => tools.app.form(anchor, [
         { id: 'formula', label: tools.label(label), value },
-      ], values => tools.dispatch(create!(stringValue(values.formula)))),
+      ], values => tools.dispatch(create(stringValue(values.formula)))),
     })));
   }, { compact: true, disabled: !create });
   more.setAttribute('aria-haspopup', 'menu');
@@ -245,7 +246,7 @@ export function slideWordArtPicker(tools:OfficeTools, enabled:boolean,
   return trigger;
 }
 
-export function slideSymbolPicker(tools:OfficeTools,create:((glyph:string)=>Fields)|undefined,
+export function slideSymbolPicker(tools:OfficeTools,create:((glyph:string)=>Fields|undefined)|undefined,
   binding?:{ begin:()=>void; valid:()=>boolean; focus:()=>void; track:(dismiss:()=>void)=>void }) {
   const trigger=tools.action(['符号','Symbol'],'omega',anchor=>{
     if(!create)return;
@@ -286,10 +287,12 @@ export function slideSymbolPicker(tools:OfficeTools,create:((glyph:string)=>Fiel
         feedback.hidden=false;return;
       }
       if(binding&&!binding.valid())return;
+      const command=create(value);
+      if(!command)return;
       submit.disabled=true;
       close();
       binding?.focus();
-      tools.app.act(()=>tools.dispatch(create(value)));
+      tools.app.act(()=>tools.dispatch(command));
     });
   },{disabled:!create});
   trigger.setAttribute('aria-haspopup','dialog');

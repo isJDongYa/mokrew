@@ -82,7 +82,7 @@ export function paragraphPlacement(size:Size, band:Band, keepLines:boolean,
   return {fits, whole, keep, canAdvance, chain, relaxed};
 }
 
-function intervals(pages:Iterable<number>) {
+function intervals(pages:Iterable<number, void, void>) {
   const ranges: {first:number;last:number}[] = [];
   for (const page of [...pages].sort((a,b)=>a-b)) {
     const previous = ranges.at(-1);

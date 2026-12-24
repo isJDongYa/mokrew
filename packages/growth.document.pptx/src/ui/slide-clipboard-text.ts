@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { officeClipboardRuns, readOfficeClipboard } from '@mokrew/document/ui/office-clipboard';
 
@@ -77,7 +78,7 @@ export function slideClipboardInsertion(data: SlideClipboardText, mode: SlidePas
     if (Object.keys(style).length) hasStyle = true;
     for (const [index, word] of text.split('\n').entries()) {
       if (index) paragraphs.push([]);
-      if (word) paragraphs.at(-1)!.push({ ...style, text: word });
+      if (word) itemAt(paragraphs, paragraphs.length - 1).push({ ...style, text: word });
     }
   }
   return { value, ...(hasStyle ? { paragraphs } : {}) };

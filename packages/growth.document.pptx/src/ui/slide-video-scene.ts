@@ -48,7 +48,7 @@ export function planVideo(pages: Fields[], options: Options) {
     const timing = pptxAdvanceSettings(object(page.transition),settings.useTimings !== false);
     // A zero-duration page has no video frame. Use the duration entered
     // in the video export dialog, without changing the native transition.
-    return timing.auto && timing.delay! > 0 ? timing.delay! : fallback;
+    return timing.auto && timing.delay !== undefined && timing.delay > 0 ? timing.delay : fallback;
   });
   const outputs: VideoPage[] = [], audio: AudioCue[] = [];
   let start = 0;
@@ -109,7 +109,7 @@ export function planVideo(pages: Fields[], options: Options) {
         const times = events.get(id + '.' + key);
         if (!times) throw new Error('请给出对象 ' + id + '.' + key + ' 的点击毫秒数。');
         used.add(id + '.' + key);
-        if (times.at(-1)! >= duration) throw new Error('对象触发必须在页内。');
+        if (times.length && itemAt(times, times.length - 1) >= duration) throw new Error('对象触发必须在页内。');
         for (const [occurrence,t] of times.entries()) {
           if (scheduled.length >= 10000) throw new Error('单页动画事件太多。');
           const item = { ...effect, occurrence };
@@ -192,7 +192,8 @@ async function openScene(options: Options, page: Fields, effects: Fields[], clic
       const media = document.createElement('video');
       media.muted = true;
       const canvas = document.createElement('canvas');
-      const ctx = canvas.getContext('2d')!;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('视频画布不可用。');
       videos.push({ media, ctx, movie });
       const { url } = await options.media(stringValue(movie.shape.resourceId));
       if (!url.startsWith('blob:')) throw new Error('视频必须嵌入文稿。');

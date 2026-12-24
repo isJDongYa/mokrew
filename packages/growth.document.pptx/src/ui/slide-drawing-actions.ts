@@ -26,7 +26,7 @@ export function openDrawingActions(tools:OfficeTools,anchor:HTMLElement,shape:Fi
     for(const key of ['clickAction','hoverAction']){
       const sound=object(object(item[key]).sound);
       const resource=stringValue(sound.resourceId);
-      if(resource&&sound.relationshipId)sounds.set(resource,stringValue(sound.name)||resource.split('/').pop()!);
+      if(resource&&sound.relationshipId)sounds.set(resource,stringValue(sound.name)||resource.split('/').pop()||resource);
     }
   }
   const restrictions:Record<string,Caption>={
@@ -102,7 +102,7 @@ export function openDrawingActions(tools:OfficeTools,anchor:HTMLElement,shape:Fi
           (audio.disabled||audio.value===originalAudio)) return [];
         if(value==='')return [change(event,null)];
         if(value==='address'&&!address.value.trim())throw new Error(label(['请输入链接地址','Enter a link address']));
-        const action=value==='address'?presentationAddress(address.value)!:value==='media'?{kind:'media'}
+        const action=value==='address'?presentationAddress(address.value):value==='media'?{kind:'media'}
           :pageOptions.some(([id])=>id===value)?{kind:'slide',targetSlideId:value}:{kind:'relative',jump:value};
         return [change(event,{...action,...(audio.value!==originalAudio?{soundResourceId:audio.value||null}:{})})];
       },

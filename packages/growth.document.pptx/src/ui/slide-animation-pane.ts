@@ -171,7 +171,7 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
     }
     if (effect.preset === 'motion-path') fields.push(field('path', ['路径坐标', 'Path coordinates'], effect.motionPath ?? defaultPath));
     if (pptxEffectPreset(effect.preset)?.colorAttribute) fields.push(field('color', ['目标颜色', 'Target color'], effect.color ?? defaultColor, 'color'));
-    if (records(target?.paragraphs).length || records((target?.textBody as Fields | undefined)?.paragraphs).length) {
+    if (records(target?.paragraphs).length || records(object(target?.textBody).paragraphs).length) {
       fields.push(field('build', ['文字构建', 'Text build'], effect.paragraphBuild ?? 'whole', 'text', [
         ['whole', ['作为整个对象', 'As one object']], ['allAtOnce', ['同时显示段落', 'All paragraphs at once']], ['p', ['按段落', 'By paragraph']],
       ]));

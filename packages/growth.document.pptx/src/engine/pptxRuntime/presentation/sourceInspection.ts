@@ -54,7 +54,7 @@ function coordinate(lines: readonly number[], start: number) {
 
 function* records(nodes: Child[], source: string, locations: WeakMap<Element, Span>,
   attributes: WeakMap<Attribute, AttributeSpan>, section: 'source-elements' | 'source-attributes',
-  part: string, selection?: AttributeSelection, path = '', parent?: string): Generator<Result> {
+  part: string, selection?: AttributeSelection, path = '', parent?: string): Generator<Result, void, void> {
   const occurrences = new Map<string, number>();
   for (const child of nodes) {
     if (child.kind !== 'element') continue;

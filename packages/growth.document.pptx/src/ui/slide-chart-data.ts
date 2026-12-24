@@ -199,7 +199,7 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
       const categories = data(item.category);
       const numbers = data(item.value);
       const sizes = item.sizes && data(item.sizes);
-      const newSizes = sizes && JSON.stringify(sizes) !== JSON.stringify(item.sizes!.original);
+      const newSizes = sizes && JSON.stringify(sizes) !== JSON.stringify(item.sizes?.original);
       const newValues = JSON.stringify(numbers) !== JSON.stringify(item.value.original);
       const newCategories = JSON.stringify(categories) !== JSON.stringify(item.category.original);
       const blanks = chart.chartType !== 'stock' && chart.chartType !== 'surface';

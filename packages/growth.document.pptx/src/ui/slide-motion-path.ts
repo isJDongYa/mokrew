@@ -16,8 +16,9 @@ const coordinate = (value: number): number => Number(Math.max(-10, Math.min(10, 
 
 export function mountSlideMotionPath(app: Workbench, surface: HTMLElement, target: HTMLElement, source: string,
   effect: MotionAxes, signal: AbortSignal, commit: (path: string, handle: string) => void): HTMLElement | undefined {
-  const segments = parseMotionPath(source);
-  if (!segments || signal.aborted) return;
+  const parsed = parseMotionPath(source);
+  if (!parsed?.length || signal.aborted) return;
+  const segments = parsed;
   const axes = motionAxes(surface, target, effect);
   for (const part of segments) part.points = part.points.map(axes.toOverlay);
   const encode = () => serialize(segments.map(part => ({ ...part, points: part.points.map(axes.fromOverlay) }))) + ' E';
@@ -45,12 +46,12 @@ export function mountSlideMotionPath(app: Workbench, surface: HTMLElement, targe
     node.style.left = x * 100 + '%';
     node.style.top = y * 100 + '%';
   };
-  const captions: Record<string, Caption> = {
+  const captions = {
     start: ['路径起点', 'Motion path start'], end: ['路径终点', 'Motion path end'],
     closed: ['闭合路径起终点', 'Closed motion path start and end'],
     vertex: ['路径顶点', 'Motion path vertex'], control: ['曲线控制点', 'Curve control point'],
-  };
-  const last = segments.at(-1)!;
+  } satisfies Record<string, Caption>;
+  const last = itemAt(segments, segments.length - 1);
   const end = last.command === 'Z' ? segments.findLast(segment => segment.command === 'M') : last;
   const handles: { point: Point; node: HTMLButtonElement }[] = [];
   const tangents: { first: Point; last: Point; line: SVGLineElement }[] = [];
@@ -58,7 +59,7 @@ export function mountSlideMotionPath(app: Workbench, surface: HTMLElement, targe
 
   function paint(): void {
     const anchor = origin();
-    trace.setAttribute('d', serialize(segments!));
+    trace.setAttribute('d', serialize(segments));
     trace.setAttribute('transform', `translate(${anchor.x} ${anchor.y})`);
     const finish = trace.getPointAtLength(trace.getTotalLength());
     const length=trace.getTotalLength();
@@ -91,13 +92,13 @@ export function mountSlideMotionPath(app: Workbench, surface: HTMLElement, targe
       }
     }
     if (segment.command === 'M') subpath = itemAt(points, 0);
-    previous = points.at(-1) ?? subpath;
+    previous = itemAt(points, points.length - 1) ?? subpath;
     for (const [index, point] of points.entries()) {
       const type = segmentIndex === 0 && segment === end ? 'closed' : segmentIndex === 0 ? 'start'
         : segment.command === 'C' && index < 2 ? 'control'
           : segment === end ? 'end' : 'vertex';
       const key = segmentIndex + ':' + index;
-      const label = officeLabel(app, captions[type]!) + (type === 'vertex' || type === 'control' ? ' ' + (handles.length + 1) : '');
+      const label = officeLabel(app, captions[type]) + (type === 'vertex' || type === 'control' ? ' ' + (handles.length + 1) : '');
       const handle = button(label, event => event.stopPropagation(), undefined, 'office-slide-motion-handle');
       handle.replaceChildren();
       handle.dataset.slideMotionHandle = type;
@@ -258,7 +259,7 @@ export function drawSlideMotion(app:Workbench,surface:HTMLElement,target:HTMLEle
   };
   const stop=()=>events.abort();
   const finish=()=>{
-    const closed=type==='polygon'&&points.length>3&&distance(itemAt(points, 0),points.at(-1)!)<8;
+    const closed=type==='polygon'&&points.length>3&&distance(itemAt(points, 0),itemAt(points, points.length - 1))<8;
     if(closed)points.pop();
     const path=segments(points);
     if(closed)path.push({command:'Z',points:[]});
@@ -271,7 +272,7 @@ export function drawSlideMotion(app:Workbench,surface:HTMLElement,target:HTMLEle
     event.stopPropagation();
     if(pointer!==undefined||event.button!==0)return;
     const p=position(event);
-    if(!points.length||distance(points.at(-1)!,p)>1)points.push(p);
+    if(!points.length||distance(itemAt(points, points.length - 1),p)>1)points.push(p);
     if(drag) {
       pointer=event.pointerId;
       cover.setPointerCapture(pointer);
@@ -285,7 +286,7 @@ export function drawSlideMotion(app:Workbench,surface:HTMLElement,target:HTMLEle
       const samples=event.getCoalescedEvents?.()??[];
       for(const sample of samples.length?samples:[event]){
         const next=position(sample);
-        if(points.length<790&&distance(points.at(-1)!,next)>=3)points.push(next);
+        if(points.length<790&&distance(itemAt(points, points.length - 1),next)>=3)points.push(next);
       }
     }
     redraw(p);
@@ -293,7 +294,7 @@ export function drawSlideMotion(app:Workbench,surface:HTMLElement,target:HTMLEle
   cover.addEventListener('pointerup',event=>{
     if(!drag||event.pointerId!==pointer)return;
     const p=position(event);
-    if(distance(points.at(-1)!,p)>1)points.push(p);
+    if(distance(itemAt(points, points.length - 1),p)>1)points.push(p);
     if(points.length<2&&type==='line'){pointer=undefined;return}
     finish();
   },{signal});

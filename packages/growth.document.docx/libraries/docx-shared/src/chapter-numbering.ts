@@ -27,7 +27,7 @@ export function wordChapterNumbers(blocks:readonly Fields[],section:Fields,hidde
   if (!byLevel.size) return;
   const headings=byLevel.get(Math.max(...byLevel.keys()));
   if (!headings) return;
-  return (ids:Iterable<string>,previous:string)=>{
+  return (ids:Iterable<string, void, void>,previous:string)=>{
     let current:string|undefined;
     for (const id of ids) {
       const prefix=headings.get(id);

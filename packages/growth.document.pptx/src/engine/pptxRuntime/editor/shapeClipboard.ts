@@ -94,7 +94,7 @@ function usedRelationships(nodes: readonly OoxmlXmlElement[], relationshipNamesp
   return found;
 }
 
-function trackParts(entries: OoxmlArchiveEntries, model: Parameters<typeof pptxRelationshipsFor>[0], primary: Iterable<string>, reserve: (part: string) => void) {
+function trackParts(entries: OoxmlArchiveEntries, model: Parameters<typeof pptxRelationshipsFor>[0], primary: Iterable<string, void, void>, reserve: (part: string) => void) {
   const queue = new Set<string>();
   function add(part: string) {
     if (queue.has(part)) return;

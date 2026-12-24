@@ -35,8 +35,8 @@ function patternTile(defs: SVGDefsElement, paint: Fields, pointLength: number): 
   if (hatch) {
     tile.append(svg('path', { d: hatch[0], fill: 'none', stroke: solid(foreground) ?? '#000000',
       'stroke-opacity': opacity(foreground), 'stroke-width': hatch[1] }));
-  } else {
-    const threshold = 16 * Number(density![1]) / 100;
+  } else if (density) {
+    const threshold = 16 * Number(density[1]) / 100;
     for (const [cell, rank] of bayer.entries()) {
       if (rank < threshold) tile.append(svg('rect', { x: (cell % 4) * 2, y: Math.floor(cell / 4) * 2, width: 2, height: 2,
         fill: solid(foreground) ?? '#000000', 'fill-opacity': opacity(foreground) }));

@@ -866,7 +866,7 @@ function trackedAnchor(node: OoxmlXmlNode) {
         && childOoxmlElements(node).every(child=>isWord(child,'rPr') || isWord(child,'commentReference'));
 }
 
-function trackedAnchors(paragraph: OoxmlXmlElement, oldNodes: Iterable<OoxmlXmlNode>) {
+function trackedAnchors(paragraph: OoxmlXmlElement, oldNodes: Iterable<OoxmlXmlNode, void, void>) {
     const markers: {node:OoxmlXmlElement;offset:number}[] = [];
     if (!paragraph.children.some(trackedAnchor)) return markers;
     const content = new Set(oldNodes);

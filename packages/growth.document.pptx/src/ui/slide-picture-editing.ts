@@ -111,7 +111,7 @@ export function createSlidePictureEditing(context: SlideEditorCursor, host: Slid
     openPictureAdjustment(app, mode, list(context.presentation.slides), slideId, shapes, signal, {
       preview: async (picture, adjustment) => {
         const result = await render([picture], adjustment);
-        const correction = obj((result.members as Fields[])[0]).correction;
+        const correction = list(result.members)[0]?.correction;
         return { base64: text(result.base64), ...(typeof correction === 'number' ? { correction } : {}) };
       },
       apply: async (items,adjustment) => {

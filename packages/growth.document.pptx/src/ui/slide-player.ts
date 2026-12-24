@@ -117,7 +117,8 @@ export function createSlidePlayer(deck: SlideEditorHost, cursor: SlideEditorCurs
     const focusTarget = () => presenter?.root ?? stage;
     const syncPresenter = () => {
       if (!presenter) return;
-      const page=slides[current]!;
+      const page=slides[current];
+      if (!page) return;
       const next=canAdvance()?slides[nextSlide()]:undefined;
       presenter.root.tabIndex=-1;
       presenter.root.dataset.slideId=text(page.id);
@@ -132,8 +133,8 @@ export function createSlidePlayer(deck: SlideEditorHost, cursor: SlideEditorCurs
         dialog.insertBefore(presenter.root,controls);
         syncPresenter();
       } else if (revealNotes) {
-        const notes=presenter.root.querySelector<HTMLElement>('.office-presenter-notes')!;
-        notes.hidden=!notes.hidden;
+        const notes=presenter.root.querySelector<HTMLElement>('.office-presenter-notes');
+        if (notes) notes.hidden=!notes.hidden;
       } else if (!audience) {
         presenter.dispose();
         presenter.root.remove();
@@ -348,8 +349,7 @@ export function createSlidePlayer(deck: SlideEditorHost, cursor: SlideEditorCurs
       const index = Math.max(0, Math.min(slides.length - 1, next));
       const page = itemAt(slides, index);
       const signal = AbortSignal.any([pending.signal, showSource.signal]);
-      let reveal!: () => void;
-      const visible = new Promise<void>(resolve => { reveal = resolve });
+      const { promise: visible, resolve: reveal } = Promise.withResolvers<void>();
       const { surface, ready } = tools.render(base, page, showSource, showRevision,
         { signal, visible, action: act, audio: showAudio });
       advanceClock.cancel();
@@ -404,7 +404,7 @@ export function createSlidePlayer(deck: SlideEditorHost, cursor: SlideEditorCurs
     function enter(index: number, page: Fields, surface: HTMLElement, pending: AbortController,
       returning: boolean, remaining?: number) {
       const focusInSlide = viewport.contains(viewport.ownerDocument.activeElement);
-      while(visits.length&&!visits.at(-1)!.path.includes(index))visits.pop();
+      while(visits.length&&!itemAt(visits, visits.length-1).path.includes(index))visits.pop();
       navigation.changed(presentedSurface ? current : undefined,index);
       paused = false;
       suspension.reset();
@@ -685,7 +685,8 @@ export function createSlidePlayer(deck: SlideEditorHost, cursor: SlideEditorCurs
       }
       if (audience && !audience.window.closed) audience.window.close();
       if (!lifetime.aborted && !options.rehearsal && !options.recording && navigation.selected() !== undefined) {
-        const page = all.indexOf(slides[current]!);
+        const visible = slides[current];
+        const page = visible ? all.indexOf(visible) : -1;
         if (page !== -1 && page !== cursor.slide) cursor.openPage(page+1);
       }
       dialog.remove();

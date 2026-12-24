@@ -51,7 +51,7 @@ export function slideShowNavigation(config: ShowControls) {
   const screen = element('div', 'office-show-popup');
   const numberBox = element('output', 'office-show-number');
   const pages = new Map(all.map((item,i) => [item,i+1]));
-  const pageNo = (index: number) => pages.get(itemAt(slides, index))!;
+  const pageNo = (index: number) => pages.get(itemAt(slides, index));
   const visits: number[] = [];
   const back: number[] = [];
   let returning = false;
@@ -220,7 +220,7 @@ export function slideShowNavigation(config: ShowControls) {
         {label:local(['白屏','White screen']),shortcut:'W',run:()=>white.click()},
         {label:local(['暂停','Pause']),disabled:config.paused()||!config.canPause(),run:()=>config.pause(true)},
         {label:local(['继续执行','Resume']),disabled:!config.paused(),run:()=>config.pause(false)},
-        {label:hideInk.getAttribute('aria-label')!,run:()=>hideInk.click()},
+        {label:hideInk.getAttribute('aria-label')??local(['隐藏墨迹','Hide ink']),run:()=>hideInk.click()},
       ]},
       ...config.viewTools(),
       {label:local(['倒计时','Countdown']),split:true,children:config.timer},

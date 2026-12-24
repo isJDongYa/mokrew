@@ -46,7 +46,7 @@ function fingerprint(part:DocxXmlPart, model:Package) {
 // A newly independent story may share a frozen XML tree with its source,
 // but has its own part name and local relationships. Bind each protected
 // owner once, without resampling earlier owners or mutating undo snapshots.
-export function retainTextMarkup(parts:Iterable<DocxXmlPart>, model:Package, entries:Reader,
+export function retainTextMarkup(parts:Iterable<DocxXmlPart, void, void>, model:Package, entries:Reader,
     previous?:readonly Fingerprint[]) {
   const known = previous?.length ? new Set(previous.map(item=>item.part)) : undefined;
   let additions:Fingerprint[]|undefined;

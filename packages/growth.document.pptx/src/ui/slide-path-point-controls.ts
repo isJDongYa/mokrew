@@ -74,7 +74,7 @@ export function mountSlidePathPoints(app: Workbench, node: HTMLElement, vector: 
     if (!point.control) return point.step;
     const already = selection?.path === path.index && drawingPathControls(path.commands, selection.step)
       .some(value => value.step === point.step && value.point === point.point);
-    return already ? selection!.step : point.point === 0 ? point.step - 1 : point.step;
+    return already && selection ? selection.step : point.point === 0 ? point.step - 1 : point.step;
   };
 
   function paintSelection(): void {

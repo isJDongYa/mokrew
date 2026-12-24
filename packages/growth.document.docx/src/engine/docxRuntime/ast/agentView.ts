@@ -108,7 +108,7 @@ function isTable(block: Block): block is Table {
   return block.type === 'table';
 }
 
-function *walkBlock(block: Block, location: Location): Generator<LocatedNode> {
+function *walkBlock(block: Block, location: Location): Generator<LocatedNode, void, void> {
   if (isParagraph(block)) yield { kind: 'paragraph', node: block, location };
   if (!isTable(block)) return;
   yield { kind: 'table', node: block, location };
@@ -123,7 +123,7 @@ function sectionEnd(word: DocxReadAst['word'], index: number): number {
   return index === word.sections.length - 1 ? word.blocks.length : itemAt(word.sections, index).endBlockIndex;
 }
 
-function *walkBody(word: DocxReadAst['word']): Generator<LocatedNode> {
+function *walkBody(word: DocxReadAst['word']): Generator<LocatedNode, void, void> {
   let sectionIndex = 0;
   for (const [index, block] of word.blocks.entries()) {
     while (sectionIndex < word.sections.length - 1 && index >= sectionEnd(word, sectionIndex)) sectionIndex++;
@@ -182,7 +182,7 @@ function arrayPage<T, V>(items: readonly T[], offset: number, limit: number, sum
     items: items.slice(offset, end).map((item, index) => summarize(item, offset + index)) };
 }
 
-function scanPage<T>(found: Iterable<T>, offset: number, limit: number) {
+function scanPage<T>(found: Iterable<T, void, void>, offset: number, limit: number) {
   const items: T[] = [];
   let index = 0;
   for (const item of found) {
@@ -224,7 +224,7 @@ function firstEditablePosition(word:DocxReadAst['word'], reviewMode:unknown, sig
   return undefined;
 }
 
-function *matches(nodes: Iterable<LocatedNode>, word:DocxReadAst['word'], request: Fields, signal?: AbortSignal) {
+function *matches(nodes: Iterable<LocatedNode, void, void>, word:DocxReadAst['word'], request: Fields, signal?: AbortSignal) {
   const permissions=wordReadOnlyPermission(word);
   const exactWidth = request.exactWidth !== false;
   if (typeof request.query !== 'string') throw new TypeError('Word 搜索需要 query');
@@ -382,7 +382,7 @@ function storyIndex(ast: DocxReadAst): StoryIndex {
   return value;
 }
 
-function *walkSelected(ast: DocxReadAst, storyId?: string, access?:DocxReadAccess): Generator<LocatedNode> {
+function *walkSelected(ast: DocxReadAst, storyId?: string, access?:DocxReadAccess): Generator<LocatedNode, void, void> {
   if (!storyId) return yield* walkBody(ast.word);
   const { list, blocks } = storyIndex(ast);
   if (storyId !== '*' && !blocks.has(storyId)) throw new Error('Word 文本区域不存在');
@@ -468,7 +468,7 @@ function describeObject(object: Fields, location: Location, equation: boolean) {
     ...(kind === 'embedded-object' ? { previewOnly: !object.attachmentName } : {}) };
 }
 
-function *separateDrawings(blocks: readonly Block[], location: Location): Generator<Fields> {
+function *separateDrawings(blocks: readonly Block[], location: Location): Generator<Fields, void, void> {
   for (const block of blocks) {
     if (isTable(block)) {
       for (const row of block.rows) for (const cell of row.cells) {

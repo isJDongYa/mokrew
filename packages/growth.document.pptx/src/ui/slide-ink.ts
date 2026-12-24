@@ -175,7 +175,7 @@ export function mountSlideInk(surface: HTMLElement, size: Size, signal: AbortSig
     if (start.isTrusted) surface.setPointerCapture(start.pointerId);
     const collect = (event: PointerEvent) => {
       if (stroke.points.length >= maxPoints) return;
-      const point = sample(event), last = stroke.points.at(-1)!;
+      const point = sample(event), last = itemAt(stroke.points, stroke.points.length - 1);
       if (brush.outline) {
         const {x,y}=point;
         const a={x:origin.x,y:origin.y}, b={x,y};

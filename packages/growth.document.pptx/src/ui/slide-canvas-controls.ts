@@ -308,7 +308,7 @@ export function mountSlideCanvasSelection(paper: HTMLElement, slide: Fields, sig
       return (rect.width > 0 || rect.height > 0) && rect.left >= region.left && rect.right <= region.right
         && rect.top >= region.top && rect.bottom <= region.bottom;
     };
-    const matches = (region: ReturnType<typeof limits>) => candidates.filter(node => within(node, region)).map(node => node.dataset.slideShape!);
+    const matches = (region: ReturnType<typeof limits>) => candidates.filter(node => within(node, region)).map(node => node.dataset.slideShape).filter(id => id !== undefined);
     const resultingSelection = (region: ReturnType<typeof limits>) => {
       const found = matches(region);
       return additive ? [...new Set([...prior, ...found])] : found;
@@ -331,7 +331,7 @@ export function mountSlideCanvasSelection(paper: HTMLElement, slide: Fields, sig
         marquee.style.width = (rect.right - rect.left) / frame.width * 100 + '%';
         marquee.style.height = (rect.bottom - rect.top) / frame.height * 100 + '%';
         const preview = new Set(resultingSelection(rect));
-        for (const node of candidates) node.toggleAttribute('data-slide-marquee-candidate', preview.has(node.dataset.slideShape!));
+        for (const node of candidates) node.toggleAttribute('data-slide-marquee-candidate', node.dataset.slideShape !== undefined && preview.has(node.dataset.slideShape));
       });
     }, event => {
       if (workspace.hasPointerCapture(start.pointerId)) workspace.releasePointerCapture(start.pointerId);
@@ -361,7 +361,7 @@ export function mountSlideCanvasSelection(paper: HTMLElement, slide: Fields, sig
       const focused = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-slide-shape]') : null;
       const scope = focused && slideParentGroup(focused) || paper;
       const objects = [...scope.querySelectorAll<HTMLElement>(':scope > [data-slide-shape]')];
-      select(objects.map(node => node.dataset.slideShape!));
+      select(objects.map(node => node.dataset.slideShape).filter(id => id !== undefined));
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -413,14 +413,15 @@ export function mountSlideResizeHandles(app: Workbench, node: HTMLElement, surfa
   const hasText = Boolean(stringValue(shape.text).trim()) || paragraphs.some(paragraph => records(paragraph.runs)
     .some(run => stringValue(run.text).trim() || run.field || run.math));
   const allowFlip = shape.type === 'shape' && !shape.textBox && !shape.placeholder && !hasText;
-  const center = (key: SlideResizeDirection) => {
-    const box = corners.get(key)!.getBoundingClientRect();
+  const center = (handle: HTMLButtonElement) => {
+    const box = handle.getBoundingClientRect();
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   };
   const syncHandles = () => {
     if (!handles.offsetWidth || !handles.offsetHeight) return;
-    const positions = new Map(resizeDirections.map(direction => [direction, center(direction)]));
-    const origin = positions.get('nw')!, right = positions.get('ne')!, bottom = positions.get('sw')!;
+    const positions = new Map([...corners].map(([direction, handle]) => [direction, center(handle)]));
+    const origin = positions.get('nw'), right = positions.get('ne'), bottom = positions.get('sw');
+    if (!origin || !right || !bottom) return;
     const east = { x: right.x - origin.x, y: right.y - origin.y };
     const south = { x: bottom.x - origin.x, y: bottom.y - origin.y };
     const width = Math.hypot(east.x, east.y), height = Math.hypot(south.x, south.y);
@@ -437,7 +438,8 @@ export function mountSlideResizeHandles(app: Workbench, node: HTMLElement, surfa
       handle.style.cursor = itemAt(resizeCursors, index);
       handle.style.transform = upright;
       handle.style.setProperty('--slide-resize-hit-size', hitSize + 'px');
-      const point = positions.get(direction)!;
+      const point = positions.get(direction);
+      if (!point) continue;
       const spacing = touch ? Math.max(10, hitSize - 4) : 10;
       const covered = minimum < 14 || placed.some(other => Math.abs(point.x - other.x) < spacing && Math.abs(point.y - other.y) < spacing);
       handle.toggleAttribute('data-slide-overlapping', covered);
@@ -460,7 +462,9 @@ export function mountSlideResizeHandles(app: Workbench, node: HTMLElement, surfa
       if (pending || start.button !== 0) return;
       start.preventDefault();
       start.stopPropagation();
-      const origin = center('nw'), east = center('ne'), south = center('sw');
+      const nw = corners.get('nw'), ne = corners.get('ne'), sw = corners.get('sw');
+      if (!nw || !ne || !sw) return;
+      const origin = center(nw), east = center(ne), south = center(sw);
       const horizontal = { x: east.x - origin.x, y: east.y - origin.y };
       const vertical = { x: south.x - origin.x, y: south.y - origin.y };
       const determinant = horizontal.x * vertical.y - horizontal.y * vertical.x;

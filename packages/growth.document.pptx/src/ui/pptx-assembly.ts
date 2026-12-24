@@ -217,7 +217,7 @@ function refresh() {
     mode.hidden=!split;
     amount.hidden=!split || mode.value==='ranges';
     const caption=mode.value==='equal'?t('文档个数','Number of files'):t('每份页数','Pages per file');
-    amount.firstElementChild!.textContent=caption;
+    if(amount.firstElementChild)amount.firstElementChild.textContent=caption;
     count.setAttribute('aria-label',caption);
     folderLabel.textContent=t('输出到 ','Destination ')+outputFolder;
     start.disabled=true;
@@ -272,7 +272,7 @@ function refresh() {
   app.act(async()=>{
     try {
       const existing=app.openPresentationTabs(tab);
-      for(const source of existing) await enlist(source.resource!);
+      for(const source of existing) if(source.resource) await enlist(source.resource);
       if(!rows.some(r=>r.id===id)) await enlist(id);
       render();
     } finally {body.inert=false}

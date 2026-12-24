@@ -285,7 +285,8 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
   // Build only from master commands. Normal-slide callbacks and their pinned shortcuts must
   // never survive the change of editing context.
   const withTabs = (special: OfficeTab): OfficeTab[] => {
-    const closeGroup = special.groups.at(-1)!;
+    const closeGroup = special.groups.at(-1);
+    if (!closeGroup) return [special];
     const groups = special.groups.slice(0, -1);
     const disabled = (caption: Caption, glyph: string) => {
       const control = tools.command(caption, glyph, undefined);
@@ -294,7 +295,7 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
     };
     const regular = [
       tools.tab('home', ['开始', 'Home'], ...groups),
-      tools.tab('insert', ['插入', 'Insert'], groups.at(-1)!),
+      tools.tab('insert', ['插入', 'Insert'], ...groups.slice(-1)),
       tools.tab('design', ['设计', 'Design'], ...groups.slice(0, 2)),
       tools.tab('transition', ['切换', 'Transitions'], disabled(['切换效果', 'Transition effect'], 'layers')),
       tools.tab('animation', ['动画', 'Animations'], disabled(['添加动画', 'Add animation'], 'sparkles')),
@@ -414,7 +415,7 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
     const visibility = (role: string) => {
       const shape = records(master?.elements).find(item => object(item.placeholder).type === role);
       const visible = shape && shape.hidden !== true && object(master?.headerFooter)[role] !== false;
-      const label = placeholderTypes.find(([key]) => key === role)![1];
+      const label: Caption = placeholderTypes.find(([key]) => key === role)?.[1] ?? ['占位符', 'Placeholder'];
       return tools.command(label, visible ? 'check-square' : 'square', shape ? masterCommand('setAuxiliaryMasterPlaceholder',
         { shapeId: shape.id, visible: !visible }) : undefined, { pressed: Boolean(visible) });
     };

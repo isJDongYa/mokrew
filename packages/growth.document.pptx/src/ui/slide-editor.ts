@@ -462,7 +462,8 @@ export function createPresentationEditor(session: SlideEditorHost) {
     syncRibbon();
   }
   function selectSlideShape(node: HTMLElement, cell: string | undefined, toggle = false): void {
-    const ids = nextSlideSelection(node.dataset.slideShape!, toggle);
+    if (node.dataset.slideShape === undefined) return;
+    const ids = nextSlideSelection(node.dataset.slideShape, toggle);
     setSlideSelection(ids, node.closest('.slide-surface'), ids.length === 1 && ids[0] === node.dataset.slideShape ? cell : undefined);
   }
 
@@ -1017,10 +1018,11 @@ export function createPresentationEditor(session: SlideEditorHost) {
           inheritedTextFormat: cell ? slideCellTextFormats.get(cell) : undefined },
           route => {
             if (preferPresenter && displayPicker && !displayPicker.disabled && displayPicker.isConnected) {
-              const target=captureSlideOverlay(displayPicker);
+              const picker=displayPicker;
+              const target=captureSlideOverlay(picker);
               if (target) {
-                app.act(()=>selectSlideAudience(app,displayPicker!,audience=>slidePlayer.present(route,
-                  {audience,restoreFocus:target.restoreFocus}),target,displayPicker?.value));
+                app.act(()=>selectSlideAudience(app,picker,audience=>slidePlayer.present(route,
+                  {audience,restoreFocus:target.restoreFocus}),target,picker.value));
                 return;
               }
             }
@@ -1279,10 +1281,10 @@ export function createPresentationEditor(session: SlideEditorHost) {
                   if (session.document?.revision !== revision || state.revision !== revision) {
                     throw new Error(local(['文稿已变化，请重新打开压缩窗口', 'Document changed. Reopen the compression dialog.']));
                   }
-                  const only = Object.keys(files);
+                  const only = Object.entries(files);
                   if (only.length === 1) {
-                    const name = itemAt(only, 0);
-                    downloadFile(new Blob([new Uint8Array(files[name]!)], {
+                    const [name, contents] = itemAt(only, 0);
+                    downloadFile(new Blob([new Uint8Array(contents)], {
                       type: /\.png$/iu.test(name) ? 'image/png' : 'image/jpeg',
                     }), name);
                   } else downloadFile(new Blob([new Uint8Array(officeArchive(files))], {
