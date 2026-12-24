@@ -1,3 +1,4 @@
+import { type PdfTableCellEdit } from './pdf-edit.js';
 import { reader, shape, finite, text, flag, list } from '@mokrew/contracts/response-checks';
 import { isBox } from '@mokrew/contracts/pdf-values';
 import { numbers, strings, itemAt } from '@mokrew/contracts/field-values';
@@ -21,7 +22,7 @@ export type TableReviewService={
   read(page:number,signal:AbortSignal):Promise<{version:number;content:Fields}>;
   resize(page:number,tableId:string,edges:number[],version:number,signal:AbortSignal):Promise<void>;
   exportTable?(page:number,tableId:string,version:number,signal:AbortSignal):Promise<void>;
-  commit(edit:Fields,revision:number,signal:AbortSignal):Promise<void>;
+  commit(edit:PdfTableCellEdit,revision:number,signal:AbortSignal):Promise<void>;
 };
 
 export async function showPdfTableReview(tools:OfficeTools,page:number,service:TableReviewService){
@@ -231,7 +232,7 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
   async function commit(){
     if(busy||submit.disabled||!selected||signal.aborted)return;
     const cell=selected;
-    const change={operation:'replaceTableCellText',pageNumber:page,documentId,revision,
+    const change:PdfTableCellEdit={operation:'replaceTableCellText',pageNumber:page,documentId,revision,
       tableId:itemAt(tables, tableIndex).id,cellId:cell.id,tableRow:cell.row,tableColumn:cell.column,
       columnEdges:[...itemAt(drafts, tableIndex)],confirmInferred:true,confirmBoundaries:true,text:edit.value};
     busy=true;

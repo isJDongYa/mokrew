@@ -1,4 +1,5 @@
-import { optionalField, itemAt, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import type { PdfEdit, PdfOperation } from './pdf-edit.js';
+import { optionalField, itemAt, object as obj, records as list, numeric as number, stringValue as text } from '@mokrew/contracts/field-values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { pdfPageRange } from '@mokrew/document/ui/page-range';
@@ -20,7 +21,7 @@ export type OrganizationHost = PdfOutputHost & {
   readonly document?: { mode: 'read' | 'edit' } | undefined;
   readonly reader?: ReturnType<typeof mountPdfReader>;
   documentRoot: HTMLElement;
-  apply(edit: Fields, destination?: PdfPageDestination): Promise<void>;
+  apply(edit: PdfEdit, destination?: PdfPageDestination): Promise<void>;
 };
 
 type Pane = {
@@ -161,7 +162,7 @@ export function createPdfPageOrganization(host: OrganizationHost, pane: Pane) {
     const selected = selectedPdfPages();
     if (!selected.length) return;
     const firstPosition = itemAt(selected, selected.length-1) + 1;
-    const commands = selected.map((pageNumber, index) => ({ operation: 'duplicatePage', pageNumber, position: firstPosition + index }));
+    const commands = selected.map<PdfOperation>((pageNumber, index) => ({ operation: 'duplicatePage', pageNumber, position: firstPosition + index }));
     await host.apply({ operation: 'batch', edits: commands }, firstPosition);
   }), 'copy-plus');
   async function rotatePdfGroup(selection:number[],angle:number,revision=host.document?.revision) {
@@ -170,8 +171,11 @@ export function createPdfPageOrganization(host: OrganizationHost, pane: Pane) {
       throw new Error(local(['PDF 或选区已更改，请重新确认页面。','PDF or selection changed. Check the pages again.']));
     }
     const sizes=list(host.snapshot.pageSizes);
-    const edits=selection.map(page=>({operation:'setPageGeometry',pageNumber:page,
-      rotation:(number(sizes[page-1]?.rotation)+angle+360)%360}));
+    const edits = selection.map<PdfOperation>(pageNumber => {
+      const rotation = (number(sizes[pageNumber-1]?.rotation) + angle + 360) % 360;
+      if (rotation !== 0 && rotation !== 90 && rotation !== 180 && rotation !== 270) throw new RangeError('Invalid PDF page rotation');
+      return {operation:'setPageGeometry',pageNumber,rotation};
+    });
     await host.apply({ operation: 'batch', edits }, { page: host.page, group: selection, ...optionalField('location', host.reader?.location()) });
   }
   const pdfRotatePages=button(local(['旋转选中页','Rotate selected pages']),event=>{

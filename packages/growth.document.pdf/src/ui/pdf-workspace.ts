@@ -1,3 +1,4 @@
+import { projectedPdfEdit, pdfOperation, type PdfEdit } from './pdf-edit.js';
 import { readDocumentAsset } from '@mokrew/document/ui/document-results';
 import { choice, finite, flag, optional, reader, shape, text as isText } from '@mokrew/contracts/response-checks';
 import type { mountPdfFormFields } from './pdf-form-controls.js';
@@ -56,7 +57,7 @@ type WorkspaceHost = Omit<OutputHost, 'document'> & {
   find: HTMLInputElement;
   scope: Fields & {session?:string; workspace?:string};
   referenceAction(target:Element, separated?:boolean): MenuAction | undefined;
-  apply(edit:Fields, destination?:PdfPageDestination): Promise<void>;
+  apply(edit:PdfEdit, destination?:PdfPageDestination): Promise<void>;
   officePages(file:OfficeFile, signal:AbortSignal): Promise<{input:Fields; details:string}>;
   found(query:string): void;
   syncRibbon(): void;
@@ -302,7 +303,7 @@ export function createPdfWorkspace<T extends PdfDocument>(context: WorkspaceHost
       } }),
       ...((session.reader && obj(session.snapshot.pdfAccess).modify!==false) && { replaceImage: pdfObjects.replaceImage }),
       ...((session.reader && obj(session.snapshot.pdfAccess).modify!==false) && { vectorEdit: {...session.reader.vectorEdit(),toggle:()=>
-        session.reader?.toggleVectorEdit((pageNumber,target,points)=>session.apply({operation:'setVectorVertices',pageNumber,target,points}))} }),
+        session.reader?.toggleVectorEdit((pageNumber,target,points)=>session.apply(pdfOperation({operation:'setVectorVertices',pageNumber,target,points})))} }),
       ...((session.reader && obj(session.snapshot.pdfAccess).modify!==false) && { cropImage: pdfObjects.cropImage }),
       ...((session.reader && obj(session.snapshot.pdfAccess).annotate!==false) && { eraseInkPath: strategy=>session.reader?.startInkEraser(strategy,edits=>
         app.act(()=>tools.applyEdits(edits))) }),
@@ -327,7 +328,7 @@ export function createPdfWorkspace<T extends PdfDocument>(context: WorkspaceHost
             throw new Error(local(['PDF 已变化，请重新选择页面装饰。','The PDF changed. Select the decoration again.']));
           return {...result.content,revision};
         },
-        async commit(edit,revision,signal) {
+        async commit(edit:Fields,revision:number,signal:AbortSignal) {
           const live = await session.status(signal);
           signal.throwIfAborted();
           if (live.revision!==revision || session.document?.revision!==revision || session.document.mode!=='edit') {
@@ -336,7 +337,7 @@ export function createPdfWorkspace<T extends PdfDocument>(context: WorkspaceHost
               : local(['PDF 已变化，请重新选择页面装饰。','The PDF changed. Select the decoration again.']));
           }
           // apply captures this revision synchronously. The session checks it again at dispatch.
-          await session.apply(edit);
+          await session.apply(projectedPdfEdit(edit));
         },
       }),
       ...(((session.selection.textBlocks?.length ?? 0)>1) && { textBlockActions: {
@@ -366,7 +367,7 @@ export function createPdfWorkspace<T extends PdfDocument>(context: WorkspaceHost
           if (session.document?.mode!=='edit' || session.document.revision!==revision) {
             throw new Error(local(['PDF 已变动，请重新预览排版','The PDF changed. Preview the layout again.']));
           }
-          await session.apply(command);
+          await session.apply(pdfOperation(command));
         }),
       openMedia: () => files.media(),
       generateContents: files.contents,

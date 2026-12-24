@@ -1,3 +1,4 @@
+import { pdfId, type PdfEdit } from './pdf-edit.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -6,7 +7,7 @@ import type { Workbench } from '@mokrew/growth.web/ui/web';
 import type {PdfPagePlacement} from './pdf-page-placement.js';
 import {editablePdfField} from './office-pdf.js';
 
-export function showPdfFillPlacement(app:Workbench,position:PdfPagePlacement,snapshot:Fields,date:boolean,apply:(edit:Fields)=>Promise<void>){
+export function showPdfFillPlacement(app:Workbench,position:PdfPagePlacement,snapshot:Fields,date:boolean,apply:(edit:PdfEdit)=>Promise<void>){
   const {page,box,widgetId,anchor,signal}=position;
   const local=(zh:string,en:string)=>officeLabel(app,[zh,en]);
   const access=object(snapshot.pdfAccess);
@@ -43,7 +44,7 @@ export function showPdfFillPlacement(app:Workbench,position:PdfPagePlacement,sna
     if(!text.trim())throw new Error(local('请输入内容。','Enter a value.'));
     if(target){
       if(numeric(target.maxLength)&&[...text].length>numeric(target.maxLength))throw new Error(local('内容超出字段上限。','Value exceeds the field limit.'));
-      return apply({operation:'setFormFieldValue',fieldName:target.name,value:text});
+      return apply({operation:'setFormFieldValue',fieldName:pdfId(target.name),value:text});
     }
     if(values.destination==='content')return apply({operation:'appendText',pageNumber:page,x,y:y+5,fontSize:12,text});
     await apply({operation:'addFreeTextAnnotation',pageNumber:page,x,y,width:right-x,height:top-y,text});

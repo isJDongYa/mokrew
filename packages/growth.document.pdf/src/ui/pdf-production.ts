@@ -1,3 +1,4 @@
+import type { PdfEdit } from './pdf-edit.js';
 import { numeric, object, records, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { PdfReviewTools } from './office-pdf-annotations.js';
@@ -15,7 +16,7 @@ type ProductionHost = PdfOutputHost & {
   readonly localFile: boolean;
   scope: Fields & { workspace?: string };
   selectedPages(): number[];
-  apply(edit: Fields, destination?: number): Promise<void>;
+  apply(edit: PdfEdit, destination?: number): Promise<void>;
 };
 
 export function createPdfProduction(host: ProductionHost) {

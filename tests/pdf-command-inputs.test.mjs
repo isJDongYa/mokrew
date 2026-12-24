@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { isPdfCommand } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/editing/pdfCommandInputs.js'
+import { pdfId, pdfOperation, projectedPdfEdit } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/ui/pdf-edit.js'
+
+test('PDF editor projections retain the selected revision and validate every operation before dispatch', () => {
+  const target = { documentId: 'sample', revision: 2, nodeId: 'n', streamObjectNumber: 4,
+    streamGenerationNumber: 0, operatorIndex: 3, textOperandIndex: 0 }
+  const change = { operation: 'replaceText', pageNumber: 1, target, replacements: [{start: 0, end: 1, text: 'x'}] }
+  const resize = { operation: 'setTextBlockGeometry', pageNumber: 1, target, width: 120 }
+  const batch = { operation: 'batch', revision: 2, edits: [change, resize] }
+  assert.equal(pdfOperation(change), change)
+  assert.deepEqual(projectedPdfEdit(batch), batch)
+  assert.equal(pdfId('annot:3'), 'annot:3')
+  assert.throws(() => pdfId(null), TypeError)
+  for (const edit of [null, {}, { ...change, kind: 'pdf.replaceText' }, { ...change, pageNumber: '1' },
+    { ...batch, edits: [] }, { ...batch, edits: [batch] }, { ...batch, edits: [change, { ...resize, width: '120' }] }]) {
+    assert.throws(() => projectedPdfEdit(edit), TypeError)
+  }
+})
 
 test('PDF command decoding accepts only known operations and the matching payload', () => {
   const rotate = { kind: 'pdf.setPageGeometry', pageNumber: 1, rotation: 90 }

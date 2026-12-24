@@ -1,3 +1,4 @@
+import { pdfOperation, type PdfPlacement } from './pdf-edit.js';
 import { isBox } from '@mokrew/contracts/pdf-values';
 import { optionalField, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -28,7 +29,7 @@ export function createPdfContentEditing(session: PdfSession) {
     }
     const edits=runs.map(run=>style ? {operation:'setTextStyle',pageNumber:selection.page,target:run.editTarget,
       start:0,end:text(run.text).length,style} : {operation:'replaceText',pageNumber:selection.page,target:run.editTarget,text:''});
-    if (edits.length) await session.apply({operation:'batch',edits});
+    if (edits.length) await session.apply({operation:'batch',edits:edits.map(pdfOperation)});
   }
   function confirmPdfBlockDelete(anchor:HTMLElement,selection:PdfSelection):void {
     const count=selection.textBlocks?.length ?? 0;
@@ -58,7 +59,7 @@ export function createPdfContentEditing(session: PdfSession) {
     const caption:Caption=signatureAppearance ? ['待放置签名外观','Signature appearance placement'] : ['待放置图片','Image placement'];
     reader.beginPagePlacement('image-point',caption,placement=>{
       const [x,y,maxX,maxY]=placement.box;
-      const apply=(position:Fields)=>session.apply({operation:'addImage',pageNumber:placement.page,...position,
+      const apply=(position:PdfPlacement)=>session.apply({operation:'addImage',pageNumber:placement.page,...position,
         mimeType:file.mime,dataBase64:file.base64});
       if (signatureAppearance) {reader.stageSignatureAppearance(placement,img.src,apply);return}
       app.act(async()=>{
@@ -118,8 +119,8 @@ export function createPdfContentEditing(session: PdfSession) {
     const selected=range ? original.slice(range.start,range.end) : window.getSelection()?.toString() ?? '';
     const pageNumber=session.selection.page;
     const replace=range && Object.keys(target).length ? async (translation:string) => {
-      await session.apply({operation:'replaceText',target,pageNumber,
-        replacements:[{...range,text:translation}]});
+      await session.apply(pdfOperation({operation:'replaceText',target,pageNumber,
+        replacements:[{...range,text:translation}]}));
     } : undefined;
     const {id:source,revision}=session.document;
     openSelectionReview(app,{

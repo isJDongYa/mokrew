@@ -29,8 +29,8 @@ const customTypes: ReadonlyArray<readonly [string, Caption]> = [
   ['bool', ['是或否', 'Yes or no']], ['filetime', ['日期和时间', 'Date and time']],
 ];
 
-export function openOfficeCustomProperties(app: Workbench, name: string, values: Fields[], signal: AbortSignal, apply: (command: Fields) => Promise<void>,
-  toCommand: (draft: Fields, existing?: Fields) => Fields | undefined): void {
+export function openOfficeCustomProperties<Command extends object>(app: Workbench, name: string, values: Fields[], signal: AbortSignal, apply: (command: Command) => Promise<void>,
+  toCommand: (draft: Fields, existing?: Fields) => Command | undefined): void {
   const panel = openOfficeInspection(app, ['自定义属性', 'Custom properties'], name, signal);
   if (!panel) return;
   const { dialog, body, local } = panel;

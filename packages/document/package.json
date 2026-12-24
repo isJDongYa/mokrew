@@ -75,6 +75,7 @@
       "types": "./src/metadata/sha256.ts",
       "default": "./dist/metadata/sha256.js"
     },
+    "./pdf/document/pdfCommandInputs": { "types": "./src/pdf/document/pdfCommandInputs.ts", "default": "./dist/pdf/document/pdfCommandInputs.js" },
     "./pdf/document/pdfIncrementalUpdate": { "types": "./src/pdf/document/pdfIncrementalUpdate.ts", "default": "./dist/pdf/document/pdfIncrementalUpdate.js" },
     "./pdf/document/pdfObjectGraph": { "types": "./src/pdf/document/pdfObjectGraph.ts", "default": "./dist/pdf/document/pdfObjectGraph.js" },
     "./pdf/document/pdfPageLabelNumberTree": { "types": "./src/pdf/document/pdfPageLabelNumberTree.ts", "default": "./dist/pdf/document/pdfPageLabelNumberTree.js" },
