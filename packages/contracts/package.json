@@ -14,6 +14,7 @@
     "build": "node ../../scripts/check-types.mjs --build-package"
   },
   "exports": {
+    "./response-checks": { "types": "./src/response-checks.ts", "default": "./dist/response-checks.js" },
     "./field-values": { "types": "./src/field-values.ts", "default": "./dist/field-values.js" },
     "./pending": {
       "types": "./src/pending.ts",
