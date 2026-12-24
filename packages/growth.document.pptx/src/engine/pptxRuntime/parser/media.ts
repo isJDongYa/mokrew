@@ -22,7 +22,7 @@ function child(parent: OoxmlXmlElement | undefined, namespace: string, name: str
 function read(node: OoxmlXmlElement | undefined, name: string) {
   return getOoxmlAttribute(node, '', name);
 }
-function link(node: OoxmlXmlElement, name: string) {
+function link(node: OoxmlXmlElement | undefined, name: string) {
   return node?.attributes.find(({ name: key }) => key.localName === name
     && (standardRelationships as readonly string[]).includes(key.namespaceUri))?.value;
 }
@@ -31,11 +31,12 @@ function compact<T extends object>(fields: T) {
 }
 function blobRelationship(node: OoxmlXmlElement | undefined) {
   // CT_Media and CT_Track give r:link precedence when both attributes exist.
-  return link(node!, 'link') ?? link(node!, 'embed');
+  return link(node, 'link') ?? link(node, 'embed');
 }
 
-function readSource(context: DrawingContext, relationshipId: string, expectedKinds: string[], allowMediaExtension = false) {
-  const relation = relationshipId ? context.relationshipMap.get(relationshipId) : undefined;
+function readSource(context: DrawingContext, relationshipId: string | undefined, expectedKinds: string[], allowMediaExtension = false) {
+  if (!relationshipId) return;
+  const relation = context.relationshipMap.get(relationshipId);
   if (!relation || !expectedKinds.some(kind => standardRelationships.some(namespace => relation.type === namespace + '/' + kind))
       && !(allowMediaExtension && relation.type === MEDIA_RELATIONSHIP_TYPE)) return undefined;
   if (relation.targetMode === 'External') return { externalSource: relation.target, relationshipId };
@@ -76,15 +77,15 @@ export function parsePptxMediaPicture(picture: OoxmlXmlElement, blip: OoxmlXmlEl
   const mediaExtensionRelationshipId = blobRelationship(media);
   const explicitType = authored?.name.localName.toLowerCase().includes('audio') ? 'audio' : authored ? 'video' : undefined;
   const kinds = explicitType ? [explicitType] : ['audio', 'video'];
-  const legacy = readSource(context, legacyId!, kinds, true);
-  const modern = readSource(context, mediaExtensionRelationshipId!, kinds, true);
+  const legacy = readSource(context, legacyId, kinds, true);
+  const modern = readSource(context, mediaExtensionRelationshipId, kinds, true);
   const sameSource = modern && legacy && (modern.part ? modern.part === legacy.part : modern.externalSource === legacy.externalSource);
   const active = sameSource ? legacy : modern ?? legacy;
   const type = explicitType ?? (active?.mimeType?.startsWith('audio/')
     || active && context.relationshipMap.get(active.relationshipId)?.type.endsWith('/audio') ? 'audio' : 'video');
   const relationshipId = legacyId ?? mediaExtensionRelationshipId;
-  const posterRelationshipId = link(blip!, 'embed') ?? link(blip!, 'link');
-  const poster = readSource(context, posterRelationshipId!, ['image']);
+  const posterRelationshipId = link(blip, 'embed') ?? link(blip, 'link');
+  const poster = readSource(context, posterRelationshipId, ['image']);
   const trim = child(media, extension, 'trim');
   const fade = child(media, extension, 'fade');
   const marks = child(media, extension, 'bmkLst');

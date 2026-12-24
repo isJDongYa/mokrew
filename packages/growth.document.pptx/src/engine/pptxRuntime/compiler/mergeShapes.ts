@@ -38,7 +38,8 @@ export function writePptxMergedShapeGeometry(entries: Map<string, Uint8Array>, e
   }
 
   const current = firstChildInNamespace(shape, 'spPr', presentationml);
-  const props = current ? raw.get(current)! : ensureShapeProperties(itemAt(authored, 0), context.inspection.profile);
+  const props = current ? raw.get(current) : ensureShapeProperties(itemAt(authored, 0), context.inspection.profile);
+  if (!props) throw new Error('PPTX authored shape properties no longer exist');
   const transform = transformElement(edit.bounds, context.inspection.profile);
   setOoxmlAttribute(transform, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), drawingml);
   replaceOrInsert(props, current, raw, drawingml, ['xfrm'], transform, transformSuccessors);
@@ -51,9 +52,9 @@ function replaceOrInsert(props: Syntax, effective: Syntax | undefined, raw: Weak
   const children = effective?.children.filter((node): node is Syntax => node.kind === 'element' && node.name.namespaceUri === namespace) ?? [];
   const selected = children.find((node: Syntax) => names.includes(node.name.localName));
   if (selected) {
-    const source = raw.get(selected)!;
+    const source = raw.get(selected);
     const parent = findParent(props, source);
-    if (!parent) throw new Error('PPTX authored shape property no longer exists');
+    if (!parent || !source) throw new Error('PPTX authored shape property no longer exists');
     parent.children.splice(parent.children.indexOf(source), 1, replacement);
     return;
   }
@@ -74,8 +75,13 @@ function geometryMarkup(geometry: GeometryDefinition, namespace: string) {
   const attr = (local: string, value: string): Attribute => ({ name: ooxmlName('', local, ''), value });
   const element = (local: string, attributes: Attribute[] = [], children: Syntax[] = []): Syntax =>
     ({ kind: 'element', name: name(local), attributes, children });
-  const rect = geometry.textRectangle!;
-  const paths = geometry.paths.map(path => element('path', [attr('w', path.width!), attr('h', path.height!), attr('fill', path.fill!)],
+  const rect = geometry.textRectangle;
+  if (!rect) throw new Error('PPTX merged geometry has no text rectangle');
+  const paths = geometry.paths.map(path => element('path', [
+    ...(path.width !== undefined ? [attr('w', path.width)] : []),
+    ...(path.height !== undefined ? [attr('h', path.height)] : []),
+    ...(path.fill !== undefined ? [attr('fill', path.fill)] : []),
+  ],
     path.commands.map(step => element(step.kind, [], step.points.map(point => element('pt', [attr('x', point.x), attr('y', point.y)]))))));
   return element('custGeom', [{ name: ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), value: namespace }], [
     element('avLst'), element('gdLst'), element('ahLst'), element('cxnLst'),

@@ -116,7 +116,7 @@ function readShapes(node: OoxmlXmlElement | undefined, context: LegacyContext, r
     const imagePart = embeddedAsset(context, relations, relationshipId(image) ?? attr(image, office, 'relid'));
     const rotation = Number(style.get('rotation') ?? 0);
     return [Object.freeze({
-      shapeId, kind, bounds, ...(clips.length ? { clips: Object.freeze(clips) } : {}), hidden: ['hidden', 'collapse'].includes(style.get('visibility')!) || style.get('display') === 'none',
+      shapeId, kind, bounds, ...(clips.length ? { clips: Object.freeze(clips) } : {}), hidden: ['hidden', 'collapse'].includes(style.get('visibility') ?? '') || style.get('display') === 'none',
       rotation: Number.isFinite(rotation) ? rotation : 0, title: attribute(element, 'alt') ?? attr(image, office, 'title'),
       image: imagePart, originalStyle: attribute(element, 'style'),
     })];
@@ -139,6 +139,8 @@ function controlPersistence(context: LegacyContext, relation: OoxmlPackageRelati
   });
 }
 
+function legacyShapeKey(id: string): string;
+function legacyShapeKey(id: string | undefined): string | undefined;
 function legacyShapeKey(id: string | undefined) {
   return id?.replace(/^_x0000_s(?=\d+$)/iu, '');
 }
@@ -154,7 +156,7 @@ function shapeReferences(shapeTree: OoxmlXmlElement | undefined, byShape: Readon
       const legacyShapeId = attr(child, '', 'spid');
       if (!legacyShapeId) return [];
       return [Object.freeze({ drawingId: attr(node, '', 'id'), legacyShapeId, namespaceUri,
-        name: attr(node, '', 'name'), reference: byShape.get(legacyShapeKey(legacyShapeId)!) })];
+        name: attr(node, '', 'name'), reference: byShape.get(legacyShapeKey(legacyShapeId)) })];
     }),
   ));
 }
@@ -183,7 +185,7 @@ export function readLegacyPptx(context: LegacyContext, commonSlide: OoxmlXmlElem
     const relationship = context.relationships.find(candidate => candidate.id === id && candidate.type.endsWith('/control'));
     const persistence = controlPersistence(context, relationship);
     const shapeId = attribute(node, 'spid');
-    const shape = shapeId && byShape.get(legacyShapeKey(shapeId)!)?.shape || undefined;
+    const shape = shapeId && byShape.get(legacyShapeKey(shapeId))?.shape || undefined;
     const title = attribute(node, 'name') || shape?.title || '';
     const pictureNode = firstChild(node, 'pic');
     const authored = pictureNode ? parsePicture(pictureNode) : undefined;
@@ -196,7 +198,7 @@ export function readLegacyPptx(context: LegacyContext, commonSlide: OoxmlXmlElem
         description: title || shape?.title, legacyVml: true, ...(shape?.clips ? { legacyVmlClips: shape.clips } : {}) }));
     }
     return Object.freeze({
-      name: title, shapeId, relationshipId: id, showAsIcon: ['1', 'true'].includes(attribute(node, 'showAsIcon')!),
+      name: title, shapeId, relationshipId: id, showAsIcon: ['1', 'true'].includes(attribute(node, 'showAsIcon') ?? ''),
       persistence,
     });
   });

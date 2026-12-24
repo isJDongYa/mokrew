@@ -25,7 +25,7 @@ const constructors = new Map<string, DrawingConstructor>([
   ['presentation.addConnector', createPptxConnectorMarkup],
 ]);
 
-export function addPptxAstDrawing(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries, makeMarkup = constructors.get(command.kind!)) {
+export function addPptxAstDrawing(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries, makeMarkup = constructors.get(command.kind)) {
   if (!makeMarkup && command.kind !== 'presentation.insertMath') return undefined;
   const slideIndex = ast.presentation.slides.findIndex((slide: PresentationSlide) => slide.id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
@@ -36,9 +36,10 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
     if (command.kind !== 'presentation.addTextShape' || !command.fromPicture) throw new TypeError('Invalid picture text conversion');
     const { shapeId, resourceId, sourceHash } = command.fromPicture;
     const [image] = resolvePptxPictureSelection(ast, { slideId: slide.id, shapeIds: [shapeId] });
-    const { part } = pptxSelectedPictureSource(image!);
+    if (!image) throw new Error('PPTX source picture was not found');
+    const { part } = pptxSelectedPictureSource(image);
     const bytes = part === resourceId && readPptxResourceBytes(ast, sourceEntries, part);
-    if (!bytes || image!.locks?.noSelect || sha256Hex(bytes) !== sourceHash) {
+    if (!bytes || image.locks?.noSelect || sha256Hex(bytes) !== sourceHash) {
       throw new Error('图片已修改或不可用，请重新识别。');
     }
   }

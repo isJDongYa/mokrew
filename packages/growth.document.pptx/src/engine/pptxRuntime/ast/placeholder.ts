@@ -54,7 +54,8 @@ export function pptxLayoutBindings<T>(live: readonly T[], definitions: readonly 
     const ambiguous = owners.length > 1 || owners.some(({ match }) => match.ambiguous.length)
       || matchPptxSlot(info, definitions, describe, 'layout').ambiguous.length > 0;
     const bound = ambiguous ? undefined : owners[0]?.shape;
-    const compatible = !bound || info.type === 'obj' || masterPlaceholderType(describe(bound)!.type) === masterPlaceholderType(info.type);
+    const slot = bound && describe(bound);
+    const compatible = !bound || info.type === 'obj' || !!slot && masterPlaceholderType(slot.type) === masterPlaceholderType(info.type);
     return [{ shape, info, bound, ambiguous, compatible, owners: owners.map(owner => owner.shape) }];
   });
 }

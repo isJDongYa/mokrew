@@ -19,7 +19,7 @@ const ppt = 'urn:schemas-microsoft-com:office:powerpoint';
 const r = OOXML_NAMESPACE.relationshipAttributes;
 const diagramText = 'http://schemas.microsoft.com/office/2006/relationships/legacyDiagramText';
 const image = r + '/image';
-const nodes = (n: unknown) => childOoxmlElements(n as OoxmlElementSource,undefined,undefined) as Node[];
+const nodes = (n: OoxmlElementSource) => childOoxmlElements(n);
 
 // Transitional VML text boxes may contain w:txbxContent. Any image
 // references on the embedded section's page borders are still owned by
@@ -56,7 +56,9 @@ export function validateVmlDrawings(entries: ReadonlyMap<string,Uint8Array>, par
     }
     let wrapper: Node | undefined;
     try {
-      const source = parseOoxmlXml(decodeOoxmlXmlSource(entries.get(part)!),part);
+      const bytes = entries.get(part);
+      if (!bytes) throw new Error('Missing PPTX VML drawing');
+      const source = parseOoxmlXml(decodeOoxmlXmlSource(bytes),part);
       const projected = prepareOoxmlSchemaXml(source,ooxmlSchemaProfile(family,iso2026).namespaces);
       [wrapper] = nodes(parseOoxmlXml(projected,part));
       if (!wrapper || wrapper.name.namespaceUri || wrapper.name.localName!=='xml') {

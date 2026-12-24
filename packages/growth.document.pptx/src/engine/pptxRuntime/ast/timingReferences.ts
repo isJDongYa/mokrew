@@ -12,7 +12,8 @@ export function pptxLocalReferenceId(value: string | undefined): string | undefi
 }
 
 export function pptxTimingTargetReference(element: NativeElement, presentationNamespace: string): string | undefined {
-  const { namespaceUri, localName } = element!.name;
+  if (!element) return;
+  const { namespaceUri, localName } = element.name;
   if (namespaceUri === presentationNamespace && presentationShapeTargets.has(localName)
     || namespaceUri === OOXML_NAMESPACE.powerpoint2010 && localName === 'bmkTgt') {
     return pptxLocalReferenceId(getOoxmlAttribute(element, undefined, 'spid'));
@@ -20,7 +21,7 @@ export function pptxTimingTargetReference(element: NativeElement, presentationNa
 }
 
 export function pptxTimingNodeReference(element: NativeElement, presentationNamespace: string): string | undefined {
-  if (element!.name.namespaceUri === presentationNamespace && element!.name.localName === 'tn') {
+  if (element?.name.namespaceUri === presentationNamespace && element.name.localName === 'tn') {
     return pptxLocalReferenceId(getOoxmlAttribute(element, undefined, 'val'));
   }
 }
@@ -31,9 +32,12 @@ function buildKey(shape: string, group: string) {
 
 export function paragraphBuilds(timing: NativeElement) {
   const builds = new Map<string, NativeElement>();
-  const list = firstOoxmlElement(timing!, timing!.name.namespaceUri, 'bldLst');
-  for (const entry of list ? childOoxmlElements(list, timing!.name.namespaceUri, 'bldP') : []) {
-    const key = buildKey(getOoxmlAttribute(entry, '', 'spid')!, getOoxmlAttribute(entry, '', 'grpId')!);
+  const list = timing && firstOoxmlElement(timing, timing.name.namespaceUri, 'bldLst');
+  for (const entry of list && timing ? childOoxmlElements(list, timing.name.namespaceUri, 'bldP') : []) {
+    const shape = getOoxmlAttribute(entry, '', 'spid');
+    const group = getOoxmlAttribute(entry, '', 'grpId');
+    if (shape === undefined || group === undefined) continue;
+    const key = buildKey(shape, group);
     builds.set(key, builds.has(key) ? undefined : entry);
   }
   return (shape: string, group?: string) => group === undefined ? undefined : builds.get(buildKey(shape, group));

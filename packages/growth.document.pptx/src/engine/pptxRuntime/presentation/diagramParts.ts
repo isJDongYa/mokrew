@@ -20,8 +20,8 @@ export const partDefinition = {
 } as const;
 
 function readPart(context: DiagramContext, records: ReadonlyMap<string, OoxmlPackageRelationship>, id: string | undefined, kind: string | undefined, rootName: string | undefined) {
-  const relation = records.get(id!);
-  if (!relation?.type.endsWith('/' + kind) || relation.targetMode !== 'Internal'
+  const relation = id && records.get(id);
+  if (!relation || !relation.type.endsWith('/' + kind) || relation.targetMode !== 'Internal'
     || !context.entries.has(relation.resolvedTarget)) return undefined;
   const partPath = relation.resolvedTarget;
   if (kind === 'diagramDrawing' && (relation.type !== 'http://schemas.microsoft.com/office/2007/relationships/diagramDrawing'

@@ -136,7 +136,10 @@ export function localFont(family:string, variant:string):Result | undefined {
     const after = fstatSync(fd);
     if (stat.size !== after.size || stat.mtimeMs !== after.mtimeMs || stat.ino !== after.ino) return;
     const result = { digest:sha.digest('hex'), face, weight:selected.weight, italic:selected.italic, covers };
-    if (recent.size >= 32) recent.delete(recent.keys().next().value!);
+    if (recent.size >= 32) {
+    const first = recent.keys().next();
+    if (!first.done) recent.delete(first.value);
+  }
     recent.set(key,result);
     return result;
   } catch { return }

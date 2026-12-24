@@ -41,7 +41,11 @@ function stripNodes(entries: Archive, part: string, ids: Set<string>, fields = n
     let retained = false;
     for (const child of node.children) {
       if (child.kind !== 'element') continue;
-      if (remove(child, depth + 1)) edits.push(locations.get(child)!);
+      if (remove(child, depth + 1)) {
+        const location = locations.get(child);
+        if (!location) throw new Error('Missing PPTX XML location for removal');
+        edits.push(location);
+      }
       else retained = true;
     }
     if (!retained && edits.length > start && (namespaceUri === ns.presentationml || namespaceUri === ns.strictPresentationml)

@@ -7,7 +7,7 @@ import { pptxRelationshipRules, ruleForPptxOwner } from './relationshipRules.js'
 
 type Link = { id:string; type:string; target:string; resolvedTarget:string; targetMode:string; diagnostic?:string };
 type Model = {
-  contentTypes:unknown;
+  contentTypes:OoxmlContentTypesModel;
   relationshipSets: readonly { sourcePart:string; relationshipPart:string; relationships:readonly Link[] }[];
 };
 type Element = { name: {localName:string;namespaceUri:string}; attributes:{name:Element['name']; value:string}[] };
@@ -25,16 +25,16 @@ function presentationNamespace(type:string) {
 // then check the required owner as well as the individual relationship sets.
 const primaryOwners = new Map([['notesMaster','presentation'],['slideMaster','presentation'],
   ['slide','presentation'],['slideLayout','sldMaster']]);
-const partPath = (link: Link) => link.resolvedTarget.split(/[?#]/u,1)[0]!;
+const partPath = (link: Link) => itemAt(link.resolvedTarget.split(/[?#]/u,1), 0);
 function accepts(media:string,mime:string) {
   const type=itemAt(mime.toLowerCase().split(';'), 0).trim();
   return !!type && media.toLowerCase().split(' ').some(template=>{
-    const [start,end]=template.split('*');
-    return end===undefined ? type===start : type.startsWith(start!) && type.endsWith(end);
+    const [start='',end]=template.split('*');
+    return end===undefined ? type===start : type.startsWith(start) && type.endsWith(end);
   });
 }
 function extract(path:string,bytes:Uint8Array|undefined,mime:string):Part {
-  const data:Part={root:'',mime,references:new Map()};
+  const data:Part={root:'',mime,references:new Map<string, string[]>()};
   if (!path) { data.root='/'; return data; }
   if (mime.endsWith('digital-signature-origin')) { data.root='digital-signature-origin'; return data; }
   if (!bytes || !/xml$|vmlDrawing$/iu.test(mime)) return data;
@@ -63,12 +63,13 @@ function extract(path:string,bytes:Uint8Array|undefined,mime:string):Part {
 export function inspectPptxRelationshipRules(entries:ReadonlyMap<string,Uint8Array>,model:Model,signal?:AbortSignal) {
   const parts=new Map<string,Part>();
   const read=(path:string) => {
-    if (!parts.has(path)) {
-      signal?.throwIfAborted();
-      const mime=path && ooxmlContentTypeForPart(model.contentTypes as OoxmlContentTypesModel,path) as string || '';
-      parts.set(path,extract(path,entries.get(path),mime));
-    }
-    return parts.get(path)!;
+    const cached = parts.get(path);
+    if (cached) return cached;
+    signal?.throwIfAborted();
+    const mime = path && ooxmlContentTypeForPart(model.contentTypes, path) || '';
+    const part = extract(path, entries.get(path), mime);
+    parts.set(path, part);
+    return part;
   };
   const customXml=new Set<string>();
   const masterPaths=new Set<string>();
@@ -97,7 +98,7 @@ export function inspectPptxRelationshipRules(entries:ReadonlyMap<string,Uint8Arr
   const checkedOwners=new Set<string>();
   function checkMinimum(source:string,kind:string,counts:Map<string,number>) {
     checkedOwners.add(source);
-    for (const role of Object.hasOwn(required,kind) ? required[kind]! : []) {
+    for (const role of Object.hasOwn(required,kind) ? required[kind] ?? [] : []) {
       if (!counts.has(role)) rows.push({key:role,detail:{
         source:source||'/',sourceKind:kind,roleCount:0,roleLimit:role==='slideMaster'&&kind==='presentation'||
           role==='slideLayout'&&kind==='sldMaster'?'1..n':'1',roleIssues:'missing-required',ruleResult:'role-review',
@@ -138,7 +139,7 @@ export function inspectPptxRelationshipRules(entries:ReadonlyMap<string,Uint8Arr
       let refs=owner.references.get(link.id) ?? [];
       if (spec.use==='diagram-data-reference' && !refs.length) refs=diagrams.flatMap(d=>d.references.get(link.id)??[]);
       const matched=refs.filter(name=>allowed.includes(name));
-      const count=counts.get(spec.role)!;
+      const count=counts.get(spec.role) ?? 0;
       const use=spec.use==='implicit' && matched.length?'explicit':spec.use;
       Object.assign(detail,{allowedOwners:spec.owners,allowedModes:spec.mode,allowedTypes:spec.media,
         expectedRoot:spec.targetRoot,relationshipUse:use,referenceElements:matched.join(' '),referenceCount:matched.length,
@@ -182,7 +183,7 @@ export function inspectPptxRelationshipRules(entries:ReadonlyMap<string,Uint8Arr
   // A required owner can have no .rels item at all. Inspect actual target
   // parts already reached above. Do not infer owners from directory names.
   for (const [path,item] of parts) {
-    if (!checkedOwners.has(path) && !customXml.has(path)) checkMinimum(path,item.root,new Map());
+    if (!checkedOwners.has(path) && !customXml.has(path)) checkMinimum(path,item.root,new Map<string, number>());
   }
   return rows;
 }

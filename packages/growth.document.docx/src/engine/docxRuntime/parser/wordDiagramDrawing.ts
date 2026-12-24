@@ -18,7 +18,7 @@ const numberAttr = (node: XmlElement | undefined, name: string) => {
 const bounded = (value: number | undefined) => value !== undefined && Math.abs(value) <= 2_147_483_647 ? value : 0;
 const directText = (item?: XmlElement) => item?.children.flatMap(node => node.kind === 'text' ? [node.value] : []).join('') ?? '';
 
-type Relation = { id: string; type: string; target: string; targetMode?: string; resolvedTarget?: string };
+export type Relation = { id: string; type: string; target: string; targetMode?: string; resolvedTarget?: string };
 type Package = {
   readText(path: string): string | undefined;
   hasPart(path: string): boolean;

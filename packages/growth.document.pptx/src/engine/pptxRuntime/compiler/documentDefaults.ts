@@ -57,6 +57,6 @@ export function writeDocumentDefaults(entries: Entries, model: Model, fields: re
     setOoxmlAttribute(root(document),ooxmlName('','conformance',''),model.declaredConformance);
     writeArchiveText(entries,model.partPath,serializeOoxmlXml(document));
   }
-  if (fields.includes('recentColors')) writeColors(entries,model.recentColors!);
+  if (fields.includes('recentColors')) writeColors(entries,model.recentColors ?? []);
   if (fields.includes('defaultTableStyleId')) writeDefaultStyle(entries,model.tableStyles);
 }

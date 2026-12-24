@@ -46,7 +46,7 @@ export function describePptxTimingRoots(rootName: XmlName, source: readonly XmlN
   const namespace = rootName.namespaceUri;
   return perNamePath(source, '/' + rootName.qualifiedName).flatMap(({ node, path }) =>
     node.name.namespaceUri === namespace && Object.hasOwn(roots, node.name.localName)
-      ? [parseTimingNode(node, roots[node.name.localName]!, undefined, namespace, partPath, path)] : [],
+      ? [parseTimingNode(node, roots[node.name.localName] ?? 'extension', undefined, namespace, partPath, path)] : [],
   );
 }
 
@@ -73,7 +73,7 @@ export function pptxTimingRecords(slide: TimingSlide, query?: unknown): readonly
 export function inspectPptxTimingAst(slide: TimingSlide, request: TimingRequest) {
   const matches = pptxTimingRecords(slide, request.query);
   const pageSize = 50;
-  const requested = Number.isSafeInteger(request.offset) ? request.offset as number : 0;
+  const requested = typeof request.offset === 'number' && Number.isSafeInteger(request.offset) ? request.offset : 0;
   const lastPage = Math.max(0, Math.floor((matches.length - 1) / pageSize) * pageSize);
   const offset = Math.min(lastPage, Math.max(0, Math.floor(requested / pageSize) * pageSize));
   return { partPath: slide.partPath, offset, pageSize, total: matches.length, rows: matches.slice(offset, offset + pageSize) };
@@ -87,10 +87,10 @@ function parseTimingNode(node: XmlElement, nativeType: string, parentType: strin
       : drawingNamespaces.has(name.namespaceUri) ? drawingChildren : undefined;
     const childTypes = table && Object.hasOwn(table, nativeType) ? table[nativeType] : undefined;
     const childType = childTypes && Object.hasOwn(childTypes, name.localName)
-      ? childTypes[name.localName]!
+      ? childTypes[name.localName]
       : name.namespaceUri === OOXML_NAMESPACE.powerpoint2015Morph && name.localName === 'morph' && nativeType === 'CT_SlideTransition'
         ? 'CT_MorphTransition' : 'extension';
-    return parseTimingNode(child, childType, nativeType, namespace, partPath, childPath);
+    return parseTimingNode(child, childType ?? 'extension', nativeType, namespace, partPath, childPath);
   });
   const text = node.children.flatMap(child => !isElement(child) && (child.kind === 'text' || child.kind === 'cdata')
     ? [child.value ?? ''] : []).join('');

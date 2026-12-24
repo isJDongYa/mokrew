@@ -25,7 +25,8 @@ export function writePptxDiagramCreation(entries: Map<string, Uint8Array>, edit:
   const parent = findParent(context.slideRoot,source);
   if (parent?.name.localName !== 'spTree') throw new Error('SmartArt conversion requires native top-level shape syntax');
   const graphic = cloneOoxmlNode(edit.syntax);
-  const identity = cloneOoxmlNode(firstDescendant(source,'cNvPr')!);
+  const original = firstDescendant(source, 'cNvPr');
+  const identity = original && cloneOoxmlNode(original);
   const slot = firstDescendant(graphic,'cNvPr');
   if (!identity || !slot) throw new Error('PPTX SmartArt source drawing has no identity');
   for (const name of ['id','name','title','descr'] as const) setOoxmlAttribute(identity,ooxmlName('',name,''),edit.identity[name]);
@@ -35,6 +36,7 @@ export function writePptxDiagramCreation(entries: Map<string, Uint8Array>, edit:
   const relations: OoxmlRelationshipMutation[] = [];
   const ids = new Set(context.slide.relationships.map((link)=>link.id));
   const anchor = firstDescendant(graphic,'relIds');
+  if (!anchor) throw new Error('PPTX SmartArt has no relationship anchor');
   const markers = {data:'dm',layout:'lo',quickStyle:'qs',colors:'cs'};
   for (const key of pptxDiagramSlots) {
     const part = edit.markup[key];
@@ -48,7 +50,7 @@ export function writePptxDiagramCreation(entries: Map<string, Uint8Array>, edit:
     let id = base;
     for (let index=1; ids.has(id); index++) id = base + '_' + index;
     ids.add(id);
-    setOoxmlAttribute(anchor!,ooxmlName('r',markers[key],profile.relationshipAttributes),id);
+    setOoxmlAttribute(anchor,ooxmlName('r',markers[key],profile.relationshipAttributes),id);
     relations.push({id,type:profile.documentRelationships+'/'+format.type,
       target:relativeTarget(context.slide.partPath,part.partPath),targetMode:'Internal'});
   }
@@ -96,13 +98,15 @@ export function writePptxDiagram(entries: Map<string, Uint8Array>, slideId: stri
     if (extension) setOoxmlAttribute(extension, ooxmlName('', 'relId', ''), drawingRelationId);
   }
   for (const slot of desired) {
-    const part = parts[slot]!;
+    const part = parts[slot];
+    if (!part) throw new Error('Missing PPTX diagram part: ' + slot);
     writeArchiveText(entries, part.partPath, serializeOoxmlXml(part.document));
   }
   for (const slot of ['data','drawing']) {
     const staged=markup[slot];
     if(!staged?.retiredImageIds) continue;
-    const owner=parts[slot]!.partPath;
+    const owner = parts[slot]?.partPath;
+    if (!owner) throw new Error('Missing PPTX diagram image owner: ' + slot);
     const upsert: { target: string; id: string; type: string; targetMode: 'Internal' | 'External'; resolvedTarget: string;
       diagnostic?: string }[]=[], overrides: Record<string, string | null>={};
     const before=inspectPptxPackage(entries);
@@ -112,7 +116,8 @@ export function writePptxDiagram(entries: Map<string, Uint8Array>, slideId: stri
       const asset=assets?.[target];
       if(!asset || !relation.type.endsWith('/image')) continue;
       const bytes=Buffer.from(asset.dataBase64,'base64');
-      if(entries.has(target) && !bytes.equals(entries.get(target)!)) throw new Error('Diagram picture path is occupied');
+      const currentBytes = entries.get(target);
+      if(currentBytes && !bytes.equals(currentBytes)) throw new Error('Diagram picture path is occupied');
       entries.set(target,bytes);
       overrides[target]=asset.mimeType;
       upsert.push({...relation,target:relativeTarget(owner,target)});
@@ -195,10 +200,12 @@ function preserveDiagramSiblings(context: SlideEditContext, frame: OoxmlXmlEleme
     part.partPath = destination;
     if (slot === 'data') {
       const link = firstDescendant(frame, 'relIds');
-      setOoxmlAttribute(link!, ooxmlName('r', 'dm', profile.relationshipAttributes), id);
+      if (!link) throw new Error('PPTX diagram has no data reference');
+      setOoxmlAttribute(link, ooxmlName('r', 'dm', profile.relationshipAttributes), id);
     } else {
       const extension = diagramDrawingExtension(root(parts.data.document));
-      setOoxmlAttribute(extension!, ooxmlName('', 'relId', ''), id);
+      if (!extension) throw new Error('PPTX diagram has no drawing reference');
+      setOoxmlAttribute(extension, ooxmlName('', 'relId', ''), id);
     }
   }
   updateOoxmlContentTypes(context.entries, { overrides });
@@ -236,7 +243,8 @@ function preserveAppearanceSiblings(context: SlideEditContext, frame: OoxmlXmlEl
     copied.push(relation);
     relations.push(relation);
     part.partPath = target;
-    setOoxmlAttribute(selected!, ooxmlName('r', key, profile.relationshipAttributes), id);
+    if (!selected) throw new Error('PPTX diagram has no relationship anchor');
+    setOoxmlAttribute(selected, ooxmlName('r', key, profile.relationshipAttributes), id);
   }
   if (!copied.length) return;
   updateOoxmlContentTypes(context.entries, { overrides });

@@ -64,8 +64,8 @@ function attachmentMarkup(attachment: PptxAttachmentInsertion, profile: {
   ]);
   const object = presentation('oleObj', [relationship('id', source.relationshipId), plain('name', name), plain('progId', 'Package'),
     plain('showAsIcon', '1'), plain('imgW', String(bounds.width)), plain('imgH', String(bounds.height))], [presentation('embed'), picture]);
-  return presentation('graphicFrame', [['p', p], ['a', a], ['r', r]].map(([prefix, value]) =>
-    ({ name: ooxmlName('xmlns', prefix!, OOXML_NAMESPACE.xmlns), value: value! })), [
+  return presentation('graphicFrame', ([['p', p], ['a', a], ['r', r]] as const).map(([prefix, value]) =>
+    ({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value: value })), [
     presentation('nvGraphicFramePr', [], [identity(shapeId), presentation('cNvGraphicFramePr'), presentation('nvPr')]),
     transform('p', p),
     drawing('graphic', [], [drawing('graphicData', [plain('uri', PPTX_OLE_GRAPHIC_URI)], [object])]),

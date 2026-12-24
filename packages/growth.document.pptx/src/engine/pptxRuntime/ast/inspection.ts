@@ -285,7 +285,8 @@ export function inspectTextStyles(presentation: Presentation, selected: number |
             const cascade = effectivePptxRun(block, element, fonts);
             const style = runStyle(cascade.values, fonts);
             const direct = original?.runs?.[run];
-            const bucket = breakdown[kind]!;
+            const bucket = breakdown[kind];
+            if (!bucket) continue;
             add(frequencies, style);
             add(bucket.effective, style);
             if (direct?.text === element.text) add(bucket.direct, runStyle(direct,fonts), true);

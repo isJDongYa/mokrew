@@ -560,7 +560,8 @@ export function compareVersions(live: Version, base: Version, selector: Comparis
     const previous = index(base), current = index(live);
     for (const k of new Set([...previous.keys(), ...current.keys()])) {
       const l = previous.get(k), r = current.get(k);
-      emit('extension', (r ?? l)!.location, l?.digest, r?.digest);
+      const entry = r ?? l;
+      if (entry) emit('extension', entry.location, l?.digest, r?.digest);
     }
   }
   signal?.throwIfAborted();

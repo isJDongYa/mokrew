@@ -456,8 +456,9 @@ export function applyPptxNotesTextEdit(entries: Map<string, Uint8Array>, command
   } else if (target.shape) {
     insertBeforeNamedChildren(target.shape as OoxmlXmlElement, createTextBody(paragraphs, profile), ['extLst']);
   } else {
+    if (!tree) throw new Error('PPTX notes have no shape tree');
     const shape = notesPlaceholder(profile, paragraphs, allocateShapeId(notesRoot), target.index);
-    insertBeforeNamedChildren(tree!, shape, ['extLst']);
+    insertBeforeNamedChildren(tree, shape, ['extLst']);
   }
   writeArchiveText(entries, relation.resolvedTarget, serializeOoxmlXml(document));
 }
@@ -631,7 +632,7 @@ export function applyPptxSlideTransitionEdit(entries: Map<string, Uint8Array>, c
   const activeEffect = pptxTransitionEffect(active);
   const activeSound = firstChildInNamespace(active, 'sndAc', profile.presentationml);
   const activeStart = firstChild(activeSound, 'stSnd');
-  const activeLoop = ['1', 'true'].includes(attribute(activeStart, 'loop')!);
+  const activeLoop = ['1', 'true'].includes(attribute(activeStart, 'loop') ?? '');
   const sameSound = relationshipAttributeValue(firstChild(activeStart, 'snd'), 'embed') === transition.sound?.relationshipId
     && Boolean(transition.stopSound) === Boolean(firstChild(activeSound, 'endSnd'))
     && Boolean(transition.sound?.loop) === activeLoop;

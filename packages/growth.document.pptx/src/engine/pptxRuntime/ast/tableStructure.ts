@@ -46,15 +46,15 @@ const TABLE_STRUCTURE_KINDS = new Set([
 
 export function editPptxAstTableStructure(ast: PresentationSnapshot, command: PresentationEdit, allocateTrack = allocatePptxTableTrackId) {
   if (command.kind === 'presentation.restoreTableStructureSnapshot') return restoreSnapshot(ast, command);
-  if (!TABLE_STRUCTURE_KINDS.has(command.kind!)) return undefined;
+  if (!TABLE_STRUCTURE_KINDS.has(command.kind)) return undefined;
   const context = tableContext(ast, command.slideId, command.shapeId);
   const previousTable = context.table;
   if (command.kind === 'presentation.distributeTableRows' || command.kind === 'presentation.distributeTableColumns') {
     return distributeTracks(ast, command, context);
   }
   const mergeRanges = tableMergeRanges(previousTable);
-  let rows = command.kind!.endsWith('TableRow') ? identifyTracks(previousTable.rows) : [...previousTable.rows];
-  let columns = command.kind!.endsWith('TableColumn') ? identifyTracks(previousTable.columns) : [...previousTable.columns];
+  let rows = command.kind.endsWith('TableRow') ? identifyTracks(previousTable.rows) : [...previousTable.rows];
+  let columns = command.kind.endsWith('TableColumn') ? identifyTracks(previousTable.columns) : [...previousTable.columns];
   let ranges: TableRange[] = mergeRanges;
   let structuralChange: TableChange;
   let mergedText: Readonly<{ row: number; column: number; donors: readonly Readonly<{ row: number; column: number }>[] }> | undefined;
@@ -82,7 +82,9 @@ export function editPptxAstTableStructure(ast: PresentationSnapshot, command: Pr
       if (range.height > 1 && ((range.top <= source && source < end) || (range.top < gap && gap < end))) {
         throw new Error('PPTX row operation would split a vertically merged range');
       }
-      const mapped = { ...range, top: destination.get(range.top)! };
+      const top = destination.get(range.top);
+      if (top === undefined) throw new Error('PPTX merged cell row is outside the table');
+      const mapped = { ...range, top };
       return copying && range.top === source ? [mapped, { ...range, top: position }] : [mapped];
     });
     const nativeTrackId = copying ? allocateTrack(rows.map(row => row.nativeId)) : tableItem(rows, source).nativeId;
@@ -215,8 +217,8 @@ export function editPptxAstTableStructure(ast: PresentationSnapshot, command: Pr
     if (command.rows !== undefined || command.columns !== undefined) {
       throw new Error('Unmerge the PPTX table range before subdividing one cell');
     }
-    const [range] = ranges.splice(rangeIndex, 1);
-    structuralChange = { kind: 'split', top: range!.top, left: range!.left, height: range!.height, width: range!.width };
+    const range = tableItem(ranges.splice(rangeIndex, 1), 0);
+    structuralChange = { kind: 'split', top: range.top, left: range.left, height: range.height, width: range.width };
   }
 
   const clearedCells: Position[] = [];

@@ -31,12 +31,14 @@ export function createPptxTextShapeMarkup(profile: Pick<PresentationNamespaces, 
   const body = createTextBody(validateParagraphs(command.paragraphs ?? [{ runs: [{ text: command.text ?? '' }] }]), profile);
   if (command.vertical !== undefined) {
     if(command.vertical!=='east-asian-vertical')throw new TypeError('Invalid vertical text box orientation');
-    setOoxmlAttribute(firstChild(body,'bodyPr')!,plain('vert'),'eaVert');
+    const properties = firstChild(body, 'bodyPr');
+    if (properties) setOoxmlAttribute(properties, plain('vert'), 'eaVert');
   }
   if (command.textWarp !== undefined) {
     const layout = firstChild(body, 'bodyPr');
-    for (const [name, value] of [['fromWordArt', '1'], ['wrap', 'none'], ['lIns', '0'], ['rIns', '0'], ['tIns', '0'], ['bIns', '0']]) {
-      setOoxmlAttribute(layout!, plain(name), value);
+    if (!layout) throw new Error('PPTX WordArt requires text layout properties');
+    for (const [name, value] of [['fromWordArt', '1'], ['wrap', 'none'], ['lIns', '0'], ['rIns', '0'], ['tIns', '0'], ['bIns', '0']] as const) {
+      setOoxmlAttribute(layout, plain(name), value);
     }
     setPptxTextWarp(layout, command.textWarp, profile);
   }
@@ -51,13 +53,14 @@ export function createPptxSlidePlaceholderMarkup(profile: Pick<PresentationNames
   const shape = shapeMarkup(profile, shapeId, name ?? '', ooxmlElement(ooxmlName('p', 'spPr', p)),
     createTextBody([{ runs: [] }], profile), false);
   if (placeholder.orientation === 'vert' && ['obj', 'body'].includes(placeholder.type)) {
-    setOoxmlAttribute(firstChild(firstChild(shape, 'txBody'), 'bodyPr')!, plain('vert'), 'eaVert');
+    const properties = firstChild(firstChild(shape, 'txBody'), 'bodyPr');
+    if (properties) setOoxmlAttribute(properties, plain('vert'), 'eaVert');
   }
   const values = { type: placeholder.type === 'obj' ? undefined : placeholder.type, idx: placeholder.index,
     sz: placeholder.size, orient: placeholder.orientation };
   const ph = ooxmlElement(ooxmlName('p', 'ph', p), Object.entries(values).flatMap(([key, value]) =>
     value === undefined ? [] : [{ name: plain(key), value: String(value) }]));
-  firstChild(firstChild(shape, 'nvSpPr'), 'nvPr')!.children.push(ph);
+  firstChild(firstChild(shape, 'nvSpPr'), 'nvPr')?.children.push(ph);
   return shape;
 }
 
@@ -127,8 +130,8 @@ export function createPptxConnectorMarkup(profile: Pick<PresentationNamespaces, 
   const properties = drawingProperties(profile, bounds, preset);
   const transform = firstChild(properties, 'xfrm');
   for (const [field, name] of [['flipHorizontal', 'flipH'], ['flipVertical', 'flipV']] as const) {
-    if (command[field] !== undefined && requiredBoolean(command[field], field)) {
-      setOoxmlAttribute(transform!, plain(name), '1');
+    if (transform && command[field] !== undefined && requiredBoolean(command[field], field)) {
+      setOoxmlAttribute(transform, plain(name), '1');
     }
   }
   setLine(properties, command.line ?? { color: '#203864', width: 1.5 }, profile);
@@ -179,4 +182,4 @@ function identity(namespace: string, id: string, name: string) {
   ]);
 }
 
-const plain = (name: string | undefined) => ooxmlName('', name!, '');
+const plain = (name: string) => ooxmlName('', name, '');

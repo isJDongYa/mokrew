@@ -28,8 +28,8 @@ export function freezePptxTiming<T extends OoxmlXmlNode | undefined>(node: T): T
 export function capturePptxTiming(source: OoxmlXmlElement | undefined, effective: OoxmlXmlElement | undefined, shapes?: Parameters<typeof readParagraphClicks>[1]) {
   const direct = isDeepStrictEqual(source, effective);
   const bounded = new Set<string>();
-  const timing = freezePptxTiming((direct && source && shapes ? readParagraphClicks(source, shapes, bounded) : source)!);
-  const activeTiming = direct ? timing : freezePptxTiming(effective!);
+  const timing = freezePptxTiming((direct && source && shapes ? readParagraphClicks(source, shapes, bounded) : source));
+  const activeTiming = direct ? timing : freezePptxTiming(effective);
   return { timing, activeTiming, animations: projectPptxAnimations(activeTiming), timingNodeIds: pptxTimingNodeIds(activeTiming),
     ...(bounded.size ? { paragraphClickIds: Object.freeze([...bounded]) } : {}) };
 }
@@ -38,7 +38,7 @@ export function pptxTimingNodeIds(timing: OoxmlXmlNode | undefined) {
   return Object.freeze(descendants(timing?.kind === 'element' ? timing : undefined, 'cTn').map(node => attribute(node, 'id')).filter((id): id is string => !!id));
 }
 
-export function projectPptxAnimations(timing: OoxmlXmlElement) {
+export function projectPptxAnimations(timing: OoxmlXmlElement | undefined) {
   if (!timing) return Object.freeze([]);
   const output: ReturnType<typeof readEffect>[] = [];
   const buildFor = paragraphBuilds(timing);
@@ -69,7 +69,8 @@ export function projectPptxAnimations(timing: OoxmlXmlElement) {
     // Resolve that actual duration before applying the schema's zero.
     const authoredDuration = attribute(node, 'dur') ?? (timed !== node ? attribute(behaviorTimeNode, 'dur') : undefined);
     const color = attribute(firstDescendant(firstChild(firstDescendant(node, 'animClr'), 'to'), 'srgbClr'), 'val');
-    const build = buildFor(attribute(target, 'spid')!, attribute(node, 'grpId'));
+    const shapeId = attribute(target, 'spid');
+    const build = shapeId ? buildFor(shapeId, attribute(node, 'grpId')) : undefined;
     const paragraphRange = firstDescendant(target, 'pRg');
     const motion = firstDescendant(node, 'animMotion');
     const angle = optionalInteger(attribute(motion,'rAng'));
@@ -98,18 +99,18 @@ export function projectPptxAnimations(timing: OoxmlXmlElement) {
       durationMs: duration(effectivePptxTimingValue('CT_TLCommonTimeNodeData', 'dur', authoredDuration)),
       repeatCount: repeated,
       repeatTimes: animationPercentage(repeated),
-      accelerate: animationPercentage(attribute(node, 'accel')!),
-      decelerate: animationPercentage(attribute(node, 'decel')!),
+      accelerate: animationPercentage(attribute(node, 'accel')),
+      decelerate: animationPercentage(attribute(node, 'decel')),
       ...bouncePercentage(node,'presetBounceEnd'),
-      ...bouncePercentage(bounceHost!,'bounceEnd'),
-      color: /^[0-9a-f]{6}$/iu.test(color ?? '') ? '#' + color!.toUpperCase() : undefined,
+      ...bouncePercentage(bounceHost,'bounceEnd'),
+      color: color && /^[0-9a-f]{6}$/iu.test(color) ? '#' + color.toUpperCase() : undefined,
       // A preset hint alone cannot supply a target fill. A native fade with
       // transition="none" still owns a click and an interval in the sequence.
       timingOnly: attribute(node, 'presetClass') === 'emph' && presetId === '1'
         && elementChildren(firstChild(node, 'childTnLst')).length === 1
         && filter?.name.namespaceUri === node.name.namespaceUri && attribute(filter, 'filter') === 'fade'
         && attribute(filter, 'transition') === 'none' && !firstDescendant(node, 'animClr')
-        && duration(authoredDuration)! > 0 ? true : undefined,
+        && (duration(authoredDuration) ?? 0) > 0 ? true : undefined,
       motionPath: attribute(motion, 'path'),
       motionOrigin: motion ? effectivePptxTimingValue('CT_TLAnimateMotionBehavior','origin',attribute(motion,'origin')) : undefined,
       motionAngle: angle === undefined ? undefined : angle / 60000,
@@ -148,12 +149,12 @@ function animationTrigger(nodeType: string | undefined) {
     clickEffect: 'onClick',
     withEffect: 'withPrevious',
     afterEffect: 'afterPrevious',
-  })[nodeType!] ?? 'onClick';
+  })[nodeType ?? ''] ?? 'onClick';
 }
 
 function animationPreset(presetClass: string | undefined, presetId: number) {
   if (presetClass==='path'&&presetId===1)return 'motion-path';
-  return pptxEffectById(presetClass!,presetId)?.key ?? `preset-${presetClass ?? 'unknown'}-${presetId}`;
+  return (presetClass ? pptxEffectById(presetClass,presetId)?.key : undefined) ?? `preset-${presetClass ?? 'unknown'}-${presetId}`;
 }
 
 

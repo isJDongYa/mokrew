@@ -433,18 +433,18 @@ function parseCommentV2Monikers(element: OoxmlXmlElement, slideTarget: SlideMoni
   const monikers = element.children.filter(node => node.kind === 'element');
   const [document, slide, comment, reply] = monikers;
   const label = isReply ? 'modern comment reply' : 'modern comment';
-  if (monikers.length !== (isReply ? 4 : 3)
-      || document!.name.namespaceUri !== OOXML_NAMESPACE.powerpoint2013Command || document!.name.localName !== 'docMk'
-      || slide!.name.namespaceUri !== OOXML_NAMESPACE.powerpoint2013Command || slide!.name.localName !== 'sldMk'
-      || comment!.name.namespaceUri !== COMMENT_V2_MONIKER || comment!.name.localName !== 'cmMK'
-      || isReply && (reply!.name.namespaceUri !== COMMENT_V2_MONIKER || reply!.name.localName !== 'cmRplyMk')
+  if (!document || !slide || !comment || monikers.length !== (isReply ? 4 : 3)
+      || document.name.namespaceUri !== OOXML_NAMESPACE.powerpoint2013Command || document.name.localName !== 'docMk'
+      || slide.name.namespaceUri !== OOXML_NAMESPACE.powerpoint2013Command || slide.name.localName !== 'sldMk'
+      || comment.name.namespaceUri !== COMMENT_V2_MONIKER || comment.name.localName !== 'cmMK'
+      || isReply && (!reply || reply.name.namespaceUri !== COMMENT_V2_MONIKER || reply.name.localName !== 'cmRplyMk')
       || monikers.some((node: OoxmlXmlElement) => node.children.some(child => child.kind === 'element'))) {
     throw new Error(`PPTX changes information ${label} moniker list is invalid`);
   }
-  const slideId = requiredUnsignedId(slide!, 'sldId', `${label} moniker slide id`);
+  const slideId = requiredUnsignedId(slide, 'sldId', `${label} moniker slide id`);
   const slideCreationId = optionalUnsignedNumber(slide, 'cId', `${label} moniker slide creation id`);
   assertParentMoniker(slideId, slideCreationId, slideTarget.slideId, slideTarget.creationId, `${label} moniker slide`);
-  const commentId = requiredCommentV2Id(comment!, 'modern comment');
+  const commentId = requiredCommentV2Id(comment, 'modern comment');
   if (isReply && commentId.toUpperCase() !== parentCommentId.toUpperCase()) {
     throw new Error('PPTX changes information reply moniker does not match its parent comment');
   }
@@ -452,7 +452,7 @@ function parseCommentV2Monikers(element: OoxmlXmlElement, slideTarget: SlideMoni
     slideId,
     slideCreationId,
     commentId,
-    ...(isReply ? { replyId: requiredCommentV2Id(reply!, label) } : {}),
+    ...(isReply && reply ? { replyId: requiredCommentV2Id(reply, label) } : {}),
   }));
 }
 
@@ -594,28 +594,32 @@ function parseDocumentMonikerList(element: OoxmlXmlElement) {
 }
 
 function parseSlideMonikerList(element: OoxmlXmlElement) {
-  const [, slide] = parseMonikerSequence(element, ['docMk', 'sldMk'], 'slide moniker list');
+  const parts = parseMonikerSequence(element, ['docMk', 'sldMk'], 'slide moniker list');
+  const slide = itemAt(parts, 1);
   return Object.freeze(compact({
-    slideId: requiredUnsignedId(slide!, 'sldId', 'slide moniker slide id'),
+    slideId: requiredUnsignedId(slide, 'sldId', 'slide moniker slide id'),
     creationId: optionalUnsignedNumber(slide, 'cId', 'slide moniker creation id'),
   }));
 }
 
 function parseMasterMonikerList(element: OoxmlXmlElement) {
-  const [, master] = parseMonikerSequence(element, ['docMk', 'sldMasterMk'], 'master moniker list');
+  const parts = parseMonikerSequence(element, ['docMk', 'sldMasterMk'], 'master moniker list');
+  const master = itemAt(parts, 1);
   return Object.freeze(compact({
-    masterId: requiredUnsignedId(master!, 'sldId', 'master moniker master id'),
+    masterId: requiredUnsignedId(master, 'sldId', 'master moniker master id'),
     creationId: optionalUnsignedNumber(master, 'cId', 'master moniker creation id'),
   }));
 }
 
 function parseSlideLayoutMonikerList(element: OoxmlXmlElement, masterTarget: MasterMonikerTarget) {
-  const [, master, slideLayout] = parseMonikerSequence(
+  const parts = parseMonikerSequence(
     element,
     ['docMk', 'sldMasterMk', 'sldLayoutMk'],
     'slide layout moniker list',
   );
-  const masterId = requiredUnsignedId(master!, 'sldId', 'slide layout moniker master id');
+  const master = itemAt(parts, 1);
+  const slideLayout = itemAt(parts, 2);
+  const masterId = requiredUnsignedId(master, 'sldId', 'slide layout moniker master id');
   const masterCreationId = optionalUnsignedNumber(master, 'cId', 'slide layout moniker master creation id');
   assertParentMoniker(
     masterId,
@@ -627,29 +631,32 @@ function parseSlideLayoutMonikerList(element: OoxmlXmlElement, masterTarget: Mas
   return Object.freeze(compact({
     masterId,
     masterCreationId,
-    slideLayoutId: requiredUnsignedId(slideLayout!, 'sldId', 'slide layout moniker slide layout id'),
+    slideLayoutId: requiredUnsignedId(slideLayout, 'sldId', 'slide layout moniker slide layout id'),
     creationId: optionalUnsignedNumber(slideLayout, 'cId', 'slide layout moniker creation id'),
   }));
 }
 
 function parseCommentAuthorMonikerList(element: OoxmlXmlElement) {
-  const [, author] = parseMonikerSequence(element, ['docMk', 'cmAuthorMk'], 'comment author moniker list');
+  const parts = parseMonikerSequence(element, ['docMk', 'cmAuthorMk'], 'comment author moniker list');
+  const author = itemAt(parts, 1);
   return Object.freeze({
-    authorId: requiredUnsignedNumber(author!, 'id', 'comment author moniker author id'),
+    authorId: requiredUnsignedNumber(author, 'id', 'comment author moniker author id'),
   });
 }
 
 function parseCommentMonikerList(element: OoxmlXmlElement) {
-  const [, slide, comment] = parseMonikerSequence(
+  const parts = parseMonikerSequence(
     element,
     ['docMk', 'sldMk', 'cmMk'],
     'comment moniker list',
   );
+  const slide = itemAt(parts, 1);
+  const comment = itemAt(parts, 2);
   return Object.freeze(compact({
-    slideId: requiredUnsignedId(slide!, 'sldId', 'comment moniker slide id'),
+    slideId: requiredUnsignedId(slide, 'sldId', 'comment moniker slide id'),
     slideCreationId: optionalUnsignedNumber(slide, 'cId', 'comment moniker slide creation id'),
-    authorId: requiredUnsignedNumber(comment!, 'authorId', 'comment moniker author id'),
-    index: requiredUnsignedNumber(comment!, 'idx', 'comment moniker index'),
+    authorId: requiredUnsignedNumber(comment, 'authorId', 'comment moniker author id'),
+    index: requiredUnsignedNumber(comment, 'idx', 'comment moniker index'),
   }));
 }
 
@@ -852,7 +859,7 @@ function isXsdDateTime(value: string) {
   const match = /^(-?)(\d{4,})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|([+-])(\d{2}):(\d{2}))?$/u.exec(value);
   if (!match) return false;
   const [, , yearDigits, monthText, dayText, hourText, minuteText, secondText, fraction, zone, , zoneHourText, zoneMinuteText] = match;
-  if (/^0+$/u.test(yearDigits!)) return false;
+  if (!yearDigits || /^0+$/u.test(yearDigits)) return false;
   const month = Number(monthText);
   const day = Number(dayText);
   const hour = Number(hourText);
@@ -869,12 +876,12 @@ function isXsdDateTime(value: string) {
   return true;
 }
 
-function daysInMonth(yearDigits: string | undefined, month: number) {
+function daysInMonth(yearDigits: string, month: number) {
   if (month === 2) return isLeapYear(yearDigits) ? 29 : 28;
   return [4, 6, 9, 11].includes(month) ? 30 : 31;
 }
 
-function isLeapYear(yearDigits: string | undefined) {
-  const year = BigInt(yearDigits!);
+function isLeapYear(yearDigits: string) {
+  const year = BigInt(yearDigits);
   return year % 4n === 0n && (year % 100n !== 0n || year % 400n === 0n);
 }

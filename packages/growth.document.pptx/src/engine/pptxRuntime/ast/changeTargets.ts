@@ -124,13 +124,13 @@ export function inspectPptxChangeTargets(ast: Snapshot, request: { section?: str
     return index;
   }
   function drawing(key: string, item: Change, parent: Match, owner?: Owner) {
-    const kind = item.kind!;
-    const target = item.target!;
+    const kind = item.kind ?? 'object';
+    const target = item.target ?? {};
     if (!owner || parent.status !== 'matched') return emit(key, kind, item, parent);
     const creation = target.slideCreationId ?? target.slideLayoutCreationId ?? target.masterCreationId;
     const checked = checkCreation(creation,owner.creationId);
     if (checked !== 'matched') return emit(key, kind, item, { ...parent, status: checked });
-    const found = drawingIndex(owner).get(target.objectId!) ?? [];
+    const found = target.objectId ? drawingIndex(owner).get(target.objectId) ?? [] : [];
     if (found.length !== 1) return emit(key, kind, item, { ...parent, status:status(found.length) });
     const {shape, path} = itemAt(found, 0);
     const ids = creationIds.get(owner.partPath + '#' + shape.id) ?? (shape.drawingCreationId ? [shape.drawingCreationId] : []);
@@ -153,7 +153,7 @@ export function inspectPptxChangeTargets(ast: Snapshot, request: { section?: str
     });
     function comments(items: readonly Change[] | undefined, kind: string, list: readonly Comment[] = [], anchor = key, base = match) {
       items?.forEach((change,i)=>{
-        const target = change.target!;
+        const target = change.target ?? {};
         const address = anchor+'/'+kind+'/'+i;
         const candidates = list.filter(node=>kind==='comment' ?
           Number(node.authorId)===target.authorId && Number(node.id)===target.index : same(node.id,target.replyId ?? target.commentId));

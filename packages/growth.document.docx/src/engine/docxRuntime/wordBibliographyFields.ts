@@ -43,9 +43,9 @@ export function bibliographyInstruction(tags?: string[]): string {
 function citationReferences(instruction: string): CitationReference[] | undefined {
   const field = parseWordFieldInstruction(instruction, citationValueSwitches);
   if (field?.command !== 'CITATION' || field.args.length !== 1 || !field.args[0]) return undefined;
-  const refs: CitationReference[] = [{ tag: field.args[0], switches: new Map() }];
+  const refs: CitationReference[] = [{ tag: field.args[0], switches: new Map<string, string | true>() }];
   for (const { key, value } of field.orderedSwitches) {
-    if (key === 'm' && typeof value === 'string' && value) refs.push({ tag: value, switches: new Map() });
+    if (key === 'm' && typeof value === 'string' && value) refs.push({ tag: value, switches: new Map<string, string | true>() });
     else if (key !== 'm' && (citationValueSwitches.includes(key) || citationBooleanSwitches.has(key))) itemAt(refs, refs.length - 1).switches.set(key, value);
     else if (key !== wordResultFormatSwitch) return undefined;
   }

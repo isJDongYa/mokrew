@@ -37,11 +37,11 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
   }
   if (drawing.type === 'chart' && command.kind === 'presentation.repairChartAxisIds') {
     const mapping = chartAxisIdRepair(drawing);
-    if (!mapping) return;
+    if (!mapping || !drawing.axes) return;
     const replacements = new Map(mapping.map(({from, to}) => [from, to]));
     const replace = (id: string) => replacements.get(id) ?? id;
-    const axes = Object.freeze(drawing.axes!.map(axis => Object.freeze({ ...axis,
-      id: replace(axis.id), crossAxisId: replace(axis.crossAxisId!) })));
+    const axes = Object.freeze(drawing.axes.map(axis => Object.freeze({ ...axis,
+      id: replace(axis.id), crossAxisId: axis.crossAxisId && replace(axis.crossAxisId) })));
     const remap = (ids: readonly string[]) => Object.freeze(ids.map(replace));
     const appearance = drawing.chartAppearance;
     const targets = appearance?.axisTitleTargets;
@@ -67,7 +67,7 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
     const id = command.axisId ?? appearance?.axisTitleTargets?.[axis]?.id;
     const matches = drawing.axes?.filter(item => item.id === id);
     const found = matches?.length === 1 && matches[0];
-    const linked = drawing.plots?.some(plot => plot.axisIds.includes(id!)) ?? drawing.plotAxisIds?.includes(id!);
+    const linked = id && (drawing.plots?.some(plot => plot.axisIds.includes(id)) ?? drawing.plotAxisIds?.includes(id));
     if (!id || !found || linked === false || !['category','value'].includes(axis)
         || (axis === 'value' ? found.type !== 'value' : !['category','date'].includes(found.type))) {
       throw new Error('PPTX chart axis was not found');
@@ -78,7 +78,7 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
     if (display && found.titleEditable === false) throw new Error('PPTX chart title or label has complex or linked text');
     const { title, titleEditable, ...other } = found;
     const changed = Object.freeze(display ? { ...other, title:display, titleEditable:true } : other);
-    const axes = Object.freeze(drawing.axes!.map(item => item === found ? changed : item));
+    const axes = Object.freeze((drawing.axes ?? []).map(item => item === found ? changed : item));
     const update = appearance?.axisTitleTargets?.[axis]?.id === id ? Object.freeze({
       ...appearance,
       axisTitles: Object.freeze({ ...appearance.axisTitles, [axis]:display }),
@@ -399,7 +399,7 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
       if (bound && labels && (overrideDefault || disableRange)) {
         const updated = Object.freeze({ ...previousData, index:pointIndex,
           ...(overrideDefault ? {forSave:false} : {}), ...(disableRange ? {showRange:false} : {}) });
-        const points = Object.freeze(previousData ? labels.points!.map(entry => entry === previousData ? updated : entry)
+        const points = Object.freeze(previousData && labels.points ? labels.points.map(entry => entry === previousData ? updated : entry)
           : [...labels.points ?? [], updated]);
         const changed = Object.freeze({ ...bound, labelExtensions:Object.freeze({...labels, points}) });
         return finish({ ...target, kind: 'chartPointLabel', seriesIndex: command.seriesIndex, pointIndex, text, position,
@@ -527,7 +527,7 @@ function editValueScale(drawing: ChartDrawing, command: Extract<PptxChartAppeara
   const logScaleAllowed = canUsePptxLogScale(series,scale);
   if (base !== null && !logScaleAllowed) throw new Error('PPTX logarithmic scale requires positive values and bounds');
   if (axis.logBase === logBase && properties.every(key=>nextAxis[key]===axis[key])) return undefined;
-  const axes = Object.freeze(drawing.axes!.map(item=>item===axis ? Object.freeze(nextAxis) : item));
+  const axes = Object.freeze((drawing.axes ?? []).map(item=>item===axis ? Object.freeze(nextAxis) : item));
   return {
     drawing:Object.freeze({ ...drawing,axes,...(appearance?.valueAxisId === axisId
       ? { chartAppearance:Object.freeze({ ...appearance,scale,logScaleAllowed }) } : {}) }),

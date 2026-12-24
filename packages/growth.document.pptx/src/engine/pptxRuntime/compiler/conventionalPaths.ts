@@ -30,7 +30,8 @@ export function useConventionalPaths(entries: Map<string, Uint8Array>, plan: rea
     const override = names.get('/' + from.toLowerCase());
     if (override) {
       overrides[override] = null;
-      overrides[to] = current[override]!;
+      const type = current[override];
+      if (type !== undefined) overrides[to] = type;
     }
   }
   if (Object.keys(overrides).length) updateOoxmlContentTypes(entries, {overrides});

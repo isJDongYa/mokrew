@@ -54,7 +54,7 @@ export function readPptxTransitionalChartProperties(entries: Entries, pkg: Packa
   const view3D = child(chart, 'view3D');
   const plot = child(chart, 'plotArea');
   const branches = [view3D, plot, child(chart, 'floor'), child(chart, 'sideWall'), child(chart, 'backWall')];
-  const values = branches.filter(Boolean).flatMap(branch => walk(branch!)).flatMap(({ element, path }) => {
+  const values = branches.flatMap(branch => branch ? walk(branch) : []).flatMap(({ element, path }) => {
     const bounds = relativeTypes.get(element.name.localName);
     const source = attribute(element, 'val');
     if (!bounds || source === undefined) return [];

@@ -35,11 +35,11 @@ const extensions = new Set(['media', 'chartEx', 'chartStyle', 'chartColorStyle',
 function classify(uri: string) {
   const office = /^http:\/\/(?:schemas\.openxmlformats\.org\/officeDocument\/2006|purl\.oclc\.org\/ooxml\/officeDocument)\/relationships\/(.+)$/u.exec(uri);
   if (uri === 'http://purl.oclc.org/ooxml/officeDocument/relationships/metadata/thumbnail') return 'metadata/thumbnail';
-  if (office && standard.has(office[1]!)) return office[1]!;
+  if (office?.[1] && standard.has(office[1])) return office[1];
   const pack = /^http:\/\/schemas\.openxmlformats\.org\/package\/2006\/relationships\/(.+)$/u.exec(uri);
-  if (pack && opc.has(pack[1]!)) return pack[1]!;
+  if (pack?.[1] && opc.has(pack[1])) return pack[1];
   const extension = /^http:\/\/schemas\.microsoft\.com\/office\/\d{4}(?:\/\d{2})?\/relationships\/(.+)$/u.exec(uri);
-  return extension && extensions.has(extension[1]!) ? extension[1]! : 'unknown';
+  return extension?.[1] && extensions.has(extension[1]) ? extension[1] : 'unknown';
 }
 
 // Cache only immutable parser results. Import and clipboard projections can
@@ -51,7 +51,7 @@ export function pptxOwnerRelationships(model: Pick<Source, 'relationshipSets'>, 
   if (!Object.isFrozen(sets)) return sets.find(set => set.sourcePart === owner)?.relationships ?? none;
   let lookup = owners.get(sets);
   if (!lookup) {
-    lookup = new Map();
+    lookup = new Map<string, SetRecord>();
     for (const set of sets) if (!lookup.has(set.sourcePart)) lookup.set(set.sourcePart, set);
     owners.set(sets, lookup);
   }
@@ -107,7 +107,7 @@ function indexSource(source: Source) {
       signal?.throwIfAborted();
       for (const edge of outgoing.get(owner) ?? []) {
         edges.push(edge);
-        if (edge.status === 'internal') visited.add(edge.destination!);
+        if (edge.status === 'internal' && edge.destination !== undefined) visited.add(edge.destination);
       }
     }
     visited.delete('');

@@ -110,14 +110,14 @@ function shapeTransformBounds(shape: OoxmlXmlElement) {
 
 export function applyGroupTransformToChild(group: OoxmlXmlElement, child: OoxmlXmlElement) {
     const groupTransform = firstDescendant(firstChild(group, 'grpSpPr'), 'xfrm');
-    const childTransform = firstDescendant(child, 'xfrm')!;
+    const childTransform = firstDescendant(child, 'xfrm');
     const groupOffset = firstChild(groupTransform, 'off');
     const groupExtent = firstChild(groupTransform, 'ext');
     const childOffsetOrigin = firstChild(groupTransform, 'chOff');
     const childExtentOrigin = firstChild(groupTransform, 'chExt');
-    const childOffset = firstChild(childTransform, 'off')!;
-    const childExtent = firstChild(childTransform, 'ext')!;
-    if (![groupTransform, childTransform, groupOffset, groupExtent, childOffsetOrigin, childExtentOrigin, childOffset, childExtent].every(Boolean)) {
+    const childOffset = firstChild(childTransform, 'off');
+    const childExtent = firstChild(childTransform, 'ext');
+    if (!groupTransform || !childTransform || !groupOffset || !groupExtent || !childOffsetOrigin || !childExtentOrigin || !childOffset || !childExtent) {
         throw new Error('PPTX group and child transforms must contain off/ext/chOff/chExt for ungrouping');
     }
     const gx = Number(attribute(groupOffset, 'x')); const gy = Number(attribute(groupOffset, 'y'));
@@ -206,7 +206,7 @@ function isElement(node: OoxmlXmlNode, localName: string) {
 }
 
 function booleanAttribute(node: OoxmlXmlElement | undefined, name: string): boolean | undefined {
-    return ['1', 'true'].includes(attribute(node, name)!);
+    return ['1', 'true'].includes(attribute(node, name) ?? '');
 }
 
 function validatedId(value: unknown, name: string) {

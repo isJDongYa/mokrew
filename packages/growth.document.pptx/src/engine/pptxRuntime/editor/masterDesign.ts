@@ -241,7 +241,8 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
         if (command.vertical !== undefined && (typeof command.vertical !== 'boolean' || !['obj','body'].includes(type))) {
           throw new TypeError('Vertical placeholders require a content or text slot');
         }
-        elements = Object.freeze([...layout.elements, newPlaceholder(shapeId, index, type, bounds!, command.vertical)]);
+        if (!bounds) throw new Error('PPTX placeholder bounds are required');
+        elements = Object.freeze([...layout.elements, newPlaceholder(shapeId, index, type, bounds, command.vertical)]);
         masterDesignIdentities = Object.freeze({ ...masterDesignIdentities, [layout.partPath]: Object.freeze({
           shapeIds: Object.freeze([...new Set([...(reserved?.shapeIds ?? []), String(shapeId)])]),
           indices: Object.freeze([...new Set([...(reserved?.indices ?? []), index])]),

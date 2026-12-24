@@ -41,7 +41,7 @@ export function splitSharedDiagramMarkup(ast:Snapshot, page:Slide, shape:Diagram
   if (!copies.size) return markup;
   const occupied = new Set(ast.source.parts.map(item=>item.partPath.toLowerCase()));
   for (const slide of ast.presentation.slides) for (const item of collect(slide.elements)) {
-    for (const part of Object.values(item.diagramMarkup!)) occupied.add(part.partPath.toLowerCase());
+    for (const part of Object.values(item.diagramMarkup ?? {})) occupied.add(part.partPath.toLowerCase());
   }
   const paths = Object.fromEntries(Object.entries(markup).map(([key,part])=>[key,part.partPath] as const));
   const entries = {has:(file:string)=>occupied.has(file.toLowerCase()) || occupied.has(relationshipPart(file).toLowerCase())};
@@ -56,9 +56,9 @@ export function splitSharedDiagramMarkup(ast:Snapshot, page:Slide, shape:Diagram
 
 export function diagramEditParts(page:Slide, shape:Diagram, before?:Diagram): string[] {
   const result = new Set<string>();
-  const parts = shape.diagramMarkup!;
+  const parts = shape.diagramMarkup;
   for (const key of pptxDiagramSlots) {
-    const part = parts[key];
+    const part = parts?.[key];
     if (!part) continue;
     const prior = before?.diagramMarkup?.[key];
     if (part.partPath !== prior?.partPath) {

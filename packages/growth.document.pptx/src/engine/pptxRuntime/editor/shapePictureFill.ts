@@ -64,10 +64,11 @@ export function editPptxShapePictureFill<T extends Snapshot>(ast: T, command: Co
     const direct = findShape(slide.directElements ?? slide.elements, shape.id)?.fill;
     if (!previous || direct?.kind !== 'image') throw new Error('PPTX object has no picture fill to update');
   }
-  const { fill, asset } = updating ? {fill:previous!,asset:undefined} : stagePptxPictureFill(ast, slide, previous, input, {
+  const { fill, asset } = updating ? {fill:previous,asset:undefined} : stagePptxPictureFill(ast, slide, previous, input, {
     placement:normalizePictureFillPlacement(input), partStem: 'mokrew-fill-' + slide.id + '-' + shape.id,
     relationshipStem: 'rIdMokrewPictureFill' + shape.id,
   });
+  if (!fill) throw new Error('PPTX object has no picture fill to update');
   const nextFill = editPictureFillProperties(fill,input);
   if (isDeepStrictEqual(previous, nextFill)) return undefined;
 

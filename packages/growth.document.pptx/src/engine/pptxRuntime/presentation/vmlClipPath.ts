@@ -41,12 +41,12 @@ export function readVmlClipPaths(value: string, space: Space): string[] | undefi
     }
   };
   for (const token of tokens) {
-    const cmd = token[1]!.toLowerCase();
-    const group = token[2]!.trim();
+    const cmd = itemAt(token, 1).toLowerCase();
+    const group = itemAt(token, 2).trim();
     const literals = group ? group.split(',').flatMap(slot => slot.trim() ? slot.trim().split(/\s+/u) : ['0']) : [];
     if (literals.some(item => !numeric.test(item) || Math.abs(Number(item)) > 2_147_483_647)) return;
     const values = literals.map(Number);
-    const count = parameterCount[cmd]!;
+    const count = parameterCount[cmd];
     if (!count) {
       if (values.length) return;
       if (cmd === 'x' && path.length) { path.push('Z'); cursor = origin; }
@@ -59,7 +59,7 @@ export function readVmlClipPaths(value: string, space: Space): string[] | undefi
       const points: Point[] = [];
       for (let i = 0; i < values.length; i += 2) points.push(point(itemAt(values, i), itemAt(values, i + 1)));
       if (points.length < 2) return;
-      if (!path.length) go('M', points.at(-1)!);
+      if (!path.length) go('M', itemAt(points, points.length - 1));
       for (let i = 0; i < points.length - 1; i++) {
         const a = itemAt(points, i), b = itemAt(points, i + 1);
         cursor = i === points.length - 2 ? b : point((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);

@@ -92,10 +92,11 @@ function changeTrackMarkup(table: OoxmlXmlElement, grid: OoxmlXmlElement | undef
 }
 
 function insertAt(container: OoxmlXmlElement | undefined, siblings: OoxmlXmlElement[], position: number, node: OoxmlXmlElement | undefined) {
+  if (!container || !node) throw new Error('PPTX table insertion has no target row or track');
   const insertion = position === siblings.length
-    ? container!.children.indexOf(itemAt(siblings, position - 1)) + 1
-    : container!.children.indexOf(itemAt(siblings, position));
-  container!.children.splice(insertion, 0, node!);
+    ? container.children.indexOf(itemAt(siblings, position - 1)) + 1
+    : container.children.indexOf(itemAt(siblings, position));
+  container.children.splice(insertion, 0, node);
 }
 
 function writeSize(node: OoxmlXmlElement, name: string, value: number) {
@@ -103,13 +104,14 @@ function writeSize(node: OoxmlXmlElement, name: string, value: number) {
 }
 
 function writeMerge(markup: OoxmlXmlElement | undefined, cell: PresentationCell) {
+  if (!markup) throw new Error('Missing PPTX table cell at row ' + cell.row + ', column ' + cell.column);
   for (const [name, value] of [['rowSpan', cell.rowSpan ?? 1], ['gridSpan', cell.columnSpan ?? 1]] as const) {
     if (Number(attribute(markup, name) ?? 1) !== value) {
-      setOoxmlAttribute(markup!, ooxmlName('', name, ''), value > 1 ? String(value) : undefined);
+      setOoxmlAttribute(markup, ooxmlName('', name, ''), value > 1 ? String(value) : undefined);
     }
   }
   for (const [name, merged] of [['hMerge', cell.horizontalMerge === true], ['vMerge', cell.verticalMerge === true]] as const) {
-    const current = ['1', 'true'].includes(attribute(markup, name)!);
-    if (current !== merged) setOoxmlAttribute(markup!, ooxmlName('', name, ''), merged ? '1' : undefined);
+    const current = ['1', 'true'].includes(attribute(markup, name) ?? '');
+    if (current !== merged) setOoxmlAttribute(markup, ooxmlName('', name, ''), merged ? '1' : undefined);
   }
 }

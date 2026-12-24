@@ -108,7 +108,7 @@ function split(presentation: Deck, options: EditPlanOptions, trial: Trial) {
   const { policy, conflicts: blockers } = continuationPolicy(slide, table);
   if (blockers.length) return { policy, conflicts: blockers, commands: [] };
   const heights = [0];
-  for (const row of table.rows) heights.push(heights.at(-1)! + row.height);
+  for (const row of table.rows) heights.push(itemAt(heights, heights.length - 1) + row.height);
   const height = (start: number, end: number) => itemAt(heights, headerRows) + itemAt(heights, end) - itemAt(heights, start);
 
   const spans: { start: number; end: number; cellId: string }[] = [];

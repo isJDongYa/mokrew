@@ -37,16 +37,18 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
   const { prefix, namespaceUri } = chartSpace.name;
   const chartElement = (local: string, children: OoxmlXmlNode[] = []) => ooxmlElement(ooxmlName(prefix, local, namespaceUri), [], children);
   const upsert = (owner: OoxmlXmlElement | undefined, local: string | undefined, value: unknown, order: string[]) => {
+    if (!owner || !local) throw new Error('PPTX chart setting target is missing');
     const found = firstChild(owner, local);
-    const element = found ?? chartElement(local!);
+    const element = found ?? chartElement(local);
     setOoxmlAttribute(element, ooxmlName('', 'val', ''), String(value));
-    if (!found) insertBeforeNamedChildren(owner!, element, order.slice(order.indexOf(local!) + 1));
+    if (!found) insertBeforeNamedChildren(owner, element, order.slice(order.indexOf(local) + 1));
   };
   const ensure = (owner: OoxmlXmlElement | undefined, local: string, before: string[]) => {
+    if (!owner) throw new Error('PPTX chart setting target is missing');
     const current = firstChild(owner, local);
     if (current) return current;
     const node = chartElement(local);
-    insertBeforeNamedChildren(owner!, node, before);
+    insertBeforeNamedChildren(owner, node, before);
     return node;
   };
   const selectedAxis = (id: string, role: 'value' | 'category' = 'value') => {
@@ -57,7 +59,7 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
   const selectedSeries = (id: number) => {
     const matches = pptxChartSeriesNodes(plot).filter((node, position) =>
       Number(attribute(firstChild(node, 'idx'), 'val') ?? position) === id);
-    if (matches.length !== 1) throw new Error('PPTX chart series changed before writeback');
+    if (!matches[0] || matches.length !== 1) throw new Error('PPTX chart series changed before writeback');
     return matches[0];
   };
   const chartText = (owner: OoxmlXmlElement, text: string, before: string[]) => {
@@ -109,9 +111,9 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
           if (node.name.namespaceUri !== namespaceUri || !(node.name.localName === 'axId'
             || axis && node.name.localName === 'crossAx')) continue;
           const before = attribute(node, 'val');
-          if (!replacements.has(before!)) continue;
-          setOoxmlAttribute(node, ooxmlName('', 'val', ''), replacements.get(before!));
-          remaining.delete(before!);
+          if (!before || !replacements.has(before)) continue;
+          setOoxmlAttribute(node, ooxmlName('', 'val', ''), replacements.get(before));
+          remaining.delete(before);
         }
       }
       if (remaining.size) throw new Error('PPTX chart axis repair target has changed');
@@ -119,7 +121,7 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
     }
     case 'chartPlotType': {
       const current = editablePptxPlotType(plotArea);
-      if (!current || pptxFilteredSeriesIndices(plot).length) throw new Error('This PPTX chart cannot be safely converted between column and line');
+      if (!plotArea || !plot || !current || pptxFilteredSeriesIndices(plot).length) throw new Error('This PPTX chart cannot be safely converted between column and line');
       const target = edit.chartType;
       const bar = ['bar','horizontal','combo'].includes(target);
       const xy = target === 'bubble' || target === 'scatter';
@@ -144,8 +146,13 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
         }
         if (!xy || index > 0 && target === 'bubble') continue;
         const x = firstChild(series,'cat'), y = firstChild(series,'val');
-        const replacement = [chartElement('xVal',x!.children),chartElement('yVal',y!.children)];
-        if (target === 'bubble') replacement.push(chartElement('bubbleSize',firstChild(nodes[1],'val')!.children));
+        if (!x || !y) throw new Error('PPTX chart series is missing its categories or values');
+        const replacement = [chartElement('xVal',x.children),chartElement('yVal',y.children)];
+        if (target === 'bubble') {
+          const size = firstChild(nodes[1], 'val');
+          if (!size) throw new Error('PPTX bubble chart requires a second value series');
+          replacement.push(chartElement('bubbleSize', size.children));
+        }
         removeNode(series,x);
         removeNode(series,y);
         for (const item of replacement) insertBeforeNamedChildren(series,item,['extLst']);
@@ -163,9 +170,10 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
         // or calendar units. Preserve the author's common axis properties.
         const incompatible = new Set(['auto','lblAlgn','lblOffset','tickLblSkip','tickMarkSkip','noMultiLvlLbl',
           'baseTimeUnit','majorTimeUnit','minorTimeUnit']);
-        const horizontal = ooxmlElement(ooxmlName(prefix,'valAx',namespaceUri),[...axes.category!.attributes],
+        if (!axes.category) throw new Error('PPTX chart has no category axis');
+        const horizontal = ooxmlElement(ooxmlName(prefix,'valAx',namespaceUri),[...axes.category.attributes],
           elementChildren(axes.category).filter(node => !incompatible.has(node.name.localName)));
-        plotArea!.children.splice(plotArea!.children.indexOf(axes.category!),1,horizontal);
+        plotArea.children.splice(plotArea.children.indexOf(axes.category),1,horizontal);
       }
       for (const child of elementChildren(plot)) {
         const name = child.name.localName;
@@ -176,11 +184,11 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
         if (target === 'stock' && child === axisIds[0]) children.push(chartElement('hiLowLines'));
         children.push(child);
       }
-      const replacement = [ooxmlElement(ooxmlName(plot!.name.prefix,kind,plot!.name.namespaceUri),[...plot!.attributes],children)];
+      const replacement = [ooxmlElement(ooxmlName(plot.name.prefix,kind,plot.name.namespaceUri),[...plot.attributes],children)];
       if (target === 'combo') replacement.push(chartElement('lineChart',[
         val('grouping','standard'),...nodes.slice(1),...axisIds.map(axis => cloneOoxmlNode(axis)),
       ]));
-      plotArea!.children.splice(plotArea!.children.indexOf(plot!),1,...replacement);
+      plotArea.children.splice(plotArea.children.indexOf(plot),1,...replacement);
       break;
     }
     case 'chartLayout': {
@@ -305,17 +313,18 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
     case 'chartElementFill': {
       const area = 'area' in edit ? edit.area : undefined;
       const series = 'seriesIndex' in edit ? selectedSeries(edit.seriesIndex) : area === 'area' ? chartSpace : plotArea;
+      if (!series) throw new Error('PPTX chart color target is missing');
       const pointIndex = 'pointIndex' in edit ? edit.pointIndex : undefined;
       const point = pointIndex !== undefined;
       const after = ['dLbls', 'trendline', 'errBars', 'cat', 'val', 'shape', 'smooth', 'extLst'];
-      let owner = series;
+      let owner: OoxmlXmlElement | undefined = series;
       if (point) {
         owner = elementChildren(series, 'dPt').find(item => Number(attribute(firstChild(item, 'idx'), 'val')) === pointIndex);
         if (!owner) {
           if (!edit.color && !edit.scheme) break;
           owner = chartElement('dPt');
           upsert(owner, 'idx', pointIndex, ['idx']);
-          insertBeforeNamedChildren(series!, owner, after);
+          insertBeforeNamedChildren(series, owner, after);
         }
       }
       const props = ensure(owner, 'spPr', area==='area'?['txPr','externalData','printSettings','userShapes','extLst']
@@ -323,16 +332,17 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
       for (const child of elementChildren(props)) {
         if (['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill'].includes(child.name.localName)) removeNode(props, child);
       }
-      if (edit.color || edit.scheme) {
+      const colorValue = edit.scheme ?? edit.color?.slice(1);
+      if (colorValue) {
         const ns = context.inspection.profile.drawingml;
         const color = ooxmlElement(ooxmlName('a', edit.scheme ? 'schemeClr' : 'srgbClr', ns),
-          [{ name: ooxmlName('', 'val', ''), value: edit.scheme ?? edit.color!.slice(1) }]);
+          [{ name: ooxmlName('', 'val', ''), value: colorValue }]);
         const fill = ooxmlElement(ooxmlName('a', 'solidFill', ns), [], [color]);
         setOoxmlAttribute(fill, ooxmlName('xmlns', 'a', 'http://www.w3.org/2000/xmlns/'), ns);
         insertBeforeNamedChildren(props, fill, ['ln', 'effectLst', 'effectDag', 'scene3d', 'sp3d', 'extLst']);
       } else {
         if (!elementChildren(props).length && !props.attributes.length) removeNode(owner, props);
-        if (point && !owner!.attributes.length && elementChildren(owner).every(item => item.name.localName === 'idx')) removeNode(series, owner);
+        if (point && !owner.attributes.length && elementChildren(owner).every(item => item.name.localName === 'idx')) removeNode(series, owner);
       }
       break;
     }
@@ -436,7 +446,7 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
       break;
     }
     case 'chartSeriesMarker': {
-      if (plot!.name.localName !== 'lineChart') throw new Error('PPTX marker editing requires a line series');
+      if (plot?.name.localName !== 'lineChart') throw new Error('PPTX marker editing requires a line series');
       const series = selectedSeries(edit.seriesIndex);
       let owner = series;
       if (edit.pointIndex !== undefined) {
@@ -446,14 +456,14 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
         owner = matches[0] ?? chartElement('dPt');
         if (!matches.length) {
           upsert(owner, 'idx', edit.pointIndex, ['idx']);
-          insertBeforeNamedChildren(series!, owner, ['dLbls', ...SERIES_LABEL_BEFORE]);
+          insertBeforeNamedChildren(series, owner, ['dLbls', ...SERIES_LABEL_BEFORE]);
         }
       }
       const current = firstChild(owner, 'marker');
       const marker = current ?? chartElement('marker');
       upsert(marker, 'symbol', edit.marker.symbol, MARKER_ORDER);
       upsert(marker, 'size', edit.marker.size, MARKER_ORDER);
-      if (!current) insertBeforeNamedChildren(owner!, marker, owner !== series
+      if (!current) insertBeforeNamedChildren(owner, marker, owner !== series
         ? ['bubble3D', 'explosion', 'spPr', 'pictureOptions', 'extLst'] : ['dPt', 'dLbls', 'trendline', 'errBars', 'cat', 'val', 'smooth', 'extLst']);
       break;
     }
@@ -529,7 +539,8 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
       for (const field of PPTX_CHART_DATA_TABLE_FLAGS) {
         if (edit.flags[field] !== undefined) upsert(table, TABLE_FLAGS[field], edit.flags[field] ? '1' : '0', TABLE_ORDER);
       }
-      if (!current) insertBeforeNamedChildren(plotArea!, table, ['spPr', 'extLst']);
+      if (!plotArea) throw new Error('PPTX chart has no plot area');
+      if (!current) insertBeforeNamedChildren(plotArea, table, ['spPr', 'extLst']);
       break;
     }
   }

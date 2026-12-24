@@ -17,7 +17,7 @@ export function pptxPartTypefaces(document: ReturnType<typeof parseOoxmlXml>): r
 
 export function capturePptxTypefaces(entries: ReadonlyMap<string, Uint8Array>,
   parts: readonly { readonly partPath: string; readonly contentType?: string }[],
-  known: ReadonlyMap<string, readonly string[]> = new Map()) {
+  known: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>()) {
   const families = new Set<string>();
   const byPart: Record<string,readonly string[]> = {};
   for (const { partPath, contentType } of parts) {

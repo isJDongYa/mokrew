@@ -384,7 +384,7 @@ export function parseWordDiagramContent(pkg: OfficePackage, input: {
     const dataRoot = readWordDrawingPartRoot(pkg as Parameters<typeof readWordDrawingPartRoot>[0], input.data);
     if (!dataRoot)
         return undefined;
-    const cache = readWordDiagramCache(pkg as Parameters<typeof readWordDiagramCache>[0], input.data, dataRoot, input.relationships ?? new Map(), input.size, input.palette);
+    const cache = readWordDiagramCache(pkg as Parameters<typeof readWordDiagramCache>[0], input.data, dataRoot, input.relationships ?? new Map<string, import('./wordDiagramDrawing.js').Relation>(), input.size, input.palette);
     const listItems=(list: string,child: string)=>childElements(firstChild(dataRoot as OoxmlXmlParent,list),child).filter(n=>n.name.namespaceUri===dataRoot.name.namespaceUri);
     const nodes = listItems('ptLst','pt').map(parseDiagramNode);
     const connections = listItems('cxnLst','cxn').map(parseDiagramConnection);

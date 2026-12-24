@@ -19,7 +19,7 @@ export function clip(subject: Point[], mask: Point[]) {
     const a = itemAt(mask, i), b = itemAt(mask, (i + 1) % mask.length);
     const input = result;
     result = [];
-    let previous = input.at(-1)!;
+    let previous = itemAt(input, input.length - 1);
     let distance = winding * cross(a, b, previous);
     for (const point of input) {
       const next = winding * cross(a, b, point);

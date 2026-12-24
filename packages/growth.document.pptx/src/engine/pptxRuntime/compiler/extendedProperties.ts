@@ -22,7 +22,8 @@ export function writePptxExtendedProperties(entries: Map<string, Uint8Array>, as
   const { conformance, package: pkg } = ast.presentation;
   const uri = extendedNamespaces[conformance];
   const variant = uri.slice(0, uri.lastIndexOf('/') + 1) + 'docPropsVTypes';
-  const path = pkg.propertyParts.extended!;
+  const path = pkg.propertyParts.extended;
+  if (!path) throw new Error('Missing PPTX extended properties part path');
   const existing = entries.has(path);
   const text = existing ? readArchiveText(entries, path) : '<Properties xmlns="' + uri + '"/>';
   const part = parseOoxmlXml(text, path);

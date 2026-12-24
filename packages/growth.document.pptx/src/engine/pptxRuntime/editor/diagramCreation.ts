@@ -94,7 +94,7 @@ export function createPptxAstDiagram(ast: PresentationSnapshot, command: Present
     bounds,rotation:0,flipHorizontal:false,flipVertical:false,transformExplicit:true,locks:Object.freeze({}),
     graphicUri:profile.drawingml.replace(/\/main$/u,'/diagram'),
     relationshipIds:Object.freeze(Object.entries(relationshipIds).filter(([slot])=>slot!=='drawing').map(([,id])=>id)),
-    text:'',diagram,diagramMarkup:markup,meta:modified(anchor.meta!),
+    text:'',diagram,diagramMarkup:markup,meta:anchor.meta && modified(anchor.meta),
   }), placement ? { ...placement, source:{ ...anchor,
     placeholderSources:Object.freeze({ ...anchor.placeholderSources, transform:'direct' }),
   } } : {});

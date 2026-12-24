@@ -83,7 +83,7 @@ export type EditParagraph = Partial<Omit<import('./presentation/drawingModel.js'
     text:string; break?:boolean; textPaint?:TextPaint; hyperlink?:{kind:string;target?:string;relationshipId?:string;targetSlideId?:string};
   })[];
 };
-type WorkbookCellChange = {sheet:string; cell:string; value:string|number; expected?:string|number|null};
+export type WorkbookCellChange = {sheet:string; cell:string; value:string|number; expected?:string|number|null};
 type ChartSeriesInput = {
   index:number; name?:string | number; categories?:readonly (string|number)[]; values?:readonly (string|number)[];
   xValues?:readonly (string|number)[]; yValues?:readonly (string|number)[]; bubbleSizes?:readonly (string|number)[];
@@ -95,7 +95,7 @@ export type PresentationEdit = import('./ast/tableStructure.js').TableGridMarkup
   defaultTableStyleId?: string;
   declaredConformance?: string | null;
   images?: readonly {name:string; mimeType:string; dataBase64:string}[];
-  readonly kind?: string;
+  readonly kind: string;
   slideId?: string;
   shapeId?: string;
   slideIds?: readonly string[];

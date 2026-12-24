@@ -35,7 +35,7 @@ function locateMissingTargets(targets: readonly MissingDocxTarget[], readXmlPart
   return targets.map(target => {
     let spans = byPart.get(target.part);
     if (!spans) {
-      spans = new Map();
+      spans = new Map<string, { start: number; end: number; }>();
       byPart.set(target.part, spans);
       const part = readXmlPart(target.part);
       const locations = docxXmlPartLocations(part);

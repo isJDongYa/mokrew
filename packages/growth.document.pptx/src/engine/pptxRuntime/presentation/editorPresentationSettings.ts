@@ -112,9 +112,9 @@ export function applyPptxShowOrganizationEdit(entries: Map<string, Uint8Array>, 
   const inspection = inspectPptxPackage(entries);
   const document = parseOoxmlXml(readArchiveText(entries, inspection.parts.presentation), inspection.parts.presentation);
   const presentation = root(document);
-  if (['presentation.addCustomShow', 'presentation.updateCustomShow', 'presentation.deleteCustomShow'].includes(command.kind!)) {
+  if (['presentation.addCustomShow', 'presentation.updateCustomShow', 'presentation.deleteCustomShow'].includes(command.kind ?? '')) {
     editCustomShows(entries, presentation, inspection, command);
-  } else if (['presentation.addSection', 'presentation.updateSection', 'presentation.deleteSection'].includes(command.kind!)) {
+  } else if (['presentation.addSection', 'presentation.updateSection', 'presentation.deleteSection'].includes(command.kind ?? '')) {
     editPresentationSections(presentation, inspection, command);
   } else if (command.kind === 'presentation.writeSectionRoster') {
     writeSectionRoster(presentation, inspection, command.sections);
@@ -139,7 +139,7 @@ function writeSectionRoster(presentation: OoxmlXmlNode | undefined, inspection: 
   });
   const replaced = new Set(existing);
   list.children = [...roster, ...list.children.filter(child => !replaced.has(child as OoxmlXmlElement))];
-  if (!roster.length) cleanupEmptySectionList(presentation! as OoxmlXmlElement, list);
+  if (!roster.length) cleanupEmptySectionList(presentation as OoxmlXmlElement, list);
 }
 
 function editCustomShows(entries: Map<string, Uint8Array>, presentation: OoxmlXmlNode | undefined, inspection: ReturnType<typeof inspectPptxPackage>, command: PresentationEdit) {
@@ -153,7 +153,7 @@ function editCustomShows(entries: Map<string, Uint8Array>, presentation: OoxmlXm
       throw new Error(`PPTX custom show already exists: ${name}`);
     }
     if (!list) {
-      list = ooxmlElement(ooxmlName((presentation! as OoxmlXmlElement).name.prefix, 'custShowLst', namespace));
+      list = ooxmlElement(ooxmlName((presentation as OoxmlXmlElement).name.prefix, 'custShowLst', namespace));
       insertBeforeNamedChildren(presentation as OoxmlXmlElement, list, ['photoAlbum', 'custDataLst', 'kinsoku', 'defaultTextStyle', 'modifyVerifier', 'extLst']);
     }
     const id = allocateCustomShowId(shows());
@@ -171,9 +171,9 @@ function editCustomShows(entries: Map<string, Uint8Array>, presentation: OoxmlXm
   if (command.kind === 'presentation.deleteCustomShow') {
     removeNode(list, show);
     const clearSelection = (parent: OoxmlXmlElement | undefined) => {
-      const properties = firstChildInNamespace(parent, 'showPr', inspection.profile.presentationml)!;
+      const properties = firstChildInNamespace(parent, 'showPr', inspection.profile.presentationml);
       const selected = firstChildInNamespace(properties, 'custShow', inspection.profile.presentationml);
-      if (attribute(selected, 'id') !== customShowId) return false;
+      if (!properties || attribute(selected, 'id') !== customShowId) return false;
       removeNode(properties, selected);
       insertBeforeNamedChildren(properties, showSelectionElement({ kind: 'all' }, inspection.profile, properties.name.prefix), ['penClr', 'extLst']);
       return true;
@@ -214,9 +214,11 @@ function setCustomShowSlides(show: OoxmlXmlElement, slideIds: string[], inspecti
     || child.name.localName !== 'sld' || child.name.namespaceUri !== presentationml);
   const byId = new Map(inspection.parts.slides.map((slide) => [slide.id, slide]));
   for (const slideId of slideIds) {
+    const slide = byId.get(slideId);
+    if (!slide) throw new Error('Missing PPTX custom show slide: ' + slideId);
     slideList.children.push(ooxmlElement(ooxmlName(slideList.name.prefix, 'sld', presentationml), [
       { name: ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), value: relationshipAttributes },
-      { name: ooxmlName('r', 'id', relationshipAttributes), value: byId.get(slideId)!.relationshipId },
+      { name: ooxmlName('r', 'id', relationshipAttributes), value: slide.relationshipId },
     ]));
   }
 }
@@ -252,7 +254,7 @@ function editPresentationSections(presentation: OoxmlXmlNode | undefined, inspec
   if (command.kind === 'presentation.deleteSection') {
     const parent = findParent(presentation, section);
     removeNode(parent, section);
-    cleanupEmptySectionList(presentation! as OoxmlXmlElement, list);
+    cleanupEmptySectionList(presentation as OoxmlXmlElement, list);
     return;
   }
   if (command.name === undefined && command.slideIds === undefined) {
@@ -344,7 +346,7 @@ function presentationSectionSlideIds(value: readonly string[] | undefined, inspe
     'sldId',
     OOXML_NAMESPACE.powerpoint2010,
   )
-    .map((slide) => attribute(slide, 'id')!).filter(Boolean)));
+    .map((slide) => attribute(slide, 'id')).filter(id => id !== undefined).filter(Boolean)));
   if (slideIds.some((slideId) => assigned.has(slideId))) {
     throw new Error('PPTX slide already belongs to another section');
   }

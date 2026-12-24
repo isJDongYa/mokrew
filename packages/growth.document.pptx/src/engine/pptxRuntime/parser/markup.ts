@@ -138,7 +138,7 @@ export function processPptxMarkup(document: Parameters<typeof processMarkupCompa
       ? 'unavailable-markup-namespace' : 'invalid-markup';
     throw pptxParseFailure(code, cause, {
       partPath,
-      ...(visited && locations?.has(visited) ? { characterStart: locations.get(visited)!.start } : {}),
+      ...(visited && locations?.has(visited) ? { characterStart: locations.get(visited)?.start } : {}),
     });
   }
 }

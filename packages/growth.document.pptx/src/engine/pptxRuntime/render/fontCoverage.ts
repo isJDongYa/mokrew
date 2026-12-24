@@ -76,7 +76,8 @@ export function coversText(covers: Coverage | undefined, text:string) {
   if (!covers) return undefined;
   for (const character of text) {
     if (/^[\p{Default_Ignorable_Code_Point}\p{Cc}]$/u.test(character)) continue;
-    if (!covers(character.codePointAt(0)!)) return false;
+    const point = character.codePointAt(0);
+    if (point === undefined || !covers(point)) return false;
   }
   return true;
 }

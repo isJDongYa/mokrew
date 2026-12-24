@@ -146,8 +146,8 @@ function applyPresentationEdit(ast: PresentationSnapshot, command: PresentationE
   if (command.kind === 'presentation.deleteSlide') return deletePptxAstSlide(ast, command);
   if (command.kind === 'presentation.setSlideLayout') return setPptxAstSlideLayout(ast, command, entries);
   if (command.kind === 'presentation.setSlideFooter') return editPptxSlideFooter(ast, command, entries);
-  if (pptxMasterDesignCommands.has(command.kind!)) return editPptxAstMasterDesign(ast, command, entries);
-  if (pptxThemeDesignCommands.has(command.kind!)) return editPptxAstThemeDesign(ast, command, entries);
+  if (pptxMasterDesignCommands.has(command.kind)) return editPptxAstMasterDesign(ast, command, entries);
+  if (pptxThemeDesignCommands.has(command.kind)) return editPptxAstThemeDesign(ast, command, entries);
   if (command.kind === 'presentation.setViewProperties') return setPptxAstViewProperties(ast, command);
   if (command.kind === 'presentation.setDocumentDefaults') {
     const { presentation, changed } = editDocumentDefaults(ast,command);
@@ -208,7 +208,7 @@ function applyPresentationEdit(ast: PresentationSnapshot, command: PresentationE
     const { slide, element } = shapeContext(ast, command.slideId, command.shapeId);
     return withPptxMediaTiming(mediaProperties, slide.id, element.id, element.playback);
   }
-  if (command.cellId !== undefined && pptxCellTextRangeCommands.has(command.kind!)) return setTableCellTextRange(ast, command);
+  if (command.cellId !== undefined && pptxCellTextRangeCommands.has(command.kind)) return setTableCellTextRange(ast, command);
   const text = editPptxAstTextRange(ast, command, entries);
   if (text) return text;
   const animation = editPptxAstAnimation(ast, command);
@@ -234,12 +234,12 @@ function applyPresentationEdit(ast: PresentationSnapshot, command: PresentationE
   if (command.kind === 'presentation.setShapeAction') return setShapeAction(ast, command);
   if (command.kind === 'presentation.setShapeAltText') return setShapeAltText(ast, command);
   if (command.kind === 'presentation.setObject3d') return setObject3d(ast, command);
-  if (diagramEditCommands.has(command.kind!)) return setDiagram(ast, command, entries);
+  if (diagramEditCommands.has(command.kind)) return setDiagram(ast, command, entries);
   if (command.kind === 'presentation.convertListToDiagram' || command.kind === 'presentation.convertPicturesToDiagram') {
     return createPptxAstDiagram(ast, command, entries);
   }
   if (command.kind === 'presentation.splitDiagramShapes') return splitDiagram(ast, command, entries);
-  if (isPptxShapeGeometryEdit(command.kind!)) return setShapeGeometry(ast, command);
+  if (isPptxShapeGeometryEdit(command.kind)) return setShapeGeometry(ast, command);
   if (command.kind === 'presentation.restoreImageSize') {
     const { element } = shapeContext(ast, command.slideId, command.shapeId);
     if (element.type !== 'image' || !element.naturalSize) throw new Error('PPTX image has no available original size');
@@ -274,7 +274,7 @@ function applyPresentationEdit(ast: PresentationSnapshot, command: PresentationE
   if (command.kind === 'presentation.setTableCellStyle') return setTableCellStyle(ast, command);
   if (command.kind === 'presentation.setTableCellPaint' || command.kind === 'presentation.clearTableDirectStyle') return setTablePaint(ast, command);
   if (command.kind === 'presentation.setTableStyle') return setTableStyle(ast, command);
-  if (['presentation.setTableRowHeight', 'presentation.setTableColumnWidth'].includes(command.kind!)) {
+  if (['presentation.setTableRowHeight', 'presentation.setTableColumnWidth'].includes(command.kind ?? '')) {
     return setTableDimension(ast, command);
   }
   if (command.kind === 'presentation.setTableTrackSizes') return setTableTrackSizes(ast, command);
@@ -301,7 +301,7 @@ function applyPresentationEdit(ast: PresentationSnapshot, command: PresentationE
     });
     return Object.freeze({ ...result, reportChangedParts: true });
   }
-  if (isPptxChartAppearanceCommand(command.kind!)) {
+  if (isPptxChartAppearanceCommand(command.kind)) {
     const target = shapeContext(ast, command.slideId, command.shapeId);
     const update = editPptxAstChartAppearance(target.element as typeof target.element & Parameters<typeof editPptxAstChartAppearance>[0], command as typeof command & Parameters<typeof editPptxAstChartAppearance>[1],
       command.kind === 'presentation.setChartElementFill' ? pptxTableThemeColors(target.slide.theme) as Parameters<typeof editPptxAstChartAppearance>[2] : undefined);
@@ -410,8 +410,8 @@ function replaceText(ast: PresentationSnapshot, command: PresentationEdit) {
   function reviseSlide(slide: PresentationSlide) {
     for (const shape of editableTextElements(slide.elements)) {
       if (!remaining || exact && shape.id !== command.shapeId) continue;
-      const body = !targets.includes('shape') || exact && command.cellId !== undefined ? undefined : revise(shape.textBody!);
-      if (body) {
+      const body = !targets.includes('shape') || exact && command.cellId !== undefined ? undefined : revise(shape.textBody);
+      if (body && shape.textBody) {
         const target = shapeContext(next, slide.id, shape.id);
         const text = body.map(paragraph => paragraph.text).join('\n');
         const elements = updateElement(target.slide.elements, shape.id, element => Object.freeze({
@@ -420,7 +420,7 @@ function replaceText(ast: PresentationSnapshot, command: PresentationEdit) {
         const result = rootChange(next, {
           nodeId: target.nodeId, dirtyFields: ['textCharacters'],
           structuralChange: { kind: 'replace', nodeId: target.nodeId, field: 'textBody' },
-          inverse: { kind: 'presentation.setShapeText', slideId: slide.id, shapeId: shape.id, paragraphs: target.element.textBody!.paragraphs },
+          inverse: { kind: 'presentation.setShapeText', slideId: slide.id, shapeId: shape.id, paragraphs: shape.textBody.paragraphs },
           presentation: { ...next.presentation, slides: replaceSlide(next.presentation.slides, target.slideIndex, { ...target.slide, elements }) },
         });
         next = result.ast;
@@ -876,7 +876,7 @@ function setTableCellText(ast: PresentationSnapshot, command: PresentationEdit, 
   if (JSON.stringify(previous.textBody?.paragraphs ?? []) === JSON.stringify(paragraphs)) return noChange(ast);
   const edit = { kind: command.kind, slideId: command.slideId, shapeId: command.shapeId, cellId: command.cellId,
     paragraphs: freezeParagraphs(prepared.paragraphs), textLinks: prepared.links, textPictureAssets: prepared.assets };
-  const update = updateTableCellText(prepared.pending, target, previous, paragraphs, command.kind!, edit);
+  const update = updateTableCellText(prepared.pending, target, previous, paragraphs, command.kind, edit);
   return { ...update, textRelationshipsRemoved: paragraphsOwnRelationships(previous.textBody?.paragraphs ?? []),
     textRelationshipsAdded: paragraphsOwnRelationships(paragraphs) };
 }
@@ -909,7 +909,7 @@ function setTableCellCharacters(ast: PresentationSnapshot, target: ReturnType<ty
     paragraphs[paragraphIndex] = Object.freeze({ ...paragraph, runs: Object.freeze(runs), text: runs.map(run => run.text).join('') });
     changed = true;
   }
-  return changed ? updateTableCellText(ast, target, previous, Object.freeze(paragraphs), command.kind!, command) : noChange(ast);
+  return changed ? updateTableCellText(ast, target, previous, Object.freeze(paragraphs), command.kind, command) : noChange(ast);
 }
 
 function setTableCellTextRange(ast: PresentationSnapshot, command: PresentationEdit) {
@@ -925,7 +925,7 @@ function setTableCellTextRange(ast: PresentationSnapshot, command: PresentationE
     throw new Error('PPTX table cell contains protected text');
   }
   const paragraphs = projectPptxCellTextRange(ast, source, target.slide.theme, command);
-  return paragraphs ? updateTableCellText(ast, target, previous, paragraphs, command.kind!,
+  return paragraphs ? updateTableCellText(ast, target, previous, paragraphs, command.kind,
     { ...command, kind: 'writeTableCellTextRange', commandKind: command.kind }) : noChange(ast);
 }
 
@@ -1073,10 +1073,10 @@ function setTablePaint(ast: PresentationSnapshot, command: PresentationEdit) {
     return originalCount === dirtyCells.length ? row : Object.freeze({ ...row, cells: Object.freeze(cells) });
   });
   if (!dirtyCells.length) return noChange(ast);
-  const next = Object.freeze({ ...element, rows: Object.freeze(rows), meta: dirtyNodeMeta(element.meta!) });
+  const next = Object.freeze({ ...element, rows: Object.freeze(rows), meta: dirtyNodeMeta(element.meta) });
   const slides = replaceSlide(ast.presentation.slides, target.slideIndex, withPptxSlideTable(target.slide, next));
-  const path = image?.fill.partPath!;
-  const staged = image?.asset ? {
+  const path = image?.fill.partPath;
+  const staged = image?.asset && path ? {
     ...ast, pictureFillAssets:Object.freeze({ ...ast.pictureFillAssets,[path]:image.asset }),
     resourcePaths:Object.freeze([...new Set([...ast.resourcePaths,path])].sort()),
     resourceMimeTypes:Object.freeze({ ...ast.resourceMimeTypes,[path]:image.asset.mimeType }),
@@ -1186,7 +1186,7 @@ function setTableTrackSizes(ast: PresentationSnapshot, command: PresentationEdit
     else updates.rows = Object.freeze(source.rows.map(resize));
   }
   if (!fields.length) return noChange(ast);
-  const table = Object.freeze({ ...source, ...updates, meta: dirtyNodeMeta(source.meta!) });
+  const table = Object.freeze({ ...source, ...updates, meta: dirtyNodeMeta(source.meta) });
   const slides = replaceSlide(ast.presentation.slides, target.slideIndex, withPptxSlideTable(target.slide, table));
   return appendTableEdit(rootChange(ast, {
     nodeId: target.nodeId, dirtyFields: fields,
@@ -1277,7 +1277,7 @@ function setEmbeddedWorkbookCells(ast: PresentationSnapshot, command: Presentati
     target: posix.relative(posix.dirname(owner), preview), byteLength: undefined });
   const fallback = Object.freeze({ ...poster, resourceId: preview, pictureSources: Object.freeze({embedded}) });
   const embeddedObject = Object.freeze({ ...object, fallback, pendingWorkbook: true as const });
-  const apply = (shape: PresentationDrawing) => Object.freeze({ ...shape, embeddedObject, workbookAst: child.ast, meta: dirtyNodeMeta(element.meta!) });
+  const apply = (shape: PresentationDrawing) => Object.freeze({ ...shape, embeddedObject, workbookAst: child.ast, meta: dirtyNodeMeta(element.meta) });
   const updated = { ...slide, elements: updateElement(slide.elements, element.id, apply),
     ...(slide.directElements ? { directElements: updateElement(slide.directElements, element.id, apply) } : {}) };
   const result = rootChange(ast, { nodeId, dirtyFields: ['embeddedWorkbook'],
@@ -1755,7 +1755,7 @@ function resetShapeStyle(ast: PresentationSnapshot, command: PresentationEdit) {
   if (inherited?.[local] === false && !pending.has(reset) &&
       (reset !== 'fill' || !pending.has('pictureFill'))) return noChange(ast);
   for (const [property, localField] of [['fill', 'localFill'], ['line', 'localLine'], ['effects', 'localEffects']] as const) {
-    const key = property[0]!.toUpperCase()+property.slice(1);
+    const key = property.charAt(0).toUpperCase()+property.slice(1);
     if (theme) {
       if (pending.has(property) || property === 'fill' && pending.has('pictureFill')
           || source?.[localField] && !pending.has('reset'+key)) continue;

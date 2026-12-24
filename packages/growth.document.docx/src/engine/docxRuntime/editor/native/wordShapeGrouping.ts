@@ -181,7 +181,7 @@ function bindShapeNamespaces(root: Xml): void {
     }
     for (const child of children(node)) visit(child,scope);
   }
-  visit(root,new Map());
+  visit(root,new Map<string, string>());
 }
 
 function childAt(node: Xml, name: string): Xml {

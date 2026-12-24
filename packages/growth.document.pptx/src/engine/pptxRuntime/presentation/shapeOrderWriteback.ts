@@ -41,8 +41,15 @@ export function writePptxDrawingOrder(sourceRoot: Element, edit: OrderEdit): boo
     || order.some(id => !byId.has(id))) throw new Error('PPTX drawing order does not match the current drawing parent');
   if (order.every((id, index) => id === oldOrder[index])) return false;
 
-  const ranks = new Map(order.map((id, index) => [originals.get(byId.get(id)!)!, index]));
-  permuteDrawingChildren(originals.get(siblings.parent)!, ranks);
+  const parent = originals.get(siblings.parent);
+  if (!parent) throw new Error('PPTX drawing order has no authored parent');
+  const ranks = new Map(order.map((id, index) => {
+    const shape = byId.get(id);
+    const original = shape && originals.get(shape);
+    if (!original) throw new Error('PPTX drawing has no authored source: ' + id);
+    return [original, index] as const;
+  }));
+  permuteDrawingChildren(parent, ranks);
   return true;
 }
 
@@ -88,7 +95,7 @@ function permuteDrawingChildren(node: Element, ranks: ReadonlyMap<Element, numbe
   if (!slots.length) return;
   const ordered = slots.slice().sort((a, b) => a.bounds.first - b.bounds.first);
   const first = itemAt(ordered, 0).bounds.first;
-  const last = ordered.at(-1)!.bounds.last;
+  const last = itemAt(ordered, ordered.length - 1).bounds.last;
   const count = ordered.reduce((total, { bounds }) => total + bounds.count, 0);
   if (last - first + 1 !== count) {
     throw new Error('PPTX drawing order cannot split the objects of an AlternateContent or extension wrapper');

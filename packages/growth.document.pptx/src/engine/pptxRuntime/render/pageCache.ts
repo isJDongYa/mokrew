@@ -40,8 +40,10 @@ export function createPptxPageCache(limit = 16 * 1024 * 1024) {
   let serial = 0, bytes = 0, hits = 0, misses = 0, evictions = 0;
   function id(value:object | undefined): number {
     if (!value) return 0;
-    if (!identities.has(value)) identities.set(value,++serial);
-    return identities.get(value)!;
+    const existing = identities.get(value);
+    if (existing !== undefined) return existing;
+    identities.set(value, ++serial);
+    return serial;
   }
   let layoutHits=0, layoutMisses=0, deliveryHits=0, deliveryMisses=0;
   function currentDependencies(source: Source, metadata: Pick<Image['metadata'],'resources'|'fonts'>) {
@@ -102,8 +104,10 @@ export function createPptxPageCache(limit = 16 * 1024 * 1024) {
     const previous = entries.get(key);
     if (previous) { entries.delete(key); bytes -= previous.size }
     while (bytes+entry.size>limit || entries.size>=128) {
-      const oldest=entries.keys().next().value!;
-      bytes -= entries.get(oldest)!.size;
+      const first = entries.entries().next();
+      if (first.done) break;
+      const [oldest, previousEntry] = first.value;
+      bytes -= previousEntry.size;
       entries.delete(oldest);
       evictions++;
     }

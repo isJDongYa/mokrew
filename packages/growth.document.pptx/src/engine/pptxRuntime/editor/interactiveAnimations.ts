@@ -118,7 +118,7 @@ function publishTiming<T extends { ast: PresentationSnapshot }>(result: T,slides
 }
 
 export function editPptxAstAnimation(ast: PresentationSnapshot, command: PresentationEdit) {
-  const action = actionByCommand[command.kind!];
+  const action = actionByCommand[command.kind];
   if (!action) return undefined;
   const slideIndex = ast.presentation.slides.findIndex((item: PresentationSlide) => item.id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);

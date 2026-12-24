@@ -13,22 +13,27 @@ export function applyPptxPictureCarousel(ast:Snapshot,
   command:PictureCarouselOptions & {slideId:string;shapeIds:readonly string[]}, edit:(command:Edit)=>Snapshot) {
   const {slideId, durationMs, repeatTimes, trigger} = command;
   const pictures = resolvePptxPictureSelection(ast,command);
-  const page = ast.presentation.slides.find(slide=>slide.id===slideId)!;
-  if (!ast.presentation.slideSize || pictures.some(p=>!page.elements.includes(p) || p.locks?.noSelect
+  const page = ast.presentation.slides.find(slide=>slide.id===slideId);
+  if (!page || !ast.presentation.slideSize || pictures.some(p=>!page.elements.includes(p) || p.locks?.noSelect
     || p.locks?.noMove || p.locks?.noResize)) throw new Error('Select unlocked pictures outside groups');
   const cards = pictureCarousel(ast.presentation.slideSize,pictures,command);
   const ids = pictures.map(p=>p.id);
+  const drawings = () => {
+    const current = ast.presentation.slides.find(slide => slide.id === slideId);
+    if (!current) throw new Error('PPTX carousel slide was not found');
+    return current.elements;
+  };
   for (let i=ids.length;i<cards.length;i++) {
-    const previous = new Set(ast.presentation.slides.find(slide=>slide.id===slideId)!.elements.map(el=>el.id));
+    const previous = new Set(drawings().map(el=>el.id));
     ast = edit({kind:'presentation.duplicateShape',slideId,shapeId:itemAt(pictures, i%pictures.length).id});
-    const copy = ast.presentation.slides.find(slide=>slide.id===slideId)!.elements.filter(el=>!previous.has(el.id));
+    const copy = drawings().filter(el=>!previous.has(el.id));
     if (copy.length!==1 || itemAt(copy, 0).type!=='image') throw new Error('PPTX picture copy failed');
     ids.push(itemAt(copy, 0).id);
   }
   for (const [i,card] of cards.entries()) {
     const shapeId = itemAt(ids, card.index);
     ast = edit({kind:'presentation.setShapeTransform',slideId,shapeId,bounds:card.bounds});
-    const elements = ast.presentation.slides.find(slide=>slide.id===slideId)!.elements;
+    const elements = drawings();
     if (elements.at(-1)?.id!==shapeId) edit({kind:'presentation.reorderShape',slideId,shapeId,position:elements.length-1});
     ast = edit({kind:'presentation.addAnimation',slideId,shapeId,preset:'motion-path',motionPath:card.motionPath,
       durationMs, repeatTimes, trigger:i===0 ? trigger : 'withPrevious'});

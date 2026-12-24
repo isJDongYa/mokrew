@@ -85,15 +85,16 @@ function drawingLockContext(shape: OoxmlXmlElement) {
 
 function setShapeLocks(shape: OoxmlXmlElement | undefined, value: PresentationEdit['locks'], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   if (!value || typeof value !== 'object' || isList(value)) throw new TypeError('PPTX locks must be an object');
-  const { definition, container, locks: authored } = drawingLockContext(shape!);
+  if (!shape) throw new Error('PPTX shape is missing');
+  const { definition, container, locks: authored } = drawingLockContext(shape);
   if (!definition || !container) throw new Error(`PPTX shape type does not expose DrawingML locks: ${shape?.name?.localName ?? 'unknown'}`);
   const names = Object.keys(value);
   if (names.length === 0) throw new TypeError('PPTX locks must contain at least one property');
   const updates = names.filter(name => {
     requiredBoolean(value[name], `locks.${name}`);
     // The projected model can carry compatibility attributes that the editor cannot author.
-    if (attribute(authored, name) !== undefined && shapeLockEnabled(shape!, name) === value[name]) return false;
-    if (!definition.attributes.includes(name)) throw new TypeError(`PPTX ${shape!.name.localName} lock is unsupported: ${name}`);
+    if (attribute(authored, name) !== undefined && shapeLockEnabled(shape, name) === value[name]) return false;
+    if (!definition.attributes.includes(name)) throw new TypeError(`PPTX ${shape.name.localName} lock is unsupported: ${name}`);
     return true;
   });
   if (!updates.length) return;
@@ -104,14 +105,14 @@ function setShapeLocks(shape: OoxmlXmlElement | undefined, value: PresentationEd
     container.children.splice(extension ? container.children.indexOf(extension) : container.children.length, 0, locks);
   }
   for (const name of updates) {
-    const pictureAspect = shape!.name.localName === 'pic' && name === 'noChangeAspect';
+    const pictureAspect = shape.name.localName === 'pic' && name === 'noChangeAspect';
     setOoxmlAttribute(locks, ooxmlName('', name, ''), value[name] ? '1' : pictureAspect ? '0' : undefined);
   }
   if (locks.attributes.length === 0 && elementChildren(locks).length === 0) removeNode(container, locks);
 }
 
 function directShapeIdentity(shape: OoxmlXmlElement | undefined) {
-  const definition = DRAWING_LOCK_DEFINITIONS[shape!?.name?.localName as keyof typeof DRAWING_LOCK_DEFINITIONS];
+  const definition = DRAWING_LOCK_DEFINITIONS[shape?.name?.localName as keyof typeof DRAWING_LOCK_DEFINITIONS];
   if (shape?.name?.localName === 'contentPart') return firstChild(firstChild(shape, 'nvContentPartPr'), 'cNvPr');
   return definition ? firstChild(firstChild(shape, definition.path[0]), 'cNvPr') : undefined;
 }
@@ -142,10 +143,10 @@ export function synchronizeModelFrame(pair: NonNullable<ReturnType<typeof paired
   const target = firstChild(pair.frame, 'xfrm');
   if (!target) throw new Error('PPTX model requires a frame transform');
   const inner = firstChild(firstChild(pair.model, 'spPr'), 'xfrm');
-  for (const [name, keys] of [['off', ['x', 'y']], ['ext', ['cx','cy']]]) {
-    const from = firstChild(transform, name as string), to = firstChild(target, name as string);
+  for (const [name, keys] of [['off', ['x', 'y']], ['ext', ['cx','cy']]] as const) {
+    const from = firstChild(transform, name), to = firstChild(target, name);
     if (!from || !to) throw new Error('PPTX model requires explicit bounds');
-    for (const key of keys!) {
+    for (const key of keys) {
       const property = ooxmlName('', key, '');
       const value = attribute(from, key);
       // Keep custom model-space crops. The default local viewport follows the frame.
@@ -678,7 +679,7 @@ export function setPaintElement(container: OoxmlXmlElement, replacement: OoxmlXm
 export function setShapePaint(container: OoxmlXmlElement, fill: ShapePaint | null, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const node = (name: string, attributes = {}, children: OoxmlXmlNode[] = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml),
     Object.entries(attributes).map(([key, value]) => ({ name: ooxmlName('', key, ''), value: String(value) })), children);
-  const color = (item: FillColor | undefined) => solidFillElement(validateColor(item?.color), item?.transparency, profile).children[0];
+  const color = (item: FillColor | undefined) => itemAt(solidFillElement(validateColor(item?.color), item?.transparency, profile).children, 0);
   if (fill?.kind === 'gradient') {
     if (!isList(fill.stops) || fill.stops.length < 2 || fill.stops.length > 256) {
       throw new TypeError('PPTX gradient requires 2 to 256 color stops');
@@ -698,7 +699,7 @@ export function setShapePaint(container: OoxmlXmlElement, fill: ShapePaint | nul
     const children = [
       node('gsLst', {}, stops.map(({ item, position }) => node('gs', {
         pos: strict ? Math.round(position / 10) / 100 + '%' : position,
-      }, [color(item)!]))),
+      }, [color(item)]))),
     ];
     if (fill.path) {
       const type = fill.path.type;
@@ -722,7 +723,7 @@ export function setShapePaint(container: OoxmlXmlElement, fill: ShapePaint | nul
       throw new TypeError('Unknown DrawingML fill pattern');
     }
     setPaintElement(container, node('pattFill', { prst: preset }, [
-      node('fgClr', {}, [color(fill.foreground)!]), node('bgClr', {}, [color(fill.background)!]),
+      node('fgClr', {}, [color(fill.foreground)]), node('bgClr', {}, [color(fill.background)]),
     ]));
   } else if (fill?.kind === 'group') {
     setPaintElement(container, node('grpFill'));
@@ -752,7 +753,7 @@ function solidFillElement(color: string, transparency: number | undefined, profi
 
 function setLine(shapeProperties: OoxmlXmlElement | undefined, line: PresentationEdit['line'], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const existing = firstChild(shapeProperties, 'ln');
-  if (line === undefined) throw new TypeError('Missing PPTX shape outline');
+  if (line === undefined || !shapeProperties) throw new TypeError('Missing PPTX shape outline');
   if (line === null) {
     if (existing) removeNode(shapeProperties, existing);
     return;
@@ -760,7 +761,7 @@ function setLine(shapeProperties: OoxmlXmlElement | undefined, line: Presentatio
   const target = existing ?? ooxmlElement(ooxmlName('a', 'ln', profile.drawingml));
   if (!existing) {
     setOoxmlAttribute(target, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), profile.drawingml);
-    insertBeforeNamedChildren(shapeProperties!, target, ['effectLst', 'effectDag', 'scene3d', 'sp3d', 'extLst']);
+    insertBeforeNamedChildren(shapeProperties, target, ['effectLst', 'effectDag', 'scene3d', 'sp3d', 'extLst']);
   }
   if (line.width !== undefined) setOoxmlAttribute(target, ooxmlName('', 'w', ''), String(Math.round(nonnegativeFinite(line.width, 'line.width') * 12_700)));
   if (line.kind === 'none' || line.color !== undefined) setSolidFill(target, line, profile);
@@ -929,7 +930,8 @@ function allocateSlideId(slides: readonly { id: string }[], retired: readonly st
 
 function allocateShapeId(slideRoot: OoxmlXmlElement | undefined, preferred: string | undefined = undefined) {
   const ids = allShapeNodes(slideRoot).map(shapeIdentity);
-  ids.push('1', ...readPptxRetiredIds(slideRoot!, 1, PPTX_MAX_SHAPE_ID));
+  ids.push('1');
+  if (slideRoot) ids.push(...readPptxRetiredIds(slideRoot, 1, PPTX_MAX_SHAPE_ID));
   return allocatePptxNativeId(ids, 1, PPTX_MAX_SHAPE_ID, preferred);
 }
 
@@ -986,9 +988,9 @@ function insertElementAt(container: OoxmlXmlElement, localName: string, position
   }
 }
 
-function insertBeforeNamedChildren(container: OoxmlXmlElement, element: OoxmlXmlElement | undefined, followingNames: string[]) {
+function insertBeforeNamedChildren(container: OoxmlXmlElement, element: OoxmlXmlElement, followingNames: string[]) {
   const index = container.children.findIndex((child) => child.kind === 'element' && followingNames.includes(child.name.localName));
-  container.children.splice(index < 0 ? container.children.length : index, 0, element!);
+  container.children.splice(index < 0 ? container.children.length : index, 0, element);
 }
 
 function ensureChild(parent: OoxmlXmlElement, localName: string, prefix: string, namespaceUri: string) {
@@ -1012,12 +1014,15 @@ function findParent(rootNode: OoxmlXmlNode | OoxmlXmlDocument | undefined, targe
 }
 
 function removeNode(parent: OoxmlXmlElement | undefined, target: OoxmlXmlNode | undefined) {
-  const index = parent!.children.indexOf(target!);
-  if (index >= 0) parent!.children.splice(index, 1);
+  if (!parent || !target) return;
+  const index = parent.children.indexOf(target);
+  if (index >= 0) parent.children.splice(index, 1);
 }
 
 function root(document: OoxmlXmlDocument) {
-  return document.children.find((node): node is OoxmlXmlElement => node.kind === 'element')!;
+  const element = document.children.find(node => node.kind === 'element');
+  if (!element) throw new Error('PPTX XML part is missing its document element');
+  return element;
 }
 
 function elementChildren(node: Pick<OoxmlXmlElement, 'children'> | undefined, localName?: string) {
@@ -1095,7 +1100,7 @@ function validatedId(value: unknown, name: string) {
 }
 
 function nonemptyString(value: string | undefined, name: string) {
-  const result = string(value!, name);
+  const result = string(value, name);
   if (!result) throw new TypeError(`PPTX ${name} must not be empty`);
   return result;
 }

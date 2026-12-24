@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { isObject, isList } from '@mokrew/contracts/field-values';
 import { percentageNumber, validateColor } from './editorXmlSupport.js';
 
 type Paint = Readonly<{ color: string; transparency?: number; scheme?: string }>;
@@ -30,15 +30,15 @@ export function normalizeSlideBackground(value: unknown): Fill {
 }
 
 function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || isList(value)) {
+  if (!isObject(value)) {
     throw new TypeError('PPTX slide background must be an object');
   }
-  return value as Record<string, unknown>;
+  return value;
 }
 
 function color(value: Record<string, unknown>): Paint {
   return {
-    color: validateColor(value.color as string),
+    color: validateColor(typeof value.color === 'string' ? value.color : undefined),
     ...(value.transparency === undefined ? {} : { transparency: portion(value.transparency) }),
   };
 }

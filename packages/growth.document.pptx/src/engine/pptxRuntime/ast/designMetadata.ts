@@ -77,7 +77,7 @@ export function setDrawingDesign(source:DesignMetadata|undefined,command:Record<
       /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/u.test(tagValue)) throw new TypeError('Invalid PPTX design tag');
     const current=source.tags?.filter(tag=>tag.name===tagName);
     if(current?.length!==1) throw new TypeError('Missing or ambiguous PPTX design tag');
-    if(current[0]?.value!==tagValue) patch.tags=Object.freeze(source.tags!.map(item=>
+    if(source.tags && current[0]?.value!==tagValue) patch.tags=Object.freeze(source.tags.map(item=>
       item.name===tagName ? Object.freeze({name:tagName,value:tagValue}) : item));
   }
   if(!Object.keys(patch).length) return;

@@ -139,7 +139,7 @@ export function editPptxDiagramAst(ast: PresentationSnapshot, slide: Presentatio
       } else edited = editDiagramAppearance(parts, viewport, profile, command);
   }
   if (!edited.length) return undefined;
-  if (['presentation.insertDiagramNode','presentation.deleteDiagramNode','presentation.changeDiagramNodeLevel'].includes(command.kind!))
+  if (['presentation.insertDiagramNode','presentation.deleteDiagramNode','presentation.changeDiagramNodeLevel'].includes(command.kind ?? ''))
     refreshDiagramColors(data,drawing);
   const revised = Object.freeze(Object.fromEntries(Object.entries(original).map(([slot, part]) => [
     slot, edited.some(name => name === slot) ? Object.freeze({ ...part,...picture?.bindings[slot], syntax: targeted ? docs[slot] ?? part.syntax : freezePptxTextMarkup(docs[slot] ?? part.syntax) }) : part,
@@ -280,7 +280,7 @@ function editText(model: OoxmlXmlElement | undefined, drawing: OoxmlXmlElement |
 
 function replaceText(body: OoxmlXmlElement | undefined, value: string, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const runs = allDescendants(body).filter(node => node.name.namespaceUri === profile.drawingml && node.name.localName === 'r');
-  const targets = runs.map(run => firstChild(run, 't')).filter(Boolean);
+  const targets = runs.map(run => firstChild(run, 't')).filter(target => target !== undefined);
   if (!targets.length) {
     const paragraph = firstChild(body, 'p');
     if (!paragraph) throw new Error('PPTX diagram text body has no editable paragraph');
@@ -290,7 +290,7 @@ function replaceText(body: OoxmlXmlElement | undefined, value: string, profile: 
     paragraph.children.splice(ending ? paragraph.children.indexOf(ending) : paragraph.children.length, 0, run);
     return;
   }
-  for (const [index, target] of targets.entries()) setElementText(target!, index === 0 ? value : '');
+  for (const [index, target] of targets.entries()) setElementText(target, index === 0 ? value : '');
 }
 
 function setNodeFormat(model: OoxmlXmlElement | undefined, drawing: OoxmlXmlElement | undefined, nodeId: string, format: NonNullable<PresentationEdit['format']>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
@@ -329,11 +329,13 @@ function setNodeFormat(model: OoxmlXmlElement | undefined, drawing: OoxmlXmlElem
       insertBeforeNamedChildren(selected.point,logical,['t','extLst']);
     }
     for (const properties of [logical,...cards.map(card=>firstChild(card,'spPr'))]) {
-      if (fill !== undefined) setSolidFill(properties!,fill,profile);
+      if (!properties) throw new Error('PPTX SmartArt shape properties are missing');
+    if (fill !== undefined) setSolidFill(properties,fill,profile);
       if (line !== undefined) {
         if (!line || line.kind === 'none') {
           setLine(properties,{},profile);
-          setSolidFill(firstChild(properties,'ln')!,null,profile);
+          const border = firstChild(properties, 'ln');
+        if (border) setSolidFill(border,null,profile);
         } else setLine(properties,{...line,color:line.color ?? '#000000'},profile);
       }
     }

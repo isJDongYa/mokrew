@@ -412,7 +412,7 @@ function lookup(ast:DocxReadAst, storyId:string | undefined, kind:string, normal
   const byStory = addresses.get(owner) ?? new Map<string,Lookup>();
   let nodes = byStory.get(storyKey);
   if (!nodes) {
-    nodes = new Map();
+    nodes = new Map<string, LocatedNode | null>();
     for (const entry of walkSelected(ast,storyId)) {
       signal?.throwIfAborted();
       const key = entry.kind + '/' + entry.node.id.toLowerCase();

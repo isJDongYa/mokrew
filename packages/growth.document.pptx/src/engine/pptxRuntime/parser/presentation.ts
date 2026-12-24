@@ -58,7 +58,7 @@ export function* parsePptxPresentationAstSteps(entries: ReadonlyMap<string, Uint
       const root = firstOoxmlElement(document, namespace, 'presentation');
       if (root) modifyVerifier = parsePptxModificationVerifier(root, namespace, inspection.profile.conformance === 'transitional');
     }
-    const slideId = slideIdsByPart.get(partPath)!;
+    const slideId = slideIdsByPart.get(partPath);
     if (slideId !== undefined || layoutParts.has(partPath)) {
       const root = document.children.find(node => node.kind === 'element');
       if (!root) throw new Error('Missing root element for ' + partPath);
@@ -162,11 +162,11 @@ function rawDrawingIdentities(root: OoxmlXmlElement, namespace: string) {
   const groups = new Map<string, Set<string>>();
   const placeholders = new Set<number>();
   const readId = (node: OoxmlXmlElement | undefined) => node?.attributes.find(({ name }) => name.namespaceUri === '' && name.localName === 'id')?.value;
-  const valid = (id: string) => pptxNativeId(id, 1, PPTX_MAX_SHAPE_ID) !== undefined;
+  const valid = (id: string | undefined): id is string => id !== undefined && pptxNativeId(id, 1, PPTX_MAX_SHAPE_ID) !== undefined;
   visitOoxmlElements(root, node => {
     if (node.name.namespaceUri !== namespace) return;
     if (node.name.localName === 'cNvPr') {
-      const id = readId(node)!;
+      const id = readId(node);
       if (valid(id)) shapeIds.add(id);
     }
     if (node.name.localName === 'ph') {
@@ -178,13 +178,13 @@ function rawDrawingIdentities(root: OoxmlXmlElement, namespace: string) {
     if (node.name.localName === 'grpSp' || node.name.localName === 'graphicFrame') {
       const grouped = node.name.localName === 'grpSp';
       const container = firstOoxmlElement(node, namespace, grouped ? 'nvGrpSpPr' : 'nvGraphicFramePr');
-      const identity = firstOoxmlElement(container!, namespace, 'cNvPr');
-      const groupId = readId(identity)!;
+      const identity = container && firstOoxmlElement(container, namespace, 'cNvPr');
+      const groupId = readId(identity);
       if (!valid(groupId)) return;
       const descendants = groups.get(groupId) ?? new Set<string>();
       visitOoxmlElements(node, child => {
         if (child.name.namespaceUri !== namespace || child.name.localName !== 'cNvPr') return;
-        const id = readId(child)!;
+        const id = readId(child);
         if (valid(id)) descendants.add(id);
       });
       if (grouped || descendants.size > 1) groups.set(groupId, descendants);

@@ -15,7 +15,7 @@ const mc = OOXML_NAMESPACE.markupCompatibility;
 type Element = { name: { namespaceUri: string; localName: string } };
 type Relationship = { id: string; type: string; target: string; targetMode: string; resolvedTarget?: string };
 type ModelSource = { entries: ReadonlyMap<string, Uint8Array>; relationshipMap: ReadonlyMap<string, Relationship>;
-  contentTypes: unknown; relationshipNamespace: string; addResource: (part: string, mime?: string) => string | undefined };
+  contentTypes: OoxmlContentTypesModel; relationshipNamespace: string; addResource: (part: string, mime?: string) => string | undefined };
 type Role = 'embedded' | 'linked';
 type Kind = 'model' | 'image' | 'attribution';
 
@@ -46,7 +46,7 @@ function sourceReference(source: ModelSource, relationshipId: string | undefined
     || relation.targetMode === (role === 'embedded' ? 'Internal' : 'External')));
   const partPath = validRelationship && relation?.targetMode === 'Internal' ? relation.resolvedTarget : undefined;
   const bytes = partPath ? source.entries.get(partPath) : undefined;
-  const contentType = partPath ? ooxmlContentTypeForPart(source.contentTypes as OoxmlContentTypesModel, partPath) : undefined;
+  const contentType = partPath ? ooxmlContentTypeForPart(source.contentTypes, partPath) : undefined;
   const mimeType = kind === 'model' && bytes && contentType && modelContentTypes.has(contentType) && validGlb(bytes)
     ? modelGlbMime : kind === 'image' && bytes && contentType?.startsWith('image/') ? contentType : undefined;
   return Object.freeze({

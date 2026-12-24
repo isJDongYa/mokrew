@@ -65,7 +65,7 @@ export function writePptxDrawingObjectEffect(entries: Map<string, Uint8Array>, c
   if (command.source === null) {
     if (!previous) return shapeIdentity(shape);
     removeNode(list,previous);
-    if (!elementChildren(list).length && list!.attributes.every(item => item.name.namespaceUri === OOXML_NAMESPACE.xmlns)) {
+    if (list && !elementChildren(list).length && list.attributes.every(item => item.name.namespaceUri === OOXML_NAMESPACE.xmlns)) {
       removeNode(properties,list);
     }
   } else {

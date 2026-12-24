@@ -10,7 +10,7 @@ import { applyPptxAstCommand } from './presentationMutations.js';
 
 type Connection = { shapeId: string; index: number };
 type Model = import('../presentationTypes.js').PresentationDrawing;
-type Command = { slideId?: string; shapeId?: string; kind?: string; startConnection?: Connection | null; endConnection?: Connection | null;
+type Command = { slideId?: string; shapeId?: string; kind: string; startConnection?: Connection | null; endConnection?: Connection | null;
   startPoint?: DrawingPoint; endPoint?: DrawingPoint };
 type Ast = import('../presentationTypes.js').PresentationSnapshot;
 type Slide = { id: string; partPath: string; elements: readonly Model[] };
@@ -148,7 +148,7 @@ export function editPptxConnectorAnchors(ast: Ast, command: Command) {
   if (!slide) throw new Error('PPTX connection object was not found');
   const changes: NonNullable<ReturnType<typeof applyPptxAstCommand>>[] = [];
   let current = ast;
-  const apply = (edit: Record<string, unknown>) => {
+  const apply = (edit: Parameters<typeof applyPptxAstCommand>[1]) => {
     const change = applyPptxAstCommand(current, edit);
     if (change?.changed) {
       current = change.ast;
@@ -168,7 +168,7 @@ export function editPptxConnectorAnchors(ast: Ast, command: Command) {
   if (isPptxShapeArrangement(command.kind ?? '')) {
     apply(command);
     if (!changes.length) return { ast: current, changes };
-    const elements = findSlide(current, slide.id)!.elements;
+    const elements = findSlide(current, slide.id)?.elements ?? slide.elements;
     const changed = new Set(elements.filter((shape, i) => shape !== slide.elements[i]).map(shape => shape.id));
     const scene = drawingLocations(elements);
     for (const connector of scene.values()) {
@@ -227,7 +227,7 @@ export function editPptxConnectorAnchors(ast: Ast, command: Command) {
     if (!target) throw new Error('PPTX connection object was not found');
     apply(command);
     if (changes.length) {
-      const moved = drawingLocations(findSlide(current, slide.id)!.elements);
+      const moved = drawingLocations(findSlide(current, slide.id)?.elements ?? slide.elements);
       const own = moved.get(command.shapeId);
       if (own?.shape.type === 'connector' && movable(own.shape) && (own.shape.startConnection || own.shape.endConnection)) {
         refit(own, moved, own.shape.startConnection, own.shape.endConnection);

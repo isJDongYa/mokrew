@@ -22,8 +22,8 @@ export function planPptxPictureBatch(ast: Snapshot, sourceEntries: ReadonlyMap<s
   if (typeof slideId !== 'string') throw new TypeError('PPTX picture selection requires a slide ID');
   const pictures = resolvePptxPictureSelection(ast, command, mode === 'rotate' ? 1000 : undefined);
   if (mode === 'layout') {
-    const page = ast.presentation.slides.find(slide => slide.id === slideId)!;
-    if (!ast.presentation.slideSize || pictures.some(item => !page.elements.includes(item) || item.locks?.noSelect
+    const page = ast.presentation.slides.find(slide => slide.id === slideId);
+    if (!page || !ast.presentation.slideSize || pictures.some(item => !page.elements.includes(item) || item.locks?.noSelect
       || item.locks?.noMove || item.locks?.noResize)) throw new Error('Select unlocked pictures outside groups');
     const layout = pictureLayout(ast.presentation.slideSize, pictures, finite(command.columns, 1, pictures.length, 'columns'),
       finite(command.gap, 0, 10, 'spacing'));

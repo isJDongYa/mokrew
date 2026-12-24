@@ -116,13 +116,12 @@ export function shapedClusters(ctx:SKRSContext2D,piece:Piece) {
     groups.set(index,value);
   }
   const edges=[...groups.values()].map(v=>v.x).sort((a,b)=>a-b);
-  if(!groups.has(0)||Math.abs(itemAt(edges, 0))>.005||edges.at(-1)!>=piece.width||
+  if(!groups.has(0)||Math.abs(itemAt(edges, 0))>.005||itemAt(edges, edges.length - 1)>=piece.width||
       edges.some((x,i)=>i>0&&x<=itemAt(edges, i-1)))return;
   const widths=new Map(edges.map((x,i)=>[x,(edges[i+1]??piece.width)-x]));
-  const indices=[...groups.keys()].sort((a,b)=>a-b);
-  return indices.map((index,i)=>{
-    const group=groups.get(index)!;
-    return {index,end:indices[i+1]??piece.text.length,left:group.x,width:widths.get(group.x)!,
+  const ordered = [...groups].sort(([a], [b]) => a - b);
+  return ordered.map(([index, group], i) => {
+    return {index,end:ordered[i+1]?.[0]??piece.text.length,left:group.x,width:widths.get(group.x),
       glyphIds:group.ids,family:group.family};
   });
 }

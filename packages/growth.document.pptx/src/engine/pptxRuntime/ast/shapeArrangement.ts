@@ -16,7 +16,7 @@ export function isPptxShapeArrangement(kind: string): boolean {
 }
 
 export function arrangePptxAstShapes(ast: PresentationSnapshot, command: PresentationEdit) {
-  if (!isPptxShapeArrangement(command.kind!)) return undefined;
+  if (!isPptxShapeArrangement(command.kind)) return undefined;
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = itemAt(ast.presentation.slides, slideIndex);
@@ -31,16 +31,20 @@ export function arrangePptxAstShapes(ast: PresentationSnapshot, command: Present
   const transforms = calculateTransforms(selected, command, ast.presentation.slideSize);
   const changed = selected.filter((shape) => JSON.stringify(shapeTransform(shape)) !== JSON.stringify(transforms.get(shape.id)));
   if (changed.length === 0) return noChange(ast);
-  for (const shape of changed) assertTransformUnlocked(shape, transforms.get(shape.id)!);
+  for (const shape of changed) {
+    const transform = transforms.get(shape.id);
+    if (!transform) throw new Error('PPTX selection has no transform for shape ' + shape.id);
+    assertTransformUnlocked(shape, transform);
+  }
 
   const changedIds = new Set(changed.map(({ id }) => id));
   const elements = Object.freeze(slide.elements.map(shape => changedIds.has(shape.id)
-    ? Object.freeze({ ...shape, ...transforms.get(shape.id), transformExplicit: true, meta: dirtyNodeMeta(shape.meta!) })
+    ? Object.freeze({ ...shape, ...transforms.get(shape.id), transformExplicit: true, meta: shape.meta && dirtyNodeMeta(shape.meta) })
     : shape));
   const slides = [...ast.presentation.slides];
   const directElements = slide.directElements && Object.freeze(slide.directElements.map((shape) =>
     changedIds.has(shape.id) ? Object.freeze({ ...shape, ...transforms.get(shape.id), transformExplicit: true,
-      ...(shape.meta && { meta: dirtyNodeMeta(shape.meta) }) }) : shape));
+      ...(shape.meta && { meta: shape.meta && dirtyNodeMeta(shape.meta) }) }) : shape));
   slides[slideIndex] = Object.freeze({ ...slide, elements, directElements, meta: dirtyNodeMeta(slide.meta) });
   const rootMeta = dirtyNodeMeta(ast.meta);
   const dirtyNodeIds = new Set(ast.dirtyNodeIds);

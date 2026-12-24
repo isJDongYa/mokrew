@@ -19,7 +19,7 @@ export function importCustomXml<T extends Package>(pkg: T, donor: Package, confo
     const partPath = paths.get(item.partPath);
     const part = partPath && parts.get(partPath);
     if (!part || !partPath) continue;
-    const owners = item.owners.flatMap(owner => paths.has(owner) ? [paths.get(owner)!] : []).sort();
+    const owners = item.owners.map(owner => paths.get(owner)).filter(path => path !== undefined).sort();
     if (!owners.length) continue;
     if (item.invalidProperties) throw new Error('无法导入源文稿中的自定义 XML 属性。');
     if (item.itemId) {
@@ -39,7 +39,8 @@ export function importCustomXml<T extends Package>(pkg: T, donor: Package, confo
       const uri = customXmlNamespaces[conformance].schemaLibrary;
       const document = part.syntax ?? parseOoxmlXml(readArchiveText(source,item.partPath),item.partPath);
       const [root] = childOoxmlElements(document,uri,'schemaLibrary');
-      const nodes = childOoxmlElements(root!,uri,'schema') as {name:{prefix:string};attributes:{name:{prefix:string;localName:string;namespaceUri:string}}[]}[];
+      if (!root) throw new Error('找不到自定义 XML 架构库。');
+      const nodes = childOoxmlElements(root,uri,'schema');
       moved.library = item.library.map((schema,i) => {
         const row = { ...schema };
         for (const name of ['manifestLocation','schemaLocation'] as const) {
@@ -52,7 +53,8 @@ export function importCustomXml<T extends Package>(pkg: T, donor: Package, confo
           if (!replacement) throw new Error('导入的 XML 架构库依赖未随页复制，无法安全重建引用。');
           const next = (value.startsWith('/') ? '/'+replacement : posix.relative(posix.dirname(partPath),replacement)) + resolved.slice(key.length);
           const node = itemAt(nodes, i);
-          const attr = node.attributes.find(field => field.name.localName === name && field.name.namespaceUri === uri)!;
+          const attr = node.attributes.find(field => field.name.localName === name && field.name.namespaceUri === uri);
+          if (!attr) throw new Error('找不到自定义 XML 架构引用。');
           setOoxmlAttribute(node,ooxmlName(attr.name.prefix,name,uri),next);
           row[name] = next;
           part.syntax = document;

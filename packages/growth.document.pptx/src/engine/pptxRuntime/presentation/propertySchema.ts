@@ -3,7 +3,7 @@ import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxm
 import { extendedType, extendedVectorBase, isExtendedNamespace } from '../ast/extendedProperties.js';
 import { pptxVariantNamespaces } from '../ast/customPropertyValue.js';
 
-type Element = {children?:{kind:string;value?:string}[];name:{namespaceUri:string;qualifiedName:string;localName:string}};
+type Element = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 type Issue = {part:string;xpath:string;detail:string};
 
 // XSD constrains the attribute and the item types separately. Require their
@@ -14,7 +14,7 @@ export function validatePptxCustomContainers(part: string, root: Element, emit: 
     'http://schemas.openxmlformats.org/officeDocument/2006/custom-properties'].includes(namespaceUri)) return;
   const visit = (node: Element, xpath: string) => {
     const {namespaceUri:uri,localName:name} = node.name;
-    const children = childOoxmlElements(node,undefined,undefined) as Element[];
+    const children = childOoxmlElements(node,undefined,undefined);
     // Some libxml2 builds accept stray characters in base64Binary. The
     // signature and stream values must decode after XML whitespace removal.
     if (pptxVariantNamespaces.has(uri) && ['blob','oblob','stream','ostream','storage','ostorage','vstream'].includes(name)) {
@@ -44,9 +44,9 @@ export function validatePptxCustomContainers(part: string, root: Element, emit: 
     }
   };
   if (isExtendedNamespace(namespaceUri)) {
-    for (const child of childOoxmlElements(root, namespaceUri, undefined) as Element[]) {
+    for (const child of childOoxmlElements(root, namespaceUri, undefined)) {
       if (extendedType(child.name.localName) !== 'vector') continue;
-      const [vector] = childOoxmlElements(child, undefined, 'vector') as Element[];
+      const [vector] = childOoxmlElements(child, undefined, 'vector');
       if (vector && getOoxmlAttribute(vector,'','baseType') !== extendedVectorBase(child.name.localName)) {
         emit({ part, xpath:'/'+root.name.qualifiedName+'/'+child.name.qualifiedName+'/'+vector.name.qualifiedName+'/@baseType',
           detail:'Extended property vector does not match its owner' });
@@ -60,10 +60,10 @@ type PropertyParts = {custom?: string; extended?: string};
 
 // Several schemas declare Properties, and a global vt:* declaration can
 // validate as a standalone XML tree. Its package relationship still matters.
-export function checkPptxPropertyHost(part: string, source: unknown, parts: PropertyParts, strict: boolean,
+export function checkPptxPropertyHost(part: string, source: OoxmlElementSource, parts: PropertyParts, strict: boolean,
   emit: (issue:Issue)=>void) {
   if (part!==parts.custom && part!==parts.extended) return;
-  const [root] = childOoxmlElements(source as OoxmlElementSource,undefined,undefined) as Element[];
+  const [root] = childOoxmlElements(source,undefined,undefined);
   const kind = part===parts.custom ? 'custom' : 'extended';
   const expected = strict ? 'http://purl.oclc.org/ooxml/officeDocument/'+kind+'Properties'
     : 'http://schemas.openxmlformats.org/officeDocument/2006/'+kind+'-properties';

@@ -120,11 +120,11 @@ function hasAttachedEndpoints(shapes: readonly Shape[], selected: ReadonlySet<st
     || Boolean(shape.children && hasAttachedEndpoints(shape.children, selected)));
 }
 
-function hasTimingTargets(timing: Parameters<typeof visitOoxmlElements>[0] | undefined, removed: ReadonlySet<string | undefined>): boolean {
+function hasTimingTargets(timing: import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement | undefined, removed: ReadonlySet<string | undefined>): boolean {
   if (!timing) return false;
   let referenced = false;
   visitOoxmlElements(timing, node => {
-    const ref = pptxTimingTargetReference(node as Parameters<typeof pptxTimingTargetReference>[0], (timing.name as { namespaceUri: string }).namespaceUri);
+    const ref = pptxTimingTargetReference(node, timing.name.namespaceUri);
     if (ref && removed.has(ref)) referenced = true;
   });
   return referenced;
@@ -182,10 +182,10 @@ function planPptxShapeMerge(ast: Parameters<typeof deletePptxAstShape>[0], comma
   const operation = command.operation;
   const pieces = operation==='fragment' ? splitShapeContours(canvas,paths)
     : [paths.reduce((left,right)=>left.op(right,ops[operation])).asWinding()];
-  if (!pieces.length) throw new Error('The selected shapes do not produce a nonempty area');
   const [firstPiece,...fragments] = pieces.map(shapePiece);
+  if (!firstPiece) throw new Error('The selected shapes do not produce a nonempty area');
   if (fragments.length && first.shape.text && first.shape.locks?.noTextEdit) throw new Error('PPTX fragment text is locked');
-  return { slide, shapeId:first.shape.id, ...firstPiece!, fragments, original:first.shape };
+  return { slide, shapeId:first.shape.id, ...firstPiece, fragments, original:first.shape };
 }
 
 function shapePiece(merged: NativePath) {
@@ -247,7 +247,8 @@ export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape
     for (const changed of duplicate.changedNodeIds) changedNodeIds.add(changed);
     if (original.text) {
       const target = next.presentation.slides.find((page:typeof slide)=>page.id===slide.id);
-      const clear = replaceDrawingText(next,target!,{ kind:'presentation.setShapeText',slideId:slide.id,shapeId:id,
+      if (!target) throw new Error('PPTX fragment slide was not found');
+      const clear = replaceDrawingText(next,target,{ kind:'presentation.setShapeText',slideId:slide.id,shapeId:id,
         paragraphs:[{runs:[{text:''}]}] },undefined);
       if (!clear || !('ast' in clear)) throw new Error('Unable to separate the fragment caption');
       next = clear.ast as typeof next;

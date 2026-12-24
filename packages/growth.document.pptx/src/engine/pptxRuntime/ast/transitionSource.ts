@@ -36,5 +36,6 @@ export function wrappedPptxTransition(root: Element): Container<Element> | undef
     && n.name.namespaceUri === pml && n.name.localName === 'transition');
   const node = selected && originals.get(selected);
   const ancestors = node && candidates.get(node);
-  if (node && ancestors) return { node, ancestors, parent: ancestors.at(-1)! };
+  const parent = ancestors?.at(-1);
+  if (node && ancestors && parent) return { node, ancestors, parent };
 }

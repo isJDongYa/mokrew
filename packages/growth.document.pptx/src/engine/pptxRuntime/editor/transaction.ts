@@ -168,7 +168,7 @@ function checkTargetLocks(ast: PresentationSnapshot, command: PresentationEdit) 
         if (locked && (groupLock || command.kind !== 'presentation.setShapeLocks')) {
           throw new Error('PPTX drawing selection is locked (noSelect): ' + shape.id);
         }
-        if (shape.locks?.noTextEdit && textChanges.has(command.kind!)) {
+        if (shape.locks?.noTextEdit && textChanges.has(command.kind)) {
           throw new Error('PPTX text editing is locked (noTextEdit): ' + shape.id);
         }
         targets.delete(shape.id);
@@ -183,7 +183,7 @@ function checkTargetLocks(ast: PresentationSnapshot, command: PresentationEdit) 
 // Inspect removed identities on the candidate tree. Grouping and reordering
 // preserve child anchors. Deleting a group also removes its descendants.
 function retainReviewAnchors(before: PresentationSnapshot, after: PresentationSnapshot, command: PresentationEdit) {
-  if (!command.slideId || !structural.has(command.kind!)) return;
+  if (!command.slideId || !structural.has(command.kind)) return;
   const previous = before.presentation.slides.find((s: PresentationSlide) => s.id === command.slideId);
   const slide = after.presentation.slides.find((s: PresentationSlide) => s.id === command.slideId);
   if (!slide?.modernComments?.length || !previous) return;
@@ -322,7 +322,7 @@ function editSnapshot({ ast, sourceEntries }: Draft, command: PresentationEdit, 
     command = { ...command, sameDocument };
     options = { ...options, clipboardFragment: fragment };
   }
-  if (isPptxMediaResourceEdit(command.kind!)) return editPptxMediaResource(ast, command);
+  if (isPptxMediaResourceEdit(command.kind)) return editPptxMediaResource(ast, command);
   if (command.kind === 'presentation.setShapePictureFill') {
     if (!command.slideId || !command.shapeId) throw new TypeError('Picture fill needs a slide and shape');
     return editPptxShapePictureFill(ast, {slideId:command.slideId,shapeId:command.shapeId,fill:command.fill});
@@ -354,7 +354,7 @@ function editSnapshot({ ast, sourceEntries }: Draft, command: PresentationEdit, 
     };
   }
   if (command.kind === 'presentation.setSlideTransitionSound') return editPptxTransitionSound(ast, command);
-  if (pptxGroupCommands.has(command.kind!)) return editPptxShapeGroups(ast, command);
+  if (pptxGroupCommands.has(command.kind)) return editPptxShapeGroups(ast, command);
   const result = applyPptxAstCommand(ast, command, { ...options, sourceEntries });
   if (!result) throw new Error(`PPTX does not support edit command ${command.kind}`);
   return result;
@@ -372,8 +372,9 @@ function verifyTarget(ast: PresentationSnapshot, command: PresentationEdit) {
   let children = itemAt(pages, 0).elements;
   for (const id of locator.groupPath) {
     const group = children.filter((s) => s.id === id);
-    if (group.length !== 1 || !isList(itemAt(group, 0).children)) mismatch();
-    children = itemAt(group, 0).children!;
+    const members = group[0]?.children;
+    if (group.length !== 1 || !isList(members)) return mismatch();
+    children = members;
   }
   const found = children.filter((s) => s.id === shapeId);
   if (found.length !== 1 || locator.nodeId !== (itemAt(found, 0).meta?.nodeId ?? 'pptx:shape:' + slideId + ':' + shapeId)) mismatch();

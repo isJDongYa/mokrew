@@ -64,7 +64,9 @@ function* records(nodes: Child[], source: string, locations: WeakMap<Element, Sp
     occurrences.set(name, number);
     const ownerPath = path + '/' + name + '[' + number + ']';
     if (section === 'source-elements') {
-      const { start, end } = locations.get(element)!;
+      const bounds = locations.get(element);
+      if (!bounds) throw new Error('PPTX element has no source location');
+      const { start, end } = bounds;
       yield { key: element.name.qualifiedName, detail: { name, parent, path: ownerPath, part, position: start,
         end, length: end - start } };
     } else {
@@ -93,7 +95,7 @@ export function inspectPresentationXmlSource(bytes: Uint8Array, part: string, se
   for (const match of source.matchAll(/\r\n|[\r\n]/gu)) lines.push(match.index + match[0].length);
   const terms = query.split(/\s+/u).filter(Boolean).map(value => {
     const exact = /^(name|path|parent)=(.+)$/u.exec(value);
-    return exact ? { field: exact[1], value: exact[2]! } : { value: value.toLowerCase() };
+    return exact ? { field: exact[1], value: exact[2] } : { value: value.toLowerCase() };
   });
   const selectedName = terms.find(term => term.field === 'name')?.value;
   const selectedPath = terms.find(term => term.field === 'path')?.value;
@@ -106,7 +108,7 @@ export function inspectPresentationXmlSource(bytes: Uint8Array, part: string, se
     if (terms.length) {
       const fields = [row.key, ...Object.values(row.detail)].map(value => String(value ?? '').toLowerCase());
       if (!terms.every(term => term.field ? row.detail[term.field] === term.value
-        : fields.some(value => value.includes(term.value)))) continue;
+        : fields.some(value => value.includes(term.value ?? '')))) continue;
     }
     if (total >= offset && rows.length < pageSize) {
       rows.push({ ...row, detail: { ...row.detail, ...coordinate(lines, row.detail.position as number) } });

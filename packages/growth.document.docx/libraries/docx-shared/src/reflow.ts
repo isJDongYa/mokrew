@@ -128,7 +128,7 @@ export function startDocxReflow<Metrics>(owner:DocxPaginationCache<Metrics>, wor
   const invalidatedBy=last?[...new Set([...Object.keys(environment),...Object.keys(last)])].filter(k=>environment[k]!==last[k]):[];
   const reason=!owner.last?'cold':!last?'schema':invalidatedBy.length?'environment':'match';
   const previous=reason==='match'?owner.last:undefined;
-  const current:Snapshot<Metrics>={schema:cacheSchema,environment,metrics:new Map(),flow:new Map()};
+  const current:Snapshot<Metrics>={schema:cacheSchema,environment,metrics:new Map<string, { input: string; value: Metrics; }>(),flow:new Map<string, Step>()};
   const rows={measured:0,reused:0,split:0};
   const measuredKeys:string[]=[];
   const dependencies:{source:string;start:string;length:number;page:number}[]=[];

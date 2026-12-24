@@ -48,7 +48,7 @@ function inspectCompatibility(bytes: Uint8Array, part: string): Row[] {
       onScope(node: XmlElement, scope: ReadonlyMap<string, string>) {
         for (const attribute of node.attributes) {
           if (attribute.name.namespaceUri !== OOXML_NAMESPACE.markupCompatibility) continue;
-          const prefixes = attribute.value.trim().split(/\s+/u).map(value => value.split(':', 1)[0]!).filter(Boolean);
+          const prefixes = attribute.value.trim().split(/\s+/u).map(value => value.split(':', 1)[0]).filter(prefix => prefix !== undefined).filter(Boolean);
           const bindings = [...new Set(prefixes)].map(prefix => prefix + ' = ' + (scope.get(prefix) ?? '')).join('\n');
           record(attribute.name.qualifiedName, node, { kind: 'directive', value: attribute.value, bindings });
         }
@@ -102,9 +102,10 @@ export function inspectPptxSourceEntries(entries: Entries, sourceName: string, p
     ? (sourceView ? request.query : request.query.slice(0, 512)).trim() : '';
   const offset = typeof request.offset === 'number' && Number.isSafeInteger(request.offset) ? Math.max(0, request.offset) : 0;
   if (sourceView) {
-    if (!xmlParts.includes(path)) throw new Error('请选择当前演示文稿中的 XML 部件。');
+    const bytes = entries.get(path);
+    if (!bytes || !xmlParts.includes(path)) throw new Error('请选择当前演示文稿中的 XML 部件。');
     return { section, part: path, xmlParts, offset, pageSize,
-      ...inspectPresentationXmlSource(entries.get(path)!, path, section, query, offset, pageSize,
+      ...inspectPresentationXmlSource(bytes, path, section, query, offset, pageSize,
         { raw: request.sourceRawOffset, decoded: request.sourceValueOffset }, signal) };
   }
   let rows: Row[] = [];
@@ -140,8 +141,9 @@ export function inspectPptxSourceEntries(entries: Entries, sourceName: string, p
   } else if (section === 'zip') {
     rows = physical.map(({ name, ...detail }) => ({ key: name, detail }));
   } else if (section === 'compatibility') {
-    if (!xmlParts.includes(path)) throw new Error('请选择当前演示文稿中的 XML 部件。');
-    rows = inspectCompatibility(entries.get(path)!, path);
+    const bytes = entries.get(path);
+    if (!bytes || !xmlParts.includes(path)) throw new Error('请选择当前演示文稿中的 XML 部件。');
+    rows = inspectCompatibility(bytes, path);
   } else {
     const signatures = inspectOoxmlDigitalSignatures(entries, packageModel as Parameters<typeof inspectOoxmlDigitalSignatures>[1]);
     rows = signatures.signatures.flatMap((signature: Signature) => [

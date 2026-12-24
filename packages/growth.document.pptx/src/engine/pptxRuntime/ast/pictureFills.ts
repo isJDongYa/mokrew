@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 export type PictureFillAsset = Readonly<{ mimeType: string; dataBase64: string }>;
 
 type RelativeRectangle = Readonly<{ l: number; t: number; r: number; b: number }>;
@@ -38,10 +39,10 @@ export type PictureFillProjection = PictureFillSource & Readonly<{
 export const emptyPictureFillBounds = Object.freeze({ l: 0, t: 0, r: 0, b: 0 });
 
 export function normalizePictureFillPlacement(input: unknown): PictureFillPlacement {
-  const source = input as { mode?: unknown; tile?: Record<string, unknown> } | undefined;
+  const source = isObject(input) ? input : undefined;
   if (source?.mode === 'stretch') return Object.freeze({ mode: 'stretch', stretchBounds: emptyPictureFillBounds });
   if (source?.mode !== 'tile') throw new TypeError('PPTX picture fill requires a tile or stretch mode');
-  const tile = source.tile;
+  const tile = isObject(source.tile) ? source.tile : undefined;
   return Object.freeze({
     mode: 'tile',
     tile: Object.freeze({
