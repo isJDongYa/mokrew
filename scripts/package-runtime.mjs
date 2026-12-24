@@ -9,10 +9,28 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { chmodSync, cpSync, existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { basename, join, relative, sep } from 'node:path';
+import { basename, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { omittedDependencies } from './runtime-vendors.mjs';
 import { transformSync } from 'esbuild';
+
+export const electronNotices = ['LICENSE', 'LICENSES.chromium.html'];
+
+// A clean npm ci installs the loader. Its first import provisions the platform distribution.
+export async function electronDistribution() {
+  const { default: runtime } = await import('electron');
+  const directory = fileURLToPath(new URL('./dist/', import.meta.resolve('electron')));
+  const mac = process.platform === 'darwin';
+  const source = mac ? join(directory, 'Electron.app') : directory;
+  const binary = mac ? 'Contents/MacOS/Electron' : process.platform === 'win32' ? 'electron.exe' : 'electron';
+  if (resolve(runtime) !== join(source, binary) || !existsSync(runtime)) {
+    throw new Error('打包需要当前项目锁定的 Electron 平台程序');
+  }
+  for (const file of electronNotices) {
+    if (!readFileSync(join(directory, file)).length) throw new Error('Electron 许可为空 ' + file);
+  }
+  return { directory, source, binary };
+}
 
 function supports(allowed, actual) {
   return !allowed || !allowed.includes('!' + actual) && (allowed.includes(actual) || allowed.every(value => value.startsWith('!')));

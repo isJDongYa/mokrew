@@ -24,7 +24,7 @@ import { nativeTarget } from './native-target.mjs';
 import { createInstaller } from './release-installers.mjs';
 import { macIcon, setWindowsIcon } from './app-icons.mjs';
 import { fileAssociations } from './file-associations.mjs';
-import { copyTerminalRuntime, runtimeDependencies, verifyPlatformContents } from './package-runtime.mjs';
+import { copyTerminalRuntime, electronDistribution, electronNotices, runtimeDependencies, verifyPlatformContents } from './package-runtime.mjs';
 import { copyVendorFiles, writeRuntimeManifest } from './runtime-vendors.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -124,21 +124,13 @@ function addCommands(app) {
 }
 
 async function assemble(app) {
-  // The npm package provisions its platform binary on first use, including after a fresh npm ci.
-  const { default: runtime } = await import('electron');
-  const electron = fileURLToPath(new URL('./dist/', import.meta.resolve('electron')));
-  const source = mac ? join(electron, 'Electron.app') : electron;
-  const binary = mac ? 'Contents/MacOS/Electron' : windows ? 'electron.exe' : 'electron';
-  if (resolve(runtime) !== join(source, binary) || !existsSync(runtime)) {
-    throw new Error('打包需要当前项目锁定的 Electron 平台程序');
-  }
+  const { directory: electron, source, binary } = await electronDistribution();
   cpSync(source, app, { recursive: true, verbatimSymlinks: true });
   const executable = join(app, dirname(binary), windows ? 'mokrew.exe' : 'mokrew');
   renameSync(join(app, binary), executable);
   if (windows) setWindowsIcon(executable);
   const resources = join(app, mac ? 'Contents/Resources' : 'resources');
-  for (const name of ['LICENSE', 'LICENSES.chromium.html']) {
-    if (!readFileSync(join(electron,name)).length) throw new Error('Electron 许可为空 '+name);
+  for (const name of electronNotices) {
     cpSync(join(electron,name),join(resources,name));
   }
   const ffmpeg = mac ? 'Contents/Frameworks/Electron Framework.framework/Libraries/libffmpeg.dylib'

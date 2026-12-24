@@ -18,7 +18,7 @@ import { distributionFiles, inventoryFile, sbomFile, sourceLine, validateRegistr
 import { cliNames } from './cli-registration.mjs';
 import { checkHeader, isOwnedCode, nativeNotice } from './license-headers.mjs';
 import { verifyTreeLicenses } from './stage-licenses.mjs';
-import { verifyPlatformContents } from './package-runtime.mjs';
+import { electronDistribution, electronNotices, verifyPlatformContents } from './package-runtime.mjs';
 
 const { values,positionals:[action, ...inputs] }=parseArgs({allowPositionals:true,
   options:{tree:{type:'string'},output:{type:'string'},installed:{type:'boolean'}}});
@@ -71,9 +71,10 @@ async function open(path) {
       if (!existsSync(join(program,'cli-registration.mjs'))) throw new Error('安装包缺少 CLI 注册脚本');
       if (lock.launchers.desktop) {
         await checkDesktop(program,lock.target.platform);
-        for (const file of ['LICENSE','LICENSES.chromium.html']) {
+        const { directory } = await electronDistribution();
+        for (const file of electronNotices) {
           const staged=readFileSync(join(program,'..',file));
-          if (digest(staged)!==digest(readFileSync(join(root,'node_modules/electron/dist',file))))
+          if (digest(staged)!==digest(readFileSync(join(directory,file))))
             throw new Error('安装包 Electron 许可不一致 '+file);
         }
       }
@@ -171,7 +172,8 @@ for (const input of targets) {
       emit('sbom.cdx.json',get(sbomFile));
       const files=Object.fromEntries(material.map(name=>[name,Buffer.from(get(name))]));
       if (record.target && record.components.some(c=>c.name==='@mokrew/growth.desktop')) {
-        for (const name of ['LICENSE','LICENSES.chromium.html']) files['electron/'+name]=readFileSync(join(root,'node_modules/electron/dist',name));
+        const { directory } = await electronDistribution();
+        for (const name of electronNotices) files['electron/'+name]=readFileSync(join(directory,name));
       }
       emit('third-party-notices.zip',zipSync(files));
     }
