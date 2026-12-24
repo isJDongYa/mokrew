@@ -41,6 +41,26 @@ test('type policy detects escape hatches and reads from untyped sources', () => 
   assert.equal(rules.filter(r => r === 'suppression').length, 2)
 })
 
+test('raw inputs require validation before becoming arrays or typed values', () => {
+  const findings = check(`
+    declare const wire: unknown
+    const masked = wire as unknown
+    const rows = wire as readonly unknown[][]
+    const aliases = wire as ReadonlyArray<unknown>
+    const nested = <Array<unknown[]>>wire
+  `)
+  assert.equal(findings.filter(item => item.rule === 'opaque-assertion').length, 4)
+  assert.deepEqual(check(`
+    declare function read(): any
+    const wire: unknown = read()
+    if (typeof wire === 'number') { const n: number = wire }
+  `).map(item => item.rule), ['explicit-any'])
+})
+
+test('the workspace has no type exceptions', () => {
+  assert.deepEqual(JSON.parse(readFileSync(join(root, 'scripts/type-baseline.json'), 'utf8')), {})
+})
+
 test('type policy accepts narrowing and does not interpret literal text as directives', () => {
   assert.deepEqual(check(`
     const example = "// @ts-ignore"

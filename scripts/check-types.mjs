@@ -10,6 +10,18 @@ const cast = node => ts.isAsExpression(node) || ts.isTypeAssertionExpression(nod
 const unsafe = type => Boolean(type.flags & ts.TypeFlags.Any)
 const explicitUnknown = type => type?.kind === ts.SyntaxKind.UnknownKeyword
 
+// Use a typed variable for untrusted inputs and narrow it at the boundary.
+// Casting a value to an opaque array does not validate its dimensions.
+function opaqueAssertion(type) {
+  if (explicitUnknown(type)) return true
+  if (ts.isArrayTypeNode(type)) return opaqueAssertion(type.elementType)
+  if (ts.isParenthesizedTypeNode(type) || ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword)
+    return opaqueAssertion(type.type)
+  return ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName)
+    && ['Array', 'ReadonlyArray'].includes(type.typeName.text)
+    && type.typeArguments?.length === 1 && opaqueAssertion(type.typeArguments[0])
+}
+
 // Check only the first-party inputs of the root project. Library declarations
 // still participate in inference, so an untyped API cannot silently leak in.
 export function inspectTypes(program, files = program.getRootFileNames()) {
@@ -32,6 +44,7 @@ export function inspectTypes(program, files = program.getRootFileNames()) {
         const expression = ts.skipParentheses(node.expression)
         if (cast(expression) && (explicitUnknown(expression.type) || expression.type.kind === ts.SyntaxKind.AnyKeyword))
           report('double-assertion', start())
+        if (opaqueAssertion(node.type)) report('opaque-assertion', start())
         if (node.type.kind === ts.SyntaxKind.NeverKeyword) report('assert-never', start())
       }
       if (ts.isNonNullExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'undefined')
@@ -41,8 +54,7 @@ export function inspectTypes(program, files = program.getRootFileNames()) {
         // Assigning external data to an explicitly opaque input is safe. All
         // subsequent reads require a guard before it can enter a typed model.
         const parent = node.parent
-        const quarantined = (ts.isVariableDeclaration(parent) && parent.initializer === node && explicitUnknown(parent.type))
-          || (cast(parent) && explicitUnknown(parent.type))
+        const quarantined = ts.isVariableDeclaration(parent) && parent.initializer === node && explicitUnknown(parent.type)
         if (!quarantined && unsafe(checker.getTypeAtLocation(node))) report('unsafe-value', start())
       }
       ts.forEachChild(node, visit)
@@ -108,17 +120,19 @@ export function checkProject(directory, { emit = false, workspaceOutput, reduce 
   if (!config) throw new Error('Missing TypeScript project in ' + directory)
   requireClean(config.errors)
   const { strict, noCheck, noResolve, noEmitOnError, noEmit } = config.options
-  if (!strict || noCheck || noResolve || !noEmitOnError || (emit && noEmit)) {
+  const weakened = ['noImplicitAny', 'strictNullChecks', 'strictFunctionTypes', 'useUnknownInCatchVariables']
+    .some(key => config.options[key] === false)
+  if (!strict || weakened || noCheck || noResolve || !noEmitOnError || (emit && noEmit)) {
     throw new Error('TypeScript project must check types and dependencies before emitting ' + directory)
   }
   const program = ts.createProgram(config.fileNames, config.options)
   requireClean(ts.getPreEmitDiagnostics(program))
   const findings = inspectTypes(program)
   const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'))
-  const failures = regressions(findings, baseline)
-  if (failures.length) {
-    for (const {file,line,column,rule} of failures.slice(0,60)) console.error(file + '(' + line + ',' + column + ') ' + rule)
-    throw new Error('New type violations: ' + failures.length)
+  if (Object.keys(baseline).length) throw new Error('Type exceptions are no longer allowed')
+  if (findings.length) {
+    for (const {file,line,column,rule} of findings.slice(0,60)) console.error(file + '(' + line + ',' + column + ') ' + rule)
+    throw new Error('Type violations: ' + findings.length)
   }
   if (reduce) {
     if (resolve(directory) !== resolve(root)) throw new Error('Only the root project can update the type baseline')
@@ -130,7 +144,7 @@ export function checkProject(directory, { emit = false, workspaceOutput, reduce 
     if (result.emitSkipped) throw new Error('TypeScript skipped output in ' + directory)
     if (!workspaceOutput) prepareRuntimeAssets(directory)
   }
-  console.log('Checked ' + config.fileNames.length + ' TypeScript files. No new type violations.')
+  console.log('Checked ' + config.fileNames.length + ' TypeScript files. No type violations.')
 }
 
 function main() {
@@ -149,6 +163,7 @@ function main() {
 
 export function serializeBaseline(counts) {
   const rows = Object.keys(counts).sort().map(file => '  ' + JSON.stringify(file) + ': ' + JSON.stringify(counts[file]))
+  if (!rows.length) return '{}\n'
   return '{\n' + rows.join(',\n') + '\n}\n'
 }
 
