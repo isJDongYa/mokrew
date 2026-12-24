@@ -4,7 +4,7 @@ import { exportOfficePdf, officeArchive, printableClone } from '@mokrew/document
 import type { PrintablePage } from '@mokrew/workbench/ui/values';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { stringValue, type Fields } from '@mokrew/contracts/field-values';
-import { resolveSheetPaper } from './sheet-print-view.js';
+import { resolveSheetPaper, sheetPaper } from './sheet-print-view.js';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
 import { renderSheetCamera } from './sheet-camera.js';
 import { planPictureExport } from './sheet-picture-import.js';
@@ -57,7 +57,7 @@ async function sources(context:Context,options:Options,signal:AbortSignal){
     }
     const series = await sheetPrintSeries(read, id, range);
     for (let index = 1; index <= series.count; index++) {
-      const page = await series.page(index);
+      const page = sheetPaper(await series.page(index));
       signal.throwIfAborted();
       papers.push({node:await resolveSheetPaper(page,resource),width:page.width,height:page.height,label:name+' · '+index});
     }

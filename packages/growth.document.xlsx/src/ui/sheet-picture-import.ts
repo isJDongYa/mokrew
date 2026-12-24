@@ -5,7 +5,7 @@ import { button, element, field, input, type MenuAction } from '@mokrew/workbenc
 import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
 import type { RangePicker } from './sheet-page-setup.js';
-import { captureSheetCamera, type SheetCameraPage } from './sheet-camera.js';
+import { captureSheetCamera, cameraPage } from './sheet-camera.js';
 
 type Read=(request:Fields)=>Promise<Fields>;
 type Label=(zh:string,en:string)=>string;
@@ -131,7 +131,7 @@ export async function planPictureExport(read:Read,sheet:string,source:string,sca
   if((bounds.end.row-bounds.start.row+1)*(bounds.end.column-bounds.start.column+1)>4096)
     throw new Error(t('当前工作表截图支持 4096 格以内的区域，请缩小选区','Select up to 4,096 cells for a worksheet image'));
   const area=ref(bounds.start.row,bounds.start.column)+':'+ref(bounds.end.row,bounds.end.column);
-  const page=await read({view:'camera',sheet,source:area}) as unknown as SheetCameraPage;
+  const page=cameraPage(await read({view:'camera',sheet,source:area}));
   await verify();
   const width=Math.round(page.width*scale),height=Math.round(page.height*scale);
   if(![1,2].includes(scale)||!(width>0&&height>0)||width*height>32000000)

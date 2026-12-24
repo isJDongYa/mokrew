@@ -8,7 +8,7 @@ import type { WorkbookXmlMap, WorkbookXmlValueCommand } from '@mokrew/contracts/
 import type { SheetLayout } from '@mokrew/document/sheet-layout';
 import type { SheetSelection, SheetWorkbench, WorkbookContext } from './sheet-workbench.js';
 import type { createSheetSelectionActions } from './sheet-selection-actions.js';
-import { captureSheetCamera, type SheetCameraPage } from './sheet-camera.js';
+import { captureSheetCamera, cameraPage } from './sheet-camera.js';
 import { createSheetClipboard } from './sheet-clipboard.js';
 import { worksheetPicture } from './sheet-copy-picture.js';
 import { createSheetRtdFeed } from './sheet-rtd-feed.js';
@@ -99,7 +99,7 @@ export function createWorkbookEditing(shared: WorkbookContext, view: OfficeView,
     shared.commitInput();
     await shared.pending;
     const { id, revision } = shared.document, signal = shared.signal;
-    const page=(await shared.read({view:'camera',sheet:selection.sheet,source},signal)).content as unknown as SheetCameraPage;
+    const page=cameraPage((await shared.read({view:'camera',sheet:selection.sheet,source},signal)).content);
     const bytes=await captureSheetCamera(page,pictureUrl,signal);
     signal.throwIfAborted();
     if(shared.lifetime.aborted || shared.document?.id !== id || shared.document.revision !== revision || shared.document.mode !== 'edit') return;
@@ -124,7 +124,7 @@ export function createWorkbookEditing(shared: WorkbookContext, view: OfficeView,
     },
     picture:async(sheet,source,choice)=>{
       const signal=shared.signal??shared.lifetime;
-      const page=(await shared.read({view:'camera',sheet,source},signal)).content as unknown as SheetCameraPage;
+      const page=cameraPage((await shared.read({view:'camera',sheet,source},signal)).content);
       const native=sheets().find(item=>item.id===sheet);
       const settings=obj(native?.printSettings);
       const view=choice.print ? {...page,gridLines:obj(settings.options).gridLines===true,

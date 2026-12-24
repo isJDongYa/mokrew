@@ -1,5 +1,4 @@
 import type { Fields } from '@mokrew/contracts/field-values';
-import type { resolveSheetPaper } from './sheet-print-view.js';
 
 export type PrintSource = {
   revision: number;
@@ -22,14 +21,15 @@ export function sheetPrintReader(source: PrintSource, changed: string) {
   return { read, check };
 }
 
-type Paper = Parameters<typeof resolveSheetPaper>[0];
 type Read = (fields: Fields) => Promise<Fields>;
 
 // Page one carries the page count. Reuse it when the requested output
 // includes it, and leave all other pages lazy for ranges and duplex jobs.
 export async function sheetPrintSeries(read: Read, sheet: string, range?: string) {
-  const fetchPage = async (page: number) =>
-    await read({ view: 'print', sheet, page, ...(range ? { range } : {}) }) as unknown as Paper;
+  const fetchPage = (page: number) =>
+    read({ view: 'print', sheet, page, ...(range ? { range } : {}) });
   const first = await fetchPage(1);
+  if (typeof first.count !== 'number' || !Number.isSafeInteger(first.count) || first.count < 0)
+    throw new Error('Invalid worksheet print page count');
   return { count: first.count, page: (index: number) => index === 1 ? Promise.resolve(first) : fetchPage(index) };
 }

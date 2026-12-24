@@ -1,3 +1,4 @@
+import { isStringList, isSheetList, recordsOf, textFields } from './sheet-inputs.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { sheetAddress, sheetColumn, sheetLimits } from '@mokrew/document/sheet-layout';
@@ -11,6 +12,12 @@ type SourceOptions={
 type PivotField={index:number;label:string;numeric:boolean};
 type PivotPlan={name:string;destination:string;blockers:string[];collisions:string[];
   rows:{cell:string;value:unknown}[][]};
+
+function pivotPlan(input: Params): input is PivotPlan {
+  return textFields(input,'name','destination') && isStringList(input.blockers) && isStringList(input.collisions)
+    && isSheetList(input.rows) && input.rows.every(row =>
+      recordsOf(row, item => typeof item.cell === 'string' && 'value' in item));
+}
 
 export function openSheetPivot(app:Workbench,anchor:HTMLElement,sourceSheetId:string,range:string,sheets:Source[],
   read:(query:Params,signal:AbortSignal)=>Promise<Params>,apply:(edit:Params)=>Promise<void>,locate:(sheetId:string,cell:string)=>void,chart=false,setup:SourceOptions={}) {
@@ -136,7 +143,8 @@ export function openSheetPivot(app:Workbench,anchor:HTMLElement,sourceSheetId:st
       const selectors={...base,...(defined?{sourceTableId:defined.id}:{}),sheetId:sheet.control.value,destination:destination.control.value.trim().toUpperCase(),
         name:name.control.value.trim(),rowField:Number(rows.control.value),columnField:columns.control.value==='' ? null : Number(columns.control.value),
         valueField:Number(values.control.value),subtotal:aggregate.control.value};
-      const plan=await read({view:'pivotPlan',...selectors},job.signal) as unknown as PivotPlan;
+      const plan=await read({view:'pivotPlan',...selectors},job.signal);
+      if (!pivotPlan(plan)) throw new Error('Invalid PivotTable preview');
       if(job.signal.aborted) return;
       name.control.placeholder=plan.name;
       const table=element('table');

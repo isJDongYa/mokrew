@@ -1,3 +1,4 @@
+import { analysisRows, numericFields, isStringList } from './sheet-inputs.js';
 import { sheetAddress, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
@@ -14,6 +15,11 @@ type Settings={operation:string;top:boolean;left:boolean;link:boolean;sources:{n
 const remembered=new WeakMap<Workbench,Map<string,Settings>>();
 type Report={destination:string;rowCount:number;blockers:string[];collisions:string[];collisionCount:number;
   rows:{kind:string;fields:{cell:string;value:unknown;formula?:string}[]}[]};
+function consolidationReport(value: Fields): value is Report {
+  return typeof value.destination === 'string' && numericFields(value,'rowCount','collisionCount')
+    && isStringList(value.blockers) && isStringList(value.collisions) && analysisRows(value.rows);
+}
+
 export interface ConsolidationContext {
   scope:{id:string;workspace?:string};
   editor:boolean;
@@ -256,7 +262,8 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
       const command={sheetId,destination:dest,operation:operation.value,useTopRow:top.node.checked,
         useLeftColumn:left.node.checked,link:linked.node.checked,sources:await sources(request.signal)};
       if(request.signal.aborted)return;
-      const report=await read({view:'consolidateRanges',...command},request.signal) as unknown as Report;
+      const report=await read({view:'consolidateRanges',...command},request.signal);
+      if (!consolidationReport(report)) throw new Error('Invalid consolidation result');
       if(request.signal.aborted)return;
       if(context&&(revision===undefined||context.revision()!==revision))throw stale();
       preview={report,command,revision};

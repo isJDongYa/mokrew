@@ -1,3 +1,4 @@
+import { isStringList, isSheetList, isSheetRecord, recordsOf, textFields, optionalText } from './sheet-inputs.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -5,6 +6,15 @@ type Fields = Record<string,unknown>;
 type RecordField = {index:number; header:string; type:'text'|'number'|'logical'|'date'|'calculated'; formula?:string};
 type RecordOutput = {range:string; table?:{name:string; range:string}; fields:RecordField[];
   records:{row:number;values:unknown[]}[]; destination:string; blockers:string[]};
+function recordOutput(value: Fields): value is RecordOutput {
+  return textFields(value,'range','destination') && isStringList(value.blockers)
+    && (value.table === undefined || isSheetRecord(value.table) && textFields(value.table, 'name', 'range'))
+    && recordsOf(value.fields, item => typeof item.index === 'number' && typeof item.header === 'string'
+      && optionalText(item.formula) && (item.type === 'text' || item.type === 'number' || item.type === 'logical'
+        || item.type === 'date' || item.type === 'calculated'))
+    && recordsOf(value.records, item => typeof item.row === 'number' && isSheetList(item.values));
+}
+
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
 export function openSheetRecordForm(app: Workbench, anchor: HTMLElement, sheetId: string, range: string,
@@ -110,7 +120,8 @@ export function openSheetRecordForm(app: Workbench, anchor: HTMLElement, sheetId
     try {
       const response=await read({view:'recordForm',sheetId,range:sourceRange},current.signal);
       if (current.signal.aborted) return;
-      result=response as unknown as RecordOutput;
+      if (!recordOutput(response)) throw new Error('Invalid worksheet record form');
+      result=response;
       show(result.records.length);
     } catch (error) {
       if (!current.signal.aborted) status.textContent=error instanceof Error ? error.message : String(error);

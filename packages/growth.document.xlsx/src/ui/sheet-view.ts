@@ -8,7 +8,7 @@ import {sheetSelectionSummary} from './sheet-selection-summary.js';
 import {bindSheetViewport} from './sheet-window-state.js';
 import {defaultHighlight,sheetHighlight} from './sheet-highlight.js';
 import {openSheetPivotFieldFilter} from './sheet-pivot-field-filter.js';
-import {openQueryPivotFilter,type QueryReport} from './sheet-query-pivot.js';
+import {openQueryPivotFilter,queryReport} from './sheet-query-pivot.js';
 import {calculationDescription,commonFunctions,functionName,rememberFunction} from './sheet-function-catalog.js';
 import type { SheetParticipant } from '@mokrew/contracts/document-engine';
 import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetDrawingBox, sheetColumn, sheetRowPoints, sheetCellWritable, sheetLimits, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
@@ -58,7 +58,7 @@ import { numeric, object, records, stringValue } from '@mokrew/contracts/field-v
 import { renderOfficeChart } from './sheet-chart-render.js';
 import { mountSheetChartViewport } from './sheet-chart-viewport.js';
 import { installSheetPictureHitTest, paintWorksheetPicture, paintWorksheetShape } from './sheet-drawing-source.js';
-import { renderSheetCamera, type SheetCameraPage } from './sheet-camera.js';
+import { renderSheetCamera, cameraPage, type SheetCameraPage } from './sheet-camera.js';
 import { paintWorksheetSparkline } from './sheet-sparkline.js';
 import { paintSavedSlicer } from './sheet-slicer.js';
 import { paintSheetTimeline } from './sheet-timeline.js';
@@ -3634,7 +3634,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       event.stopPropagation();
       if(!changeAxis||sheet.protection?.sheet)return;
       const sheetId=sheet.id,cell=address(position);
-      openQueryPivotFilter(app,control,async signal=>await options.read({view:'pivotRevision',sheetId,cell},signal) as unknown as QueryReport,
+      openQueryPivotFilter(app,control,signal=>options.read({view:'pivotRevision',sheetId,cell},signal).then(queryReport),
         async(report,fields)=>{await changeAxis({kind:'sheet.revisePivotFields',sheetId,pivotId:report.id,
           queryFields:{...fields,digest:report.digest}})});
     },'chevron-down','worksheet-pivot-filter');
@@ -4222,7 +4222,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if(!source || !id) return;
     let data=cameraPages.get(id);
     if(!data) {
-      data=options.read({view:'camera',sheet:sheet.id,source,drawingId:id},options.signal) as unknown as Promise<SheetCameraPage>;
+      data=options.read({view:'camera',sheet:sheet.id,source,drawingId:id},options.signal).then(cameraPage);
       cameraPages.set(id,data);
     }
     void data.then(async page=>{

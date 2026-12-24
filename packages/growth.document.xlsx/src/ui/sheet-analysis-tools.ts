@@ -1,3 +1,4 @@
+import { analysisRows, isSheetList, isStringList, numericFields, recordsOf, textFields } from './sheet-inputs.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { openConsolidation, type ConsolidationContext } from './sheet-consolidate.js';
 import { openInPlaceSubtotal } from './sheet-subtotal.js';
@@ -13,6 +14,14 @@ type Result={
   blockers?:string[]; collisions?:string[]; collisionCount?:number; totalChanges?:number;
   changes?:{cell:string;before:string;after:unknown;type:string}[];
 };
+
+function analysisResult(input: Fields): input is Result {
+  if (input.changes !== undefined) return numericFields(input,'totalChanges')
+    && recordsOf(input.changes, item => textFields(item,'cell','before','type') && 'after' in item);
+  return analysisRows(input.rows) && isSheetList(input.schema)
+    && numericFields(input,'groups','rowCount','collisionCount') && typeof input.destination === 'string'
+    && isStringList(input.blockers) && isStringList(input.collisions);
+}
 
 export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:SheetAnalysisTool, sheetId:string, range:string,
   sheets: Source[], read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(edit:Fields)=>Promise<void>,locate:(cell:string,end?:string)=>void,
@@ -211,7 +220,8 @@ function openReport(app:Workbench, anchor:HTMLElement, mode:'subtotal'|'cleanup'
     output.replaceChildren();
     status.textContent=local('正在预览…','Preparing preview…');
     try {
-      const result=await read(fields,request.signal) as unknown as Result;
+      const result=await read(fields,request.signal);
+      if (!analysisResult(result)) throw new Error('Invalid worksheet analysis result');
       if (request.signal.aborted) return;
       current=result;
       command=fields;

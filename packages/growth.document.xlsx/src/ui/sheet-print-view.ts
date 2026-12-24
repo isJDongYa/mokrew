@@ -1,3 +1,4 @@
+import { isSheetRecord, recordsOf, textFields, numericFields, booleanFields, optionalText } from './sheet-inputs.js';
 import { intersectsSheetMerge, sheetColumn } from '@mokrew/document/sheet-layout';
 import type { SheetMerge } from '@mokrew/document/sheet-layout';
 import { bindPageKeys, createPageControls, pageMode, pageNumber } from '@mokrew/document/ui/document-pages';
@@ -29,6 +30,42 @@ type PrintPage = {
   horizontalCentered: boolean; verticalCentered: boolean; rightToLeft?: boolean;
 };
 type Read = (page: number, signal: AbortSignal, reference?: string) => Promise<Record<string, unknown>>;
+
+function isPrintRuns(value: unknown) {
+  return value === undefined || isSheetRecord(value) && ['left','center','right'].every(key =>
+    recordsOf(value[key], run => optionalText(run.text) && (run.image === undefined ||
+      isSheetRecord(run.image) && typeof run.image.resourceId === 'string')));
+}
+
+function printCell(cell: Record<string,unknown>) {
+  return typeof cell.ref === 'string' && numericFields(cell,'row','column')
+    && (cell.cellImage === undefined || isSheetRecord(cell.cellImage) && typeof cell.cellImage.resourceId === 'string');
+}
+
+export function isSheetPaper(value: unknown): value is PrintPage {
+  if (!isSheetRecord(value)) return false;
+  const axis = (input: unknown) => recordsOf(input, entry => numericFields(entry,'index','size'));
+  const corner = (input: unknown) => input === undefined || isSheetRecord(input) && numericFields(input,'row','column');
+  return numericFields(value,'index','count','number','width','height','scale')
+    && textFields(value,'header','footer') && optionalText(value.endNotes)
+    && booleanFields(value,'headings','gridLines','monochrome','horizontalCentered','verticalCentered')
+    && corner(value.gridStart) && corner(value.gridEnd) && axis(value.rows) && axis(value.columns)
+    && isSheetRecord(value.padding) && numericFields(value.padding,'left','right','top','bottom','header','footer')
+    && isPrintRuns(value.headerSections) && isPrintRuns(value.footerSections)
+    && (value.displayNotes === undefined || recordsOf(value.displayNotes, note =>
+      textFields(note,'ref','text') && numericFields(note,'x','y','width','height')))
+    && (value.objects === undefined || recordsOf(value.objects, entry =>
+      typeof entry.id === 'string' && numericFields(entry,'left','top','width','height','sourceWidth','sourceHeight','clipX','clipY')))
+    && (value.merges === undefined || recordsOf(value.merges, merge =>
+      numericFields(merge,'startRow','startColumn','endRow','endColumn')))
+    && (value.mergeAnchors === undefined || recordsOf(value.mergeAnchors,printCell))
+    && recordsOf(value.cells, row => typeof row.index === 'number' && recordsOf(row.cells,printCell));
+}
+
+export function sheetPaper(value: unknown) {
+  if (!isSheetPaper(value)) throw new Error('Invalid worksheet print page');
+  return value;
+}
 
 export async function resolveSheetPaper(page: PrintPage, pictureUrl: (resource: string) => Promise<string>): Promise<HTMLElement> {
   const images = new Set([...Object.values(page.headerSections ?? {}), ...Object.values(page.footerSections ?? {})]
@@ -283,7 +320,7 @@ export async function mountSheetPrint(app: Workbench, viewport: HTMLElement, too
   const fitKey = storage + ':fit';
   let mode = pageMode(key);
   let fit = localStorage.getItem(fitKey) === 'page' ? 'page' : 'width';
-  const initial = await read(Number(localStorage.getItem(storage + ':page')) || 1, signal, reference) as unknown as PrintPage;
+  const initial = sheetPaper(await read(Number(localStorage.getItem(storage + ':page')) || 1, signal, reference));
   signal.throwIfAborted();
   let current = pageNumber(initial.index, initial.count);
   let scale = 1;
@@ -333,7 +370,7 @@ export async function mountSheetPrint(app: Workbench, viewport: HTMLElement, too
     active.set(index, { slot, controller });
     function load(): void {
       slot.replaceChildren();
-      const data = index === initial.index ? Promise.resolve(initial) : read(index, controller.signal) as unknown as Promise<PrintPage>;
+      const data = index === initial.index ? Promise.resolve(initial) : read(index, controller.signal).then(sheetPaper);
       void data.then(async value => {
         if (controller.signal.aborted) return;
         const paper = await resolveSheetPaper(value, pictureUrl);

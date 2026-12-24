@@ -1,3 +1,4 @@
+import { recordsOf, textFields } from './sheet-inputs.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -7,6 +8,11 @@ import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { sheetAddress,sheetColumn,sheetLimits } from '@mokrew/document/sheet-layout';
 
 type Available={pivotId:string;name:string;fields:{index:number;name:string}[];error?:string};
+function slicerFields(value: Fields): value is Available {
+  return textFields(value,'pivotId','name') && recordsOf(value.fields,
+    field => typeof field.index === 'number' && typeof field.name === 'string');
+}
+
 type Option={name:string;detail?:string;checked?:boolean;locked?:boolean};
 
 function slicerDialog(app:Workbench,anchor:HTMLElement,css:string,title:string,
@@ -113,8 +119,9 @@ export function openPivotSlicerInsertion(app:Workbench,anchor:HTMLElement,select
   picker.status.textContent=label(['正在读取透视表字段…','Reading pivot fields…']);
   void query({view:'pivotSlicerOptions',sheetId:selection.sheet,cell:selection.cell},picker.signal).then(result=>{
     if(picker.signal.aborted)return;
-    pivot=result as unknown as Available;
-    if(pivot.error){picker.status.textContent=pivot.error;return}
+    if(typeof result.error === 'string'){picker.status.textContent=result.error;return}
+    if (!slicerFields(result)) throw new Error('Invalid PivotTable slicer');
+    pivot=result;
     picker.status.textContent=pivot.fields.length?pivot.name:label(['缓存中没有可用的切片器字段','The cache has no available slicer fields']);
     if(pivot.fields.length)picker.status.classList.add('sheet-slicer-context');
     picker.populate(pivot.fields);

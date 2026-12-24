@@ -28,3 +28,21 @@ export function sheetRevision(value: unknown) {
 export function isAbortError(error: unknown) {
   return error !== null && typeof error === 'object' && 'name' in error && error.name === 'AbortError';
 }
+
+export function recordsOf(value: unknown, valid: (item: Fields) => boolean) {
+  return isSheetList(value) && value.every(item => isSheetRecord(item) && valid(item));
+}
+
+export const textFields = (value: Fields, ...keys: string[]) =>
+  keys.every(key => typeof value[key] === 'string');
+export const numericFields = (value: Fields, ...keys: string[]) =>
+  keys.every(key => typeof value[key] === 'number' && Number.isFinite(value[key]));
+export const booleanFields = (value: Fields, ...keys: string[]) =>
+  keys.every(key => typeof value[key] === 'boolean');
+export const optionalText = (value: unknown) => value === undefined || typeof value === 'string';
+export const nullableNumber = (value: unknown) => value === null || typeof value === 'number';
+
+export function analysisRows(rows: unknown) {
+  return recordsOf(rows, row => typeof row.kind === 'string' && recordsOf(row.fields,
+    item => typeof item.cell === 'string' && 'value' in item && optionalText(item.formula)));
+}

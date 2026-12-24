@@ -1,9 +1,10 @@
+import { booleanFields, isNumberList, isSheetRecord, isStringList, nullableNumber, numericFields, recordsOf, textFields } from './sheet-inputs.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-import {mountQueryPivot,type QueryReport} from './sheet-query-pivot.js';
+import {mountQueryPivot,queryReport} from './sheet-query-pivot.js';
 
 type Fields=Record<string,unknown>;
 type Axis='row'|'column'|'value'|'filter';
@@ -13,6 +14,21 @@ type Options={rowSort:string;columnSort:string;layout:string;style?:Record<strin
 type Pivot={id:string;name:string;range:string;cacheId:number;records:number;dependentReports:string[];
   presentation:Options;fields:{index:number;name:string;items:string[]}[];rows:number;columns:number|null;values:number;subtotal:string;
   dateFields:number[];grouping:{field:number;unit:string}|null;error?:string};
+
+function pivotModel(value: Fields): value is Pivot {
+  const options=value.presentation;
+  return textFields(value,'id','name','range','subtotal') && numericFields(value,'cacheId','records','rows','values')
+    && nullableNumber(value.columns) && isStringList(value.dependentReports) && isNumberList(value.dateFields)
+    && (value.grouping === null || isSheetRecord(value.grouping) && typeof value.grouping.field === 'number'
+      && typeof value.grouping.unit === 'string')
+    && recordsOf(value.fields, field => typeof field.index === 'number' && typeof field.name === 'string' && isStringList(field.items))
+    && isSheetRecord(options) && textFields(options,'rowSort','columnSort','layout','caption','summary','showDataAs')
+    && booleanFields(options,'summaryTop','showAll','insertBlankRow','insertPageBreak')
+    && numericFields(options,'baseField','baseItem','numberFormatId')
+    && nullableNumber(options.filter) && nullableNumber(options.selected)
+    && (options.style === undefined || isSheetRecord(options.style)
+      && Object.values(options.style).every(item => item === undefined || typeof item === 'string' || typeof item === 'boolean'));
+}
 
 export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:SheetSelection,
     query:(fields:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(command:Fields)=>Promise<void>,
@@ -80,16 +96,15 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
   panel.setAttribute('aria-busy','true');
   void query(context,controller.signal).then(result=>{
     if(controller.signal.aborted)return;
-    value=result as unknown as Pivot;
-    if(value.error){
+    if(typeof result.error === 'string'){
       // An unavailable automatic panel must not cover a newly inserted control.
       // Explicitly opened or pinned panels still explain the limitation.
       if(dock?.automatic && !pinned)close();
-      else status.textContent=value.error;
+      else status.textContent=result.error;
       return;
     }
     if(result.query===true){
-      const report=result as unknown as QueryReport;
+      const report=queryReport(result);
       mountQueryPivot(app,panel,report,close,async queryFields=>{
         await apply({kind:'sheet.revisePivotFields',sheetId:selection.sheet,pivotId:report.id,
           queryFields:{...queryFields,digest:report.digest}});
@@ -99,6 +114,8 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
       },controller.signal);
       return;
     }
+    if (!pivotModel(result)) throw new Error('Invalid PivotTable field model');
+    value=result;
     mount(value);
   }).catch(report).finally(()=>panel.removeAttribute('aria-busy'));
   status.textContent=local(['正在读取原生透视字段…','Reading native pivot fields…']);

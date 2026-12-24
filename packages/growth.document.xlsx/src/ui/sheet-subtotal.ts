@@ -1,9 +1,15 @@
+import { booleanFields, isSheetList } from './sheet-inputs.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { ConsolidationContext } from './sheet-consolidate.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Fields=Record<string,unknown>;
 type Settings={range:string;schema:unknown[];summaryBelow:boolean;hasSubtotals:boolean};
+function subtotalSettings(value: Fields): value is Settings {
+  return typeof value.range === 'string' && isSheetList(value.schema)
+    && booleanFields(value,'summaryBelow','hasSubtotals');
+}
+
 const functions=[
   ['SUM','求和','Sum'],['COUNTA','计数','Count'],['AVERAGE','平均值','Average'],
   ['MAX','最大值','Max'],['MIN','最小值','Min'],['PRODUCT','乘积','Product'],
@@ -99,7 +105,8 @@ export function openInPlaceSubtotal(app:Workbench,sheetId:string,range:string,
   }
   async function load(){
     try{
-      const response=await read({...request,settingsOnly:true},pending.signal) as unknown as Settings;
+      const response=await read({...request,settingsOnly:true},pending.signal);
+      if (!subtotalSettings(response)) throw new Error('Invalid subtotal settings');
       if(pending.signal.aborted)return;
       if(!current())throw stale();
       settings=response;

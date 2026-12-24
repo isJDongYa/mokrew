@@ -1,3 +1,4 @@
+import { isSheetList, isSheetRecord, recordsOf, numericFields, optionalText } from './sheet-inputs.js';
 import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { availableWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
 import type { mountSheetView } from './sheet-view.js';
@@ -57,6 +58,25 @@ type Binding = {
   dispatch: (command: Fields) => Promise<void>;
 };
 
+function isWorksheet(value: Fields): value is Options['sheets'][number] {
+  const layout = value.layout;
+  return typeof value.id === 'string' && typeof value.name === 'string'
+    && numericFields(value,'maxRow','maxColumn') && optionalText(value.state) && optionalText(value.kind)
+    && (layout === undefined || isSheetRecord(layout)
+      && (layout.rows === undefined || recordsOf(layout.rows, entry => typeof entry.row === 'number'))
+      && (layout.columns === undefined || recordsOf(layout.columns, entry => numericFields(entry,'min','max'))))
+    && (value.merges === undefined || recordsOf(value.merges, entry => numericFields(entry,'startRow','endRow','startColumn','endColumn')))
+    && (value.drawings === undefined || isSheetList(value.drawings) && value.drawings.every(isSheetRecord));
+}
+
+function isDefinedRange(value: Fields): value is Options['definedNames'][number] {
+  return typeof value.name === 'string' && [value.scope,value.sheet,value.start,value.end].every(optionalText);
+}
+
+function isWorkbookView(value: Fields): value is Options['customViews'][number] {
+  return typeof value.name === 'string' && typeof value.guid === 'string' && typeof value.activeSheet === 'number';
+}
+
 export function workbookFinalized(workbook: Fields) {
   return records(object(workbook.documentProperties).custom).some(row => row.name === '_MarkAsFinal' && row.value === true);
 }
@@ -65,7 +85,12 @@ export function workbookFinalized(workbook: Fields) {
 // read across a revision, even if the active sheet happens to have the same ID.
 export function workbookView(workbook: Fields, binding: Binding) {
   const { signal, revision, storage, editable, request, dispatch } = binding;
-  const sheets = records(workbook.sheets) as unknown as Options['sheets'];
+  const sheets = records(workbook.sheets).map(sheet => {
+    const outline = sheet.maxRow === undefined || sheet.maxColumn === undefined
+      ? { ...sheet, maxRow: sheet.maxRow ?? 1, maxColumn: sheet.maxColumn ?? 1 } : sheet;
+    if (!isWorksheet(outline)) throw new Error('Invalid workbook sheet outline');
+    return outline;
+  });
   const calculation = object(workbook.calculation);
   const finalized = workbookFinalized(workbook);
   const duplicateName = (name: string) => availableWorksheetName(name, new Set(sheets.map(sheet => sheet.name.toLocaleLowerCase('und'))));
@@ -92,8 +117,8 @@ export function workbookView(workbook: Fields, binding: Binding) {
     source: {
       signal, revision, read, sheets,
       referenceMode: calculation.referenceMode === 'R1C1' ? 'R1C1' as const : 'A1' as const,
-      definedNames: records(workbook.definedNames) as unknown as Options['definedNames'],
-      customViews: records(workbook.customWorkbookViews) as unknown as Options['customViews'],
+      definedNames: records(workbook.definedNames).filter(isDefinedRange),
+      customViews: records(workbook.customWorkbookViews).filter(isWorkbookView),
     },
   };
 }

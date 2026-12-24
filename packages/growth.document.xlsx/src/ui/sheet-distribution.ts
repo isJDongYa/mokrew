@@ -1,3 +1,4 @@
+import { booleanFields, isSheetRecord, isSheetList, isStringList, numericFields, optionalText, recordsOf, textFields } from './sheet-inputs.js';
 import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
@@ -10,6 +11,23 @@ type Source = { id:string; part:string; title:string; sheet:string; range:string
   fields:{label:string;target:string;required:boolean}[] };
 type Response = {id:string;answers:string[];missing:string[]};
 type Incoming = {source:Source;responses:Response[]};
+
+function sharedRange(value: Fields): value is SharedRange {
+  return textFields(value,'reference','sheet') && numericFields(value,'height','width')
+    && booleanFields(value,'protectedSheet','exportable') && recordsOf(value.permissions,
+      item => typeof item.name === 'string' && isStringList(item.ranges) && optionalText(item.verifier)
+        && typeof item.descriptors === 'number');
+}
+
+function surveySource(value: unknown): value is Source {
+  return isSheetRecord(value) && textFields(value,'id','part','title','sheet','range','table')
+    && recordsOf(value.fields, item => textFields(item,'label','target') && typeof item.required === 'boolean');
+}
+
+function incoming(value: Fields): value is Incoming {
+  return surveySource(value.source) && recordsOf(value.responses, item =>
+    typeof item.id === 'string' && isStringList(item.answers) && isStringList(item.missing));
+}
 
 function dialogFor(view: SheetWorkbench, anchor:HTMLElement, caption:Caption, css:string) {
   const local = (value:Caption) => view.tools.label(value);
@@ -57,7 +75,8 @@ export function openSheetRangeSharing(view:SheetWorkbench,anchor:HTMLElement,sel
     download.disabled=true;
     permissions.replaceChildren();
     try {
-      const reportValue=await view.sheetData('shareRange',{sheet:chooser.value,range:address.value.trim()}) as unknown as SharedRange;
+      const reportValue=await view.sheetData('shareRange',{sheet:chooser.value,range:address.value.trim()});
+      if (!sharedRange(reportValue)) throw new Error('Invalid range sharing report');
       if(!dialog.open||number!==requested)return;
       status.textContent=reportValue.sheet+'!'+reportValue.reference+' · '+reportValue.height+' × '+reportValue.width;
       if(!reportValue.exportable) status.textContent += ' · '+local(['单次最多保存 500 个单元格','Save up to 500 cells at a time']);
@@ -120,7 +139,8 @@ export function openSheetSurveyIntake(view:SheetWorkbench,anchor:HTMLElement,sel
   load.disabled=append.disabled=true;
   void view.sheetData('surveyIntake',{sheet:selection.sheet}).then(result=>{
     if(!dialog.open)return;
-    sources=result.sources as Source[];
+    if (!isSheetList(result.sources) || !result.sources.every(surveySource)) throw new Error('Invalid survey sources');
+    sources=result.sources;
     sourceField.append(...sources.map(source=>new Option(source.title,source.part)));
     select();
   }).catch(report);
@@ -149,7 +169,8 @@ export function openSheetSurveyIntake(view:SheetWorkbench,anchor:HTMLElement,sel
       const result=await view.sheetData('surveyIntake',{action:'responses',sheet:selection.sheet,part,base64:data.base64});
       if(!dialog.open||sourceField.value!==part)return;
       picked=data;
-      responses=result as unknown as Incoming;
+      if (!incoming(result)) throw new Error('Invalid survey responses');
+      responses=result;
       paint();
     });
   }

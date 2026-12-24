@@ -1,3 +1,4 @@
+import { recordsOf, textFields } from './sheet-inputs.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, field, textButton } from '@mokrew/workbench/ui/elements';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -6,6 +7,14 @@ import type { Workbench } from '@mokrew/growth.web/ui/web';
 type Member = { index:number; label:string|null; selected:boolean };
 type PivotField = { index:number; name:string; items:Member[]; contiguousDates?:boolean };
 type FilterView = { id:string; name:string; fields:PivotField[]; error?:string };
+
+function pivotFilter(value: Fields): value is FilterView {
+  return textFields(value,'id','name') && recordsOf(value.fields, field =>
+    typeof field.index === 'number' && typeof field.name === 'string'
+    && (field.contiguousDates === undefined || typeof field.contiguousDates === 'boolean')
+    && recordsOf(field.items, item => typeof item.index === 'number' && typeof item.selected === 'boolean'
+      && (item.label === null || typeof item.label === 'string')));
+}
 
 export function openSheetPivotFieldFilter(app:Workbench,anchor:HTMLElement,selection:SheetSelection,
   read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(command:Fields)=>Promise<void>,initial?:number): void {
@@ -46,8 +55,9 @@ export function openSheetPivotFieldFilter(app:Workbench,anchor:HTMLElement,selec
   app.popups.open(anchor.getBoundingClientRect(),panel,true,false,'bottom',()=>controller.abort());
   void read({view:'pivotFieldFilter',sheetId:selection.sheet,cell:selection.cell},controller.signal).then(result=>{
     if(controller.signal.aborted)return;
-    const view=result as unknown as FilterView;
-    if(view.error){status.textContent=view.error;return}
+    if(typeof result.error === 'string'){status.textContent=result.error;return}
+    if (!pivotFilter(result)) throw new Error('Invalid PivotTable filter');
+    const view=result;
     model=view;
     for(const entry of view.fields){
       selected.set(entry.index,new Set(entry.items.filter(item=>item.selected).map(item=>item.index)));

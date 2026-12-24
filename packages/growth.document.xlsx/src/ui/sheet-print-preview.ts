@@ -9,7 +9,7 @@ import { decodeBase64, officeLabel, type Caption, type PrintablePage } from '@mo
 import { stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { openSheetPrintOutput } from './sheet-print-output.js';
 import { sheetPrintSeries, sheetPrintReader, type PrintSource } from './sheet-print-series.js';
-import { resolveSheetPaper } from './sheet-print-view.js';
+import { resolveSheetPaper, sheetPaper } from './sheet-print-view.js';
 
 export type SheetPrintAction =
   | { kind: 'preview' }
@@ -59,7 +59,7 @@ export async function printWorkbook(session: WorkbookOutput, action: SheetPrintA
     if (!numbers.length) throw new RangeError(local(['请选择有效的导出页码', 'Choose valid page numbers']));
     for (const n of numbers) {
       const series = records.find(v => n > v.start && n <= v.start + v.count)!;
-      const page = await series.page(n - series.start);
+      const page = sheetPaper(await series.page(n - series.start));
       const node = await resolveSheetPaper(page, pictureUrl);
       check(signal);
       pages.push({ node, width: page.width, height: page.height });
@@ -129,7 +129,7 @@ export async function printWorkbook(session: WorkbookOutput, action: SheetPrintA
   const exportImage = button(local(['导出选区图像', 'Export selection as image']), () => app.act(async () => {
     if (!selection || scopeSelect.value !== 'selection') return;
     const result = await read({ view: 'print', sheet: current.id, page: 1, range: selection, image: true }, output.signal);
-    const page = result as unknown as Parameters<typeof resolveSheetPaper>[0];
+    const page = sheetPaper(result);
     const node = await resolveSheetPaper(page, pictureUrl);
     await exportSheetSelectionImage(itemName, selection, { node, width: page.width, height: page.height }, output.signal,
       async (base64, plan, signal) => {
@@ -190,7 +190,7 @@ export async function printWorkbook(session: WorkbookOutput, action: SheetPrintA
       for (const source of selected === 'workbook' ? visible : [current]) {
         const series = await seriesFor(source, signal, selected === 'selection' ? selection : undefined);
         for (let index = 1; index <= series.count; index++) {
-          const page = await series.page(index);
+          const page = sheetPaper(await series.page(index));
           check(signal);
           const node = await resolveSheetPaper(page, pictureUrl);
           check(signal);

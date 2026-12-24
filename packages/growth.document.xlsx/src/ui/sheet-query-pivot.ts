@@ -1,3 +1,5 @@
+import { type Fields } from '@mokrew/contracts/field-values';
+import { isNumberList, isStringList, nullableNumber, recordsOf, textFields } from './sheet-inputs.js';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -9,6 +11,20 @@ export type QueryReport={
   rows:number|null;columns:number|null;values:number|null;subtotal:string;
   filter:number|null;selected:number[]|null;filterItems:string[];
 };
+function isQueryReport(value: Fields): value is QueryReport {
+  return value.query === true && textFields(value,'id','name','range','digest','subtotal')
+    && typeof value.records === 'number' && isStringList(value.filterItems)
+    && [value.rows,value.columns,value.values,value.filter].every(nullableNumber)
+    && (value.selected === null || isNumberList(value.selected))
+    && recordsOf(value.fields, field => typeof field.index === 'number'
+      && typeof field.name === 'string' && typeof field.numeric === 'boolean');
+}
+
+export function queryReport(value: Fields) {
+  if (!isQueryReport(value)) throw new Error('Invalid query PivotTable report');
+  return value;
+}
+
 type Layout=Record<Axis,number|null>&{subtotal:string;selected:number[]|null};
 
 export function openQueryPivotFilter(app:Workbench,anchor:HTMLElement,read:(signal:AbortSignal)=>Promise<QueryReport>,

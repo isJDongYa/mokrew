@@ -1,3 +1,4 @@
+import { isStringList, booleanFields, textFields, optionalText } from './sheet-inputs.js';
 import { workbookFinalized } from './workbook-view.js';
 import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -29,6 +30,19 @@ import { openSheetPivotFieldFilter } from './sheet-pivot-field-filter.js';
 import { openSheetPivotFields } from './sheet-pivot-fields.js';
 import { openPivotSlicerInsertion } from './sheet-pivot-slicer-editor.js';
 import { openSheetDataValidation, type SheetValidationRule } from './sheet-validation.js';
+
+function isValidationRule(rule: Fields): rule is SheetValidationRule {
+  return (rule.source === 'base' || rule.source === 'x14') && isStringList(rule.ranges)
+    && textFields(rule,'id','type','errorStyle','operator')
+    && booleanFields(rule,'allowBlank','showDropDown','showInputMessage','showErrorMessage')
+    && [rule.promptTitle,rule.prompt,rule.errorTitle,rule.error,rule.formula1,rule.formula2,rule.listText,rule.imeMode].every(optionalText);
+}
+
+function isConditionalRule(rule: Fields): rule is SheetConditionalRule {
+  return typeof rule.id === 'string' && typeof rule.priority === 'number' && typeof rule.stopIfTrue === 'boolean'
+    && isStringList(rule.ranges) && isStringList(rule.formulas)
+    && optionalText(rule.type) && optionalText(rule.operator);
+}
 
 export function createWorkbookRibbon(shared: WorkbookContext, sheetHost: SheetWorkbench,
     sheetActions: ReturnType<typeof createSheetSelectionActions>, sheetSearch: ReturnType<typeof createSheetSearch>,
@@ -85,18 +99,19 @@ export function createWorkbookRibbon(shared: WorkbookContext, sheetHost: SheetWo
             return;
           }
           const sheet = sheets().find(entry => entry.id === selection.sheet);
-          const rule = list(sheet?.dataValidations).find(item => Array.isArray(item.ranges) && item.ranges.some(range => {
+          const rules = list(sheet?.dataValidations).filter(isValidationRule);
+          const rule = rules.find(item => item.ranges.some(range => {
             const area = sheetRange(String(range));
             return area && selection.row >= area.start.row && selection.row <= area.end.row
               && selection.column >= area.start.column && selection.column <= area.end.column;
           }));
-          openSheetDataValidation(app, anchor, selection.sheet, selection.range, rule as SheetValidationRule | undefined, command => shared.dispatch(command),
-            change=>shared.grid?.pickLocalRange(change),quick,list(sheet?.dataValidations) as unknown as SheetValidationRule[],
+          openSheetDataValidation(app, anchor, selection.sheet, selection.range, rule, command => shared.dispatch(command),
+            change=>shared.grid?.pickLocalRange(change),quick,rules,
             selection.cell,async fields=>(await shared.read({view:'validationOptions',sheet:selection.sheet,cell:selection.cell,...fields},shared.signal)).content,
             shared.workbook.dateSystem==='1904'?'1904':'1900');
         }, (anchor, selection) => {
           const sheet = sheets().find(entry => entry.id === selection.sheet);
-          const rules = list(sheet?.conditionalFormattingRules) as unknown as SheetConditionalRule[];
+          const rules = list(sheet?.conditionalFormattingRules).filter(isConditionalRule);
           openSheetConditionalFormatting(app, anchor, selection.sheet, selection.range, rules, command => shared.dispatch(command),
             rule => shared.grid?.previewConditional(selection.sheet, rule),
             async()=> (await shared.read({view:'conditional-scale',sheet:selection.sheet,range:selection.range},shared.signal)).content);

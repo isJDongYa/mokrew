@@ -1,7 +1,8 @@
+import { isSheetRecord, numericFields, recordsOf } from './sheet-inputs.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { object, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
-import { resolveSheetPaper } from './sheet-print-view.js';
+import { resolveSheetPaper, isSheetPaper } from './sheet-print-view.js';
 import { renderOfficeChart } from './sheet-chart-render.js';
 import { paintWorksheetPicture,paintWorksheetShape,worksheetGroupPicture,worksheetMemberImages } from './sheet-drawing-source.js';
 import { paintSavedSlicer } from './sheet-slicer.js';
@@ -11,6 +12,17 @@ export type SheetCameraPage = Parameters<typeof resolveSheetPaper>[0] & {
   source: string;
   cameraDrawings: {x:number;y:number;width:number;height:number;drawing:Fields}[];
 };
+
+function isCameraPage(value: unknown): value is SheetCameraPage {
+  return isSheetRecord(value) && typeof value.source === 'string'
+    && recordsOf(value.cameraDrawings, item => numericFields(item,'x','y','width','height') && isSheetRecord(item.drawing))
+    && isSheetPaper(value);
+}
+
+export function cameraPage(value: unknown) {
+  if (!isCameraPage(value)) throw new Error('Invalid worksheet camera image');
+  return value;
+}
 
 export async function renderSheetCamera(page:SheetCameraPage,pictureUrl:(id:string)=>Promise<string>):Promise<HTMLElement> {
   const result=await resolveSheetPaper(page,pictureUrl);
