@@ -757,10 +757,11 @@ export function readDocxAgentOverview(ast:DocxReadAst, snapshotKey?:string, sign
 }
 
 function overviewFromAst(ast:DocxReadAst, snapshotKey?:string, signal?:AbortSignal,access?:DocxReadAccess) {
-  const read = (scope:string) => readDocxAgentView(ast,{scope},snapshotKey,signal,access).word as Fields;
+  const read = (scope:string):Fields => readDocxAgentView(ast,{scope},snapshotKey,signal,access).word;
   const overview = read('overview'), outline = read('outline'), body = read('body');
   let truncated = [overview,outline,body].some(page => page.nextOffset !== undefined);
-  const blocks = ast.word.blocks.slice(0,(body.items as unknown[]).length).map(block => {
+  if (!Array.isArray(body.items)) throw new TypeError('Invalid DOCX body items');
+  const blocks = ast.word.blocks.slice(0,body.items.length).map(block => {
     signal?.throwIfAborted();
     if (isParagraph(block)) {
       const paragraph = readParagraph(block,0,1600);

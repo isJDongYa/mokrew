@@ -7,7 +7,7 @@ import { chooseWordPicture } from './word-picture.js';
 import type { WordWorkbench } from './word-workbench.js';
 import { wordDate } from './word-insert-tools.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { records, object, type Fields } from '@mokrew/contracts/field-values';
+import { isList, records, object, strings, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -536,10 +536,10 @@ export function openWordPageStory(host: HTMLElement, target: WordPageStory, curr
       link.querySelector('input')!.disabled = !previous;
       links.append(link);
     }
-    const paragraphs = Array.isArray(story?.textParagraphs) ? story.textParagraphs as unknown[][] : [];
-    const texts = paragraphs[position] ?? [];
-    const value = texts[slot];
-    const oldText = typeof value === 'string' ? value : '';
+    const paragraphs = isList(story?.textParagraphs) ? story.textParagraphs : [];
+    const paragraph = paragraphs[position];
+    const texts = strings(paragraph) ? paragraph : [];
+    const oldText = texts[slot] ?? '';
     const editRow = element('label', 'word-story-field');
     const editLabel = local(['内容', 'Contents']);
     const edit = input(editLabel, oldText);

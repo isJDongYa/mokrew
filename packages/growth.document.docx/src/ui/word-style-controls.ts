@@ -1,6 +1,6 @@
 import { readWordPreference, wordValues } from './word-values.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object, records, strings, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeField, OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { alignments } from '@mokrew/document/ui/office-workbench';
@@ -154,7 +154,8 @@ export function wordStyleControls(tools: OfficeTools, word: Fields, currentStyle
     check();
     return undefined;
   });
-  const cycles = Array.isArray(object(word.styleSheet).inheritanceCycles) ? object(word.styleSheet).inheritanceCycles as unknown[][] : [];
+  const inherited = object(word.styleSheet).inheritanceCycles;
+  const cycles = isList(inherited) ? inherited.filter(strings) : [];
   const diagnosis = tools.menu(['样式继承问题', 'Style inheritance issues'], 'triangle-alert', cycles.map(cycle => ({
     label: [...cycle, cycle[0]].map(id => named.find(([value]) => value === id)?.[1][0] ?? String(id)).join(' → '),
     disabled: true, run: () => {},

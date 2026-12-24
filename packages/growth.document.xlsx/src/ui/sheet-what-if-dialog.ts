@@ -1,7 +1,7 @@
 import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-import type { Fields } from '@mokrew/contracts/field-values';
+import { isList, type Fields } from '@mokrew/contracts/field-values';
 
 export interface WhatIfSession {
   pick:(change:(value:string)=>void)=>(()=>void)|undefined;
@@ -106,7 +106,8 @@ export function openWhatIfDialog(app:Workbench,selection:SheetSelection,seek:boo
     const plan={version,command:{kind:'sheet.createWhatIfTable',sheetId,...params}};
     if(!preview)return commit(plan);
     const grid=element('table'),body=element('tbody');
-    for(const values of result.rows as unknown[][]){
+    if(!isList(result.rows)||!result.rows.every(isList))throw new TypeError('Invalid what-if table rows');
+    for(const values of result.rows){
       const tr=element('tr');
       tr.append(...values.map(value=>element('td','',String(value))));
       body.append(tr);

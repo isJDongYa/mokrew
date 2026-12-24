@@ -1,5 +1,5 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { isList, numbers, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { pdfEditableAnnotation } from './office-pdf-annotations.js';
 
@@ -61,8 +61,8 @@ export function mountPdfInkEraser(viewport:HTMLElement,lifetime:AbortSignal,stra
   let centers:Point[]=[];
   const stop=(event:Event)=>{event.preventDefault();event.stopImmediatePropagation()};
   const cancel=()=>owner.abort();
-  const pathOf=(item:Fields)=>Array.isArray(item.inkList) ? (item.inkList as unknown[]).filter((path):path is number[]=>
-    Array.isArray(path) && path.length>=4 && path.length%2===0 && path.every(Number.isFinite)) : [];
+  const pathOf=(item:Fields)=>isList(item.inkList) ? item.inkList.filter((path):path is number[]=>
+    numbers(path) && path.length>=4 && path.length%2===0) : [];
   function add(point:Point,radius:number):void {
     const last=centers.at(-1);
     const count=last ? Math.max(1,Math.ceil(Math.hypot(point.x-last.x,point.y-last.y)/Math.max(1,radius*.5))) : 1;

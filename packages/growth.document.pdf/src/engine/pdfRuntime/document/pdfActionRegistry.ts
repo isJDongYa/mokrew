@@ -99,7 +99,7 @@ export function extractPdfActionRegistry(document: PdfDocumentModel, signal?: Ab
     const pageNumber=page.pageNumber as number;
     const entries=page.dict.entries as Entries;
     additional(entries.AA,pageEvents,{scope:'page',page:pageNumber,owner:ref(page.pageRef)});
-    for (const value of pdfStructureResolvedArray(document,entries.Annots) as unknown[]) {
+    for (const value of pdfStructureResolvedArray(document,entries.Annots)) {
       if (!available()) break;
       const annotation=get(value);
       if (!annotation) continue;
@@ -112,10 +112,10 @@ export function extractPdfActionRegistry(document: PdfDocumentModel, signal?: Ab
       presentationActions(step.PA,{scope:'presentation',page:pageNumber,owner,key:'PA',event:'step-backward'});
     });
   }
-  const fields = pdfStructureResolvedArray(document,get(catalog.AcroForm)?.Fields) as unknown[];
+  const fields = pdfStructureResolvedArray(document,get(catalog.AcroForm)?.Fields);
   for (const field of fields) {
     if (!available()) break;
-    follow(field,entry=>pdfStructureResolvedArray(document,entry.Kids) as unknown[],(entries,owner)=>{
+    follow(field,entry=>pdfStructureResolvedArray(document,entry.Kids),(entries,owner)=>{
       additional(entries.AA,fieldEvents,{scope:'field',owner},annotationEvents);
     });
   }

@@ -1,4 +1,4 @@
-import { numbers } from '@mokrew/contracts/field-values';
+import { finite, isList, isObject, numbers } from '@mokrew/contracts/field-values';
 import { renderPdfPageToCanvas } from '@mokrew/document/canvas/pdfCanvasDevice';
 
 type Field = Record<string, unknown>;
@@ -80,18 +80,20 @@ function candidates(commands:Field[],glyphPaths:unknown[],height:number) {
 
 export async function preparePrintRegions(blob:Blob,prepared:Field,resources:unknown,
   canvas:HTMLCanvasElement,scale:number,signal:AbortSignal){
-  const commands=prepared.renderOps as Field[];
+  const commands=prepared.renderOps;
   const width=Number(prepared.width),height=Number(prepared.height);
-  if(!Array.isArray(commands)||!commands.some(op=>op.type==='beginTransparencyGroup')||
-      !Array.isArray((resources as Field)?.glyphPaths)||canvas.width*canvas.height>12582912)return;
-  const runs=candidates(commands,(resources as Field).glyphPaths as unknown[],height);
+  if(!isList(commands)||!commands.every(isObject)||!commands.some(op=>op.type==='beginTransparencyGroup')||
+      canvas.width*canvas.height>12582912 || !isObject(resources))return;
+  const {glyphOffset,glyphVersion,glyphPaths}=resources;
+  if(!finite(glyphOffset)||!finite(glyphVersion)||!isList(glyphPaths)||!glyphPaths.every(numbers))return;
+  const runs=candidates(commands,glyphPaths,height);
   if(!runs)return;
   const surface=document.createElement('canvas');
   try{
     const page={...prepared,renderOps:commands.filter((_,i)=>!runs.indexes.has(i))};
     await renderPdfPageToCanvas({canvas: surface,
   page: page as typeof page & Parameters<typeof renderPdfPageToCanvas>[0]["page"],
-  renderResources: resources as Parameters<typeof renderPdfPageToCanvas>[0]["renderResources"],scale,devicePixelRatio:1,signal,
+      renderResources: {glyphOffset,glyphVersion,glyphPaths},scale,devicePixelRatio:1,signal,
       browserRuntime:{window,document}});
     signal.throwIfAborted();
     const {width:w,height:h}=surface;
