@@ -9,13 +9,13 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { itemAt } from '@mokrew/contracts/field-values';
-import { devNull, homedir } from 'node:os';
+import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import type { ShellLaunch } from '@mokrew/contracts/programs';
 import { checkedGit, uncheckedProgram } from './read-commands.js';
 import type { NativeCall, NativeShellSyntax } from './native-shell-syntax.js';
-import { gitDefaults, gitFlags, languageEnvironment, systemRoots } from './shell-policy.js';
+import { gitDefaults, gitFlags, gitNullDevice, languageEnvironment, systemRoots } from './shell-policy.js';
 import { diagnostic, ShellIssue } from './shell-diagnostic.js';
 import { windowsGitRoots } from './windows-git.js';
 
@@ -80,7 +80,7 @@ function nativeGit(files: FileEnvironment, probe: ProcessEnvironment['probeComma
     HOME: homedir(), USERPROFILE: process.env.USERPROFILE, SystemRoot: process.env.SystemRoot,
     PATH: [dirname(path), ...(process.platform === 'win32'
       ? [join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')] : ['/usr/bin', '/bin'])].join(delimiter),
-    ...languageEnvironment(environment), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull, GIT_NO_LAZY_FETCH: '1',
+    ...languageEnvironment(environment), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: gitNullDevice, GIT_NO_LAZY_FETCH: '1',
     GIT_ALLOW_PROTOCOL: '', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0',
   };
   const globalArgs = global.map(arg => arg.value);

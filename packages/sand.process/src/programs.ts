@@ -199,8 +199,7 @@ function cmdLines(source: string): string {
 
 function commandArgs(shell: ShellKind, command: string): string[] {
   if (shell === 'cmd') {
-    const codePage = join(systemRoot, 'System32', 'chcp.com');
-    return ['/d', '/v:off', '/s', '/c', '""' + codePage + '" 65001 >nul 2>&1 & ' + cmdLines(command) + '"'];
+    return ['/d', '/v:off', '/s', '/c', '"' + cmdLines(command) + '"'];
   }
   if (shell === 'powershell') {
     // Parse the requested script independently so its using statements and param block stay at the start.

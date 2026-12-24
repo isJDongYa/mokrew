@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { join } from 'node:path';
 
 const [argumentMode, shell, ...args] = process.argv.slice(2);
@@ -17,6 +17,11 @@ const grouped = process.platform !== 'win32';
 const verbatim = argumentMode === 'verbatim';
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
+if (!grouped && verbatim) {
+  // CMD caches the console code page at startup. Set it in this command's
+  // private console first. Hiding chcp separately would give it its own console.
+  execFileSync(join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'chcp.com'), ['65001'], { stdio: 'ignore', env });
+}
 const child = spawn(shell, args, { detached: grouped, env, stdio: ['ignore', 'inherit', 'inherit'],
   argv0: verbatim ? '"' + shell + '"' : undefined, windowsVerbatimArguments: verbatim, windowsHide: true });
 let finished = false;

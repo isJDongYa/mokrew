@@ -72,7 +72,9 @@ function locations(files: FileEnvironment, { path, env }: ShellLaunch, workspace
 }
 
 export const gitFlags = ['--no-pager', '--no-optional-locks'];
-export const gitDefaults = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + (windows ? 'NUL' : devNull),
+// Git for Windows rejects Node's device namespace path for the global config.
+export const gitNullDevice = windows ? 'NUL' : devNull;
+export const gitDefaults = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + gitNullDevice,
   '-c', 'log.showSignature=false', '-c', 'submodule.recurse=false', '-c', 'maintenance.auto=false'];
 const harmlessEnvironment = /^(?:LANG|LANGUAGE|LC_(?:ALL|COLLATE|CTYPE|MESSAGES|MONETARY|NUMERIC|TIME)|TZ)$/u;
 export function languageEnvironment(env: ShellLaunch['env']): NodeJS.ProcessEnv {
@@ -110,7 +112,7 @@ export function checkShell(files: FileEnvironment, probe: ProcessEnvironment['pr
     if (parsed.source.includes('\r')) throw new Error('Shell 解析会改变回车字符，请使用 LF 换行或授权执行原命令');
     const env: NodeJS.ProcessEnv = {
       PATH: [...new Set([...(windows ? [dirname(shell)] : []), ...roots])].join(delimiter), HOME: homedir(),
-      ...languageEnvironment(selected.env), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull, GIT_NO_LAZY_FETCH: '1',
+      ...languageEnvironment(selected.env), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: gitNullDevice, GIT_NO_LAZY_FETCH: '1',
       GIT_ALLOW_PROTOCOL: '', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0',
     };
     if (windows) {
