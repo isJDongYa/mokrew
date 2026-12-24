@@ -12,7 +12,7 @@ import { pdfId, pdfOperation, projectedPdfEdit } from './pdf-edit.js';
 import { isBox } from '@mokrew/contracts/pdf-values';
 import { readDocumentAsset } from '@mokrew/document/ui/document-results';
 import type { createPdfActivity } from './pdf-activity.js';
-import { optionalField, numbers, numeric as number, object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, numbers, numeric as number, object as obj, stringValue as text } from '@mokrew/contracts/field-values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { mountPdfReader } from './pdf-reader.js';
@@ -179,9 +179,9 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
       ...((editable&&canCopy) && { offerOcr: inspector.ocr }),
       openSignatures:()=>app.act(files.signatures),
       bookmarks:{...navigation.bookmarks,
-        ...(canEdit && snapshot.pdfCertifiedAnnotationsOnly!==true && canModify ? {edit:(edit:Fields)=>{
+        ...(canEdit && snapshot.pdfCertifiedAnnotationsOnly!==true && canModify ? {edit:edit=>{
             const location=session.reader?.location();
-            return session.apply(projectedPdfEdit(edit), location ? {page:location.page,group:session.selectedPages(),location} : undefined);
+            return session.apply(edit, location ? {page:location.page,group:session.selectedPages(),location} : undefined);
           }} : {})},
       commentPopups,
       ...(editable ? { selectThumbnail: navigation.pages.selectThumbnail } : {}),

@@ -14,6 +14,7 @@ import type { BindingPlan, CalculationCell, CalculationSheet, FormulaValue } fro
 import type { RecalculationOptions, RecalculationSelection } from './pagedWorkbook.js';
 import type { BoundWorksheet, FormulaCacheEdit, GridEdit, PreviewCell, SpreadsheetSnapshot, ToolCell, XlsxWorksheetCellModel } from '../spreadsheet/spreadsheetTypes.js';
 import { lostDynamicSection, restoreDynamicBinding } from '../compatibility/source.js';
+import { chartSourceRange } from '../spreadsheet/chartSourceRange.js';
 import { localCubeFunctions } from '../spreadsheet/localCubeFormula.js';
 import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
 import { calculatedDisplayImage, displayImagePreview } from '../compatibility/displayImages.js';
@@ -35,6 +36,53 @@ type CacheSource = NonNullable<FormulaCacheEdit['sourceCache']>;
 type MutableCell = {-readonly [K in keyof XlsxWorksheetCellModel]: XlsxWorksheetCellModel[K]};
 type PreviewRow = {index:number;cells:PreviewCell[]};
 type ReferenceRange = ReturnType<typeof parseXlsxCellRangeReference>;
+
+// Formula caches cover cell values, but Excel owns the native sparkline output.
+// Both direct edits and recalculated dependencies can change a line or its dates.
+function changedSparklineSource(ast: SpreadsheetSnapshot, references: RecalculationSelection['references'],
+    formulas: ReadonlyMap<string, ReadonlyMap<string, CachedResult>>) {
+  const sheets = [...ast.worksheets.values()].filter(sheet => !sheet.opaqueSource);
+  if (!sheets.some(sheet => sheet.sparklines?.length)) return false;
+  const sources = new Map(sheets.map(sheet => [sheet.name.toLowerCase(),sheet.id]));
+  type Point = ReturnType<typeof parseXlsxCellReference>;
+  const touched = new Map<string, {rows:Point[];columns:Point[]}>();
+  const record = (sheetId:string, address:string) => {
+    const index = touched.get(sheetId) ?? { rows:[], columns:[] };
+    const point = parseXlsxCellReference(address);
+    index.rows.push(point);
+    index.columns.push({row:point.column, column:point.row});
+    touched.set(sheetId, index);
+  };
+  for (const [sheetId, address] of references ?? []) record(sheetId, address);
+  for (const [sheetId, updates] of formulas) for (const address of updates.keys()) record(sheetId, address);
+  // Search each vector on its fixed axis without enumerating the source range.
+  const order = (a:Point,b:Point) => a.row-b.row || a.column-b.column;
+  for (const {rows,columns} of touched.values()) {
+    rows.sort(order);
+    columns.sort(order);
+  }
+  for (const sheet of sheets) {
+    const intersects = (formula:string|undefined) => {
+      if (!formula) return false;
+      const range = chartSourceRange(ast.workbook,sheet.id,formula);
+      if (!range) return true; // A computed name may depend on any edited cell.
+      const {start,end} = range;
+      const name = range.sheet?.toLowerCase();
+      const source = name === undefined ? sheet.id : sources.get(name);
+      const index = source && touched.get(source);
+      if (!index) return false;
+      const horizontal = start.row === end.row;
+      if (!horizontal && start.column !== end.column) return true;
+      const axis = horizontal ? index.rows : index.columns;
+      const first = horizontal ? start : {row:start.column,column:start.row};
+      const point = axis[cellOffset(axis,first)];
+      return point?.row === first.row && point.column <= (horizontal ? end.column : end.row);
+    };
+    if (sheet.sparklines?.some(line => intersects(line.dataFormula)) ||
+        sheet.sparklineGroups?.some(group => group.dateAxis && intersects(group.dateAxisFormula))) return true;
+  }
+  return false;
+}
 
 function missingCache(content:CalculationCell['content']) {
   return !content || content.kind==='blank';
@@ -396,7 +444,8 @@ export function recalculateXlsxAst(ast: SpreadsheetSnapshot, selection: Recalcul
       !previous.metadataCatalog && previous.gridEdits.every(edit => 'scalarCacheCurrent' in edit && edit.scalarCacheCurrent) &&
       calculation.scalarCaches && !omittedSpill && !metadataEdits.length &&
       ast.gridEdits.every(edit => (edit.kind === 'sheet.setCell' || edit.kind === 'sheet.setTypedCell') &&
-        !edit.formula && !edit.metadataPlan)) {
+        !edit.formula && !edit.metadataPlan) &&
+      !changedSparklineSource(ast, selection.references, changes)) {
     const gridEdits = Object.freeze(ast.gridEdits.map(edit => 'scalarCacheCurrent' in edit && edit.scalarCacheCurrent ? edit :
       Object.freeze({ ...edit, scalarCacheCurrent: true })));
     ast = Object.freeze({ ...ast, gridEdits });

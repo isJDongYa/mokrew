@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import assert from 'node:assert/strict';
-import { compile, engine, parse } from './runtime.mjs';
+import { compile, engine, parse, sample } from './runtime.mjs';
 import { environmentBonds } from './raster.mjs';
 
 const { applyPdfDocumentAstMutation } = await engine('document/pdfDocumentAst');
@@ -42,4 +42,9 @@ export function authorOcrSample(source) {
     pages: [{ pageNumber: 2, runs: [{ text, rect: [48,421,405,449], confidence: 0.995,
       background: [0.947,0.978,0.998], color: [0.13,0.28,0.45] }] }] });
   return compile(applyPdfDocumentAstMutation(searchable, editable), { mode: 'full' });
+}
+
+export function textSample(name) {
+  const source = sample(name);
+  return name === ocrSampleName ? authorOcrSample(source) : source;
 }

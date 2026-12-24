@@ -35,6 +35,36 @@ const standard = { firstRow:true, lastRow:false, firstColumn:true, lastColumn:fa
 const inactive = Object.fromEntries(Object.keys(standard).map(key=>[key,false]));
 const report = { malformed:[], inserted:[], conditional:[], handover:[] };
 
+// Slots at a boundary have only one neighbour. Inside a shared content
+// control the new member belongs to that control. Outside, it is a sibling.
+{
+  const {insertWordTableMember:insert}=await installed('growth.document.docx/dist/engine/docxRuntime/editor/native/wordDocumentEditor.part07.js');
+  const {parseOoxmlXml,firstOoxmlElement:child,childOoxmlElements:children}=await installed('document/dist/opc/ooxml/xmlAst.js');
+  const namespace='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const element=tag=>child(parseOoxmlXml('<'+tag+' xmlns="'+namespace+'"/>'),namespace,tag);
+  const table=element('tbl'), wrapper=element('sdt'), content=element('sdtContent');
+  const left=element('tr'),right=element('tr'),between=element('tr'),first=element('tr'),last=element('tr');
+  const header=element('tblPr'),tail=element('bookmarkEnd');
+  wrapper.children.push(content);
+  table.children.push(header,wrapper,tail);
+  insert(content,[],0,left);
+  insert(content,[left],1,right);
+  insert(table,[left,right],1,between);
+  assert.deepEqual(children(content),[left,between,right]);
+  assert.equal(content.children[1],between);
+  insert(table,[left,between,right],0,first);
+  insert(table,[first,left,between,right],4,last);
+  assert.deepEqual(children(table),[header,first,wrapper,last,tail]);
+  assert.equal(table.children[1],first);
+  assert.equal(table.children[3],last);
+  const members=[first,left,between,right,last];
+  const original=structuredClone(table);
+  for(const slot of [-1,members.length+1,1.5]) {
+    assert.throws(()=>insert(table,members,slot,element('tr')),RangeError);
+    assert.deepEqual(table,original);
+  }
+}
+
 // WM-08. Diagnose the original invalid tblCaption → tblLook order while
 // preserving the supported properties and direct overrides in its AST.
 for (const [id,name] of [

@@ -13,7 +13,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { strFromU8, unzipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 
 export const miniChartFixture = 'xlsx-102-sparklines-and-native-chart-caches.xlsx';
 export const vendorSparklineFixture = 'xlsx-131-excel-authored-sparklines.xlsx';
@@ -130,6 +130,36 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     assert.deepEqual(series.categories,['Before','Transfer','','Final']);
     assert.deepEqual(series.values,[3,-1,undefined,7]);
     assert.equal(series.numberFormat,'0.00');
+  });
+  test('XLSX sparklines invalidate scalar caches for changed dates, formulas and cross-sheet sources only', () => {
+    const file = join(dir,vendorSparklineFixture);
+    const clean = readFileSync(file);
+    const second = 'xl/worksheets/sheet2.xml';
+    function check(expected,sheetIndex,cell,...changes) {
+      const parts = unzipSync(clean);
+      for (const [part,pattern,replacement] of changes) {
+        const before = strFromU8(parts[part]);
+        const updated = before.replace(pattern,replacement);
+        assert.notEqual(updated,before,part);
+        parts[part] = strToU8(updated);
+      }
+      const session = open(file,Buffer.from(zipSync(parts,{level:0})));
+      try {
+        const sheets = session.readWorkbookView({view:'workbench'}).workbook.sheets;
+        const sheet = sheets[sheetIndex].id;
+        assert.equal(session.apply({kind:'sheet.setCell',sheet,cell,value:44}).changed,true);
+        const xml = strFromU8(unzipSync(session.save())['xl/workbook.xml']);
+        assert.equal(/<calcPr\b[^>]*\bfullCalcOnLoad="1"/u.test(xml),expected,cell);
+      } finally { session.close() }
+    }
+    const range = [worksheet,/Sheet1!B1:M1/gu,'Sheet1!C1:M1'];
+    const vertical = [second,/Sheet2!A3:A30/gu,'Sheet2!A4:A30'];
+    check(false,0,'B1',range);
+    check(false,1,'A3',vertical);
+    check(true,1,'A3',vertical,[worksheet,/Sheet1!B1:M1/gu,"'Sheet2'!$A$3:$A$14"]);
+    check(true,0,'B1',range,[worksheet,'<c r="C1"><v>2</v>','<c r="C1"><f>B1/2</f><v>2</v>']);
+    check(true,0,'B1',range,[worksheet,/<x14:sparklineGroup /gu,'<x14:sparklineGroup dateAxis="1" '],
+      [worksheet,/<x14:sparklines>/gu,'<xm:f>Sheet1!B1:L1</xm:f><x14:sparklines>']);
   });
   test('XLSX-P252/P253/V516 reads authentic Excel sparkline groups and preserves them while their live data changes', () => {
     const excelPath = join(dir,vendorSparklineFixture);

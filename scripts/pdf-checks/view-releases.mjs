@@ -15,6 +15,7 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync,writeFileSync,copyFileSync} from 'node:fs';
 import {join} from 'node:path';
 import { verifier, out, parse, save, setup, sha } from './support/runtime.mjs';
+import { textSample } from './support/ocr-sample.mjs';
 import {ready,png} from './support/views.mjs';
 
 test('PDF-KV4-014/015 appearance and plan are temporary, issuing a new revision retires every mark handle',()=>setup(async ctx=>{
@@ -97,5 +98,5 @@ for(const num of [27,29])test('PDF-KV4 release '+num+' verify delivered bytes, d
     const independent = JSON.parse(execFileSync(verifier, [verifyFile, path, file], { encoding: 'utf8', timeout: 45000 }));
     assert.equal(independent.sha,report.digest);
     save(id,{name,source,request,marks,markIds,plan,report,verified,independent});
-  });
+  },textSample);
 }));

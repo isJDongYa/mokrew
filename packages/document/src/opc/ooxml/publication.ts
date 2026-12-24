@@ -10,6 +10,7 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import { officeEntry } from './packageModel.js';
+import { wordBindingRemovalCheck } from './wordWebExtension.js';
 import { relationshipPartForSource, retainedOoxmlReferences } from './relationships.js';
 
 type Entry = ReturnType<typeof officeEntry>;
@@ -26,10 +27,11 @@ function verifyAttachments(before: Entry, after: Entry) {
     const original = snapshot(before, before.retained);
     if (!isDeepStrictEqual(original, snapshot(after, before.retained)))
         throw new Error('A retained package relationship or content type changed');
+    const removesBindings = wordBindingRemovalCheck(before, after, original.bindings);
     for (const path of original.targets) {
         const a = before.parts.get(path), b = after.parts.get(path);
         if (before.contentType(path) !== after.contentType(path) ||
-            a !== b && (!a || !b || Buffer.compare(a, b) !== 0))
+            a !== b && (!a || !b || Buffer.compare(a, b) !== 0 && !removesBindings(path, a, b)))
             throw new Error('A retained package part changed: ' + path);
     }
 }

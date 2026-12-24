@@ -14,38 +14,56 @@ import { button, element } from '@mokrew/workbench/ui/elements';
 import { pdfRunCaption, placePdfTextTools, type PdfContext } from './pdf-context.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { pdfTextMarkupQuad } from './pdf-text-markup.js';
+import { flag, list, optional, shape, text } from '@mokrew/contracts/response-checks';
+import type { PdfAstSelection, PdfTextItemSnapshot, PdfTextAnchor } from '../engine/pdfRuntime/pdfTypes.js';
+import type { PdfOperation } from './pdf-edit.js';
+import type { PdfSelection } from './pdf-selection.js';
 
-type InlineTextRun = Record<string, unknown> & { text: string; editTarget: Record<string, unknown> };
-type PdfTextRunChange = {
-  operation: 'replaceText' | 'setTextBlockGeometry';
-  pageNumber: number;
-  target: Record<string, unknown>;
-  text?: string;
-  flow?: 'inline'|'preserve-position';
-  replacements?: {start:number;end:number;text:string}[];
-  runTexts?: string[];
-  dy?:number;
+// A draft addresses the selected revision. Retain the original target object,
+// including the stream and Form XObject information checked on dispatch.
+type InlineTarget = Required<Pick<PdfAstSelection,'nodeId'|'documentId'|'revision'>>
+  & Pick<PdfTextAnchor,'streamObjectNumber'|'streamGenerationNumber'|'operatorIndex'|'textOperandIndex'>;
+const isInlinePosition=shape<InlineTarget>({
+  nodeId:text,documentId:text,revision:finite,
+  streamObjectNumber:finite,streamGenerationNumber:finite,operatorIndex:finite,textOperandIndex:finite,
+});
+export function isPdfInlineTarget(value:unknown):value is InlineTarget {
+  return isInlinePosition(value) && Number.isSafeInteger(value.revision);
+}
+type InlineTextRun = Pick<PdfTextItemSnapshot, 'text'|'writingMode'|'fontName'|'fontSize'> & {
+  editTarget: InlineTarget;
+  textBlockStart?:number;
+  editorAppearance?: Partial<Pick<NonNullable<PdfTextItemSnapshot['editorAppearance']>, 'fontName'|'color'|'bold'|'italic'|'spacing'>>;
 };
-export type PdfInlineTextChange = PdfTextRunChange | {
-  operation: 'batch';
-  pageNumber: number;
-  edits: PdfTextRunChange[];
-} | {
-  operation: 'appendText';
-  pageNumber: number;
-  documentId: string;
-  revision: number;
-  x: number;
-  y: number;
-  fontSize: number;
-  boxWidth?: number;
-  boxHeight?: number;
-  text: string;
-};
+const isTextRun = shape<InlineTextRun>({
+  text,editTarget:isPdfInlineTarget,textBlockStart:optional(finite),writingMode:optional(finite),
+  fontName:optional(text),fontSize:optional(finite),
+  editorAppearance:optional(shape({fontName:optional(text),color:optional(numbers),bold:optional(flag),italic:optional(flag),spacing:optional(finite)})),
+});
+type PdfTextRunChange = Extract<PdfOperation,{operation:'replaceText'}> & {target:InlineTarget};
+type BlockChange = Extract<PdfOperation,{operation:'setTextBlockGeometry'}> & {target:InlineTarget;text:string};
+type AppendText = Pick<Extract<PdfOperation,{operation:'appendText'}>,'operation'|'pageNumber'|'text'|'x'|'y'|'boxWidth'|'boxHeight'>
+  & {fontSize:number;documentId:string;revision:number};
+export type PdfInlineTextChange = PdfTextRunChange | BlockChange | AppendText
+  | {operation:'batch';pageNumber:number;edits:PdfTextRunChange[]};
 
+const isLayoutRun = shape({
+  text, x:optional(finite),y:optional(finite),width:optional(finite),height:optional(finite),
+  transform:optional(numbers), advances:optional(isGlyphRun), writingMode:optional(finite),
+  verticalGlyphs:optional(list(shape({start:finite,end:finite,points:isQuad}))),
+  editTarget:optional(shape({nodeId:optional(text),documentId:optional(text),streamIndex:optional(finite),textOperandIndex:optional(finite)})),
+  textBlockId:optional(text),textBlockStart:optional(finite),
+});
+const isLayoutBlock=shape({id:text,text});
+export function pdfInlinePage(page: unknown) {
+  return {
+    textItems:isObject(page) && isList(page.textItems) ? page.textItems.filter(isLayoutRun) : [],
+    textBlocks:isObject(page) && isList(page.textBlocks) ? page.textBlocks.filter(isLayoutBlock) : [],
+  };
+}
+export type PdfInlinePage = ReturnType<typeof pdfInlinePage>;
 type SurfacePoint = { x: number; y: number };
-type Fields = Record<string, unknown>;
-type SelectionLayout = { width:number; height:number; runs:readonly {item:Fields; start:number}[] };
+type SelectionLayout = { width:number; height:number; runs:readonly {item:PdfInlinePage['textItems'][number]; start:number}[] };
 type CaretLine = { baseline:number; stops:{offset:number;x:number}[] };
 type TextBlock = {
   text: string;
@@ -53,7 +71,7 @@ type TextBlock = {
   end: SurfacePoint;
   bottom: SurfacePoint;
   lineHeight?: number;
-  target: Record<string, unknown>;
+  target: InlineTarget;
   runs?: InlineTextRun[];
   constrainedWidth?: boolean;
   preserveGlyphPositions?: boolean;
@@ -78,8 +96,8 @@ type Entry = {
   start: number;
   end: number;
   pageWidth?:number;
-  sourcePage?: Fields;
-  layout?: (page:Fields,text:string) => SelectionLayout | undefined;
+  sourcePage?: PdfInlinePage;
+  layout?: (page:PdfInlinePage,text:string) => SelectionLayout | undefined;
   block?: TextBlock;
 } & ({ run: InlineTextRun; addition?: undefined } | { run?: undefined; addition: TextAddition });
 
@@ -92,7 +110,7 @@ type ActiveEdit = Entry & {
   preview?: HTMLCanvasElement;
   selectionPaint?: SVGSVGElement;
   placeTools?:()=>void;
-  projectedPage?: Fields;
+  projectedPage?: PdfInlinePage;
   projectedText?: string;
   verticalCaret?: { offset:number; line:number; x:number };
   offsetY?:number;
@@ -108,7 +126,7 @@ type ActiveEdit = Entry & {
   switching?: Promise<void|false>;
 };
 
-const nativeEditNotices = new Map<unknown, Caption>([
+const nativeEditNotices = new Map<string, Caption>([
   ['shaped-cluster', ['请选择整段文字，使用「用替换字体编辑」重新排版。','Select the whole run and use Edit with a replacement font to reshape it.']],
   ['text-clip', ['此文字定义页面剪裁范围，需保留原字形。', 'This text defines a clipping region and requires its original glyphs.']],
   ['invisible', ['此段为不可见文字。', 'This is an invisible text run.']],
@@ -121,27 +139,21 @@ const nativeEditNotices = new Map<unknown, Caption>([
   ['shared-stream', ['多个页面位置共用此文字流，可选择或查找文字。', 'Several page locations share this stream. The text supports selection and search.']],
 ]);
 
-export function pdfNativeEditNotice(run?: Record<string, unknown>): Caption | undefined {
+export function pdfNativeEditNotice(run?: Pick<PdfTextItemSnapshot, 'source'|'nativeEditRestriction'|'glyphOutlineStatus'> & {ocrBlock?:object}): Caption | undefined {
   if (!run || run.source === 'ocr' || run.ocrBlock) return;
-  return nativeEditNotices.get(run.nativeEditRestriction)
+  return nativeEditNotices.get(run.nativeEditRestriction ?? '')
     ?? (run.glyphOutlineStatus === 'missing'
       ? ['此段的原字形轮廓无法可靠重建。', 'The original outlines for this text cannot be reproduced reliably.'] : undefined);
 }
 
-function isTextRun(value: Record<string, unknown>): value is InlineTextRun {
-  return typeof value.text==='string' && isObject(value.editTarget);
-}
-
-export function editablePdfInlineRun(run: Record<string, unknown> | undefined): InlineTextRun | undefined {
-  if (!run || !isTextRun(run) || !run.text.length || /[\r\n]/u.test(run.text) || run.source === 'ocr'
-    || run.ocrBlock || run.glyphOutlineStatus === 'not-painted' || pdfNativeEditNotice(run)) return;
-  const target = run.editTarget;
-  if (typeof target.documentId !== 'string' || !Number.isSafeInteger(target.revision) || typeof target.nodeId !== 'string') return;
+export function editablePdfInlineRun(run: unknown): InlineTextRun | undefined {
+  if (!isObject(run) || run.source==='ocr' || run.ocrBlock || run.glyphOutlineStatus==='not-painted'
+    || pdfNativeEditNotice(run) || !isTextRun(run) || !run.text.length || /[\r\n]/u.test(run.text)) return;
   return run;
 }
 
-type NextImage = {page:number; image:Fields};
-export type PdfChooseReplacementFont=(anchor:HTMLElement,draft:string,source:string,target:Fields,
+type NextImage = Required<Pick<PdfSelection, 'page'|'image'>>;
+export type PdfChooseReplacementFont=(anchor:HTMLElement,draft:string,source:string,target:{target:InlineTarget;pageNumber:number;start:number;end:number},
   signal:AbortSignal,restore:()=>void)=>void;
 
 // Keep the original run as the AST target. Nothing in the failing draft is
@@ -161,24 +173,24 @@ function replacementCandidate(edit:ActiveEdit) {
   }
   if(start && /[\uDC00-\uDFFF]/u.test(run.text[start]??''))start--;
   if(/[\uDC00-\uDFFF]/u.test(run.text[end]??'')){end++;after++}
-  return {text:text.slice(start,after),font:String(run.fontName??''),target:{target:run.editTarget,pageNumber:edit.pageNumber,start,end}};
+  return {text:text.slice(start,after),font:run.fontName??'',target:{target:run.editTarget,pageNumber:edit.pageNumber,start,end}};
 }
 
 export function createPdfInlineTextEditor(options: {
   chooseReplacementFont?:PdfChooseReplacementFont;
-  probe:(change:PdfInlineTextChange,signal:AbortSignal)=>Promise<Fields>;
+  probe:(change:PdfInlineTextChange,signal:AbortSignal)=>Promise<void>;
   signal: AbortSignal;
   label: string;
   local:(caption:Caption)=>string;
   context?:PdfContext;
   refresh:()=>void;
   draftChanged?:(dirty:boolean)=>void;
-  style:(run:Fields)=>void;
+  style:(run:InlineTextRun)=>void;
   displayUnit: ()=>'pt'|'mm';
   viewport: HTMLElement;
   afterPointer: (event:PointerEvent)=>NextImage|undefined;
   edit: (change: PdfInlineTextChange, next?:NextImage) => Promise<void>;
-  project: (change: PdfInlineTextChange, signal: AbortSignal) => Promise<{ canvas:HTMLCanvasElement; page:Fields }>;
+  project: (change: PdfInlineTextChange, signal: AbortSignal) => Promise<{ canvas:HTMLCanvasElement; page:PdfInlinePage }>;
 }) {
   const { signal, label, viewport, edit: apply, project } = options;
   let active: ActiveEdit | undefined;
@@ -260,12 +272,15 @@ export function createPdfInlineTextEditor(options: {
     }
   }
 
+  function appendChange(addition:TextAddition,pageNumber:number,text:string): AppendText {
+    const { x, y, fontSize, boxWidth, boxHeight, documentId, revision } = addition;
+    return { operation:'appendText',pageNumber,x,y,fontSize,...optionalField('boxWidth',boxWidth),
+      ...optionalField('boxHeight',boxHeight),documentId,revision,text };
+  }
+
   function change(edit: ActiveEdit): PdfInlineTextChange {
     const text = edit.input.value;
-    if (edit.addition) {
-      const { x, y, fontSize, boxWidth, boxHeight, documentId, revision } = edit.addition;
-      return { operation: 'appendText', pageNumber: edit.pageNumber, x, y, fontSize, ...(boxWidth !== undefined && { boxWidth }), ...(boxHeight !== undefined && { boxHeight }), documentId, revision, text };
-    }
+    if (edit.addition) return appendChange(edit.addition,edit.pageNumber,text);
     if (edit.runs) {
       syncRuns(edit);
       if (edit.block?.preserveGlyphPositions && edit.flow==='inline') {
@@ -287,11 +302,9 @@ export function createPdfInlineTextEditor(options: {
     }
     const block = edit.block;
     const useBlock = block && (block.text !== edit.run.text || text.includes('\n') || block.constrainedWidth);
-    return {
-      operation: useBlock ? 'setTextBlockGeometry' : 'replaceText',
-      pageNumber: edit.pageNumber, target: useBlock ? block.target : edit.run.editTarget, text,
-      ...(useBlock && edit.offsetY ? {dy:edit.offsetY} : {}),
-    };
+    if (useBlock) return {operation:'setTextBlockGeometry',pageNumber:edit.pageNumber,target:block.target,text,
+      ...(edit.offsetY ? {dy:edit.offsetY} : {})};
+    return {operation:'replaceText',pageNumber:edit.pageNumber,target:edit.run.editTarget,text};
   }
 
   function fallback(edit: ActiveEdit, message: string): void {
@@ -316,14 +329,14 @@ export function createPdfInlineTextEditor(options: {
   const graphemes=new Intl.Segmenter(undefined,{granularity:'grapheme'});
   function caretLines(layout:SelectionLayout,text:string): CaretLine[] {
     const matrix=layout.runs[0]?.item.transform;
-    if (!isList(matrix) || !finite(matrix[0]) || !finite(matrix[1])) return [];
+    if (!matrix || matrix[0]===undefined || matrix[1]===undefined) return [];
     const magnitude=Math.hypot(matrix[0],matrix[1]);
     if (!magnitude) return [];
     const along=matrix[0]/magnitude, up=matrix[1]/magnitude;
     const boundaries=new Set([text.length,...[...graphemes.segment(text)].map(part=>part.index)]);
     const lines:CaretLine[]=[];
     for (const {item,start} of layout.runs) {
-      if (typeof item.text!=='string' || !isGlyphRun(item.advances) || !item.advances.length) continue;
+      if (!item.advances?.length) continue;
       const x=Number(item.x),y=Number(item.y),width=Number(item.width);
       if (![x,y,width].every(Number.isFinite)) continue;
       const baseline=y*along-x*up, origin=x*along+y*up;
@@ -442,14 +455,13 @@ export function createPdfInlineTextEditor(options: {
     layer.setAttribute('preserveAspectRatio','none');
     layer.setAttribute('aria-hidden','true');
     for (const {item,start:offset} of layout.runs) {
-      if(item.writingMode===1 && isList(item.verticalGlyphs)) {
+      if(item.writingMode===1 && item.verticalGlyphs) {
         for(const glyph of item.verticalGlyphs) {
-          if(!isObject(glyph)||!finite(glyph.start)||!finite(glyph.end)||!isQuad(glyph.points))continue;
           const {start:first,end:last,points}=glyph;
           const [x1,y1,x2,y2,x3,y3,x4,y4]=points;
           if(projectCaret) {
             const leading=start===offset+first;
-            if(!leading && (start!==offset+last || last!==String(item.text).length))continue;
+            if(!leading && (start!==offset+last || last!==item.text.length))continue;
             const line=document.createElementNS(namespace,'line');
             line.classList.add('pdf-inline-caret');
             line.setAttribute('vector-effect','non-scaling-stroke');
@@ -467,9 +479,9 @@ export function createPdfInlineTextEditor(options: {
         }
         continue;
       }
-      if (projectCaret && typeof item.text==='string' && start>=offset && start<=offset+item.text.length) {
+      if (projectCaret && start>=offset && start<=offset+item.text.length) {
         const quad=pdfTextMarkupQuad(item,0,item.text.length);
-        const advances=isGlyphRun(item.advances) ? item.advances : [];
+        const advances=item.advances ?? [];
         if (!quad || !advances.length) continue;
         let length=offset, pitch=0, total=0;
         for (const [character,width] of advances) {
@@ -490,7 +502,7 @@ export function createPdfInlineTextEditor(options: {
         layer.append(line);
         break;
       }
-      if (typeof item.text!=='string' || offset>=end || offset+item.text.length<=start) continue;
+      if (offset>=end || offset+item.text.length<=start) continue;
       const quad=pdfTextMarkupQuad(item,Math.max(0,start-offset),Math.min(item.text.length,end-offset));
       if (!quad) continue;
       const shape=document.createElementNS(namespace,'polygon');
@@ -537,10 +549,9 @@ export function createPdfInlineTextEditor(options: {
         if(edit.run?.writingMode===1) {
           const layout=currentLayout(edit);
           const item=layout?.runs[0]?.item;
-          if(layout && isList(item?.verticalGlyphs)){
+          if(layout && item?.verticalGlyphs){
             let top=-Infinity,bottom=Infinity;
             for(const glyph of item.verticalGlyphs){
-              if(!isObject(glyph)||!isQuad(glyph.points))continue;
               const [,y1,,y2,,y3,,y4]=glyph.points;
               top=Math.max(top,y1,y2,y3,y4);
               bottom=Math.min(bottom,y1,y2,y3,y4);
@@ -674,9 +685,9 @@ export function createPdfInlineTextEditor(options: {
         if(code===undefined)return;
         const point='U+'+code.toString(16).toUpperCase().padStart(4,'0');
         status.textContent=face+' · '+point+' …';
-        const draft:PdfInlineTextChange=owner ? {operation:'replaceText',pageNumber:edit.pageNumber,target:owner.editTarget,text:mark} : change(edit);
-        if(draft.operation==='batch')return;
-        const check:PdfInlineTextChange={...draft,text:mark};
+        const check:PdfInlineTextChange=edit.addition
+          ? appendChange(edit.addition,edit.pageNumber,mark)
+          : {operation:'replaceText',pageNumber:edit.pageNumber,target:(owner ?? edit.run).editTarget,text:mark};
         void options.probe(check,task.signal).then(()=>{
           if(task.signal.aborted)return;
           status.textContent=face+' · '+point+' · '+local(['可用','Available']);
@@ -902,8 +913,8 @@ export function createPdfInlineTextEditor(options: {
     frame.style.transform = entry.anchor.style.transform;
     frame.style.inlineSize = Math.max(1, entry.anchor.offsetWidth) / Math.max(1, entry.surface.clientWidth) * 100 + '%';
     const appearance = entry.run?.editorAppearance;
-    if (isObject(appearance)) {
-      const family = typeof appearance.fontName==='string' ? appearance.fontName.replace(/^[A-Z]{6}\+/u,'') : '';
+    if (appearance) {
+      const family = appearance.fontName?.replace(/^[A-Z]{6}\+/u,'') ?? '';
       if (family.startsWith('Times')) frame.style.fontFamily = '"Times New Roman",Times,serif';
       else if (family.startsWith('Courier')) frame.style.fontFamily = '"Courier New",Courier,monospace';
       else if (family.startsWith('Helvetica')) frame.style.fontFamily = 'Helvetica,Arial,sans-serif';
@@ -911,11 +922,11 @@ export function createPdfInlineTextEditor(options: {
       frame.style.fontWeight = appearance.bold===true ? '700' : '400';
       frame.style.fontStyle = appearance.italic===true ? 'italic' : 'normal';
       const color = appearance.color;
-      if (numbers(color) && color.length===3) {
+      if (color?.length===3) {
         frame.style.setProperty('--pdf-inline-ink', 'rgb(' + color.map(channel=>Math.round(channel*255)).join(',') + ')');
       }
-      if (typeof appearance.spacing === 'number' && Number.isFinite(appearance.spacing)) {
-        const size = typeof entry.run?.fontSize === 'number' ? entry.run.fontSize : 0;
+      if (appearance.spacing!==undefined) {
+        const size = entry.run?.fontSize ?? 0;
         if (size > 0) frame.style.letterSpacing = appearance.spacing / size + 'em';
       }
     }

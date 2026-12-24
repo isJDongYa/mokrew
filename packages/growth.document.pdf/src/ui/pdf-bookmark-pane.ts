@@ -10,15 +10,43 @@
  */
 import { button, cursor, element, icon } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
-import { isObject, isList, stringValue } from '@mokrew/contracts/field-values';
+import { finite, isList, object, omitUndefined, stringValue } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+import type { PdfOutlineItemSnapshot } from '../engine/pdfRuntime/pdfTypes.js';
+import type { PdfOperation } from './pdf-edit.js';
 
-type Bookmark = Record<string, unknown>;
-type Entry = { bookmark:Bookmark; control:HTMLButtonElement; group?:HTMLElement; parent?:Entry; children?:Entry[]; key:string };
-type BookmarkEdit = { apply:(edit:Bookmark)=>Promise<void>; destination:()=>Bookmark };
+type AddBookmark = Extract<PdfOperation, {operation:'addOutlineItem'}>;
+type ViewTarget = Pick<Extract<PdfOperation,{operation:'updateNamedDestination'}>, 'pageNumber'|'fit'|'parameters'>;
+export type PdfBookmark = Pick<PdfOutlineItemSnapshot,'title'|'count'|'url'|'id'> & ViewTarget & {items:PdfBookmark[]};
+export type BookmarkOperation = Extract<PdfOperation,{operation:'addOutlineItem'|'updateOutlineItem'|'moveOutlineItem'}>;
 
-export function mountPdfBookmarkPane(app:Workbench, container:HTMLElement, bookmarks:Bookmark[], count:number,
-  expanded:Map<string,boolean>, follow:(bookmark:Bookmark)=>void, signal:AbortSignal, edit?:BookmarkEdit) {
+// Destinations can also come from a link or the document's opening action.
+export function pdfViewTarget(source: unknown): ViewTarget {
+  const {pageNumber,fit,parameters}=object(source);
+  return omitUndefined({
+    pageNumber:finite(pageNumber) ? pageNumber : undefined,
+    fit:typeof fit==='string' ? fit : undefined,
+    parameters:isList(parameters) ? parameters.map(value=>finite(value) ? value : null) : undefined,
+  });
+}
+
+export function pdfBookmarks(source: unknown): PdfBookmark[] {
+  if (!isList(source)) return [];
+  return source.map(value=>{
+    const item=object(value);
+    return omitUndefined({
+      ...pdfViewTarget(item),title:stringValue(item.title),items:pdfBookmarks(item.items),
+      id:typeof item.id==='string' ? item.id : undefined,
+      count:finite(item.count) ? item.count : undefined,
+      url:typeof item.url==='string' ? item.url : undefined,
+    });
+  });
+}
+type Entry = { bookmark:PdfBookmark; control:HTMLButtonElement; group?:HTMLElement; parent?:Entry; children?:Entry[]; key:string };
+type BookmarkEdit = { apply:(edit:BookmarkOperation)=>Promise<void>; destination:()=>Pick<AddBookmark,'pageNumber'|'view'> };
+
+export function mountPdfBookmarkPane(app:Workbench, container:HTMLElement, bookmarks:PdfBookmark[], count:number,
+  expanded:Map<string,boolean>, follow:(bookmark:PdfBookmark)=>void, signal:AbortSignal, edit?:BookmarkEdit) {
   const local = (label: readonly [string,string]) => officeLabel(app,label);
   const tree = element('div','pdf-bookmark-tree');
   tree.setAttribute('role','tree');
@@ -32,9 +60,9 @@ export function mountPdfBookmarkPane(app:Workbench, container:HTMLElement, bookm
   let active:Entry|undefined;
   let current:Entry|undefined;
   let roots:Entry[]=[];
-  const canFollow=(bookmark:Bookmark)=>Number.isSafeInteger(bookmark.pageNumber)
-    && Number(bookmark.pageNumber)>0 && Number(bookmark.pageNumber)<=count;
-  const reason=(bookmark:Bookmark)=>bookmark.url
+  const canFollow=(bookmark:PdfBookmark)=>bookmark.pageNumber!==undefined && Number.isSafeInteger(bookmark.pageNumber)
+    && bookmark.pageNumber>0 && bookmark.pageNumber<=count;
+  const reason=(bookmark:PdfBookmark)=>bookmark.url
     ? local(['此书签指向外部链接。','This bookmark points to an external link.'])
     : local(['书签的页面目标不可用。','The bookmark destination is unavailable.']);
 
@@ -72,7 +100,7 @@ export function mountPdfBookmarkPane(app:Workbench, container:HTMLElement, bookm
     setCurrent(Number(entry.bookmark.pageNumber));
   }
 
-  function moveBookmark(entry:Entry,event:PointerEvent):void {
+  function moveBookmark(entry:Entry,outlineId:string,event:PointerEvent):void {
     if (event.button!==0 || !edit || !(event.currentTarget instanceof Element)) return;
     event.preventDefault();event.stopPropagation();
     const grip=event.currentTarget, pointer=event.pointerId;
@@ -107,7 +135,7 @@ export function mountPdfBookmarkPane(app:Workbench, container:HTMLElement, bookm
       const siblings=(parent ? parent.children ?? [] : roots).filter(row=>row!==entry);
       const position=drop==='inside' ? siblings.length+1 : siblings.indexOf(target)+(drop==='before'?1:2);
       if (parent) expanded.set(parent.key,true);
-      app.act(()=>edit.apply({operation:'moveOutlineItem',outlineId:entry.bookmark.id,parentOutlineId:parent?.bookmark.id ?? null,position}));
+      app.act(()=>edit.apply({operation:'moveOutlineItem',outlineId,parentOutlineId:parent?.bookmark.id ?? null,position}));
     },{signal:gesture});
     for (const event of ['pointercancel','lostpointercapture']) grip.addEventListener(event,()=>owner.abort(),{signal:gesture});
     window.addEventListener('keydown',next=>{
@@ -115,11 +143,11 @@ export function mountPdfBookmarkPane(app:Workbench, container:HTMLElement, bookm
     },{signal:gesture,capture:true});
   }
 
-  function append(values:Bookmark[], root:HTMLElement, depth:number, parent?:Entry): Entry[] {
+  function append(values:PdfBookmark[], root:HTMLElement, depth:number, parent?:Entry): Entry[] {
     return values.map((bookmark,index)=>{
-      const title=stringValue(bookmark.title) || local(['书签','Bookmark']);
-      const key=stringValue(bookmark.id) || (parent?.key ?? '')+'/'+index;
-      const children=isList(bookmark.items) ? bookmark.items.filter(isObject) : [];
+      const {id:outlineId,items:children}=bookmark;
+      const title=bookmark.title || local(['书签','Bookmark']);
+      const key=outlineId || (parent?.key ?? '')+'/'+index;
       const control=button(title,event=>{
         focus(entry);
         if (entry.group && (event.target instanceof Element && event.target.closest('.pdf-bookmark-chevron')
@@ -138,11 +166,11 @@ export function mountPdfBookmarkPane(app:Workbench, container:HTMLElement, bookm
       const chevron=element('span','pdf-bookmark-chevron');
       chevron.setAttribute('aria-hidden','true');
       control.replaceChildren(chevron,label);
-      if (edit && bookmark.id) {
+      if (edit && outlineId) {
         const grip=icon('grip-vertical');
         grip.classList.add('pdf-bookmark-grip');
         grip.addEventListener('click',event=>{event.preventDefault();event.stopPropagation()},{signal});
-        grip.addEventListener('pointerdown',event=>moveBookmark(entry,event),{signal});
+        grip.addEventListener('pointerdown',event=>moveBookmark(entry,outlineId,event),{signal});
         control.append(grip);
       }
       if (!canFollow(bookmark) && !children.length) {
@@ -159,7 +187,7 @@ export function mountPdfBookmarkPane(app:Workbench, container:HTMLElement, bookm
         entry.group=group;
         root.append(group);
         entry.children=append(children,group,depth+1,entry);
-        setExpanded(entry,expanded.get(key) ?? Number(bookmark.count ?? 0)>0);
+        setExpanded(entry,expanded.get(key) ?? (bookmark.count ?? 0)>0);
       }
       control.addEventListener('focus',()=>{
         if (active && active!==entry) active.control.tabIndex=-1;
@@ -174,15 +202,15 @@ export function mountPdfBookmarkPane(app:Workbench, container:HTMLElement, bookm
           {label:local(['跳到此书签','Go to this bookmark']),disabled:!canFollow(bookmark),run:()=>open(entry)},
           ...(group ? [{label:group.hidden ? local(['展开书签','Expand bookmark']) : local(['折叠书签','Collapse bookmark']),
             run:()=>{ setExpanded(entry,group.hidden); focus(entry) }}] : []),
-          ...(edit && bookmark.id ? [{label:local(['重命名书签','Rename bookmark']),separated:true,
+          ...(edit && outlineId ? [{label:local(['重命名书签','Rename bookmark']),separated:true,
             run:()=>app.form(control.getBoundingClientRect(),[{id:'title',label:local(['标题','Title']),value:title}],values=>
-              edit.apply({operation:'updateOutlineItem',outlineId:bookmark.id,title:values.title}))},
+              edit.apply({operation:'updateOutlineItem',outlineId,title:values.title ?? ''}))},
           {label:local(['使用当前页和缩放','Use the current page and zoom']),run:()=>app.act(()=>
-            edit.apply({operation:'updateOutlineItem',outlineId:bookmark.id,...edit.destination()}))},
+            edit.apply({operation:'updateOutlineItem',outlineId,...edit.destination()}))},
           {label:local(['在当前位置添加子书签','Add a child bookmark at the current view']),run:()=>{
             const destination=edit.destination();
             app.form(control.getBoundingClientRect(),[{id:'title',label:local(['标题','Title'])}],values=>
-              edit.apply({operation:'addOutlineItem',parentOutlineId:bookmark.id,title:values.title,...destination}));
+              edit.apply({operation:'addOutlineItem',parentOutlineId:outlineId,title:values.title ?? '',...destination}));
           }}] : []),
         ],{caption:!canFollow(bookmark) && !group ? reason(bookmark) : title});
       },{signal});

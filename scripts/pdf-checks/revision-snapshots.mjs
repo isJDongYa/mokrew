@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { textSample, ocrSampleName } from './support/ocr-sample.mjs';
 import { fixtures, out, verifier, sample as get, save as report, parse, compile, read, sha, engine } from './support/runtime.mjs';
 import { installed } from '../document-check.mjs';
 import { test } from 'node:test';
@@ -343,10 +344,11 @@ test('PDF-K-023 object and node expansion separates null, missing values, pendin
 
 test('PDF-K-024/029/033/130 an inspected OCR or restricted glyph node cannot grant an editable text target',()=>{
   const rows=[];
-  for(const [filename,page,reason] of [['pdf-27-rotated-text-and-native-ocr-redaction.pdf',2,'ocr'],
+  for(const [filename,page,reason] of [[ocrSampleName,2,'ocr'],
     ['pdf-60-native-cid-vertical-and-cff-fonts.pdf',1,'unmapped'],
     ['pdf-60-native-cid-vertical-and-cff-fonts.pdf',1,'vertical']]) {
-    const editor=session(filename),before=editor.ast();
+    const source=textSample(filename);
+    const editor=open(filename,source),before=editor.ast();
     const found=query(before,'text',{page}).items.find(r=>r.reason===reason);
     assert.ok(found);
     assert.ok(found.readOnly && !found.editTarget && found.astSelection.nodeId);
@@ -362,8 +364,8 @@ test('PDF-K-024/029/033/130 an inspected OCR or restricted glyph node cannot gra
       assert.equal(editor.ast(),before);
       assert.equal(editor.cursor,0);
     }
-    assert.deepEqual(compile(before),get(filename));
-    rows.push({filename,page,reason,nodeId,formsRejected:3,unchanged:sha(get(filename))});
+    assert.deepEqual(compile(before),source);
+    rows.push({filename,page,reason,nodeId,formsRejected:3,unchanged:sha(source)});
   }
   report('native-safety',{rows});
 });

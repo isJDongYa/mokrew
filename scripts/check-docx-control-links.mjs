@@ -9,8 +9,13 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import assert from 'node:assert/strict';
-import {select,setup,clean} from './docx-session-command.mjs';
-import {fixture,main,linkPart,id,facts,checkRemoval} from './docx-control-links-fixture.mjs';
+import {test} from 'node:test';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {strFromU8,strToU8,unzipSync,zipSync} from 'fflate';
+import {installed} from './document-check.mjs';
+import {select,setup,clean,open,source} from './docx-session-command.mjs';
+import {fixture,form,main,linkPart,id,facts,checkRemoval} from './docx-control-links-fixture.mjs';
 const key='controls';
 const remove=n=>({kind:'word.removeContentControl',contentControlId:id(n)});
 const props=(n,fields)=>({kind:'word.updateContentControlOptions',contentControlId:id(n),...fields});
@@ -123,4 +128,41 @@ select('controls','D013','protected-label',s=>{
     {kind:'word.setRunFormat',paragraphId:'word:para:E0000002',startOffset:0,endOffset:1,format:{color:'#663399'}}],
     command:edit(1,'B'),
     verify(a,b){assert.deepEqual(a.value.rows,b.value.rows);assert.equal(b.value.body[1],'B'+a.value.body[1].slice(1));return b.value.rows;}};
+});
+
+test('D013 publication accepts only bindings owned by a removed, unlocked Word control',async()=>{
+  const {verifyOfficeCompilation}=await installed('document/dist/opc/ooxml/publication.js');
+  const initial=fixture(readFileSync(join(source,form)));
+  const s=open(form,initial);
+  let saved;
+  try{
+    setup(s,remove(700));
+    saved=s.serialize();
+  }finally{s.close()}
+  const replace=(bytes,part,from,to)=>{
+    const entries=unzipSync(bytes);
+    const value=strFromU8(entries[part]);
+    assert.ok(value.includes(from),part+' '+from);
+    entries[part]=strToU8(value.replace(from,to));
+    return zipSync(entries);
+  };
+  const rejected=(before,after)=>assert.throws(()=>verifyOfficeCompilation(before,after,false),/retained package part changed/iu);
+  assert.doesNotThrow(()=>verifyOfficeCompilation(initial,saved,false));
+  const unchanged=unzipSync(saved);
+  unchanged[main]=unzipSync(initial)[main];
+  rejected(initial,zipSync(unchanged));
+  const binding='<we:binding id="station" type="text" appref="700"/>';
+  rejected(initial,replace(initial,linkPart,binding,''));
+  rejected(initial,replace(saved,linkPart,'appref="808"','appref="701"'));
+  rejected(initial,replace(saved,linkPart,'store="offline"','store="online"'));
+  rejected(initial,replace(saved,'word/webextensions/taskpanes.xml','width="340"','width="310"'));
+  rejected(replace(initial,linkPart,binding,binding.replace('id=', 'hint="opaque" id=')),saved);
+  for(const value of ['<w15:webExtensionCreated w:val="0"/>','<w15:webExtensionCreated/><w:lock w:val="sdtLocked"/>',
+    '<w15:webExtensionCreated/><w:id w:val="700"/>'])
+    rejected(replace(initial,main,'<w15:webExtensionCreated/>',value),saved);
+  const alias=bytes=>replace(bytes,'_rels/.rels','</Relationships>',
+    '<Relationship Id="other" Type="urn:vendor" Target="'+linkPart+'"/></Relationships>');
+  rejected(alias(initial),alias(saved));
+  const workbook=bytes=>replace(bytes,'[Content_Types].xml','wordprocessingml.document.main','spreadsheetml.sheet.main');
+  rejected(workbook(initial),workbook(saved));
 });

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { textSample, ocrSampleName } from './support/ocr-sample.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -60,9 +61,10 @@ test('PDF-K-024/130/161 document_read separates alternatives, failed replacement
     ['pdf-68-passive-media-and-print-annotations.pdf',1,'shared-stream'],
     ['pdf-60-native-cid-vertical-and-cff-fonts.pdf',1,'unmapped'],
     ['pdf-40-native-text-clipping-and-type3-atlas.pdf',2,'type3'],
-    ['pdf-27-rotated-text-and-native-ocr-redaction.pdf',2,'ocr'],
+    [ocrSampleName,2,'ocr'],
   ]) {
-    const {id,path}=await ctx.open(file);
+    const source=textSample(file);
+    const {id,path}=await ctx.open(file,source);
     const initial=await ctx.send('document.status',{id});
     const projected=await ctx.query(id,'text-sources',{page,editHints:true});
     const result=projected.items.find(x=>x.reason===reason);
@@ -79,7 +81,7 @@ test('PDF-K-024/130/161 document_read separates alternatives, failed replacement
     const failure=await ctx.tool('document_edit',{id,revision:initial.revision,edit}).then(()=>undefined,e=>e.message);
     assert.ok(failure,file+' '+reason+' replacement unexpectedly accepted');
     assert.deepEqual(await ctx.send('document.status',{id}),initial);
-    assert.equal(sha(readFileSync(path)),sha(sample(file)));
+    assert.equal(sha(readFileSync(path)),sha(source));
     const record={file,page,reason,nodeId,failure,alternatives:result.editing.alternatives};
     if(reason==='image') {
       const recognition=result.editing.alternatives.find(x=>x.kind==='recognition');

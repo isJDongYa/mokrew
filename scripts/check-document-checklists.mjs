@@ -83,11 +83,11 @@ function open(format, sample) {
   return engine[format](basename(path), readFileSync(path));
 }
 const readers = new Map();
-async function reader(format, index, edit = false) {
+async function reader(format, index, edit = false, contents) {
   const path = fixture(format, index);
   if (!readers.has(path)) {
     const copy = join(work, basename(path));
-    copyFileSync(path, copy);
+    writeFileSync(copy, contents ?? readFileSync(path));
     readers.set(path, (await runtime.dispatch('document.open', { workspace: workspace.id, path: copy })).id);
   }
   const id = readers.get(path);
@@ -9517,7 +9517,9 @@ test('PDF-E226 PDF-E230 removes only selected glyph operands and their marked-co
 test('PDF-E226 PDF-E229 rewrites both quote operators on a rotated page and removes visible and hidden native OCR payloads', async () => {
   const path = fixture('pdf',27);
   const original = readFileSync(path);
-  const read = await reader('pdf',27,true);
+  const { authorOcrSample } = await import('./pdf-checks/support/ocr-sample.mjs');
+  const source = authorOcrSample(original);
+  const read = await reader('pdf',27,true,source);
   const { marks } = await read({view:'text-redaction-options'});
   const ids = marks.slice(0,4).map(mark=>mark.id);
   await assert.rejects(read({view:'text-redacted-copy',markIds:[marks[4].id]}), /complete OCR line/u);
@@ -9537,7 +9539,7 @@ test('PDF-E226 PDF-E229 rewrites both quote operators on a rotated page and remo
   const ocr = pages[1].contents.filter(stream=>stream.dict.entries.MokrewOCR === true);
   assert.equal(ocr.length,1);
   assert.equal(ocr[0].dict.entries.MokrewOCRText,undefined);
-  const old = open('pdf',27);
+  const old = engine.pdf(basename(path),source);
   const textBefore = scanAssets(old).readTextPages().map(page=>page.text).join(' ');
   const textAfter = scanAssets(session).readTextPages().map(page=>page.text).join(' ');
   for (const value of ['ROTATE SECRET-27','SECOND TOKEN-27','HIDDEN OCR TOKEN-27','EDITABLE OCR TOKEN-27']) {
@@ -9570,7 +9572,8 @@ test('PDF-E226 PDF-E229 refuses split source operands and inconsistent OCR geome
     { ref:continuation,value:pdfStream(Buffer.from('Tj ET')) },
   ], [1], /operands split across streams/u);
 
-  const sourceOcr = pdf(27);
+  const { textSample, ocrSampleName } = await import('./pdf-checks/support/ocr-sample.mjs');
+  const sourceOcr = engine.pdf(ocrSampleName,textSample(ocrSampleName)).ast().model;
   const ocrPage = sourceOcr.getPages()[1];
   const refs = resolvePdfArray(sourceOcr,ocrPage.dict.entries.Contents);
   const ref = refs.find(item=>typeof sourceOcr.resolve(item)?.dict.entries.MokrewOCRText === 'string');
