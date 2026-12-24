@@ -427,9 +427,11 @@ test('interactive terminals share command policy, keep their shell, and page com
   assert.equal(allowed.value?.status, 'exited', allowed.text);
   assert.equal(typeof (await invoke(full, 'terminal_run', { command: malformed })).value?.code, 'number');
 
-  const interactive = await run('node -p "Boolean(process.stdout.isTTY)"');
+  // Emit strings so Node's optional ANSI formatting of primitive values cannot alter the probe.
+  const ttyProbe = 'node -p "String(Boolean(process.stdout.isTTY))"';
+  const interactive = await run(ttyProbe);
   assert.equal(interactive.text.trim(), 'true');
-  const headless = await invoke(full, 'terminal_run', { command: 'node -p "Boolean(process.stdout.isTTY)"' });
+  const headless = await invoke(full, 'terminal_run', { command: ttyProbe });
   assert.equal(headless.text.trim(), 'false');
   const large = await run('node -e "process.stdout.write(\'x\'.repeat(50000)+\'TERMINAL-END\')"');
   assert.equal(large.ok, true, large.text);
@@ -485,7 +487,7 @@ test('interactive terminal run and read cards follow the job through completion,
       const timer = setInterval(() => {
         if (!existsSync('release')) return;
         clearInterval(timer);
-        console.log(12345);
+        console.log('12345');
       }, 25);
     `);
     const request = await start('node wait.cjs');
