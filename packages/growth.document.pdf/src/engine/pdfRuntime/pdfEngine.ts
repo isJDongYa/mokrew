@@ -247,8 +247,8 @@ export async function readPdfDocumentModel(filePath: string, model: PdfDocumentM
 // shared, and discarding its cache entry never invalidates the caller's result.
 type ImageCache=WeakMap<PdfStreamValue, WeakRef<Buffer>>;
 class PdfResourceCache<T extends PdfFontResourceBuffer | PdfImageResourceBuffer> {
-    declare readonly capacity: number;
-    declare readonly byteLimit: number;
+    readonly capacity: number;
+    readonly byteLimit: number;
     readonly entries = new Map<string,{bytes:number;pending:Promise<T>}>();
     bytes = 0;
     evictions = 0;

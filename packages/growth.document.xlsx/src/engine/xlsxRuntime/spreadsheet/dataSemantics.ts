@@ -16,10 +16,10 @@ type Verdict = Readonly<{valid:true;reason?:undefined}|{valid:false;reason:strin
 const numeric = (value:Scalar):value is number=>typeof value==='number'&&Number.isFinite(value);
 
 export class XlsxDataValidationInputError extends Error {
-    declare readonly cell: string;
-    declare readonly reason: string;
-    declare readonly validationId: string;
-    declare readonly errorStyle: string;
+    readonly cell: string;
+    readonly reason: string;
+    readonly validationId: string;
+    readonly errorStyle: string;
     constructor({ cell, reason, rule }: {cell:string;reason:string;rule:Rule}) {
         const title = rule.errorTitle?.trim();
         const detail = rule.error?.trim();

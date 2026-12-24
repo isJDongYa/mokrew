@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import type { DocumentReviews } from './compatibility/index.js';
 import { Documents, documentOperations } from './documents.js';
 import { operationsFor } from '@mokrew/contracts/operations';
@@ -41,9 +42,22 @@ export function start(wiring: Wiring, { store }: StorageContext) {
   return Object.assign(owner, operations);
 }
 export function release(owner: Documents) { return owner.close() }
+const engineContracts = new Map((['docx', 'xlsx', 'pptx', 'pdf'] as const).map(format => {
+  const contract = documentEngine(format);
+  return [contract.id, contract.operations] as const;
+}));
+function isEngine(value: object, methods: readonly string[]): value is DocumentEngine {
+  return isObject(value) && methods.every(name => typeof value[name] === 'function');
+}
 export function validateProvider(owner: Documents, contract: Trait, candidate: object) {
-  return owner.validateProvider(contract, candidate as DocumentEngine);
+  const methods = engineContracts.get(contract.id);
+  if (!methods) return Promise.resolve(() => {});
+  if (!isEngine(candidate, methods)) throw new TypeError('候选文档引擎的接口不完整');
+  return owner.validateProvider(contract, candidate);
 }
 export function providerReplaced(owner: Documents, contract: Trait, previous: object, current: object) {
-  owner.providerReplaced(contract, previous as DocumentEngine, current as DocumentEngine);
+  const methods = engineContracts.get(contract.id);
+  if (!methods) return;
+  if (!isEngine(previous, methods) || !isEngine(current, methods)) throw new TypeError('文档引擎的接口不完整');
+  owner.providerReplaced(contract, previous, current);
 }

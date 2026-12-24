@@ -1,7 +1,14 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Declaration, Trait } from '@mokrew/growth';
 import type { FileEnvironment, NetworkEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import { record, string } from '@mokrew/contracts/schema';
+
+type ScopedOperations = Pick<FileEnvironment, 'readFileSync' | 'atomicWrite'>
+  & Pick<NetworkEnvironment, 'request'> & Pick<ProcessEnvironment, 'spawn'>;
+function hasOperation<K extends keyof ScopedOperations>(endpoint: object, name: K): endpoint is Pick<ScopedOperations, K> {
+  return isObject(endpoint) && typeof endpoint[name] === 'function';
+}
 
 const limit = 1024 * 1024;
 function denied(): never { throw new Error('超出 Growth 已授权范围') }
@@ -28,18 +35,21 @@ export function scopedEnvironment(trait: Trait, endpoint: object, permissions: N
       const file = pathFor(input);
       const stat = files.statSync(file);
       if (!stat.isFile() || stat.size > limit) denied();
-      return (endpoint as FileEnvironment).readFileSync(file, 'utf8');
+      if (!hasOperation(endpoint, 'readFileSync')) denied();
+      return endpoint.readFileSync(file, 'utf8');
     },
     async atomicWrite(input) {
       const { text } = record(input);
       if (typeof text !== 'string' || Buffer.byteLength(text) > limit) denied();
-      (endpoint as FileEnvironment).atomicWrite(pathFor(input, true), text);
+      if (!hasOperation(endpoint, 'atomicWrite')) denied();
+      endpoint.atomicWrite(pathFor(input, true), text);
       return true;
     },
     async request(input) {
       const url = new URL(string(record(input).url, 'URL'));
       if (url.username || url.password || !permissions.network?.includes(url.origin)) denied();
-      const response = await (endpoint as NetworkEnvironment).request(url, {
+      if (!hasOperation(endpoint, 'request')) denied();
+      const response = await endpoint.request(url, {
         credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(10000),
       });
       const reader = response.body?.getReader();
@@ -59,7 +69,8 @@ export function scopedEnvironment(trait: Trait, endpoint: object, permissions: N
       const command = permissions.commands?.[Number(index)];
       if (!command) denied();
       return new Promise((resolve, reject) => {
-        const child = (endpoint as ProcessEnvironment).spawn(command.file, [...command.args], {
+        if (!hasOperation(endpoint, 'spawn')) return reject(new Error('未提供环境操作 spawn'));
+        const child = endpoint.spawn(command.file, [...command.args], {
           cwd: dirname(command.file), env: { SystemRoot: process.env.SystemRoot }, shell: false,
           windowsHide: true, timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'],
         });

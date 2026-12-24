@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isObject, itemAt } from '@mokrew/contracts/field-values';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -29,8 +29,8 @@ function metadata(body: string): { name?: string; description?: string } {
     const yaml = parseDocument(header, { schema: 'failsafe' });
     if (yaml.errors.length) return {};
     const fields: unknown = yaml.toJS({ maxAliasCount: 0 });
-    if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return {};
-    const { name, description } = fields as Record<string, unknown>;
+    if (!isObject(fields)) return {};
+    const { name, description } = fields;
     return { name: typeof name === 'string' ? name.trim() || undefined : undefined,
       description: typeof description === 'string' ? description.trim() : undefined };
   } catch { return {} }

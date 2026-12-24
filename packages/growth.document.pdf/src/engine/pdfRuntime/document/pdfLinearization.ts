@@ -16,8 +16,8 @@ const hintTables = {
 };
 
 class HintReader {
-    declare private readonly bytes: Uint8Array;
-    declare private bit: number;
+    private readonly bytes: Uint8Array;
+    private bit: number;
     constructor(bytes: Uint8Array) {
         this.bytes = bytes;
         this.bit = 0;

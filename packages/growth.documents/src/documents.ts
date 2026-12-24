@@ -1,4 +1,4 @@
-import { object, evictOldest, itemAt, isList, isObject, numbers, strings } from '@mokrew/contracts/field-values';
+import { hasKey, object, evictOldest, itemAt, isList, isObject, numbers, strings } from '@mokrew/contracts/field-values';
 import { labelPrintedPdf } from '@mokrew/document/pdf/printed-pages';
 import { projectDocument, reviewDocument } from './read-projection.js';
 import type { DocumentReviews } from './compatibility/index.js';
@@ -2159,7 +2159,11 @@ export class Documents {
       applied = change;
       if (entry.format==='pdf' && isObject(result)) {
         const record=result;
-        if(typeof record.rollback==='function') rollback=record.rollback as ()=>boolean;
+        const revert = record.rollback;
+        if (typeof revert === 'function') rollback = () => {
+          const restored: unknown = revert();
+          return restored === true;
+        };
         pdfChange={changed:record.changed,revision:record.revision,previousRevision:record.previousRevision,
           documentId:record.documentId,changes:record.changes,
           changedNodeIds:record.changedNodeIds,affectedPages:record.affectedPages,...(record.pageRelations?{pageRelations:record.pageRelations}:{})};
@@ -3615,7 +3619,7 @@ export class Documents {
         pptx: () => this.createPptx?.()?.createBlankPptx(initial ?? 1),
         pdf: () => this.createPdf?.()?.createBlankPdf(),
       };
-      if (!Object.hasOwn(templates, format)) throw new Error('请选择 DOCX、XLSX、PPTX 或 PDF 文件名');
+      if (!hasKey(templates, format)) throw new Error('请选择 DOCX、XLSX、PPTX 或 PDF 文件名');
       const fromTemplate = args.templatePath !== undefined;
       const recovery = args.pdfRecovery;
       if (recovery !== undefined && (recovery !== 'zero-offset' || !fromTemplate || format !== 'pdf'))
@@ -3643,7 +3647,7 @@ export class Documents {
           const value = { path, templateVersion, structure: created.structure, ...(created.recovery ? {recovery:created.recovery} : {}) };
           return { ok: true, text: JSON.stringify(value), value };
         }
-        const raw = fromTemplate ? created?.bytes : templates[format as keyof typeof templates]();
+        const raw = fromTemplate ? created?.bytes : templates[format]();
         if (!raw) throw new Error('当前文档格式的引擎不可用');
         const bytes = Buffer.from(raw);
         this.files.atomicWriteNew(path, bytes, 0o644);
@@ -3658,7 +3662,8 @@ export class Documents {
       });
     };
     const readDocument: DocumentHandlers['document_read'] = (args, context) => {
-      const { entry, path, view } = target(args, context);
+      const primary = target(args, context);
+      const { entry, path, view } = primary;
       if (context.documentAccess) {
         const grant=context.documentAccess;
         const access=Object.freeze({id:grant.id,scopes:Object.freeze([...grant.scopes])});
@@ -3756,7 +3761,7 @@ export class Documents {
                 return run(id, { ...saved, readSource: 'saved' }, engine);
               });
             };
-            const value = await openSide({ entry, path, view } as ReturnType<typeof target>, (id, document, provider) =>
+            const value = await openSide(primary, (id, document, provider) =>
               openSide(other, async (otherId, baseline, otherProvider) => {
                 if (provider !== otherProvider || !provider.compare) throw new Error('无法在当前引擎比较两份演示文稿。');
                 const content = await provider.compare(id, otherId, { ...selector, page: selector.page ?? args.page }, !entry, context.signal);

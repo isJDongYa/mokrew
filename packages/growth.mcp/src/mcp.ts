@@ -1,4 +1,4 @@
-import { isObject, isList } from '@mokrew/contracts/field-values';
+import { strings, stringFields, isObject, isList } from '@mokrew/contracts/field-values';
 import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import { randomUUID } from 'node:crypto';
 import { ProtocolError, SdkErrorCode, SdkHttpError, type ElicitResult } from '@modelcontextprotocol/client';
@@ -62,6 +62,11 @@ interface Services {
   processes: Pick<ProcessEnvironment, 'openPipe'>;
   files: Pick<FileEnvironment, 'readFileSync'>;
   version: string;
+}
+
+function isElicitContent(value: Obj): value is NonNullable<ElicitResult['content']> {
+  return Object.values(value).every(item => typeof item === 'string' || typeof item === 'boolean'
+    || typeof item === 'number' && Number.isFinite(item) || strings(item));
 }
 
 function fixedStatus(config: McpServer): ServerStatus | undefined {
@@ -550,9 +555,9 @@ export class Mcp {
     const result = await this.use<Obj>(instance, context, ({ client }, signal) => {
       const options = { signal, timeout: config.timeout ?? 30_000 };
       if (!render) return client.listPrompts(typeof args.cursor === 'string' ? { cursor: args.cursor } : undefined, options);
-      const values = Object.entries(record(args.arguments ?? {}, 'MCP 提示词参数'));
-      if (values.some(([, value]) => typeof value !== 'string')) throw new Error('MCP 提示词参数必须是字符串');
-      return client.getPrompt({ name: string(args.name, 'MCP 提示词名称'), arguments: Object.fromEntries(values) as Record<string, string> }, options);
+      const values = record(args.arguments ?? {}, 'MCP 提示词参数');
+      if (!stringFields(values)) throw new Error('MCP 提示词参数必须是字符串');
+      return client.getPrompt({ name: string(args.name, 'MCP 提示词名称'), arguments: values }, options);
     });
     if (!render) {
       const value = this.redactValue(config, result);
@@ -595,7 +600,8 @@ export class Mcp {
     if (action !== 'accept' && action !== 'decline' && action !== 'cancel') throw new Error('MCP 输入操作无效');
     const content = action === 'accept' && entry.view.schema ? record(args.content ?? {}, 'MCP 输入') : undefined;
     if (content && entry.view.schema) verify(validator(entry.view.schema), content);
-    entry.finish({ action, content: content as ElicitResult['content'] });
+    if (content && !isElicitContent(content)) throw new Error('MCP 输入类型无效');
+    entry.finish({ action, content });
     return { ok: true };
   }
 

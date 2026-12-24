@@ -41,7 +41,7 @@ type EncryptionMetadata = AgileInfo['dataIntegrity'] & Pick<AgileInfo['key'],
 };
 
 export class OfficeEncryptionError extends Error {
-    declare readonly code: string;
+    readonly code: string;
     constructor(code: string, message: string, options?: ErrorOptions) {
         super(message, options);
         this.name = 'OfficeEncryptionError';
