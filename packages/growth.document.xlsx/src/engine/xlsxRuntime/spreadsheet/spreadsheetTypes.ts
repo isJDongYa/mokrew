@@ -2197,13 +2197,19 @@ export interface WorkbookEditContext {
 }
 
 export type XlsxWorkbookResourceEdit =
-  | Readonly<{ kind: 'setConnection'; connectionId: number; background?: boolean; refreshOnLoad?: boolean; saveData?: boolean; keepAlive?: boolean }>
+  | Readonly<{ kind: 'setConnection'; name?: string; description?: string; localSpec?: string;
+      textEncoding?: { codePage: number } | { characterSet: string } | { fileType: string };
+      connectionId: number; background?: boolean; refreshOnLoad?: boolean; saveData?: boolean; keepAlive?: boolean }>
   | Readonly<{ kind: 'removeConnection'; connectionId: number }>
   | Readonly<{ kind: 'setPivotCache'; cacheId: number; saveData?: boolean; refreshOnLoad?: boolean }>
   | Readonly<{ kind: 'removePivotCache'; cacheId: number }>
   | Readonly<{ kind: 'removeExternalReference'; externalReferenceId: string; keepValues?: boolean; part?: string }>
   | Readonly<{
       kind: 'setWebPublishing';
+      objectChanges?: readonly {
+        id: number; divId?: string | null; destinationFile?: string | null; sourceObject?: string | null;
+        title?: string | null; autoRepublish?: boolean | null;
+      }[];
       css?: boolean;
       thicket?: boolean;
       longFileNames?: boolean;

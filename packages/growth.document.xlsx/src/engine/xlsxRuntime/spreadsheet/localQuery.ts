@@ -171,6 +171,7 @@ export function validateLocalQueryUpdate(previous:string|undefined,next:string) 
   delete original.steps;
   delete updated.steps;
   if(!isDeepStrictEqual(original,updated))throw new Error('修改查询步骤时不能更换来源。');
+  return steps.some(step=>record(step) && step.kind==='sort');
 }
 
 // Estimate widths for a detached import before a window or a font provider

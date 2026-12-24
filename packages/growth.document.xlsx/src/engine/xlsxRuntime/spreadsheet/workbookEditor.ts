@@ -1,5 +1,5 @@
 import type { WorkbookEditContext, XlsxWorkbookStructureEdit } from './spreadsheetTypes.js';
-import type { OoxmlPackageModel, OoxmlRelationshipMutation, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlPackageModel, OoxmlRelationshipMutation, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { availableWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
 import { renamePivotSheetLinks } from './chartSheetLinks.js';
 import { shiftVolatileDependencies } from './volatileDependencies.js';
@@ -39,12 +39,12 @@ export function applyXlsxWorkbookStructureEdit(entries: Map<string, Uint8Array>,
         deleteSheet(entries, context, edit);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-export function applyXlsxWorksheetTransferParts(entries: Map<string, Uint8Array>, source: Record<string, any>, preferred: string, position: number) {
+export function applyXlsxWorksheetTransferParts(entries: Map<string, Uint8Array>, source: import("./worksheetTransfer.js").WorksheetTransfer, preferred: string, position: number) {
     const before = workbookEditContext(entries);
     validateXlsxSheetName(preferred);
     const names = new Set<string>(before.model.sheets.map((sheet)=>sheet.name.toLocaleLowerCase('und')));
     const name = availableWorksheetName(preferred, names);
-    addSheet(entries,before,{name,position} as Parameters<typeof addSheet>[2]);
+    addSheet(entries,before,{kind:'addSheet',name,position});
     const after = workbookEditContext(entries);
     const sheet = after.model.sheets.find((item)=>item.name===name);
     if (!sheet) throw new Error('找不到复制后的目标工作表。');
@@ -55,39 +55,40 @@ export function applyXlsxWorksheetTransferParts(entries: Map<string, Uint8Array>
         const stem=part.name.slice(0,-extension.length);
         map.set(part.name,allocateUniquePartPath(entries,`${stem}-import-${sheet.position+1}${extension}`));
     }
-    if (!source.parts.some((part: Record<string, any>)=>part.name===source.root)) throw new Error('复制内容缺少工作表部件。');
-    const overrides: Record<string, any> = {};
+    if (!source.parts.some(part=>part.name===source.root)) throw new Error('复制内容缺少工作表部件。');
+    const overrides: Record<string, string> = {};
     const cloned = new Set<string>();
     for (const part of source.parts) {
         const target=map.get(part.name);
-        if (cloned.has(target!)) throw new Error('复制内容包含重复的工作表部件。');
-        entries.set(target!,Buffer.from(part.base64,'base64'));
-        cloned.add(target!);
-        overrides[target!]=part.contentType;
-        const upsert=part.relationships.map((rel: Record<string, any>)=>{
+        if (!target) throw new Error('复制内容缺少工作表部件。');
+        if (cloned.has(target)) throw new Error('复制内容包含重复的工作表部件。');
+        entries.set(target,Buffer.from(part.base64,'base64'));
+        cloned.add(target);
+        overrides[target]=part.contentType;
+        const upsert=part.relationships.map(rel=>{
             if (rel.targetMode==='External') return rel;
             const {partPath,suffix}=splitTargetSuffix(rel.target);
             const related=map.get(partPath);
             if (!related) throw new Error('复制内容缺少来源关联部件。');
-            return {...rel,target:relativeRelationshipTarget(target!,related)+suffix};
+            return {...rel,target:relativeRelationshipTarget(target,related)+suffix};
         });
-        if (upsert.length) updateOoxmlRelationships(entries,target!,{upsert}, xlsxPartDrafts(entries));
+        if (upsert.length) updateOoxmlRelationships(entries,target,{upsert}, xlsxPartDrafts(entries));
     }
     updateOoxmlContentTypes(entries,{overrides}, xlsxPartDrafts(entries));
     assignCopiedLegacyIds(entries,sheet.partPath,cloned);
     const tableNames=assignCopyTableIdentities(entries,cloned,source.namespace);
     rewriteXlsxSheetReferences(entries,source.name,name,cloned);
     for (const local of source.localNames) {
-        const body=[{kind:'text',value:rewriteXlsxFormulaSheetReference(local.formula,source.name,name)}];
-        rewriteCopiedTableFormula(body,tableNames);
-        applyXlsxDefinedNameEdit(entries,{kind:'upsertDefinedName',scopeSheetId:sheet.id,name:local.name,formula:body[0]!.value,hidden:local.hidden});
+        const text={kind:'text' as const,value:rewriteXlsxFormulaSheetReference(local.formula,source.name,name)};
+        rewriteCopiedTableFormula([text],tableNames);
+        applyXlsxDefinedNameEdit(entries,{kind:'upsertDefinedName',scopeSheetId:sheet.id,name:local.name,formula:text.value,hidden:local.hidden});
     }
     return {name,sheetId:sheet.id,partPath:sheet.partPath,parts:cloned};
 }
 export function appendXlsxStandaloneChartSheet(entries: Map<string, Uint8Array>,name: string,drawingPart: string) {
-    return addSheet(entries,workbookEditContext(entries),{name,drawingPart} as Parameters<typeof addSheet>[2]);
+    return addSheet(entries,workbookEditContext(entries),{kind:'addSheet',name,drawingPart});
 }
-function addSheet(entries: Map<string, Uint8Array>, context: WorkbookEditContext, edit: Extract<XlsxWorkbookStructureEdit, { kind: 'addSheet' }> & Partial<{ drawingPart: any }>) {
+function addSheet(entries: Map<string, Uint8Array>, context: WorkbookEditContext, edit: Extract<XlsxWorkbookStructureEdit, { kind: 'addSheet' }> & Partial<{ drawingPart: string }>) {
     assertAvailableSheetName(context, edit.name);
     const position = insertionPosition(edit.position, context.model.sheets.length);
     const sheetId = allocateSheetId(context);
@@ -96,7 +97,7 @@ function addSheet(entries: Map<string, Uint8Array>, context: WorkbookEditContext
     const profile = context.inspection.profile;
     const partPath = chart ? allocateUniquePartPath(entries,path.posix.join(path.posix.dirname(context.partPath),
         'chartsheets',`mokrew-chart-sheet-${sheetId}.xml`)) : allocateSheetPartPath(entries, context.partPath, sheetId);
-    if (chart) {
+    if (edit.drawingPart) {
         writeXlsxTemplatePart(entries,partPath,`<chartsheet xmlns="${profile.spreadsheetml}" xmlns:r="${profile.relationshipAttributes}">`
             + '<sheetViews><sheetView workbookViewId="0"/></sheetViews><drawing r:id="rIdDrawing1"/></chartsheet>');
         updateOoxmlRelationships(entries,partPath,{upsert:[{id:'rIdDrawing1',type:profile.documentRelationships+'/drawing',
@@ -130,7 +131,7 @@ function renameSheet(entries: Map<string, Uint8Array>, context: WorkbookEditCont
         setOoxmlAttribute(element, ooxmlName('', 'name', ''), edit.name);
     }
     writeWorkbook(entries, context);
-    renamePivotSheetLinks(entries, context.model.advancedData, sheet, edit.name, (edit as typeof edit & { workbookName: string }).workbookName);
+    renamePivotSheetLinks(entries, context.model.advancedData, sheet, edit.name, edit.workbookName);
     rewriteXlsxSheetReferences(entries, sheet.name, edit.name);
 }
 function copySheet(entries: Map<string, Uint8Array>, context: WorkbookEditContext, edit: Extract<XlsxWorkbookStructureEdit, { kind: 'copySheet' }>): void {
@@ -189,7 +190,7 @@ function assignCopyTableIdentities(entries: Map<string, Uint8Array>, clonedParts
         for (const label of [value.name,value.displayName]) if (label) names.add(label.toLocaleLowerCase());
         nextId = Math.max(nextId, Number(getOoxmlAttribute(root, undefined, 'id')));
     }
-    const tableNames = new Map();
+    const tableNames = new Map<string, string>();
     for (const {part,xml,root,name,displayName} of copied) {
         const base = (displayName ?? name ?? 'Table').slice(0,240);
         let suffix = 2;
@@ -214,7 +215,7 @@ function assignCopyTableIdentities(entries: Map<string, Uint8Array>, clonedParts
     return tableNames;
 }
 
-function rewriteCopiedTableFormula(children: any[], tableNames: Map<string, any>) {
+function rewriteCopiedTableFormula(children: readonly OoxmlXmlNode[], tableNames: ReadonlyMap<string, string>) {
     if (!tableNames.size) return;
     for (const child of children) {
         if (child.kind!=='text' && child.kind!=='cdata') continue;
@@ -282,7 +283,7 @@ function deleteSheet(entries: Map<string, Uint8Array>, context: WorkbookEditCont
     rewriteXlsxSheetReferences(entries, sheet.name, null, undefined, { sheets:context.model.sheets });
     syncSheetStrings(entries, context, sheet);
 }
-function syncSheetStrings(entries: Map<string, Uint8Array>, context: WorkbookEditContext, sheet: Record<string, any>) {
+function syncSheetStrings(entries: Map<string, Uint8Array>, context: WorkbookEditContext, sheet: WorkbookEditContext['model']['sheets'][number]) {
     if (sheet.kind === 'worksheet' && context.inspection.parts.sharedStrings) syncDeclaredSharedStringCount(entries);
 }
 function workbookEditContext(entries: Map<string, Uint8Array>): WorkbookEditContext {
@@ -427,7 +428,7 @@ function shiftDefinedNameScopesForInsert(context: WorkbookEditContext, position:
             setDefinedNameScope(element, scope + 1);
     }
 }
-function copyDefinedNameScopes(context: WorkbookEditContext, sourcePosition: number, position: number, sourceName: string, copyName: string, tableNames: any): void {
+function copyDefinedNameScopes(context: WorkbookEditContext, sourcePosition: number, position: number, sourceName: string, copyName: string, tableNames: ReadonlyMap<string, string>): void {
     const sources = definedNameElements(context).filter((element) => definedNameScope(element) === sourcePosition);
     shiftDefinedNameScopesForInsert(context, position);
     for (const source of sources) {
@@ -493,18 +494,19 @@ function setViewIndex(view: OoxmlXmlElement, attribute: 'activeTab' | 'firstShee
 // localSheetId. Resolve legacy zero-based input before positions change.
 function retainCustomViewTargets(context: WorkbookEditContext, removed?: number, replacement?: number) {
     if (!context.model.customWorkbookViews.length) return;
-    const targets = new Map(context.model.customWorkbookViews.map((view: Record<string, any>) => {
-        const index = view.activeSheet === removed ? replacement : view.activeSheet;
+    const targets = new Map(context.model.customWorkbookViews.map(view => {
+        const index = view.activeSheet === removed && replacement !== undefined ? replacement : view.activeSheet;
         return [view.guid.toUpperCase(), context.model.sheets[index]!.sheetId];
     }));
-    bindCustomViewTargets(context.root, targets as Parameters<typeof bindCustomViewTargets>[1]);
+    bindCustomViewTargets(context.root, targets);
 }
-function bindCustomViewTargets(root: OoxmlXmlElement | undefined, targets: Map<string, any>) {
+function bindCustomViewTargets(root: OoxmlXmlElement | undefined, targets: ReadonlyMap<string, number>) {
     let changed = false;
-    for (const container of childOoxmlElements(root!, root!.name.namespaceUri, 'customWorkbookViews')) {
-        for (const view of childOoxmlElements(container, root!.name.namespaceUri, 'customWorkbookView')) {
+    if (!root) throw new Error("Missing XLSX workbook root");
+    for (const container of childOoxmlElements(root, root.name.namespaceUri, 'customWorkbookViews')) {
+        for (const view of childOoxmlElements(container, root.name.namespaceUri, 'customWorkbookView')) {
             const guid = getOoxmlAttribute(view, undefined, 'guid')?.toUpperCase();
-            const sheetId = targets.get(guid!);
+            const sheetId = guid === undefined ? undefined : targets.get(guid);
             if (sheetId !== undefined && viewIndex(view, 'activeSheetId') !== sheetId) {
                 setViewIndex(view, 'activeSheetId', sheetId);
                 changed = true;
@@ -516,27 +518,27 @@ function bindCustomViewTargets(root: OoxmlXmlElement | undefined, targets: Map<s
 // Domain changes may be batched and materialized in a different order
 // (move then hide). The replacement chosen at hide time belongs to the AST.
 export function writeXlsxCustomViewTargets(entries: Map<string, Uint8Array>, workbook: ReturnType<typeof parseXlsxWorkbookModel>) {
-    const targets = new Map(workbook.customWorkbookViews.map((view: Record<string, any>) =>
+    const targets = new Map(workbook.customWorkbookViews.map(view =>
         [view.guid.toUpperCase(), workbook.sheets[view.activeSheet]!.sheetId]));
     const document = readXlsxPartTree(entries, workbook.partPath);
     const root = document.children.find(node => node.kind === 'element');
-    if (bindCustomViewTargets(root, targets as Parameters<typeof bindCustomViewTargets>[1])) writeXlsxPartTree(entries, workbook.partPath, document);
+    if (bindCustomViewTargets(root, targets)) writeXlsxPartTree(entries, workbook.partPath, document);
 }
 function adjustWorkbookViewsForInsert(context: WorkbookEditContext, position: number): void {
     retainCustomViewTargets(context);
     for (const view of workbookViews(context)) {
-        for (const attribute of ['activeTab', 'firstSheet']) {
-            const value = viewIndex(view, attribute as Parameters<typeof viewIndex>[1]);
+        for (const attribute of ['activeTab', 'firstSheet'] as const) {
+            const value = viewIndex(view, attribute);
             if (value >= position)
-                setViewIndex(view, attribute as Parameters<typeof setViewIndex>[1], value + 1);
+                setViewIndex(view, attribute, value + 1);
         }
     }
 }
 function remapWorkbookViews(context: WorkbookEditContext, map: (value: number) => number): void {
     retainCustomViewTargets(context);
     for (const view of workbookViews(context)) {
-        for (const attribute of ['activeTab', 'firstSheet']) {
-            setViewIndex(view, attribute as Parameters<typeof setViewIndex>[1], map(viewIndex(view, attribute as Parameters<typeof viewIndex>[1])));
+        for (const attribute of ['activeTab', 'firstSheet'] as const) {
+            setViewIndex(view, attribute, map(viewIndex(view, attribute)));
         }
     }
 }
@@ -555,9 +557,9 @@ function adjustWorkbookViewsForDelete(context: WorkbookEditContext, deleted: num
     retainCustomViewTargets(context, deleted, replacementOriginal);
     const replacement = replacementOriginal > deleted ? replacementOriginal - 1 : replacementOriginal;
     for (const view of workbookViews(context)) {
-        for (const attribute of ['activeTab', 'firstSheet']) {
-            const value = viewIndex(view, attribute as Parameters<typeof viewIndex>[1]);
-            setViewIndex(view, attribute as Parameters<typeof setViewIndex>[1], value === deleted ? replacement : value > deleted ? value - 1 : value);
+        for (const attribute of ['activeTab', 'firstSheet'] as const) {
+            const value = viewIndex(view, attribute);
+            setViewIndex(view, attribute, value === deleted ? replacement : value > deleted ? value - 1 : value);
         }
     }
 }
@@ -585,7 +587,7 @@ function relationshipPartForSource(sourcePart: string): string {
 export function cloneXlsxPartGraph(entries: Map<string, Uint8Array>, packageModel: OoxmlPackageModel, sourceRoot: string, targetRoot: string, suffix: number | string) {
     const mapping = new Map([[sourceRoot, targetRoot]]);
     const changed = new Set<string>();
-    const overrides: Record<string, any> = {};
+    const overrides: Record<string, string> = {};
     const clone = (sourcePart: string) => {
         const targetPart = mapping.get(sourcePart) ?? allocateCloneTarget(sourcePart);
         if (changed.has(targetPart))
@@ -598,7 +600,7 @@ export function cloneXlsxPartGraph(entries: Map<string, Uint8Array>, packageMode
         overrides[targetPart] = contentType;
         const relationshipSet = packageModel.relationshipSets.find(({ sourcePart: candidate }) => candidate === sourcePart);
         if (relationshipSet) {
-            const upsert = relationshipSet.relationships.map((relationship) => {
+            const upsert = relationshipSet.relationships.map((relationship): OoxmlRelationshipMutation => {
                 if (relationship.targetMode === 'External') {
                     return { id: relationship.id, type: relationship.type, target: relationship.target, targetMode: 'External' };
                 }
@@ -612,7 +614,7 @@ export function cloneXlsxPartGraph(entries: Map<string, Uint8Array>, packageMode
                 };
             });
             if (upsert.length > 0)
-                updateOoxmlRelationships(entries, targetPart, { upsert: upsert as OoxmlRelationshipMutation[] }, xlsxPartDrafts(entries));
+                updateOoxmlRelationships(entries, targetPart, { upsert }, xlsxPartDrafts(entries));
         }
         return targetPart;
     };
