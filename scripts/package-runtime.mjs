@@ -12,6 +12,7 @@ import { chmodSync, cpSync, existsSync, lstatSync, readFileSync, readdirSync, wr
 import { basename, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { windowsQpdfFiles } from './stage-qpdf.mjs';
+import { omittedDependencies } from './runtime-vendors.mjs';
 import { transformSync } from 'esbuild';
 
 function supports(allowed, actual) {
@@ -45,11 +46,12 @@ export function runtimeDependencies(packages, manifests, target) {
     }
     pending.push({ from: owner, to: path, entry: { dependencies } });
   }
-  for (const { from, to, entry } of pending) {
+  for (const { from, to, name: parent, entry } of pending) {
+    const omitted = omittedDependencies(parent, entry.version);
     const deps = new Set([entry.dependencies, entry.peerDependencies, entry.optionalDependencies]
       .flatMap(fields => Object.keys(fields ?? {})));
     for (const name of deps) {
-      if (name.startsWith('@mokrew/') || name === 'electron' || name === '@types/node') continue;
+      if (name.startsWith('@mokrew/') || name === 'electron' || name === '@types/node' || omitted.includes(name)) continue;
       if (!/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/u.test(name)) throw new Error('运行依赖名称无效 ' + name);
       const optional = Object.hasOwn(entry.optionalDependencies ?? {}, name)
         || (!Object.hasOwn(entry.dependencies ?? {}, name) && entry.peerDependenciesMeta?.[name]?.optional);

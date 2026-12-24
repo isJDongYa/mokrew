@@ -10,7 +10,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { release } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { refreshSignedTree } from './signed-tree.mjs';
@@ -27,6 +27,7 @@ import { macIcon, setWindowsIcon } from './app-icons.mjs';
 import { fileAssociations } from './file-associations.mjs';
 import { qpdfVersion, smokeQpdf, stageQpdf } from './stage-qpdf.mjs';
 import { copyTerminalRuntime, runtimeDependencies, verifyPlatformContents } from './package-runtime.mjs';
+import { copyVendorFiles, writeRuntimeManifest } from './runtime-vendors.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const read = path => JSON.parse(readFileSync(path, 'utf8'));
@@ -173,18 +174,12 @@ async function stageProgram(program) {
     const directory = join(root, from);
     if (entry.optional && !existsSync(directory)) continue;
     const installed = read(join(directory, 'package.json'));
-    if (installed.version !== entry.version) throw new Error('本地依赖版本与锁定值不符 ' + from);
+    if (installed.name !== name || installed.version !== entry.version) throw new Error('本地依赖与锁定值不符 ' + from);
     const destination = join(program, to);
     mkdirSync(dirname(destination), { recursive: true });
     if (name === 'node-pty') copyTerminalRuntime(directory, destination, target);
-    else cpSync(directory, destination, { recursive: true,
-      filter: file => !relative(directory, file).split(sep).includes('node_modules') });
-    // A vendor's test tools are unrelated to the installed runtime. Retain its
-    // license, exports, platform metadata and all production dependencies.
-    if (installed.devDependencies) {
-      delete installed.devDependencies;
-      writeFileSync(join(destination, 'package.json'), JSON.stringify(installed, null, 2) + '\n');
-    }
+    else copyVendorFiles(directory, destination, installed);
+    writeRuntimeManifest(destination, installed);
   }
   await stageQpdf(root, program, target.platform, path => run('codesign', ['--force', '--sign', '-', path]));
   verifyPlatformContents(program, target);

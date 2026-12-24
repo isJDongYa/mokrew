@@ -48,6 +48,10 @@ test('third-party materials match the prebuilt graph, platform and source pins',
   assert.equal(inventory.sources.filter(a=>a.file.endsWith('.patch')).length,4);
   assert.equal(inventory.sources.filter(a=>a.file.endsWith('.crate')).length,4);
   assert.ok(inventory.sources.some(a=>a.file==='ffmpeg.tar'));
+  for (const id of ['node-addon-api','cfb-crc32']) {
+    assert.ok(inventory.supplements.some(item=>item.id===id),id);
+    assert.ok(notices.includes('third-party/'+id),id);
+  }
   assert.equal(inventory.supplements.some(c=>c.id==='winpty'),process.platform==='win32');
   assert.equal(inventory.supplements.some(c=>c.id==='win-gcc'),process.platform==='win32');
 });
