@@ -80,6 +80,7 @@
       "types": "./src/window-layout.ts",
       "default": "./dist/window-layout.js"
     },
+    "./action-results": { "types": "./src/action-results.ts", "default": "./dist/action-results.js" },
     "./workbench-ui": {
       "types": "./src/workbench-ui.ts",
       "default": "./dist/workbench-ui.js"
