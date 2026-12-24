@@ -530,10 +530,17 @@ async function checkDesktop(expectedMode = 'persistent', dockCheck, { mode = 'au
     const emptyTabs = () => waitFor(() => evaluate('Boolean(document.querySelector(".browser-home:not([hidden])"))'
       + ' && !document.querySelector(".browser-tab")'), '关闭最后一个标签后回到浏览器起始页');
     const openTab = async expectedCount => {
-      await evaluate('document.querySelector(".browser-new-tab").click()');
+      // The page list can update via the event stream before the add handler
+      // finishes refreshing. A disabled button silently ignores the next click.
+      const before = await waitFor(() => evaluate('document.querySelector(".browser-new-tab:enabled")'
+        + ' && Array.from(document.querySelectorAll(".browser-tab"), tab => tab.dataset.pageId)'), '新标签页按钮可用');
+      assert.equal(before.length, expectedCount - 1);
+      await evaluate('document.querySelector(".browser-new-tab:enabled").click()');
       await waitFor(() => evaluate('document.querySelectorAll(".browser-tab").length === ' + expectedCount
         + ' && document.querySelector(".browser-tab[data-active=true][data-page-id] .browser-tab-name")?.textContent === "新标签页"'
-        + ' && !document.querySelector(".browser-home")?.hidden'), '加号打开并选中新标签页');
+        + ' && !' + JSON.stringify(before) + '.includes(document.querySelector(".browser-tab[data-active=true]").dataset.pageId)'
+        + ' && Boolean(document.querySelector(".browser-new-tab:enabled"))'
+        + ' && Boolean(document.querySelector(".browser-home:not([hidden])"))'), '加号打开并选中新标签页 ' + expectedCount);
     };
     await closeTab(activeTab, '首次打开的空白标签有可见的关闭按钮');
     await emptyTabs();
