@@ -1,11 +1,9 @@
 import { prepareRuntimeAssets } from './runtime-assets.mjs'
 import ts from 'typescript'
-import { readFileSync, writeFileSync } from 'node:fs'
 import { relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const baselinePath = new URL('type-baseline.json', import.meta.url)
 const cast = node => ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)
 const unsafe = type => Boolean(type.flags & ts.TypeFlags.Any)
 const explicitUnknown = type => type?.kind === ts.SyntaxKind.UnknownKeyword
@@ -83,32 +81,13 @@ export function inspectTypes(program, files = program.getRootFileNames()) {
   return findings
 }
 
-export function summarize(findings) {
-  const counts = Object.create(null)
-  for (const { file, rule } of findings) {
-    const row = counts[file] ??= Object.create(null)
-    row[rule] = (row[rule] ?? 0) + 1
-  }
-  return counts
-}
-
-export function regressions(findings, baseline) {
-  const seen = new Map()
-  return findings.filter(({ file, rule }) => {
-    const key = file + '\0' + rule
-    const n = (seen.get(key) ?? 0) + 1
-    seen.set(key, n)
-    return n > (baseline[file]?.[rule] ?? 0)
-  })
-}
-
 const host = { getCanonicalFileName: name => name, getCurrentDirectory: () => root, getNewLine: () => '\n' }
 
 function requireClean(diagnostics) {
   if (diagnostics.length) throw new Error(ts.formatDiagnostics(diagnostics, host).trimEnd())
 }
 
-export function checkProject(directory, { emit = false, workspaceOutput, reduce = false } = {}) {
+export function checkProject(directory, { emit = false, workspaceOutput } = {}) {
   const diagnostics = []
   const options = workspaceOutput
     ? { noEmit: false, sourceMap: false, rootDir: resolve(root, 'packages'), outDir: workspaceOutput }
@@ -128,15 +107,9 @@ export function checkProject(directory, { emit = false, workspaceOutput, reduce 
   const program = ts.createProgram(config.fileNames, config.options)
   requireClean(ts.getPreEmitDiagnostics(program))
   const findings = inspectTypes(program)
-  const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'))
-  if (Object.keys(baseline).length) throw new Error('Type exceptions are no longer allowed')
   if (findings.length) {
     for (const {file,line,column,rule} of findings.slice(0,60)) console.error(file + '(' + line + ',' + column + ') ' + rule)
     throw new Error('Type violations: ' + findings.length)
-  }
-  if (reduce) {
-    if (resolve(directory) !== resolve(root)) throw new Error('Only the root project can update the type baseline')
-    writeFileSync(baselinePath, serializeBaseline(summarize(findings)))
   }
   if (emit) {
     const result = program.emit()
@@ -153,18 +126,11 @@ function main() {
   try {
     checkProject(buildPackage ? process.cwd() : root, {
       emit: buildPackage || Boolean(workspaceOutput), workspaceOutput,
-      reduce: process.argv.includes('--reduce'),
     })
   } catch (error) {
     console.error(error.message)
     process.exitCode = 1
   }
-}
-
-export function serializeBaseline(counts) {
-  const rows = Object.keys(counts).sort().map(file => '  ' + JSON.stringify(file) + ': ' + JSON.stringify(counts[file]))
-  if (!rows.length) return '{}\n'
-  return '{\n' + rows.join(',\n') + '\n}\n'
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main()

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
-import { inspectTypes, regressions, summarize } from '../scripts/check-types.mjs'
+import { inspectTypes } from '../scripts/check-types.mjs'
 import { workspacePackages } from '../scripts/workspace-packages.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -57,10 +57,6 @@ test('raw inputs require validation before becoming arrays or typed values', () 
   `).map(item => item.rule), ['explicit-any'])
 })
 
-test('the workspace has no type exceptions', () => {
-  assert.deepEqual(JSON.parse(readFileSync(join(root, 'scripts/type-baseline.json'), 'utf8')), {})
-})
-
 test('type policy accepts narrowing and does not interpret literal text as directives', () => {
   assert.deepEqual(check(`
     const example = "// @ts-ignore"
@@ -70,13 +66,10 @@ test('type policy accepts narrowing and does not interpret literal text as direc
   `), [])
 })
 
-test('type debt cannot be transferred between files or between rules', () => {
-  const prior = check('let a: any')
-  const budget = summarize(prior)
-  assert.equal(regressions(prior, budget).length, 0)
-  assert.equal(regressions(check('let b: any; let c: any'), budget).length, 1)
-  assert.equal(regressions(check('let b: Function'), budget).length, 1)
-  assert.equal(regressions([{...prior[0], file:'another.ts'}], budget).length, 1)
+test('type violations are reported individually even on the same line', () => {
+  const findings = check('let a: any; let b: any; let callback: Function')
+  assert.deepEqual(findings.map(item => item.rule), ['explicit-any', 'explicit-any', 'untyped-function'])
+  assert.equal(new Set(findings.map(item => item.column)).size, 3)
 })
 
 test('all independent packages and private libraries resolve and check their dependencies', () => {
@@ -116,6 +109,8 @@ test('a local build rejects incorrect imports and new any types before changing 
   for (const [code, expected] of [
     ["export const page = '2'", /TS2322/],
     ['export const page: any = 3', /explicit-any/],
+    ["export const page = JSON.parse('3')", /unsafe-value/],
+    ['export const page = ([] as unknown[]).length', /opaque-assertion/],
   ]) {
     writeFileSync(source, code)
     const rejected = build()
