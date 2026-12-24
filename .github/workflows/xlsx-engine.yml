@@ -35,6 +35,9 @@ on:
 permissions:
   contents: read
 
+env:
+  NODE_OPTIONS: --max-old-space-size=4608
+
 jobs:
   xlsx:
     runs-on: ubuntu-24.04

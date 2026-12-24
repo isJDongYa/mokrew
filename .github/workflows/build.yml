@@ -58,9 +58,13 @@ jobs:
       - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
       - run: npm run license:check
       - run: npm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=4608
       - run: npm run license:check -- --tree dist/tree
       - run: npm run license:verify
       - name: Verify standalone packages and headless installation
+        env:
+          NODE_OPTIONS: --max-old-space-size=4608
         shell: bash
         run: |
           mkdir -p dist/license-test
