@@ -96,7 +96,7 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
     checkDocxPageInstance(ast,command);
     const section = ast.word.sections.find(section => section.id === command.sectionId);
     if (command.action !== 'oddEven' && !section) throw new Error(`DOCX section does not exist: ${command.sectionId}`);
-    if (section && ['header','footer'].includes(command.story) && command.type && command.action !== 'link') {
+    if (section && (command.story==='header'||command.story==='footer') && command.type && command.action !== 'link') {
       for (let i=ast.word.sections.indexOf(section); i>=0; i--) {
         const owner = ast.word.sections[i];
         if (!owner) continue;

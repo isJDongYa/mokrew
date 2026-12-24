@@ -1,9 +1,9 @@
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { cloneWordElement } from './word-dom.js';
 import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import { scrollWordPaperEdge } from './word-paper-edge-scroll.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
 import { wordCell, wordCellRange, wordTableContentBounds, wordTableMetrics, wordTablePointFactor, type WordCellRange, type WordTableMetrics } from './word-table-selection.js';
 import { wordTableInsertTargets } from './word-table-insert-targets.js';
 import { isWordTableBandSelected, wordTableBandDrag } from './word-table-reorder.js';
@@ -51,7 +51,7 @@ export function mountWordTableHandles(root: HTMLElement, signal: AbortSignal, op
   label: (caption: Caption) => string;
   select: (cell: HTMLTableCellElement, range: WordCellRange) => void;
   selectionFinished: () => void;
-  commit: (command: Fields) => void;
+  commit: (command: WordCommand<'word.reorderTableBand' | 'word.moveTable' | 'word.resizeTable' | 'word.insertTableRow' | 'word.insertTableColumn' | 'document.batch'>) => void;
   anchorAt: (x: number, y: number) => HTMLElement | undefined;
 }) {
   const handles = element('div', 'word-table-handles');
@@ -224,7 +224,7 @@ export function mountWordTableHandles(root: HTMLElement, signal: AbortSignal, op
         fragmentsOf(table).some(fragment => Array.from(fragment.rows).some(row =>
           row.cells.length !== metrics?.columns.length || Array.from(row.cells).some(cell => cell.colSpan !== 1 || cell.rowSpan !== 1)))) : undefined;
     const first = axis && !reorder && selectBand(table, event.clientX, event.clientY, axis);
-    let bandCommand: Fields | undefined;
+    let bandCommand: WordCommand<'word.reorderTableBand'> | undefined;
     let target: HTMLElement | undefined;
     let targetPosition: 'before' | 'after' = 'after';
     let floatingPosition: { x: number; y: number } | undefined;
@@ -344,7 +344,7 @@ export function mountWordTableHandles(root: HTMLElement, signal: AbortSignal, op
       if (bandCommand) options.commit(bandCommand);
       if (moved && origin === move && paragraphId) {
         selectTable(table);
-        const command = { kind: 'word.moveTable', tableId, paragraphId, position: targetPosition };
+        const command: WordCommand<'word.moveTable'> = { kind: 'word.moveTable', tableId, paragraphId, position: targetPosition };
         options.commit(toInline ? { kind: 'document.batch', commands: [
           { kind: 'word.positionTable', tableId, position: null }, command,
         ] } : command);

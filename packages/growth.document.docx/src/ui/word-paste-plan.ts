@@ -1,3 +1,4 @@
+import type { WordDocumentEditCommand, WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { wordTextControlEdit } from './word-control-design.js';
 import { itemAt, isList, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeClipboardData, OfficePasteMode } from '@mokrew/document/ui/office-clipboard';
@@ -6,7 +7,7 @@ import type { WordPageStory } from './word-page-story.js';
 import { wordPasteCommands } from './word-clipboard.js';
 
 export type WordPasteTarget = SelectedWordRange & {
-  joins?: Fields[];
+  joins?: WordCommand<'word.editTextSelection' | 'word.joinParagraphs'>[];
   expectedLength?: number;
   hasSuffix?: boolean;
   numberedTarget?: boolean;
@@ -43,7 +44,7 @@ export function createWordPastePlan(source: OfficeClipboardData, selected: WordP
     const tailId = text(breaks.at(-1)?.newParagraphId) || paragraphId;
     const end = startOffset + (inserted?.length ?? 0) - breaks.reduce((n, edit) => n + number(edit.endOffset), 0);
     if (local && mutation) {
-      if (story || note) mutation.expectedLength = selected.expectedLength;
+      if ((story || note) && selected.expectedLength !== undefined) mutation.expectedLength = selected.expectedLength;
       if (box) Object.assign(mutation, { kind: 'word.editTextBoxParagraph', drawingId: box.drawingId, paragraphIndex: box.index });
       else if (story) Object.assign(mutation, story.target, { kind: 'word.editPageStory', action: 'editRange', paragraph: story.index });
       else if (note) Object.assign(mutation, note, { kind: 'word.editNoteRange' }, attached.length ? { attached } : {});
@@ -53,7 +54,7 @@ export function createWordPastePlan(source: OfficeClipboardData, selected: WordP
       }
     }
     const commands = [...(selected.joins ?? []), ...edits];
-    const native = commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands };
+    const native: WordDocumentEditCommand = commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands };
     return {
       native, caret: mutation && { paragraphId: tailId, offset: end },
       options: Boolean(source.html && inserted && !source.images?.length)

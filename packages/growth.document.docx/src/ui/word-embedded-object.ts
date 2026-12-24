@@ -1,6 +1,6 @@
 import { attachmentThumbnail } from '@mokrew/document/ui/office-attachment-thumbnail';
 import { element } from '@mokrew/workbench/ui/elements';
-import { itemAt, numeric, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, numeric, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { wordSplitButton } from './word-split-button.js';
 import type { WordWorkbench } from './word-workbench.js';
@@ -38,7 +38,7 @@ function filePreview(file: Pick<OfficeFile,'name'|'base64'>, content: boolean) {
     const data = Uint8Array.from(atob(file.base64.slice(0,4096)),c=>c.charCodeAt(0));
     text = new TextDecoder().decode(data).trim().split(/[\r\n]/u)[0]?.trim() ?? '';
   }
-  return { fileName: 'attachment-preview.png', mimeType: 'image/png',
+  return { fileName: 'attachment-preview.png', mimeType: 'image/png' as const,
     base64:attachmentThumbnail(text || file.name, content ? 'note' : 'document') };
 }
 
@@ -60,7 +60,7 @@ function objectDialog(view: WordWorkbench, anchor: HTMLElement, afterParagraphId
   ],async values=>{
     const content=values.display==='content';
     const insert=async (data:Pick<OfficeFile,'name'|'base64'>,linkPath?:string) => {
-      await tools.dispatch({kind:'word.insertFileAttachment',fileName:data.name,afterParagraphId,
+      await tools.dispatch({kind:'word.insertFileAttachment',fileName:data.name,...optionalField('afterParagraphId',afterParagraphId),
         ...(linkPath?{linkPath}:{base64:data.base64}),drawAspect:content?'content':'icon',previewImage:filePreview(data,content)});
     };
     if(values.source==='file'){
@@ -92,12 +92,13 @@ export function wordEmbeddedObjectTools(view: WordWorkbench, word: Fields, after
   const { tools } = view;
   const disabled = !editable || inTable || word.documentFamily === 'strict';
   const add = tools.action(inserted, 'paperclip', anchor => view.file(inserted, anchor, [], async data => {
-    await tools.dispatch({ kind: 'word.insertFileAttachment', fileName: data.name, base64: data.base64, afterParagraphId,
+    await tools.dispatch({ kind: 'word.insertFileAttachment', fileName: data.name, base64: data.base64, ...optionalField('afterParagraphId',afterParagraphId),
       previewImage:filePreview(data,false) });
   }), { disabled });
   const objects = embeddedObjects(records(word.blocks)).filter(item=>!selected || item.drawingId===selected.drawingId);
   const select = tools.action(replace, 'image-up', anchor => {
     const pick = (id: string) => view.file(replace, anchor, fallbackFormats, async data => {
+      if (data.mime!=='image/jpeg' && data.mime!=='image/png' && data.mime!=='image/gif') throw new Error(tools.label(['不支持的预览图格式','Unsupported preview format']));
       const picture = new Image();
       picture.src = 'data:' + data.mime + ';base64,' + data.base64;
       await picture.decode();
@@ -112,8 +113,8 @@ export function wordEmbeddedObjectTools(view: WordWorkbench, word: Fields, after
   }, { disabled: !editable || !objects.length });
   const body:Caption=['插入文件内容','Insert text from file'];
   const content=tools.action(body,'file-input',anchor=>view.selectFieldSource(body,anchor,['docx'],async data=>{
-    await tools.dispatch({kind:'word.insertDocumentContent',sourceName:data.name,sourceSha256:data.sourceSha256,
-      sourceAddress:data.sourceAddress,base64:data.base64,afterParagraphId});
+    await tools.dispatch({kind:'word.insertDocumentContent',sourceName:data.name,...optionalField('sourceSha256',data.sourceSha256),
+      ...optionalField('sourceAddress',data.sourceAddress),base64:data.base64,...optionalField('afterParagraphId',afterParagraphId)});
   }),{disabled:!editable||inTable});
   content.title=tools.label(['在当前段落后插入本地 DOCX 正文，沿用当前页面设置。','Insert a local DOCX after this paragraph using the current page layout.']);
   add.title=tools.label(['保留本地文件作为附件。','Keep the local file as an attachment.']);
@@ -121,7 +122,7 @@ export function wordEmbeddedObjectTools(view: WordWorkbench, word: Fields, after
   const update:Caption=['替换附件文件','Replace attachment file'];
   const change=tools.action(update,'paperclip',anchor=>{
     const pick=(target:Fields)=>view.file(update,anchor,[],async data=>{
-      await tools.dispatch({kind:'word.replaceFileAttachment',drawingId:target.drawingId,fileName:data.name,base64:data.base64,
+      await tools.dispatch({kind:'word.replaceFileAttachment',drawingId:stringValue(target.drawingId),fileName:data.name,base64:data.base64,
         previewImage:filePreview(data,target.drawAspect==='content')});
     });
     if(attachments.length===1)pick(itemAt(attachments, 0));

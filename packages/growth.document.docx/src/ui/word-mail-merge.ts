@@ -6,7 +6,7 @@ import type { OfficeField, OfficeOption } from '@mokrew/document/ui/office-ribbo
 import { openWordSettings } from './word-settings.js';
 import type { WordWorkbench } from './word-workbench.js';
 
-type MergeSource = { kind: string; recipientProblem: string; sourceName: string; partPath: string; columns: string[]; rows: string[][]; mappings: Fields; excluded: Set<number> };
+type MergeSource = { kind: string; recipientProblem: string; sourceName: string; partPath: string; columns: string[]; rows: string[][]; mappings: Record<string,string>; excluded: Set<number> };
 export type WordMergeActions = {
   snapshot: () => Fields;
   revision: () => number | undefined;
@@ -34,7 +34,7 @@ function readSource(value: Fields): MergeSource {
     columns: isList(source.columns) ? source.columns.filter(column => typeof column === 'string') : [],
     rows: isList(source.records) ? source.records.filter(isList)
       .map(row => row.map(stringValue)) : [],
-    mappings: object(source.mappings),
+    mappings: Object.fromEntries(Object.entries(object(source.mappings)).flatMap(([key,value]) => typeof value==='string' ? [[key,value]] : [])),
     excluded: new Set(isList(source.excludedRecords) ? source.excludedRecords.filter((index):index is number=>typeof index==='number' && Number.isSafeInteger(index)) : []),
   };
 }
@@ -270,7 +270,7 @@ export function createWordMailMerge(view: WordWorkbench, actions: WordMergeActio
     input.select();
   }
 
-  function tab(word: Fields, insertion: Fields | undefined) {
+  function tab(word: Fields, insertion: {paragraphId:string;offset:number} | undefined) {
     const source = currentSource();
     const table = source.kind === 'table' && !source.recipientProblem;
     const revision = actions.revision();
@@ -283,6 +283,9 @@ export function createWordMailMerge(view: WordWorkbench, actions: WordMergeActio
       ? element('span', 'word-merge-source-notice', source.recipientProblem ? problem : source.sourceName) : undefined;
     const imported = tools.action(['选择收件人数据源', 'Select recipient source'], 'database', anchor => {
       const connect = async ({sourceName, dataBase64}: Fields) => {
+      if (typeof sourceName !== 'string' || typeof dataBase64 !== 'string') {
+        throw new Error(local(['收件人数据源无效。', 'Invalid recipient data source.']));
+      }
         if (actions.revision() !== revision) throw new Error(local(['文档已变更，请重新选择收件人。','The document changed. Select recipients again.']));
         const previous = currentSource().mappings;
         active = false;
@@ -349,7 +352,7 @@ export function createWordMailMerge(view: WordWorkbench, actions: WordMergeActio
     const aliasTool = tools.form(['域映射','Map merge fields'],'list-tree',aliasFields,
       table && aliases.length && !protectedFile && !active ? values=>({
         kind:'word.setMailMergeMappings',
-        mappings:{...source.mappings,...Object.fromEntries(aliases.map((name,i)=>[name,values['column'+i]]))},
+        mappings:{...source.mappings,...Object.fromEntries(aliases.map((name,i)=>[name,values['column'+i]??'']))},
       }) : undefined,'position',form=>{
         if (unmatched.length) {
           const notice=element('span','word-merge-unmapped',local(['未匹配的域：','Unmapped fields · '])+unmatched.join('、'));
@@ -388,7 +391,7 @@ export function createWordMailMerge(view: WordWorkbench, actions: WordMergeActio
       return undefined;
     }) : undefined;
     const insert = (instruction: string, result = '') => insertion && !protectedFile && !active
-      ? { ...insertion, kind: 'word.insertField', representation: 'simple', instruction, result } : undefined;
+      ? { ...insertion, kind: 'word.insertField' as const, representation: 'simple' as const, instruction, result } : undefined;
     const mergeField = table ? tools.form(['插入合并域', 'Insert merge field'], 'braces', [{ id: 'name', label: ['合并列', 'Merge column'], options: choices(source) }],
       insertion && !active && !protectedFile ? values => ({...insertion, kind:'word.insertField', representation:'simple',
         instruction:'MERGEFIELD ' + JSON.stringify(values.name), result:'«' + values.name + '»'}) : undefined)

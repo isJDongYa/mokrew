@@ -1,7 +1,8 @@
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordRibbonCommand, WordTools } from './word-tools.js';
 import { newWordParagraphId } from './word-paragraphs.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import { type Fields, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import { optionalField, type Fields, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 import { paintWordEastAsianLayout } from './word/render/word-typography-layout.js';
 import { changes, openWordSettings, opt } from './word-settings.js';
@@ -11,8 +12,8 @@ import { openWordThesis } from './word-thesis.js';
 type Part = { paragraph?: Fields; start:number; end:number };
 const full = (paragraph:Fields): Part => ({paragraph,start:0,end:stringValue(paragraph.text).length});
 
-export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], aligned:Fields[], enabled:boolean,
-  patch:(props:Fields)=>Fields|undefined,glyphSize:number,hold?:()=> (()=>void)|undefined) {
+export function wordTextTools(tools:WordTools, word:Fields, parts:Part[], aligned:Fields[], enabled:boolean,
+  patch:(props:Fields)=>WordRibbonCommand|undefined,glyphSize:number,hold?:()=> (()=>void)|undefined) {
   const body = records(word.blocks);
   // A range can include cells. Only direct body paragraphs are eligible and a table still
   // separates its neighbouring paragraphs when planning a join or inserting a separator.
@@ -22,7 +23,7 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
   const first = parts[0];
   const value = first && stringValue(first.paragraph?.text).slice(first.start,first.end) || '';
   const caption:Caption = ['中文版式','Chinese typography'];
-  const transform = (p:Part,action:string) => ({kind:'word.transformText',action,paragraphId:p.paragraph?.id,
+  const transform = (p:Part,action:string) => ({kind:'word.transformText' as const,action,paragraphId:stringValue(p.paragraph?.id),
     expected:stringValue(p.paragraph?.text),startOffset:p.start,endOffset:p.end});
   const disabledTypography=!enabled || !first?.paragraph || parts.length!==1;
   const count=Array.from(value).length;
@@ -51,7 +52,7 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
       const format=size!==glyphSize?{fontSize:size}:{};
       return d.action==='combine' ? patch({...format,...(d.arrange?{characterSpacing:Number(d.arrange)}:{}),
         eastAsianLayout:{vertical:false,combine:true,combineBrackets:'none'}})
-        : {...transform(first,'enclose'),symbol:d.symbol,...format};
+        : {...transform(first,'enclose'),...optionalField('symbol',d.symbol),...format};
     },(node,d)=>{
       if (!canSet(d.action ?? '')) {
         node.textContent=tools.label(d.action==='combine'?['请选择一至六个字母、汉字或数字','Select 1–6 letters or digits']
@@ -160,7 +161,8 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
       ['insertEmpty','增加空段','Insert blank paragraphs'],['removeSpaces','删除空格','Remove spaces'],
       ['removeLines','删除换行符','Remove manual breaks']);
     // Preview and submit the same plan, including all skipped paragraph boundaries.
-    const plans = new Map<string,Fields[]>();
+    type Operation = WordCommand<'word.transformText' | 'word.setParagraphFormat' | 'word.splitAtSelection' | 'word.editTextSelection' | 'word.joinParagraphs' | 'word.replaceFoundRanges'>;
+    const plans = new Map<string,Operation[]>();
     const plan = (scope?:string,action?:string) => {
       const key = scope + '/' + action;
       const existing = plans.get(key);
@@ -171,36 +173,36 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
         !/^(?:title|subtitle|heading[1-9])$/iu.test(stringValue(p.styleId)) && !(Number(p.outlineLevel)<9) && !p.sectionBreak && !p.sectionProperties && !p.pageBreakBefore &&
         !object(p.paragraphFormat).pageBreakBefore && !records(p.runs).some(r=>r.revision || r.reviewMarkers || r.ruby || r.field || r.drawing || r.math ||
           r.href || r.hyperlink || r.image || r.lastRenderedPageBreak || r.dynamicBlock || r.noteReference || r.contentControl || r.break && object(r.break).kind!=='line');
-      const commands:Fields[] = [];
+      const commands: Operation[] = [];
       const positions = new Map(body.map((p,index)=>[p, index]));
       for (let i=targets.length-1;i>=0;i--) {
         const p = targets[i];
         if (!safe(p)) continue;
-        const paragraphId=p.id;
+        const paragraphId=stringValue(p.id);
         const text=stringValue(p.text), props=object(p.paragraphFormat);
         const size=numeric(records(p.runs)[0]?.fontSize)||11;
-        const format = (paragraphFormat:Fields) => commands.push({kind:'word.setParagraphFormat',paragraphId,paragraphFormat});
-        const split = (at:number,end=at)=>commands.push({kind:'word.splitAtSelection',paragraphId,startOffset:at,endOffset:end,newParagraphId:newWordParagraphId()});
+        const format = (paragraphFormat:Fields) => commands.push({kind:'word.setParagraphFormat' as const,paragraphId,paragraphFormat});
+        const split = (at:number,end=at)=>commands.push({kind:'word.splitAtSelection' as const,paragraphId,startOffset:at,endOffset:end,newParagraphId:newWordParagraphId()});
         if (action==='removeSpaces' || action==='removeLines' || action==='join') {
           const pattern=action==='removeSpaces'?/[ \u3000]+/gu:/\n+/gu;
           const ranges=Array.from(text.matchAll(pattern),m=>({
             paragraphId,startOffset:m.index,endOffset:m.index+m[0].length,expected:m[0],
           }));
-          if (ranges.length) commands.push({kind:'word.replaceFoundRanges',ranges,replacement:''});
+          if (ranges.length) commands.push({kind:'word.replaceFoundRanges' as const,ranges,replacement:''});
         }
         if (action==='insertEmpty' && text.trim()) split(text.length);
         if (action==='indent') format({firstLineIndent:size*2,firstLineChars:2});
         if (action==='hang') format({hangingIndent:size*2,hangingChars:2,leftIndent:size*2});
         if (action==='trim') {
           const count=/^[ \u3000]+/u.exec(text)?.[0].length;
-          if (count) commands.push({kind:'word.editTextSelection',paragraphId,startOffset:0,endOffset:count,text:''});
+          if (count) commands.push({kind:'word.editTextSelection' as const,paragraphId,startOffset:0,endOffset:count,text:''});
         }
         if (action==='empty' && !text.trim() && !/[\t\n]/u.test(text)) commands.push(transform(full(p),'removeEmpty'));
         if (action==='line') {
           for (let j=text.length-1;j>=0;j--) if (text[j]==='\n') split(j,j+1);
         }
         if (action==='spaces' && numeric(props.firstLineIndent)>0) {
-          commands.push({kind:'word.editTextSelection',paragraphId,startOffset:0,endOffset:0,text:'　'.repeat(Math.max(1,Math.round(numeric(props.firstLineIndent)/size)))});
+          commands.push({kind:'word.editTextSelection' as const,paragraphId,startOffset:0,endOffset:0,text:'　'.repeat(Math.max(1,Math.round(numeric(props.firstLineIndent)/size)))});
           format({firstLineIndent:null});
         }
         if (action==='blankStyle' && numeric(props.firstLineIndent)>0) format({firstLineIndent:null});
@@ -209,7 +211,7 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
         const index=positions.get(p);
         if (index===undefined || !safe(next) || body[index+1]!==next || !text.trim() || !stringValue(next.text).trim()) continue;
         if (action==='separate' || action==='blankStyle') split(text.length);
-        if (action==='join' && p.styleId===next.styleId) commands.push({kind:'word.joinParagraphs',paragraphId,nextParagraphId:next.id});
+        if (action==='join' && p.styleId===next.styleId) commands.push({kind:'word.joinParagraphs' as const,paragraphId,nextParagraphId:stringValue(next.id)});
       }
       plans.set(key,commands);
       return commands;
@@ -223,9 +225,9 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
       return changes(commands);
     },(node,d)=>{
       const operations=plan(d.scope,d.action);
-      const count = new Set(operations.flatMap(op=>op.ranges?records(op.ranges).map(r=>r.paragraphId):[op.paragraphId])).size;
+      const count = new Set(operations.flatMap(op=>op.kind==='word.replaceFoundRanges'?op.ranges.map(r=>r.paragraphId):[op.paragraphId])).size;
       const breaks=operations.filter(op=>op.kind==='word.replaceFoundRanges')
-        .reduce((total,op)=>total+records(op.ranges).reduce((n,r)=>n+stringValue(r.expected).length,0),0);
+        .reduce((total,op)=>total+op.ranges.reduce((n,r)=>n+stringValue(r.expected).length,0),0);
       const boundaries=operations.filter(op=>op.kind==='word.joinParagraphs'||op.kind==='word.splitAtSelection').length;
       const summary = d.action==='join' || d.action==='separate'
         ? tools.label([boundaries+' 处段落边界',boundaries+' paragraph boundaries'])+

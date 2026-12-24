@@ -1,6 +1,8 @@
+import type { WordTools } from './word-tools.js';
+import type { WordRunPatch } from '../engine/docxRuntime/wordCommandInputs.js';
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { linkWordPicture } from './word-link-dialog.js';
-import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import { object as obj, records as list, numeric as number, stringValue as text } from '@mokrew/contracts/field-values';
 import type { SelectionHost } from './word-paper-selection.js';
 import type { wordSelectionTarget } from './word-selection-target.js';
 import type { wordTableNavigation } from './word-table-navigation.js';
@@ -23,7 +25,7 @@ import { wordParagraphSelection } from './word-paragraphs.js';
 export interface WordKeyActions {
   readonly view: WordWorkbench;
   readonly markup: boolean;
-  readonly typing: Fields | undefined;
+  readonly typing: WordRunPatch | undefined;
   readonly cropping: { frame: HTMLElement; editor: NonNullable<ReturnType<typeof wordPictureCrop>> } | undefined;
   readonly equations: Pick<ReturnType<typeof createWordEquationEditor>, 'move' | 'editSlot' | 'switchView' | 'discardDraft'>;
   readonly storyEditor: Pick<ReturnType<typeof createWordPageEditor>, 'enter'>;
@@ -38,7 +40,7 @@ export interface WordKeyActions {
   target(range: WordHistorySelection): WordClipboardTarget | undefined;
   paste(selection: WordQuickSelection, target: WordClipboardTarget, special: boolean): Promise<void>;
   joined(): WordQuickSelection['parts'] | undefined;
-  quickTools(selection: WordQuickSelection): OfficeTools;
+  quickTools(selection: WordQuickSelection): WordTools;
   closeFind(): boolean;
   clearCopy(): void;
   closeStory(): void;
@@ -214,7 +216,7 @@ export function bindWordPaperKeys(host: SelectionHost, selection: ReturnType<typ
       const offset = wordParagraph && object.parentNode
         ? wordSourceOffset(wordParagraph, { node: object.parentNode, offset: Array.from(object.parentNode.childNodes).findIndex(child => child === object) }) : 0;
       const caret = paragraphId ? wordParagraphSelection(paragraphId, offset, offset) : undefined;
-      const edit = { kind: 'word.deleteMath', mathId };
+      const edit: WordCommand<'word.deleteMath'> = { kind: 'word.deleteMath', mathId };
       if (caret) app.act(() => host.applySelection(edit, caret, caret));
       else command({ command: edit });
       return true;

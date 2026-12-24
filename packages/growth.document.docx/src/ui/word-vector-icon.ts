@@ -1,7 +1,7 @@
 import { maxSvgBytes, staticSvgSource, staticSvgElement, staticSvgAttribute } from '@mokrew/docx-shared/static-svg';
 import { rasterizeOfficeSvg } from '@mokrew/document/ui/office-svg-file';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import { type Fields, object, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { optionalField, type Fields, object, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import type { WordWorkbench } from './word-workbench.js';
 import { wordIconGallery } from './word-icon-gallery.js';
 import { themeColors } from './word-color-picker.js';
@@ -88,7 +88,7 @@ export function wordVectorColor(view:WordWorkbench,picture:Fields,palette:Fields
     if(!svgBase64)throw new Error(view.tools.label(['此图标没有可修改的直接颜色','No editable explicit color in this icon']));
     const {pngBase64}=await rasterizeWordSvg(view,svgBase64);
     if(!valid())throw new Error(view.tools.label(['请重新选择矢量图标','Select the vector icon again']));
-    return {kind:'word.replaceImage',drawingId,fileName:resource.split('/').pop(),mimeType:'image/png',svgBase64,base64:pngBase64,
+    return {kind:'word.replaceImage',drawingId,...optionalField('fileName',resource.split('/').pop()),mimeType:'image/png',svgBase64,base64:pngBase64,
       ...(name==='custom'?{}:{vectorTheme:{name,color}})};
   });
 }

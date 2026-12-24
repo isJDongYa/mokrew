@@ -1,3 +1,5 @@
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
 import { wordCanvasContext } from './word-dom.js';
 import { corrections, comparePictures, retouchPicture, type Correction } from './word-picture-retouch.js';
 import { imageOutputs, imageOutputOptions, type ImageOutput } from './word-picture-output.js';
@@ -5,7 +7,6 @@ import { button, element } from '@mokrew/workbench/ui/elements';
 import type { WordWorkbench } from './word-workbench.js';
 import { itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 const pictureTasks={
   ...imageOutputs,...corrections,
@@ -33,9 +34,9 @@ export function pictureBatchMenu(view:WordWorkbench,locked:boolean,current=''){
 }
 
 type Source={base64:string;mime:string};
-type Asset=Source & {image:HTMLImageElement;bytes:number};
+type Asset={mime:'image/png'|'image/jpeg';base64:string;image:HTMLImageElement;bytes:number};
 type Crop={top:number;bottom:number;left:number;right:number};
-type Preview={commands:Fields[];image:string;size:string;bytes?:number};
+type Preview={commands:WordCommand<'word.replaceImage'|'word.setImageProperties'>[];image:string;size:string;bytes?:number};
 type FilePlan={whole:boolean;discard:boolean;pictures:{drawingId:string;mimeType:string;base64:string}[]};
 type FileCopy={
   measure(plan:FilePlan,signal:AbortSignal):Promise<{sourceSize:number;size:number}>;
@@ -81,7 +82,7 @@ function resize(item:Fields,width:number,height:number,locked:boolean) {
   return {width:w,height:h,lockAspect:locked};
 }
 
-export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureTask,current:string,host:Host){
+export function wordPictureBatch(tools:WordTools,word:Fields,task:WordPictureTask,current:string,host:Host){
   const label=(value:Caption)=>tools.label(value);
   const isCorrection=(value:string):value is Correction=>Object.hasOwn(corrections,value);
   const isExport=(value:string):value is keyof typeof imageOutputs=>Object.hasOwn(imageOutputs,value);
@@ -151,10 +152,10 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
   const source=(key:string)=>{
     const saved=cache.get(key);
     if(saved)return saved;
-    const loading=host.read(key).then(async data=>{
-      if(!['image/png','image/jpeg'].includes(data.mime))throw new Error(label(['需要 PNG 或 JPEG 图片','Use a PNG or JPEG picture']));
+    const loading=host.read(key).then(async (data): Promise<Asset>=>{
+      if(data.mime!=='image/png'&&data.mime!=='image/jpeg')throw new Error(label(['需要 PNG 或 JPEG 图片','Use a PNG or JPEG picture']));
       const image=new Image();image.src='data:'+data.mime+';base64,'+data.base64;await image.decode();
-      return {...data,image,bytes:bytes(data.base64)};
+      return {base64:data.base64,mime:data.mime,image,bytes:bytes(data.base64)};
     });
     cache.set(key,loading);
     return loading;
@@ -195,14 +196,14 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
     const {image,mime}=asset;
     if(correction)return retouchPicture(tools,correction,image,drawingId,amount.valueAsNumber,auto.checked);
     const old=cropOf(item),sourceWidth=image.naturalWidth,sourceHeight=image.naturalHeight;
-    const style=(values:Fields)=>({kind:'word.setImageProperties',drawingId,...values});
+    const style=(values:Omit<WordCommand<'word.setImageProperties'>,'kind'|'drawingId'>)=>({kind:'word.setImageProperties' as const,drawingId,...values});
     const size=(w:number,h:number)=>cm(w)+' × '+cm(h)+' cm';
     if(task==='compress'){
       const canvas=clipped(image,discard.checked?old:blank,factor.valueAsNumber/100);
       const url=canvas.toDataURL(mime,quality.valueAsNumber/100),base64=itemAt(url.split(','), 1);
       if(!base64)throw new Error(label(['无法生成预览','Cannot prepare preview']));
       const length=bytes(base64);
-      const commands:Fields[]=[{kind:'word.replaceImage',drawingId,base64,mimeType:mime,
+      const commands:WordCommand<'word.replaceImage'|'word.setImageProperties'>[]=[{kind:'word.replaceImage' as const,drawingId,base64,mimeType:mime,
         fileName:'image-'+drawingId+(mime==='image/png'?'.png':'.jpg'),preservePhotoSource:!discard.checked}];
       if(discard.checked&&Object.values(old).some(Boolean))commands.push(style({crop:blank}));
       return {commands,image:url,bytes:length,size:mime.slice(6).toUpperCase()+'  '+sourceWidth+' × '+sourceHeight+' → '+
@@ -222,7 +223,7 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
     const sample=clipped(image,crop,Math.min(1,240/Math.max(sourceWidth,sourceHeight)));
     return {commands:[style({crop,width:w,height:h})],image:sample.toDataURL(),size:size(w,h)+' · X '+crop.left+'%  Y '+crop.top+'%'};
   };
-  let version=0,commands:Fields[]=[],exports:ImageOutput[]=[],busy=false;
+  let version=0,commands:WordCommand<'word.replaceImage'|'word.setImageProperties'>[]=[],exports:ImageOutput[]=[],busy=false;
   let candidate:FilePlan|undefined,measurement:AbortController|undefined;
   const update=async()=>{
     candidate=undefined;
@@ -246,7 +247,7 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
     let names:Map<string,string>|undefined;
     try{names=output?.names(selected)}catch(reason){error.textContent=String(reason);display.setAttribute('aria-busy','false');return}
     display.setAttribute('aria-busy','true');
-    const next:Fields[]=[],files:ImageOutput[]=[];
+    const next:Preview['commands']=[],files:ImageOutput[]=[];
     let original=0,estimate=0,failed=false;
     for(const row of rows){
       if(round!==version||!dialog.open)return;
@@ -283,7 +284,9 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
         }
         const result=preview(row,asset);
         row.thumbnail.src=result.image;
-        row.thumbnail.style.transform='rotate('+numeric(itemAt(result.commands, 0).rotation??row.item.rotation)+'deg)';
+        const first = itemAt(result.commands, 0);
+        const rotation = first.kind==='word.setImageProperties' ? first.rotation : undefined;
+        row.thumbnail.style.transform='rotate('+numeric(rotation??row.item.rotation)+'deg)';
         row.thumbnail.style.aspectRatio=task==='size'?numeric(itemAt(result.commands, 0).width)+'/'+numeric(itemAt(result.commands, 0).height):'';
         row.description.textContent=result.size;
         original+=asset.bytes;estimate+=result.bytes??0;

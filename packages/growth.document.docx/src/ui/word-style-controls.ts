@@ -1,8 +1,10 @@
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
 import { readWordPreference, wordValues } from './word-values.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { omitUndefined, itemAt, isList, object, records, strings, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeField, OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeField, OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { alignments } from '@mokrew/document/ui/office-workbench';
 import { wordStylePriorityOrder, wordStylePriority } from './word-paragraph-layout.js';
 
@@ -44,7 +46,7 @@ function deletionReason(word:Fields,styles:Fields[],item:Fields):Caption|undefin
   return undefined;
 }
 const fold=(value:string)=>value.trim().normalize('NFKC').toLocaleLowerCase();
-export function paragraphStyleCreator(tools:OfficeTools,styles:Fields[],current:string,source:()=>WordStyleSource|undefined) {
+export function paragraphStyleCreator(tools:WordTools,styles:Fields[],current:string,source:()=>WordStyleSource|undefined) {
   let active:WordStyleSource|undefined;
   const candidates=styles.filter(style=>style.type==='paragraph' && !style.inheritanceCycle);
   const defaults=candidates.find(style=>style.default) ?? candidates.find(style=>style.id==='Normal');
@@ -71,7 +73,7 @@ export function paragraphStyleCreator(tools:OfficeTools,styles:Fields[],current:
     let styleId=base, suffix=1;
     while (occupied.has(fold(styleId))) styleId=base+(++suffix);
     const sample=active;
-    const create:Fields={kind:'word.createStyle',styleId,styleType:'paragraph',name,quickFormat:true,
+    const create:WordCommand<'word.createStyle'>={kind:'word.createStyle',styleId,styleType:'paragraph',name,quickFormat:true,
       ...(fields.basedOn?{basedOn:fields.basedOn}:{}),next:fields.next||styleId};
     if (sample) {
       const known=(format:Fields,keys:string[])=>Object.fromEntries(keys.filter(key=>format[key]!=null).map(key=>[key,format[key]]));
@@ -83,7 +85,7 @@ export function paragraphStyleCreator(tools:OfficeTools,styles:Fields[],current:
     }
     if (fields.apply!=='apply' || !sample?.ids.length) return create;
     return {kind:'document.batch',commands:[create,...sample.ids.map(paragraphId=>
-      ({kind:'word.setParagraphFormat',paragraphId,paragraphFormat:{styleId}}))]};
+      ({kind:'word.setParagraphFormat' as const,paragraphId,paragraphFormat:{styleId}}))]};
   },'position',(form,read)=>{
     active=source();
     const feedback=element('output');
@@ -103,7 +105,7 @@ export function paragraphStyleCreator(tools:OfficeTools,styles:Fields[],current:
   });
 }
 
-export function wordStyleControls(tools: OfficeTools, word: Fields, currentStyleId: string, source?:()=>WordStyleSource|undefined): HTMLElement[] {
+export function wordStyleControls(tools: WordTools, word: Fields, currentStyleId: string, source?:()=>WordStyleSource|undefined): HTMLElement[] {
   const definitions = records(object(word.styleSheet).styles);
   const byPriority = wordStylePriorityOrder(word);
   const sorted = [...definitions].sort((a, b) => byPriority
@@ -169,7 +171,7 @@ export function wordStyleControls(tools: OfficeTools, word: Fields, currentStyle
   return [create, edit, remove, ...(cycles.length ? [diagnosis] : [])];
 }
 
-export function updateWordStyleFromSelection(tools: OfficeTools, word: Fields, current: string, paragraph: Fields,
+export function updateWordStyleFromSelection(tools: WordTools, word: Fields, current: string, paragraph: Fields,
   selection: { format: Fields; uniform: (key: string) => boolean }) {
   const styles = records(object(word.styleSheet).styles);
   const style = styles.find(item => item.id === current && item.type === 'paragraph');
@@ -232,17 +234,30 @@ function editFields(style: Fields, definitions: Fields[]): OfficeField[] {
   ];
 }
 
-function styleUpdate(style: Fields, fields: readonly OfficeField[], values: Record<string, string>): Fields {
-  const command: Fields = { kind: 'word.updateStyle', styleId: style.id };
-  const runFormat: Fields = {};
-  const paragraphFormat: Fields = {};
-  for (const { id, value, type } of fields) {
+function styleUpdate(style: Fields, fields: readonly OfficeField[], values: Record<string, string>) {
+  type Style = WordCommand<'word.updateStyle'>;
+  type Format<T> = {-readonly [K in keyof T]:T[K]};
+  const command:Style = { kind: 'word.updateStyle', styleId: stringValue(style.id) };
+  const runFormat:Format<NonNullable<Style['runFormat']>> = {};
+  const paragraphFormat:Format<NonNullable<Style['paragraphFormat']>> = {};
+  for (const { id, value } of fields) {
     const next = values[id]?.trim() ?? '';
     if (next === (value ?? '')) continue;
-    const patch = !next ? null : type === 'number' ? Number(next) : ['bold', 'italic', 'quickFormat'].includes(id) ? next === 'on' : next;
-    if (['alignment', 'spaceBefore', 'spaceAfter'].includes(id)) paragraphFormat[id] = patch;
-    else if (['fontFamily', 'fontSize', 'color', 'bold', 'italic'].includes(id)) runFormat[id] = patch;
-    else command[id] = id === 'name' ? next : patch;
+    switch(id) {
+      case 'alignment':
+        if (!next) paragraphFormat.alignment=null;
+        else if (next==='left'||next==='right'||next==='center'||next==='justify'||next==='distribute'||next==='start'||next==='end')
+          paragraphFormat.alignment=next;
+        break;
+      case 'spaceBefore': case 'spaceAfter': paragraphFormat[id]=next?Number(next):null; break;
+      case 'fontFamily': case 'color': runFormat[id]=next||null; break;
+      case 'fontSize': runFormat.fontSize=next?Number(next):null; break;
+      case 'bold': case 'italic': runFormat[id]=next?next==='on':null; break;
+      case 'priority': command.priority=next?Number(next):null; break;
+      case 'quickFormat': command.quickFormat=next?next==='on':null; break;
+      case 'basedOn': case 'next': case 'link': command[id]=next||null; break;
+      case 'name': command.name=next; break;
+    }
   }
   if (Object.keys(runFormat).length) command.runFormat = runFormat;
   if (Object.keys(paragraphFormat).length) command.paragraphFormat = paragraphFormat;
@@ -250,7 +265,7 @@ function styleUpdate(style: Fields, fields: readonly OfficeField[], values: Reco
 }
 
 // Templates change paragraph style definitions. Direct formatting is never flattened.
-export function wordStyleSetStorage(tools:OfficeTools,word:Fields){
+export function wordStyleSetStorage(tools:WordTools,word:Fields){
   const styles=records(object(word.styleSheet).styles??word.styles).filter(style=>style.type==='paragraph');
   const ids=['Normal','Title','Heading1','Heading2'];
   const aliases=[['normal','正文'],['title','标题','文档标题'],['heading1','标题1','一级标题'],['heading2','标题2','二级标题']];
@@ -292,7 +307,7 @@ export function wordStyleSetStorage(tools:OfficeTools,word:Fields){
   return {key,targets,ids,clean,readNamed,available:saved.some(style=>Object.keys(style).length),save};
 }
 
-export function wordStyleTemplates(tools:OfficeTools,word:Fields) {
+export function wordStyleTemplates(tools:WordTools,word:Fields) {
   const storage=wordStyleSetStorage(tools,word);
   const {ids,targets,readNamed}=storage;
   const presets:[Caption,string,number[],string[]][]=[
@@ -312,13 +327,14 @@ export function wordStyleTemplates(tools:OfficeTools,word:Fields) {
     key:'local:'+name,name:tools.label(['我的 · ','My · '])+name,formats,
   }))];
   function command(formats:Fields[]) {
-    const commands=formats.flatMap((runFormat,i)=>{
+    const commands=formats.flatMap((runFormat,i):WordCommand<'word.updateStyle'|'word.createStyle'>[]=>{
       if(!Object.keys(runFormat).length)return [];
       const existing=targets[i];
-      return [{kind:existing?'word.updateStyle':'word.createStyle',styleId:existing?.id??ids[i],
-        ...(existing?{}:{name:ids[i],styleType:'paragraph',quickFormat:true}),runFormat}];
+      const id=itemAt(ids,i);
+      return existing ? [{kind:'word.updateStyle',styleId:stringValue(existing.id)||id,runFormat}]
+        : [{kind:'word.createStyle',styleId:id,name:id,styleType:'paragraph',quickFormat:true,runFormat}];
     });
-    if(commands.length)return {kind:'document.batch',commands};
+    if(commands.length)return {kind:'document.batch' as const,commands};
     return undefined;
   }
   const names=targets.map((style,i)=>style?.id??ids[i]);
@@ -343,7 +359,7 @@ export function wordStyleTemplates(tools:OfficeTools,word:Fields) {
   return {storage,builtins,entries,command,sample};
 }
 
-export function wordStyleSets(tools:OfficeTools,word:Fields,disabled:boolean){
+export function wordStyleSets(tools:WordTools,word:Fields,disabled:boolean){
   const open=(anchor:HTMLElement)=>{
     const {storage,builtins,entries,command,sample:paragraph}=wordStyleTemplates(tools,word);
     const {key,targets,clean,available,save:store}=storage;

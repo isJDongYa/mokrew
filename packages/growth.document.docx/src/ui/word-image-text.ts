@@ -1,9 +1,9 @@
+import type { WordTools } from './word-tools.js';
 import { wordCanvasContext } from './word-dom.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { readAvailability, readOcr } from './word-action-results.js';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { wordImageOrder } from './word-image-order.js';
 
 export type ImageTextMode='text'|'document';
@@ -19,7 +19,7 @@ type Host={
   cancel:()=>void;
 };
 
-export function wordImageText(tools:OfficeTools,host:Host){
+export function wordImageText(tools:WordTools,host:Host){
   const {app}=tools;
   if(!app.localRuntime || host.signal.aborted)return;
   app.popups.closeAll();

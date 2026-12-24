@@ -313,7 +313,7 @@ export function createWordEditor(shell: WordEditorHost) {
     refreshMenu: () => wordWindowCommands?.sync(true),
     write: (edit, selection) => applyCommand(edit, { ...optionalField('word', selection) }),
   };
-  const wordEditing = createWordEditing(wordSession);
+  const wordEditing = createWordEditing(wordSession, applyCommand);
   drawing = createWordDrawingTools(wordSession, wordEditing, {
     officeRibbon, syncRibbon,
     updateObjects() { if (wordObjectInspector && !properties.hidden) renderInspector() },

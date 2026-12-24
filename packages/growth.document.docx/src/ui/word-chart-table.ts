@@ -1,11 +1,11 @@
+import type { WordTools } from './word-tools.js';
 import { renderWordMath } from '@mokrew/document/ui/office-math';
 import { renderWordInk } from '@mokrew/document/ui/word-ink';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
-export function chartTableActions(tools:OfficeTools,drawing:Fields,anchor:HTMLElement) {
+export function chartTableActions(tools:WordTools,drawing:Fields,anchor:HTMLElement) {
   const members=records(object(object(drawing.chart).userShapes).members);
   const unique=members.filter(m=>members.filter(other=>other.id===m.id).length===1);
   const actions=unique.filter(m=>m.table).map(member=>{
@@ -39,8 +39,8 @@ export function chartTableActions(tools:OfficeTools,drawing:Fields,anchor:HTMLEl
         if (!item.locked && parts.filter(p=>p.id===id).length===1) {
           line.append(button(tools.label(['移除墨迹 '+stringValue(name),'Remove ink '+stringValue(name)]),()=>{
             tools.app.popups.close();
-            tools.app.act(()=>tools.dispatch({kind:'word.updateChart',drawingId:drawing.drawingId,
-              userShape:{id:member.id,expectedName:member.name,removeContent:{id,name,relationshipId}}}));
+            tools.app.act(()=>tools.dispatch({kind:'word.updateChart',drawingId:stringValue(drawing.drawingId),
+              userShape:{id:stringValue(member.id),expectedName:stringValue(member.name),removeContent:{id:stringValue(id),name:stringValue(name),relationshipId:stringValue(relationshipId)}}}));
           },'eraser'));
         }
         panel.append(line);
@@ -51,17 +51,17 @@ export function chartTableActions(tools:OfficeTools,drawing:Fields,anchor:HTMLEl
   return actions;
 }
 
-function openTable(tools:OfficeTools,drawing:Fields,member:Fields,anchor:HTMLElement,label:string) {
+function openTable(tools:WordTools,drawing:Fields,member:Fields,anchor:HTMLElement,label:string) {
   const source=object(member.table);
   const columns=records(source.columns),rows=records(source.rows);
   const {panel,show}=chartPanel(tools,anchor,label);
   const table=element('table');
   table.style.borderCollapse='collapse';
-  const command=(label:Caption,glyph:string,operation:string,targetId:unknown,disabled:boolean)=>{
+  const command=(label:Caption,glyph:string,operation:'moveRowUp'|'moveRowDown'|'insertColumn'|'copyRow',targetId:number,disabled:boolean)=>{
     const control=button(tools.label(label),()=>{
       tools.app.popups.close();
-      tools.app.act(()=>tools.dispatch({kind:'word.updateChart',drawingId:drawing.drawingId,
-        userShape:{id:member.id,expectedName:member.name,table:{operation,targetId}}}));
+      tools.app.act(()=>tools.dispatch({kind:'word.updateChart',drawingId:stringValue(drawing.drawingId),
+        userShape:{id:stringValue(member.id),expectedName:stringValue(member.name),table:{operation,targetId}}}));
     },glyph);
     control.disabled=disabled;
     return control;
@@ -71,7 +71,7 @@ function openTable(tools:OfficeTools,drawing:Fields,member:Fields,anchor:HTMLEle
   columns.forEach((col,i)=>{
     const th=element('th','',tools.label(['第 '+(i+1)+' 列','Column '+(i+1)]));
     th.dataset.columnId=stringValue(col.id);
-    th.append(command(['在第 '+(i+1)+' 列后插入','Insert after column '+(i+1)],'plus','insertColumn',col.id,numeric(col.width)<2));
+    th.append(command(['在第 '+(i+1)+' 列后插入','Insert after column '+(i+1)],'plus','insertColumn',numeric(col.id),numeric(col.width)<2));
     head.append(th);
   });
   const body=table.createTBody();
@@ -80,9 +80,9 @@ function openTable(tools:OfficeTools,drawing:Fields,member:Fields,anchor:HTMLEle
     tr.dataset.rowId=stringValue(row.id);
     const actions=tr.insertCell();
     actions.style.whiteSpace='nowrap';
-    actions.append(command(['第 '+(i+1)+' 行上移','Move row '+(i+1)+' up'],'arrow-up','moveRowUp',row.id,i===0),
-      command(['第 '+(i+1)+' 行下移','Move row '+(i+1)+' down'],'arrow-down','moveRowDown',row.id,i===rows.length-1),
-      command(['复制第 '+(i+1)+' 行','Duplicate row '+(i+1)],'copy','copyRow',row.id,numeric(row.height)<2));
+    actions.append(command(['第 '+(i+1)+' 行上移','Move row '+(i+1)+' up'],'arrow-up','moveRowUp',numeric(row.id),i===0),
+      command(['第 '+(i+1)+' 行下移','Move row '+(i+1)+' down'],'arrow-down','moveRowDown',numeric(row.id),i===rows.length-1),
+      command(['复制第 '+(i+1)+' 行','Duplicate row '+(i+1)],'copy','copyRow',numeric(row.id),numeric(row.height)<2));
     for (const text of isList(row.cells)?row.cells:[]) {
       const td=tr.insertCell();
       td.textContent=stringValue(text);
@@ -93,7 +93,7 @@ function openTable(tools:OfficeTools,drawing:Fields,member:Fields,anchor:HTMLEle
   show();
 }
 
-function chartPanel(tools:OfficeTools,anchor:HTMLElement,label:string){
+function chartPanel(tools:WordTools,anchor:HTMLElement,label:string){
   const panel=element('section','menu');
   panel.setAttribute('role','dialog');
   panel.setAttribute('aria-label',label);

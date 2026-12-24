@@ -1,9 +1,9 @@
+import type { WordTools } from './word-tools.js';
 import { cloneWordElement } from './word-dom.js';
-import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import type { Fields } from '@mokrew/contracts/field-values';
 
-export function wordCitationTool(tools:OfficeTools, at:Fields, options:OfficeOption[], editable:boolean) {
+export function wordCitationTool(tools:WordTools, at:{paragraphId:string;offset:number}, options:OfficeOption[], editable:boolean) {
   let additional: { tag: HTMLSelectElement; pages: HTMLInputElement }[] = [];
   return tools.form(['引文','Citation'], 'quote', [
     {id:'tag', label:['文献来源','Source'], options},

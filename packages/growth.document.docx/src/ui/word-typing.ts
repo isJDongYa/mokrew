@@ -1,6 +1,8 @@
+import type { WordRunPatch } from '../engine/docxRuntime/wordCommandInputs.js';
+import type { WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
 import type { createWordReview } from './word-review.js';
 import type { Tab } from '@mokrew/workbench/workbench';
-import { omitUndefined, optionalField, records as list, object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, records as list, object as obj, stringValue as text } from '@mokrew/contracts/field-values';
 import { element, button } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { mapWordComposition, type WordPositionChange } from '@mokrew/docx-shared/positions';
@@ -9,8 +11,10 @@ import { planWordPaperEdit } from './word-paper-edit.js';
 import { isWordTextEditable } from './word-format-controls.js';
 import type { WordEditingContext } from './word-editing.js';
 
+export type WordTypingStyle = { paragraphId: string; offset: number; format: WordRunPatch };
+
 export type WordPaperChange = {
-  command: Fields;
+  command: WordDocumentEditCommand;
   typingGroup?:string;
   typingCount?:number;
   selection: { before: WordHistorySelection; after: WordHistorySelection };
@@ -38,7 +42,7 @@ export function createWordTyping(context: WordEditingContext, copy: (plain: stri
   const { app, tab, documentRoot, wordTarget, wordEditable, paragraphs } = context;
   const { wordNodes, wordControlParagraphs, wordPageStoryParagraphs, wordNoteParagraphs, wordTextBoxParagraphs } = paragraphs;
   const local = (caption: Caption) => officeLabel(app, caption);
-  let wordTyping: { paragraphId: string; offset: number; format: Fields } | undefined;
+  let wordTyping: WordTypingStyle | undefined;
   const wordRecovery = element('div', 'word-input-recovery');
   const clearWordRecovery = () => {
     unsentWordText.delete(tab);

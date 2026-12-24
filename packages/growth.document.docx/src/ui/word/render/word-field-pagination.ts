@@ -119,9 +119,9 @@ export type WordPaginationReport = {
   cycleLength?: number;
 };
 
-export async function settleWordPagination(command: Fields, initial: WordPagination, unstableSourceRows: ReadonlySet<string>,
-  stableFieldIds: readonly string[], render: (candidate: Fields) => Promise<WordPagination>,
-  report?: (value: WordPaginationReport) => void): Promise<Fields | undefined> {
+export async function settleWordPagination<T extends object>(command: T, initial: WordPagination, unstableSourceRows: ReadonlySet<string>,
+  stableFieldIds: readonly string[], render: (candidate: T & { pagination: WordPagination }) => Promise<WordPagination>,
+  report?: (value: WordPaginationReport) => void): Promise<(T & { pagination: WordPagination }) | undefined> {
   const paragraphs = Object.keys(initial.paragraphs).filter(id => !unstableSourceRows.has(id));
   const moved = (a: WordPagination, b: WordPagination, id: string) =>
     !samePosition(a.paragraphs[id], b.paragraphs[id]) || !sameFragments(a, b, id);

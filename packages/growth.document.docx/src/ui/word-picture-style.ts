@@ -1,5 +1,5 @@
+import type { WordTools } from './word-tools.js';
 import { omitUndefined, object, numeric, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import { flag, openWordSettings, opt, unit, wordLauncher } from './word-settings.js';
@@ -60,10 +60,10 @@ export function pictureCamera(picture:Fields) {
     'rotateX('+numeric(lens.latitude)+'deg) rotateY('+numeric(lens.longitude)+'deg) rotateZ('+numeric(lens.revolution)+'deg)';
 }
 
-export function pictureStyleMenus(tools:OfficeTools,picture:Fields,readOnly:boolean,transparent?:()=>void) {
+export function pictureStyleMenus(tools:WordTools,picture:Fields,readOnly:boolean,transparent?:()=>void) {
   const style=object(picture.pictureStyle);
   const option=(caption:Caption,changes:Fields,checked?:boolean):MenuAction=>omitUndefined({
-    ...tools.item(caption,readOnly?undefined:{kind:'word.setImageProperties',drawingId:picture.drawingId,pictureStyle:changes}),checked,
+    ...tools.item(caption,readOnly?undefined:{kind:'word.setImageProperties',drawingId:stringValue(picture.drawingId),pictureStyle:changes}),checked,
   });
   const branch=(caption:Caption,children:MenuAction[]):MenuAction=>({label:tools.label(caption),run:()=>{},children});
   const wash=washed(style),tone=wash?{brightness:0,contrast:0}:{};
@@ -114,11 +114,11 @@ export function pictureStyleMenus(tools:OfficeTools,picture:Fields,readOnly:bool
 }
 
 const title=['图片样式','Picture style'] as const;
-export function pictureStyleTool(tools:OfficeTools,picture:Fields,readOnly:boolean) {
+export function pictureStyleTool(tools:WordTools,picture:Fields,readOnly:boolean) {
   return tools.action(title,'paintbrush',anchor=>openWordPictureStyle(tools,picture,anchor),{disabled:readOnly||!picture.inParagraph});
 }
 
-export function openWordPictureStyle(tools:OfficeTools,picture:Fields,anchor:HTMLElement,effects=false) {
+export function openWordPictureStyle(tools:WordTools,picture:Fields,anchor:HTMLElement,effects=false) {
   const original=object(picture.pictureStyle);
   const id=stringValue(picture.drawingId);
   const pane=anchor.closest('.document-pane')??document;
@@ -166,7 +166,7 @@ export function openWordPictureStyle(tools:OfficeTools,picture:Fields,anchor:HTM
     for(const keys of [['effect','shadowAngle','shadowDistance','shadowBlur','rotateShadow','glowRadius','glowColor'],
       ['reflect','reflection','reflectionLength','reflectionOpacity']])
       if(keys.some(key=>dirty.has(key))) for(const key of keys) dirty.add(key);
-    return {kind:'word.setImageProperties',drawingId:id,pictureStyle:Object.fromEntries(Object.entries(style(d)).filter(([key])=>dirty.has(key)))};
+    return {kind:'word.setImageProperties' as const,drawingId:id,pictureStyle:Object.fromEntries(Object.entries(style(d)).filter(([key])=>dirty.has(key)))};
   },(node,d)=>{
     if (!(preview instanceof HTMLElement)) return;
     Object.assign(preview.style,{display:'block',position:'relative',inset:'auto',margin:'6px auto',height:'90px',

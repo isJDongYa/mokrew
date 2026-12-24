@@ -1,3 +1,4 @@
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import type { WordWorkbench } from './word-workbench.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import {flag, openWordSettings, opt, unit} from './word-settings.js';
@@ -14,17 +15,21 @@ export function wordWatermarkTools(view: WordWorkbench, section: Fields | undefi
   const tools = view.tools;
   const canRemove = editable && id && records(section?.headers).some(item=>records(item.watermarks).length);
   const pickPicture = (anchor: HTMLElement, scope?: string, customize=false) => view.file(imageLabel, anchor, pictureTypes, async file => {
+    const mimeType=file.mime;
+    if(mimeType!=='image/png' && mimeType!=='image/jpeg' && mimeType!=='image/gif') {
+      throw new Error(tools.label(['不支持的图片格式', 'Unsupported picture format']));
+    }
     const sample = new Image();
     sample.src = 'data:' + file.mime + ';base64,' + file.base64;
     await sample.decode();
     const scale = Math.min(.75,300/sample.naturalWidth,240/sample.naturalHeight);
-    const pictureCommand=(size:number,opacity:number,washout:boolean,target?:string)=>{
+    const pictureCommand=(size:number,opacity:number,washout:boolean,target?:string):WordCommand<'word.setSectionWatermark'>=>{
       const factor=size===0?scale:size*.75/100;
       const width=sample.naturalWidth*factor,height=sample.naturalHeight*factor;
       if (Math.max(width,height)>720)
         throw new Error(tools.label(['水印超过 720 磅，请缩小比例或使用自动。','Watermark exceeds 720 pt. Reduce the scale or use Auto.']));
-      return {kind:'word.setSectionWatermark',watermark:'picture',...(target?{sectionId:target}:{}),
-        fileName:file.name,mimeType:file.mime,base64:file.base64,width,height,opacity,washout};
+      return {kind:'word.setSectionWatermark' as const,watermark:'picture' as const,...(target?{sectionId:target}:{}),
+        fileName:file.name,mimeType,base64:file.base64,width,height,opacity,washout};
     };
     if (!customize) {await tools.dispatch(pictureCommand(0,28,false,scope));return}
     const heading=['设置图片水印','Customize picture watermark'] as const;
@@ -57,7 +62,7 @@ export function wordWatermarkTools(view: WordWorkbench, section: Fields | undefi
     panel.setAttribute('role','dialog');
     panel.setAttribute('aria-label',tools.label(galleryLabel));
     const close=()=>tools.app.popups.close();
-    const apply=(command:Fields)=>{close();void tools.dispatch({kind:'word.setSectionWatermark',...command})};
+    const apply=(command:Omit<Extract<WordCommand<'word.setSectionWatermark'>,{watermark:'text'}>,'kind'>|{watermark:'remove'})=>{close();void tools.dispatch({kind:'word.setSectionWatermark',...command})};
     const customize=()=>{
       close();
       openWordSettings(tools,anchor,textLabel,[{name:textLabel,fields:[
@@ -69,7 +74,7 @@ export function wordWatermarkTools(view: WordWorkbench, section: Fields | undefi
       ]}],values=>{
         const text=values.text?.trim() ?? '';
         if(!text||Array.from(text).length>90)throw new Error(tools.label(['请输入 1 至 90 个字符。','Enter 1 to 90 characters.']));
-        return {kind:'word.setSectionWatermark',watermark:'text',text,color:values.color,
+        return {kind:'word.setSectionWatermark' as const,watermark:'text',text,color:values.color??'#526578',
           opacity:Number(values.opacity),rotation:Number(values.rotation),...(values.scope==='section' && id?{sectionId:id}:{})};
       },(preview,values)=>{
         const sample=element('span','word-watermark-text-sample',values.text||tools.label(textLabel));
@@ -124,7 +129,7 @@ export function wordWatermarkTools(view: WordWorkbench, section: Fields | undefi
       {id:'rotation',label:['旋转角度（°）','Rotation (°)'],type:'number',value:'-35'},
       {id:'scope',label:['应用范围','Apply to'],value:'entire',options:[['entire',all],...(id ? [['section',current] as const] : [])]},
     ],editable ? values=>({
-      kind:'word.setSectionWatermark',watermark:'text',text:values.text,color:values.color,
+      kind:'word.setSectionWatermark',watermark:'text',text:values.text,color:values.color??'#526578',
       opacity:Number(values.opacity),rotation:Number(values.rotation),...(values.scope==='section' && id ? {sectionId:id} : {}),
     }) : undefined),
     picture,

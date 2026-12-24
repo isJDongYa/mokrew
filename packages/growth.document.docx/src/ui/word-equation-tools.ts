@@ -1,8 +1,8 @@
+import type { WordCommand, WordMathExpressionEdit } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
 import { unicodeFromLatex, latexFromUnicode } from './equation-latex.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { WordEquationAddress } from './word-equation-mode.js';
 import { pythagorean, unitCircle } from './word-equation-library.js';
 import { openWordSettings } from './word-settings.js';
@@ -68,7 +68,7 @@ export function equationHandles(span:HTMLElement,local:(name:Caption)=>string,se
   }
 }
 
-const catalog:[Caption,string,Fields][]=[
+const catalog:[Caption,string,WordMathExpressionEdit][]=[
   [['分式','Fraction'],'ᵃ⁄ᵦ',{kind:'fraction',numerator:'',denominator:''}],
   [['根式','Radical'],'√□',{kind:'radical',radicand:''}],
   [['上标','Superscript'],'xⁿ',{kind:'superscript',base:'',superscript:''}],
@@ -95,7 +95,7 @@ const catalog:[Caption,string,Fields][]=[
   [['差商','Difference quotient'],'Δy/Δx',{kind:'fraction',numerator:'Δy',denominator:'Δx'}],
 ];
 
-export function wordMathGallery(tools:OfficeTools,at:Fields,enabled:boolean) {
+export function wordMathGallery(tools:WordTools,at:{paragraphId:string;offset:number},enabled:boolean) {
   return tools.action(['公式结构库','Equation structures'],'sigma',anchor=>{
     const menu=element('div','menu word-math-menu');
     for (const [label,glyph,expression] of catalog) {
@@ -117,7 +117,7 @@ const symbolGroups: [Caption,string][] = [
   [['箭头','Arrows'],'←↑→↓↔⇒⇔↦'],
 ];
 
-export function wordMathSymbols(tools:OfficeTools,at:Fields,enabled:boolean,term:()=>Fields|undefined) {
+export function wordMathSymbols(tools:WordTools,at:{paragraphId:string;offset:number},enabled:boolean,term:()=>WordCommand<'word.editMathSlot'>|undefined) {
   return tools.action(['公式符号','Equation symbols'],'omega',anchor=>{
     const target=term();
     const menu=element('div','menu word-math-menu word-math-symbols');
@@ -145,12 +145,13 @@ export function wordMathSymbols(tools:OfficeTools,at:Fields,enabled:boolean,term
   },{disabled:!enabled});
 }
 
-export function wordLatexForm(tools:OfficeTools,anchor:HTMLElement,address:WordEquationAddress|{paragraphId:string;offset:number},original?:unknown) {
+export function wordLatexForm(tools:WordTools,anchor:HTMLElement,address:WordEquationAddress|{paragraphId:string;offset:number},original?:unknown) {
   let latex='';
   const editing='ordinal' in address;
+  const expected=typeof original==='string'?original:undefined;
   if (editing) try {
-    if (typeof original!=='string') throw new Error();
-    latex=latexFromUnicode(original);
+    if (expected===undefined) throw new Error();
+    latex=latexFromUnicode(expected);
   } catch {
     tools.app.alert(tools.label(['无法无损转换这条公式，已保留原式。','This equation cannot be converted losslessly. It has been preserved.']));
     return;
@@ -167,8 +168,11 @@ export function wordLatexForm(tools:OfficeTools,anchor:HTMLElement,address:WordE
   ]}],values=>{
     if (latex===values.tex) return;
     const text=unicodeFromLatex(values.tex ?? '');
-    return editing?{kind:'word.writeMathLinear',...address,expected:original,text}:
-      {kind:'word.insertMath',...address,expression:{kind:'unicodeMath',text}};
+    if (editing) {
+      if (expected===undefined) return;
+      return {kind:'word.writeMathLinear' as const,...address,expected,text};
+    }
+    return {kind:'word.insertMath' as const,...address,expression:{kind:'unicodeMath',text}};
   },(node,values)=>{
     const value=preview(values.tex ?? '');
     node.textContent=value?'UnicodeMath   '+value:invalid;

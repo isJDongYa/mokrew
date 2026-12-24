@@ -1,9 +1,9 @@
+import type { WordTools } from './word-tools.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry-core';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import { svg } from '@mokrew/document/ui/office-svg';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { galleryTabs, insertGallery } from './word-insert-gallery.js';
 
 type Geometry='rect'|'roundRect'|'ellipse'|'wedgeRoundRectCallout'|'hexagon'|'snip2DiagRect';
@@ -48,7 +48,7 @@ function filter(tab:number,group:number) {
 
 // The preview, writing direction and editable body come from one preset.
 // Use the native text rectangle to keep the inset area inside angled edges.
-function designTile(tools:OfficeTools,preset:Preset,vertical:boolean,afterParagraphId:string){
+function designTile(tools:WordTools,preset:Preset,vertical:boolean,afterParagraphId:string){
   const {geometry,key,label,color,index,fill,border}=preset;
   const width=vertical?preset.height:preset.width,height=vertical?preset.width:preset.height;
   const result=resolveDrawingShapeGeometry({kind:'preset',preset:geometry,adjustments:[]},width,height);
@@ -79,7 +79,7 @@ function designTile(tools:OfficeTools,preset:Preset,vertical:boolean,afterParagr
   return tile;
 }
 
-function directionFilter(tools:OfficeTools,select:(vertical:boolean)=>void){
+function directionFilter(tools:WordTools,select:(vertical:boolean)=>void){
   let selected=0;
   const control=button(tools.label(['文本框方向','Text box orientation']),()=>{
     const menu=element('div','menu word-box-directions');
@@ -117,7 +117,7 @@ function directionFilter(tools:OfficeTools,select:(vertical:boolean)=>void){
   return control;
 }
 
-export function wordTextBoxGallery(tools:OfficeTools,anchor:HTMLElement,afterParagraphId:string,place:(vertical?:boolean)=>void) {
+export function wordTextBoxGallery(tools:WordTools,anchor:HTMLElement,afterParagraphId:string,place:(vertical?:boolean)=>void) {
   const gallery=insertGallery(tools,anchor,'boxes',['文本框','Text box'],['搜索文本框','Search text boxes']);
   const {panel,header,search,grid,footer}=gallery;
   const commands=element('div','menu word-box-commands');

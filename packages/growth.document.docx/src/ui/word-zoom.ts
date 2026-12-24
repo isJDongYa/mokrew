@@ -1,8 +1,8 @@
+import type { WordTools } from './word-tools.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { wordMenuBranch } from './word-native-menu.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 import type { PageZoomControls, ZoomChoice } from '@mokrew/document/ui/document-pages';
 
@@ -21,7 +21,7 @@ function bindWordZoom(root:HTMLElement, zoom:PageZoom, signal:AbortSignal) {
   },{once:true});
 }
 
-export function wordZoomTools(tools:OfficeTools, root:HTMLElement) {
+export function wordZoomTools(tools:WordTools, root:HTMLElement) {
   const label=(c:Caption)=>tools.label(c);
   const available=zooms.has(root);
   const action=(caption:Caption,icon:string,value:ZoomChoice,layout?:'single'|'spread')=>
@@ -150,7 +150,7 @@ function wordZoomBar(slider:HTMLInputElement,change:(value:number)=>void) {
   return {rail,position};
 }
 
-function mountWordZoomStatus(app:OfficeTools['app'],tools:HTMLElement,toolbar:HTMLElement,
+function mountWordZoomStatus(app:WordTools['app'],tools:HTMLElement,toolbar:HTMLElement,
   entry:HTMLInputElement,slider:HTMLInputElement,smaller:HTMLButtonElement,larger:HTMLButtonElement,
   zoom:PageZoom,signal:AbortSignal) {
   bindWordZoom(toolbar, zoom, signal);
@@ -235,7 +235,7 @@ function mountWordZoomStatus(app:OfficeTools['app'],tools:HTMLElement,toolbar:HT
   return (percent:number)=>{position(percent);update?.()};
 }
 
-export function connectWordZoom(app: OfficeTools['app'], viewport: HTMLElement, paperStack: HTMLElement,
+export function connectWordZoom(app: WordTools['app'], viewport: HTMLElement, paperStack: HTMLElement,
   toolbar: HTMLElement, signal: AbortSignal, setPaperMode: (mode: 'single' | 'spread') => void, controls: PageZoomControls) {
   const { tools, field, slider, smaller, larger, change, read, preview } = controls;
   const zoom: PageZoom = {

@@ -1,8 +1,8 @@
+import type { WordTools } from './word-tools.js';
 import { type WordPageMap } from '@mokrew/docx-shared/pagination';
 import { wordIndexInstruction, wordReferenceFieldResult } from '@mokrew/docx-shared/reference-entries';
 import { element } from '@mokrew/workbench/ui/elements';
 import { optionalField, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 export function wordIndexOptions(values:Record<string,string>) {
   const runIn=values.layout==='runIn';
@@ -10,7 +10,7 @@ export function wordIndexOptions(values:Record<string,string>) {
     rightAlign:!runIn && values.right==='true',columns:Number(values.columns)};
 }
 
-export function wordIndexPreview(tools:OfficeTools,word:Fields,pagination:WordPageMap | undefined) {
+export function wordIndexPreview(tools:WordTools,word:Fields,pagination:WordPageMap | undefined) {
   const fields=records(word.fields).filter(f=>f.sourcePartPath===word.documentPart&&!f.hiddenByParent)
     .filter(f=>object(f.referenceEntry).kind==='index');
   const bookmarks=records(word.bookmarks).map(b=>({name:stringValue(b.name),startParagraphId:stringValue(b.startParagraphId),

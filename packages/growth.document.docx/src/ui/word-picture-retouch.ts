@@ -1,8 +1,8 @@
+import type { WordTools } from './word-tools.js';
 import { wordCanvasContext } from './word-dom.js';
 import { findBackground, pictureCorrection, sharpenPicture } from '@mokrew/document/drawing/picture-effects';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { numeric, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { Caption } from '@mokrew/workbench/ui/values';
 
 export const corrections={
@@ -18,10 +18,10 @@ const zoom=(image:HTMLImageElement,scale=1)=>{
   return context;
 };
 function replacement(id:string,base64:string){
-  return {kind:'word.replaceImage',drawingId:id,fileName:'image-'+id+'.png',mimeType:'image/png',base64};
+  return {kind:'word.replaceImage' as const,drawingId:id,fileName:'image-'+id+'.png',mimeType:'image/png' as const,base64};
 }
 
-export function retouchPicture(tools:OfficeTools,action:Correction,image:HTMLImageElement,drawingId:string,amount:number,auto:boolean){
+export function retouchPicture(tools:WordTools,action:Correction,image:HTMLImageElement,drawingId:string,amount:number,auto:boolean){
   const g=zoom(image),{width,height}=g.canvas;
   let message='';
   if(action==='straighten'){
@@ -51,7 +51,7 @@ export function retouchPicture(tools:OfficeTools,action:Correction,image:HTMLIma
   return {commands:[replacement(drawingId,base64)],image:url,size:width+' × '+height+' px · '+message};
 }
 
-export function comparePictures(tools:OfficeTools,parent:HTMLDialogElement,original:string,preview:string){
+export function comparePictures(tools:WordTools,parent:HTMLDialogElement,original:string,preview:string){
   const compare=element('dialog','word-settings word-picture-compare');
   const label=tools.label(['原图与预览','Original and preview']);
   compare.setAttribute('aria-label',label);
@@ -80,7 +80,7 @@ export function comparePictures(tools:OfficeTools,parent:HTMLDialogElement,origi
 
 // Convert the pointer through the picture transform and its native source crop.
 // Sampling the displayed surface would include shadows, selection UI and paper.
-export function pickTransparentColor(tools:OfficeTools,picture:Fields,image:HTMLImageElement|null,life:AbortSignal,valid:()=>boolean){
+export function pickTransparentColor(tools:WordTools,picture:Fields,image:HTMLImageElement|null,life:AbortSignal,valid:()=>boolean){
   const frame=image?.closest<HTMLElement>('[data-word-picture]');
   const surface=image?.parentElement;
   if(!image||!frame||!surface||life.aborted||!valid()||!image.complete||!image.naturalWidth)return;

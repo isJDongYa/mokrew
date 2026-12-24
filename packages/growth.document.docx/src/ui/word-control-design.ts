@@ -1,5 +1,6 @@
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { WordWorkbench } from './word-workbench.js';
 
 export const wordFillControlTypes = new Set(['plain-text', 'text', 'rich-text', 'date', 'checkbox', 'dropdown', 'combo-box']);
@@ -17,9 +18,10 @@ export function wordTextControlOwner(word:Fields,control:Fields|undefined,source
   return {...control,storyOffset:blocks.slice(0,index).reduce((n,block)=>n+stringValue(block.text).length+1,0)};
 }
 
-export function wordTextControlEdit(control:Fields,range:Fields) {
+export function wordTextControlEdit(control:Fields,range:Fields): WordCommand<'word.updateContentControl'> {
+  if (typeof control.contentControlId !== 'string') throw new Error('Missing DOCX content control identifier');
   const base=Number(control.storyOffset??0);
-  return {kind:'word.updateContentControl',contentControlId:control.contentControlId,
+  return {kind:'word.updateContentControl',contentControlId:stringValue(control.contentControlId),
     range:{...range,startOffset:base+Number(range.startOffset),endOffset:base+Number(range.endOffset)}};
 }
 
@@ -44,7 +46,7 @@ export function activateWordPaperControl(view: WordWorkbench, anchor: HTMLElemen
   const write = (fields: Fields) => {
     const paper=anchor.closest('.document-body');
     if (anchor.isConnected) tools.app.act(async ()=>{
-      await tools.dispatch({kind:'word.updateContentControl',contentControlId:control.contentControlId,...fields});
+      await tools.dispatch({kind:'word.updateContentControl',contentControlId:stringValue(control.contentControlId),...fields});
       // Reflow replaces the inline span. Space must continue to target the same checkbox.
       if (control.type==='checkbox' && paper?.isConnected) {
         const owner=CSS.escape(stringValue(control.contentControlId));
@@ -168,7 +170,7 @@ export function renderWordControlProperties(view:WordWorkbench,word:Fields,selec
     {id:'control',label:['删除控件','Remove control'],value:String(fixed),options},
     {id:'content',label:['编辑内容','Edit contents'],value:String(sealed),options},
   ],allowed(current)?values=>({
-    kind:'word.updateContentControlOptions',contentControlId:current?.contentControlId,
+    kind:'word.updateContentControlOptions',contentControlId:stringValue(current?.contentControlId),
     ...(values.title!==title?{title:values.title}:{}),
     ...(values.tag!==tag?{tag:values.tag}:{}),
     contentLocked:values.content==='true',controlLocked:values.control==='true',
@@ -178,7 +180,7 @@ export function renderWordControlProperties(view:WordWorkbench,word:Fields,selec
   });
   const remove=(item?:Fields)=>allowed(item)&&!['control','both'].includes(stringValue(item?.lock))
     && !['repeating-section','repeating-section-item'].includes(stringValue(item?.type))
-    ? {kind:'word.removeContentControl',contentControlId:item?.contentControlId} : undefined;
+    ? {kind:'word.removeContentControl' as const,contentControlId:stringValue(item?.contentControlId)} : undefined;
   const ungroup=find(selection.selectedGroup()??stringValue(current?.parentContentControlId));
   const group=tools.menu(['控件组合','Group controls'],'group',()=>{
     const targets=selection.selectedControls();
@@ -188,7 +190,7 @@ export function renderWordControlProperties(view:WordWorkbench,word:Fields,selec
     });
     return [
       tools.item(['组合','Group'],canGroup?{kind:'word.insertContentControl',controlType:'group',title:tools.label(['控件组','Control group']),
-        value:'',firstControlId:targets[0],lastControlId:targets.at(-1)}:undefined,'group'),
+        value:'',firstControlId:itemAt(targets,0),lastControlId:itemAt(targets,targets.length-1)}:undefined,'group'),
       tools.item(['取消组合','Ungroup'],ungroup?.type==='group'?remove(ungroup):undefined,'ungroup')
     ];
   });
@@ -340,8 +342,8 @@ export function openWordProtectedControl(view: WordWorkbench, anchor: HTMLElemen
     ...(choice ? { options: choice } : {}),
     ...(type === 'date' ? { type: 'date', value: stringValue(object(control.date).fullDate).slice(0, 10) } : {}),
     ...(type === 'rich-text' || control.multiline ? { type: 'textarea' } : {}),
-  }], values => tools.dispatch({ kind: 'word.updateContentControl', contentControlId: control.contentControlId,
-    ...(type === 'checkbox' ? { checked: values.value === 'true' } : { value: values.value }) }));
+  }], values => tools.dispatch({ kind: 'word.updateContentControl', contentControlId:stringValue(control.contentControlId),
+    ...(type === 'checkbox' ? { checked: values.value === 'true' } : { value: stringValue(values.value) }) }));
 }
 
 type WordControlButtons = Record<'plain'|'rich'|'date'|'combo'|'dropdown'|'check'|'picture'|'buildingBlock'|'repeat',HTMLButtonElement>;

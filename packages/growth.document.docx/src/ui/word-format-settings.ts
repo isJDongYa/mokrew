@@ -1,3 +1,4 @@
+import type { WordTools } from './word-tools.js';
 import { isGenericOfficeFont, officeFontAvailable } from '@mokrew/document/ui/office-typography';
 import { glyphDefaults } from '@mokrew/document/drawing/glyph-defaults';
 import { wordLigatures } from '@mokrew/docx-shared/open-type';
@@ -5,7 +6,6 @@ import { wordTextIndent } from './word/render/word-paragraph-width.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { attachWordFontFields } from './word-font-fields.js';
 import { optionalField, itemAt, type Fields, numeric, object, records, stringValue, solidColor } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { type Field, type Page, type WordSettingsSwitch, changes, flag, openWordSettings, opt, unit, wordLauncher } from './word-settings.js';
 import { paintWordEmphasis, paintWordRunFonts, wordFontReplacement } from './word-typography.js';
@@ -216,20 +216,22 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
       }
       // The toolbar changes both script groups together. Here their controls are independent.
       if (!Object.keys(updates).length) return;
-      if(useDefault&&defaultStyle)return {kind:'word.updateStyle',styleId:defaultStyle.id,runFormat:updates};
+      if(useDefault&&defaultStyle)return {kind:'word.updateStyle' as const,styleId:stringValue(defaultStyle.id),runFormat:updates};
       lineChoice=(dirty.has('underlineStyle') || dirty.has('underlineColor')) && d.underlineStyle && d.underlineStyle!=='none'
         ? {underlineStyle:d.underlineStyle,underlineColor:dirty.has('underlineColor') ? ink.underlineColor??d.underlineColor : stringValue(read('underlineColor')) || undefined}
         : undefined;
       const keepSize=dirty.has('fontSize') && !dirty.has('complexScriptFontSize');
       const keepFace=dirty.has('face') && !dirty.has('complexFace');
-      const preserve=(run:Fields) => ({
-        ...updates,
-        ...(keepSize ? {complexScriptFontSize:run.complexScriptFontSize ?? run.fontSize} : {}),
-        ...(keepFace ? {complexBold:!!run.complexBold,complexItalic:!!run.complexItalic} : {}),
-      });
+      const preserve=(run:Fields) => {
+        const size=run.complexScriptFontSize ?? run.fontSize;
+        return { ...updates,
+          ...(keepSize && typeof size==='number' ? {complexScriptFontSize:size} : {}),
+          ...(keepFace ? {complexBold:!!run.complexBold,complexItalic:!!run.complexItalic} : {}),
+        };
+      };
       if (keepSize && !d.complexScriptFontSize || keepFace && !d.complexFace) {
         const commands=Array.from(selection.selectedRuns(),({paragraphId,startOffset,endOffset,format})=>
-          ({kind:'word.setRunFormat',paragraphId,startOffset,endOffset,format:preserve(format)}));
+          ({kind:'word.setRunFormat' as const,paragraphId,startOffset,endOffset,format:preserve(format)}));
         if (commands.length) return changes(commands);
       }
       return patch(preserve(format));
@@ -373,7 +375,7 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
 
 // Keep the fields and their event handlers owned by openWordSettings. The
 // paragraph page groups each number next to its unit, in reading order.
-function arrangeParagraphSettings(dialog:HTMLDialogElement,tools:OfficeTools) {
+function arrangeParagraphSettings(dialog:HTMLDialogElement,tools:WordTools) {
   const panel=dialog.querySelector<HTMLElement>('.word-settings-page');
   if(!panel)return;
   const field=(key:string)=>panel.querySelector<HTMLInputElement>('[name="'+key+'"]');
@@ -450,9 +452,9 @@ export function wordParagraphSettings(view:WordWorkbench, paragraphs:Fields[],
         patch[indent.points]=changes[side+'Indent'];
         patch[indent.chars]=changes[side+'Chars'];
       }
-      return {kind:'word.setParagraphFormat',paragraphId:block.id,paragraphFormat:patch};
+      return {kind:'word.setParagraphFormat' as const,paragraphId:stringValue(block.id),paragraphFormat:patch};
     });
-    return commands.length>1?{kind:'document.batch',commands}:commands[0];
+    return commands.length>1?{kind:'document.batch' as const,commands}:commands[0];
   };
   const first = paragraphs[0];
   const props = paragraphs.map(p=>object(p.paragraphFormat));

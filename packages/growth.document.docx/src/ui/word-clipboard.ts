@@ -1,3 +1,4 @@
+import type { WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
 import { finite, flag, isObject, list, optional, shape, text } from '@mokrew/contracts/response-checks';
 import { cloneWordElement } from './word-dom.js';
 import { newWordParagraphId } from './word-paragraphs.js';
@@ -67,14 +68,14 @@ export async function copyWordPicture(picture:Fields,asset:{mime:string;base64:s
 }
 
 export async function clipboardPictureData(image:Blob){
-  if(!qualifiedImages.has(image.type)||!image.size||image.size>10_000_000)throw new Error('Unsupported clipboard image');
+  if((image.type!=='image/jpeg' && image.type!=='image/png' && image.type!=='image/gif')||!image.size||image.size>10_000_000)throw new Error('Unsupported clipboard image');
   const base64=await new Promise<string>((resolve,reject)=>{
     const reader=new FileReader();
     reader.onload=()=>resolve(String(reader.result).split(',',2)[1]??'');
     reader.onerror=()=>reject(reader.error);
     reader.readAsDataURL(image);
   });
-  return {base64,mimeType:image.type};
+  return {base64,mimeType:image.type} as const;
 }
 
 export function setWordClipboardStyle(node: HTMLElement, styles: WordClipboardStyle[], id: string, appearance: Fields): void {
@@ -399,12 +400,12 @@ async function fragmentCommands(clipboard:OfficeClipboardData,mode:OfficePasteMo
 }
 
 export async function wordPasteCommands(clipboard: OfficeClipboardData, mode: OfficePasteMode, selection: SelectedWordRange,
-  styles: WordClipboardStyle[], hasSuffix=false, bookmarkNames?:string[], numberedTarget=false): Promise<Fields[]> {
+  styles: WordClipboardStyle[], hasSuffix=false, bookmarkNames?:string[], numberedTarget=false): Promise<WordDocumentEditCommand[]> {
   if(bookmarkNames){
     const batch=await fragmentCommands(clipboard,mode,selection,styles,hasSuffix,bookmarkNames,numberedTarget);
     if(batch)return batch;
   }
-  const commands: Fields[] = [];
+  const commands: WordDocumentEditCommand[] = [];
   let offset = selection.startOffset;
   let consumed = false;
   const lists:(ClipboardList|undefined)[]=[];
@@ -448,7 +449,7 @@ export async function wordPasteCommands(clipboard: OfficeClipboardData, mode: Of
   }
   if (mode === 'plain') return commands;
   for (const [index, image] of (clipboard.images ?? []).entries()) {
-    if (!qualifiedImages.has(image.type) || image.size <= 0 || image.size > 10_000_000) continue;
+    if ((image.type !== 'image/jpeg' && image.type !== 'image/png' && image.type !== 'image/gif') || image.size <= 0 || image.size > 10_000_000) continue;
     const picture = await createImageBitmap(image);
     const scale = Math.min(1, 420 / Math.max(picture.width, picture.height));
     const width = Math.max(1, Math.round(picture.width * scale)) * .75;

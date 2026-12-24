@@ -1,9 +1,12 @@
+import { type WordListRange } from './word-list-marker.js';
+import type { WordTools } from './word-tools.js';
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { wordValues } from './word-values.js';
 import { formatListCounter } from '@mokrew/docx-shared/list-numbering';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { numeric, itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { wordSymbolGlyph } from './word-typography.js';
-import type { OfficeTools, OfficeOption } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { openWordSettings, opt, unit, type Values, type Page, type Field } from './word-settings.js';
 
@@ -59,12 +62,12 @@ function preset(name:string,styles:OfficeOption[] = []) {
     return {format,pattern,start:1,restart:i,suffix:'tab',indent,hanging,font:format==='bullet'?(pattern==='•'?'Symbol':'Arial'):'',styleId};
   });
 }
-const automaticKey=(app:OfficeTools['app'])=>app.storage(':word:auto-numbering');
-const autoNumbering=(app:OfficeTools['app'])=>localStorage.getItem(automaticKey(app))!=='off';
+const automaticKey=(app:WordTools['app'])=>app.storage(':word:auto-numbering');
+const autoNumbering=(app:WordTools['app'])=>localStorage.getItem(automaticKey(app))!=='off';
 
 // Only the prefix and delimiter entered at a plain body caret are eligible.
 // Continue subsequent paragraphs with the normal numbering instance.
-export function wordAutomaticList(app:OfficeTools['app'],paragraphId:string,prefix:string):Fields|undefined {
+export function wordAutomaticList(app:WordTools['app'],paragraphId:string,prefix:string):WordCommand<'word.editList'>|undefined {
   const numeric=/^([1-9][0-9]{0,3})([.)])$/u.exec(prefix);
   const name=numeric?(numeric[2]===')'?'rightBracket':'decimal')
     :prefix==='一、'?'chineseNumber':prefix==='（一）'?'chineseBrackets':prefix==='①'?'circled':undefined;
@@ -92,8 +95,8 @@ function preview(node:HTMLElement,levels:ReturnType<typeof preset>,count:number,
 }
 type Levels = ReturnType<typeof preset>;
 type Recent = {title:Caption;levels:Levels};
-const recent = new WeakMap<OfficeTools['app'],Recent[]>();
-function remember(tools:OfficeTools,title:Caption,levels:Levels) {
+const recent = new WeakMap<WordTools['app'],Recent[]>();
+function remember(tools:WordTools,title:Caption,levels:Levels) {
   // Keep document-specific style references out of the next document.
   if (levels.some(level=>level.styleId)) return;
   const entries = recent.get(tools.app) ?? [];
@@ -110,7 +113,7 @@ function examples(node:HTMLElement,levels:Levels) {
 }
 // The document menu has one entry for both galleries. Its draft is local,
 // while the actual edit is the same range command as the ribbon.
-export function openWordListDialog(tools:OfficeTools, owner:HTMLElement, range:Fields, selected:Fields[],
+export function openWordListDialog(tools:WordTools, owner:HTMLElement, range:WordListRange, selected:Fields[],
   numbered:boolean, canContinue:boolean, restore?:()=>void) {
   const title:Caption=['项目符号和编号','Bullets and numbering'];
   const choices=opt(['bullet','项目符号','Bullets'],['decimal','编号','Numbers'],['multi','多级编号','Multilevel list']);
@@ -123,7 +126,7 @@ export function openWordListDialog(tools:OfficeTools, owner:HTMLElement, range:F
     {key:'list',title:['类型','Type'],options:choices,value:initial},
     {...unit('start',['起始编号','Start numbering at'],1,0,2147483647),step:1,visible:hasStart},
   ]}],d=>{
-    const base={kind:'word.editList',...range};
+    const base={kind:'word.editList' as const,...range};
     const start=Number(d.start);
     if(hasStart(d)&&(!Number.isSafeInteger(start)||start<0||start>2147483647||!d.start?.trim()))
       throw new Error(tools.label(['请输入 0 到 2147483647 之间的整数','Enter an integer from 0 to 2147483647']));
@@ -148,9 +151,9 @@ export function openWordListDialog(tools:OfficeTools, owner:HTMLElement, range:F
   },restore);
 }
 
-export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOption[],enabled:boolean,kind:'multi'|'bullet'|'number'='multi',
+export function wordListGallery(tools:WordTools,range:WordListRange,styles:OfficeOption[],enabled:boolean,kind:'multi'|'bullet'|'number'='multi',
   selected:Fields[] = [], instances:Fields[] = []) {
-  const command=(levels:ReturnType<typeof preset>,scope:string)=>({kind:'word.editList',action:'set',...range,levels,scope,
+  const command=(levels:ReturnType<typeof preset>,scope:NonNullable<WordCommand<'word.editList'>['scope']>):WordCommand<'word.editList'>=>({kind:'word.editList' as const,action:'set' as const,...range,levels,scope,
     listType:levels[0]?.format==='bullet'?'bullet':'number'});
   const customTitle:Caption = kind==='bullet'?['自定义项目符号','Customize bullets']:
     kind==='number'?['自定义编号','Customize numbering']:['自定义多级编号','Customize multilevel list'];
@@ -214,7 +217,7 @@ export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOpti
         [...level.pattern.matchAll(/%([1-9])/gu)].some(match=>Number(match[1])>i+1));
       if (invalid>=0) throw new Error(tools.label(['第 '+(invalid+1)+' 级请核对编号引用和对齐位置，对齐位置不能超过文本缩进。',
         'Check level '+(invalid+1)+' for later-level references or alignment beyond the text indent.']));
-      return command(definitions,v.scope ?? 'selected');
+      return command(definitions,v.scope==='entire'||v.scope==='following'?v.scope:'selected');
     },
       (frame,v)=>{frame.classList.add('word-numbering-sample');preview(frame,read(v),9)},undefined,
       v=>{ if(kind!=='multi') remember(tools,customTitle,read(v)) });
@@ -295,7 +298,7 @@ export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOpti
     }
     const remove = button(tools.label(kind==='multi'?['取消列表','Remove list']:['无','None']),()=>{
       tools.app.popups.close();
-      tools.app.act(()=>tools.dispatch({kind:'word.editList',action:'set',...range,listType:'none'}));
+      tools.app.act(()=>tools.dispatch({kind:'word.editList',action:'set' as const,...range,listType:'none'}));
     });
     if (kind!=='multi') {
       menu.dataset.wordListKind=kind;
@@ -350,7 +353,7 @@ export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOpti
         tools.app.popups.menu(change,levels.map(level=>({
           label:tools.label(['第 '+(Number(level.index)+1)+' 级','Level '+(Number(level.index)+1)]),
           checked:same && current?.numberingLevel===level.index,
-          run:()=>tools.app.act(()=>tools.dispatch({kind:'word.editList',...range,action:'level',targetLevel:level.index})),
+          run:()=>tools.app.act(()=>tools.dispatch({kind:'word.editList',...range,action:'level',targetLevel:numeric(level.index)})),
         })),{nested:true});
       });
       change.classList.add('word-list-level');

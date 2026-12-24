@@ -1,6 +1,6 @@
+import type { WordRibbonCommand, WordTools } from './word-tools.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { type Fields, records, stringValue, numeric } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { wordStyleControls, type WordStyleSource } from './word-style-controls.js';
 import { wordStyleShortcuts } from './word-paragraph-layout.js';
 
@@ -9,14 +9,14 @@ type State = {
   apply?:(id:string)=>void;
   hold?:()=> (()=>void) | undefined;
   preview?:(format?:Fields,paragraph?:boolean)=>void;
-  clear?:Fields;
+  clear?:WordRibbonCommand;
   source?:WordStyleSource;
   canEdit:boolean;
 };
 
 // Each document owns a pane. Keep the keyboard focus, filter and list position
 // across ribbon rebuilds, but bind every click to the latest selection.
-export function wordStylePane(tools:OfficeTools, workspace:HTMLElement, key:string) {
+export function wordStylePane(tools:WordTools, workspace:HTMLElement, key:string) {
   const pane=element('aside','word-style-pane');
   const caption=tools.label(['样式','Styles']);
   pane.setAttribute('aria-label',caption);

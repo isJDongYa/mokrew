@@ -1,8 +1,9 @@
+import type { WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
 import type { WordWorkbench, WordSelection } from './word-workbench.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { optionalField, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { changes } from './word-settings.js';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 
@@ -24,7 +25,7 @@ export function relativeFileLink(source: string, target: string): string | undef
 
 // Split at the two text boundaries only. Linking a selection keeps the original
 // run properties, including style references and the separate script fonts.
-function linkedRuns(runs: Fields[], from: number, to: number, value: string, href: string, tip: string, history?:boolean): Fields[] {
+function linkedRuns(runs: Fields[], from: number, to: number, value: string, href: string, tip: string, history?:boolean) {
   const original = runs.map(r => stringValue(r.text)).join('');
   const slice = (start: number, end: number) => {
     let at = 0;
@@ -37,13 +38,13 @@ function linkedRuns(runs: Fields[], from: number, to: number, value: string, hre
   };
   const selected = slice(from, to);
   const base = selected[0] ?? slice(Math.max(0,from-1), from || 1)[0] ?? {};
-  const middle:Fields[] = value === original.slice(from,to) ? selected : [{ ...base, text: value }];
+  const middle:(Fields & {text:string})[] = value === original.slice(from,to) ? selected : [{ ...base, text: value }];
   return [...slice(0,from), ...middle.map(({text,href:_href,linkTip:_tip,linkHistory:_history,...style}) => ({
     ...style, text, ...(href?{href}:{}), ...(tip && href ? {linkTip:tip} : {}), ...(href && history!==undefined ? {linkHistory:history} : {}),
   })), ...slice(to,original.length)];
 }
 
-export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Fields,
+export function openWordLink(tools: WordTools, owner: HTMLElement, word: Fields,
   target: Target, release?: (()=>void)&{ isCurrent?:()=>boolean; selectLink?:(id:string,start:number,end:number)=>void },
   location?:{path?:string;workspace?:string}): void {
   const {paragraph,picture} = target;
@@ -180,16 +181,16 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
     event.preventDefault();
     if (ok.disabled||sending) return;
     let href=address();
-    const commands:Fields[]=[];
+    const commands: WordDocumentEditCommand[]=[];
     const entry=destination();
     if (mode===1 && entry) {
       if (entry.href) href=entry.href;
       else if (entry.paragraph) {
-        const id=entry.paragraph.id;
+        const id=stringValue(entry.paragraph.id);
         const previous=records(word.bookmarks).find(b=>b.startParagraphId===id && b.startOffset===0 && stringValue(b.name).startsWith('_Ref'));
         const mark=stringValue(previous?.name)||'_Ref'+crypto.randomUUID().replaceAll('-','');
         href='#'+mark;
-        if (!previous) commands.push({kind:'word.insertBookmark',name:mark,startParagraphId:id,endParagraphId:id,
+        if (!previous) commands.push({kind:'word.insertBookmark' as const,name:mark,startParagraphId:id,endParagraphId:id,
           startOffset:0,endOffset:stringValue(entry.paragraph.text).length});
       }
     } else if (mode===0 && !(location?.path && /^\.\.?\//u.test(href)) && (!URL.canParse(href) || !/^https?:\/\//iu.test(href))) {
@@ -199,7 +200,7 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
     }
     commit(href,false,commands);
   };
-  function commit(href:string,unlink:boolean,commands:Fields[]=[]) {
+  function commit(href:string,unlink:boolean,commands: WordDocumentEditCommand[]=[]) {
     if(sending)return;
     if(release?.isCurrent && !release.isCurrent()){
       error.textContent=label(['原文已更改，请重新选择链接文字。','The document changed. Select the link text again.']);
@@ -207,9 +208,9 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
     }
     const value=unlink?selected:name.value;
     const history=remember.checked || editing?.history!==undefined ? remember.checked : undefined;
-    if(picture) commands.push({kind:'word.setImageProperties',drawingId:picture.drawingId,
-      pictureLink:{href:unlink?null:href,expectedHref:editing?.href,tip:tip.value.trim(),history}});
-    else commands.unshift({kind:'word.setParagraph',paragraphId:paragraph.id,
+    if(picture) commands.push({kind:'word.setImageProperties' as const,drawingId:stringValue(picture.drawingId),
+      pictureLink:{href:unlink?null:href,...optionalField('expectedHref',editing?.href),tip:tip.value.trim(),...optionalField('history',history)}});
+    else commands.unshift({kind:'word.setParagraph' as const,paragraphId:stringValue(paragraph.id),
       runs:linkedRuns(records(paragraph.runs),start,end,value,href,tip.value.trim(),history)});
     sending=ok.disabled=cancel.disabled=remove.disabled=true;
     tools.dispatch(changes(commands)).then(()=>{

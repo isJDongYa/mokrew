@@ -1,10 +1,10 @@
+import type { WordTools } from './word-tools.js';
 import { readCompression, readPath, readPaths, readTextLines, readWordAsset } from './word-action-results.js';
 import { optionalField, itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { blobBase64, decodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { downloadFile } from '@mokrew/workbench/ui/download';
 import { openOfficeCapture, type CaptureShape } from '@mokrew/document/ui/office-capture';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { WordEditingContext, createWordEditing } from './word-editing.js';
 import type { WordWorkbench } from './word-workbench.js';
 import { wordPictureBatch, type WordPictureTask } from './word-picture-batch.js';
@@ -12,7 +12,7 @@ import { pickTransparentColor } from './word-picture-retouch.js';
 import { newWordParagraphId, wordParagraphSelection } from './word-paragraphs.js';
 import { wordImageText, type ImageTextMode } from './word-image-text.js';
 
-export function wordMediaActions(context: WordEditingContext, tools: OfficeTools, editing: ReturnType<typeof createWordEditing>,
+export function wordMediaActions(context: WordEditingContext, tools: WordTools, editing: ReturnType<typeof createWordEditing>,
   wordFileReturn: () => () => void, syncRibbon: () => void): Pick<WordWorkbench, 'wordImageText' | 'wordCapture' | 'readWordVector'
     | 'transparentWordPicture' | 'wordPictureImage' | 'processWordPictures' | 'compressWordCopy'> {
   const {app, scope, tab, currentWordRange, wordTarget, wordEditable, documentRoot} = context;
@@ -155,7 +155,7 @@ export function wordMediaActions(context: WordEditingContext, tools: OfficeTools
       let previous=anchor;
       const commands=value.split('\n').map(line=>{
         const paragraphId=newWordParagraphId();
-        const command={kind:'word.insertParagraph',afterParagraphId:previous,paragraphId,text:line};
+        const command={kind:'word.insertParagraph' as const,afterParagraphId:previous,paragraphId,text:line};
         previous=paragraphId;
         return command;
       });

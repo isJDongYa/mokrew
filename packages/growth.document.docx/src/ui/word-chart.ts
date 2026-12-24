@@ -112,7 +112,7 @@ export function insertWordChartTool(view: WordWorkbench, disabled: boolean, afte
       type: 'textarea', value: tools.label(['分类 A\t12\n分类 B\t18\n分类 C\t15', 'Category A\t12\nCategory B\t18\nCategory C\t15']) },
   ], disabled ? undefined : values => {
     const series = chartSeries(values);
-    if (!series) throw new Error(tools.label(invalidData));
+    if (!series || (values.type!=='bar'&&values.type!=='line'&&values.type!=='pie')) throw new Error(tools.label(invalidData));
     return { kind: 'word.insertChart', title: values.title ?? '', chartType: values.type,
       ...(afterParagraphId ? { afterParagraphId } : {}), series: [series] };
   }, 'position', (form, read): undefined => {
@@ -127,7 +127,7 @@ export function wordChartRibbon(view: WordWorkbench, drawing: Fields, readOnly: 
   const tools = view.tools;
   const chart = object(drawing.chart);
   const drawingId = stringValue(drawing.drawingId);
-  const update = (changes: Fields) => ({ kind: 'word.updateChart', drawingId, ...changes });
+  const update = (changes: Fields) => ({ kind: 'word.updateChart' as const, drawingId, ...changes });
   const plots = records(chart.plots);
   const primary = plots[0];
   const grouping = stringValue(primary?.grouping);

@@ -1,7 +1,7 @@
+import type { WordTools } from './word-tools.js';
 import { coverDesigns } from '@mokrew/docx-shared/cover-pages';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { type Fields, numeric, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 function preview(design:(typeof coverDesigns)[number]){
   const page=element('span','word-cover-preview');
@@ -21,7 +21,7 @@ function preview(design:(typeof coverDesigns)[number]){
   return page;
 }
 
-export function wordCoverGallery(tools:OfficeTools, covers:Fields[], hasCover:boolean, reason:string) {
+export function wordCoverGallery(tools:WordTools, covers:Fields[], hasCover:boolean, reason:string) {
   const gallery=tools.action(['封面选项','Cover options'],'chevron-down',anchor=>{
     const panel=element('div','menu word-style-gallery word-cover-gallery');
     panel.style.inlineSize='min(330px,86vw)';

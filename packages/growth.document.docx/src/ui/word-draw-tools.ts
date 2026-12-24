@@ -1,17 +1,17 @@
+import type { WordTools } from './word-tools.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type Point = { x: number; y: number; pressure?: number };
 type Stroke = { points: Point[]; path: SVGPathElement; color:string; width:number };
 const svg = 'http://www.w3.org/2000/svg';
 const paper = { width: 480, height: 220 };
 
-export function wordDrawTool(tools: OfficeTools, afterParagraphId: string, editable: boolean): HTMLElement {
+export function wordDrawTool(tools: WordTools, afterParagraphId: string, editable: boolean): HTMLElement {
   return tools.action(['插入墨迹', 'Insert ink'], 'pencil', () => draw(tools, afterParagraphId), { disabled: !editable });
 }
 
-function draw(tools: OfficeTools, afterParagraphId: string): void {
+function draw(tools: WordTools, afterParagraphId: string): void {
   const label = (chinese: string, english: string) => tools.label([chinese, english]);
   const title = label('插入墨迹', 'Insert ink');
   const panel = element('dialog', 'word-ink-pad');
@@ -58,7 +58,7 @@ function draw(tools: OfficeTools, afterParagraphId: string): void {
     }
     const size = strokes.reduce((n,stroke)=>Math.max(n,stroke.width),0);
     const inset = Math.max(4, size * 2);
-    const brush = (stroke:Stroke) => ({color:stroke.color,width:stroke.width,height:stroke.width,tip:'ellipse'});
+    const brush = (stroke:Stroke) => ({color:stroke.color,width:stroke.width,height:stroke.width,tip:'ellipse' as const});
     const traces = strokes.map(stroke => ({brush:brush(stroke),
       points: stroke.points.map(point => ({ ...point, x: point.x - left, y: point.y - top })) }));
     panel.close();
@@ -187,13 +187,13 @@ export function bindWordPen(root:HTMLElement,ribbon:HTMLElement,signal:AbortSign
     if(points.length<2||!editable())return;
     const xs=points.map(p=>p.x),ys=points.map(p=>p.y);
     const x=Math.min(...xs),y=Math.min(...ys),inset=Math.max(4,size*2);
-    submit({kind:'word.insertInk',afterParagraphId:paragraph,placement:'floating',
+    submit({kind:'word.insertInk' as const,afterParagraphId:paragraph,placement:'floating',
       horizontalOffset:Math.max(0,x-inset),verticalOffset:Math.max(0,y-inset),
       width:Math.max(...xs)-x+2*inset,height:Math.max(...ys)-y+2*inset,
       brush:{color,width:size,height:size,tip:'ellipse'},traces:[{points:points.map(p=>({x:p.x-x,y:p.y-y}))}]});
   },{capture:true,signal});
   for(const name of ['pointercancel','lostpointercapture'])root.addEventListener(name,discard,{signal});
-  return {stop:()=>toggle(false),controls(tools:OfficeTools,locked:boolean){
+  return {stop:()=>toggle(false),controls(tools:WordTools,locked:boolean){
     const pen=tools.action(['画笔','Pen'],'pencil',()=>toggle(!active),{disabled:locked,pressed:active});
     pen.dataset.wordPenSwitch='';
     const tint=element('input');tint.type='color';tint.value=color;tint.disabled=locked;

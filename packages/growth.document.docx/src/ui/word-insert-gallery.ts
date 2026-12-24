@@ -1,6 +1,6 @@
+import type { WordTools } from './word-tools.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 // One roving Tab stop for a full row of categories. Keep focus with the
 // chosen category when its result grid and secondary filters are replaced.
@@ -35,7 +35,7 @@ export function galleryTabs(label:string, titles:string[], select:(index:number)
   return {row,mark};
 }
 
-export function insertGallery(tools:OfficeTools,anchor:HTMLElement,kind:'icons'|'boxes',caption:Caption,searchLabel:Caption){
+export function insertGallery(tools:WordTools,anchor:HTMLElement,kind:'icons'|'boxes',caption:Caption,searchLabel:Caption){
   const panel=element('div','menu word-insert-gallery');
   panel.dataset.wordGallery=kind;
   panel.setAttribute('role','dialog');

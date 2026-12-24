@@ -1,7 +1,8 @@
+import type { WordTools } from './word-tools.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { object, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeField, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeField } from '@mokrew/document/ui/office-ribbon';
 
 const colorRoles: readonly (readonly [string, Caption])[] = [
   ['dk1',['深色 1','Dark 1']], ['lt1',['浅色 1','Light 1']], ['dk2',['深色 2','Dark 2']], ['lt2',['浅色 2','Light 2']],
@@ -16,7 +17,7 @@ const fontRoles = [
 ] as const;
 const schemes = ['major','minor'] as const;
 
-export function wordThemeTools(tools: OfficeTools, source: Fields, editable: boolean): HTMLElement[] {
+export function wordThemeTools(tools: WordTools, source: Fields, editable: boolean): HTMLElement[] {
   const model = object(source.themePalette);
   const palette = object(model.palette);
   const colorName = stringValue(model.colorName) || 'mokrew';
@@ -47,7 +48,7 @@ export function wordThemeTools(tools: OfficeTools, source: Fields, editable: boo
         ...Object.fromEntries(preset.accents.map((color,i)=>['accent'+(i+1),color]))};
       const effect=schemesByEffect[preset.effects];
       const command={
-        kind:'word.setDocumentTheme',
+        kind:'word.setDocumentTheme' as const,
         ...(changeColor?{colorName:preset.name[1],colors}:{}),
         ...(changeFont?{fontName:preset.name[1],fonts:{major:{latin:preset.heading,ea:preset.east},minor:{latin:preset.body,ea:preset.east}}}:{}),
         ...(changeEffects?{effects:preset.effects}:{}),
@@ -156,7 +157,7 @@ export function wordThemeTools(tools: OfficeTools, source: Fields, editable: boo
       kind:'word.setDocumentTheme',
       ...(values.scheme !== colorName ? {colorName:values.scheme} : {}),
       colors:Object.fromEntries(colors.filter(color => values[color.id]?.toUpperCase() !== color.value.toUpperCase())
-        .map(({id})=>[id,values[id]])),
+        .flatMap(({id})=>typeof values[id]==='string'?[[id,values[id]]]:[])),
     }) : undefined),
     tools.form(['主题字体','Theme fonts'],'type',[
       {id:'scheme',label:['字体方案名称','Font scheme name'],value:fontName},

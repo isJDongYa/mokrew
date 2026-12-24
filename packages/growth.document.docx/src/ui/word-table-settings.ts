@@ -1,3 +1,5 @@
+import type { WordDocumentEditCommand, WordCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
 import { newWordParagraphId } from './word-paragraphs.js';
 import { openWordSurfaceBorders } from './word-borders.js';
 import { wordTableSubmenu } from './word-table-menu.js';
@@ -11,7 +13,7 @@ import { element } from '@mokrew/workbench/ui/elements';
 import { wordTableMergeTarget } from './word-table-tools.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { optionalField, itemAt, isList, type Fields, object, records, numeric, stringValue } from '@mokrew/contracts/field-values';
-import type { OfficeTools, OfficeTab } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import type { WordSelection } from './word-workbench.js';
 import { cm, pts, wordCentimeters, openWordSettings, changes, unit, flag, opt, type Field } from './word-settings.js';
 
@@ -19,31 +21,31 @@ const title:Caption = ['表格属性','Table properties'];
 const sides = [['top',['上边距（厘米）','Top (cm)']],['bottom',['下边距（厘米）','Bottom (cm)']],
   ['left',['左边距（厘米）','Left (cm)']],['right',['右边距（厘米）','Right (cm)']]] as const;
 function cellMetrics(table:Fields,row:Fields,cell:Fields,metrics:WordSelection['tableMetrics']) {
-  const tableId = table.id, rowId = row.id, cellId = cell.id;
+  const tableId = stringValue(table.id), rowId = stringValue(row.id), cellId = stringValue(cell.id);
   const height = numeric(row.height) || metrics?.autoHeights?.[stringValue(rowId)] || metrics?.rows.find(r=>r.rowId===rowId)?.height || 0;
   const columns = metrics?.columns ?? (isList(table.columnWidths) ? table.columnWidths.map(numeric) : []);
   const column = numeric(cell.gridColumnIndex);
   const width = columns[column] ?? 0;
-  const setRow = (properties:Fields) => ({kind:'word.setTableRowProperties',tableId,rowId,properties});
-  const setCell = (properties:Fields) => ({kind:'word.setTableCellProperties',tableId,cellId,properties});
-  const setTable = (properties:Fields) => ({kind:'word.setTableProperties',tableId,properties});
-  const resize = (value:number) => ({kind:'word.resizeTableColumn',tableId,column,measuredColumns:columns,delta:value-width,growTable:true});
+  const setRow = (properties:Fields) => ({kind:'word.setTableRowProperties' as const,tableId,rowId,properties});
+  const setCell = (properties:Fields) => ({kind:'word.setTableCellProperties' as const,tableId,cellId,properties});
+  const setTable = (properties:Fields) => ({kind:'word.setTableProperties' as const,tableId,properties});
+  const resize = (value:number) => ({kind:'word.resizeTableColumn' as const,tableId,column,measuredColumns:columns,delta:value-width,growTable:true});
   return {table,row,cell,height,width,column,columns,setRow,setCell,setTable,resize};
 }
 // Each column edit sees the grid produced by the preceding edit. No neighboring
 // column is used to absorb the difference when setting an explicit width.
 function columnChanges(table:Fields, columns:number[], values:Map<number,number>) {
   const grid = columns.slice();
-  const result:Fields[] = [];
+  const result:WordCommand<'word.resizeTableColumn'>[] = [];
   for (const [column, value] of values) {
     const delta = value - itemAt(grid, column);
     if (Math.abs(delta)<.025) continue;
-    result.push({kind:'word.resizeTableColumn',tableId:table.id,column,measuredColumns:grid.slice(),delta,growTable:true});
+    result.push({kind:'word.resizeTableColumn' as const,tableId:stringValue(table.id),column,measuredColumns:grid.slice(),delta,growTable:true});
     grid[column] = value;
   }
   return result;
 }
-export function tableSizeControls(tools:OfficeTools, target:WordSelection, enabled:boolean, cells:Fields[]) {
+export function tableSizeControls(tools:WordTools, target:WordSelection, enabled:boolean, cells:Fields[]) {
   if (!target.table || !target.row || !target.cell) return;
   const {table,columns} = cellMetrics(target.table,target.row,target.cell,target.tableMetrics);
   const ids = new Set(cells.map(c=>c.id));
@@ -53,7 +55,7 @@ export function tableSizeControls(tools:OfficeTools, target:WordSelection, enabl
   const heights = new Map(target.tableMetrics?.rows.map(r=>[r.rowId,target.tableMetrics?.autoHeights?.[r.rowId]??r.height]));
   const sizes=wordCentimeters(tools,[
     {name:['行高（厘米）','Row height (cm)'],...optionalField('value', uniform(rows.map(row=>numeric(row.height)||heights.get(stringValue(row.id))||0))),
-      update:next=>changes(rows.map(row=>({kind:'word.setTableRowProperties',tableId:table.id,rowId:row.id,
+      update:next=>changes(rows.map(row=>({kind:'word.setTableRowProperties' as const,tableId:stringValue(table.id),rowId:stringValue(row.id),
         properties:{height:next,heightRule:row.heightRule === 'exact'?'exact':'at-least'}})))},
     {name:['列宽（厘米）','Column width (cm)'],...optionalField('value', uniform(indices.map(i=>columns[i]||0))),
       disabled:indices.some(i=>!columns[i]) || cells.some(c=>numeric(c.colSpan)>1),
@@ -62,7 +64,7 @@ export function tableSizeControls(tools:OfficeTools, target:WordSelection, enabl
   for (const input of sizes.querySelectorAll('input')) input.min='.01';
   return sizes;
 }
-export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HTMLElement,restore?:()=>void) {
+export function tableProperties(tools:WordTools,target:WordSelection,anchor:HTMLElement,restore?:()=>void) {
   if (!target.table || !target.cell || !target.row) return;
   const {table,row,cell,columns,column,setTable,setCell} = cellMetrics(target.table,target.row,target.cell,target.tableMetrics);
   const columnKey = (index:number)=>index===column?'column':'column'+index;
@@ -190,7 +192,7 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
       {key:'caption',title:['标题','Title'],value:table.caption},{key:'description',title:['说明','Description'],value:table.description},
     ]},
   ],(d,dirty)=>{
-    const t:Fields={...surface},c:Fields={},commands:Fields[]=[];
+    const t:Fields={...surface},c:Fields={},commands:WordDocumentEditCommand[]=[];
     for (const key of ['alignment','layout','caption','description']) if (dirty.has(key)) t[key] = d[key]?.trim() || null;
     if(dirty.has('indent'))t.indent=pts(Number(d.indent));
     if(dirty.has('allowSpacing')||dirty.has('cellSpacing'))t.cellSpacing=d.allowSpacing==='true'?pts(Number(d.cellSpacing)):0;
@@ -204,7 +206,7 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
       t.width = d.widthType==='auto'?{type:'auto'}:d.widthType==='percent'?{type:'percent',value:Number(d.tableWidth)}:
         {type:'points',value:pts(Number(d.tableWidth))};
     }
-    const rowCommands:Fields[]=[];
+    const rowCommands:WordCommand<'word.setTableRowProperties'>[]=[];
     for (const at of visited) {
       const key = (name:string)=>rowKey(at,name);
       const r:Fields = {};
@@ -219,7 +221,7 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
         }
         r.repeatHeader = header(d,at);
       }
-      if (Object.keys(r).length) rowCommands.push({kind:'word.setTableRowProperties',tableId:table.id,rowId:itemAt(rows, at).id,properties:r});
+      if (Object.keys(r).length) rowCommands.push({kind:'word.setTableRowProperties' as const,tableId:stringValue(table.id),rowId:stringValue(itemAt(rows, at).id),properties:r});
     }
     if (dirty.has('cellWidth')) c.width={type:'points',value:pts(Number(d.cellWidth))};
     if (dirty.has('verticalAlign')) c.verticalAlign=d.verticalAlign;
@@ -228,9 +230,9 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
     if (dirty.has('inherit')||sides.some(([s])=>dirty.has(s))) c.margins = d.inherit==='true'?null:
       Object.fromEntries(sides.map(([key])=>[key,dirty.has(key)?pts(Number(d[key])):numeric(margins[key])]));
     if (dirty.has('floating') || floating.some(field=>dirty.has(field.key))) {
-      commands.push({kind:'word.positionTable',tableId:table.id,position:d.floating!=='true'?null:{
-        horizontal:d.xBase,vertical:d.yBase,x:pts(Number(d.x)),y:pts(Number(d.y)),
-        ...Object.fromEntries(sides.map(([key])=>[key,pts(Number(d['gap'+key]))])),
+      commands.push({kind:'word.positionTable' as const,tableId:stringValue(table.id),position:d.floating!=='true'?null:{
+        horizontal:stringValue(d.xBase),vertical:stringValue(d.yBase),x:pts(Number(d.x)),y:pts(Number(d.y)),
+        left:pts(Number(d.gapleft)),right:pts(Number(d.gapright)),top:pts(Number(d.gaptop)),bottom:pts(Number(d.gapbottom)),
       }});
     }
     if (Object.keys(t).length) commands.push(setTable(t));
@@ -321,7 +323,7 @@ function quickRange(target:WordSelection,word:Fields) {
   return undefined;
 }
 
-export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fields,readOnly:boolean) {
+export function tableFormulaGroup(tools:WordTools,target:WordSelection,word:Fields,readOnly:boolean) {
   const multiple=target.cellRange && target.cellRange.startCellId!==target.cellRange.endCellId;
   const selection=multiple ? quickRange(target,word) : undefined;
   const paragraphId = multiple ? selection?.paragraphId??'' : stringValue(target.paragraph?.id);
@@ -333,8 +335,8 @@ export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fi
   const compute = (instruction:string) => {
     const result = wordTableFormula(tables,paragraphId,instruction);
     if (result===undefined) throw new Error(tools.label(['请检查函数、单元格引用、计算方向及数值。','Check the function, cell references, direction and numeric values.']));
-    return existing ? {kind:'word.updateField',fieldId:existing.id,instruction,result}
-      : {kind:'word.insertField',paragraphId,offset:multiple?0:target.end??0,representation:'simple',instruction,result};
+    return existing ? {kind:'word.updateField' as const,fieldId:stringValue(existing.id),instruction,result}
+      : {kind:'word.insertField' as const,paragraphId,offset:multiple?0:target.end??0,representation:'simple' as const,instruction,result};
   };
   const ops = ['SUM','AVERAGE','MAX','MIN','COUNT','SUM'];
   const names = ['求和','平均值','最大值','最小值','计数','人民币大写'];
@@ -396,7 +398,7 @@ export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fi
   }):[]));
 }
 
-export function wordTableStyleTab(tools:OfficeTools, target:WordSelection, word:Fields, readOnly:boolean, tab:OfficeTab, pen?:WordTablePen):OfficeTab {
+export function wordTableStyleTab(tools:WordTools, target:WordSelection, word:Fields, readOnly:boolean, tab:OfficeTab, pen?:WordTablePen):OfficeTab {
   const table = target.table;
   if (!table) return tab;
   const selected = target.cell;
@@ -404,7 +406,7 @@ export function wordTableStyleTab(tools:OfficeTools, target:WordSelection, word:
     const borders = {...object(selected?.borders)};
     delete borders.diagonalDown; delete borders.diagonalUp;
     if (name !== 'none') borders[name]={style:'single',size:.5,color:'#555555'};
-    return selected && !readOnly ? {kind:'word.setTableCellProperties',tableId:table.id,cellId:selected.id,properties:{borders}}:undefined;
+    return selected && !readOnly ? {kind:'word.setTableCellProperties' as const,tableId:stringValue(table.id),cellId:stringValue(selected.id),properties:{borders}}:undefined;
   };
   const blocks = records(selected?.blocks);
   const labels = tools.action(['编辑斜线表头','Edit diagonal header'],'pencil',anchor=>{
@@ -425,18 +427,18 @@ export function wordTableStyleTab(tools:OfficeTools, target:WordSelection, word:
       const down = d.direction === 'diagonalDown';
       const border = diagonal(d.direction ?? "diagonalDown");
       if (!border || d.top === undefined || d.bottom === undefined) return;
-      const commands:Fields[] = [border];
+      const commands:WordDocumentEditCommand[] = [border];
       if (dirty.has('height')) commands.push(setRow({height:pts(Number(d.height)),heightRule:'at-least'}));
       if (dirty.has('width')) commands.push(resize(pts(Number(d.width))));
-      const first = itemAt(blocks, 0).id;
-      function label(paragraphId:unknown, before:string, after:string, right:boolean) {
-        if (before !== after) commands.push({kind:'word.editTextSelection',paragraphId,startOffset:0,endOffset:before.length,text:after});
-        commands.push({kind:'word.setParagraphFormat',paragraphId,paragraphFormat:{alignment:right?'right':'left'}});
+      const first = stringValue(itemAt(blocks, 0).id);
+      function label(paragraphId:string, before:string, after:string, right:boolean) {
+        if (before !== after) commands.push({kind:'word.editTextSelection' as const,paragraphId,startOffset:0,endOffset:before.length,text:after});
+        commands.push({kind:'word.setParagraphFormat' as const,paragraphId,paragraphFormat:{alignment:right?'right':'left'}});
       }
       label(first,top,d.top,down);
       if (blocks[1] || d.bottom) {
-        const second = blocks[1]?.id ?? newWordParagraphId();
-        if (!blocks[1]) commands.push({kind:'word.splitAtSelection',paragraphId:first,startOffset:d.top.length,endOffset:d.top.length,newParagraphId:second});
+        const second = stringValue(blocks[1]?.id) || newWordParagraphId();
+        if (!blocks[1]) commands.push({kind:'word.splitAtSelection' as const,paragraphId:first,startOffset:d.top.length,endOffset:d.top.length,newParagraphId:second});
         label(second,bottom,d.bottom,!down);
       }
       return changes(commands);

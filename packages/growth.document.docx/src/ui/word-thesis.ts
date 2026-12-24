@@ -1,7 +1,8 @@
+import type { WordTools } from './word-tools.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { optionalField, isList, type Fields, object, records, stringValue } from '@mokrew/contracts/field-values';
-import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { cm, openWordSettings, opt, type Values } from './word-settings.js';
 import { wordStyleTemplates } from './word-style-controls.js';
 
@@ -13,7 +14,7 @@ const create=(d:Values)=>d.action==='register';
 const remove=(d:Values)=>d.action==='remove';
 
 // Store references to existing local style sets. No document text or source path belongs in the catalog.
-export function openWordThesis(tools:OfficeTools,anchor:HTMLElement,word:Fields,hold?:()=> (()=>void)|undefined) {
+export function openWordThesis(tools:WordTools,anchor:HTMLElement,word:Fields,hold?:()=> (()=>void)|undefined) {
   const label=(name:Caption)=>tools.label(name);
   const {storage,entries,command,sample}=wordStyleTemplates(tools,word);
   const templates=entries();
@@ -88,7 +89,7 @@ export function openWordThesis(tools:OfficeTools,anchor:HTMLElement,word:Fields,
   dialog.classList.add('word-thesis');
 }
 
-function thesisPreview(tools:OfficeTools,word:Fields,sample:ReturnType<typeof wordStyleTemplates>['sample']) {
+function thesisPreview(tools:WordTools,word:Fields,sample:ReturnType<typeof wordStyleTemplates>['sample']) {
   const label=(name:Caption)=>tools.label(name);
   const body=records(word.blocks);
   const first=records(word.sections)[0],layout=object(first?.pageLayout);

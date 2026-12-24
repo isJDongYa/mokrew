@@ -1,5 +1,6 @@
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { WordTools } from './word-tools.js';
+import type { WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
+import { object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { WordHistorySelection } from './word-paper-input.js';
@@ -12,12 +13,12 @@ import { wordTableSelectionToolbar } from './word-table-tools.js';
 export type TableNavigationHost = Pick<TargetHost, 'documentRoot' | 'model' | 'wordTarget' | 'wordEditable' | 'surface'> & {
   app: Workbench;
   local(caption: Caption): string;
-  tools: OfficeTools;
+  tools: WordTools;
   pen: WordTablePen;
   readonly borderPreview: WordPreviewTableBorder;
   revealPage(page: number): void;
   place(range: WordHistorySelection, reveal: boolean): boolean | undefined;
-  command(plan: Fields): void;
+  command(plan: { command: WordDocumentEditCommand; editInsertedTableRow?: boolean }): void;
   formatBar: (() => void) | undefined;
 };
 

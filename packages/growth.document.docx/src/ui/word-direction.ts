@@ -1,8 +1,9 @@
+import type { WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
 import { wordMenuBranch } from './word-native-menu.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
-import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { openWordSettings } from './word-settings.js';
 import { docxVerticalParagraph } from '@mokrew/docx-shared/reflow';
 import { paintWordEastAsianLayout } from './word/render/word-typography-layout.js';
@@ -23,8 +24,8 @@ export const pageDirections: readonly OfficeOption[] = [
 ];
 export const directionTitle:Caption = ['文字方向选项','Text direction options'];
 
-export function wordDirectionDialog(tools:OfficeTools, owner:HTMLElement, area:Area, value:string,
-  choices:readonly OfficeOption[], update:(direction:string)=>Fields, restore?:()=>void) {
+export function wordDirectionDialog(tools:WordTools, owner:HTMLElement, area:Area, value:string,
+  choices:readonly OfficeOption[], update:(direction:string)=>WordDocumentEditCommand, restore?:()=>void) {
   const current=choices.some(([key])=>key===value)?value:'';
   const options:readonly OfficeOption[]=current ? choices
     : [['',value?['保持现有方向','Keep current direction']:['混合','Mixed']],...choices];
@@ -57,7 +58,7 @@ export function wordDirectionDialog(tools:OfficeTools, owner:HTMLElement, area:A
   },restore);
 }
 
-export function pageDirectionMenu(tools:OfficeTools, current:string, update:((direction:string)=>Fields)|undefined,
+export function pageDirectionMenu(tools:WordTools, current:string, update:((direction:string)=>WordDocumentEditCommand)|undefined,
   hold?:(()=>undefined|(()=>void))) {
   const hints:Record<string,Caption>={
     tbRl:['所有文字顺时针旋转 90°','Rotate all text clockwise 90°'],
