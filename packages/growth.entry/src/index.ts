@@ -101,7 +101,7 @@ export function start(wiring: Wiring, { tree, store, version }: EntryContext): E
       owner.documents.recover();
       owner.account.recover();
       await owner.browser.recover();
-      await owner.session.recover();
+      await owner.session.recover(owner.extensions.display().entries);
       void owner.mcp.warm();
     },
     asset: (id, signal, range) => owner.resources.stream(id, signal, range),

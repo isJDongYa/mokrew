@@ -132,7 +132,12 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       case 'library': library(); break;
       case 'tools': tools(); break;
       case 'about': children.push(createLicensePanel(app,body)); break;
-      case 'growths': children.push(createGrowthManager(app, body, dismiss)); break;
+      case 'growths': {
+        const panel = createGrowthManager(app, body, dismiss);
+        children.push(panel);
+        update = panel.update;
+        break;
+      }
       case 'environment': {
         const panel = createEnvironmentPanel(app, body);
         children.push(panel);

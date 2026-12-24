@@ -126,6 +126,12 @@ function lastUser(session: Session): Turn | undefined {
 function toolsIn(turn: Turn): ToolCall[] {
   return turn.steps.flatMap(step => step.kind === 'assistant' ? step.tools : []);
 }
+function pendingGrowth(call: ToolCall) {
+  const summary = call.result?.summary;
+  return call.name === 'growth_apply' && call.state === 'done' && call.result?.ok
+    && typeof summary?.growthRestart === 'string' && typeof summary.evidence === 'string'
+    ? { id: summary.growthRestart, evidence: summary.evidence } : undefined;
+}
 const terminalJobTool = /^(internal|external)_terminal_(run|read)$/u;
 function pendingTerminalId(call: ToolCall) {
   const summary = call.result?.summary;
@@ -268,6 +274,7 @@ export class Sessions {
   private readonly held = new Set<string>();
   private readonly stopping = new Map<string, Promise<Session>>();
   private recovering = false;
+  private resumedGrowthSession?: string;
   private closing = false;
   readonly streams = new Map<string, ModelOutput>();
   readonly toolStreams = new Map<string, { turnId: string; callId?: string; text: string }>();
@@ -326,6 +333,7 @@ export class Sessions {
   snapshot(includeSessions = true) {
     const { sessions, effects, approvals } = this.store.read();
     return {
+      ...(this.resumedGrowthSession ? { resumedGrowthSession: this.resumedGrowthSession } : {}),
       sessions: includeSessions ? sessions.filter(session => !session.goalChecker).map(session => this.view(session, sessions)) : [], effects,
       approvals: approvals ?? [],
       streams: Object.fromEntries([...this.streams].filter(([id]) => !sessions.find(session => session.id === id)?.goalChecker)),
@@ -393,7 +401,7 @@ export class Sessions {
       target.permissionMode = mode;
       target.updatedAt = now();
       const turn = current(target);
-      if (turn?.status === 'waiting' && mode !== 'approval') {
+      if (turn?.status === 'waiting' && mode !== 'approval' && !toolsIn(turn).some(pendingGrowth)) {
         for (const call of toolsIn(turn).filter(call => call.state === 'permission')) {
           if (mode === 'read-only') completeCall(call, readOnlyApproval);
           else if (!call.authorization?.once) {
@@ -572,6 +580,7 @@ export class Sessions {
     const stream = this.streams.get(session.id);
     const thinking = stream && stream.turnId === turn?.id && stream.reasoning && !stream.text && stream.reasoningDurationMs === undefined;
     return { receipt, status: turn?.status, stage: turn?.stage, toolName: call?.name,
+      ...(active?.status === 'waiting' && toolsIn(active).some(pendingGrowth) ? { waitingForRestart: true } : {}),
       ...(session.queuePaused && receipt.state === 'queued' && session.queue.some(input =>
         input.requestId === receipt.requestId && queuedUserInput(input)) ? { queuePaused: true } : {}),
       ...(thinking ? { thinking: true } : {}), startedAt: turn?.startedAt, finished,
@@ -725,6 +734,7 @@ export class Sessions {
           input.pendingId = queued.pendingId = nextHandle(session, mode === 'steer');
         }
         if (turn?.status === 'waiting' && mode !== 'replace' && !(source.kind === 'session' && mode === 'send')) {
+          if (toolsIn(turn).some(pendingGrowth)) throw new Error('扩展变更已保存，重启运行端后继续。也可以停止当前轮次。');
           throw new Error('请先处理当前会话的授权请求');
         }
         if (mode === 'steer') {
@@ -911,12 +921,12 @@ export class Sessions {
     });
   }
 
-  async recover(): Promise<void> {
+  async recover(growths: readonly { id: string; evidence: string }[]): Promise<void> {
     this.recovering = true;
-    try { await this.recoverActiveTurns() } finally { this.recovering = false }
+    try { await this.recoverActiveTurns(growths) } finally { this.recovering = false }
     for (const session of this.store.read().sessions) this.kick(session.id);
   }
-  private async recoverActiveTurns(): Promise<void> {
+  private async recoverActiveTurns(growths: readonly { id: string; evidence: string }[]): Promise<void> {
     this.catalog.refresh();
     if (this.store.read().sessions.some(session => session.turns.some(turn => toolsIn(turn).some(pendingTerminalId)))) {
       this.store.write(next => { for (const session of next.sessions) recoverTerminalCalls(session) });
@@ -942,6 +952,18 @@ export class Sessions {
         let unknown: ToolResult | undefined;
         let waiting = false;
         for (const call of toolsIn(active)) {
+          // The install was committed before suspension. Resume at the next tool or model
+          // step, even after a manual restart. Never replay an installation on recovery.
+          const expected = pendingGrowth(call);
+          if (expected) {
+            this.resumedGrowthSession ??= live.id;
+            const loaded = growths.find(item => item.id === expected.id)?.evidence;
+            const ok = loaded === expected.evidence;
+            call.result = { ok, value: { ...expected, live: loaded }, text: expected.id + (ok
+              ? ' 已在重启后加载，摘要已核对。请继续验证功能。'
+              : ' 重启后未加载所选版本，请先用 growth_status 核对状态和错误，不要自行重新安装。') };
+            continue;
+          }
           const request = call.authorization;
           if (call.state === 'permission') {
             const mode = sessionPermissionMode(live);
@@ -1446,7 +1468,7 @@ export class Sessions {
         });
         return false;
       }
-      this.recordResult(session.id, turn.id, index, result, planned.question);
+      if (this.recordResult(session.id, turn.id, index, result, planned.question) === 'waiting') return false;
       if (completion && result.ok) this.trackTerminalCompletion(session.id, turn.id, callIndex, call.id, completion);
     }
     signal.throwIfAborted();
@@ -1484,10 +1506,11 @@ export class Sessions {
     if (step?.kind !== 'assistant' || !step.tools[index]) throw new Error('调用位置无效');
     return step.tools[index];
   }
-  private recordResult(sessionId: string, turnId: string, index: number, result: ToolResult, question?: ToolCall['question']): void {
-    this.change(sessionId, turnId, (_next, _live, active) => {
+  private recordResult(sessionId: string, turnId: string, index: number, result: ToolResult, question?: ToolCall['question']) {
+    return this.change(sessionId, turnId, (_next, _live, active) => {
       const call = this.lastCall(active, index);
       completeCall(call, result);
+      if (active.status === 'running' && pendingGrowth(call)) active.status = 'waiting';
       if (question && result.ok) call.question = question;
       if (call.name === 'image_generate' || call.name === 'audio_generate') {
         const blocks = isObject(result.value) ? result.value.blocks : undefined;
@@ -1497,6 +1520,7 @@ export class Sessions {
           step.text = step.content.flatMap(b => b.type === 'text' ? [b.text] : []).join('');
         }
       }
+      return active.status;
     });
   }
 

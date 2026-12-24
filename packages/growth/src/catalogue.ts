@@ -30,7 +30,7 @@ export interface GrowthPackage extends PackageInfo {
   files?: Map<string, string>;
   material?: GrowthMaterial;
 }
-type Saved = Pick<PackageInfo, 'id' | 'version' | 'evidence' | 'source' | 'location'> & { trusted?: string };
+type Saved = Pick<PackageInfo, 'id' | 'version' | 'evidence' | 'source' | 'location'> & { trusted?: string; follow?: boolean };
 type Selection = Record<string, string | null>;
 interface Lock {
   schema: 1;
@@ -50,7 +50,8 @@ function savedPackage(value: unknown): value is Saved {
   return object(value) && typeof value.id === 'string' && typeof value.version === 'string' && typeof value.evidence === 'string'
     && typeof value.source === 'string' && ['builtin', 'installed', 'development', 'remote'].includes(value.source)
     && (value.location === undefined || typeof value.location === 'string')
-    && (value.trusted === undefined || typeof value.trusted === 'string');
+    && (value.trusted === undefined || typeof value.trusted === 'string')
+    && (value.follow === undefined || typeof value.follow === 'boolean');
 }
 function installationLock(value: unknown): value is Lock {
   return object(value) && value.schema === 1 && typeof value.revision === 'number'
@@ -322,8 +323,11 @@ export class GrowthCatalogue {
     return sources;
   }
   get selection() { return this.state.pending ?? this.state.selected }
-  developmentSources() {
-    return new Set(this.state.packages.flatMap(item => item.source === 'development' && item.location ? [item.location] : []));
+  // Agent builds run from a verified copy. Watch the source, never execute a changed directory implicitly.
+  developmentFolders(scope: 'all' | 'selected') {
+    return this.state.packages.flatMap(item => item.location && (item.source === 'development' || item.follow)
+      && (scope === 'all' || this.selection[item.id] === item.evidence) ? [{ id: item.id, path: item.location, evidence: item.evidence,
+        development: item.source === 'development' }] : []);
   }
   testing(pack: GrowthPackage) {
     return this.state.trial && this.state.pending?.[pack.id] === pack.evidence && this.state.selected[pack.id] !== pack.evidence;
@@ -393,7 +397,7 @@ export class GrowthCatalogue {
     mkdirSync(staging, { recursive: true, mode: 0o700 });
     return mkdtempSync(join(staging, 'candidate-'));
   }
-  async inspect(source: string, development: boolean, signal: AbortSignal, request: typeof fetch, install?: { digest: string; trust: boolean; grant: boolean }) {
+  async inspect(source: string, development: boolean, signal: AbortSignal, request: typeof fetch, install?: { digest: string; trust: boolean; grant: boolean; follow?: boolean }) {
     const remote = /^https:\/\//iu.test(source);
     const url = remote ? new URL(source) : undefined;
     if (url && (url.username || url.password || url.search || url.hash)) throw new Error('请提供不含凭据、查询参数和片段的 HTTPS 归档地址');
@@ -422,7 +426,8 @@ export class GrowthCatalogue {
       }
       signal.throwIfAborted();
       const saved: Saved = { id: pack.id, version: pack.version, evidence: pack.evidence, source: pack.source,
-        location, trusted: pack.isolation === 'local' || pack.declaration.environment.length ? pack.evidence : undefined };
+        location, follow: !archive && !development && install.follow || undefined,
+        trusted: pack.isolation === 'local' || pack.declaration.environment.length ? pack.evidence : undefined };
       const target = this.packagePath(saved);
       if (staging && !existsSync(target)) {
         for (const file of pack.declaration.executables ?? []) chmodSync(join(staging, file), 0o700);

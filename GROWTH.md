@@ -5,7 +5,7 @@
 | English | 简体中文 |
 | --- | --- |
 | [Install and manage extensions](docs/en/growth/install.md) | [安装与管理扩展](docs/zh-CN/growth/install.md) |
-| [Create a Growth](docs/en/growth/create.md) | [创建第一个 Growth](docs/zh-CN/growth/create.md) |
+| [Create with an agent](docs/en/growth/create.md) · [Build your first Growth](docs/en/growth/first.md) | [用 Agent 创建扩展](docs/zh-CN/growth/create.md) · [开发第一个 Growth 扩展](docs/zh-CN/growth/first.md) |
 | [Traits, tools and views](docs/en/growth/contracts.md) | [Trait、工具与视图](docs/zh-CN/growth/contracts.md) |
 | [Isolation and permissions](docs/en/growth/permissions.md) | [隔离与权限](docs/zh-CN/growth/permissions.md) |
 | [Test and distribute](docs/en/growth/publish.md) | [调试与分发](docs/zh-CN/growth/publish.md) |

@@ -65,6 +65,7 @@ export function createGrowthManager(app: Workbench, body: HTMLElement, dismiss: 
   const toolbar = element('div', 'environment-controls');
   const status = element('div', 'growth-feedback');
   status.setAttribute('role', 'status');
+  const changes = element('div', 'environment-actions');
   const preview = element('div', 'growth-preview');
   const items = element('div', 'growth-rows');
   const remote = input('https://…/example.growth');
@@ -114,7 +115,7 @@ export function createGrowthManager(app: Workbench, body: HTMLElement, dismiss: 
   remoteBox.append(remote, action(t('检查', 'Inspect'), () => inspect(remote.value.trim())));
   const filters = element('div', 'environment-controls');
   filters.append(search, filter);
-  body.append(toolbar, remoteBox, status, preview, filters, items);
+  body.append(toolbar, remoteBox, status, changes, preview, filters, items);
   const sources = { builtin: t('随包', 'Bundled'), development: t('开发', 'Development'), remote: 'HTTPS',
     installed: t('本地安装', 'Installed') };
   const mode = (pack: Candidate | Item) => [
@@ -166,7 +167,8 @@ export function createGrowthManager(app: Workbench, body: HTMLElement, dismiss: 
     const cancel = () => { review = undefined; preview.replaceChildren() };
     const commit = (enable: boolean) => run(async () => {
       report = readReport(await app.api('growth.' + command, { revision: report?.revision, path: pack.location,
-        development: pack.source === 'development', evidence: pack.evidence, replace: previous?.evidence, trust, grant, enable }, controller.signal));
+        development: pack.source === 'development', evidence: pack.evidence, replace: previous?.evidence, trust, grant, enable,
+        follow: app.state?.extensions.updates?.some(item => item.id === pack.id && item.path === pack.location) }, controller.signal));
       cancel();
       await app.refresh();
     });
@@ -176,10 +178,27 @@ export function createGrowthManager(app: Workbench, body: HTMLElement, dismiss: 
     preview.append(controls);
     body.scrollTop = 0;
   }
+  let changeKey = '';
+  function renderChanges() {
+    const state = app.state?.extensions;
+    const key = JSON.stringify([state?.restart?.key, state?.updates]);
+    if (changeKey === key) return;
+    changeKey = key;
+    changes.replaceChildren();
+    if (state?.restart?.ids.length && app.localRuntime && !app.officeWindow && window.mokrew?.restartGrowth) {
+      changes.append(action(app.tr('growthRestartNow'), () => app.offerGrowthRestart(true), 'refresh-cw'));
+    }
+    for (const item of state?.updates ?? []) {
+      if (item.error) changes.append(element('span', 'growth-warning', item.id + ' · ' + item.error));
+      else changes.append(action(item.id + ' · ' + t('核对开发目录更新', 'Review development update'),
+        () => inspect(item.path, item.development), 'package'));
+    }
+  }
   function render() {
     if (!report) return;
+    renderChanges();
     const notices = [...report.errors];
-    if (report.restart) notices.unshift(t('有待生效的变更，请完全重启运行端。', 'Restart the runtime to apply pending changes.'));
+    if (report.restart) notices.unshift(t('变更已保存，重启运行端后生效。可稍后从启动它的入口重启。', 'Changes saved. Restart the runtime now or later from the client that started it.'));
     if (report.candidates) notices.push(t('发现新包或更新', 'New packages or updates') + ' · ' + report.candidates.length);
     status.textContent = notices.join('\n');
     preview.replaceChildren();
@@ -227,5 +246,12 @@ export function createGrowthManager(app: Workbench, body: HTMLElement, dismiss: 
   }
   search.oninput = filter.onchange = renderList;
   void load();
-  return { key: 'growths', dispose() { disposed = true; controller.abort() } };
+  return {
+    key: 'growths',
+    update() {
+      renderChanges();
+      if (!pending && !review && report && app.state && report.revision < app.state.extensions.revision) void load();
+    },
+    dispose() { disposed = true; controller.abort() },
+  };
 }

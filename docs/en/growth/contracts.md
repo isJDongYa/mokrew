@@ -1,32 +1,60 @@
 # Traits, tools and views
 
-Declare the public surface in `growth.json` before writing an implementation. Keep the package version and exported entry in `package.json` consistent with the declaration. Use a lowercase letter first in the ID, then lowercase letters, digits, dots or hyphens.
+The [text statistics extension](first.md) works from the CLI and in chat. Trace how both reach `measure`, then add a **Usage** view to the workbench.
 
-## Define a contract
+## Trace a call to its implementation
 
-A Trait describes an interaction by ID, version, interaction type and operations. Declare what your Growth provides and what it requires. Use `wiring.use(trait, provider?)` for a declared capability or `wiring.optional` for an optional one. TypeScript authors can use type-only imports from `@mokrew/growth/sdk`.
+Open `text.stats/growth.json`. Under `provides`, the Trait `text.stats.api` declares version 1, interaction `call` and the operation `measure`. In `entry.mjs`, the object returned by `start` contains the implementation.
 
-| Fields | Purpose |
-| --- | --- |
-| `activation` | Declare `dynamic`, `startup` or both in the array. Dependencies can still require a restart. |
-| `isolation` | New installations default to `process`. Trusted in-process code explicitly declares `local`. |
-| `provides`, `needs` | List the contracts implemented and consumed. |
-| `environment`, `permissions` | Name environment operations and their permitted scope. |
-| `actions` | Expose operations for the workspace or `growth.invoke`. |
-| `tools`, `toolDefinitions` | Register tools for agents. Dots and hyphens in the ID become underscores in a generated tool name. |
-| `views`, `viewDefinitions` | Map views to operations and optionally provide placement, a shortcut, file extensions or a module. |
-| `children`, `resources` | Compose private children, expose specific Traits and read declared resources in a trusted component. |
+| Caller | Name used | Where it is declared |
+| --- | --- | --- |
+| Another Growth | `measure` on `text.stats.api` | The provider declares it in `provides`. The caller lists the interface and operations in `needs`. |
+| System terminal | `mk growth invoke text.stats measure` | `actions` lists operations available for direct calls. |
+| Agent | `text_stats_measure` | `operation` in `toolDefinitions` points to `measure`. The `tools` array lists the full tool name. |
 
-## Implement an action
+The full name combines the extension ID and short tool name, replacing periods and hyphens with underscores. Combining `text.stats` with `measure` gives `text_stats_measure`. Describe the tool’s inputs and purpose in `toolDefinitions`. Use `readOnly: true` only after confirming the call has no side effects such as writing data.
 
-Export `start(wiring, context)` and return an object implementing the declared operations. Optionally export `healthy(owner)` and `release(owner)`. Keep process arguments and results JSON-serializable. Standard output belongs to IPC. Normal process dependencies use `call` contracts from other processes.
+## Ask the agent to add a view
 
-## Add a view or adapter
+Opening the Usage view supplies no input text. Because `measure` requires `text`, give the view its own `help` operation.
 
-A simple view renders the result of a public action. For a full interface, expose a `script` operation through a uniquely keyed `mokrew.web.module` Trait on a browser child. Reference the key in `viewDefinitions[].module`. Export `mount(host, context)` and return a cleanup function if needed. Call `context.invoke(input, operation?)` and release resources on `context.signal`.
+Select the built-in skill with `/growth` and the project folder with `@@`, then send the request below. To write the change yourself, continue to the next section.
 
-A model adapter implements the six operations in `ModelProviders` in `packages/contracts/src/model-providers.ts`. Provide `mokrew.model.adapter` with interaction `mixed` and a unique protocol key. Return the protocol and presets from `catalog()`. See `tests/growth-installation.test.mjs` for working integrations.
+```text
+Add a view called “Usage” to text.stats. Call help when it opens and show a two-line input example and the line break counting rule.
+Keep the existing tool and the current file and network permissions. Check the changes, request an update, then verify both the original tool and the new view.
+```
 
-## Share across Trees
+## Declare and implement the view manually
 
-List only explicitly read-only tool operations in `peerExports`. Use the capability ID from `growth.list` with `peer.invite`. The recipient uses `peer.connect` and `peer.call`. Check the implementation behind each declared read-only action. Grants bind to the specific artifact and stop working after deactivation.
+In `growth.json`, change `operations` on `text.stats.api` to `["measure", "help"]`. Merge these two fields at the top level and keep the existing `actions`, `tools` and `toolDefinitions`.
+
+```json
+{
+  "views": ["help"],
+  "viewDefinitions": [
+    { "id": "help", "label": "Usage", "operation": "help" }
+  ]
+}
+```
+
+In `entry.mjs`, place this method before `measure` in the object returned by `start`. The trailing comma separates the methods.
+
+```js
+help() {
+  return 'Hi\nA\n\nThe line break counts as one character. Total for the two lines above is 4 code points and 2 lines.'
+},
+```
+
+Each ID in `views` matches an `id` in `viewDefinitions`. Opening the view calls the method named by `operation` and displays the returned text.
+
+## Test the view and the original tool
+
+After [reviewing and enabling the update](install.md), find **Text statistics** under **Management center → Growth manager** and click **Usage**. You can also call the view and the calculation separately in a system terminal.
+
+```sh
+mk growth invoke text.stats help
+mk growth invoke text.stats measure '{"text":"Hi\nA"}'
+```
+
+The first command should display the instructions. The second should still return four code points and two lines. Neither operation needs file access. To store a display preference, continue to [Isolation and permissions](permissions.md).

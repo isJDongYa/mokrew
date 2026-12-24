@@ -1,33 +1,58 @@
-# Get started
+# Get started with Mokrew
 
-Open a folder, connect a model and start a conversation beside your files. You can explore the workspace before signing in or choosing a model.
+Read a short report with an agent, find three figures and check them against the original page.
 
-![The desktop workspace with a session tree, conversation and PDF](../../assets/screenshots/en/desktop.png)
+> [!WARNING]
+> **Back up your original files and related data before using Mokrew to prevent data loss.**
+>
+> Compatibility testing between Mokrew’s own DOCX, XLSX, PPTX and PDF engines and other office software is still incomplete. Opening, editing or saving a file may change or remove content, formatting, formulas or charts.
+>
+> Work on a copy. Before sharing it or replacing the original, reopen the copy in the original application and check that everything is intact.
 
-## Install Mokrew
+## Choose a starting point
 
-Choose an available installer on the [download page](https://mokrew.com/?lang=en#download). Sign in on the website when prompted. If an installer is pending, see [Build and run](../development/build.md).
+- **Work on a file.** Try the [office exercises](office.md) or go straight to [documents](docx.md), [spreadsheets](xlsx.md), [presentations](pptx.md) or [PDFs](pdf.md).
+- **Give an agent a task.** [Reference files and skills](references.md), [set a goal](goals.md) or [divide the work among agents](agents.md).
+- **Make Mokrew your own.** Ask an agent to [create a skill](settings.md), [connect an MCP server](mcp.md) or [build a new tool](../growth/create.md).
+- **Work on a project or server.** Explore [coding](coding.md), the [CLI](cli.md), the [TUI](tui.md) or [remote connections over SSH](remote.md).
 
-| Platform | Installation |
+## Install and open the app
+
+Go to the [download page](https://mokrew.com/?lang=en#download) and sign in when prompted. Choose a package that matches your computer. Check the page for currently available builds.
+
+| Computer | Installation |
 | --- | --- |
-| macOS on Apple silicon | Open the DMG and drag Mokrew into Applications. Use the Tools menu to install the command-line entry points. |
-| Windows x64 | Run the installer, then open a new terminal to pick up the commands. |
-| Ubuntu x64 | Open the DEB with the system package installer. The package provides the terminal commands. |
+| Mac with Apple silicon | Open the DMG, drag Mokrew into Applications and open it from there. |
+| Windows x64 | Run the installer, follow the prompts and open Mokrew from the Start menu. |
+| Ubuntu x64 | Open the DEB package with your software installer. After installation, launch Mokrew from the applications list. |
 
-In a system terminal, run `mk ver` to check the version. For a keyboard-only start, open the [TUI](tui.md) with `mk tui`.
+On first launch, choose a language, theme and default workspace. A workspace is a folder containing the files you want to work with. Create a folder called **Office Practice** so you can easily find the files in this guide.
 
-## Set up the workspace
+## Connect a model
 
-1. Launch Mokrew. The welcome screens cover language, account, theme, model and default workspace. Skip any step and return to it later.
-2. Open the folder that contains the files you want to work on. The folder you choose determines where a new session runs.
-3. Open **Settings → Model providers**, connect a provider and choose an available model. A Mokrew sign-in and a model connection serve different purposes. Signing in alone does not configure a provider.
+Your Mokrew account lets you sign in. For an agent to reply, connect a model provider. Skip this step if you already connected one during setup.
 
-## Start a session
+1. Open **Settings → Model providers** and choose your service.
+2. Enter the API key from your provider and select **Test connection**. Keep the key in settings and out of your messages.
+3. Once the connection succeeds, check that a model is available. Return to the chat and choose a model with tool support below the message box.
 
-Select the workspace in the session tree. Start a new session and attach a file or selection to the draft. Choose **Read-only** for an initial review. Send the message to create the session.
+See [Models and system prompts](models.md) if you need a key, have a custom service address or see an empty model list.
 
-Keep the file open next to the reply. To let the agent make changes with your approval, switch to [approval mode](permissions.md) and review the proposed operation. Reopen the session from the tree to continue.
+## Ask about a report
 
-## Return to setup
+1. Download [Retail Outlook.pdf](../../assets/examples/en/retail-demand-research.pdf) into **Office Practice**.
+2. In **Session tree**, choose **Add workspace** and select that folder. If it is already listed, choose **New chat** beside it.
+3. Open **Files** on the left. Right-click the PDF and choose **Add to conversation**. Check the filename in the draft and set permissions to **Read only**.
+4. Type the request below and press Enter. After your first message, the session appears in the tree.
 
-Change your language, theme or default workspace under **Settings → General**. Use the account menu to sign in later. If the first run is interrupted, the welcome screens return on the next regular launch.
+> Find the three demand growth scenarios in this report. Give the range and page number for each one. Leave the file unchanged.
+
+![The session tree, three demand forecasts in the conversation and page 2 of the report in the dark workbench](../../assets/screenshots/en/desktop.png)
+
+## Check the source and follow up
+
+Open the PDF and go to page 2. Compare the answer with the three colored boxes near the top. The downside range is 1–3%, the base case is 4–6% and the upside range is 7–9%.
+
+In the same chat, ask “What conditions favor the base case or the upside scenario?” Reopen the session from the tree whenever you want to return to the questions and answers.
+
+To leave feedback on the report, try [Reading and annotating PDFs](pdf.md). If you cannot connect or send, check the [FAQ](faq.md).

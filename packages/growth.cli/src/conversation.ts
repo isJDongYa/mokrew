@@ -39,6 +39,7 @@ interface Progress {
   reviewId?: string;
   questionIds?: string[];
   blocked?: boolean;
+  waitingForRestart?: boolean;
   queuePaused?: boolean;
   diagnostic?: LiveDiagnostic;
   goal?: SessionGoal | null;
@@ -48,7 +49,7 @@ const readRequest = reader(isMessageReceipt, 'message receipt');
 const readUpdate = reader(shape<Progress>({
   receipt: isReceipt, status: optional(choice('running', 'waiting', 'stopping', 'stopped', 'failed', 'complete')),
   stage: optional(choice('model', 'tools')), startedAt: optional(text), thinking: optional(flag), toolName: optional(text),
-  reviewId: optional(text), questionIds: optional(strings), blocked: optional(flag), queuePaused: optional(flag),
+  reviewId: optional(text), questionIds: optional(strings), blocked: optional(flag), waitingForRestart: optional(flag), queuePaused: optional(flag),
   diagnostic: optional(shape({
     scope: shape({ sessionId: text, turnId: optional(text), requestId: optional(text) }),
     level: choice('error', 'warning', 'info'), code: text, message: text, sequence: finite, expiresAt: optional(finite),
@@ -247,6 +248,10 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
     for (;;) {
       const progress = await read('message.observe', args).then(readUpdate);
       const { state, requestId } = progress.receipt;
+      if (progress.waitingForRestart && (state === 'active' || state === 'queued')) {
+        return { data: { ...progress.receipt, state: 'waiting-restart' },
+          notice: '扩展变更已保存，请从启动运行端的入口重启。原会话会继续验证，之后可用 mk ss wait 查看结果。' };
+      }
       if (progress.queuePaused && state === 'queued') return { data: { ...progress.receipt, queuePaused: true },
         notice: '消息已排队，队列已暂停。用 mk ss queue resume 继续。' };
       const waiting = progress.status === 'waiting' || progress.blocked;

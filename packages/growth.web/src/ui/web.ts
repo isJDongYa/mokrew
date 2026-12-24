@@ -80,7 +80,7 @@ const readSkill = reader(shape({name: text, body: text}), 'skill.show');
 declare global {
   interface Window {
     confirmMokrewWordExit?: () => Promise<boolean>;
-    flushMokrewWorkbench?: () => Promise<void>;
+    flushMokrewWorkbench?: (restart?: boolean) => Promise<void>;
     mokrew?: DesktopBridge<Tab>;
   }
 }
@@ -341,13 +341,14 @@ export class Workbench {
     const docks = occupiedDocks(layout).filter(dock => !windows.has(dock.window)).map(dock => dock.id);
     return docks.length ? changeWindowLayout(layout, { type: 'hide', docks }) : layout;
   }
-  private saveContent(): void {
+  private saveContent(resumeGrowth = false): void {
     this.publishWordTabs();
     if(this.officeWindow)return;
     const { editors, ...window } = this.content;
     // Tab persistence is independent of the browser's window preferences.
     // Once a file is saved, quota failure must not interrupt the transition.
-    const state = JSON.stringify(window);
+    const state = JSON.stringify({ ...window, resumeGrowth: resumeGrowth || undefined,
+      growthBoot: this.state?.resumedGrowthSession ? this.state.cursor.boot : undefined });
     try { localStorage.setItem(this.storage(':window-content'), state) }
     catch (error) { console.warn('Cannot store window preferences', error) }
     for (const [owner, editor] of Object.entries(editors)) {
@@ -574,10 +575,13 @@ export class Workbench {
     entry.value = { text: '', references: [], template: entry.value.template, permissionMode: entry.value.permissionMode };
     entry.update?.();
   }
-  async flushWorkbench(): Promise<void> {
+  async flushWorkbench(restart = false): Promise<void> {
     await this.windows.get('editor')?.panel.flushEdits?.('workspace');
-    await Promise.allSettled([this.pendingFonts, this.pendingEditorModes, ...this.writes.values(),
-      ...[...this.pendingDrafts.keys()].map(id => this.flushDraft(id))]);
+    if (this.localRuntime && this.state?.extensions.restart) this.saveContent(true);
+    const writes = [this.pendingFonts, this.pendingEditorModes, ...this.writes.values(),
+      ...[...this.pendingDrafts.keys()].map(id => this.flushDraft(id))];
+    if (restart) await Promise.all([...writes, ...this.pendingOfficeEdits.values()]);
+    else await Promise.allSettled(writes);
   }
   markTabDirty(tab: Tab, dirty: boolean): void {
     const key = tabKey(tab);
@@ -891,6 +895,29 @@ export class Workbench {
     }
     this.events();
     await window.mokrew?.fileWindowReady?.(this.localRuntime);
+    this.offerGrowthRestart();
+  }
+  private restartPrompt?: string;
+  private promptingRestart = false;
+  offerGrowthRestart(manual = false): void {
+    if (!this.state) return;
+    const { restart, revision } = this.state.extensions;
+    const request = window.mokrew?.restartGrowth;
+    if (!this.clientScope || !this.localRuntime || this.officeWindow || !request) return;
+    if (!restart) { this.restartPrompt = undefined; return }
+    if (this.promptingRestart || !manual && this.restartPrompt === restart.key) return;
+    // Wait until the session has durably recorded the installation outcome.
+    if (this.state.sessions.some(session => session.activeTurnId && session.turns.find(turn => turn.id === session.activeTurnId)
+      ?.steps.some(step => step.kind === 'assistant' && step.tools.some(call => call.name === 'growth_apply' && call.state === 'running')))) return;
+    this.restartPrompt = restart.key;
+    this.promptingRestart = true;
+    this.act(async () => {
+      try { await request(revision, this.language === 'en') }
+      finally {
+        this.promptingRestart = false;
+        if (this.state?.extensions.restart?.key !== restart.key) this.offerGrowthRestart();
+      }
+    });
   }
   private restoreWorkspace(): void {
     this.content = { editors: {} };
@@ -901,6 +928,13 @@ export class Workbench {
         workspace: typeof content.home.workspace === 'string' ? content.home.workspace : undefined,
       };
       if (savedTab(content.extension) && content.extension.type === 'growth') this.content.extension = content.extension;
+    }
+    if (this.clientScope && this.localRuntime && !this.officeWindow && this.state) {
+      const focus = isObject(content) && content.resumeGrowth === true && typeof content.session === 'string' ? content.session : undefined;
+      const restored = !isObject(content) || content.growthBoot !== this.state.cursor.boot;
+      const id = focus ?? (restored && this.state.resumedGrowthSession);
+      const session = id && this.session(id);
+      if (session && !session.archive) this.content.session = session.id;
     }
     this.layout = this.supportedLayout(restoreWindowLayout(saved, defaultSideWidth()));
     this.writeLayoutPresets(this.layoutPresets());
@@ -934,6 +968,7 @@ export class Workbench {
     const previous = this.activeSession();
     const home = this.sessionHome();
     this.state = snapshot;
+    this.offerGrowthRestart();
     if (prior?.cursor.boot !== snapshot.cursor.boot) this.scheduleFileObservation();
     if (!this.target && snapshot.account) this.account.apply(snapshot.account);
     const relabel = this.showPreferences(readAppearance(snapshot.settings, { ...this.fonts, ...this.preferences() }));
@@ -970,7 +1005,7 @@ export class Workbench {
       return;
     }
     if (relabel || sessionMissing || homeChanged || previous?.name !== session?.name || previous?.workspaceId !== session?.workspaceId
-      || filesChanged) { this.render(); return }
+      || filesChanged || prior?.extensions.revision !== snapshot.extensions.revision) { this.render(); return }
     this.renderStatus();
     for (const window of this.windows.values()) window.panel.update?.();
     this.management?.update();
@@ -1922,6 +1957,12 @@ export class Workbench {
       : element('span', '', label);
     status.replaceChildren(element('span', 'dot' + (offline ? ' offline' : !this.state ? ' idle' : '')), target,
       ...this.growthViews('status').map(view => button(view.label, () => view.open(), 'puzzle', 'runtime-status-button')));
+    if (!offline && this.state?.extensions.restart?.ids.length) {
+      status.append(button(this.tr('growthRestartNow'), () => this.openManagement('growths'), 'refresh-cw', 'runtime-status-button'));
+    }
+    if (!offline && this.state?.extensions.updates?.length) {
+      status.append(button(this.tr('growthReviewUpdates'), () => this.openManagement('growths'), 'package', 'runtime-status-button'));
+    }
   }
   private splitPicker(dock: OccupiedDock, direction: Direction, anchor: Anchor): void {
     const shown = new Set(occupiedDocks(this.layout).map(item => item.window));
@@ -2843,7 +2884,7 @@ if (standalone) {
   void showTerminalWindow(standalone).catch((error: unknown) => { notice.textContent = errorText(error) });
 } else {
   const workbench = new Workbench();
-  window.flushMokrewWorkbench = () => workbench.flushWorkbench();
+  window.flushMokrewWorkbench = restart => workbench.flushWorkbench(restart);
   window.confirmMokrewWordExit = () => workbench.confirmWordExit();
   workbench.connect();
 }

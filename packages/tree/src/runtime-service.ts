@@ -1,5 +1,5 @@
 import { isObject } from '@mokrew/contracts/field-values';
-import { choice, finite, flag, reader, shape, text } from '@mokrew/contracts/response-checks';
+import { choice, finite, flag, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, realpathSync } from 'node:fs';
@@ -286,6 +286,7 @@ export interface InteractiveRuntime {
   url?: string;
   token?: string;
   desktopHostToken?: string;
+  prepareGrowthRestart?(revision: number): Promise<{ ids: string[]; stop(): Promise<void> }>;
   exitAffectsOthers(): Promise<boolean>;
   close(): Promise<void>;
 }
@@ -321,6 +322,18 @@ export async function openInteractiveRuntime(mode: Owner, browser?: BrowserHost,
       } finally { hosted.channel.close() }
     };
     return { client, local: true, url: endpoint.address.url, token: endpoint.token,
+      prepareGrowthRestart: mode === 'desktop' && owner && hosted ? async revision => {
+        const ids = await hosted.channel.call('growth.restartCheck', { revision }).then(reader(strings));
+        return { ids, stop: async () => {
+          // A service retained by another client or a newer selection invalidates this consent.
+          await hosted.channel.call('growth.restart', { revision });
+          closing = (async () => {
+            try { await client.close(); await waitForStop(hosted.info.instance) }
+            finally { hosted.channel.close() }
+          })();
+          await closing;
+        } };
+      } : undefined,
       exitAffectsOthers: async () => {
         if (!owner) return false;
         try {
@@ -433,6 +446,15 @@ export async function runRuntimeService(signal: AbortSignal): Promise<number> {
           mode = 'persistent';
           clearTimeout(ownerTimeout);
           return info();
+        case 'growth.restartCheck':
+        case 'growth.restart': {
+          info();
+          if (ownerLink !== link || mode !== 'desktop') throw new Error('该运行端由其他入口管理，请从启动它的入口重启。');
+          const extensions = host?.runtime.snapshot().extensions;
+          if (!extensions?.restart || args.revision !== extensions.revision) throw new Error('待生效的扩展已变化，请重新核对。');
+          if (method === 'growth.restart') finish();
+          return extensions.restart.ids;
+        }
         case 'release':
           if (ownerLink !== link || mode === 'persistent') return false;
           finish();

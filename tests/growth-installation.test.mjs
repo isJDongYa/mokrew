@@ -4,6 +4,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
+import { openInteractiveRuntime } from '../dist/tree/node_modules/@mokrew/tree/dist/runtime-service.js';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'mokrew-growths-'));
@@ -87,6 +91,149 @@ test('version selection requires consent and a failed process update restores th
   await call('enable', { evidence: a.evidence, replace: b.evidence });
   assert.equal(await call('invoke', { growth: 'clock', action: 'hello', input: 1 }), 1);
   await assert.rejects(call('enable', { evidence: b.evidence, revision: 0 }), /刷新/);
+});
+
+async function until(check) {
+  const signal = AbortSignal.timeout(10000);
+  for (;;) {
+    const result = await check();
+    if (result) return result;
+    await delay(30, undefined, { signal });
+  }
+}
+
+test('workspace installs require an exact one-time grant and monitor changes without executing them', async t => {
+  const { root, plugin, open, call } = fixture(t);
+  const { runtime } = await open();
+  const path = plugin('hot');
+  const workspace = await runtime.dispatch('workspace.add', { path: join(root, 'inbox') });
+  const session = await runtime.dispatch('session.new', { workspace: workspace.id, permissionMode: 'full' });
+  const prepare = (input = 'hot-1.0.0', mode = 'full') => runtime.tools.prepare('growth_apply', { path: input },
+    { session: { ...session, permissionMode: mode }, callId: 'install', turnId: 't', signal: AbortSignal.timeout(5000) });
+  await assert.rejects(prepare('..'), /工作区/);
+  await assert.rejects(prepare(path, 'read-only'), /只读/);
+  const first = await prepare();
+  assert.equal(first.confirmOnce, true);
+  assert.match(first.approvalTargets[0].label, /SHA-256/);
+  const edit = n => writeFileSync(join(path, 'index.mjs'), 'export function start(){return {hello: () => ' + n + '}}');
+  edit(2);
+  await assert.rejects(first.execute(), /摘要/);
+  const second = await prepare();
+  assert.notEqual(second.approvalTargets[0].value, first.approvalTargets[0].value);
+  const result = await second.execute();
+  assert.equal(result.value.restart, false);
+  assert.equal(result.value.selected.evidence, result.value.live.evidence);
+  assert.equal(result.summary, undefined);
+  const invoke = () => call('invoke', { growth: 'hot', action: 'hello' });
+  assert.equal(await invoke(), 2);
+  edit(3);
+  await until(() => runtime.snapshot().extensions.updates?.some(item => item.id === 'hot' && item.update));
+  assert.equal(await invoke(), 2);
+  assert.equal((await (await prepare()).execute()).value.restart, false);
+  assert.equal(await invoke(), 3);
+  assert.equal(runtime.snapshot().extensions.updates, undefined);
+});
+
+for (const rollback of [false, true]) test('an approved agent installation resumes once after ' +
+  (rollback ? 'startup rollback' : 'a deferred manual restart'), async t => {
+  const { root, plugin, open, call } = fixture(t);
+  const path = plugin('resume', { isolation: 'local', activation: ['startup'] },
+    rollback ? 'export function start(){ throw new Error("failed startup") }' : undefined);
+  const requests = [];
+  const provider = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks));
+    const title = body.messages[0]?.content?.startsWith('根据第一条消息生成会话标题');
+    if (!title) requests.push(body);
+    const apply = !title && requests.length === 1;
+    const delta = apply ? { tool_calls: [{ index: 0, type: 'function', id: 'activate',
+      function: { name: 'growth_apply', arguments: JSON.stringify({ path: 'resume-1.0.0' }) } }] } : { content: 'verified' };
+    res.setHeader('content-type', 'text/event-stream');
+    for (const choice of [{ delta }, { delta: {}, finish_reason: apply ? 'tool_calls' : 'stop' }]) {
+      res.write('data: ' + JSON.stringify({ choices: [choice] }) + '\n\n');
+    }
+    res.end('data: [DONE]\n\n');
+  });
+  provider.listen(0, '127.0.0.1');
+  await once(provider, 'listening');
+  t.after(() => { provider.close(); provider.closeAllConnections() });
+  const { runtime } = await open();
+  const workspace = await runtime.dispatch('workspace.add', { path: join(root, 'inbox') });
+  const url = 'http://127.0.0.1:' + provider.address().port + '/v1';
+  await runtime.dispatch('provider.set', { id: 'local', protocol: 'openai-chat', url, key: 'test', modelId: 'fixture' });
+  await runtime.dispatch('model.use', { modelId: 'fixture' });
+  const { id } = await runtime.dispatch('session.new', { workspace: workspace.id, name: 'Development', permissionMode: 'full' });
+  const receipt = await runtime.dispatch('message.send', { session: id, text: 'Develop and verify' });
+  const current = () => runtime.sessions.status(receipt.requestId).turn;
+  const tool = () => current()?.steps.at(-1)?.tools?.[0];
+  await until(() => tool()?.state === 'permission');
+  assert.equal(tool().authorization.once, true);
+  const accept = () => runtime.dispatch('approval.resolve', { sessionId: id, turnId: current().id,
+    callId: tool().id, approvalId: tool().authorization.id, decision: 'allow' });
+  writeFileSync(join(path, 'readme.txt'), 'updated between inspection and confirmation');
+  await assert.rejects(accept(), /目标已变化/);
+  assert.equal((await call('list')).restart, false);
+  await accept();
+  await until(() => tool()?.state === 'done');
+  assert.equal(current().status, 'waiting');
+  assert.equal(tool().result.summary.growthRestart, 'resume');
+  assert.equal((await runtime.dispatch('message.observe', { id: receipt.requestId })).waitingForRestart, true);
+  assert.equal((await call('list')).restart, true);
+  assert.equal(requests.length, 1);
+  const turnId = current().id;
+  const resumed = (await open()).runtime;
+  assert.equal(resumed.snapshot().resumedGrowthSession, id);
+  const { turn } = await resumed.dispatch('message.wait', { requestId: receipt.requestId }, AbortSignal.timeout(8000));
+  assert.equal(turn.id, turnId);
+  assert.equal(turn.status, 'complete');
+  assert.equal(turn.steps[0].tools[0].result.ok, !rollback);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].tools.some(item => item.function.name === 'resume_hello'), !rollback);
+  assert.equal((await call('list')).restart, false);
+  assert.equal((await open()).runtime.snapshot().resumedGrowthSession, undefined);
+  assert.equal(requests.length, 2);
+});
+
+test('desktop restart is owner-only, deferrable and bound to the confirmed selection', async t => {
+  const { root, plugin } = fixture(t);
+  const reservation = createServer();
+  reservation.listen(0, '127.0.0.1');
+  await once(reservation, 'listening');
+  const env = { MOKREW_DATA_DIR: join(root, 'desktop'), MOKREW_RUNTIME_URL: '', MOKREW_TEST_RUNTIME_LOCK_PORT: String(reservation.address().port) };
+  await new Promise(resolve => reservation.close(resolve));
+  const saved = { ...process.env };
+  Object.assign(process.env, env);
+  let desktop, observer;
+  try {
+    desktop = await openInteractiveRuntime('desktop');
+    observer = await openInteractiveRuntime('desktop');
+    assert.equal(observer.prepareGrowthRestart, undefined);
+    await observer.close();
+    const install = async id => {
+      const path = plugin(id, { isolation: 'local', activation: ['startup'] });
+      const { evidence } = await desktop.client.call('growth.inspect', { path });
+      const report = await desktop.client.call('growth.install', { path, evidence, trust: true });
+      return desktop.prepareGrowthRestart(report.revision);
+    };
+    const deferred = await install('later');
+    assert.deepEqual(deferred.ids, ['later']);
+    const pending = (await desktop.client.call('growth.list')).packages.find(item => item.id === 'later');
+    assert.ok(pending.selected && !pending.live);
+    const approved = await install('second');
+    await assert.rejects(deferred.stop(), /变化/);
+    const pid = (await desktop.client.call('runtime.status')).pid;
+    await approved.stop();
+    desktop = await openInteractiveRuntime('desktop');
+    assert.notEqual((await desktop.client.call('runtime.status')).pid, pid);
+    const report = await desktop.client.call('growth.list');
+    assert.equal(report.restart, false);
+    assert.equal(report.packages.find(item => item.id === 'later').live, true);
+  } finally {
+    await observer?.close();
+    await desktop?.close();
+    for (const key of Object.keys(env)) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
+  }
 });
 
 test('isolation, trust, modified materials and unsafe archive paths are checked before execution', async t => {

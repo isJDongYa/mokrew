@@ -20,6 +20,8 @@ import { createHash } from 'node:crypto';
 import { errorText, record, string, strings } from '@mokrew/contracts/schema';
 import { tool } from '@mokrew/contracts/tool';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
+import { activationTools } from './activation.js';
+import { DevelopmentFolders } from './development.js';
 
 type Command = (input: unknown, signal?: AbortSignal) => Promise<unknown>;
 type Interface = Record<string, Command>;
@@ -206,11 +208,16 @@ export class Extensions {
   private readonly withdraw = new Map<string, () => void>();
   private busy = false;
   private closed = false;
+  private readonly folders: DevelopmentFolders;
+  private readonly withdrawActivation: () => void;
 
   constructor(private readonly context: ExtensionContext, private readonly tools: Pick<ToolKit, 'publish'>,
     readonly files: FileEnvironment, readonly processes: ProcessEnvironment, readonly environment: Pick<Environment, 'resolveProgram' | 'track'>,
     private readonly network: NetworkEnvironment, private readonly importTrait: Wiring['import']) {
     const { catalogue } = context;
+    this.withdrawActivation = tools.publish(activationTools(this, context));
+    this.folders = new DevelopmentFolders(files, (folder, signal) => this.inspect(folder, signal),
+      () => { for (const notify of context.store.listeners) notify() });
     for (const pack of catalogue.live.values()) {
       if (pack.isolation === 'process' || pack.source !== 'builtin' || 'toolDefinitions' in pack.declaration || 'viewDefinitions' in pack.declaration) {
         const service = external(pack);
@@ -227,7 +234,10 @@ export class Extensions {
   }
 
   private readonly startup: (() => Promise<void>)[] = [];
-  async prepare() { for (const start of this.startup.splice(0)) await start() }
+  async prepare() {
+    for (const start of this.startup.splice(0)) await start();
+    this.folders.sync(this.context.catalogue.developmentFolders('selected'));
+  }
   private registerProcess(entry: External) {
     let worker: ExtensionProcess | undefined;
     this.context.tree.register({
@@ -293,12 +303,23 @@ export class Extensions {
   }
   close() {
     this.closed = true;
+    this.folders.sync([]);
+    this.withdrawActivation();
     this.services.clear();
     for (const withdraw of this.withdraw.values()) withdraw();
     this.withdraw.clear();
   }
   display() {
+    const { catalogue } = this.context;
+    const updates = this.folders.list();
+    const ids = catalogue.pending ? [...new Set([...catalogue.live.keys(), ...catalogue.bundled.keys(), ...Object.keys(catalogue.selection)])]
+      .filter(id => catalogue.live.get(id) !== catalogue.selected(id)).sort() : [];
     return {
+      revision: catalogue.revision,
+      restart: ids.length ? { ids,
+        key: createHash('sha256').update(JSON.stringify(ids.map(id => [id, catalogue.selected(id)?.evidence]))).digest('hex'),
+      } : undefined,
+      ...(updates.length ? { updates } : {}),
       errors: [...this.context.catalogue.errors, ...this.errors],
       entries: [...this.services.values()].map(({ pack, declaration: { id, version, actions }, views }) => ({
         id, version, actions, evidence: pack.evidence, views,
@@ -355,12 +376,12 @@ export class Extensions {
       const path = join(dir, item.name);
       if (item.isDirectory() && this.files.existsSync(join(path, 'growth.json')) || item.isFile() && item.name.endsWith('.growth')) sources.add(path);
     }
-    const developmentPaths = catalogue.developmentSources();
-    for (const path of developmentPaths) sources.add(path);
+    const folders = new Map(catalogue.developmentFolders('all').map(folder => [folder.path, folder.development]));
+    for (const path of folders.keys()) sources.add(path);
     for (const path of sources) {
       signal.throwIfAborted();
       try {
-        const development = developmentPaths.has(path);
+        const development = folders.get(path) === true;
         const inspected = await this.inspect({ path, development }, signal);
         if (!catalogue.packages.has(inspected.evidence)) candidates.push(inspected);
       } catch (error) { this.errors.push(path + ' · ' + errorText(error)) }
@@ -397,7 +418,8 @@ export class Extensions {
       if (action === 'scan') return await this.scan(args, signal);
       const evidence = string(args.evidence, 'Growth 摘要');
       const pack = action === 'install' ? await catalogue.inspect(string(args.path, 'Growth 来源'), args.development === true,
-        signal, this.network.request, { digest: evidence, trust: args.trust === true, grant: args.grant === true }) : catalogue.packages.get(evidence);
+        signal, this.network.request, { digest: evidence, trust: args.trust === true, grant: args.grant === true,
+          follow: args.follow === true }) : catalogue.packages.get(evidence);
       if (!pack) throw new Error('找不到已核验的 Growth');
       if (action === 'uninstall') catalogue.remove(pack);
       else if (action === 'disable') {
@@ -410,7 +432,10 @@ export class Extensions {
       return this.list();
     } finally {
       this.busy = false;
-      if (!this.closed) for (const notify of store.listeners) notify();
+      if (!this.closed) {
+        this.folders.sync(catalogue.developmentFolders('selected'));
+        for (const notify of store.listeners) notify();
+      }
     }
   }
   async invoke(args: Record<string, unknown>, signal: AbortSignal) {

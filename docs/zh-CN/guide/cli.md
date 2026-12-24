@@ -1,48 +1,88 @@
-# CLI 命令行
+# 在系统终端开始工作
 
-在系统终端使用 `mokrew` 或简写 `mk`。CLI 适合脚本、自动化和没有图形桌面的服务器。需要键盘交互时，可打开 [TUI 终端工作台](tui.md)。
+在服务器、远程终端或脚本里，用 `mokrew`（简写 `mk`）可以完成一次完整的对话。这里从建立连接开始，先准备好一份能检查、能修改的草稿，再发给 Agent。
 
-![macOS 系统终端中的墨伴 CLI](../../assets/screenshots/zh-CN/cli.png)
+## 确认命令和运行端
 
-## 启动运行端
-
-`mk ver` 可以离线运行。用 `mk start` 启动本机后台运行端，再用 `mk st` 确认当前目标和状态。浏览器可以打开启动时打印的地址，请妥善保管此地址。
-
-用 `mk prov ls --all` 查看提供商。首次连接时，运行 `mk prov link <提供商> --key-stdin`，通过标准输入传入密钥。自定义连接还需要 `--url`、`--protocol` 和 `--model`。详细参数见 `mk prov link --help`。
-
-## 发送草稿
-
-请使用自己列表中的序号，并把 `./brief.md` 换成已有文件。第一条消息发送成功后才创建会话。
+在系统终端中执行以下命令。macOS 用户如果找不到 `mk`，先在墨伴的「工具」菜单安装命令行入口。Windows 和 Ubuntu 用户安装后重新打开终端。
 
 ```sh
-mk ws ls
-mk ws use 1
+mk ver
+mk start
+mk st
+```
+
+第一条离线显示版本。第二条让本机运行端常驻，已经在运行时会复用它。第三条查看当前连接和工作区。如果显示的是远端，请先确认任务确实要在那里执行。请妥善保管启动时显示的访问地址。
+
+## 首次连接模型
+
+用 `mk prov ls` 查看已保存的连接。已有可用连接可以跳到下一节。否则运行 `mk prov ls --all`，找到要连接的服务。以下示例适用于 Bash 和 Zsh，用自己列表中的序号替换 1。
+
+```sh
+printf '请输入模型服务的 API Key，完成后按回车\n'
+read -rs MOKREW_KEY
+printf '%s' "$MOKREW_KEY" | mk prov link 1 --key-stdin
+unset MOKREW_KEY
+```
+
+这样密钥通过标准输入交给命令，无需把它写进脚本或命令历史。自定义服务的地址、协议和模型参数见 `mk prov link --help`。
+
+## 选择工作区和模型
+
+以「办公练习」为例。先进入存放文件的目录，运行 `mk ws ls`。如果尚未添加该目录，用 `mk ws add . --name 办公练习` 添加一次。
+
+```sh
+mk ws use 办公练习
 mk ss new
 mk prov ls
-mk prov use 1
-mk ss mdl ls
-mk ss mdl use 1
-mk msg "请总结这份资料"
-mk ref ./brief.md
-mk msg send
 ```
 
-用 `mk ss ls` 查看已有会话，`mk ss use 2` 切到第二项。用 `mk ss th ls` 查看思考档位，`mk ss th use 1` 选择档位。每个终端独立记住工作区、提供商、会话、列表序号和草稿。需要跨进程共用时，可设置相同的 `MOKREW_CLI_CONTEXT`。
-
-## 跟踪执行进度
-
-- `mk msg send` 会等待回复。按 Esc 或 Ctrl+C 退出等待时，运行端继续执行。用 `mk ss wait` 恢复等待，`mk ss stop` 停止本轮。
-- `mk msg queue` 排队发送，`mk msg steer` 补充到当前轮次。两者提交后立即返回。省略正文时使用草稿和引用，直接带正文时保留现有草稿。
-- `mk ss ct` 查看最后一轮。`mk ss ct 1 3` 查看指定轮次。用 `mk ss ct --tools --json` 查看工具输出预览，`mk ss ct --full --json` 查看完整执行记录。
-
-## 用于脚本
-
-添加 `--json` 输出结构化结果。管道和 JSON 模式不会弹出交互授权，请用 `mk ap pend` 检查并[处理请求](permissions.md)。草稿、目标和队列操作见[命令速查](reference.md)。
-
-选中会话后，`mk ss ct --json` 会保留回复原文。macOS 用户还可以用系统自带的 `plutil` 单独提取最后一轮回复。
+`mk ss new` 回到当前工作区的会话首页。以下示例假设要用第一项连接和第一项模型，运行时请按实际列表选择。
 
 ```sh
-mk ss ct --json | plutil -extract 0.reply raw -
+mk prov use 1
+mk prov test
+mk ss mdl ls
+mk ss mdl use 1
+mk ss perm ro
 ```
 
-显式执行 `mk start` 后，退出桌面或 TUI 时服务仍会常驻。`mk stop` 停止本机服务并断开它持有的 SSH 连接。停止前请确认其他入口已不再使用。
+需要指定系统提示词时，在首次发送前运行 `mk sp ls`，然后用 `mk sp use 2` 选择第二项。已有会话只能查看绑定的提示词。可用 `mk ss th ls` 检查模型支持的思考档位。
+
+## 准备草稿和引用
+
+把[练习工作簿](../../assets/examples/zh-CN/retail-sales-performance.xlsx)放到该工作区，命名为「零售销售分析.xlsx」。如果使用自己的文件，请替换路径和要求。
+
+```sh
+mk msg "核对两个季度的销售额和增长率，列出计算依据。"
+mk ref ./零售销售分析.xlsx
+mk sk ls
+mk ref sk document
+mk msg
+```
+
+最后一条只查看草稿。应该能看到正文、一项 `file` 引用和一项 `skill` 引用。相对路径以选中的工作区为准。引用整个目录用 `mk ref ./资料`，如果路径包含空格就加引号。
+
+用 `mk ref ls` 检查序号，`mk ref rm 1` 删去第一项引用。`mk msg "新的正文"` 保留引用，`mk msg clear` 会同时清空引用、目标标记和首页的提示词选择。
+
+## 发送并取回结果
+
+```sh
+mk msg send
+mk ss st
+mk ss ct
+```
+
+首条消息提交成功后才会创建会话。`mk msg send` 会等候回答，`mk ss st` 显示会话进度，`mk ss ct` 取回最近一轮。核对练习表时，可以检查结果里是否有 1,740、2,000 和约 14.9%。
+
+想持续推进一项任务，在发送前用 `mk goal set` 标记草稿。图中输入 `mk msg` 后可以看到 `^goal`，此时还没有提交。
+
+![macOS 系统终端中查看草稿，正文上方已出现目标标记](../../assets/screenshots/zh-CN/cli.png)
+
+## 离开与恢复
+
+- Esc 或 Ctrl+C 退出等待，运行端仍会继续工作。`mk ss wait` 恢复等待，`mk ss stop` 停止本轮。
+- 新终端里用 `mk ws ls`、`mk ws use`、`mk ss ls` 和 `mk ss use` 重新找到原会话。
+- `mk stop` 会停止本机运行端并断开它持有的 SSH 连接。先确认其他会话和入口没有依赖它。
+
+接着看[管理任务与多会话](cli-tasks.md)、[脚本与自动化](cli-automation.md)或[命令速查](reference.md)。
