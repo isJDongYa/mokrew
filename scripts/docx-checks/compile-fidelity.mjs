@@ -71,7 +71,7 @@ function verifyStage(label,name,snapshot,source,check){
     const cold=open(name,readFileSync(join(output,file)));
     assert.deepEqual(cold.ast().container.relationshipSets,ast.container.relationshipSets,mode+' relationships');
     assert.deepEqual(cold.ast().word.blocks.map(b=>[b.id,b.text]),ast.word.blocks.map(b=>[b.id,b.text]),mode+' reopened blocks');
-    check(cold);
+    check(cold,mode,data);
     const before=cold.ast();
     assert.ok(cold.apply(second).changed);
     const after=cold.ast();
@@ -117,10 +117,31 @@ test('SV-04 compiler order and two generations for every editable Word sample',(
       }
       const changed=change(s,first);
       const captured=capture(s);
-      assert.deepEqual(changed,[before.mainPart.path]);
+      const source=readOoxmlArchive(data);
+      const manifest='[Content_Types].xml';
+      const xml=strFromU8(source.get(manifest));
+      const png='<Default Extension="png" ContentType="image/png"/>';
+      const duplicate=xml.indexOf(png)!==xml.lastIndexOf(png);
+      const expected=[before.mainPart.path];
+      let repaired;
+      if(duplicate){
+        assert.equal(xml.split(png).length,3);
+        assert.deepEqual(before.container.contentTypes.diagnostics,[{code:'duplicate-default',extension:'png',contentType:'image/png'}]);
+        assert.ok(!captured.ast.container.contentTypes.diagnostics?.length);
+        const offset=xml.lastIndexOf(png);
+        repaired=strToU8(xml.slice(0,offset)+xml.slice(offset+png.length));
+        assert.equal(astDigest(captured.xml.get(manifest).tree),xmlDigest(repaired));
+        expected.push(manifest);
+      }
+      assert.deepEqual(changed,expected.sort());
       s.close();s=undefined;
-      const row=verifyStage('corpus',name,captured,readOoxmlArchive(data),doc=>{
+      const row=verifyStage('corpus',name,captured,source,(doc,mode,bytes)=>{
         assert.ok(doc.ast().word.blocks.some(b=>b.text===first.text));
+        if(repaired && mode==='incremental'){
+          const entries=readOoxmlArchive(bytes);
+          for(const [path,part] of source)if(path!==before.mainPart.path)
+            assert.ok(Buffer.from(entries.get(path)).equals(path===manifest?repaired:part),path);
+        }
       });
       report.inventory.push(row);
     }catch(error){

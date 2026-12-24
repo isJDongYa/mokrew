@@ -250,8 +250,12 @@ test('AS-08 TX-04 references, workbench, render summary and failures are tied to
   const source={kind:'session',id,revision},fingerprint=hash(JSON.stringify(source));
   const validated=await call('reference.validate',{references:[{kind:'document',documentId:id,anchor,revision}]});
   assert.equal(validated[0].revision,revision);
-  const slot='source-check';
-  await call('workbench.save',{kind:'composer',slot,value:{text:'',references:[{...validated[0],excerpt:stale}]}});
+  const saveDraft=slot=>call('workbench.save',{kind:'composer',slot,value:{text:'',references:[{...validated[0],excerpt:stale}]}});
+  const invalid='source-check';
+  await assert.rejects(saveDraft(invalid),/草稿位置与会话或工作区不匹配/u);
+  assert.ok(!(await call('workbench.list')).some(x=>x.slot===invalid));
+  const slot='new:workspace:'+workspace;
+  await saveDraft(slot);
   const listing=async()=>{
     const list=await call('workbench.list');
     const value=list.find(x=>x.workspaceId===workspace&&x.slot===slot).value;
